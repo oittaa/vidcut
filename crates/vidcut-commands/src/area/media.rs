@@ -3,15 +3,13 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use vidcut_project::model::MarkPart;
-use vidcut_project::model::MediaId;
-use vidcut_project::model::TimelineId;
+use vidcut_project::model::{ClipId, MarkPart, MediaId, TimelineId};
 use vidcut_project::sound_sets::DuckSet;
 use vidcut_project::speech::{Detect, SpeechParams, SpokenWord};
 use vidcut_project::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
 
 use crate::OneOrMany;
-use crate::area::Area;
+use crate::area::{Area, push_clip_ref, push_clip_refs};
 use crate::defaults::{
     black_min, black_share, min_speech, scene_threshold, silence_threshold, speech_threshold,
     storyboard_columns, storyboard_width,
@@ -685,6 +683,57 @@ pub enum MediaCommand {
 }
 
 impl Area for MediaCommand {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::MediaAdd { .. } => "media.add",
+            Self::MediaAddFolder { .. } => "media.add_folder",
+            Self::MediaList {} => "media.list",
+            Self::MediaGet { .. } => "media.get",
+            Self::MediaDetails { .. } => "media.details",
+            Self::MediaRemove { .. } => "media.remove",
+            Self::MediaRelink { .. } => "media.relink",
+            Self::MediaRename { .. } => "media.rename",
+            Self::MediaSubclip { .. } => "media.subclip",
+            Self::MediaSubclipSet { .. } => "media.subclip_set",
+            Self::MediaTranscribe { .. } => "media.transcribe",
+            Self::VoicesList {} => "voices.list",
+            Self::VoicesSave { .. } => "voices.save",
+            Self::VoicesRename { .. } => "voices.rename",
+            Self::VoicesRemove { .. } => "voices.remove",
+            Self::MediaLeaveOut { .. } => "media.leave_out",
+            Self::MediaTranscriptsList { .. } => "media.transcripts.list",
+            Self::MediaTranscriptsMain { .. } => "media.transcripts.main",
+            Self::MediaTranscriptsRemove { .. } => "media.transcripts.remove",
+            Self::MediaWordsSet { .. } => "media.words.set",
+            Self::MediaSet { .. } => "media.set",
+            Self::MediaMarksSet { .. } => "media.marks.set",
+            Self::MediaFlagsAdd { .. } => "media.flags.add",
+            Self::MediaFlagsClear { .. } => "media.flags.clear",
+            Self::MediaMarksClear { .. } => "media.marks.clear",
+            Self::MediaMove { .. } => "media.move",
+            Self::ProxyGenerate { .. } => "proxy.generate",
+            Self::ProxyRemove { .. } => "proxy.remove",
+            Self::BinsList {} => "bins.list",
+            Self::BinsAdd { .. } => "bins.add",
+            Self::BinsRemove { .. } => "bins.remove",
+            Self::BinsRename { .. } => "bins.rename",
+            Self::AnalyzeSilence { .. } => "analyze.silence",
+            Self::AnalyzeScenes { .. } => "analyze.scenes",
+            Self::AnalyzeBlack { .. } => "analyze.black",
+            Self::AnalyzeLoudness { .. } => "analyze.loudness",
+            Self::AnalyzeDucking { .. } => "analyze.ducking",
+            Self::AnalyzeWords { .. } => "analyze.words",
+            Self::MediaCompound { .. } => "media.compound",
+            Self::MediaCompoundRemove { .. } => "media.compound_remove",
+            Self::RawGet { .. } => "raw.get",
+            Self::RawSet { .. } => "raw.set",
+            Self::RawReset { .. } => "raw.reset",
+            Self::RawSidecar { .. } => "raw.sidecar",
+            Self::StoryboardRender { .. } => "storyboard.render",
+            Self::PoolSet { .. } => "pool.set",
+        }
+    }
+
     fn is_live(&self) -> bool {
         matches!(self, Self::PoolSet { .. })
     }
@@ -741,6 +790,29 @@ impl Area for MediaCommand {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    fn clip_ids(&self, out: &mut Vec<ClipId>) {
+        match self {
+            Self::RawGet { clip } | Self::RawSidecar { clip, .. } => {
+                if let Some(clip) = clip {
+                    push_clip_ref(clip, out);
+                }
+            }
+            Self::MediaFlagsAdd { clips, .. }
+            | Self::MediaFlagsClear { clips, .. }
+            | Self::AnalyzeSilence { clips, .. }
+            | Self::AnalyzeScenes { clips, .. }
+            | Self::AnalyzeBlack { clips, .. }
+            | Self::AnalyzeWords { clips, .. }
+            | Self::RawSet { clips, .. }
+            | Self::RawReset { clips } => {
+                if let Some(clips) = clips {
+                    push_clip_refs(clips.iter(), out);
+                }
+            }
+            _ => {}
         }
     }
 }

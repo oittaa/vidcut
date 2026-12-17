@@ -1,13 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::OnceLock;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::area::{ExportCommand, ProjectCommand, Request};
+use crate::area::{ExportCommand, ParseInput, ProjectCommand, Request};
 use vidcut_base::{Error, ErrorCode};
-use vidcut_project::model::ChangedId;
+use vidcut_project::model::{ChangedId, ClipId};
 
 /// One value or a list (`"c1"` or `["c1", "c2"]`).
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -41,6 +43,13 @@ impl<T: Clone> OneOrMany<T> {
 }
 
 impl<T> OneOrMany<T> {
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, T> {
+        match self {
+            Self::One(v) => std::slice::from_ref(v).iter(),
+            Self::Many(v) => v.iter(),
+        }
+    }
+
     pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         match self {
             Self::One(v) => std::slice::from_mut(v).iter_mut(),
@@ -197,12 +206,254 @@ fn past_exact(v: &serde_json::Value) -> Option<&serde_json::Number> {
     }
 }
 
-fn unreadable(method: &str, e: &serde_json::Error) -> Error {
-    let text = e.to_string();
-    match vidcut_project::model::is_not_found(&text) {
-        true => Error::not_found(text),
-        false => Error::usage(format!("invalid params for {method}: {text}")),
+struct PastExact;
+
+impl<'de> serde::de::DeserializeSeed<'de> for PastExact {
+    type Value = Option<String>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(self)
     }
+}
+
+impl<'de> serde::de::Visitor<'de> for PastExact {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_i64<E>(self, n: i64) -> Result<Self::Value, E> {
+        Ok(((n as f64).abs() > MOST_EXACT).then(|| n.to_string()))
+    }
+
+    fn visit_u64<E>(self, n: u64) -> Result<Self::Value, E> {
+        Ok(((n as f64).abs() > MOST_EXACT).then(|| n.to_string()))
+    }
+
+    fn visit_f64<E>(self, n: f64) -> Result<Self::Value, E> {
+        Ok((!n.is_finite() || n.abs() > MOST_EXACT)
+            .then(|| serde_json::to_string(&n).unwrap_or_else(|_| n.to_string())))
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_bytes<E>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut found = None;
+        while found.is_none() {
+            let Some(v) = seq.next_element_seed(Self)? else {
+                return Ok(None);
+            };
+            found = v;
+        }
+        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(found)
+    }
+
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        let mut found = None;
+        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+            if key == "otio" || found.is_some() {
+                map.next_value::<serde::de::IgnoredAny>()?;
+            } else {
+                found = map.next_value_seed(Self)?;
+            }
+        }
+        Ok(found)
+    }
+}
+
+fn strip_location(e: &serde_json::Error) -> String {
+    let text = e.to_string();
+    if e.line() != 0 {
+        let suffix = format!(" at line {} column {}", e.line(), e.column());
+        if let Some(stripped) = text.strip_suffix(&suffix) {
+            return stripped.to_string();
+        }
+    }
+    text
+}
+
+fn unreadable(method: &str, e: &serde_json::Error) -> Error {
+    let text = strip_location(e);
+    if vidcut_project::model::is_not_found(&text) {
+        Error::not_found(text)
+    } else if text.starts_with("--set ") || text.starts_with("invalid --set:") {
+        Error::usage(text)
+    } else {
+        Error::usage(format!("invalid params for {method}: {text}"))
+    }
+}
+
+fn skip_ws(s: &str) -> &str {
+    s.trim_start_matches([' ', '\t', '\n', '\r'])
+}
+
+enum SlicedObject<'a> {
+    Object(Vec<(Cow<'a, str>, &'a str)>),
+    NotObject,
+}
+
+fn slice_object(s: &str) -> serde_json::Result<SlicedObject<'_>> {
+    let rest = skip_ws(s);
+    if !rest.starts_with('{') {
+        serde_json::from_str::<serde::de::IgnoredAny>(s)?;
+        return Ok(SlicedObject::NotObject);
+    }
+    let mut rest = skip_ws(&rest[1..]);
+    let mut fields = Vec::new();
+    if let Some(after) = rest.strip_prefix('}') {
+        if skip_ws(after).is_empty() {
+            return Ok(SlicedObject::Object(fields));
+        }
+        serde_json::from_str::<serde::de::IgnoredAny>(s)?;
+    }
+    loop {
+        let mut stream = serde_json::Deserializer::from_str(rest).into_iter::<Cow<'_, str>>();
+        let key = match stream.next() {
+            Some(Ok(k)) => k,
+            Some(Err(e)) => {
+                serde_json::from_str::<serde::de::IgnoredAny>(s)?;
+                return Err(e);
+            }
+            None => {
+                serde_json::from_str::<serde::de::IgnoredAny>(s)?;
+                return Err(serde::de::Error::custom("expected key"));
+            }
+        };
+        rest = skip_ws(&rest[stream.byte_offset()..]);
+        let Some(after_colon) = rest.strip_prefix(':') else {
+            serde_json::from_str::<serde::de::IgnoredAny>(s)?;
+            return Err(serde::de::Error::custom("expected `:`"));
+        };
+        rest = skip_ws(after_colon);
+        let mut stream =
+            serde_json::Deserializer::from_str(rest).into_iter::<serde::de::IgnoredAny>();
+        match stream.next() {
+            Some(Ok(_)) => {}
+            Some(Err(e)) => {
+                serde_json::from_str::<serde::de::IgnoredAny>(s)?;
+                return Err(e);
+            }
+            None => {
+                serde_json::from_str::<serde::de::IgnoredAny>(s)?;
+                return Err(serde::de::Error::custom("expected value"));
+            }
+        }
+        let len = stream.byte_offset();
+        fields.push((key, &rest[..len]));
+        rest = skip_ws(&rest[len..]);
+        if let Some(after_comma) = rest.strip_prefix(',') {
+            rest = skip_ws(after_comma);
+            continue;
+        }
+        if let Some(after_brace) = rest.strip_prefix('}') {
+            if skip_ws(after_brace).is_empty() {
+                return Ok(SlicedObject::Object(fields));
+            }
+            serde_json::from_str::<serde::de::IgnoredAny>(s)?;
+            return Err(serde::de::Error::custom("trailing characters"));
+        }
+        serde_json::from_str::<serde::de::IgnoredAny>(s)?;
+        return Err(serde::de::Error::custom("expected `,` or `}`"));
+    }
+}
+
+fn slice_array(s: &str) -> serde_json::Result<Vec<&str>> {
+    let rest = skip_ws(s);
+    if !rest.starts_with('[') {
+        serde_json::from_str::<Vec<serde::de::IgnoredAny>>(s)?;
+        return Err(serde::de::Error::custom("expected a sequence"));
+    }
+    let mut rest = skip_ws(&rest[1..]);
+    let mut items = Vec::new();
+    if let Some(after) = rest.strip_prefix(']') {
+        if skip_ws(after).is_empty() {
+            return Ok(items);
+        }
+        serde_json::from_str::<Vec<serde::de::IgnoredAny>>(s)?;
+    }
+    loop {
+        let mut stream =
+            serde_json::Deserializer::from_str(rest).into_iter::<serde::de::IgnoredAny>();
+        match stream.next() {
+            Some(Ok(_)) => {}
+            Some(Err(e)) => {
+                serde_json::from_str::<Vec<serde::de::IgnoredAny>>(s)?;
+                return Err(e);
+            }
+            None => {
+                serde_json::from_str::<Vec<serde::de::IgnoredAny>>(s)?;
+                return Err(serde::de::Error::custom("expected value"));
+            }
+        }
+        let len = stream.byte_offset();
+        items.push(&rest[..len]);
+        rest = skip_ws(&rest[len..]);
+        if let Some(after_comma) = rest.strip_prefix(',') {
+            rest = skip_ws(after_comma);
+            continue;
+        }
+        if let Some(after_bracket) = rest.strip_prefix(']') {
+            if skip_ws(after_bracket).is_empty() {
+                return Ok(items);
+            }
+            serde_json::from_str::<Vec<serde::de::IgnoredAny>>(s)?;
+            return Err(serde::de::Error::custom("trailing characters"));
+        }
+        serde_json::from_str::<Vec<serde::de::IgnoredAny>>(s)?;
+        return Err(serde::de::Error::custom("expected `,` or `]`"));
+    }
+}
+
+fn rebuild_object(map: &BTreeMap<Cow<'_, str>, &str>) -> String {
+    let mut out = String::from("{");
+    for (i, (k, v)) in map.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        if let Ok(key_json) = serde_json::to_string(k.as_ref()) {
+            out.push_str(&key_json);
+        }
+        out.push(':');
+        out.push_str(v);
+    }
+    out.push('}');
+    out
+}
+
+fn elem_method(elem: &str) -> String {
+    let Ok(SlicedObject::Object(fields)) = slice_object(elem) else {
+        return String::new();
+    };
+    let mut method = String::new();
+    for (k, v) in fields {
+        if k == "method" {
+            method = serde_json::from_str::<String>(v).unwrap_or_default();
+        }
+    }
+    method
 }
 
 fn batch(params: serde_json::Value) -> vidcut_base::Result<Request> {
@@ -235,16 +486,57 @@ fn batched(command: serde_json::Value) -> vidcut_base::Result<Request> {
     Ok(envelope.request)
 }
 
+fn batch_str(
+    map: Option<&BTreeMap<Cow<'_, str>, &str>>,
+    params: &str,
+) -> vidcut_base::Result<Request> {
+    let Some(map) = map else {
+        serde_json::from_str::<Batch>(params).map_err(|e| unreadable("apply", &e))?;
+        return Err(Error::usage("invalid params for apply: expected object"));
+    };
+    let Some(commands_slice) = map.get("commands") else {
+        serde_json::from_str::<Batch>(params).map_err(|e| unreadable("apply", &e))?;
+        return Err(Error::usage(
+            "invalid params for apply: missing field `commands`",
+        ));
+    };
+    let elements = slice_array(commands_slice).map_err(|e| unreadable("apply", &e))?;
+    let label = match map.get("label") {
+        Some(s) => {
+            serde_json::from_str::<Option<String>>(s).map_err(|e| unreadable("apply", &e))?
+        }
+        None => None,
+    };
+    let commands = elements
+        .into_iter()
+        .enumerate()
+        .map(|(i, elem)| {
+            let method = elem_method(elem);
+            batched_str(elem).map_err(|e| {
+                let entry = match e.code {
+                    ErrorCode::NotFound => format!("entry {} ({method})", i + 1),
+                    _ => format!("entry {}", i + 1),
+                };
+                Error::new(e.code, format!("{entry}: {}", e.message))
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Request::Project(ProjectCommand::Apply { commands, label }))
+}
+
+fn batched_str(command: &str) -> vidcut_base::Result<Request> {
+    let envelope = Envelope::from_str(command)?;
+    if envelope.if_rev.is_some() || envelope.dry_run {
+        return Err(Error::usage(
+            "put dry_run and if_rev on apply, not on its commands",
+        ));
+    }
+    Ok(envelope.request)
+}
+
 impl Request {
     pub fn method(&self) -> String {
-        match serde_json::to_value(self) {
-            Ok(serde_json::Value::Object(m)) => m
-                .get("method")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            _ => String::new(),
-        }
+        self.area().method().to_string()
     }
 
     pub fn from_parts(
@@ -281,7 +573,49 @@ impl Request {
         if method == "apply" {
             return batch(params);
         }
-        Self::parsed(serde_json::json!({ "method": method, "params": params }))
+        Self::parsed(
+            method,
+            ParseInput::Json(serde_json::json!({ "method": method, "params": params })),
+        )
+        .map_err(|e| unreadable(method, &e))
+    }
+
+    fn from_str_parts(
+        method: &str,
+        map: Option<&BTreeMap<Cow<'_, str>, &str>>,
+        params: &str,
+    ) -> vidcut_base::Result<Self> {
+        let Some(known) = method_params().get(method) else {
+            return Err(Error::usage(format!(
+                "unknown method {method:?}; see `vidcut schema`"
+            )));
+        };
+        if let Some(given) = map {
+            let unknown: Vec<&str> = given
+                .iter()
+                .filter(|(key, value)| value.trim() != "null" && !known.contains(key.as_ref()))
+                .map(|(key, _)| key.as_ref())
+                .collect();
+            if !unknown.is_empty() {
+                return Err(Error::usage(format!(
+                    "unknown parameter(s) {} for {method}; see `vidcut schema {method}`",
+                    unknown.join(", ")
+                )));
+            }
+        }
+        let mut de = serde_json::Deserializer::from_str(params);
+        let too_large = serde::de::DeserializeSeed::deserialize(PastExact, &mut de)
+            .and_then(|found| de.end().map(|()| found))
+            .map_err(|e| unreadable(method, &e))?;
+        if let Some(n) = too_large {
+            return Err(Error::usage(format!(
+                "invalid params for {method}: the number {n} is too large"
+            )));
+        }
+        if method == "apply" {
+            return batch_str(map, params);
+        }
+        Self::parsed(method, ParseInput::Tagged { method, params })
             .map_err(|e| unreadable(method, &e))
     }
 
@@ -303,6 +637,12 @@ impl Request {
 
     pub fn paths_mut(&mut self) -> Vec<&mut PathBuf> {
         self.area_mut().paths_mut()
+    }
+
+    pub fn clip_ids(&self) -> Vec<ClipId> {
+        let mut out = Vec::new();
+        self.area().clip_ids(&mut out);
+        out
     }
 }
 
@@ -436,6 +776,152 @@ impl Envelope {
             dry_run,
             client,
         })
+    }
+
+    pub fn from_ipc_line(line: &str) -> (&str, Option<PathBuf>, vidcut_base::Result<Self>) {
+        let fields = match slice_object(line) {
+            Ok(SlicedObject::Object(fields)) => fields,
+            Ok(SlicedObject::NotObject) => {
+                return (
+                    "null",
+                    None,
+                    Err(Error::usage(
+                        "a request must be a JSON object with \"method\"",
+                    )),
+                );
+            }
+            Err(e) => {
+                return ("null", None, Err(Error::usage(format!("not JSON: {e}"))));
+            }
+        };
+        let mut id = "null";
+        let mut project = None;
+        let mut method = None;
+        let mut params = None;
+        let mut client = None;
+        let mut if_rev = None;
+        let mut dry_run = None;
+        for (key, value) in fields {
+            match key.as_ref() {
+                "id" => id = value,
+                "project" => {
+                    project = serde_json::from_str::<String>(value)
+                        .ok()
+                        .map(PathBuf::from);
+                }
+                "method" => method = Some(value),
+                "params" => params = Some(value),
+                "client" => client = Some(value),
+                "if_rev" => if_rev = Some(value),
+                "dry_run" => dry_run = Some(value),
+                _ => {}
+            }
+        }
+        let envelope = Self::from_sliced_parts(method, params, client, if_rev, dry_run);
+        (id, project, envelope)
+    }
+
+    fn from_sliced_parts(
+        method: Option<&str>,
+        params: Option<&str>,
+        client: Option<&str>,
+        if_rev: Option<&str>,
+        dry_run: Option<&str>,
+    ) -> vidcut_base::Result<Self> {
+        let method = method
+            .and_then(|s| serde_json::from_str::<String>(s).ok())
+            .ok_or_else(|| Error::usage("missing \"method\""))?;
+        let client = match client {
+            Some(s) => Some(
+                serde_json::from_str::<Client>(s)
+                    .map_err(|e| Error::usage(format!("client: {}", strip_location(&e))))
+                    .map(|c| Client::new(c.kind, c.name))?,
+            ),
+            None => None,
+        };
+        let parse_if_rev = |s: &str| {
+            serde_json::from_str::<u64>(s)
+                .map_err(|_| Error::usage("if_rev must be a non-negative integer"))
+        };
+        let parse_dry_run = |s: &str| {
+            serde_json::from_str::<bool>(s).map_err(|_| Error::usage("dry_run must be a boolean"))
+        };
+        let mut parsed_if_rev = if_rev.map(parse_if_rev).transpose()?;
+        let mut parsed_dry_run = dry_run.map(parse_dry_run).transpose()?;
+        let params = params.filter(|s| s.trim() != "null");
+        let request = match params {
+            None => Request::from_str_parts(&method, None, "{}")?,
+            Some(params_slice) => {
+                match slice_object(params_slice).map_err(|e| unreadable(&method, &e))? {
+                    SlicedObject::NotObject => {
+                        Request::from_str_parts(&method, None, params_slice)?
+                    }
+                    SlicedObject::Object(entries) => {
+                        let mut map: BTreeMap<Cow<'_, str>, &str> = BTreeMap::new();
+                        for (k, v) in entries {
+                            map.insert(k, v);
+                        }
+                        let mut removed = false;
+                        if parsed_if_rev.is_none()
+                            && let Some(s) = map.remove("if_rev")
+                        {
+                            parsed_if_rev = Some(parse_if_rev(s)?);
+                            removed = true;
+                        }
+                        if parsed_dry_run.is_none()
+                            && let Some(s) = map.remove("dry_run")
+                        {
+                            parsed_dry_run = Some(parse_dry_run(s)?);
+                            removed = true;
+                        }
+                        if removed {
+                            let filtered = rebuild_object(&map);
+                            Request::from_str_parts(&method, Some(&map), &filtered)?
+                        } else {
+                            Request::from_str_parts(&method, Some(&map), params_slice)?
+                        }
+                    }
+                }
+            }
+        };
+        Ok(Self {
+            request,
+            if_rev: parsed_if_rev,
+            dry_run: parsed_dry_run.unwrap_or(false),
+            client,
+        })
+    }
+}
+
+impl FromStr for Envelope {
+    type Err = Error;
+
+    fn from_str(s: &str) -> vidcut_base::Result<Self> {
+        let fields = match slice_object(s) {
+            Ok(SlicedObject::Object(fields)) => fields,
+            Ok(SlicedObject::NotObject) => {
+                return Err(Error::usage(
+                    "a request must be a JSON object with \"method\"",
+                ));
+            }
+            Err(e) => return Err(Error::usage(format!("not JSON: {e}"))),
+        };
+        let mut method = None;
+        let mut params = None;
+        let mut client = None;
+        let mut if_rev = None;
+        let mut dry_run = None;
+        for (key, value) in fields {
+            match key.as_ref() {
+                "method" => method = Some(value),
+                "params" => params = Some(value),
+                "client" => client = Some(value),
+                "if_rev" => if_rev = Some(value),
+                "dry_run" => dry_run = Some(value),
+                _ => {}
+            }
+        }
+        Self::from_sliced_parts(method, params, client, if_rev, dry_run)
     }
 }
 

@@ -363,6 +363,25 @@ pub enum SubtitlesCommand {
 }
 
 impl Area for SubtitlesCommand {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::SubtitlesList { .. } => "subtitles.list",
+            Self::SubtitlesAdd { .. } => "subtitles.add",
+            Self::SubtitlesSet { .. } => "subtitles.set",
+            Self::SubtitlesSetWord { .. } => "subtitles.set_word",
+            Self::SubtitlesMatchSpeaker { .. } => "subtitles.match_speaker",
+            Self::SubtitlesMove { .. } => "subtitles.move",
+            Self::SubtitlesRemove { .. } => "subtitles.remove",
+            Self::SubtitlesSplit { .. } => "subtitles.split",
+            Self::SubtitlesJoin { .. } => "subtitles.join",
+            Self::SubtitlesImport { .. } => "subtitles.import",
+            Self::SubtitlesExport { .. } => "subtitles.export",
+            Self::SubtitlesTranscribe { .. } => "subtitles.transcribe",
+            Self::SubtitlesRetime { .. } => "subtitles.retime",
+            Self::SubtitlesTimeWords { .. } => "subtitles.time_words",
+        }
+    }
+
     fn reads(&self) -> bool {
         matches!(
             self,

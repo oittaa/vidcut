@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::MediaId;
-use vidcut_project::model::{AudioTransition, Ease, PictureTransition, TrackClip};
+use vidcut_project::model::{AudioTransition, ClipId, Ease, PictureTransition, TrackClip};
 use vidcut_project::patch::given;
 use vidcut_project::sound_sets::{
     AudioPluginSet, BatchCrossFade, BatchFade, CompressorSet, DialogueLevelerSet, EqualizerSet,
@@ -12,7 +12,7 @@ use vidcut_project::speech::{Detect, SpokenWord};
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
 use crate::OneOrMany;
-use crate::area::Area;
+use crate::area::{Area, push_clip_ref, push_clip_refs};
 use crate::defaults::{
     insert_mode, min_speech, scene_threshold, silence_threshold, speech_threshold, yes,
 };
@@ -1591,7 +1591,180 @@ pub enum EditCommand {
 }
 
 impl Area for EditCommand {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::CompoundOpen { .. } => "compound.open",
+            Self::CompoundClose { .. } => "compound.close",
+            Self::CompoundSet { .. } => "compound.set",
+            Self::EditAppend { .. } => "edit.append",
+            Self::EditSmartInsert { .. } => "edit.smart_insert",
+            Self::EditInsert { .. } => "edit.insert",
+            Self::EditFitToFill { .. } => "edit.fit_to_fill",
+            Self::EditReplaceClip { .. } => "edit.replace_clip",
+            Self::EditOverwrite { .. } => "edit.overwrite",
+            Self::EditRippleOverwrite { .. } => "edit.ripple_overwrite",
+            Self::EditPlaceOnTop { .. } => "edit.place_on_top",
+            Self::EditCloseUp { .. } => "edit.close_up",
+            Self::EditSourceOverwrite { .. } => "edit.source_overwrite",
+            Self::EditSplit { .. } => "edit.split",
+            Self::EditJoin { .. } => "edit.join",
+            Self::EditDissolve { .. } => "edit.dissolve",
+            Self::EditTransition { .. } => "edit.transition",
+            Self::EditRemoveTransition { .. } => "edit.remove_transition",
+            Self::EditDelete { .. } => "edit.delete",
+            Self::EditDeleteRange { .. } => "edit.delete_range",
+            Self::EditDeleteRanges { .. } => "edit.delete_ranges",
+            Self::EditCloseGap { .. } => "edit.close_gap",
+            Self::EditRippleGap { .. } => "edit.ripple_gap",
+            Self::EditDeleteGaps {} => "edit.delete_gaps",
+            Self::EditMove { .. } => "edit.move",
+            Self::EditNudge { .. } => "edit.nudge",
+            Self::EditReplace { .. } => "edit.replace",
+            Self::EditRaise { .. } => "edit.raise",
+            Self::EditFlattenLayers {} => "edit.flatten_layers",
+            Self::EditTrim { .. } => "edit.trim",
+            Self::EditRoll { .. } => "edit.roll",
+            Self::EditSlip { .. } => "edit.slip",
+            Self::TakeCreate { .. } => "take.create",
+            Self::TakeAdd { .. } => "take.add",
+            Self::TakeSelect { .. } => "take.select",
+            Self::TakeRemove { .. } => "take.remove",
+            Self::TakeSlip { .. } => "take.slip",
+            Self::TakeRipple { .. } => "take.ripple",
+            Self::TakeFinalize { .. } => "take.finalize",
+            Self::EditCompound { .. } => "edit.compound",
+            Self::EditCompoundRange { .. } => "edit.compound_range",
+            Self::EditDecompose { .. } => "edit.decompose",
+            Self::EditSlide { .. } => "edit.slide",
+            Self::EditRippleDeleteSilence { .. } => "edit.ripple_delete_silence",
+            Self::EditRippleDeleteWords { .. } => "edit.ripple_delete_words",
+            Self::EditDetectSceneCuts { .. } => "edit.detect_scene_cuts",
+            Self::EditAudioRoll { .. } => "edit.audio_roll",
+            Self::EditResync { .. } => "edit.resync",
+            Self::EditTrimToPlayhead { .. } => "edit.trim_to_playhead",
+            Self::EditRollToPlayhead { .. } => "edit.roll_to_playhead",
+            Self::EditChangeDuration { .. } => "edit.change_duration",
+            Self::EditChangeSpeed { .. } => "edit.change_speed",
+            Self::EditRateStretch { .. } => "edit.rate_stretch",
+            Self::SpeedSet { .. } => "speed.set",
+            Self::SpeedFreeze { .. } => "speed.freeze",
+            Self::SpeedReverse { .. } => "speed.reverse",
+            Self::SpeedEase { .. } => "speed.ease",
+            Self::SpeedMove { .. } => "speed.move",
+            Self::SpeedClear { .. } => "speed.clear",
+            Self::EditCopy { .. } => "edit.copy",
+            Self::EditCopyRanges { .. } => "edit.copy_ranges",
+            Self::EditCut { .. } => "edit.cut",
+            Self::EditPaste { .. } => "edit.paste",
+            Self::InsertAdd { .. } => "insert.add",
+            Self::InsertSet { .. } => "insert.set",
+            Self::InsertRemove { .. } => "insert.remove",
+            Self::InsertMove { .. } => "insert.move",
+            Self::ClipSet { .. } => "clip.set",
+            Self::ClipPasteAttributes { .. } => "clip.paste_attributes",
+            Self::ClipRemoveAttributes { .. } => "clip.remove_attributes",
+            Self::ClipLink { .. } => "clip.link",
+            Self::ClipUnlink { .. } => "clip.unlink",
+            Self::ClipFadeToPlayhead { .. } => "clip.fade_to_playhead",
+            Self::ClipBatchFades { .. } => "clip.batch_fades",
+            Self::ClipNormalize { .. } => "clip.normalize",
+            Self::AdjustmentAdd { .. } => "adjustment.add",
+        }
+    }
+
     fn reads(&self) -> bool {
         matches!(self, Self::EditCopy { .. } | Self::EditCopyRanges { .. })
+    }
+
+    fn clip_ids(&self, out: &mut Vec<ClipId>) {
+        match self {
+            Self::CompoundOpen { clip, .. }
+            | Self::CompoundSet { clip, .. }
+            | Self::EditResync { clip, .. } => {
+                if let Some(clip) = clip {
+                    push_clip_ref(clip, out);
+                }
+            }
+            Self::EditReplace { clip, onto } => {
+                push_clip_ref(clip, out);
+                push_clip_ref(onto, out);
+            }
+            Self::EditRaise { clip, .. }
+            | Self::EditRoll { clip, .. }
+            | Self::EditSlip { clip, .. }
+            | Self::TakeCreate { clip }
+            | Self::TakeAdd { clip, .. }
+            | Self::TakeSelect { clip, .. }
+            | Self::TakeRemove { clip, .. }
+            | Self::TakeSlip { clip, .. }
+            | Self::TakeRipple { clip, .. }
+            | Self::TakeFinalize { clip }
+            | Self::EditAudioRoll { clip, .. }
+            | Self::EditRateStretch { clip, .. } => push_clip_ref(clip, out),
+            Self::EditTrim { clip, with, .. } => {
+                push_clip_ref(clip, out);
+                for edge in with {
+                    push_clip_ref(&edge.clip, out);
+                }
+            }
+            Self::EditSplit { clips, .. }
+            | Self::EditJoin { clips, .. }
+            | Self::EditDissolve { clips, .. }
+            | Self::EditTrimToPlayhead { clips, .. }
+            | Self::EditRollToPlayhead { clips, .. } => push_clip_refs(clips, out),
+            Self::EditDelete { clips, .. }
+            | Self::EditMove { clips, .. }
+            | Self::EditNudge { clips, .. }
+            | Self::EditCompound { clips, .. }
+            | Self::EditDecompose { clips }
+            | Self::EditSlide { clips, .. }
+            | Self::EditDetectSceneCuts { clips, .. }
+            | Self::EditChangeDuration { clips, .. }
+            | Self::EditChangeSpeed { clips, .. }
+            | Self::SpeedSet { clips, .. }
+            | Self::SpeedFreeze { clips, .. }
+            | Self::SpeedReverse { clips, .. }
+            | Self::SpeedEase { clips, .. }
+            | Self::SpeedMove { clips, .. }
+            | Self::SpeedClear { clips }
+            | Self::ClipSet { clips, .. }
+            | Self::ClipRemoveAttributes { clips, .. }
+            | Self::ClipLink { clips }
+            | Self::ClipUnlink { clips }
+            | Self::ClipFadeToPlayhead { clips, .. }
+            | Self::ClipBatchFades { clips, .. }
+            | Self::ClipNormalize { clips, .. } => push_clip_refs(clips.iter(), out),
+            Self::EditRippleDeleteSilence { clips, parts, .. } => {
+                push_clip_refs(clips.iter(), out);
+                if let Some(parts) = parts {
+                    for part in parts {
+                        push_clip_ref(&part.clip, out);
+                    }
+                }
+            }
+            Self::EditCopy { clips, .. } | Self::EditCut { clips, .. } => {
+                if let Some(clips) = clips {
+                    push_clip_refs(clips.iter(), out);
+                }
+            }
+            Self::EditPaste {
+                clips: Some(clips), ..
+            } => out.extend(clips.iter().map(|tc| tc.clip.id)),
+            Self::ClipPasteAttributes {
+                clips,
+                from,
+                copied,
+                ..
+            } => {
+                push_clip_refs(clips.iter(), out);
+                if let Some(from) = from {
+                    push_clip_ref(from, out);
+                }
+                if let Some(copied) = copied {
+                    out.extend(copied.iter().map(|tc| tc.clip.id));
+                }
+            }
+            _ => {}
+        }
     }
 }

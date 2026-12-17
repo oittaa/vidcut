@@ -13,7 +13,7 @@ use vidcut_project::time::{DurationSpec, RangeSpec, TimeSpec};
 use vidcut_settings::preferences::IndexColumn;
 
 use crate::OneOrMany;
-use crate::area::Area;
+use crate::area::{Area, push_clip_refs};
 use crate::defaults::{
     boring_length, jump_length, one, smart_switch_delay, smart_switch_min_duration, yes,
 };
@@ -905,6 +905,61 @@ pub enum TimelineCommand {
 }
 
 impl Area for TimelineCommand {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::MulticamLayout { .. } => "multicam.layout",
+            Self::MulticamCreate { .. } => "multicam.create",
+            Self::MulticamClip { .. } => "multicam.clip",
+            Self::MulticamCut { .. } => "multicam.cut",
+            Self::MulticamSwitch { .. } => "multicam.switch",
+            Self::MulticamSmartSwitch { .. } => "multicam.smart_switch",
+            Self::MulticamSet { .. } => "multicam.set",
+            Self::MulticamPlace { .. } => "multicam.place",
+            Self::MulticamList {} => "multicam.list",
+            Self::MulticamRemove { .. } => "multicam.remove",
+            Self::MulticamRename { .. } => "multicam.rename",
+            Self::MulticamMove { .. } => "multicam.move",
+            Self::MulticamRows { .. } => "multicam.rows",
+            Self::MulticamPick { .. } => "multicam.pick",
+            Self::TapeMarksSet { .. } => "tape.marks.set",
+            Self::TapeMarksClear { .. } => "tape.marks.clear",
+            Self::TimelineGet { .. } => "timeline.get",
+            Self::TimelineAt { .. } => "timeline.at",
+            Self::TimelineEditPoints {} => "timeline.edit_points",
+            Self::TimelineBoring { .. } => "timeline.boring",
+            Self::TimelineImport { .. } => "timeline.import",
+            Self::TimelineList {} => "timeline.list",
+            Self::TimelineNew(_) => "timeline.new",
+            Self::TimelineOpen { .. } => "timeline.open",
+            Self::TimelineRename { .. } => "timeline.rename",
+            Self::TimelineDuplicate { .. } => "timeline.duplicate",
+            Self::TimelineDelete { .. } => "timeline.delete",
+            Self::TimelineSet(_) => "timeline.set",
+            Self::TrackList {} => "track.list",
+            Self::TrackAdd { .. } => "track.add",
+            Self::TrackRemove { .. } => "track.remove",
+            Self::TrackMove { .. } => "track.move",
+            Self::TrackSet { .. } => "track.set",
+            Self::MarksGet { .. } => "marks.get",
+            Self::MarksSet { .. } => "marks.set",
+            Self::MarksClear { .. } => "marks.clear",
+            Self::MarksClip { .. } => "marks.clip",
+            Self::TimelineIndex { .. } => "timeline.index",
+            Self::IndexLayoutsList {} => "index.layouts.list",
+            Self::IndexLayoutsSave { .. } => "index.layouts.save",
+            Self::IndexLayoutsUse { .. } => "index.layouts.use",
+            Self::IndexLayoutsDelete { .. } => "index.layouts.delete",
+            Self::MarkersList { .. } => "markers.list",
+            Self::MarkersExport { .. } => "markers.export",
+            Self::MarkersAdd { .. } => "markers.add",
+            Self::MarkersMove { .. } => "markers.move",
+            Self::MarkersSet { .. } => "markers.set",
+            Self::MarkersRemove { .. } => "markers.remove",
+            Self::SelectionGet {} => "selection.get",
+            Self::SelectionSet { .. } => "selection.set",
+        }
+    }
+
     fn is_live(&self) -> bool {
         matches!(self, Self::SelectionGet {} | Self::SelectionSet { .. })
     }
@@ -957,6 +1012,31 @@ impl Area for TimelineCommand {
                 .chain(unpack.iter_mut())
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    fn clip_ids(&self, out: &mut Vec<ClipId>) {
+        match self {
+            Self::MulticamSwitch { clips, .. } | Self::MulticamSmartSwitch { clips, .. } => {
+                push_clip_refs(clips, out);
+            }
+            Self::MarkersList {
+                clip: Some(clip), ..
+            }
+            | Self::MarkersAdd {
+                clip: Some(clip), ..
+            } => out.push(*clip),
+            Self::SelectionSet {
+                clips, thumbnails, ..
+            } => {
+                if let Some(clips) = clips {
+                    push_clip_refs(clips.iter(), out);
+                }
+                if let Some(thumbnails) = thumbnails {
+                    push_clip_refs(thumbnails.iter(), out);
+                }
+            }
+            _ => {}
         }
     }
 }

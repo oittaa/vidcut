@@ -16,6 +16,8 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, from_value};
 
+use vidcut_project::model::ClipId;
+
 pub use color::ColorCommand;
 pub use edit::EditCommand;
 pub use export::ExportCommand;
@@ -28,6 +30,8 @@ pub use timeline::TimelineCommand;
 pub use window::WindowCommand;
 
 pub(crate) trait Area {
+    fn method(&self) -> &'static str;
+
     fn is_live(&self) -> bool {
         false
     }
@@ -42,6 +46,131 @@ pub(crate) trait Area {
 
     fn paths_mut(&mut self) -> Vec<&mut PathBuf> {
         Vec::new()
+    }
+
+    fn clip_ids(&self, _out: &mut Vec<ClipId>) {}
+}
+
+pub(crate) fn push_clip_ref(clip: &crate::types::ClipRef, out: &mut Vec<ClipId>) {
+    if let crate::types::ClipRef::Id(id) = clip {
+        out.push(*id);
+    }
+}
+
+pub(crate) fn push_clip_refs<'a>(
+    clips: impl IntoIterator<Item = &'a crate::types::ClipRef>,
+    out: &mut Vec<ClipId>,
+) {
+    for clip in clips {
+        push_clip_ref(clip, out);
+    }
+}
+
+pub(crate) fn push_holder_ref(holder: &crate::types::HolderRef, out: &mut Vec<ClipId>) {
+    if let crate::types::HolderRef::Clip(clip) = holder {
+        push_clip_ref(clip, out);
+    }
+}
+
+pub(crate) fn push_holder_refs<'a>(
+    holders: impl IntoIterator<Item = &'a crate::types::HolderRef>,
+    out: &mut Vec<ClipId>,
+) {
+    for holder in holders {
+        push_holder_ref(holder, out);
+    }
+}
+
+pub(crate) fn push_follow(
+    follow: &Option<Option<Box<crate::types::PathFollowSet>>>,
+    out: &mut Vec<ClipId>,
+) {
+    if let Some(Some(f)) = follow
+        && let Some(clip) = &f.clip
+    {
+        push_clip_ref(clip, out);
+    }
+}
+
+pub(crate) enum ParseInput<'a> {
+    Json(Value),
+    Tagged { method: &'a str, params: &'a str },
+}
+
+impl ParseInput<'_> {
+    fn into_area<T: serde::de::DeserializeOwned>(self) -> serde_json::Result<T> {
+        match self {
+            Self::Json(v) => from_value(v),
+            Self::Tagged { method, params } => {
+                T::deserialize(TaggedDeserializer { method, params })
+            }
+        }
+    }
+}
+
+struct TaggedDeserializer<'de> {
+    method: &'de str,
+    params: &'de str,
+}
+
+impl<'de> Deserializer<'de> for TaggedDeserializer<'de> {
+    type Error = serde_json::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_map(TaggedMap {
+            method: self.method,
+            params: self.params,
+            step: 0,
+        })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+struct TaggedMap<'de> {
+    method: &'de str,
+    params: &'de str,
+    step: u8,
+}
+
+impl<'de> serde::de::MapAccess<'de> for TaggedMap<'de> {
+    type Error = serde_json::Error;
+
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Self::Error> {
+        let key = match self.step {
+            0 => "method",
+            1 => "params",
+            _ => return Ok(None),
+        };
+        self.step += 1;
+        seed.deserialize(serde::de::value::StrDeserializer::new(key))
+            .map(Some)
+    }
+
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, Self::Error> {
+        match self.step {
+            1 => seed.deserialize(serde::de::value::StrDeserializer::new(self.method)),
+            2 => {
+                let mut de = serde_json::Deserializer::from_str(self.params);
+                let value = seed.deserialize(&mut de)?;
+                de.end()?;
+                Ok(value)
+            }
+            _ => Err(serde::de::Error::custom("unexpected map value")),
+        }
     }
 }
 
@@ -61,27 +190,26 @@ pub enum Request {
 }
 
 impl Request {
-    pub(crate) fn parsed(request: Value) -> serde_json::Result<Self> {
-        let method = request["method"].as_str().unwrap_or_default();
+    pub(crate) fn parsed(method: &str, input: ParseInput<'_>) -> serde_json::Result<Self> {
         let word = method.split('.').next().unwrap_or_default();
         Ok(match word {
             "media" | "bins" | "proxy" | "pool" | "storyboard" | "analyze" | "raw" | "voices" => {
-                Self::Media(from_value(request)?)
+                Self::Media(input.into_area()?)
             }
             "timeline" | "track" | "marks" | "markers" | "tape" | "index" | "selection"
-            | "multicam" => Self::Timeline(from_value(request)?),
+            | "multicam" => Self::Timeline(input.into_area()?),
             "edit" | "insert" | "take" | "compound" | "clip" | "speed" | "adjustment" => {
-                Self::Edit(from_value(request)?)
+                Self::Edit(input.into_area()?)
             }
             "picture" | "motion" | "keyframes" | "comp" | "effects" | "titles" | "generators"
-            | "plugins" | "looks" => Self::Picture(from_value(request)?),
-            "grade" | "gallery" | "color_group" => Self::Color(from_value(request)?),
+            | "plugins" | "looks" => Self::Picture(input.into_area()?),
+            "grade" | "gallery" | "color_group" => Self::Color(input.into_area()?),
             "automation" | "bus" | "send" | "vca" | "mixer" | "loudness" | "dynamics"
-            | "speakers" => Self::Sound(from_value(request)?),
-            "subtitles" => Self::Subtitles(from_value(request)?),
-            "gui" | "viewer" | "player" | "frame" => Self::Window(from_value(request)?),
-            "render" | "export" | "jobs" => Self::Export(from_value(request)?),
-            _ => Self::Project(from_value(request)?),
+            | "speakers" => Self::Sound(input.into_area()?),
+            "subtitles" => Self::Subtitles(input.into_area()?),
+            "gui" | "viewer" | "player" | "frame" => Self::Window(input.into_area()?),
+            "render" | "export" | "jobs" => Self::Export(input.into_area()?),
+            _ => Self::Project(input.into_area()?),
         })
     }
 
@@ -135,7 +263,9 @@ impl Serialize for Request {
 
 impl<'de> Deserialize<'de> for Request {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Self::parsed(Value::deserialize(d)?).map_err(serde::de::Error::custom)
+        let value = Value::deserialize(d)?;
+        let method = value["method"].as_str().unwrap_or_default().to_owned();
+        Self::parsed(&method, ParseInput::Json(value)).map_err(serde::de::Error::custom)
     }
 }
 

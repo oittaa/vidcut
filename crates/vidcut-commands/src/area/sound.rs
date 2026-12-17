@@ -600,6 +600,48 @@ pub enum SoundCommand {
 }
 
 impl Area for SoundCommand {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::SpeakersList {} => "speakers.list",
+            Self::SpeakersSet { .. } => "speakers.set",
+            Self::SpeakersJoin { .. } => "speakers.join",
+            Self::SpeakersLink { .. } => "speakers.link",
+            Self::SpeakersAssign { .. } => "speakers.assign",
+            Self::SpeakersMatch { .. } => "speakers.match",
+            Self::SpeakersReset {} => "speakers.reset",
+            Self::BusList {} => "bus.list",
+            Self::BusAdd { .. } => "bus.add",
+            Self::BusSet { .. } => "bus.set",
+            Self::BusRemove { .. } => "bus.remove",
+            Self::SendAdd { .. } => "send.add",
+            Self::SendSet { .. } => "send.set",
+            Self::SendRemove { .. } => "send.remove",
+            Self::AutomationList { .. } => "automation.list",
+            Self::AutomationButton { .. } => "automation.button",
+            Self::AutomationAdd { .. } => "automation.add",
+            Self::AutomationSet { .. } => "automation.set",
+            Self::AutomationRemove { .. } => "automation.remove",
+            Self::AutomationNudge { .. } => "automation.nudge",
+            Self::AutomationTrim { .. } => "automation.trim",
+            Self::AutomationDraw { .. } => "automation.draw",
+            Self::AutomationCopy { .. } => "automation.copy",
+            Self::AutomationCut { .. } => "automation.cut",
+            Self::AutomationPaste { .. } => "automation.paste",
+            Self::AutomationRecord { .. } => "automation.record",
+            Self::AutomationClear { .. } => "automation.clear",
+            Self::VcaList {} => "vca.list",
+            Self::VcaAssign { .. } => "vca.assign",
+            Self::VcaSet { .. } => "vca.set",
+            Self::DynamicsPresetsList {} => "dynamics.presets.list",
+            Self::DynamicsPresetsSave { .. } => "dynamics.presets.save",
+            Self::DynamicsPresetsDelete { .. } => "dynamics.presets.delete",
+            Self::MixerPreview { .. } => "mixer.preview",
+            Self::LoudnessGet {} => "loudness.get",
+            Self::LoudnessSet { .. } => "loudness.set",
+            Self::LoudnessReset {} => "loudness.reset",
+        }
+    }
+
     fn is_live(&self) -> bool {
         matches!(
             self,

@@ -613,6 +613,44 @@ if [[ -n "$open_values" ]]; then
   exit 1
 fi
 
+step "Request::method uses no serde_json"
+method_json=$(
+  LC_ALL=C awk '
+    /^impl Request \{/ { in_impl = 1; next }
+    in_impl && /^\}/ { in_impl = 0 }
+    in_impl && /^    pub fn method\(/ { in_fn = 1; seen = 1 }
+    in_fn && /serde_json/ { printf "%s:%d:%s\n", FILENAME, FNR, $0 }
+    in_fn && /^    \}/ { in_fn = 0 }
+    END { if (!seen) printf "%s: missing Request::method\n", FILENAME }
+  ' crates/vidcut-commands/src/protocol.rs
+)
+if [[ -n "$method_json" ]]; then
+  echo "Request::method must not use serde_json:" >&2
+  printf '%s\n' "$method_json" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "IPC server reads commands without serde_json::Value"
+ipc_value=$(
+  LC_ALL=C awk '
+    /^fn answer[<(]/ { in_answer = 1; seen = 1 }
+    in_answer && /^\}/ { in_answer = 0 }
+    /(^|[^A-Za-z0-9_])(from_json|serde_json::from_[a-z_]+|from_str|from_slice|from_reader)[ \t]*\(|(^|[^A-Za-z0-9_])json!/ {
+      printf "%s:%d:%s\n", FILENAME, FNR, $0
+      next
+    }
+    in_answer && /(^|[^A-Za-z0-9_])Value([^A-Za-z0-9_]|$)/ && !/Option<(serde_json::)?Value>/ {
+      printf "%s:%d:%s\n", FILENAME, FNR, $0
+    }
+    END { if (!seen) printf "%s: missing fn answer\n", FILENAME }
+  ' crates/vidcut-engine/src/ipc/server.rs
+)
+if [[ -n "$ipc_value" ]]; then
+  echo "IPC server must not read commands into serde_json::Value:" >&2
+  printf '%s\n' "$ipc_value" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "docs: names and links"
 scripts/check-docs.sh
 

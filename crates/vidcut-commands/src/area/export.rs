@@ -151,6 +151,30 @@ impl ExportCommand {
 }
 
 impl Area for ExportCommand {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::ExportPlan(_) => "export.plan",
+            Self::ExportStart(_) => "export.start",
+            Self::RenderAdd(_) => "render.add",
+            Self::RenderUpdate { .. } => "render.update",
+            Self::RenderList { .. } => "render.list",
+            Self::RenderStart { .. } => "render.start",
+            Self::RenderRemove { .. } => "render.remove",
+            Self::RenderMove { .. } => "render.move",
+            Self::RenderRename { .. } => "render.rename",
+            Self::RenderClear { .. } => "render.clear",
+            Self::RenderClearStatus { .. } => "render.clear_status",
+            Self::RenderEnded { .. } => "render.ended",
+            Self::JobsList {} => "jobs.list",
+            Self::JobsGet { .. } => "jobs.get",
+            Self::JobsCancel { .. } => "jobs.cancel",
+            Self::JobsPause { .. } => "jobs.pause",
+            Self::JobsResume { .. } => "jobs.resume",
+            Self::JobsRewind { .. } => "jobs.rewind",
+            Self::JobsWait { .. } => "jobs.wait",
+        }
+    }
+
     fn is_live(&self) -> bool {
         matches!(
             self,
@@ -181,6 +205,16 @@ impl Area for ExportCommand {
             | Self::RenderAdd(p)
             | Self::RenderUpdate { export: p, .. } => vec![&mut p.output],
             _ => Vec::new(),
+        }
+    }
+
+    fn clip_ids(&self, out: &mut Vec<ClipId>) {
+        match self {
+            Self::ExportPlan(p)
+            | Self::ExportStart(p)
+            | Self::RenderAdd(p)
+            | Self::RenderUpdate { export: p, .. } => out.extend_from_slice(&p.clips),
+            _ => {}
         }
     }
 }

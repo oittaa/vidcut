@@ -4,9 +4,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::export::ExportSettings;
+use vidcut_project::model::ClipId;
 use vidcut_project::speech::SpeechService;
 
-use crate::area::Area;
+use crate::area::{Area, push_clip_ref, push_clip_refs};
 use crate::defaults::one;
 use crate::types::{
     CacheDelete, ClipAttribute, ClipRef, PasteKeyTiming, ProjectSet, RegisterScope,
@@ -544,6 +545,62 @@ pub enum ProjectCommand {
 }
 
 impl Area for ProjectCommand {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::ProjectGet {} => "project.get",
+            Self::ProjectSummary {} => "project.summary",
+            Self::ProjectSet(_) => "project.set",
+            Self::ProjectCreate { .. } => "project.create",
+            Self::CacheStatus {} => "cache.status",
+            Self::CacheRender {} => "cache.render",
+            Self::CacheDelete { .. } => "cache.delete",
+            Self::CacheList {} => "cache.list",
+            Self::CacheClear { .. } => "cache.clear",
+            Self::Probe { .. } => "probe",
+            Self::RegistersList { .. } => "registers.list",
+            Self::RegistersSave { .. } => "registers.save",
+            Self::RegistersPaste { .. } => "registers.paste",
+            Self::RegistersClear { .. } => "registers.clear",
+            Self::PresetsList {} => "presets.list",
+            Self::PresetsGet { .. } => "presets.get",
+            Self::PresetsSave { .. } => "presets.save",
+            Self::PresetsDelete { .. } => "presets.delete",
+            Self::PresetsExport { .. } => "presets.export",
+            Self::PresetsImport { .. } => "presets.import",
+            Self::LutsList {} => "luts.list",
+            Self::EncodersList { .. } => "encoders.list",
+            Self::DecodersList {} => "decoders.list",
+            Self::ModelsList {} => "models.list",
+            Self::ModelsCheck { .. } => "models.check",
+            Self::PreferencesGet {} => "preferences.get",
+            Self::PreferencesSet(_) => "preferences.set",
+            Self::PreferencesReset {} => "preferences.reset",
+            Self::KeysList { .. } => "keys.list",
+            Self::KeysSet { .. } => "keys.set",
+            Self::KeysReset { .. } => "keys.reset",
+            Self::KeysSets {} => "keys.sets",
+            Self::KeysUse { .. } => "keys.use",
+            Self::KeysSave { .. } => "keys.save",
+            Self::KeysDelete { .. } => "keys.delete",
+            Self::KeysExport { .. } => "keys.export",
+            Self::KeysImport { .. } => "keys.import",
+            Self::ServicesSetKey { .. } => "services.set_key",
+            Self::ServicesRemoveKey { .. } => "services.remove_key",
+            Self::HistoryUndo { .. } => "history.undo",
+            Self::HistoryRedo { .. } => "history.redo",
+            Self::HistoryGo { .. } => "history.go",
+            Self::HistoryMark { .. } => "history.mark",
+            Self::HistoryUnmark { .. } => "history.unmark",
+            Self::HistoryRestore { .. } => "history.restore",
+            Self::HistoryGet { .. } => "history.get",
+            Self::Apply { .. } => "apply",
+            Self::ProjectOpen { .. } => "project.open",
+            Self::Schema { .. } => "schema",
+            Self::Doctor {} => "doctor",
+            Self::Reset { .. } => "reset",
+        }
+    }
+
     fn is_live(&self) -> bool {
         matches!(
             self,
@@ -667,6 +724,24 @@ impl Area for ProjectCommand {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    fn clip_ids(&self, out: &mut Vec<ClipId>) {
+        match self {
+            Self::CacheDelete {
+                clips: Some(clips), ..
+            } => push_clip_refs(clips.iter(), out),
+            Self::RegistersSave {
+                clip: Some(clip), ..
+            } => push_clip_ref(clip, out),
+            Self::RegistersPaste { clips, .. } => push_clip_refs(clips.iter(), out),
+            Self::Apply { commands, .. } => {
+                for command in commands {
+                    command.area().clip_ids(out);
+                }
+            }
+            _ => {}
         }
     }
 }
