@@ -328,7 +328,6 @@ Today warnings are printed to the terminal, and they are lost when there is none
 Checked by:
 
 - `check.sh` fails if `println!`, `eprintln!` or `dbg!` is used outside the command line, the log, tests and examples.
-- `check.sh` fails if `VIDCUT_DEBUG` or `VIDCUT_AV_LOG` exists.
 
 ## Step 3: Clip ids are numbers
 
@@ -369,7 +368,7 @@ This step is at least three PRs. First the open timeline stays in its place, the
 
 Checked by:
 
-- `check.sh` fails if `check_in` or `check_out` exists, or if `Project` has a field `tracks` or `nested`.
+- `check.sh` fails if `Project` has a field `tracks` or `nested`.
 - `check.sh` fails if `Project` hands out tracks, marks, markers or subtitles without a `SheetId`.
 - `check.sh` fails if `Timeline` or `Compound` has its own field `tracks`, `marks`, `markers`, `fps`, `drop_frame` or `start_tc`.
 - `check.sh` fails if `Clip` has a field `media`, `compound`, `title`, `generator` or `adjustment`.
@@ -398,7 +397,7 @@ Today a track's id is its place: `V2` becomes `V3` when a track is added below i
 
 Checked by:
 
-- `check.sh` fails if `duck::renamed` or `dynamics::renamed` exists, or if the edit code renumbers tracks.
+- `check.sh` fails if the id of `Track` or `SubtitleTrack` is a `String`.
 
 ## Step 7: A clip's start is kept once
 
@@ -438,7 +437,6 @@ This step changes what vidcut does, so it is a PR of its own. It is called 7b so
 
 Checked by:
 
-- `check.sh` fails if `require_no_timelines` or the message "change only while it has no clips" exists in the code.
 - No program checks that everything keeps its time. The PR says how it was checked, from 25 to 30 fps and from 60 to 24 fps.
 
 ## Step 7c: One way to work out frames
@@ -468,7 +466,6 @@ These must stay right:
 
 Checked by:
 
-- `check.sh` fails if the old calculations or the repair code from step 7b come back. The design names them.
 - No program checks that clips still touch and stay in sync. The PR says how each case above was checked.
 
 ## Step 8: Settings, helpers and system leave the data model
@@ -840,7 +837,6 @@ Once each part has one job, code that is unused or exists twice is easier to fin
 
 - [ ] Code that nothing uses goes.
 - [ ] Code that does the same job in two places becomes one.
-- [ ] Checks in `check.sh` that only ban the name of old code go.
 - [ ] Every part is looked through. The window comes first, because it is the largest.
 - [ ] vidcut works the same as before.
 - [ ] Fewer lines are welcome, but they are not a goal.
