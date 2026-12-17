@@ -60,12 +60,17 @@ pub(super) fn heard_tracks(
     if list.is_empty() {
         return Err(Error::usage("tracks: name at least one track to hear"));
     }
-    if let Some(id) = list.iter().find(|id| p.track(sheet_id, id).is_none()) {
-        return Err(Error::not_found(format!("tracks: no track {id}")));
+    let mut wanted = std::collections::HashSet::with_capacity(list.len());
+    for id in list {
+        let tid = p
+            .tracks(sheet_id)
+            .id_at_place(id)
+            .ok_or_else(|| Error::not_found(format!("tracks: no track {id}")))?;
+        wanted.insert(tid);
     }
     Ok(p.tracks(sheet_id)
         .iter()
-        .filter(|t| list.contains(&t.place()))
+        .filter(|t| wanted.contains(&t.id))
         .map(|t| t.id)
         .collect())
 }
@@ -98,7 +103,7 @@ pub(crate) fn sound_plan(
     for t in q.tracks_mut(sheet_id).heads_mut() {
         t.muted = !heard.contains(&t.id);
         t.solo = false;
-        t.outputs = vec![vidcut_project::model::FIRST_BUS.to_string()];
+        t.outputs = vec![vidcut_project::model::FIRST_BUS];
     }
     vidcut_plan::render::flatten(&q, sheet_id, a, b)
 }

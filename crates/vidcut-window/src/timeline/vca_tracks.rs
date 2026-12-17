@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
 use serde_json::json;
 use vidcut_project::automation::Param;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Project, Vca};
+use vidcut_project::model::{Project, TrackOrVca, Vca, VcaId};
 
 use super::automation::Lane;
 use super::geometry::Scale;
@@ -22,22 +22,14 @@ pub(super) struct VcaTracksUi {
     pub(super) panel_height: Option<f32>,
 }
 
-fn member_count(p: &Project, sheet_id: &SheetId, id: &str) -> usize {
+fn member_count(p: &Project, sheet_id: &SheetId, id: VcaId) -> usize {
     let tracks = p
         .tracks(sheet_id)
         .iter()
-        .filter(|t| t.has_sound() && t.vca.as_deref() == Some(id))
+        .filter(|t| t.has_sound() && t.vca == Some(id))
         .count();
-    let buses = p
-        .buses()
-        .iter()
-        .filter(|b| b.vca.as_deref() == Some(id))
-        .count();
-    let vcas = p
-        .vcas()
-        .iter()
-        .filter(|v| v.vca.as_deref() == Some(id))
-        .count();
+    let buses = p.buses().iter().filter(|b| b.vca == Some(id)).count();
+    let vcas = p.vcas().iter().filter(|v| v.vca == Some(id)).count();
     tracks + buses + vcas
 }
 
@@ -100,7 +92,7 @@ impl Workspace {
         rect: Rect,
         now: f64,
     ) {
-        let id = v.id();
+        let id = TrackOrVca::Vca(v.id);
         let c = theme::colors();
         let painter = ui.painter();
         painter.rect_filled(rect, 0.0, c.panel);
@@ -111,13 +103,12 @@ impl Workspace {
 
         let header_resp = ui.interact(
             rect,
-            ui.scope_id().with(("vca-header", &id)),
+            ui.scope_id().with(("vca-header", v.id)),
             Sense::click(),
         );
         if header_resp.clicked() {
             self.timeline.automation.unpick();
-            self.timeline.automation.focus =
-                self.automation_row(&id).map(|param| (id.clone(), param));
+            self.timeline.automation.focus = self.automation_row(&id).map(|param| (id, param));
         }
         header_resp.context_menu(|ui| {
             self.timeline.automation.clear_item(ui, v.into());
@@ -127,7 +118,7 @@ impl Workspace {
             }
         });
 
-        let above = p.vca_level_at(v.vca.as_deref(), now);
+        let above = p.vca_level_at(v.vca, now);
         let auto = |param: Param| {
             (!p.followed_vca(v).points(param).is_empty())
                 .then(|| Strip::Vca(v).value_at(param, now))
@@ -183,7 +174,7 @@ impl Workspace {
         name_ui.add(egui::Label::new(RichText::new(v.name()).strong()).truncate());
 
         if let Some((frame, r)) = pass.zip(rec_fader.as_ref()) {
-            let grab = ui.make_persistent_id(("vca-held-fader", &id));
+            let grab = ui.make_persistent_id(("vca-held-fader", v.id));
             let own = r.value.or(fader_auto).unwrap_or(v.volume_db);
             let shown = shown_fader(own, fader_above);
             let mut value = ui.data(|d| d.get_temp::<f64>(grab)).unwrap_or(shown);
@@ -232,7 +223,7 @@ impl Workspace {
             false => egui::Button::selectable(false, s_text),
         };
         if ui.put(s_rect, s_btn).clicked() {
-            self.send("vca.set", json!({ "vca": id, "solo": !v.solo }));
+            self.send("vca.set", json!({ "vca": v.id, "solo": !v.solo }));
         }
 
         match (pass.zip(rec_mute.as_ref()), mute_auto) {
@@ -271,7 +262,7 @@ impl Workspace {
                     )
                     .clicked()
                 {
-                    self.send("vca.set", json!({ "vca": id, "muted": !v.muted }));
+                    self.send("vca.set", json!({ "vca": v.id, "muted": !v.muted }));
                 }
             }
         }
@@ -284,17 +275,17 @@ impl Workspace {
                 let arm = RichText::new("Arm").small();
                 if ui.selectable_label(v.automation_armed, arm).clicked() {
                     let armed = !v.automation_armed;
-                    self.send("vca.set", json!({ "vca": id, "automation_armed": armed }));
+                    self.send("vca.set", json!({ "vca": v.id, "automation_armed": armed }));
                 }
             } else {
-                let n = member_count(p, sheet_id, &id);
+                let n = member_count(p, sheet_id, v.id);
                 let summary = match n {
                     1 => "1 strip".to_string(),
                     _ => format!("{n} strips"),
                 };
                 ui.label(dim(summary));
-                if let Some(parent) = v.vca.as_deref().and_then(Vca::number_of) {
-                    ui.label(RichText::new(Vca::new(parent).name()).small().color(c.ok));
+                if let Some(parent) = v.vca {
+                    ui.label(RichText::new(parent.name()).small().color(c.ok));
                 }
             }
         });
@@ -311,7 +302,7 @@ impl Workspace {
         playhead: f64,
         playhead_color: Color32,
     ) {
-        let id = v.id();
+        let id = TrackOrVca::Vca(v.id);
         let c = theme::colors();
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, c.panel_dark);
@@ -322,7 +313,7 @@ impl Workspace {
             self.paint_vca_automation(&painter, p, v, &lane, rect);
             let resp = ui.interact(
                 rect,
-                ui.scope_id().with(("vca-lane", &id)),
+                ui.scope_id().with(("vca-lane", v.id)),
                 Sense::click_and_drag(),
             );
             let view = &mut self.timeline.automation;
@@ -334,7 +325,7 @@ impl Workspace {
             }
             self.lane_pointer(ui, &resp, p, &lane);
         } else {
-            let resp = ui.interact(rect, ui.scope_id().with(("vca-lane", &id)), Sense::click());
+            let resp = ui.interact(rect, ui.scope_id().with(("vca-lane", v.id)), Sense::click());
             if resp.clicked() {
                 self.timeline.automation.unpick();
                 self.timeline.automation.focus = None;

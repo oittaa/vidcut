@@ -172,7 +172,14 @@ impl Edits for Answers {
         tracks: &[String],
         present: &dyn Fn(&Media) -> bool,
     ) -> Vec<IndexRow> {
-        ops::index::rows(p, sheet_id, filter, tracks, present)
+        let ids: Vec<_> = tracks
+            .iter()
+            .filter_map(|t| p.tracks(sheet_id).id_at_place(t))
+            .collect();
+        if !tracks.is_empty() && ids.is_empty() {
+            return Vec::new();
+        }
+        ops::index::rows(p, sheet_id, filter, &ids, present)
     }
 
     fn slide_room(
@@ -202,7 +209,8 @@ impl Edits for Answers {
         track: &str,
         at: i64,
     ) -> Option<(i64, i64)> {
-        ops::dissolve_room(p, sheet_id, track, at)
+        let id = p.tracks(sheet_id).id_at_place(track)?;
+        ops::dissolve_room(p, sheet_id, id, at)
     }
 
     fn dissolve_sides(
@@ -213,7 +221,8 @@ impl Edits for Answers {
         at: i64,
         shape: Shape,
     ) -> Option<(i64, i64)> {
-        ops::dissolve_sides(p, sheet_id, track, at, shape)
+        let id = p.tracks(sheet_id).id_at_place(track)?;
+        ops::dissolve_sides(p, sheet_id, id, at, shape)
     }
 
     fn sound_paired(

@@ -3,7 +3,9 @@ use vidcut_commands::GeneratorSettings;
 use vidcut_project::generators::{Axis, checked_center, name};
 use vidcut_project::keyframes::put_value;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, ClipSource, Generator, GeneratorKind, Gradient, Project};
+use vidcut_project::model::{
+    ClipId, ClipSource, Generator, GeneratorKind, Gradient, Project, TrackSlot,
+};
 
 use super::titles::add_block;
 use vidcut_project::lookup::subtitles::checked_color;
@@ -113,7 +115,7 @@ pub fn source_of(kind: Option<GeneratorKind>, s: &GeneratorSettings) -> Result<O
 pub fn add(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: Option<&str>,
+    track: Option<TrackSlot>,
     start: i64,
     duration: i64,
     generator: Generator,

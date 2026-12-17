@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
-use vidcut_project::model::{ClipId, CueId, Project};
+use vidcut_project::model::Project;
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
@@ -136,14 +136,12 @@ fn a_ripple_delete_takes_place_where_the_clip_was() {
 #[test]
 fn a_moved_clip_is_where_its_step_happened() {
     let mut f = trimmed();
+    let (c3, c4) = (f.v1()[1].0, f.track("A1")[1].0);
     f.ok(req(
         "edit.move",
-        json!({"clips": "c3", "to": 200, "mode": "overwrite"}),
+        json!({"clips": c3, "to": 200, "mode": "overwrite"}),
     ));
-    assert_eq!(
-        steps(&mut f).undo().unwrap().clips,
-        [ClipId::new(3), ClipId::new(4)]
-    );
+    assert_eq!(steps(&mut f).undo().unwrap().clips, [c3, c4]);
 }
 
 #[test]
@@ -294,17 +292,11 @@ fn undoing_a_cue_edit_restores_its_previous_text() {
         "subtitles.add",
         json!({"text": "Hello", "at": "0f", "duration": "24f"}),
     ));
-    f.ok(req(
-        "subtitles.set",
-        json!({"cue": "q1", "text": "Updated"}),
-    ));
+    let q1 = f.editor.project().subtitles(&f.sheet())[0].cues[0].id;
+    f.ok(req("subtitles.set", json!({"cue": q1, "text": "Updated"})));
     f.ok(req("history.undo", json!({})));
     assert_eq!(
-        f.editor
-            .project()
-            .cue(&f.sheet(), CueId::new(1))
-            .unwrap()
-            .text,
+        f.editor.project().cue(&f.sheet(), q1).unwrap().text,
         "Hello"
     );
 }

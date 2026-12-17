@@ -2,7 +2,7 @@ use crate::test_support::Fixture;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_project::model::ClipId;
-use vidcut_project::model::{MediaId, TimelineId};
+use vidcut_project::model::TimelineId;
 
 fn req(method: &str, params: Value) -> Value {
     json!({"method": method, "params": params})
@@ -72,10 +72,10 @@ fn a_media_replace_takes_the_sound_of_the_compound_clip() {
     nest(&mut f, &[a]);
     let replace = json!({"media": "m1", "range": "0f..10f", "at": 5});
     f.ok(req("edit.ripple_overwrite", replace));
-    assert_eq!(
-        f.track("A1"),
-        vec![crate::test_support::row(ClipId::new(6), 0, 10, 0)]
-    );
+    let a1 = f.track("A1");
+    assert_eq!(a1.len(), 1);
+    assert_eq!(a1[0].0.to_string(), "c6");
+    assert_eq!(a1, vec![crate::test_support::row(a1[0].0, 0, 10, 0)]);
 }
 
 #[test]
@@ -1170,14 +1170,14 @@ fn open_clip_refuses_already_open_sequence_id() {
         .clip(&f.sheet(), hosts[0])
         .unwrap()
         .cloned();
-    inner.id = ClipId::new(99);
     inner.start = 40;
     f.ok(req("compound.open", json!({"clip": hosts[0]})));
     let mut proj = f.editor.project().clone();
+    let inner_id = proj.alloc_clip_id();
+    inner.id = inner_id;
     proj.tracks_mut(&proj.open_sheet()).clips_mut(0).push(inner);
     let proj_sheet = &proj.open_sheet();
-    let e =
-        vidcut_edit::ops::compound::open_clip(&mut proj, proj_sheet, ClipId::new(99)).unwrap_err();
+    let e = vidcut_edit::ops::compound::open_clip(&mut proj, proj_sheet, inner_id).unwrap_err();
     assert!(e.message.contains("already open"));
 }
 
@@ -1268,10 +1268,8 @@ fn compound_sound_honors_inner_track_solo() {
     let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 10).unwrap();
     let inner = plan.audio[0][0].mix().expect("an inner mix");
     assert_eq!(inner.audio.len(), 1);
-    assert_eq!(
-        inner.audio[0][0].file().map(|f| f.media),
-        Some(MediaId::new(1))
-    );
+    let m1 = f.editor.project().media.iter().next().unwrap().id;
+    assert_eq!(inner.audio[0][0].file().map(|f| f.media), Some(m1));
 }
 
 #[test]
@@ -1732,10 +1730,8 @@ fn cross_rate_compound_conforms_on_playback_and_decompose() {
     f.ok(req("edit.decompose", json!({"clips": [host]})));
     let p = f.editor.project();
     assert_eq!(p.tracks(&p.open_sheet()).at(0).clips.len(), 1);
-    assert_eq!(
-        p.tracks(&p.open_sheet()).at(0).clips[0].media(),
-        Some(MediaId::new(1))
-    );
+    let m1 = p.media.iter().next().unwrap().id;
+    assert_eq!(p.tracks(&p.open_sheet()).at(0).clips[0].media(), Some(m1));
     assert_eq!(p.tracks(&p.open_sheet()).at(0).clips[0].duration, 50);
     assert_eq!(
         vidcut_edit::validate::violations(p, &p.open_sheet()),
@@ -2029,7 +2025,7 @@ fn cross_project_paste_allocates_fresh_compound_id_without_future_collision() {
     }
     let hosts = nest(&mut a, &[last]);
     let src_kid = a.editor.project().compounds[0].id;
-    assert_eq!(src_kid, TimelineId::new(2));
+    assert_eq!(src_kid.to_string(), "t2");
     let copied = a.ok(req("edit.copy", json!({"clips": [hosts[0]]})));
 
     let mut b = Fixture::new(&[(4.0, true)]);
@@ -2500,9 +2496,10 @@ fn create_timeline_using_selected_clips_mixes_timelines_compounds_and_media() {
         (v1[1].compound(), v1.at(1).start, v1[1].duration),
         (Some(kid), 30, 20)
     );
+    let m1 = f.editor.project().media.iter().next().unwrap().id;
     assert_eq!(
         (v1[2].media(), v1.at(2).start, v1[2].duration),
-        (Some(MediaId::new(1)), 50, 15)
+        (Some(m1), 50, 15)
     );
     assert_eq!(
         vidcut_edit::validate::violations(f.editor.project(), &f.sheet()),
@@ -2577,10 +2574,8 @@ fn mark_clip_and_match_frame_on_nested_timelines() {
         true,
     )
     .unwrap();
-    assert_eq!(
-        leaf.opens,
-        vidcut_edit::ops::match_frame::Opens::Media(vidcut_project::model::MediaId::new(1))
-    );
+    let m1 = f.editor.project().media.iter().next().unwrap().id;
+    assert_eq!(leaf.opens, vidcut_edit::ops::match_frame::Opens::Media(m1));
     assert_eq!(leaf.frame, 22);
 
     let k2 = f.editor.project().played(t2).unwrap();

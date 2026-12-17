@@ -127,7 +127,7 @@ fn compounds(p: &Project, v: &mut Vec<String>) {
         if p.find_timeline(k.id).is_some() {
             v.push(format!("compound {} has the id of a timeline", k.id));
         }
-        if !(1..p.next_id.timeline).contains(&k.id.number()) {
+        if !p.next_id.allocated_timeline(k.id) {
             v.push(format!(
                 "compound id {} is not t1 to t{}",
                 k.id,
@@ -736,11 +736,11 @@ fn heads(p: &Project, sheet_id: &SheetId, v: &mut Vec<String>) {
             && let Err(e) = vidcut_project::dynamics::checked_bus_strip(
                 tracks,
                 &buses,
-                &b.id(),
+                b.id,
                 d.sidechain.source.as_ref(),
             )
         {
-            v.push(format!("bus {}: {}", b.id(), e.message));
+            v.push(format!("bus {}: {}", b.id, e.message));
         }
     }
     for (i, t) in tracks.iter().enumerate() {
@@ -764,7 +764,7 @@ fn heads(p: &Project, sheet_id: &SheetId, v: &mut Vec<String>) {
         {
             v.push(format!("track {id}: {why}"));
         }
-        if let Some(vca) = &t.vca
+        if let Some(vca) = t.vca
             && vidcut_project::model::Vca::position(p.vcas(), vca).is_none()
         {
             v.push(format!(
@@ -790,7 +790,12 @@ fn heads(p: &Project, sheet_id: &SheetId, v: &mut Vec<String>) {
             v.push(format!("video track {id} has layers"));
         }
     }
-    if p.compound_path.is_empty() && p.track(sheet_id, "V1").is_none() {
+    if p.compound_path.is_empty()
+        && !p
+            .tracks(sheet_id)
+            .iter()
+            .any(|t| t.kind == TrackKind::Video)
+    {
         v.push("no track V1".into());
     }
     if let (Some(i), Some(o)) = (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out)
@@ -856,8 +861,7 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
         if !ids.insert(g.id) {
             v.push(format!("duplicate color group {}", g.id));
         }
-        let n = g.id.number();
-        if n == 0 || n >= p.next_id.color_group {
+        if !p.next_id.allocated_color_group(g.id) {
             v.push(format!(
                 "color group id {} is not cg1 to cg{}",
                 g.id,
@@ -927,8 +931,7 @@ fn albums(p: &Project, v: &mut Vec<String>) {
         if !ids.insert(a.id) {
             v.push(format!("duplicate album {}", a.id));
         }
-        let n = a.id.project();
-        if n.is_none_or(|n| n == 0 || n >= p.next_id.album) {
+        if !p.next_id.allocated_album(a.id) {
             v.push(format!(
                 "album id {} is not a1 to a{}",
                 a.id,
@@ -951,8 +954,7 @@ fn stills(p: &Project, v: &mut Vec<String>) {
         if p.album(s.album).is_none() {
             v.push(format!("still {} is in unknown album {}", s.id, s.album));
         }
-        let n = s.id.project();
-        if n.is_none_or(|n| n == 0 || n >= p.next_id.still) {
+        if !p.next_id.allocated_still(s.id) {
             v.push(format!(
                 "still id {} is not s1 to s{}",
                 s.id,
@@ -1085,7 +1087,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         if !ids.insert(t.id) {
             v.push(format!("duplicate timeline {}", t.id));
         }
-        if !(1..p.next_id.timeline).contains(&t.id.number()) {
+        if !p.next_id.allocated_timeline(t.id) {
             v.push(format!(
                 "timeline id {} is not t1 to t{}",
                 t.id,

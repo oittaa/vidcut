@@ -773,7 +773,7 @@ impl Typing {
 mod tests {
     use super::{Laid, Typing, part_bounds};
     use eframe::egui::{Key, Modifiers, Pos2, Rect, pos2};
-    use vidcut_project::model::{ClipId, TitlePart};
+    use vidcut_project::model::{NextIds, TitlePart};
 
     fn empty_laid() -> Laid {
         Laid::new(
@@ -787,7 +787,7 @@ mod tests {
 
     #[test]
     fn tab_key_inserts_tab_in_title_edit() {
-        let mut typing = Typing::new(ClipId::new(1), None);
+        let mut typing = Typing::new(NextIds::first().alloc_clip(), None);
         typing.to(1, false);
         let mut text = "AB".to_string();
         let done = typing.key(&mut text, &empty_laid(), Key::Tab, Modifiers::NONE);
@@ -800,7 +800,7 @@ mod tests {
     fn lower_third_upper_line_edit_stays_inside_upper_line() {
         let mut text = "TITLE\nSample".to_string();
         assert_eq!(part_bounds(&text, Some(TitlePart::Upper)), (0, 5));
-        let mut typing = Typing::line(ClipId::new(1), TitlePart::Upper, None);
+        let mut typing = Typing::line(NextIds::first().alloc_clip(), TitlePart::Upper, None);
         typing.to(5, false);
         let laid = empty_laid();
         typing.key(&mut text, &laid, Key::Delete, Modifiers::NONE);
@@ -818,7 +818,7 @@ mod tests {
     fn lower_third_lower_line_edit_stays_inside_lower_line() {
         let mut text = "TITLE\nSample".to_string();
         assert_eq!(part_bounds(&text, Some(TitlePart::Lower)), (6, 12));
-        let mut typing = Typing::line(ClipId::new(1), TitlePart::Lower, None);
+        let mut typing = Typing::line(NextIds::first().alloc_clip(), TitlePart::Lower, None);
         typing.to(6, false);
         let laid = empty_laid();
         typing.key(&mut text, &laid, Key::Backspace, Modifiers::NONE);

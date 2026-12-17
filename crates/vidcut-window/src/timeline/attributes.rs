@@ -335,7 +335,9 @@ mod tests {
             ripple: true,
             hide: true,
         };
-        let clips = vec![ClipId::new(2)];
+        let mut ids = vidcut_project::model::NextIds::first();
+        let _ = ids.alloc_clip();
+        let clips = vec![ids.alloc_clip()];
         assert_eq!(
             instant_paste(Some(&choice), 3, &clips),
             Some(json!({

@@ -12,7 +12,7 @@ use vidcut_commands::{Envelope, LayoutPreset, Page};
 use vidcut_core::Store;
 use vidcut_engine::live;
 use vidcut_engine::system;
-use vidcut_project::model::{Clip, ClipAudio, MediaId, Project, Track, TrackId, TrackKind};
+use vidcut_project::model::{Clip, ClipAudio, MediaId, Project, Track, TrackKind};
 use vidcut_settings::layouts;
 
 #[path = "gui_speed/edits.rs"]
@@ -224,10 +224,11 @@ fn make(project: &Path) -> Result<String> {
         .collect();
     let video = LANES.iter().map(|_| TrackKind::Video);
     let audio = (LANES.iter().filter_map(|l| l.audio)).map(|_| TrackKind::Audio);
-    *p.tracks_mut(&p.open_sheet()) = (video.chain(audio).zip(1..))
-        .map(|(kind, n)| Track::new(TrackId::new(n), kind))
-        .collect::<Vec<_>>()
-        .into();
+    let tracks: Vec<Track> = video
+        .chain(audio)
+        .map(|kind| Track::new(p.alloc_track_id(), kind))
+        .collect();
+    *p.tracks_mut(&p.open_sheet()) = tracks.into();
     fill(&mut p, &sources)?;
     let p = mix::dressed(p, project)?;
     for side in ["-wal", "-shm"] {

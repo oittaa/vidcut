@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use vidcut_project::model::MediaId;
 
 use serde_json::json;
 
@@ -55,7 +54,9 @@ fn dry_run_reports_the_path_without_saving_it() {
     assert!(
         f.editor
             .project()
-            .media(MediaId::new(1))
+            .media
+            .iter()
+            .next()
             .unwrap()
             .proxy
             .is_none()
@@ -123,7 +124,10 @@ fn use_proxies_replaces_video_even_when_project_use_proxies_is_off() {
         |_| true,
         |_, _| false,
     );
-    assert_eq!(used, vec![MediaId::new(1)]);
+    assert_eq!(
+        used,
+        vec![f.editor.project().media.iter().next().unwrap().id]
+    );
     match &plan.video[0] {
         VideoPiece::Source {
             path,
@@ -167,7 +171,8 @@ fn use_proxies_skips_stale_proxy() {
     f.ok(req("proxy.generate", json!({"media": "m1"})));
     f.append("m1", 0, 25);
     let mut p = f.editor.project().clone();
-    p.media.get_mut(MediaId::new(1)).unwrap().size += 1;
+    let m1 = p.media.iter().next().unwrap().id;
+    p.media.get_mut(m1).unwrap().size += 1;
     let mut plan = flatten(&p, &p.open_sheet(), 0, 25).unwrap();
     let used = vidcut_plan::preview::use_proxies(
         &mut plan,
@@ -197,7 +202,10 @@ fn use_proxies_replaces_sources_inside_compound_clip() {
         |_| true,
         |_, _| false,
     );
-    assert_eq!(used, vec![MediaId::new(1)]);
+    assert_eq!(
+        used,
+        vec![f.editor.project().media.iter().next().unwrap().id]
+    );
     assert!(
         plan.video[0].layers().into_iter().any(
             |(p, _)| matches!(p, VideoPiece::Source { path, .. } if **path == *proxy_path("m1"))

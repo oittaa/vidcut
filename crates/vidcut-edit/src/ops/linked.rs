@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
-use super::{Source, clear_range, ensure_sound_track, place, split_at, tracks};
+use super::{Source, clear_range, ensure_sound_number, place, split_at, tracks};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::MoveMode;
 use vidcut_project::lookup::linked::{beside, fixes, offset, others};
@@ -358,16 +358,17 @@ fn rows(
     sheet_id: &SheetId,
     src: &Source,
     base: i64,
-    lead: Option<&str>,
+    lead: Option<usize>,
     parts: Vec<Part>,
-) -> Result<Vec<(String, Part)>> {
-    let mut out: Vec<(String, Part)> = Vec::new();
+) -> Result<Vec<(usize, Part)>> {
+    let audio_len = p.tracks_of(sheet_id, TrackKind::Audio).len();
+    let mut out: Vec<(usize, Part)> = Vec::new();
     for part in parts {
         let row = match src.sound_rows.get(&part.row) {
             Some(None) => continue,
-            Some(Some(row)) => row.clone(),
+            Some(Some(row)) => *row,
             None => match base + part.row as i64 {
-                n if n >= 1 => format!("A{n}"),
+                n if n >= 1 => n as usize,
                 _ => {
                     return Err(Error::usage(format!(
                         "A{} of the source has no audio track: name one in source_tracks",
@@ -376,20 +377,20 @@ fn rows(
                 }
             },
         };
-        if lead == Some(row.as_str()) {
+        if lead == Some(row) {
             return Err(Error::usage(format!(
-                "A{} of the source goes on {row}, the track of the edit",
+                "A{} of the source goes on A{row}, the track of the edit",
                 part.row + 1
             )));
         }
         if let Some((_, twin)) = out.iter().find(|(r, _)| *r == row) {
             return Err(Error::usage(format!(
-                "A{} and A{} of the source both go on {row}",
+                "A{} and A{} of the source both go on A{row}",
                 twin.row + 1,
                 part.row + 1
             )));
         }
-        if src.fixed_tracks && p.track(sheet_id, &row).is_none() && row != "A1" {
+        if src.fixed_tracks && row > audio_len && row != 1 {
             continue;
         }
         out.push((row, part));
@@ -447,7 +448,7 @@ fn place_sounds(
         {
             let c = p.tracks_mut(sheet_id).clips_mut(ti).remove(ci);
             let format = super::sound_format(p, &c);
-            ti = ensure_sound_track(p, sheet_id, &format!("A{n}"), format)?;
+            ti = ensure_sound_number(p, sheet_id, n, format)?;
             unlocked(p, sheet_id, ti)?;
             clear_range(p, sheet_id, ti, c.start, c.end());
             place(p, sheet_id, ti, c);
@@ -459,8 +460,8 @@ fn place_sounds(
             true => n as i64,
             false => p.tracks(sheet_id).at(ti).number() as i64 - lead as i64,
         };
-        let own = (!c.video).then(|| p.tracks(sheet_id).at(ti).place());
-        let parts = rows(p, sheet_id, src, base, own.as_deref(), parts)?;
+        let own = (!c.video).then(|| p.tracks(sheet_id).at(ti).number());
+        let parts = rows(p, sheet_id, src, base, own, parts)?;
         if parts.is_empty() {
             continue;
         }
@@ -468,7 +469,7 @@ fn place_sounds(
         p.tracks_mut(sheet_id).clip_mut(ti, ci).link = Some(link);
         for (row, part) in parts {
             let (mut s, format) = (part.clip, part.format);
-            let ai = ensure_sound_track(p, sheet_id, &row, format)?;
+            let ai = ensure_sound_number(p, sheet_id, row, format)?;
             unlocked(p, sheet_id, ai)?;
             s.id = p.alloc_clip_id();
             s.link = Some(link);

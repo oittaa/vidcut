@@ -1,6 +1,5 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vidcut_project::model::MediaId;
 
 use crate::test_support::Fixture;
 use vidcut_commands::IndexFilter;
@@ -8,7 +7,7 @@ use vidcut_edit::ops::markers_pdf::{ThumbRgb, render};
 use vidcut_project::lookup::index::MarkerRow;
 use vidcut_project::lookup::tracks::{denoise_latency_samples, track_latency_samples};
 use vidcut_project::model::{
-    AudioInfo, ClipId, Insert, MarkerId, MediaInfo, NoiseReduction, TrackId, TrackKind,
+    AudioInfo, BusOrTrack, ClipId, Insert, MediaInfo, NextIds, NoiseReduction, TrackKind,
 };
 use vidcut_project::time::Rational;
 use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout, Preferences};
@@ -278,11 +277,11 @@ fn track_move_reorders_video_tracks_while_keeping_fixed_ids() {
     f.ok(req("track.move", json!({ "track": "V1", "to": "V2" })));
     assert_eq!(
         f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].media(),
-        Some(MediaId::new(2))
+        Some(f.editor.project().media.iter().nth(1).unwrap().id)
     );
     assert_eq!(
         f.editor.project().track(&f.sheet(), "V2").unwrap().clips[0].media(),
-        Some(MediaId::new(1))
+        Some(f.editor.project().media.iter().next().unwrap().id)
     );
 }
 
@@ -307,11 +306,11 @@ fn track_move_reorders_audio_tracks_and_remaps_duck_and_monitor() {
     f.ok(req("track.move", json!({ "track": "A1", "to": "A2" })));
     assert_eq!(
         f.editor.project().track(&f.sheet(), "A1").unwrap().clips[0].media(),
-        Some(MediaId::new(2))
+        Some(f.editor.project().media.iter().nth(1).unwrap().id)
     );
     assert_eq!(
         f.editor.project().track(&f.sheet(), "A2").unwrap().clips[0].media(),
-        Some(MediaId::new(1))
+        Some(f.editor.project().media.iter().next().unwrap().id)
     );
     let p = f.editor.project();
     let tracks = p.tracks(&f.sheet());
@@ -354,15 +353,16 @@ fn monitor_track_gates_timeline_monitor_and_routes_plan_audio() {
     let p = f.editor.project();
     let monitor = (p.monitor_track(&f.sheet())).and_then(|m| p.tracks(&f.sheet()).place_of(m));
     assert_eq!(monitor.as_deref(), Some("A1"));
-    let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 25).unwrap();
-    assert!(plan.buses.iter().any(|b| b.id == "A1"));
+    let a1 = p.track(&f.sheet(), "A1").unwrap().id;
+    let plan = vidcut_plan::render::flatten(p, &f.sheet(), 0, 25).unwrap();
+    assert!(plan.buses.iter().any(|b| b.id == BusOrTrack::Track(a1)));
     f.ok(req("track.set", json!({ "track": "A1", "monitor": false })));
     assert_eq!(f.editor.project().monitor_track(&f.sheet()), None);
 }
 
 #[test]
 fn track_latency_samples_sums_enabled_noise_reduction_inserts() {
-    let mut t = vidcut_project::model::Track::new(TrackId::new(1), TrackKind::Audio);
+    let mut t = vidcut_project::model::Track::new(NextIds::first().alloc_track(), TrackKind::Audio);
     let active = NoiseReduction {
         on: true,
         threshold_db: 12.0,
@@ -491,7 +491,7 @@ fn markers_pdf_embeds_compressed_rgb_thumbnail_and_paginates_many_rows() {
     let rows: Vec<MarkerRow> = (1..=14)
         .map(|n| MarkerRow {
             number: n,
-            id: MarkerId::new(n as u64),
+            id: p.alloc_marker_id(),
             name: format!("Marker {n}"),
             color: "blue".into(),
             note: String::new(),
@@ -626,7 +626,7 @@ fn insert_at_remaps_timeline_monitor_without_violations() {
     assert_eq!(
         p.timeline()
             .and_then(|tl| tl.sheet.tracks.write_strip(tl.monitor.as_ref()?)),
-        Some("A3".to_string())
+        Some("A3".into())
     );
     assert!(vidcut_edit::validate::violations(&p, &p.open_sheet()).is_empty());
 }
@@ -798,7 +798,8 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
     ));
     let mut p = f.editor.project().clone();
     let mut layered = p.tracks(&p.open_sheet()).at(1).clips.at(0).cloned();
-    layered.id = ClipId::new(99);
+    let layered_id = p.alloc_clip_id();
+    layered.id = layered_id;
     p.tracks_mut(&p.open_sheet())
         .track_mut(1)
         .insert_layer(0, vec![layered]);
@@ -815,14 +816,14 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
         &mut ed,
         req(
             "markers.add",
-            json!({ "clip": "c99", "at": "15f", "name": "LayerMark" }),
+            json!({ "clip": layered_id, "at": "15f", "name": "LayerMark" }),
         ),
     )
     .result["marker"]
         .as_str()
         .unwrap()
         .to_string();
-    let listed = run(&mut ed, req("markers.list", json!({ "clip": "c99" }))).result;
+    let listed = run(&mut ed, req("markers.list", json!({ "clip": layered_id }))).result;
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["name"], "LayerMark");
     assert!(vidcut_edit::validate::violations(ed.project(), &ed.project().open_sheet()).is_empty());
@@ -854,7 +855,7 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
             .project()
             .timeline()
             .and_then(|tl| tl.sheet.tracks.write_strip(tl.monitor.as_ref()?)),
-        Some("A1".to_string())
+        Some("A1".into())
     );
     f.ok(req("track.remove", json!({ "track": "A1", "force": true })));
     assert_eq!(
@@ -862,7 +863,7 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
             .project()
             .timeline()
             .and_then(|tl| tl.sheet.tracks.write_strip(tl.monitor.as_ref()?)),
-        Some("A1".to_string())
+        Some("A1".into())
     );
     assert_eq!(
         f.err(req("track.set", json!({ "track": "A1", "monitor": false })))
@@ -882,7 +883,7 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
         cloned
             .timeline()
             .and_then(|tl| tl.sheet.tracks.write_strip(tl.monitor.as_ref()?)),
-        Some("A1".to_string())
+        Some("A1".into())
     );
     assert!(vidcut_edit::validate::violations(&cloned, &cloned.open_sheet()).is_empty());
     f.ok(req("compound.close", json!({})));
@@ -891,6 +892,6 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
             .project()
             .timeline()
             .and_then(|tl| tl.sheet.tracks.write_strip(tl.monitor.as_ref()?)),
-        Some("A1".to_string())
+        Some("A1".into())
     );
 }

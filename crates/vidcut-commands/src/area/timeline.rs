@@ -559,7 +559,7 @@ pub enum TimelineCommand {
         /// outputs to (`B1`), at most 10. An empty list outputs to none,
         /// and the track is heard only through its sends.
         #[serde(default)]
-        outputs: Option<Vec<String>>,
+        outputs: Option<Vec<vidcut_project::model::BusId>>,
         /// Effects In: the inserts of an audio track are heard. Off, each
         /// one keeps its settings, and the sound passes as it is.
         #[serde(default)]

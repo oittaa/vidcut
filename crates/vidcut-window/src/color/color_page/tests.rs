@@ -8,7 +8,7 @@ mod suite {
     use super::super::wheels::usual;
     use serde_json::json;
     use vidcut_project::model::{
-        ClipId, Corrector, Grade, GradeLink, GradeNode, GradeTool, Qualifier, QualifierMode,
+        Corrector, Grade, GradeLink, GradeNode, GradeTool, NextIds, Qualifier, QualifierMode,
         QualifierStroke,
     };
 
@@ -303,7 +303,7 @@ mod suite {
         if let GradeTool::Corrector(c) = &mut edited.node_mut(1).unwrap().tool {
             c.contrast = 1.3;
         }
-        let of = GradeOf::Clip(ClipId::new(1), 1);
+        let of = GradeOf::Clip(NextIds::first().alloc_clip(), 1);
         let t0 = Instant::now();
         let mut held = Graded {
             of: of.clone(),

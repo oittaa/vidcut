@@ -255,12 +255,12 @@ impl crate::viewer::ViewerUi {
 #[cfg(test)]
 mod tests {
     use vidcut_project::model::{
-        EffectKind, EffectType, MosaicBlur, Settings, Track, Vignette, VignetteMode,
+        EffectKind, EffectType, MosaicBlur, NextIds, Settings, Track, Vignette, VignetteMode,
     };
 
     use super::*;
 
-    fn clip_at(id: &str, start: i64) -> Timed {
+    fn clip_at(id: ClipId, start: i64) -> Timed {
         serde_json::from_value(json!({
             "id": id, "media": "m1", "start": start, "duration": 100,
             "source_in": 0, "video": true, "enabled": true
@@ -269,17 +269,18 @@ mod tests {
     }
 
     fn clip() -> Timed {
-        clip_at("c1", 0)
+        clip_at(NextIds::first().alloc_clip(), 0)
     }
 
     fn inspected_of(selected: &[ClipId], at: i64) -> Option<ClipId> {
         let mut p = Project::new(Settings::default());
         p.tracks_mut(&p.open_sheet()).remove(0);
         let id = p.alloc_track_id();
+        let (c1, c2) = (p.alloc_clip_id(), p.alloc_clip_id());
         p.tracks_mut(&p.open_sheet()).insert(
             0,
             Track {
-                clips: vec![clip_at("c1", 0), clip_at("c2", 100)].into(),
+                clips: vec![clip_at(c1, 0), clip_at(c2, 100)].into(),
                 ..Track::new(id, TrackKind::Video)
             },
         );
@@ -287,6 +288,7 @@ mod tests {
     }
 
     fn held(e: Effect, frame: i64) -> Held {
+        let c = clip();
         let start = Picture {
             effects: vec![e],
             ..Picture::default()
@@ -294,13 +296,13 @@ mod tests {
         let on = ask().effect_frame(
             &Project::new(Settings::default()),
             &vidcut_project::model::SheetId::Draft,
-            clip().view(),
+            c.view(),
             start.clone(),
             0,
         );
         let (value, point) = on.point_of(&start.effects[0].kind).expect("point");
         Held {
-            clip: ClipId::new(1),
+            clip: c.id,
             effect: 0,
             value,
             from: Pos2::ZERO,
@@ -388,16 +390,22 @@ mod tests {
 
     #[test]
     fn a_selected_clip_away_from_the_playhead_keeps_its_handle() {
-        assert_eq!(inspected_of(&[ClipId::new(2)], 50), Some(ClipId::new(2)));
+        let mut ids = NextIds::first();
+        let (_, c2) = (ids.alloc_clip(), ids.alloc_clip());
+        assert_eq!(inspected_of(&[c2], 50), Some(c2));
     }
 
     #[test]
     fn with_no_clip_selected_the_clip_at_the_playhead_has_the_handle() {
-        assert_eq!(inspected_of(&[], 150), Some(ClipId::new(2)));
+        let mut ids = NextIds::first();
+        let (_, c2) = (ids.alloc_clip(), ids.alloc_clip());
+        assert_eq!(inspected_of(&[], 150), Some(c2));
     }
 
     #[test]
     fn two_selected_clips_have_no_handle() {
-        assert_eq!(inspected_of(&[ClipId::new(1), ClipId::new(2)], 50), None);
+        let mut ids = NextIds::first();
+        let (c1, c2) = (ids.alloc_clip(), ids.alloc_clip());
+        assert_eq!(inspected_of(&[c1, c2], 50), None);
     }
 }

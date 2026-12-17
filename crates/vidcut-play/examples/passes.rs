@@ -47,7 +47,7 @@ fn main() {
     let piece = VideoPiece::Source {
         input_lut: None,
         pace: Default::default(),
-        media: Some(vidcut_project::model::MediaId::new(1)),
+        media: Some(vidcut_project::model::NextIds::first().alloc_media()),
         path: path.clone().into(),
         origin: v.first_frame_time.unwrap_or(0.0),
         source_frame: start,

@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::test_support::Fixture;
 use vidcut_plan::render::{Dip, DipGrid};
-use vidcut_project::model::{Duck, TrackId};
+use vidcut_project::model::{Duck, NextIds};
 
 fn dip(lookahead_ms: f64, rise_ms: f64, grid: Option<DipGrid>) -> Dip {
     let ms = |v: f64| v * 48.0;
@@ -136,7 +136,7 @@ fn an_imported_ducking_takes_its_values_to_their_limits() {
         amount_db: Some(25.0),
         recovery_ms: Some(1500.0),
         hold_ms: Some(-5.0),
-        ..Duck::new(vec![TrackId::new(1)])
+        ..Duck::new(vec![NextIds::first().alloc_track()])
     }
     .clamped();
     assert_eq!(d.amount_db, Some(18.0));

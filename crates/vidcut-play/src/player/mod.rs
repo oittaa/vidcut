@@ -135,8 +135,8 @@ pub struct Status {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Previews {
     pub(crate) lanes: BTreeMap<usize, f64>,
-    pub(crate) tracks: BTreeMap<String, f64>,
-    pub(crate) buses: BTreeMap<String, f64>,
+    pub(crate) tracks: BTreeMap<vidcut_project::model::TrackId, f64>,
+    pub(crate) buses: BTreeMap<vidcut_project::model::BusId, f64>,
 }
 
 pub(crate) struct Control {
@@ -1030,16 +1030,16 @@ impl Player {
         self.preview(|p| p.lanes.insert(lane, db));
     }
 
-    pub fn set_track_fader(&self, track: &str, volume_db: f64) {
-        self.preview(|p| p.tracks.insert(track.into(), volume_db));
+    pub fn set_track_fader(&self, track: vidcut_project::model::TrackId, volume_db: f64) {
+        self.preview(|p| p.tracks.insert(track, volume_db));
     }
 
-    pub fn set_bus_fader(&self, bus: &str, volume_db: f64) {
-        self.preview(|p| p.buses.insert(bus.into(), volume_db));
+    pub fn set_bus_fader(&self, bus: vidcut_project::model::BusId, volume_db: f64) {
+        self.preview(|p| p.buses.insert(bus, volume_db));
     }
 
-    pub fn clear_bus_fader(&self, bus: &str) {
-        self.preview(|p| p.buses.remove(bus));
+    pub fn clear_bus_fader(&self, bus: vidcut_project::model::BusId) {
+        self.preview(|p| p.buses.remove(&bus));
     }
 
     pub fn clear_previews(&self) {
@@ -1268,14 +1268,14 @@ impl Player {
             .peekable();
         heard.peek()?;
         let mut mix = vec![0.0f32; ch];
-        let mut tracks: BTreeMap<String, Vec<f32>> = BTreeMap::new();
+        let mut tracks: BTreeMap<vidcut_project::model::TrackId, Vec<f32>> = BTreeMap::new();
         let mut strips: Vec<StripMeter> = Vec::new();
         for l in heard {
             for (m, p) in mix.iter_mut().zip(&l.mix) {
                 *m = m.max(*p);
             }
             for (lane, peaks) in l.of.lanes.iter().zip(l.lanes.chunks(ch)) {
-                let track = tracks.entry(lane.track.clone());
+                let track = tracks.entry(lane.track);
                 let heard = track.or_insert_with(|| vec![0.0; ch]);
                 for (a, b) in heard.iter_mut().zip(peaks) {
                     *a = a.max(*b);

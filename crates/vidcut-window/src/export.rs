@@ -1821,7 +1821,14 @@ impl Workspace {
                 Ok(r) => match s.from {
                     From::Quick => self.export.quick = None,
                     From::Page => {
-                        if let Some(id) = r.result["id"].as_str().and_then(|id| id.parse().ok()) {
+                        if let Some(text) = r.result["id"].as_str()
+                            && let Some(id) = self
+                                .live
+                                .snapshot()
+                                .project()
+                                .and_then(|p| p.queue.iter().find(|j| j.id.to_string() == text))
+                                .map(|j| j.id)
+                        {
                             self.export.selected = vec![id];
                         }
                         if let Some(d) = &mut self.export.render {
@@ -4437,15 +4444,15 @@ fn bus_text(b: &Bus) -> String {
 }
 
 fn output_track(ui: &mut egui::Ui, i: usize, t: &mut OutputTrack, buses: &[Bus]) {
-    let bus = Bus::position(buses, &t.bus).map(|k| &buses[k]);
+    let bus = Bus::position(buses, t.bus).map(|k| &buses[k]);
     egui::ComboBox::from_id_salt(("export-output-track", i))
-        .selected_text(bus.map_or_else(|| t.bus.clone(), bus_text))
+        .selected_text(bus.map_or_else(|| t.bus.to_string(), bus_text))
         .show_ui(ui, |ui| {
             for b in buses {
-                ui.selectable_value(&mut t.bus, b.id(), bus_text(b));
+                ui.selectable_value(&mut t.bus, b.id, bus_text(b));
             }
         });
-    let bus = Bus::position(buses, &t.bus).map(|k| &buses[k]);
+    let bus = Bus::position(buses, t.bus).map(|k| &buses[k]);
     let all = bus.map_or(0, |b| b.format.channels());
     let all = u16::try_from(all).unwrap_or(u16::MAX);
     egui::ComboBox::from_id_salt(("export-output-channels", i))
@@ -4944,7 +4951,7 @@ mod tests {
         super::fit_codecs(&mut s);
         let tracks = s.audio.unwrap().tracks;
         assert_eq!(
-            tracks.iter().map(|t| t.bus.as_str()).collect::<Vec<_>>(),
+            tracks.iter().map(|t| t.bus.to_string()).collect::<Vec<_>>(),
             ["B2"]
         );
     }
@@ -5194,31 +5201,38 @@ mod tests {
 
     #[test]
     fn approve_pending_reviews_approves_one_rejects_unknown_and_clears_all() {
+        let mut ids = vidcut_project::model::NextIds::first();
+        let timeline = ids.alloc_timeline();
+        let export: vidcut_project::export::ExportParams =
+            serde_json::from_value(json!({ "output": "a.mov" })).unwrap();
+        let mut queue = Vec::new();
+        let mut next_job = || {
+            let id = vidcut_project::model::RenderJob::next_id(&queue);
+            queue.push(vidcut_project::model::RenderJob {
+                id,
+                name: None,
+                timeline,
+                export: export.clone(),
+                status: None,
+            });
+            id
+        };
+        let (r1, r2, unknown) = (next_job(), next_job(), next_job());
         let mut pending = vec![
             super::ReviewJob {
-                job: vidcut_project::model::RenderJobId::new(1),
+                job: r1,
                 title: "Job 1".into(),
                 outputs: vec![std::path::PathBuf::from("a.mov")],
             },
             super::ReviewJob {
-                job: vidcut_project::model::RenderJobId::new(2),
+                job: r2,
                 title: "Job 2".into(),
                 outputs: vec![std::path::PathBuf::from("b.mov")],
             },
         ];
-        assert!(
-            super::approve_pending_reviews(
-                &mut pending,
-                Some(vidcut_project::model::RenderJobId::new(9))
-            )
-            .is_err()
-        );
+        assert!(super::approve_pending_reviews(&mut pending, Some(unknown)).is_err());
         assert_eq!(pending.len(), 2);
-        super::approve_pending_reviews(
-            &mut pending,
-            Some(vidcut_project::model::RenderJobId::new(1)),
-        )
-        .unwrap();
+        super::approve_pending_reviews(&mut pending, Some(r1)).unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].job.to_string(), "r2");
         super::approve_pending_reviews(&mut pending, None).unwrap();

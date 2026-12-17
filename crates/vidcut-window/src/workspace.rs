@@ -381,16 +381,16 @@ impl Workspace {
                 bridge::GuiChange::Show(GuiPanel::VcaAssign) => self.open_vca_assign()?,
                 bridge::GuiChange::Show(panel) => self.show_panel(sheet_id, panel, ctx),
                 bridge::GuiChange::InspectTrack(track) => {
-                    self.inspect_audio_track(sheet_id, track.as_deref(), ctx)?
+                    self.inspect_audio_track(sheet_id, track, ctx)?
                 }
-                bridge::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
-                bridge::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
-                bridge::GuiChange::PathSettings(track) => self.open_path_settings(&track)?,
-                bridge::GuiChange::BusSends(track) => self.open_bus_sends(&track)?,
-                bridge::GuiChange::Pan(track) => self.open_track_pan(&track)?,
-                bridge::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
+                bridge::GuiChange::Equalizer(track) => self.open_track_equalizer(track)?,
+                bridge::GuiChange::Dynamics(track) => self.open_track_dynamics(track)?,
+                bridge::GuiChange::PathSettings(track) => self.open_path_settings(track)?,
+                bridge::GuiChange::BusSends(track) => self.open_bus_sends(track)?,
+                bridge::GuiChange::Pan(track) => self.open_track_pan(track)?,
+                bridge::GuiChange::Leveler(track) => self.open_track_leveler(track)?,
                 bridge::GuiChange::Insert(track, n, native) => {
-                    self.open_insert(&track, n, native)?
+                    self.open_insert(track, n, native)?
                 }
                 bridge::GuiChange::Plugin(clip, index, native) => {
                     self.open_clip_plugin(clip, index, native)?
@@ -679,13 +679,19 @@ impl Workspace {
                 .filter(|&panel| self.panel_open(panel))
                 .collect(),
             hidden_overlay: self.viewer.hidden_tool(),
-            automation_rows: self.timeline.automation_rows_state(),
+            automation_rows: self
+                .project()
+                .map(|p| self.timeline.automation_rows_state(p, sheet_id))
+                .unwrap_or_default(),
             elastic_view: (self.project()).and_then(|p| self.timeline.elastic_clip(p)),
             inspected_track: (self.inspector.audio_track())
                 .filter(|_| self.panel_open(GuiPanel::Inspector))
-                .filter(|id| {
-                    (self.project())
-                        .is_some_and(|p| p.track(sheet_id, id).is_some_and(|t| t.has_sound()))
+                .and_then(|id| {
+                    self.project()?
+                        .tracks(sheet_id)
+                        .by_id(id)
+                        .filter(|t| t.has_sound())
+                        .map(|t| t.place())
                 }),
             keyframes: self.keys.keyframes_state(),
             stacked_timelines: self.stacked_state(),
@@ -2226,10 +2232,10 @@ impl Workspace {
             && let Some(track) = self.project().and_then(|p| {
                 let id = *self.snap.selection.clips.first()?;
                 p.find_clip(sheet_id, id)
-                    .map(|(t, _)| p.tracks(sheet_id).at(t).place())
+                    .map(|(t, _)| p.tracks(sheet_id).at(t).id)
             })
         {
-            self.toggle_duck(sheet_id, &track);
+            self.toggle_duck(sheet_id, track);
         }
         if fired.pressed(Action::BusAssign) {
             let _ = self.open_bus_assign();
@@ -3093,7 +3099,7 @@ pub(crate) fn follow_selection(
 mod tests {
     use super::super::timeline::FollowKey;
     use super::{ClipId, decoding, follow_selection, vidcut_command};
-    use vidcut_project::model::TimelineId;
+    use vidcut_project::model::{NextIds, TimelineId};
 
     #[test]
     fn a_command_for_a_project_with_a_space_quotes_both() {
@@ -3123,38 +3129,44 @@ mod tests {
 
     #[test]
     fn follow_selection_skips_while_trimming_and_holds_until_change() {
-        let key = |at, clip: Option<u64>| FollowKey {
-            timeline: Some(TimelineId::new(1)),
+        let mut ids = NextIds::first();
+        let tl1 = ids.alloc_timeline();
+        let (c1, c2) = (ids.alloc_clip(), ids.alloc_clip());
+        let key = |at, clip: Option<ClipId>| FollowKey {
+            timeline: Some(tl1),
             compound_depth: 0,
             at,
-            clip: clip.map(ClipId::new),
+            clip,
         };
-        let k1 = key(10, Some(1));
+        let k1 = key(10, Some(c1));
         let (held, clips) = follow_selection(None, k1.clone(), true);
         assert_eq!(clips, None);
-        let (held, clips) = follow_selection(held.as_ref(), key(20, Some(2)), true);
+        let (held, clips) = follow_selection(held.as_ref(), key(20, Some(c2)), true);
         assert_eq!(clips, None);
-        let (held, clips) = follow_selection(held.as_ref(), key(20, Some(2)), false);
+        let (held, clips) = follow_selection(held.as_ref(), key(20, Some(c2)), false);
         assert_eq!(clips, None);
-        let (_, clips) = follow_selection(held.as_ref(), key(25, Some(2)), false);
-        assert_eq!(clips, Some(vec![ClipId::new(2)]));
+        let (_, clips) = follow_selection(held.as_ref(), key(25, Some(c2)), false);
+        assert_eq!(clips, Some(vec![c2]));
     }
 
     #[test]
     fn follow_selection_updates_on_timeline_switch_or_top_clip_change_at_same_frame() {
-        let key = |tl: u64, at, clip: Option<u64>| FollowKey {
-            timeline: Some(TimelineId::new(tl)),
+        let mut ids = NextIds::first();
+        let (tl1, tl2) = (ids.alloc_timeline(), ids.alloc_timeline());
+        let (c1, c2) = (ids.alloc_clip(), ids.alloc_clip());
+        let key = |tl: TimelineId, at, clip: Option<ClipId>| FollowKey {
+            timeline: Some(tl),
             compound_depth: 0,
             at,
-            clip: clip.map(ClipId::new),
+            clip,
         };
-        let (held, clips) = follow_selection(None, key(1, 10, Some(1)), false);
-        assert_eq!(clips, Some(vec![ClipId::new(1)]));
-        let (held, clips) = follow_selection(held.as_ref(), key(1, 10, Some(1)), false);
+        let (held, clips) = follow_selection(None, key(tl1, 10, Some(c1)), false);
+        assert_eq!(clips, Some(vec![c1]));
+        let (held, clips) = follow_selection(held.as_ref(), key(tl1, 10, Some(c1)), false);
         assert_eq!(clips, None);
-        let (held, clips) = follow_selection(held.as_ref(), key(1, 10, Some(2)), false);
-        assert_eq!(clips, Some(vec![ClipId::new(2)]));
-        let (_, clips) = follow_selection(held.as_ref(), key(2, 10, Some(2)), false);
-        assert_eq!(clips, Some(vec![ClipId::new(2)]));
+        let (held, clips) = follow_selection(held.as_ref(), key(tl1, 10, Some(c2)), false);
+        assert_eq!(clips, Some(vec![c2]));
+        let (_, clips) = follow_selection(held.as_ref(), key(tl2, 10, Some(c2)), false);
+        assert_eq!(clips, Some(vec![c2]));
     }
 }

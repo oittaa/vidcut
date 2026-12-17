@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod suite {
     use serde_json::json;
-    use vidcut_project::model::ClipId;
     use vidcut_project::model::EffectType;
     use vidcut_project::model::EffectValue;
 
@@ -102,34 +101,41 @@ mod suite {
     #[test]
     fn mixer_reclick_reopens_track_mode_after_clip_switch() {
         use super::super::sections::next_audio_track;
+        use vidcut_project::model::{FIRST_BUS, NextIds, Strip};
 
-        let is_audio = |id: &str| id.starts_with('A');
+        let mut ids = NextIds::first();
+        let a1_id = ids.alloc_track();
+        let a2_id = ids.alloc_track();
+        let a1 = Strip::Track(a1_id);
+        let a2 = Strip::Track(a2_id);
+        let b1 = Strip::Bus(FIRST_BUS);
+        let is_audio = |id| id == a1_id || id == a2_id;
         let mut seen = Vec::new();
         assert_eq!(
-            next_audio_track(Some("A1".into()), &["A1".into()], &mut seen, is_audio),
-            Some("A1".into())
+            next_audio_track(Some(a1_id), std::slice::from_ref(&a1), &mut seen, is_audio),
+            Some(a1_id)
         );
-        assert_eq!(seen, vec!["A1"]);
+        assert_eq!(seen, vec![a1]);
         assert_eq!(
-            next_audio_track(None, &["A1".into()], &mut seen, is_audio),
+            next_audio_track(None, std::slice::from_ref(&a1), &mut seen, is_audio),
             None
         );
         assert_eq!(
-            next_audio_track(Some("A1".into()), &["A1".into()], &mut seen, is_audio),
-            Some("A1".into())
+            next_audio_track(Some(a1_id), std::slice::from_ref(&a1), &mut seen, is_audio),
+            Some(a1_id)
         );
         assert_eq!(
-            next_audio_track(None, &["B1".into()], &mut seen, is_audio),
+            next_audio_track(None, std::slice::from_ref(&b1), &mut seen, is_audio),
             None
         );
-        assert_eq!(seen, vec!["B1"]);
+        assert_eq!(seen, vec![b1]);
         assert_eq!(
-            next_audio_track(None, &["A1".into(), "A2".into()], &mut seen, is_audio),
-            Some("A2".into())
+            next_audio_track(None, &[a1, a2], &mut seen, is_audio),
+            Some(a2_id)
         );
         assert_eq!(
-            next_audio_track(None, &["A1".into()], &mut seen, is_audio),
-            Some("A1".into())
+            next_audio_track(None, &[a1], &mut seen, is_audio),
+            Some(a1_id)
         );
     }
 
@@ -212,8 +218,9 @@ mod suite {
         let mut p = Project::new(Settings::default());
         let id = p.alloc_track_id();
         let mut track = Track::new(id, TrackKind::Audio);
+        let cid = p.alloc_clip_id();
         let c: vidcut_project::model::Timed = serde_json::from_value(json!({
-            "id": "c1",
+            "id": cid,
             "media": "m1",
             "start": 0,
             "duration": 100,
@@ -232,7 +239,7 @@ mod suite {
         track.clips.push(c);
         p.tracks_mut(&p.open_sheet()).push(track);
         let sound = Sound {
-            id: ClipId::new(1),
+            id: cid,
             stored: 0.0,
             gain: 0.0,
             muted: false,
@@ -488,7 +495,8 @@ mod suite {
         }
         let id = p.alloc_track_id();
         let mut t = Track::new(id, TrackKind::Video);
-        for (id, media) in [("c1", "m1"), ("c2", "m2")] {
+        let (c1, c2) = (p.alloc_clip_id(), p.alloc_clip_id());
+        for (id, media) in [(c1, "m1"), (c2, "m2")] {
             let c: vidcut_project::model::Timed = serde_json::from_value(json!({
                 "id": id,
                 "media": media,
@@ -502,7 +510,7 @@ mod suite {
             t.clips.push(c);
         }
         p.tracks_mut(&p.open_sheet()).push(t);
-        assert!(paced_clip(&p, &p.open_sheet(), ClipId::new(1)).is_some());
-        assert!(paced_clip(&p, &p.open_sheet(), ClipId::new(2)).is_none());
+        assert!(paced_clip(&p, &p.open_sheet(), c1).is_some());
+        assert!(paced_clip(&p, &p.open_sheet(), c2).is_none());
     }
 }

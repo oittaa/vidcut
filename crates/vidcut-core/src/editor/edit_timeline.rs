@@ -265,7 +265,7 @@ pub(super) fn try_edit(
                     None => playhead,
                 };
                 let sources: Vec<(Source, Option<(i64, i64)>)> = if src.tape {
-                    tape_sources(p, src)?
+                    tape_sources(p, sheet_id, src)?
                         .into_iter()
                         .map(|s| (s, None))
                         .collect()
@@ -409,10 +409,11 @@ pub(super) fn try_edit(
                 }
                 let made = if clips.is_empty() {
                     let track = track.as_deref().unwrap_or(vidcut_project::model::MAIN);
+                    let id = resolve_track(p, sheet_id, track)?;
                     ops::dissolve(
                         p,
                         sheet_id,
-                        track,
+                        id,
                         at,
                         shape,
                         *picture,
@@ -457,20 +458,24 @@ pub(super) fn try_edit(
                 let made = match (transition, audio_transition) {
                     (Some(transition), None) => {
                         let track = track.as_deref().unwrap_or(vidcut_project::model::MAIN);
-                        let made = ops::set_transition(p, sheet_id, track, at, transition)?;
+                        let id = resolve_track(p, sheet_id, track)?;
+                        let made = ops::set_transition(p, sheet_id, id, at, transition)?;
                         if *download && !dry_run {
                             ready_smooth(env, transition)?;
                         }
                         made
                     }
                     (None, Some(audio)) => {
-                        let track = track.clone().unwrap_or_else(|| {
-                            p.tracks(sheet_id)
+                        let id = match track.as_deref() {
+                            Some(track) => resolve_track(p, sheet_id, track)?,
+                            None => p
+                                .tracks(sheet_id)
                                 .iter()
                                 .find(|t| t.kind == vidcut_project::model::TrackKind::Audio)
-                                .map_or_else(|| "A1".to_string(), |t| t.place())
-                        });
-                        ops::set_audio_transition(p, sheet_id, &track, at, *audio)?
+                                .map(|t| t.id)
+                                .ok_or_else(|| Error::not_found("no track A1"))?,
+                        };
+                        ops::set_audio_transition(p, sheet_id, id, at, *audio)?
                     }
                     _ => {
                         return Err(Error::usage(
@@ -492,7 +497,8 @@ pub(super) fn try_edit(
                     None => playhead.unwrap_or(0),
                 };
                 let track = track.as_deref().unwrap_or(vidcut_project::model::MAIN);
-                json!({ "removed": ops::to_cut(p, sheet_id, track, at, *picture, *sound, *all)? })
+                let id = resolve_track(p, sheet_id, track)?;
+                json!({ "removed": ops::to_cut(p, sheet_id, id, at, *picture, *sound, *all)? })
             }
             Request::Edit(EditCommand::EditDelete {
                 clips,
@@ -523,6 +529,10 @@ pub(super) fn try_edit(
                 let (a, b) = ctx(p, sheet_id, playhead).range(range)?;
                 let held = *across && !*lift && track.is_none() && ops::position_held(p, sheet_id);
                 let ripple = !*lift && (*across || p.settings.ripple_on) && !held;
+                let track = track
+                    .as_deref()
+                    .map(|t| resolve_track_there(p, sheet_id, t))
+                    .transpose()?;
                 let moved = ops::delete_range_tracks(
                     p,
                     sheet_id,
@@ -531,7 +541,7 @@ pub(super) fn try_edit(
                     ripple,
                     *across,
                     *auto_select,
-                    track.as_deref(),
+                    track,
                 )?;
                 if moved
                     && (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out) == (Some(a), Some(b))
@@ -584,7 +594,8 @@ pub(super) fn try_edit(
             }) => {
                 let at = resolve(p, sheet_id, at, playhead)?;
                 let by = length(p, sheet_id, by)?;
-                ops::ripple_gap(p, sheet_id, track, at, *edge, by)?;
+                let id = resolve_track_there(p, sheet_id, track)?;
+                ops::ripple_gap(p, sheet_id, id, at, *edge, by)?;
                 Value::Null
             }
             Request::Edit(EditCommand::EditDeleteGaps {}) => {
@@ -606,8 +617,12 @@ pub(super) fn try_edit(
                 }
                 let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
                 let to = resolve(p, sheet_id, to, playhead)?;
+                let slot = track
+                    .as_deref()
+                    .map(|t| resolve_track_slot(p, sheet_id, t))
+                    .transpose()?;
                 ops::linked::apart(p, sheet_id, *alone, &ids, |p| {
-                    ops::move_clips(p, sheet_id, &ids, to, *mode, track.as_deref(), *gap)
+                    ops::move_clips(p, sheet_id, &ids, to, *mode, slot, *gap)
                 })?;
                 Value::Null
             }
@@ -1581,9 +1596,11 @@ pub(super) fn try_edit(
                     None => clips,
                 };
                 if !*exact_tracks && (!*insert || *across) {
-                    ops::auto_select_tracks(p, sheet_id, &mut clips);
+                    ops::auto_select_tracks(p, sheet_id, &mut clips)?;
                 }
-                let from_main = clips.iter().any(|c| c.track == vidcut_project::model::MAIN);
+                let from_main = clips
+                    .iter()
+                    .any(|c| c.track == vidcut_project::model::TrackSlot::MAIN);
                 let before = ops::automation::Before::of(p, sheet_id);
                 let ids = match (*insert, from_main, *all_tracks) {
                     (true, _, _) if *across => ops::paste_across(p, sheet_id, &clips, at)?,

@@ -55,7 +55,7 @@ pub fn latched(p: &Project, strip: Strip<'_>, param: Param) -> Result<bool> {
     match p.settings.automation_touch {
         Touch::Off if !strip.armed() => Err(Error::invalid(format!(
             "Touch is off and {} is not armed: arm it with {} automation_armed",
-            strip.id(),
+            strip.label(),
             match strip {
                 Strip::Vca(_) => "vca.set",
                 Strip::Track(_) => "track.set",
@@ -72,23 +72,23 @@ struct Run {
     release: Option<i64>,
 }
 
-pub fn written(
+pub fn written<T>(
     strip: Strip<'_>,
     param: Param,
-    moves: &[&Move],
+    moves: &[&Move<T>],
     pass: &Pass,
     latch: bool,
     stop: i64,
 ) -> Result<(Vec<Point>, Span)> {
     let line = (strip.automation().points(param), strip.own(param));
-    lines(&strip.id(), line, param, moves, pass, latch, stop)
+    lines(&strip.label(), line, param, moves, pass, latch, stop)
 }
 
-pub fn lines(
+pub fn lines<T>(
     track: &str,
     (old, own): (&[Point], f64),
     param: Param,
-    moves: &[&Move],
+    moves: &[&Move<T>],
     pass: &Pass,
     latch: bool,
     stop: i64,
@@ -108,7 +108,13 @@ pub fn lines(
     Ok((points, span))
 }
 
-fn runs(track: &str, param: Param, moves: &[&Move], latch: bool, stop: i64) -> Result<Vec<Run>> {
+fn runs<T>(
+    track: &str,
+    param: Param,
+    moves: &[&Move<T>],
+    latch: bool,
+    stop: i64,
+) -> Result<Vec<Run>> {
     let name = param.title().to_lowercase();
     let mut runs = Vec::new();
     for m in moves {

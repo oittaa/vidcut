@@ -9,7 +9,15 @@ fn linked_project() -> Project {
         "method": "edit.append",
         "params": { "media": "m1" }
     }));
-    f.editor.project().clone()
+    let mut p = f.editor.project().clone();
+    let mut a = p.tracks(&p.open_sheet()).at(0).clips.at(0).cloned();
+    a.id = p.alloc_clip_id();
+    a.video = false;
+    a.link = Some(1);
+    p.tracks_mut(&p.open_sheet()).clip_mut(0, 0).audio = None;
+    p.tracks_mut(&p.open_sheet()).clip_mut(0, 0).link = Some(1);
+    p.tracks_mut(&p.open_sheet()).clips_mut(1).push(a);
+    p
 }
 
 fn offsets(p: &Project) -> HashMap<ClipId, i64> {
@@ -28,11 +36,13 @@ fn offsets_is_empty_when_linked_clips_are_in_sync() {
 #[test]
 fn offsets_reports_opposite_lags_for_slipped_linked_pair() {
     let mut p = linked_project();
-    p.tracks_mut(&p.open_sheet()).clip_mut(1, 0).start += 12;
-    assert_eq!(
-        offsets(&p),
-        HashMap::from([(ClipId::new(1), -12), (ClipId::new(2), 12)])
+    let sheet = p.open_sheet();
+    let (v, a) = (
+        p.tracks(&sheet).at(0).clips.at(0).id,
+        p.tracks(&sheet).at(1).clips.at(0).id,
     );
+    p.tracks_mut(&sheet).clip_mut(1, 0).start += 12;
+    assert_eq!(offsets(&p), HashMap::from([(v, -12), (a, 12)]));
 }
 
 #[test]
@@ -47,17 +57,16 @@ fn offsets_ignores_unlinked_clips() {
 #[test]
 fn offsets_picks_first_out_of_sync_audio_partner_in_track_order() {
     let mut p = linked_project();
-    let mut a2 = p.tracks(&p.open_sheet()).at(1).clips.at(0).cloned();
-    a2.id = ClipId::new(3);
+    let sheet = p.open_sheet();
+    let v = p.tracks(&sheet).at(0).clips.at(0).id;
+    let mut a2 = p.tracks(&sheet).at(1).clips.at(0).cloned();
+    let a2_id = p.alloc_clip_id();
+    a2.id = a2_id;
     a2.start += 7;
     let id = p.alloc_track_id();
-    p.tracks_mut(&p.open_sheet())
-        .push(vidcut_project::model::Track {
-            clips: vec![a2].into(),
-            ..vidcut_project::model::Track::new(id, TrackKind::Audio)
-        });
-    assert_eq!(
-        offsets(&p),
-        HashMap::from([(ClipId::new(1), -7), (ClipId::new(3), 7)])
-    );
+    p.tracks_mut(&sheet).push(vidcut_project::model::Track {
+        clips: vec![a2].into(),
+        ..vidcut_project::model::Track::new(id, TrackKind::Audio)
+    });
+    assert_eq!(offsets(&p), HashMap::from([(v, -7), (a2_id, 7)]));
 }

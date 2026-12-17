@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::model::{
     Copied, CueId, CueWord, Project, SubtitleBackground, SubtitleOutline, SubtitleStyle,
-    SubtitleTrack, SubtitleWords, TextStroke, Title, TrackCue, size_fits,
+    SubtitleWords, TextStroke, Title, TrackCue, size_fits,
 };
 use crate::subtitles;
 use vidcut_base::error::{Error, Result};
@@ -250,7 +250,7 @@ pub fn copy_cues(p: &Project, sheet_id: &SheetId, ids: &[CueId]) -> Result<Copie
         .map(|id| {
             let (ti, ci) = find_in(&at, *id)?;
             Ok(TrackCue {
-                track: SubtitleTrack::place(ti),
+                track: crate::model::SubtitleSlot::of_index(ti),
                 cue: p.subtitles(sheet_id)[ti].cues[ci].clone(),
             })
         })

@@ -124,8 +124,14 @@ fn a_centered_picture_transition_at_the_timeline_start_goes_after_it() {
     let mut f = fixture();
     f.append("m1", 0, 50);
     let shape = lookup::transition::Shape::Length(20, model::Align::Center);
+    let v1 = f
+        .editor
+        .project()
+        .tracks(&f.sheet())
+        .id_at_place("V1")
+        .unwrap();
     assert_eq!(
-        vidcut_edit::ops::dissolve_sides(f.editor.project(), &f.sheet(), "V1", 0, shape),
+        vidcut_edit::ops::dissolve_sides(f.editor.project(), &f.sheet(), v1, 0, shape),
         Some((0, 20))
     );
 }
@@ -363,11 +369,12 @@ fn c2_compound() -> vidcut_project::model::Project {
 #[test]
 fn a_compound_clips_edge_dissolves_with_its_hidden_frames() {
     let mut p = c2_compound();
+    let v1 = p.tracks(&p.open_sheet()).id_at_place("V1").unwrap();
     let p_sheet = &p.open_sheet();
     let made = vidcut_edit::ops::dissolve(
         &mut p,
         p_sheet,
-        "V1",
+        v1,
         50,
         lookup::transition::Shape::Length(25, model::Align::Center),
         true,

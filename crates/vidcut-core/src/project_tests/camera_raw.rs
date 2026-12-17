@@ -1,5 +1,4 @@
 use vidcut_project::camera_raw::*;
-use vidcut_project::model::MediaId;
 
 fn sample_dng_info() -> RawInfo {
     RawInfo {
@@ -131,7 +130,9 @@ fn raw_sidecar_saves_and_reloads_braw_settings() {
     let saved_raw = f
         .editor
         .project()
-        .media(MediaId::new(1))
+        .media
+        .iter()
+        .next()
         .unwrap()
         .info
         .video

@@ -831,20 +831,21 @@ fn motion_rows(
 
 #[cfg(test)]
 mod tests {
-    use vidcut_project::model::TransitionId;
+    use vidcut_project::model::NextIds;
     use vidcut_project::time::Rational;
 
     #[test]
     fn realigning_a_wipe_keeps_it_a_wipe() {
-        use vidcut_project::model::{ClipId, EdgeWipe, Transition};
+        use vidcut_project::model::{EdgeWipe, Transition};
         let wipe = EdgeWipe {
             angle: 90,
             ..EdgeWipe::PLAIN
         };
+        let mut ids = NextIds::first();
         let x = Transition {
-            id: TransitionId::new(1),
-            from: Some(ClipId::new(1)),
-            to: Some(ClipId::new(2)),
+            id: ids.alloc_transition(),
+            from: Some(ids.alloc_clip()),
+            to: Some(ids.alloc_clip()),
             before: 10,
             after: 10,
             otio: vidcut_project::transitions::wipe_otio(&wipe, 20).into(),
@@ -890,16 +891,17 @@ mod tests {
 
     #[test]
     fn realigning_an_audio_cross_fade_keeps_its_mixed_curves() {
-        use vidcut_project::model::{AudioTransition, ClipId, FadeGain, Transition};
+        use vidcut_project::model::{AudioTransition, FadeGain, Transition};
         let mixed = AudioTransition::CrossFade {
             curve: FadeGain::Plus3Db,
             fade_in: Some(FadeGain::ZeroDb),
             fade_out: Some(FadeGain::Minus3Db),
         };
+        let mut ids = NextIds::first();
         let x = Transition {
-            id: TransitionId::new(1),
-            from: Some(ClipId::new(1)),
-            to: Some(ClipId::new(2)),
+            id: ids.alloc_transition(),
+            from: Some(ids.alloc_clip()),
+            to: Some(ids.alloc_clip()),
             before: 12,
             after: 12,
             otio: vidcut_project::transitions::cross_fade_otio(mixed).into(),

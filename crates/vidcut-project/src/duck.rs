@@ -125,64 +125,32 @@ pub fn limited(name: &str, v: f64, range: RangeInclusive<f64>) -> Result<f64> {
     }
 }
 
-fn source_ids(
+pub fn patched(
     p: &Project,
     sheet_id: &SheetId,
-    target: &str,
-    names: &[String],
-) -> Result<Vec<TrackId>> {
-    let mut ids = Vec::with_capacity(names.len());
-    for s in names {
-        if s == target {
-            return Err(Error::invalid(format!("{target} can't duck under itself")));
-        }
-        match p.track(sheet_id, s) {
-            None => {
-                return Err(Error::not_found(format!(
-                    "no track {s} to duck {target} under"
-                )));
-            }
-            Some(t) if !t.has_sound() => {
-                return Err(Error::invalid(format!(
-                    "{s} is not an audio track: {target} can't duck under it"
-                )));
-            }
-            Some(t) => ids.push(t.id),
-        }
-    }
-    Ok(ids)
-}
-
-pub fn patched(p: &Project, sheet_id: &SheetId, target: &str, set: &DuckSet) -> Result<Duck> {
+    target: TrackId,
+    set: &DuckSet,
+    sources: Option<Vec<TrackId>>,
+) -> Result<Duck> {
     let t = p
-        .track(sheet_id, target)
+        .tracks(sheet_id)
+        .by_id(target)
         .ok_or_else(|| Error::not_found(format!("no track {target}")))?;
-    let target_id = t.id;
-    if set.all_other_tracks && set.sources.is_some() {
+    if set.all_other_tracks && (set.sources.is_some() || sources.is_some()) {
         return Err(Error::invalid(
             "duck takes sources or all_other_tracks, not both",
         ));
     }
     let mut d = match &t.duck {
         Some(d) => d.clone(),
-        None if set.sources.is_some() || set.all_other_tracks => Duck::new(Vec::new()),
-        None => Duck::new(default_sources(p, sheet_id, target_id)),
+        None if sources.is_some() || set.all_other_tracks => Duck::new(Vec::new()),
+        None => Duck::new(default_sources(p, sheet_id, target)),
     };
     if let Some(on) = set.on {
         d.on = on;
     }
     if set.all_other_tracks {
-        d.sources = other_tracks(p, sheet_id, target_id);
-    }
-    let mut named = None;
-    if let Some(sources) = &set.sources {
-        let mut kept: Vec<String> = Vec::new();
-        for s in sources {
-            if !kept.contains(s) {
-                kept.push(s.clone());
-            }
-        }
-        named = Some(kept);
+        d.sources = other_tracks(p, sheet_id, target);
     }
     if let Some(v) = set.amount_db {
         d.amount_db = unless_usual(limited("amount_db", v, AMOUNT)?, AMOUNT_DB);
@@ -205,10 +173,16 @@ pub fn patched(p: &Project, sheet_id: &SheetId, target: &str, set: &DuckSet) -> 
     if let Some(v) = set.threshold_db {
         d.threshold_db = unless_usual(limited("threshold_db", v, THRESHOLD)?, THRESHOLD_DB);
     }
-    if let Some(names) = named {
-        d.sources = source_ids(p, sheet_id, target, &names)?;
+    if let Some(sources) = sources {
+        let mut kept: Vec<TrackId> = Vec::new();
+        for s in sources {
+            if !kept.contains(&s) {
+                kept.push(s);
+            }
+        }
+        d.sources = kept;
     }
-    checked(p.tracks(sheet_id), target_id, &d)?;
+    checked(p.tracks(sheet_id), target, &d)?;
     Ok(d)
 }
 

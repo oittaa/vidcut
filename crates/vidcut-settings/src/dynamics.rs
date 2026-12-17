@@ -238,12 +238,20 @@ fn named_source(set: &TrackDynamicsSet) -> Option<Option<String>> {
     set.sidechain.as_ref().and_then(|c| c.source.clone())
 }
 
-pub fn check(old: Option<&TrackDynamics<String>>, set: &TrackDynamicsSet) -> Result<()> {
-    patched_with(old, set, named_source(set), false, &presets_dir()).map(|_| ())
+pub fn check(
+    old: Option<&TrackDynamics>,
+    set: &TrackDynamicsSet,
+    source: Option<Option<BusOrTrack>>,
+) -> Result<()> {
+    patched_with(old, set, source, false, &presets_dir()).map(|_| ())
 }
 
-pub fn check_bus(old: Option<&TrackDynamics<String>>, set: &TrackDynamicsSet) -> Result<()> {
-    patched_with(old, set, named_source(set), true, &presets_dir()).map(|_| ())
+pub fn check_bus(
+    old: Option<&TrackDynamics>,
+    set: &TrackDynamicsSet,
+    source: Option<Option<BusOrTrack>>,
+) -> Result<()> {
+    patched_with(old, set, source, true, &presets_dir()).map(|_| ())
 }
 
 pub fn patched_named(set: &TrackDynamicsSet) -> Result<TrackDynamics<String>> {
@@ -370,7 +378,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert!(check_bus(None, &set).is_err());
+        assert!(check_bus(None, &set, None).is_err());
     }
 
     #[test]

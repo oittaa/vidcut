@@ -13,7 +13,7 @@ use vidcut_base::error::{Error, Result};
 use super::clip_table::{Changed, ClipNo, ClipTable, OnRow, RowNo};
 use super::sequence::{self, Sequence};
 use super::{
-    Bus, BusOrTrack, Clip, ClipId, ClipMut, Duck, Inside, Marker, MarkerId, Placed, Timed,
+    Bus, BusId, BusOrTrack, Clip, ClipId, ClipMut, Duck, Inside, Marker, MarkerId, Placed, Timed,
     TimelineId, Track, TrackDynamics, TrackId, TrackKind,
 };
 
@@ -565,16 +565,16 @@ impl Tracks {
 
     pub fn write_strip(&self, strip: &BusOrTrack) -> Option<String> {
         match strip {
-            BusOrTrack::Bus(id) => Some(id.clone()),
+            BusOrTrack::Bus(id) => Some(id.to_string()),
             BusOrTrack::Track(id) => self.place_of(*id),
         }
     }
 
-    pub(super) fn read_strip(&self, name: &str) -> Option<BusOrTrack> {
-        match Bus::number_of(name) {
-            Some(_) => Some(BusOrTrack::Bus(name.to_string())),
-            None => self.id_at_place(name).map(BusOrTrack::Track),
-        }
+    pub(super) fn read_strip(&self, strip: &str) -> Option<BusOrTrack> {
+        BusId::parse(strip)
+            .ok()
+            .map(BusOrTrack::Bus)
+            .or_else(|| self.id_at_place(strip).map(BusOrTrack::Track))
     }
 
     pub fn write_duck(&self, duck: &Duck) -> Duck<String> {

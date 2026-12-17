@@ -213,7 +213,9 @@ impl Workspace {
             self.sound.copy_effect(CopiedEffect::Reverb(d.settings));
         }
         if apply {
-            let (method, params) = d.applies.request("reverb", json!(d.settings));
+            let p = self.project_shared();
+            let tracks = p.as_deref().map(|p| p.tracks(sheet_id));
+            let (method, params) = d.applies.request(tracks, "reverb", json!(d.settings));
             self.send(method, params);
         }
         if open && !done && !apply {

@@ -151,7 +151,24 @@ pub(super) fn try_edit(
             }
             Request::Timeline(TimelineCommand::TimelineSet(set)) => {
                 let open = (p.open_sheet(), p.fps());
-                let retimed = ops::timelines::set(p, set, playhead)?;
+                let id = ops::timelines::chosen(p, set.timeline.as_deref())?;
+                let monitor = set
+                    .monitor
+                    .as_ref()
+                    .map(|m| match m {
+                        vidcut_commands::TrackOrBusRef::Bus(id) => {
+                            Ok(vidcut_project::model::BusOrTrack::Bus(*id))
+                        }
+                        vidcut_commands::TrackOrBusRef::Track(name) => p
+                            .whole_timeline(id)
+                            .and_then(|t| t.sheet.tracks.id_at_place(name))
+                            .map(vidcut_project::model::BusOrTrack::Track)
+                            .ok_or_else(|| {
+                                Error::not_found(format!("no bus or monitored track {m}"))
+                            }),
+                    })
+                    .transpose()?;
+                let retimed = ops::timelines::set(p, id, set, monitor, playhead)?;
                 rate_answer(p, open, retimed, playhead)
             }
             Request::Edit(EditCommand::CompoundOpen { clip, compound }) => match (clip, compound) {

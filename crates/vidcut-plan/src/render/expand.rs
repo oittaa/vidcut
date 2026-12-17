@@ -945,11 +945,11 @@ pub(super) fn nested_flat_pieces(
     let mut clip = widened(whole, frames);
     clip.audio = None;
     clip.picture = None;
+    let mut alone = p.clone();
     let mut tracks = vidcut_project::model::Tracks::default();
-    let mut track = Track::new(vidcut_project::model::TrackId::new(1), TrackKind::Video);
+    let mut track = Track::new(alone.next_id.alloc_track(), TrackKind::Video);
     track.clips = vec![clip.clone()].into();
     tracks.push(track);
-    let mut alone = p.clone();
     *alone.tracks_mut(sheet_id) = tracks;
     if let Some(t) = alone.timelines.iter_mut().find(|t| t.id == cid) {
         t.grade = None;

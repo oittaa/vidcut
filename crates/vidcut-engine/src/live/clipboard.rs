@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use vidcut_project::automation::CopiedLine;
-use vidcut_project::model::{Copied, Grade, GradeWindow, NamedCompound, TrackClip, TrackCue};
+use vidcut_project::model::{
+    Copied, Grade, GradeWindow, NamedCompound, TrackClip, TrackCue, TrackOrVca,
+};
 use vidcut_project::model::{CopiedKey, CopiedNode};
 
 use vidcut_bridge::CopiedClip;
@@ -18,7 +20,7 @@ pub(super) enum Held {
     Cues(Copied<Vec<TrackCue>>),
     Keys(Copied<Vec<CopiedKey>>),
     Automation {
-        track: String,
+        track: TrackOrVca,
         line: Copied<CopiedLine>,
     },
 }
@@ -60,7 +62,7 @@ impl Clipboard {
         }
     }
 
-    pub(crate) fn automation(&self) -> Option<(&String, &CopiedLine)> {
+    pub(crate) fn automation(&self) -> Option<(&TrackOrVca, &CopiedLine)> {
         match &self.held {
             Held::Automation { track, line } => Some((track, line.raw())),
             _ => None,

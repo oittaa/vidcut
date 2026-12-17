@@ -61,8 +61,9 @@ fn files_without_audio_tracks_bring_media_audio() {
         .with("/media/A002.mov", media_info(10.0, fps, false));
     f.ok(req("timeline.delete", json!({ "timeline": "t1" })));
     f.ok(req("timeline.import", json!({ "otio": doc })));
-    assert_eq!(f.sound(ClipId::new(1)), Some((0, 48)));
-    assert!(f.sound(ClipId::new(2)).is_none(), "A002 has no audio");
+    let v1 = f.v1();
+    assert_eq!(f.sound(v1[0].0), Some((0, 48)));
+    assert!(f.sound(v1[1].0).is_none(), "A002 has no audio");
     let _ = (AudioInfo::clone, MediaInfo::clone);
 }
 
@@ -1011,7 +1012,7 @@ fn a_vidcut_files_media_come_into_a_bin_named_after_it() {
     f.append("m1", 0, 50);
     let mut other = Fixture::new(&[]);
     other.ok(req("timeline.import", json!({"otio": written(&f)})));
-    let m = other.editor.project().media(MediaId::new(1)).unwrap();
+    let m = other.editor.project().media.iter().next().unwrap();
     assert_eq!(
         (m.bin.as_str(), m.color.as_deref()),
         ("t/Interviews", Some("teal"))
@@ -1053,7 +1054,7 @@ fn a_file_the_pool_has_keeps_its_pool_item() {
     assert_eq!(
         (
             p.media.len(),
-            p.media(MediaId::new(1)).unwrap().color.as_deref()
+            p.media.iter().next().unwrap().color.as_deref()
         ),
         (1, None)
     );
@@ -1139,13 +1140,11 @@ fn urls(v: &Value) -> Vec<String> {
 
 #[test]
 fn media_only_inside_a_compound_clip_are_used() {
+    let f = compound_alone();
+    let p = f.editor.project();
     assert_eq!(
-        used_media(
-            compound_alone().editor.project(),
-            &compound_alone().editor.project().open_sheet(),
-            None
-        ),
-        [MediaId::new(1)]
+        used_media(p, &p.open_sheet(), None),
+        [p.media.iter().next().unwrap().id]
     );
 }
 
@@ -1223,7 +1222,10 @@ fn a_compound_clip_opened_from_a_bundle_plays_the_bundles_media() {
         .flat_map(|t| t.clips)
         .map(|c| c.media())
         .collect();
-    assert_eq!((p.media.len(), played), (1, vec![Some(MediaId::new(1)); 2]));
+    assert_eq!(
+        (p.media.len(), played),
+        (1, vec![Some(p.media.iter().next().unwrap().id); 2])
+    );
 }
 
 fn opened_bundle(f: &Fixture) -> Fixture {
@@ -1252,7 +1254,7 @@ fn a_compound_clip_opened_from_a_bundle_decomposes_into_the_pools_media() {
             p.media.len(),
             p.tracks(&p.open_sheet()).at(0).clips[0].media()
         ),
-        (1, Some(MediaId::new(1)))
+        (1, Some(p.media.iter().next().unwrap().id))
     );
 }
 
@@ -1274,7 +1276,7 @@ fn a_compound_clip_decomposed_out_of_one_from_a_bundle_still_plays() {
     let k = p
         .clip_compound(&p.tracks(&p.open_sheet()).at(0).clips[0])
         .unwrap();
-    assert_eq!(p.compound_files(k), [MediaId::new(1)]);
+    assert_eq!(p.compound_files(k), [p.media.iter().next().unwrap().id]);
 }
 
 fn relink(v: &mut Value, from: &str, to: &str) {
@@ -1304,7 +1306,7 @@ fn a_clip_relinked_in_the_file_takes_the_files_media() {
             p.media.len(),
             p.tracks(&p.open_sheet()).at(0).clips[0].media()
         ),
-        (2, Some(MediaId::new(2)))
+        (2, Some(p.media.iter().nth(1).unwrap().id))
     );
 }
 

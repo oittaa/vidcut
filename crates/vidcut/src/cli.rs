@@ -1848,8 +1848,10 @@ fn read_batch(file: &str) -> Result<Vec<Request>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_commands::{CueRef, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand};
-    use vidcut_project::model::CueId;
+    use vidcut_commands::{
+        CueRef, SoundCommand, StripRef, SubtitlesCommand, TimelineCommand, WindowCommand,
+    };
+    use vidcut_project::model::NextIds;
 
     #[test]
     fn every_command_group_says_what_it_is_for() {
@@ -1878,10 +1880,11 @@ mod tests {
         let Some(Action::Run(env)) = cli.action().unwrap() else {
             panic!("mixer preview runs a request");
         };
+        let b2 = vidcut_project::model::Bus::next_id(&[vidcut_project::model::Bus::first()]);
         assert_eq!(
             env.request,
             Request::Sound(SoundCommand::MixerPreview {
-                strip: "B2".into(),
+                strip: StripRef::Bus(b2),
                 volume_db: -6.0,
             })
         );
@@ -1896,7 +1899,7 @@ mod tests {
         let Request::Timeline(TimelineCommand::TrackSet { outputs, .. }) = env.request else {
             panic!("track set is a track.set request");
         };
-        assert_eq!(outputs, Some(Vec::<String>::new()));
+        assert_eq!(outputs, Some(Vec::<vidcut_project::model::BusId>::new()));
     }
 
     #[test]
@@ -1919,7 +1922,7 @@ mod tests {
         assert_eq!(
             env.request,
             Request::Subtitles(SubtitlesCommand::SubtitlesSetWord {
-                cue: CueRef::Id(CueId::new(1)),
+                cue: CueRef::Id(NextIds::first().alloc_cue()),
                 word: 1,
                 style: SubtitleStyle {
                     color: Some("#ff0000".into()),
@@ -1948,7 +1951,7 @@ mod tests {
         assert_eq!(
             env.request,
             Request::Subtitles(SubtitlesCommand::SubtitlesSet {
-                cue: CueRef::Id(CueId::new(1)),
+                cue: CueRef::Id(NextIds::first().alloc_cue()),
                 text: None,
                 start: None,
                 end: None,

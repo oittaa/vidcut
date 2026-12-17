@@ -4,7 +4,7 @@ use vidcut_project::automation::Param;
 use vidcut_project::fader::{FADER, PAN};
 use vidcut_project::leveler::{OUTPUT_DB, PRESETS, fits, label, switched_on};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{DialogueLeveler, Project, TrackView};
+use vidcut_project::model::{BusOrTrack, DialogueLeveler, Project, TrackId, TrackView};
 
 use super::mixer::fader_text;
 use super::recording::Recorded;
@@ -24,10 +24,10 @@ const RESET_GAIN_DB: f64 = 2.0;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct TrackLevelerUi {
-    open: Option<String>,
-    gain: Option<(String, f64)>,
-    volume: Option<(String, f64, bool)>,
-    pan: Option<(String, f64, bool)>,
+    open: Option<TrackId>,
+    gain: Option<(TrackId, f64)>,
+    volume: Option<(TrackId, f64, bool)>,
+    pan: Option<(TrackId, f64, bool)>,
 }
 
 #[derive(Default)]
@@ -112,9 +112,9 @@ fn auto_label(ui: &mut egui::Ui, text: &str, set: bool, look: Option<Color32>) {
 
 fn track_leveler_rows(
     ui: &mut egui::Ui,
-    id: &str,
+    id: TrackId,
     l: DialogueLeveler,
-    drag: &mut Option<(String, f64)>,
+    drag: &mut Option<(TrackId, f64)>,
 ) -> Map<String, Value> {
     let mut put = Map::new();
     row_label(ui, "Mode", false);
@@ -147,7 +147,7 @@ fn track_leveler_rows(
     }
     row_label(ui, "Output Gain", false);
     let mut value = match drag {
-        Some((owner, v)) if owner == id => *v,
+        Some((owner, v)) if *owner == id => *v,
         _ => l.output_gain_db,
     };
     let r = ui.add(
@@ -160,7 +160,7 @@ fn track_leveler_rows(
     );
     if r.changed() {
         let rounded = (value * 10.0).round() / 10.0;
-        *drag = Some((id.to_string(), rounded));
+        *drag = Some((id, rounded));
     }
     if (r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged()))
         && let Some((owner, v)) = drag.take()
@@ -185,7 +185,7 @@ fn audio_track_controls(
     recording: &mut super::recording::Recorder,
     exclusive_solo: bool,
 ) -> (Map<String, Value>, TrackButtons) {
-    let id = &t.place();
+    let id = t.id;
     let vol_shown = auto.rec_fader.as_ref().and_then(|r| r.value).or(auto.fader);
     let vol_rec = auto.pass.zip(auto.rec_fader.as_ref());
     let vol_held = vol_shown.is_some() || vol_rec.is_some();
@@ -213,7 +213,7 @@ fn audio_track_controls(
     auto_label(ui, "Volume", base_vol != 0.0, vol_look);
     let mut vol = match &state.volume {
         Some((owner, v, rec))
-            if owner == id && ((!vol_held && !*rec) || (vol_rec.is_some() && *rec)) =>
+            if *owner == id && ((!vol_held && !*rec) || (vol_rec.is_some() && *rec)) =>
         {
             *v
         }
@@ -242,25 +242,26 @@ fn audio_track_controls(
         {
             buttons.rects.vol_reset = Some(reset.response.rect);
         }
+        let rec_id = vidcut_project::model::TrackOrVca::Track(id);
         let src = egui::Id::unique(("track-inspector-vol", id));
         if reset.inner {
             state.volume = None;
-            recording.click(id, Param::Fader, pass_now, 0.0);
+            recording.click(&rec_id, Param::Fader, pass_now, 0.0);
         } else if vr.dragged() {
-            state.volume = Some((id.clone(), rounded, true));
-            recording.hold(src, id, Param::Fader, pass_now, Some(rounded));
+            state.volume = Some((id, rounded, true));
+            recording.hold(src, &rec_id, Param::Fader, pass_now, Some(rounded));
         } else if vr.drag_stopped() {
             state.volume = None;
-            recording.hold(src, id, Param::Fader, pass_now, None);
+            recording.hold(src, &rec_id, Param::Fader, pass_now, None);
         } else if (vr.changed() || vr.lost_focus()) && rounded != base_vol {
             state.volume = None;
-            recording.click(id, Param::Fader, pass_now, rounded);
-        } else if state.volume.as_ref().is_some_and(|(o, _, _)| o == id) {
+            recording.click(&rec_id, Param::Fader, pass_now, rounded);
+        } else if state.volume.as_ref().is_some_and(|(o, _, _)| *o == id) {
             state.volume = None;
-            recording.hold(src, id, Param::Fader, pass_now, None);
+            recording.hold(src, &rec_id, Param::Fader, pass_now, None);
         }
     } else if vol_held {
-        if state.volume.as_ref().is_some_and(|(o, _, _)| o == id) {
+        if state.volume.as_ref().is_some_and(|(o, _, _)| *o == id) {
             state.volume = None;
         }
         let _reset = ui.scope(|ui| reset_arrow(ui, false));
@@ -269,15 +270,19 @@ fn audio_track_controls(
             buttons.rects.vol_reset = Some(_reset.response.rect);
         }
     } else {
-        if state.volume.as_ref().is_some_and(|(o, _, r)| o == id && *r) {
+        if state
+            .volume
+            .as_ref()
+            .is_some_and(|(o, _, r)| *o == id && *r)
+        {
             state.volume = None;
         }
         if vr.changed() {
-            state.volume = Some((id.clone(), rounded, false));
+            state.volume = Some((id, rounded, false));
         }
         if (vr.drag_stopped() || vr.lost_focus() || (vr.changed() && !vr.dragged()))
             && let Some((owner, v, false)) = state.volume.take()
-            && owner == *id
+            && owner == id
             && v != t.volume_db
         {
             changes.insert("volume_db".into(), json!(v));
@@ -304,7 +309,8 @@ fn audio_track_controls(
             let mut on = mute_on;
             let r = ui.checkbox(&mut on, "");
             if r.clicked() {
-                recording.click(id, Param::Mute, pass_now, if on { 1.0 } else { 0.0 });
+                let rec_id = vidcut_project::model::TrackOrVca::Track(id);
+                recording.click(&rec_id, Param::Mute, pass_now, if on { 1.0 } else { 0.0 });
             }
             r
         }
@@ -338,7 +344,7 @@ fn audio_track_controls(
     auto_label(ui, "Pan", t.pan_on && base_pan != 0.0, pan_look);
     let mut pan = match &state.pan {
         Some((owner, v, rec))
-            if owner == id && ((!pan_held && !*rec) || (pan_rec.is_some() && *rec)) =>
+            if *owner == id && ((!pan_held && !*rec) || (pan_rec.is_some() && *rec)) =>
         {
             *v
         }
@@ -377,25 +383,26 @@ fn audio_track_controls(
         {
             buttons.rects.pan_reset = Some(reset.response.rect);
         }
+        let rec_id = vidcut_project::model::TrackOrVca::Track(id);
         let src = egui::Id::unique(("track-inspector-pan", id));
         if reset.inner {
             state.pan = None;
-            recording.click(id, Param::Pan, pass_now, 0.0);
+            recording.click(&rec_id, Param::Pan, pass_now, 0.0);
         } else if t.pan_on && pr.dragged() {
-            state.pan = Some((id.clone(), rounded_pan, true));
-            recording.hold(src, id, Param::Pan, pass_now, Some(rounded_pan));
+            state.pan = Some((id, rounded_pan, true));
+            recording.hold(src, &rec_id, Param::Pan, pass_now, Some(rounded_pan));
         } else if pr.drag_stopped() {
             state.pan = None;
-            recording.hold(src, id, Param::Pan, pass_now, None);
+            recording.hold(src, &rec_id, Param::Pan, pass_now, None);
         } else if t.pan_on && (pr.changed() || pr.lost_focus()) && rounded_pan != base_pan {
             state.pan = None;
-            recording.click(id, Param::Pan, pass_now, rounded_pan);
-        } else if state.pan.as_ref().is_some_and(|(o, _, _)| o == id) {
+            recording.click(&rec_id, Param::Pan, pass_now, rounded_pan);
+        } else if state.pan.as_ref().is_some_and(|(o, _, _)| *o == id) {
             state.pan = None;
-            recording.hold(src, id, Param::Pan, pass_now, None);
+            recording.hold(src, &rec_id, Param::Pan, pass_now, None);
         }
     } else if pan_held {
-        if state.pan.as_ref().is_some_and(|(o, _, _)| o == id) {
+        if state.pan.as_ref().is_some_and(|(o, _, _)| *o == id) {
             state.pan = None;
         }
         let _reset = ui.scope(|ui| reset_arrow(ui, false));
@@ -404,15 +411,15 @@ fn audio_track_controls(
             buttons.rects.pan_reset = Some(_reset.response.rect);
         }
     } else {
-        if state.pan.as_ref().is_some_and(|(o, _, r)| o == id && *r) {
+        if state.pan.as_ref().is_some_and(|(o, _, r)| *o == id && *r) {
             state.pan = None;
         }
         if pr.changed() {
-            state.pan = Some((id.clone(), rounded_pan, false));
+            state.pan = Some((id, rounded_pan, false));
         }
         if (pr.drag_stopped() || pr.lost_focus() || (pr.changed() && !pr.dragged()))
             && let Some((owner, v, false)) = state.pan.take()
-            && owner == *id
+            && owner == id
             && v != t.pan
         {
             changes.insert("pan".into(), json!(v));
@@ -461,16 +468,17 @@ fn audio_track_controls(
 }
 
 impl Workspace {
-    pub(crate) fn open_track_leveler(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn open_track_leveler(&mut self, id: TrackId) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
         let t = p
-            .track(&p.open_sheet(), id)
+            .tracks(&p.open_sheet())
+            .by_id(id)
             .ok_or_else(|| format!("no track {id}"))?;
         if !t.has_sound() {
-            return Err(format!("{id} has no sound"));
+            return Err(format!("{} has no sound", t.place()));
         }
         vidcut_project::leveler::on_track(t.format).map_err(|e| e.message)?;
-        self.sound.track_leveler.open = Some(id.to_string());
+        self.sound.track_leveler.open = Some(id);
         self.sound.track_leveler.gain = None;
         Ok(())
     }
@@ -515,7 +523,7 @@ impl Workspace {
                 self.put_leveler(&t.place(), json!({ "on": !on }));
             }
             if slot.small_button("Controls").clicked() {
-                let _ = self.open_track_leveler(&t.place());
+                let _ = self.open_track_leveler(t.id);
             }
         });
     }
@@ -568,13 +576,7 @@ impl Workspace {
                         let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
                         row_label(ui, "Voice Isolation", amount.is_some());
                         ui.horizontal(|ui| {
-                            self.isolation_controls(
-                                sheet_id,
-                                ui,
-                                Isolate::Track(id.clone()),
-                                amount,
-                                "",
-                            );
+                            self.isolation_controls(sheet_id, ui, Isolate::Track(t.id), amount, "");
                         });
                         ui.end_row();
                     }
@@ -594,13 +596,13 @@ impl Workspace {
             self.send("track.set", Value::Object(changes));
         }
         if buttons.open_eq {
-            let _ = self.open_track_equalizer(&id);
+            let _ = self.open_track_equalizer(t.id);
         }
         if buttons.open_dy {
-            let _ = self.open_track_dynamics(&id);
+            let _ = self.open_track_dynamics(BusOrTrack::Track(t.id));
         }
         if buttons.open_pan {
-            let _ = self.open_track_pan(&id);
+            let _ = self.open_track_pan(BusOrTrack::Track(t.id));
         }
     }
 
@@ -617,7 +619,7 @@ impl Workspace {
                     Some(true),
                     track_leveler_header(changed),
                     |ui| {
-                        put = track_leveler_rows(ui, &t.place(), l, drag);
+                        put = track_leveler_rows(ui, t.id, l, drag);
                     },
                 );
                 if let Some(on) = flipped {
@@ -639,14 +641,15 @@ impl Workspace {
     }
 
     pub(crate) fn track_leveler_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(id) = self.sound.track_leveler.open.clone() else {
+        let Some(id) = self.sound.track_leveler.open else {
             return;
         };
         let Some(p) = self.project_shared() else {
             return;
         };
         let Some(t) = p
-            .track(sheet_id, &id)
+            .tracks(sheet_id)
+            .by_id(id)
             .filter(|t| t.has_sound() && fits(t.format))
         else {
             self.sound.close_track_leveler();
@@ -654,7 +657,8 @@ impl Workspace {
         };
         let l = shown(t);
         let changed = t.dialogue_leveler.is_some();
-        let name = t.name.clone().unwrap_or_else(|| t.place());
+        let place = t.place();
+        let name = t.name.clone().unwrap_or_else(|| place.clone());
         let mut gain = match &self.sound.track_leveler.gain {
             Some((owner, v)) if *owner == id => *v,
             _ => l.output_gain_db,
@@ -727,18 +731,18 @@ impl Workspace {
         });
         if reset {
             self.sound.track_leveler.gain = None;
-            self.put_leveler(&id, Value::Null);
+            self.put_leveler(&place, Value::Null);
         } else {
             if let Some(change) = put {
-                self.put_leveler(&id, change);
+                self.put_leveler(&place, change);
             }
             if slid {
                 self.sound.track_leveler.gain = None;
                 if gain != l.output_gain_db {
-                    self.put_leveler(&id, json!({ "output_gain_db": gain }));
+                    self.put_leveler(&place, json!({ "output_gain_db": gain }));
                 }
             } else if sliding {
-                self.sound.track_leveler.gain = Some((id.clone(), gain));
+                self.sound.track_leveler.gain = Some((id, gain));
             }
         }
         if !open || close {
@@ -761,11 +765,11 @@ impl crate::sound::SoundUi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_project::model::{Track, TrackFormat, TrackId, TrackKind, Tracks};
+    use vidcut_project::model::{NextIds, Track, TrackFormat, TrackKind, Tracks};
 
     #[test]
     fn track_leveler_shown_defaults_to_off_with_switched_on_values() {
-        let mut t = Track::new(TrackId::new(1), TrackKind::Audio);
+        let mut t = Track::new(NextIds::first().alloc_track(), TrackKind::Audio);
         assert!(fits(t.format));
         let s = shown(Tracks::from(vec![t.clone()]).at(0));
         assert!(!s.on);
@@ -827,7 +831,7 @@ mod tests {
     #[test]
     fn audio_track_controls_preserves_volume_and_pan_edits_on_same_frame_clicks() {
         let ctx = egui::Context::default();
-        let mut t = Track::new(TrackId::new(1), TrackKind::Audio);
+        let mut t = Track::new(NextIds::first().alloc_track(), TrackKind::Audio);
         t.pan = 10.0;
         let tracks = Tracks::from(vec![t]);
         let t = tracks.at(0);
@@ -875,7 +879,10 @@ mod tests {
     #[test]
     fn audio_track_controls_follow_automation_and_record_passes() {
         let ctx = egui::Context::default();
-        let tracks = Tracks::from(vec![Track::new(TrackId::new(1), TrackKind::Audio)]);
+        let tracks = Tracks::from(vec![Track::new(
+            NextIds::first().alloc_track(),
+            TrackKind::Audio,
+        )]);
         let t = tracks.at(0);
         let mut state = TrackLevelerUi::default();
         let mut rec = super::super::recording::Recorder::default();

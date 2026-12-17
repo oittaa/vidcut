@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use vidcut_project::equalizer::track::{
     self, GAIN, Q, SLOPES, TYPES, kinds, label_of, takes_q, takes_slope,
 };
-use vidcut_project::model::{EqKind, Project, TrackEqualizer, TrackView};
+use vidcut_project::model::{EqKind, Project, TrackEqualizer, TrackId, TrackView};
 
 use super::compressor::value_row_if;
 use super::equalizer::{
@@ -23,8 +23,8 @@ const MENU_WIDTH: f32 = 64.0;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct TrackEqualizerUi {
-    open: Option<String>,
-    draft: Option<Draft<TrackEqualizer, String>>,
+    open: Option<TrackId>,
+    draft: Option<Draft<TrackEqualizer, TrackId>>,
 }
 
 pub(super) fn full_track(eq: &TrackEqualizer) -> Value {
@@ -94,22 +94,24 @@ fn preset_row(ui: &mut egui::Ui, eq: &mut TrackEqualizer) {
     });
 }
 
-fn stored(p: &Project, sheet_id: &SheetId, id: &str) -> Option<TrackEqualizer> {
-    p.track(sheet_id, id)
+fn stored(p: &Project, sheet_id: &SheetId, id: TrackId) -> Option<TrackEqualizer> {
+    p.tracks(sheet_id)
+        .by_id(id)
         .map(|t| t.equalizer.clone().unwrap_or_else(track::usual))
 }
 
 impl Workspace {
-    pub(crate) fn open_track_equalizer(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn open_track_equalizer(&mut self, id: TrackId) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
         let t = p
-            .track(&p.open_sheet(), id)
+            .tracks(&p.open_sheet())
+            .by_id(id)
             .ok_or_else(|| format!("no track {id}"))?;
         if !t.has_sound() {
-            return Err(format!("{id} has no sound"));
+            return Err(format!("{} has no sound", t.place()));
         }
         self.sound.track_equalizer = TrackEqualizerUi {
-            open: Some(id.to_string()),
+            open: Some(id),
             draft: None,
         };
         Ok(())
@@ -162,7 +164,7 @@ impl Workspace {
                     json!({ "track": t.place(), "equalizer": full_track(&target) }),
                 );
             } else if r.double_clicked() {
-                let _ = self.open_track_equalizer(&t.place());
+                let _ = self.open_track_equalizer(t.id);
             } else if r.clicked() {
                 self.send(
                     "track.set",
@@ -173,18 +175,19 @@ impl Workspace {
     }
 
     pub(crate) fn track_equalizer_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(id) = self.sound.track_equalizer.open.clone() else {
+        let Some(id) = self.sound.track_equalizer.open else {
             return;
         };
         let Some(p) = self.project_shared() else {
             return;
         };
-        let (Some(stored), Some(t)) = (stored(&p, sheet_id, &id), p.track(sheet_id, &id)) else {
+        let (Some(stored), Some(t)) = (stored(&p, sheet_id, id), p.tracks(sheet_id).by_id(id))
+        else {
             self.sound.track_equalizer = TrackEqualizerUi::default();
             return;
         };
         let draft = self.sound.track_equalizer.draft.take().filter(|d| {
-            d.owners == [id.clone()]
+            d.owners == [id]
                 && d.since
                     .is_none_or(|s| landing(&d.to, s.elapsed(), &d.from, &stored).is_some())
         });
@@ -192,7 +195,8 @@ impl Workspace {
             .as_ref()
             .map_or_else(|| stored.clone(), |d| d.to.clone());
         let mut eq = shown.clone();
-        let name = t.name.clone().unwrap_or_else(|| t.place());
+        let place = t.place();
+        let name = t.name.clone().unwrap_or_else(|| place.clone());
         let rate = p.settings.sample_rate;
         let mut open = true;
         let (mut held, mut reset, mut close, mut copy, mut paste) =
@@ -269,7 +273,7 @@ impl Workspace {
         }
         let now = Some(Instant::now());
         let draft_of = |from: TrackEqualizer, to: TrackEqualizer, since| Draft {
-            owners: vec![id.clone()],
+            owners: vec![id],
             from,
             to,
             since,
@@ -286,18 +290,18 @@ impl Workspace {
         {
             self.send(
                 "track.set",
-                json!({ "track": id, "equalizer": full_track(&target) }),
+                json!({ "track": place, "equalizer": full_track(&target) }),
             );
             Some(draft_of(stored, target, now))
         } else if reset {
-            self.send("track.set", json!({ "track": id, "equalizer": null }));
+            self.send("track.set", json!({ "track": place, "equalizer": null }));
             Some(draft_of(stored, track::usual(), now))
         } else if held {
             Some(draft_of(stored, eq, None))
         } else if eq != shown || draft.as_ref().is_some_and(|d| d.since.is_none()) {
             match change(&stored, &eq) {
                 Some(set) => {
-                    self.send("track.set", json!({ "track": id, "equalizer": set }));
+                    self.send("track.set", json!({ "track": place, "equalizer": set }));
                     Some(draft_of(stored, eq, now))
                 }
                 None => None,

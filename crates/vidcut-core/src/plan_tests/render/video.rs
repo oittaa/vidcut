@@ -1,5 +1,4 @@
 use serde_json::json;
-use vidcut_project::model::MediaId;
 
 use crate::editor::timeline_tape;
 use crate::test_support::Fixture;
@@ -44,7 +43,7 @@ fn sections_of_an_inner_clip_end_with_the_run_of_the_compound_clip() {
 fn auto_for_hdr_slow_motion() -> Retime {
     let f = fixture();
     let p = f.editor.project();
-    let mut m = p.media(MediaId::new(1)).unwrap().clone();
+    let mut m = p.media.iter().next().unwrap().clone();
     m.info.video.as_mut().unwrap().hdr = Some(vidcut_project::model::Hdr::Pq);
     retime_at(ClipRetime::Project, 0.5, &m, &p.flat_settings())
 }
@@ -129,10 +128,10 @@ fn a_dip_to_red_brings_the_color_up_then_down() {
 #[test]
 fn a_fade_from_black_shows_the_clip_over_black() {
     let mut f = fixture();
-    f.append("m1", 0, 50);
-    f.append("m1", 50, 100);
-    req(&mut f, "edit.delete", json!({"clips": "c1", "lift": true}));
-    let p = dissolve(&f, None, Some(ClipId::new(3)), 5, 5);
+    let c1 = f.append("m1", 0, 50);
+    let c3 = f.append("m1", 50, 100);
+    req(&mut f, "edit.delete", json!({"clips": c1, "lift": true}));
+    let p = dissolve(&f, None, Some(c3), 5, 5);
     let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
     assert_eq!(
         shown(&plan),
@@ -143,10 +142,10 @@ fn a_fade_from_black_shows_the_clip_over_black() {
 #[test]
 fn a_fade_to_black_shows_the_clip_falling_over_black() {
     let mut f = fixture();
-    f.append("m1", 0, 50);
-    f.append("m1", 50, 100);
-    req(&mut f, "edit.delete", json!({"clips": "c3", "lift": true}));
-    let p = dissolve(&f, Some(ClipId::new(1)), None, 0, 10);
+    let c1 = f.append("m1", 0, 50);
+    let c3 = f.append("m1", 50, 100);
+    req(&mut f, "edit.delete", json!({"clips": c3, "lift": true}));
+    let p = dissolve(&f, Some(c1), None, 0, 10);
     let plan = flatten(&p, &p.open_sheet(), 0, 60).unwrap();
     assert_eq!(
         shown(&plan),
@@ -157,9 +156,9 @@ fn a_fade_to_black_shows_the_clip_falling_over_black() {
 #[test]
 fn a_cross_dissolve_shows_the_clip_after_the_cut_over_the_one_before() {
     let mut f = fixture();
-    f.append("m1", 0, 50);
-    f.append("m2", 10, 60);
-    let p = dissolve(&f, Some(ClipId::new(1)), Some(ClipId::new(3)), 5, 5);
+    let c1 = f.append("m1", 0, 50);
+    let c3 = f.append("m2", 10, 60);
+    let p = dissolve(&f, Some(c1), Some(c3), 5, 5);
     let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
     assert_eq!(
         shown(&plan),
@@ -174,9 +173,9 @@ fn a_cross_dissolve_shows_the_clip_after_the_cut_over_the_one_before() {
 #[test]
 fn a_plan_starting_inside_a_dissolve_starts_its_ramp_there() {
     let mut f = fixture();
-    f.append("m1", 0, 50);
-    f.append("m2", 10, 60);
-    let p = dissolve(&f, Some(ClipId::new(1)), Some(ClipId::new(3)), 5, 5);
+    let c1 = f.append("m1", 0, 50);
+    let c3 = f.append("m2", 10, 60);
+    let p = dissolve(&f, Some(c1), Some(c3), 5, 5);
     let plan = flatten(&p, &p.open_sheet(), 48, 52).unwrap();
     assert_eq!(
         shown(&plan),
@@ -187,10 +186,10 @@ fn a_plan_starting_inside_a_dissolve_starts_its_ramp_there() {
 #[test]
 fn a_dissolve_whose_frames_hold_another_clip_plays_as_a_cut() {
     let mut f = fixture();
-    f.append("m1", 0, 50);
-    f.append("m2", 10, 13);
+    let c1 = f.append("m1", 0, 50);
+    let c2 = f.append("m2", 10, 13);
     f.append("m1", 60, 100);
-    let p = dissolve(&f, Some(ClipId::new(1)), Some(ClipId::new(2)), 5, 5);
+    let p = dissolve(&f, Some(c1), Some(c2), 5, 5);
     let plan = flatten(&p, &p.open_sheet(), 0, 93).unwrap();
     assert_eq!(shown(&plan), ["m1@0+50", "m2@10+3", "m1@60+40"]);
 }
@@ -198,9 +197,9 @@ fn a_dissolve_whose_frames_hold_another_clip_plays_as_a_cut() {
 #[test]
 fn a_wipe_plays_as_a_cut() {
     let mut f = fixture();
-    f.append("m1", 0, 50);
-    f.append("m2", 10, 60);
-    let mut p = dissolve(&f, Some(ClipId::new(1)), Some(ClipId::new(2)), 5, 5);
+    let c1 = f.append("m1", 0, 50);
+    let c2 = f.append("m2", 10, 60);
+    let mut p = dissolve(&f, Some(c1), Some(c2), 5, 5);
     let wipe = json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Wipe"});
     let track = p.track_mut(&p.open_sheet(), "V1").unwrap();
     track.transitions.change(|list| list[0].otio = wipe.into());
@@ -278,13 +277,13 @@ fn paces_show_where_each_frame_begins() {
 fn per_clip_plans_leave_out_neighbors() {
     let mut f = fixture();
     f.append("m1", 0, 100);
-    f.append("m2", 10, 60);
+    let c3 = f.append("m2", 10, 60);
     req(
         &mut f,
         "edit.audio_roll",
         json!({"clip": "c1", "edge": "tail", "by": 5}),
     );
-    let plan = flatten_clip(f.editor.project(), &f.sheet(), ClipId::new(3)).unwrap();
+    let plan = flatten_clip(f.editor.project(), &f.sheet(), c3).unwrap();
     assert_eq!(plan.range, (100, 150));
     assert!(matches!(
         plan.video[0],
@@ -326,16 +325,20 @@ fn edge_dissolve_on_compound_clip_applies_ramps_to_both_sides() {
     let VideoPiece::Mix { under, over } = &plan.video[1] else {
         panic!("expected mix across edge dissolve");
     };
+    let (m1, m2) = (
+        p.media.iter().next().unwrap().id,
+        p.media.iter().nth(1).unwrap().id,
+    );
     let mut pieces: Vec<&VideoPiece> = vec![under.as_ref()];
     pieces.extend(over.iter().map(|o| &o.piece));
     assert!(pieces.iter().any(|p| {
-        matches!(p, VideoPiece::Source { media, .. } if *media == Some(MediaId::new(1)))
+        matches!(p, VideoPiece::Source { media, .. } if *media == Some(m1))
             && p.placed()
                 .iter()
                 .any(|x| x.ramp.is_some_and(|r| r.falling && (r.at, r.of) == (0, 10)))
     }));
     assert!(over.iter().any(|o| {
-        matches!(&o.piece, VideoPiece::Source { media, .. } if *media == Some(MediaId::new(2)))
+        matches!(&o.piece, VideoPiece::Source { media, .. } if *media == Some(m2))
             && o.ramp
                 .is_some_and(|r| !r.falling && (r.at, r.of) == (0, 10))
     }));
@@ -507,8 +510,9 @@ fn auto_colors_returns_pq_for_majority_pq_media() {
     f.append("m1", 0, 20);
     f.append("m2", 0, 40);
     let mut p = f.editor.project().clone();
+    let m2 = p.media.iter().nth(1).unwrap().id;
     p.media
-        .get_mut(MediaId::new(2))
+        .get_mut(m2)
         .unwrap()
         .info
         .video
@@ -524,15 +528,16 @@ fn auto_colors_uses_bt709_override_over_pq_stream() {
     f.append("m1", 0, 20);
     f.append("m2", 0, 40);
     let mut p = f.editor.project().clone();
+    let m2 = p.media.iter().nth(1).unwrap().id;
     p.media
-        .get_mut(MediaId::new(2))
+        .get_mut(m2)
         .unwrap()
         .info
         .video
         .as_mut()
         .unwrap()
         .hdr = Some(vidcut_project::model::Hdr::Pq);
-    p.media.get_mut(MediaId::new(2)).unwrap().color_space = ColorSpace::Bt709;
+    p.media.get_mut(m2).unwrap().color_space = ColorSpace::Bt709;
     assert_eq!(auto_colors(&p, &p.open_sheet()), TimelineSpace::Sdr);
 }
 
@@ -542,15 +547,16 @@ fn auto_colors_uses_hlg_override_over_pq_stream() {
     f.append("m1", 0, 20);
     f.append("m2", 0, 40);
     let mut p = f.editor.project().clone();
+    let m2 = p.media.iter().nth(1).unwrap().id;
     p.media
-        .get_mut(MediaId::new(2))
+        .get_mut(m2)
         .unwrap()
         .info
         .video
         .as_mut()
         .unwrap()
         .hdr = Some(vidcut_project::model::Hdr::Pq);
-    p.media.get_mut(MediaId::new(2)).unwrap().color_space = ColorSpace::Hlg;
+    p.media.get_mut(m2).unwrap().color_space = ColorSpace::Hlg;
     assert_eq!(auto_colors(&p, &p.open_sheet()), TimelineSpace::Hlg);
 }
 
@@ -593,14 +599,8 @@ fn flatten_clip_with_source_resolution_uses_media_size_and_keeps_edit_sizing() {
         json!({"clips": [c], "zoom": [0.5, 0.5]}),
     );
     let mut p = f.editor.project().clone();
-    let v = p
-        .media
-        .get_mut(MediaId::new(1))
-        .unwrap()
-        .info
-        .video
-        .as_mut()
-        .unwrap();
+    let m1 = p.media.iter().next().unwrap().id;
+    let v = p.media.get_mut(m1).unwrap().info.video.as_mut().unwrap();
     v.width = 320;
     v.height = 180;
     let timeline_plan = flatten_clip_with(
@@ -876,7 +876,8 @@ fn video_piece_source_tags_text_plus_comp_name_and_fps() {
     let mut f = Fixture::new(&[(10.0, false)]);
     let id = f.append("m1", 0, 24);
     let mut p = f.editor.project().clone();
-    p.media.get_mut(MediaId::new(1)).unwrap().name = "Hero Shot".into();
+    let m1 = p.media.iter().next().unwrap().id;
+    p.media.get_mut(m1).unwrap().name = "Hero Shot".into();
     let mut comp = Composition::plain();
     comp.nodes.push(Node::new(
         "Text1",

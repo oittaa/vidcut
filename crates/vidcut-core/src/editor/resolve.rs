@@ -1,13 +1,17 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
-use vidcut_project::model::{MediaId, SheetId, TrackId};
+use vidcut_project::model::{
+    BusId, BusOrTrack, MediaId, SheetId, Strip, SubtitleSlot, SubtitleTrack, SubtitleTrackId,
+    TrackId, TrackOrVca, TrackSlot,
+};
 
 use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, NewTrack, OneOrMany, ProjectCommand,
-    Request, SourceParams, SubtitlesCommand, TimelineCommand, TrackAt,
+    Request, SourceParams, StripRef, SubtitlesCommand, TimelineCommand, TrackAt, TrackOrBusRef,
+    TrackOrVcaRef,
 };
 use vidcut_edit::ops::{self, Source};
 use vidcut_project::model::{
@@ -21,6 +25,266 @@ use vidcut_project::transcript::{self, Speech};
 use super::speech::{clip_speech, hearing, pool_item, reuse};
 use super::*;
 use vidcut_project::lookup;
+
+pub(super) fn resolve_track(p: &Project, sheet_id: &SheetId, name: &str) -> Result<TrackId> {
+    p.tracks(sheet_id)
+        .id_at_place(name)
+        .ok_or_else(|| Error::not_found(format!("no track {name}")))
+}
+
+pub(super) fn resolve_track_there(p: &Project, sheet_id: &SheetId, name: &str) -> Result<TrackId> {
+    p.tracks(sheet_id)
+        .id_at_place(name)
+        .ok_or_else(|| Error::not_found(format!("there is no {name}")))
+}
+
+pub(super) fn resolve_subtitle_track(
+    p: &Project,
+    sheet_id: &SheetId,
+    name: &str,
+) -> Result<SubtitleTrackId> {
+    p.subtitle_track(sheet_id, name)
+        .map(|t| t.id)
+        .ok_or_else(|| Error::not_found(format!("no subtitle track {name}")))
+}
+
+pub(super) fn resolve_bus_or_track(
+    p: &Project,
+    sheet_id: &SheetId,
+    strip: &TrackOrBusRef,
+) -> Result<BusOrTrack> {
+    match strip {
+        TrackOrBusRef::Bus(id) => Ok(BusOrTrack::Bus(*id)),
+        TrackOrBusRef::Track(name) => resolve_track(p, sheet_id, name).map(BusOrTrack::Track),
+    }
+}
+
+pub(super) fn resolve_send_strip(
+    p: &Project,
+    sheet_id: &SheetId,
+    strip: &TrackOrBusRef,
+) -> Result<BusOrTrack> {
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "a track of a compound clip goes to the track that holds the clip",
+        ));
+    }
+    resolve_bus_or_track(p, sheet_id, strip)
+}
+
+pub(super) fn resolve_strip(p: &Project, sheet_id: &SheetId, strip: &StripRef) -> Result<Strip> {
+    match strip {
+        StripRef::Track(name) => p
+            .tracks(sheet_id)
+            .id_at_place(name)
+            .map(Strip::Track)
+            .ok_or_else(|| Error::not_found(format!("no track, bus or VCA {name}"))),
+        StripRef::Bus(id) => Ok(Strip::Bus(*id)),
+        StripRef::Vca(id) => Ok(Strip::Vca(*id)),
+    }
+}
+
+pub(super) fn resolve_track_or_vca(
+    p: &Project,
+    sheet_id: &SheetId,
+    strip: &TrackOrVcaRef,
+) -> Result<TrackOrVca> {
+    match strip {
+        TrackOrVcaRef::Track(name) => resolve_track(p, sheet_id, name).map(TrackOrVca::Track),
+        TrackOrVcaRef::Vca(id) => Ok(TrackOrVca::Vca(*id)),
+    }
+}
+
+pub(super) fn resolve_clear_automation(
+    p: &Project,
+    sheet_id: &SheetId,
+    strip: &TrackOrVcaRef,
+) -> Result<TrackOrVca> {
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "close the open compound clip first: automation is on the tracks of a timeline",
+        ));
+    }
+    resolve_track_or_vca(p, sheet_id, strip)
+}
+
+pub(super) fn resolve_shown_automation(
+    p: &Project,
+    sheet_id: &SheetId,
+    strip: &TrackOrVcaRef,
+) -> Result<TrackOrVca> {
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "close the open compound clip first: automation is on the tracks of a timeline",
+        ));
+    }
+    if !p.automation_on() {
+        return Err(Error::invalid(
+            "the Automation button is off: turn it on with automation.button",
+        ));
+    }
+    resolve_track_or_vca(p, sheet_id, strip)
+}
+
+pub(super) fn resolve_track_slot(p: &Project, sheet_id: &SheetId, id: &str) -> Result<TrackSlot> {
+    let kind = match id.chars().next() {
+        Some('V') => TrackKind::Video,
+        Some('A') => TrackKind::Audio,
+        _ => return Err(Error::not_found(format!("no track {id}"))),
+    };
+    let n: usize = id[1..]
+        .parse()
+        .map_err(|_| Error::not_found(format!("no track {id}")))?;
+    if let Some(slot) = TrackSlot::new(kind, n) {
+        return Ok(slot);
+    }
+    Err(Error::not_found(format!(
+        "no track {id} (the next new {} track is {}{})",
+        match kind {
+            TrackKind::Video => "video",
+            TrackKind::Audio => "audio",
+        },
+        kind.letter(),
+        p.tracks_of(sheet_id, kind).len() + 1
+    )))
+}
+
+pub(super) fn parse_track_slot(id: &str) -> Result<TrackSlot> {
+    let kind = match id.chars().next() {
+        Some('V') => TrackKind::Video,
+        Some('A') => TrackKind::Audio,
+        _ => return Err(Error::usage(format!("{id:?} is not a track (V1, A2…)"))),
+    };
+    id[1..]
+        .parse()
+        .ok()
+        .and_then(|n| TrackSlot::new(kind, n))
+        .ok_or_else(|| Error::usage(format!("{id:?} is not a track (V1, A2…)")))
+}
+
+pub(super) fn resolve_subtitle_slot(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: &str,
+) -> Result<SubtitleSlot> {
+    id.strip_prefix('S')
+        .and_then(|rest| rest.parse().ok())
+        .and_then(SubtitleSlot::new)
+        .ok_or_else(|| {
+            let next = SubtitleTrack::place(p.subtitles(sheet_id).len());
+            Error::not_found(format!(
+                "no subtitle track {id} (the next new one is {next})"
+            ))
+        })
+}
+
+fn parse_track_or_bus(text: &str) -> TrackOrBusRef {
+    serde::Deserialize::deserialize(
+        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(text),
+    )
+    .unwrap_or_else(|_| TrackOrBusRef::Track(text.to_string()))
+}
+
+pub fn patch_duck(
+    p: &Project,
+    sheet_id: &SheetId,
+    target: TrackId,
+    set: &vidcut_project::sound_sets::DuckSet,
+) -> Result<vidcut_project::model::Duck> {
+    if set.all_other_tracks && set.sources.is_some() {
+        return Err(Error::invalid(
+            "duck takes sources or all_other_tracks, not both",
+        ));
+    }
+    let target_name = p
+        .tracks(sheet_id)
+        .place_of(target)
+        .ok_or_else(|| Error::not_found(format!("no track {target}")))?;
+    let sources = match &set.sources {
+        Some(names) => {
+            let mut ids = Vec::with_capacity(names.len());
+            for s in names {
+                if s == &target_name {
+                    return Err(Error::invalid(format!(
+                        "{target_name} can't duck under itself"
+                    )));
+                }
+                match p.track(sheet_id, s) {
+                    None => {
+                        return Err(Error::not_found(format!(
+                            "no track {s} to duck {target_name} under"
+                        )));
+                    }
+                    Some(t) if !t.has_sound() => {
+                        return Err(Error::invalid(format!(
+                            "{s} is not an audio track: {target_name} can't duck under it"
+                        )));
+                    }
+                    Some(t) => ids.push(t.id),
+                }
+            }
+            Some(ids)
+        }
+        None => None,
+    };
+    vidcut_project::duck::patched(p, sheet_id, target, set, sources)
+}
+
+pub(super) fn resolve_track_sidechain(
+    p: &Project,
+    sheet_id: &SheetId,
+    target: &str,
+    dynamics: &Option<Option<Box<vidcut_project::sound_sets::TrackDynamicsSet>>>,
+) -> Result<Option<Option<BusOrTrack>>> {
+    let Some(Some(set)) = dynamics else {
+        return Ok(None);
+    };
+    let Some(src) = set.sidechain.as_ref().and_then(|c| c.source.as_ref()) else {
+        return Ok(None);
+    };
+    let Some(src) = src else {
+        return Ok(Some(None));
+    };
+    match parse_track_or_bus(src) {
+        TrackOrBusRef::Bus(id) => Ok(Some(Some(BusOrTrack::Bus(id)))),
+        TrackOrBusRef::Track(name) => p
+            .tracks(sheet_id)
+            .id_at_place(&name)
+            .map(|id| Some(Some(BusOrTrack::Track(id))))
+            .ok_or_else(|| {
+                Error::not_found(format!("no track {name} for the sidechain of {target}"))
+            }),
+    }
+}
+
+pub(super) fn resolve_bus_sidechain(
+    p: &Project,
+    sheet_id: &SheetId,
+    target: BusId,
+    dynamics: &Option<Option<Box<vidcut_project::sound_sets::TrackDynamicsSet>>>,
+) -> Result<Option<Option<BusOrTrack>>> {
+    let Some(Some(set)) = dynamics else {
+        return Ok(None);
+    };
+    let Some(src) = set.sidechain.as_ref().and_then(|c| c.source.as_ref()) else {
+        return Ok(None);
+    };
+    let Some(src) = src else {
+        return Ok(Some(None));
+    };
+    match parse_track_or_bus(src) {
+        TrackOrBusRef::Bus(id) => Ok(Some(Some(BusOrTrack::Bus(id)))),
+        TrackOrBusRef::Track(name) => p
+            .tracks(sheet_id)
+            .id_at_place(&name)
+            .map(|id| Some(Some(BusOrTrack::Track(id))))
+            .ok_or_else(|| {
+                Error::not_found(format!(
+                    "no track or bus {name} for the sidechain of {target}"
+                ))
+            }),
+    }
+}
 
 pub(super) fn ctx(p: &Project, sheet_id: &SheetId, playhead: Option<i64>) -> TimeContext {
     p.time_context(sheet_id, playhead)
@@ -760,7 +1024,7 @@ pub(super) fn resolve_sources(
                  adjustment and range",
             ));
         }
-        tape_sources(p, params)?
+        tape_sources(p, sheet_id, params)?
     } else {
         if params.media.is_none()
             && params.generator.is_none()
@@ -863,13 +1127,15 @@ pub(super) fn source_rows(
                 "no track of the source goes on the timeline",
             ));
         };
-        let explicit = s.track.clone();
-        let base = explicit.as_deref().and_then(audio_number).unwrap_or(1);
+        let explicit = s.track;
+        let base = explicit
+            .filter(|t| t.kind == TrackKind::Audio)
+            .map_or(1, |t| t.number);
         s.lead_sound = lead;
         for (i, _) in tracks.iter().enumerate() {
             if let Some(pos) = matching.iter().position(|&k| k == i) {
                 if explicit.is_some() {
-                    s.sound_rows.insert(i, Some(format!("A{}", base + pos)));
+                    s.sound_rows.insert(i, Some(base + pos));
                 }
             } else {
                 s.sound_rows.insert(i, None);
@@ -894,13 +1160,14 @@ pub(super) fn source_rows(
                     if p.track(sheet_id, t)
                         .is_some_and(|x| x.kind == TrackKind::Video) =>
                 {
-                    if s.track.as_ref().is_some_and(|given| given != t) {
+                    let slot = TrackSlot::of(p.track(sheet_id, t).expect("video track"));
+                    if s.track.is_some_and(|given| given != slot) {
                         return Err(Error::usage(format!(
                             "track and source_tracks V1 name two tracks: {} and {t}",
-                            s.track.as_deref().unwrap_or_default()
+                            s.track.expect("given")
                         )));
                     }
-                    s.track = Some(t.clone());
+                    s.track = Some(slot);
                 }
                 Some(t) => return Err(Error::usage(format!("V1 cannot go on {t}"))),
             }
@@ -912,35 +1179,37 @@ pub(super) fn source_rows(
             }
             return Err(Error::not_found(format!("the source has no {from}")));
         };
-        if let Some(t) = to
-            && audio_number(t).is_none()
-        {
-            return Err(Error::usage(format!("{from} cannot go on {t}")));
-        }
-        s.sound_rows.insert(row, to.clone());
+        let dest = match to {
+            None => None,
+            Some(t) => Some(
+                audio_number(t).ok_or_else(|| Error::usage(format!("{from} cannot go on {t}")))?,
+            ),
+        };
+        s.sound_rows.insert(row, dest);
     }
     if s.video_only && s.audio_only {
         return Err(Error::invalid(
             "no track of the source goes on the timeline",
         ));
     }
-    if picture && s.track.as_deref().and_then(audio_number).is_some() {
+    if picture && s.track.is_some_and(|t| t.kind == TrackKind::Audio) {
         s.audio_only = !s.video_only;
     }
     if s.video_only || (picture && !s.audio_only) {
         return Ok(s);
     }
-    let base = match &s.track {
-        Some(t) => audio_number(t).unwrap_or(1),
-        None => 1,
-    };
+    let base = s
+        .track
+        .filter(|t| t.kind == TrackKind::Audio)
+        .map_or(1, |t| t.number);
+    let audio_len = p.tracks_of(sheet_id, TrackKind::Audio).len();
     let lead = (0..sounds).find_map(|k| {
         let row = match s.sound_rows.get(&k) {
             Some(None) => return None,
-            Some(Some(row)) => row.clone(),
-            None => format!("A{}", base + k),
+            Some(Some(row)) => *row,
+            None => base + k,
         };
-        let kept = !fixed || row == "A1" || p.track(sheet_id, &row).is_some();
+        let kept = !fixed || row == 1 || row <= audio_len;
         kept.then_some((k, row))
     });
     let Some((k, row)) = lead else {
@@ -950,11 +1219,11 @@ pub(super) fn source_rows(
     };
     s.lead_sound = k;
     if k > 0 || s.sound_rows.contains_key(&k) {
-        s.track = Some(row);
+        s.track = Some(TrackSlot::new(TrackKind::Audio, row).ok_or_else(|| {
+            Error::usage(format!("{:?} is not a track (V1, A2…)", format!("A{row}")))
+        })?);
         for j in (0..sounds).filter(|&j| j != k) {
-            s.sound_rows
-                .entry(j)
-                .or_insert_with(|| Some(format!("A{}", base + j)));
+            s.sound_rows.entry(j).or_insert_with(|| Some(base + j));
         }
     }
     Ok(s)
@@ -979,7 +1248,11 @@ pub(super) fn decomposing(s: Source, env: &dyn Env) -> Source {
     }
 }
 
-pub(super) fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Source>> {
+pub(super) fn tape_sources(
+    p: &Project,
+    sheet_id: &SheetId,
+    params: &SourceParams,
+) -> Result<Vec<Source>> {
     if params.adjustment
         || ops::generators::source_of(params.generator, &params.settings)?.is_some()
     {
@@ -999,6 +1272,11 @@ pub(super) fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Sou
     if pieces.is_empty() {
         return Err(Error::invalid("Source Tape marks cover no media"));
     }
+    let track = params
+        .track
+        .as_deref()
+        .map(|t| resolve_track_slot(p, sheet_id, t))
+        .transpose()?;
     Ok(pieces
         .into_iter()
         .map(|piece| Source {
@@ -1006,7 +1284,7 @@ pub(super) fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Sou
             range: piece.range,
             video_only: params.video_only,
             audio_only: params.audio_only,
-            track: params.track.clone(),
+            track,
             ..Source::default()
         })
         .collect())
@@ -1180,6 +1458,7 @@ pub(super) fn block_range(p: &Project, params: &SourceParams, what: &str) -> Res
 
 pub(super) fn generator_source(
     p: &Project,
+    sheet_id: &SheetId,
     params: &SourceParams,
     generator: Generator,
 ) -> Result<Source> {
@@ -1189,17 +1468,26 @@ pub(super) fn generator_source(
         ));
     }
     let range = block_range(p, params, "a generator")?;
+    let track = params
+        .track
+        .as_deref()
+        .map(|t| resolve_track_slot(p, sheet_id, t))
+        .transpose()?;
     Ok(Source {
         range,
         video_only: params.video_only,
         audio_only: params.audio_only,
-        track: params.track.clone(),
+        track,
         generator: Some(generator),
         ..Source::default()
     })
 }
 
-pub(super) fn adjustment_source(p: &Project, params: &SourceParams) -> Result<Source> {
+pub(super) fn adjustment_source(
+    p: &Project,
+    sheet_id: &SheetId,
+    params: &SourceParams,
+) -> Result<Source> {
     if params.media.is_some()
         || params.compound.is_some()
         || ops::generators::source_of(params.generator, &params.settings)?.is_some()
@@ -1209,11 +1497,16 @@ pub(super) fn adjustment_source(p: &Project, params: &SourceParams) -> Result<So
         ));
     }
     let range = block_range(p, params, "an adjustment clip")?;
+    let track = params
+        .track
+        .as_deref()
+        .map(|t| resolve_track_slot(p, sheet_id, t))
+        .transpose()?;
     Ok(Source {
         range,
         video_only: params.video_only,
         audio_only: params.audio_only,
-        track: params.track.clone(),
+        track,
         adjustment: true,
         ..Source::default()
     })
@@ -1339,11 +1632,16 @@ pub(super) fn block_source(
             "the marked range is shorter than one timeline frame",
         ));
     }
+    let track = params
+        .track
+        .as_deref()
+        .map(|t| resolve_track_slot(p, sheet_id, t))
+        .transpose()?;
     Ok(Source {
         range,
         video_only: params.video_only,
         audio_only: params.audio_only,
-        track: params.track.clone(),
+        track,
         compound: Some(id),
         inner_tracks: inner_tracks(p, sheet_id, k, &params.inner_tracks)?,
         ..Source::default()
@@ -1355,26 +1653,29 @@ pub(super) fn inner_tracks(
     sheet_id: &SheetId,
     k: Played<'_>,
     asked: &BTreeMap<String, Option<String>>,
-) -> Result<BTreeMap<String, Option<String>>> {
+) -> Result<BTreeMap<(TrackKind, usize), Option<usize>>> {
+    let mut out = BTreeMap::new();
     for (inner, to) in asked {
-        let Some(t) = k.contents().tracks.iter().find(|t| t.place() == *inner) else {
+        let tracks = k.contents().tracks;
+        let Some(t) = tracks.index_at_place(inner).map(|i| tracks.at(i)) else {
             return Err(Error::not_found(format!(
                 "{} has no track {inner}",
                 k.name()
             )));
         };
-        let Some(to) = to else {
-            continue;
+        let dest = match to {
+            None => None,
+            Some(to) => match p.track(sheet_id, to) {
+                None => return Err(Error::not_found(format!("no track {to}"))),
+                Some(x) if x.kind != t.kind => {
+                    return Err(Error::usage(format!("{inner} cannot go on {to}")));
+                }
+                Some(x) => Some(x.number() - 1),
+            },
         };
-        match p.track(sheet_id, to) {
-            None => return Err(Error::not_found(format!("no track {to}"))),
-            Some(x) if x.kind != t.kind => {
-                return Err(Error::usage(format!("{inner} cannot go on {to}")));
-            }
-            Some(_) => {}
-        }
+        out.insert((t.kind, t.number()), dest);
     }
-    Ok(asked.clone())
+    Ok(out)
 }
 
 pub(super) fn source(p: &Project, sheet_id: &SheetId, params: &SourceParams) -> Result<Source> {
@@ -1385,10 +1686,10 @@ pub(super) fn source(p: &Project, sheet_id: &SheetId, params: &SourceParams) -> 
         return compound_source(p, sheet_id, params, query);
     }
     if params.adjustment {
-        return adjustment_source(p, params);
+        return adjustment_source(p, sheet_id, params);
     }
     if let Some(generator) = ops::generators::source_of(params.generator, &params.settings)? {
-        return generator_source(p, params, generator);
+        return generator_source(p, sheet_id, params, generator);
     }
     let media = vidcut_project::lookup::pooled_of(p, params.media)?;
     let (marked, split) = marked_parts(p, media, params)?;
@@ -1408,13 +1709,18 @@ pub(super) fn source(p: &Project, sheet_id: &SheetId, params: &SourceParams) -> 
         video: on(v),
         audio: on(a),
     });
+    let track = params
+        .track
+        .as_deref()
+        .map(|t| resolve_track_slot(p, sheet_id, t))
+        .transpose()?;
     Ok(Source {
         media: params.media,
         range,
         phase,
         video_only: params.video_only,
         audio_only: params.audio_only,
-        track: params.track.clone(),
+        track,
         parts,
         ..Source::default()
     })
@@ -1545,15 +1851,15 @@ mod tests {
         }))
         .unwrap();
         let src = Source {
-            media: Some(MediaId::new(1)),
+            media: Some(p.media.iter().next().unwrap().id),
             range: (0, 24),
-            track: Some("A2".into()),
+            track: TrackSlot::new(TrackKind::Audio, 2),
             ..Source::default()
         };
         let out = source_rows(&p, &p.open_sheet(), &params, false, src).unwrap();
         assert!(out.audio_only);
         assert_eq!(out.lead_sound, 1);
         assert_eq!(out.sound_rows.get(&0), Some(&None));
-        assert_eq!(out.sound_rows.get(&1), Some(&Some("A2".into())));
+        assert_eq!(out.sound_rows.get(&1), Some(&Some(2)));
     }
 }

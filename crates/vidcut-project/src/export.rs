@@ -1081,7 +1081,7 @@ impl AudioSettings {
 #[serde(deny_unknown_fields)]
 pub struct OutputTrack {
     /// The bus of the open timeline (`B2`).
-    pub bus: String,
+    pub bus: crate::model::BusId,
     /// Left out, the channels of the bus. Fewer channels give a downmix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<u16>,
@@ -1093,7 +1093,7 @@ pub struct OutputTrack {
 impl OutputTrack {
     pub fn first() -> Self {
         Self {
-            bus: crate::model::FIRST_BUS.to_string(),
+            bus: crate::model::FIRST_BUS,
             channels: None,
             normalize: true,
         }
@@ -2073,6 +2073,7 @@ impl MoreRefused {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::BusId;
 
     fn audio(codec: AudioCodec, kbps: Option<u64>) -> AudioSettings {
         AudioSettings {
@@ -2101,14 +2102,14 @@ mod tests {
         frames(Container::Exr, v)
     }
 
-    fn wav_tracks(buses: &[&str]) -> ExportSettings {
+    fn wav_tracks(buses: &[BusId]) -> ExportSettings {
         ExportSettings {
             container: Container::Wav,
             video: None,
             audio: Some(AudioSettings {
                 tracks: (buses.iter())
-                    .map(|b| OutputTrack {
-                        bus: b.to_string(),
+                    .map(|&bus| OutputTrack {
+                        bus,
                         channels: None,
                         normalize: true,
                     })
@@ -2122,7 +2123,7 @@ mod tests {
 
     #[test]
     fn an_audio_file_holds_one_output_track() {
-        let e = validate(&wav_tracks(&["B1", "B2"])).unwrap_err();
+        let e = validate(&wav_tracks(&[BusId::new(1), BusId::new(2)])).unwrap_err();
         assert_eq!(
             e.to_string(),
             ".wav files hold one audio stream: give one output track"
@@ -2135,7 +2136,7 @@ mod tests {
         assert_eq!(
             tracks,
             [OutputTrack {
-                bus: "B1".into(),
+                bus: BusId::new(1),
                 channels: None,
                 normalize: true,
             }]

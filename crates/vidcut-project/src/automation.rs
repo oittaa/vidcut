@@ -197,9 +197,9 @@ fn retimed(points: &mut Vec<Point>, frame: &impl Fn(i64) -> i64) {
 
 /// A control of an audio track or VCA that a pass of automation recording moved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Move {
+pub struct Move<T = crate::model::TrackOrVca> {
     /// The audio track (`A1`) or VCA (`VCA1`).
-    pub track: String,
+    pub track: T,
     /// The control.
     pub param: Param,
     /// Its positions while it was held, each at a frame of the timeline,
