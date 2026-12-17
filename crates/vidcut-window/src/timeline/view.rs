@@ -145,9 +145,9 @@ impl Workspace {
             p.as_ref()
                 .is_none_or(|p| p.tracks(sheet_id).by_id(*id).is_none())
         };
-        match track_heights.keys().find(|id| gone(id)) {
-            Some(id) => Err(format!("no track {id}")),
-            None => Ok(()),
+        match track_heights.keys().any(gone) {
+            true => Err("Track is no longer on the timeline".into()),
+            false => Ok(()),
         }
     }
 

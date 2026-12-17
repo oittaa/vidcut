@@ -570,16 +570,6 @@ impl Tracks {
         self.index_of_slot(slot).map(|track| self.heads[track].id)
     }
 
-    fn index_at_place(&self, place: &str) -> Option<usize> {
-        let (kind, number) = parse_place(place)?;
-        let mut of_kind = (self.heads.iter().enumerate()).filter(|(_, h)| h.kind == kind);
-        of_kind.nth(number - 1).map(|(track, _)| track)
-    }
-
-    fn id_at_place(&self, place: &str) -> Option<TrackId> {
-        self.index_at_place(place).map(|track| self.heads[track].id)
-    }
-
     pub fn write_strip(&self, strip: &BusOrTrack) -> Option<String> {
         match strip {
             BusOrTrack::Bus(id) => Some(id.to_string()),
@@ -588,10 +578,12 @@ impl Tracks {
     }
 
     pub(super) fn read_strip(&self, strip: &str) -> Option<BusOrTrack> {
-        BusId::parse(strip)
-            .ok()
-            .map(BusOrTrack::Bus)
-            .or_else(|| self.id_at_place(strip).map(BusOrTrack::Track))
+        BusId::parse(strip).ok().map(BusOrTrack::Bus).or_else(|| {
+            TrackSlot::parse(strip)
+                .ok()
+                .and_then(|slot| self.id_of_slot(slot))
+                .map(BusOrTrack::Track)
+        })
     }
 
     pub fn write_duck(&self, duck: &Duck) -> Duck<String> {
@@ -601,9 +593,25 @@ impl Tracks {
 
     fn read_duck(&self, duck: Duck<String>) -> Result<Duck> {
         let sources = (duck.sources.iter())
-            .map(|s| (self.id_at_place(s)).ok_or_else(|| Error::not_found(format!("no track {s}"))))
+            .map(|s| {
+                TrackSlot::parse(s)
+                    .ok()
+                    .and_then(|slot| self.id_of_slot(slot))
+                    .ok_or_else(|| Error::not_found(format!("no track {s}")))
+            })
             .collect::<Result<_>>()?;
         Ok(duck.with_sources(sources))
+    }
+
+    pub fn kept_duck(&self, duck: Duck<String>) -> Duck {
+        let sources = (duck.sources.iter())
+            .filter_map(|s| {
+                TrackSlot::parse(s)
+                    .ok()
+                    .and_then(|slot| self.id_of_slot(slot))
+            })
+            .collect();
+        duck.with_sources(sources)
     }
 
     pub fn write_dynamics(&self, dynamics: &TrackDynamics) -> TrackDynamics<String> {
@@ -624,7 +632,7 @@ impl Tracks {
         Ok(dynamics.with_source(source))
     }
 
-    fn kept_dynamics(&self, dynamics: TrackDynamics<String>) -> TrackDynamics {
+    pub fn kept_dynamics(&self, dynamics: TrackDynamics<String>) -> TrackDynamics {
         let source = dynamics.sidechain.source.as_deref();
         let kept = source.and_then(|s| self.read_strip(s));
         let lost = source.is_some() && kept.is_none();
@@ -1441,16 +1449,4 @@ impl JsonSchema for Tracks {
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         Vec::<Track>::json_schema(generator)
     }
-}
-
-fn parse_place(name: &str) -> Option<(TrackKind, usize)> {
-    let kind = match name.as_bytes().first()? {
-        b'V' => TrackKind::Video,
-        b'A' => TrackKind::Audio,
-        _ => return None,
-    };
-    let number = &name[1..];
-    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
-    let number = (digits && !number.starts_with('0')).then(|| number.parse().ok())??;
-    Some((kind, number))
 }

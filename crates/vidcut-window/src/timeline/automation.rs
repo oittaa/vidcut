@@ -31,6 +31,14 @@ pub(super) struct AutomationView {
 }
 
 impl AutomationView {
+    pub(super) fn clear_project_state(&mut self) {
+        let pencil = self.pencil;
+        *self = Self {
+            pencil,
+            ..Self::default()
+        };
+    }
+
     pub(super) fn unpick(&mut self) {
         self.picked.clear();
         self.range = None;
@@ -1179,9 +1187,8 @@ impl Workspace {
         };
         let target = self
             .timeline
-            .target
-            .filter(|&id| p.tracks(sheet_id).by_id(id).is_some())
-            .map(TrackOrVca::Track);
+            .target(p, sheet_id)
+            .map(|t| TrackOrVca::Track(t.id));
         let Some((track, param)) = paste_target(
             p,
             sheet_id,

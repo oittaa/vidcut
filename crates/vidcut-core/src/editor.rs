@@ -44,8 +44,6 @@ pub use resolve::{
     source_context, timeline_context,
 };
 pub(crate) use resolve::{subtitle_view, track_view};
-#[cfg(test)]
-pub(crate) use resolve::{track_id_in, track_index_in};
 pub use speech::known_voice_json;
 pub(crate) use speech::sound_plan;
 pub use state::{Editor, Entry, History, Moved};

@@ -1023,7 +1023,7 @@ impl Workspace {
         let tr = p
             .tracks(&sheet)
             .by_id(track)
-            .ok_or_else(|| format!("There is no {track}"))?;
+            .ok_or_else(|| "Track is no longer on the timeline".to_string())?;
         let place = tr.place();
         let at = match side {
             Side::Audio => closest_cut(audio_points(&p, &sheet, tr), near),
@@ -1053,7 +1053,7 @@ impl Workspace {
             let t = p
                 .tracks(&sheet)
                 .by_id(e.track)
-                .ok_or_else(|| format!("There is no {}", e.track))?;
+                .ok_or_else(|| "Selected edit track is no longer on the timeline".to_string())?;
             let at = match (e.side, side) {
                 (Side::Audio, Side::Audio) => e.at,
                 (Side::Audio, _) => audio_points(&p, &sheet, t)
@@ -1279,14 +1279,12 @@ impl crate::timeline::TimelineView {
         Vec<crate::bridge::EditPoint>,
     ) {
         let point = |e: EditSel| {
-            let track = p
-                .and_then(|p| p.tracks(sheet_id).place_of(e.track))
-                .unwrap_or_else(|| e.track.to_string());
-            crate::bridge::EditPoint {
+            let track = p.and_then(|p| p.tracks(sheet_id).place_of(e.track))?;
+            Some(crate::bridge::EditPoint {
                 at: e.at,
                 track,
                 side: e.side.into(),
-            }
+            })
         };
         let mut all = self.selected_edits();
         all.sort_by_key(|e| {
@@ -1297,6 +1295,9 @@ impl crate::timeline::TimelineView {
                 t.map_or(usize::MAX, |t| t.number()),
             )
         });
-        (self.edit.map(point), all.into_iter().map(point).collect())
+        (
+            self.edit.and_then(point),
+            all.into_iter().filter_map(point).collect(),
+        )
     }
 }

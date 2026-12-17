@@ -317,6 +317,13 @@ impl Workspace {
                 continue;
             };
             match change {
+                bridge::GuiChange::Target(t) => {
+                    if let Some(p) = self.project_shared()
+                        && let Some(tr) = p.tracks(sheet_id).by_id(t)
+                    {
+                        self.timeline.set_target(sheet_id, tr);
+                    }
+                }
                 bridge::GuiChange::SelectEdit {
                     near,
                     track,
@@ -521,7 +528,6 @@ impl Workspace {
                 | bridge::GuiChange::ClipLabel(_)
                 | bridge::GuiChange::MixerVca(_)
                 | bridge::GuiChange::Deselect
-                | bridge::GuiChange::Target(_)
                 | bridge::GuiChange::EditTool(_)
                 | bridge::GuiChange::LayoutLock(_)
                 | bridge::GuiChange::LayoutSaved { .. }

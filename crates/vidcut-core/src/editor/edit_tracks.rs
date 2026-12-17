@@ -759,8 +759,7 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Sound(SoundCommand::VcaAssign { strip, vca }) => {
-                p.vcas_mut()?;
-                let strip = resolve_strip(p, sheet_id, strip)?;
+                let strip = resolve_vca_strip(p, sheet_id, strip)?;
                 ops::vcas::assign(p, sheet_id, strip, *vca)?;
                 Value::Null
             }

@@ -623,7 +623,8 @@ impl Fixture {
 }
 
 pub(crate) fn track<'a>(p: &'a Project, sheet: &SheetId, place: &str) -> Option<TrackView<'a>> {
-    crate::editor::track_view(p, sheet, place)
+    let slot = TrackSlot::parse(place).ok()?;
+    p.tracks(sheet).by_slot(slot)
 }
 
 pub(crate) fn track_mut<'a>(
@@ -631,7 +632,8 @@ pub(crate) fn track_mut<'a>(
     sheet: &SheetId,
     place: &str,
 ) -> Option<&'a mut Head> {
-    let at = crate::editor::track_index_in(p.tracks(sheet), place)?;
+    let slot = TrackSlot::parse(place).ok()?;
+    let at = p.tracks(sheet).index_of_slot(slot)?;
     Some(p.tracks_mut(sheet).head_mut(at))
 }
 
@@ -640,16 +642,19 @@ pub(crate) fn rows_mut<'a>(
     sheet: &SheetId,
     place: &str,
 ) -> Option<TrackMut<'a>> {
-    let at = crate::editor::track_index_in(p.tracks(sheet), place)?;
+    let slot = TrackSlot::parse(place).ok()?;
+    let at = p.tracks(sheet).index_of_slot(slot)?;
     Some(p.tracks_mut(sheet).track_mut(at))
 }
 
 pub(crate) fn track_index(p: &Project, sheet: &SheetId, place: &str) -> Option<usize> {
-    crate::editor::track_index_in(p.tracks(sheet), place)
+    let slot = TrackSlot::parse(place).ok()?;
+    p.tracks(sheet).index_of_slot(slot)
 }
 
 pub(crate) fn track_id(p: &Project, sheet: &SheetId, place: &str) -> Option<TrackId> {
-    crate::editor::track_id_in(p.tracks(sheet), place)
+    let slot = TrackSlot::parse(place).ok()?;
+    p.tracks(sheet).id_of_slot(slot)
 }
 
 pub(crate) fn row(

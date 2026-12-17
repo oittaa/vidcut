@@ -14,15 +14,13 @@ use vidcut_plan::render::{
     with_prepared,
 };
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
-use vidcut_project::model::{Clip, ClipId, CueId, Media, Project, SubtitleTrack};
+use vidcut_project::model::{Clip, ClipId, CueId, Media, Project, SubtitleTrack, TrackSlot};
 use vidcut_project::retime;
 use vidcut_project::speech::{Detect, FindSpeech, HearFrom};
 use vidcut_project::time::TimeSpec;
 use vidcut_project::transcript::{self, Speech};
 
-use super::resolve::{
-    ctx, hear_speech, length, parakeet_asked, resolve, resolve_clips, track_id_in,
-};
+use super::resolve::{ctx, hear_speech, length, parakeet_asked, resolve, resolve_clips};
 use super::*;
 use vidcut_project::lookup;
 
@@ -64,7 +62,9 @@ pub(super) fn heard_tracks(
     }
     let mut wanted = std::collections::HashSet::with_capacity(list.len());
     for id in list {
-        let tid = track_id_in(p.tracks(sheet_id), id)
+        let tid = TrackSlot::parse(id)
+            .ok()
+            .and_then(|slot| p.tracks(sheet_id).id_of_slot(slot))
             .ok_or_else(|| Error::not_found(format!("tracks: no track {id}")))?;
         wanted.insert(tid);
     }

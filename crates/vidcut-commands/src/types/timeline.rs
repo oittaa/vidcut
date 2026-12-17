@@ -527,10 +527,10 @@ pub struct SourceControls {
 }
 
 fn sound_number(id: &str) -> Option<usize> {
-    id.strip_prefix('A')?
-        .parse()
+    vidcut_project::model::TrackSlot::parse(id)
         .ok()
-        .filter(|&n| n >= 1 && id == format!("A{n}"))
+        .filter(|s| s.kind == vidcut_project::model::TrackKind::Audio)
+        .map(|s| s.number)
 }
 
 impl SourceControls {
@@ -555,52 +555,7 @@ impl SourceControls {
         Ok(())
     }
 
-    fn picture_leads(&self, picture: bool, audio_only: bool, target: Option<&str>) -> bool {
-        picture
-            && !audio_only
-            && !self.off.contains("V1")
-            && !target.is_some_and(|t| t.starts_with('A'))
-    }
-
     pub fn rows_of(
-        &self,
-        picture: bool,
-        sounds: usize,
-        audio_only: bool,
-        target: Option<&str>,
-    ) -> Vec<(String, String)> {
-        let video = target.filter(|t| t.starts_with('V')).unwrap_or("V1");
-        let base = match self.picture_leads(picture, audio_only, target) {
-            true => video[1..].parse().unwrap_or(1),
-            false => target.and_then(sound_number).unwrap_or(1),
-        };
-        let own = |n: usize| format!("A{}", base + n - 1);
-        let routed = |n: usize| {
-            self.rows
-                .get(&format!("A{n}"))
-                .and_then(|to| sound_number(to))
-                .filter(|&m| m <= sounds)
-                .map_or_else(|| own(n), own)
-        };
-        let mut sound: Vec<String> = (1..=sounds).map(routed).collect();
-        let unique: BTreeSet<&String> = sound.iter().collect();
-        if unique.len() != sound.len() {
-            sound = (1..=sounds).map(own).collect();
-        }
-        let mut out: Vec<(String, String)> = Vec::new();
-        if picture {
-            out.push(("V1".into(), video.to_string()));
-        }
-        out.extend(
-            sound
-                .into_iter()
-                .enumerate()
-                .map(|(k, row)| (format!("A{}", k + 1), row)),
-        );
-        out
-    }
-
-    pub fn slot_rows_of(
         &self,
         picture: bool,
         sounds: usize,
@@ -655,17 +610,24 @@ impl SourceControls {
     pub fn edit_tracks(
         &self,
         picture: bool,
-        rows: &[(String, String)],
+        rows: &[(
+            vidcut_project::model::TrackSlot,
+            vidcut_project::model::TrackSlot,
+        )],
     ) -> BTreeMap<String, Option<String>> {
         let mut out = BTreeMap::new();
         if picture && self.off.contains("V1") {
             out.insert("V1".to_string(), None);
         }
-        for (id, row) in rows.iter().filter(|(id, _)| id.starts_with('A')) {
-            if self.off.contains(id) {
-                out.insert(id.clone(), None);
-            } else if self.rows.contains_key(id) {
-                out.insert(id.clone(), Some(row.clone()));
+        for &(id, row) in rows
+            .iter()
+            .filter(|(id, _)| id.kind == vidcut_project::model::TrackKind::Audio)
+        {
+            let name = id.to_string();
+            if self.off.contains(&name) {
+                out.insert(name, None);
+            } else if self.rows.contains_key(&name) {
+                out.insert(name, Some(row.to_string()));
             }
         }
         out

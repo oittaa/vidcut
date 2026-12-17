@@ -314,7 +314,7 @@ pub(crate) struct TimelineView {
     video_only: bool,
     audio_only: bool,
     source_controls: vidcut_commands::SourceControls,
-    target: Option<TrackId>,
+    targets: HashMap<SheetId, TrackId>,
     trim_anchor: Option<crate::timeline::trim_strips::TrimAnchor>,
     automation: crate::timeline::automation::AutomationView,
     index: crate::timeline::edit_index::IndexView,
@@ -403,7 +403,7 @@ impl Default for TimelineView {
             video_only: Default::default(),
             audio_only: Default::default(),
             source_controls: Default::default(),
-            target: Default::default(),
+            targets: Default::default(),
             trim_anchor: Default::default(),
             automation: Default::default(),
             index: Default::default(),
@@ -413,6 +413,8 @@ impl Default for TimelineView {
 
 impl TimelineView {
     pub(crate) fn switch_project(&mut self, project: Option<std::path::PathBuf>) {
+        self.index.clear_project_state();
+        self.automation.clear_project_state();
         *self = Self {
             options: std::mem::take(&mut self.options),
             snap_flipped: self.snap_flipped,
@@ -423,8 +425,6 @@ impl TimelineView {
             heard: self.heard,
             zoomed: self.zoomed,
             board: std::mem::take(&mut self.board),
-            target: self.target.take(),
-            trim_anchor: self.trim_anchor.take(),
             smart_switch: self.smart_switch.take(),
             source_controls: std::mem::take(&mut self.source_controls),
             index: std::mem::take(&mut self.index),

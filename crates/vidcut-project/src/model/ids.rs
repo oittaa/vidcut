@@ -459,7 +459,7 @@ impl TrackSlot {
         self.number - 1
     }
 
-    fn parse(text: &str) -> Result<Self, Error> {
+    pub fn parse(text: &str) -> Result<Self, Error> {
         number(text, "V")
             .map(|n| (super::TrackKind::Video, n))
             .or_else(|| number(text, "A").map(|n| (super::TrackKind::Audio, n)))
@@ -523,7 +523,7 @@ impl SubtitleSlot {
         self.number - 1
     }
 
-    fn parse(text: &str) -> Result<Self, Error> {
+    pub fn parse(text: &str) -> Result<Self, Error> {
         number(text, "S")
             .and_then(|n| usize::try_from(n).ok())
             .and_then(Self::new)

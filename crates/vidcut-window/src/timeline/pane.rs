@@ -560,7 +560,7 @@ impl Workspace {
                     fades: false,
                     lanes: false,
                     names: look.names && t.is_main(),
-                    target: self.timeline.is_target(t),
+                    target: self.timeline.is_target(drawn, drawn_sheet, t),
                     ..look
                 };
                 paint::track(
@@ -640,7 +640,7 @@ impl Workspace {
                     .track
                     .track()
                     .and_then(|id| drawn.tracks(drawn_sheet).by_id(id))
-                    .is_some_and(|t| self.timeline.is_target(t));
+                    .is_some_and(|t| self.timeline.is_target(drawn, drawn_sheet, t));
                 if targeted {
                     painter.rect_filled(band, 2.0, theme::colors().panel_target);
                     painter.rect_filled(
@@ -725,7 +725,7 @@ impl Workspace {
                         false => ClipView::None,
                     },
                     durations: look.durations && row.rect.rect.height() >= 40.0,
-                    target: self.timeline.is_target(t),
+                    target: self.timeline.is_target(drawn, drawn_sheet, t),
                     ..look
                 };
                 paint::track(
@@ -1313,8 +1313,27 @@ impl crate::timeline::TimelineView {
         }
     }
 
-    pub(super) fn is_target(&self, t: TrackView<'_>) -> bool {
-        self.target == Some(t.id) || (self.target.is_none() && t.is_main())
+    pub(super) fn target<'a>(&self, p: &'a Project, sheet_id: &SheetId) -> Option<TrackView<'a>> {
+        self.targets
+            .get(sheet_id)
+            .copied()
+            .and_then(|id| p.tracks(sheet_id).by_id(id))
+            .filter(|t| !t.is_main())
+    }
+
+    pub(crate) fn set_target(&mut self, sheet_id: &SheetId, t: TrackView<'_>) {
+        if t.is_main() {
+            self.targets.remove(sheet_id);
+        } else {
+            self.targets.insert(*sheet_id, t.id);
+        }
+    }
+
+    pub(super) fn is_target(&self, p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> bool {
+        match self.target(p, sheet_id) {
+            Some(chosen) => chosen.id == t.id,
+            None => t.is_main(),
+        }
     }
 
     pub(super) fn playhead_color(&self) -> Color32 {

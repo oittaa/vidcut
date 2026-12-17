@@ -14,7 +14,7 @@ use vidcut_edit::{ops, validate};
 use vidcut_project::model::{
     Bus, Clip, ClipFilter, ClipId, ClipSource, Compound, Format, Grade, GradeTool, Marker, Media,
     MediaInfo, Project, Sheet, Strips, SubtitleTrack, Subtitles, Timeline, TimelineSettings, Track,
-    TrackKind, Tracks, Transition, Vca,
+    TrackKind, TrackSlot, Tracks, Transition, Vca,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::time::{Rational, TimeSpec, rescale};
@@ -23,7 +23,7 @@ use super::media::{
     PoolFiles, add_media, adopt_size, best_match, first_video_sets_format, replace_file,
     set_drop_frame, still_secs,
 };
-use super::resolve::{ctx, parse_track_or_bus, resolve, track_id_in, track_index_in};
+use super::resolve::{ctx, resolve};
 use super::*;
 use vidcut_project::lookup;
 
@@ -911,7 +911,10 @@ pub(super) fn place_imported(
         placed.insert(&c.track);
     }
     for id in &placed {
-        if let Some(at) = track_index_in(p.tracks(sheet_id), id) {
+        if let Some(at) = TrackSlot::parse(id)
+            .ok()
+            .and_then(|slot| p.tracks(sheet_id).index_of_slot(slot))
+        {
             let mut track = p.tracks_mut(sheet_id).track_mut(at);
             for k in 0..=track.layers.len() {
                 track.row(k).sort();
@@ -953,7 +956,10 @@ pub(super) fn place_imported(
             Some(id) => id,
             None => p.alloc_transition_id(),
         };
-        let at = track_index_in(p.tracks(sheet_id), track).expect("made above");
+        let at = TrackSlot::parse(track)
+            .ok()
+            .and_then(|slot| p.tracks(sheet_id).index_of_slot(slot))
+            .expect("made above");
         p.tracks_mut(sheet_id)
             .head_mut(at)
             .transitions
@@ -1662,7 +1668,10 @@ fn put_imported(
             "clip {name:?} of the OTIO file: {why}"
         )));
     }
-    let at = track_index_in(p.tracks(sheet_id), track).expect("made above");
+    let at = TrackSlot::parse(track)
+        .ok()
+        .and_then(|slot| p.tracks(sheet_id).index_of_slot(slot))
+        .expect("made above");
     let mut t = p.tracks_mut(sheet_id).track_mut(at);
     while t.layers.len() < from.layer {
         t.insert_layer(t.layers.len(), Vec::new());
@@ -1694,39 +1703,10 @@ impl Routes {
 
 fn ensure_tracks(p: &mut Project, sheet_id: &SheetId, t: &otio::Imported) -> Result<()> {
     for s in &t.tracks {
-        let slot = super::resolve::parse_track_slot(&s.id)?;
+        let slot = TrackSlot::parse(&s.id)?;
         ops::ensure_track(p, sheet_id, slot);
     }
     Ok(())
-}
-
-fn kept_duck(
-    tracks: &Tracks,
-    duck: vidcut_project::model::Duck<String>,
-) -> vidcut_project::model::Duck {
-    let sources = duck
-        .sources
-        .iter()
-        .filter_map(|s| track_id_in(tracks, s))
-        .collect();
-    duck.with_sources(sources)
-}
-
-fn kept_dynamics(
-    tracks: &Tracks,
-    dynamics: vidcut_project::model::TrackDynamics<String>,
-) -> vidcut_project::model::TrackDynamics {
-    let source = dynamics.sidechain.source.as_deref();
-    let kept = source.and_then(|s| match parse_track_or_bus(s) {
-        vidcut_commands::TrackOrBusRef::Bus(id) => Some(vidcut_project::model::BusOrTrack::Bus(id)),
-        vidcut_commands::TrackOrBusRef::Track(name) => {
-            track_id_in(tracks, &name).map(vidcut_project::model::BusOrTrack::Track)
-        }
-    });
-    let lost = source.is_some() && kept.is_none();
-    let mut out = dynamics.with_source(kept);
-    out.sidechain.on &= !lost;
-    out
 }
 
 pub(super) fn add_tracks(
@@ -1739,12 +1719,15 @@ pub(super) fn add_tracks(
     if let Some(Routes { buses, vcas }) = routes {
         for s in &t.tracks {
             let tracks = p.tracks(sheet_id);
-            let Some(at) = track_index_in(tracks, &s.id) else {
+            let Some(at) = TrackSlot::parse(&s.id)
+                .ok()
+                .and_then(|slot| tracks.index_of_slot(slot))
+            else {
                 continue;
             };
             let mut head = s.clone();
-            let duck = head.duck.take().map(|d| kept_duck(tracks, d));
-            let dynamics = head.dynamics.take().map(|d| kept_dynamics(tracks, d));
+            let duck = head.duck.take().map(|d| tracks.kept_duck(d));
+            let dynamics = head.dynamics.take().map(|d| tracks.kept_dynamics(d));
             head.outputs
                 .retain(|&id| Bus::position(&buses, id).is_some());
             let sends = std::mem::take(&mut head.sends);

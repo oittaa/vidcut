@@ -332,12 +332,8 @@ impl Workspace {
         let Some((picture, formats)) = self.source_shape(p) else {
             return (Vec::new(), Vec::new());
         };
-        let target = self
-            .timeline
-            .target
-            .and_then(|id| p.tracks(sheet_id).by_id(id))
-            .map(TrackSlot::of);
-        let rows = self.timeline.source_controls.slot_rows_of(
+        let target = self.timeline.target(p, sheet_id).map(TrackSlot::of);
+        let rows = self.timeline.source_controls.rows_of(
             picture,
             formats.len(),
             self.timeline.audio_only,
@@ -954,7 +950,7 @@ impl Workspace {
         let (on, text) = match (subtitle, auto, av) {
             (Some((ti, _)), _, _) => (false, format!("ST{}", ti + 1)),
             (None, Some(t), _) => (t.auto_select, place.clone()),
-            (None, None, Some(t)) => (self.timeline.is_target(t), place.clone()),
+            (None, None, Some(t)) => (self.timeline.is_target(p, sheet_id, t), place.clone()),
             (None, None, None) => (false, place.clone()),
         };
         r.widget_info(|| match (subtitle, auto) {
@@ -1007,7 +1003,7 @@ impl Workspace {
                     let keys = ui.input(|i| i.modifiers);
                     self.auto_select_click(p, sheet_id, t, keys);
                 }
-                (None, None, Some(t)) => self.timeline.target = (!t.is_main()).then_some(t.id),
+                (None, None, Some(t)) => self.timeline.set_target(sheet_id, t),
                 (None, None, None) => {}
             }
         }
@@ -1121,7 +1117,7 @@ impl Workspace {
                 self.source_control(&mut child, source_at, id, &source.1);
             } else if edit {
                 self.timeline
-                    .empty_source_slot(&mut child, source_at, t, &source.1);
+                    .empty_source_slot(&mut child, source_at, sheet_id, t, &source.1);
             }
             let parts = geometry::header_parts(rect);
             label_line(&child, parts.label);
@@ -1172,7 +1168,7 @@ impl Workspace {
                         self.timeline.track_naming = Some((RowTrack::Track(t.id), track_title(t)));
                         child.memory_mut(|m| m.request_focus(field));
                     }
-                    false => self.timeline.target = (!t.is_main()).then_some(t.id),
+                    false => self.timeline.set_target(sheet_id, t),
                 }
             }
             if t.has_sound() {
@@ -1470,7 +1466,7 @@ impl Workspace {
                 Sense::click(),
             );
             if area.clicked() {
-                self.timeline.target = (!t.is_main()).then_some(t.id);
+                self.timeline.set_target(sheet_id, t);
                 self.timeline.automation.focus = None;
             }
             let pick = self.track_label(
@@ -1711,6 +1707,7 @@ impl crate::timeline::TimelineView {
         &mut self,
         ui: &mut egui::Ui,
         at: Rect,
+        sheet_id: &SheetId,
         t: TrackView<'_>,
         rows: &[(TrackSlot, TrackSlot)],
     ) {
@@ -1726,7 +1723,7 @@ impl crate::timeline::TimelineView {
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         r.context_menu(|ui| {
             if ui.button(want.to_string()).clicked() {
-                self.target = (!t.is_main()).then_some(t.id);
+                self.set_target(sheet_id, t);
                 ui.close();
             }
         });
@@ -1796,9 +1793,7 @@ impl crate::timeline::TimelineView {
     }
 
     pub(super) fn forget_track(&mut self, removed: TrackId) {
-        if self.target == Some(removed) {
-            self.target = None;
-        }
+        self.targets.retain(|_, id| *id != removed);
         if self.enlarged == Some(removed) {
             self.enlarged = None;
         }

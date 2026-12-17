@@ -494,6 +494,19 @@ impl Default for IndexView {
     }
 }
 
+impl IndexView {
+    pub(super) fn clear_project_state(&mut self) {
+        self.kept.clear();
+        self.markers.clear();
+        self.picked_tracks.clear();
+        self.dragging_track = None;
+        self.renaming = None;
+        self.picked_marker = None;
+        self.editing = None;
+        self.followed = None;
+    }
+}
+
 struct TrackRow {
     track: RowTrack,
     place: String,
@@ -896,7 +909,12 @@ impl Workspace {
             "columns": columns,
             "overwrite": true,
         });
-        let tracks = self.timeline.active_tracks(&p, sheet_id);
+        let tracks: Vec<String> = self
+            .timeline
+            .active_tracks(&p, sheet_id)
+            .into_iter()
+            .filter_map(|id| p.tracks(sheet_id).place_of(id))
+            .collect();
         if !tracks.is_empty() {
             params["tracks"] = json!(tracks);
         }
@@ -1523,10 +1541,10 @@ impl crate::timeline::TimelineView {
             return Vec::new();
         }
         let tracks_ref = p.tracks(sheet_id);
-        let target = self.target.and_then(|id| tracks_ref.by_id(id));
+        let target = self.target(p, sheet_id);
         let rows = self
             .source_controls
-            .slot_rows_of(true, 1, false, target.map(TrackSlot::of));
+            .rows_of(true, 1, false, target.map(TrackSlot::of));
         let mut tracks: Vec<TrackId> = target
             .map(|t| t.id)
             .or_else(|| tracks_ref.id_of_slot(TrackSlot::MAIN))

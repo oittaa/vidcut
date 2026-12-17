@@ -514,6 +514,7 @@ Checked by:
 Today the window builds JSON in 2,330 places in 131 files. Each page or group of panels is a PR of its own. Until the last of these PRs, the bridge takes both typed commands and JSON.
 
 - [ ] The window builds each command as typed data, and the engine uses it as it is.
+- [ ] The window sends `TrackId` and `SubtitleTrackId` in typed commands directly. It never turns them into `"V1"`, `"A2"` or `"S1"` text for the engine to parse back. Track names like `"A2"` are parsed only at the JSON edge for the command line, scripts and MCP.
 - [ ] The bridge no longer takes a command name and JSON.
 - [ ] The checks that run while a command is read from JSON, such as too large numbers, also cover typed commands where they are needed.
 
@@ -521,6 +522,7 @@ Checked by:
 
 - The number of `json!` in the window goes down with each of these PRs.
 - After the last one, `check.sh` fails if the bridge's `request` takes a `serde_json::Value`. JSON that is not a command stays in the window until steps 13, 18 and 27.
+- After the last one, `check.sh` fails if typed commands from the window name existing tracks as text instead of `TrackId` or `SubtitleTrackId`. `TrackSlot` and `SubtitleSlot` stay only for new or relative slots.
 
 ## Step 11: One interop edge
 
@@ -561,6 +563,7 @@ Today one command is spread over several very long functions. One does the edit,
 There are 508 commands in ten areas. The large ones are color 93, edit 76, window 63, picture 58, project 52 and timeline 50. The small ones are media 46, sound 37, export 19 and subtitles 14. Each area is a PR of its own. Small areas may share one PR.
 
 - [ ] The answer of each command is a type beside its command.
+- [ ] Typed answers carry `TrackId` and `SubtitleTrackId` instead of `"V1"`, `"A2"` or `"S1"` text, including `history.since` track spans. Only the JSON edge and command-line printing format them as track names.
 - [ ] An answer can also be read back from JSON, because the command line gets it that way from a running vidcut.
 - [ ] Each command that edits or reads the project has one function of its own in the editor, in the file of its area.
 - [ ] The undo label is made from the command, not from its JSON, and is in the same file.

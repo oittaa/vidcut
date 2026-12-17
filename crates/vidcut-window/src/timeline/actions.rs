@@ -30,29 +30,27 @@ use vidcut_settings::shortcuts::Bindings;
 impl Workspace {
     pub(crate) fn dissolve_target(&self) -> Value {
         use crate::timeline::Side;
-        match self.timeline.edit {
-            Some(e) => {
-                let align = match e.side {
-                    Side::Out => "end",
-                    Side::In => "start",
-                    Side::Both | Side::Audio => "center",
-                };
-                let track = self
-                    .project()
-                    .and_then(|p| p.tracks(&self.shown_sheet()).place_of(e.track))
-                    .unwrap_or_else(|| e.track.to_string());
-                json!({
-                    "at": e.at,
-                    "track": track,
-                    "align": align,
-                    "picture": e.side != Side::Audio,
-                })
-            }
-            None => json!({
-                "at": self.snap.timeline.position,
-                "clips": self.snap.selection.clips,
-            }),
+        if let Some(e) = self.timeline.edit
+            && let Some(track) = self
+                .project()
+                .and_then(|p| p.tracks(&self.shown_sheet()).place_of(e.track))
+        {
+            let align = match e.side {
+                Side::Out => "end",
+                Side::In => "start",
+                Side::Both | Side::Audio => "center",
+            };
+            return json!({
+                "at": e.at,
+                "track": track,
+                "align": align,
+                "picture": e.side != Side::Audio,
+            });
         }
+        json!({
+            "at": self.snap.timeline.position,
+            "clips": self.snap.selection.clips,
+        })
     }
 
     pub(crate) fn preview_mark(
@@ -64,7 +62,11 @@ impl Workspace {
             .filter(|_| self.timeline.options.preview_marks)
     }
 
-    pub(super) fn source_tracks_to(&self, source: &mut Value, target: Option<&str>) {
+    pub(super) fn source_tracks_to(
+        &self,
+        source: &mut Value,
+        target: Option<vidcut_project::model::TrackSlot>,
+    ) {
         let Some(p) = self.project() else {
             return;
         };
@@ -158,28 +160,23 @@ impl Workspace {
             }
             s
         };
-        let target = self
-            .timeline
-            .target
-            .filter(|_| {
-                !matches!(
-                    method,
-                    "edit.append" | "edit.place_on_top" | "edit.source_overwrite"
-                )
-            })
-            .and_then(|id| {
-                self.project()
-                    .and_then(|p| p.tracks(sheet_id).by_id(id))
-                    .filter(|t| !t.is_main())
-                    .map(|t| t.place())
-            });
+        let target = (!matches!(
+            method,
+            "edit.append" | "edit.place_on_top" | "edit.source_overwrite"
+        ))
+        .then(|| {
+            self.project()
+                .and_then(|p| self.timeline.target(p, sheet_id))
+                .map(vidcut_project::model::TrackSlot::of)
+        })
+        .flatten();
         let sources: Vec<Value> = sources
             .into_iter()
             .map(|mut s| {
                 self.timeline.only_toggles(&mut s);
-                self.source_tracks_to(&mut s, target.as_deref());
-                if let Some(t) = &target {
-                    s["track"] = json!(t);
+                self.source_tracks_to(&mut s, target);
+                if let Some(t) = target {
+                    s["track"] = json!(t.to_string());
                 }
                 s
             })
@@ -498,9 +495,6 @@ impl TimelineView {
     pub(crate) fn change(&mut self, change: GuiChange) -> Option<GuiChange> {
         match change {
             GuiChange::Deselect => self.set_edit(None),
-            GuiChange::Target(t) => {
-                self.target = Some(t);
-            }
             GuiChange::EditTool(tool) => self.tool = tool,
             other => return Some(other),
         }
@@ -509,9 +503,9 @@ impl TimelineView {
 
     pub(crate) fn state(&self, p: Option<&Project>, sheet_id: &SheetId, s: &mut GuiState) {
         s.edit_tool = self.tool;
-        s.target = self
-            .target
-            .and_then(|id| p?.tracks(sheet_id).place_of(id))
+        s.target = p
+            .and_then(|p| self.target(p, sheet_id))
+            .map(|t| t.place())
             .unwrap_or_else(|| vidcut_project::model::MAIN.into());
         s.automation_pencil = self.automation.pencil;
     }
@@ -551,6 +545,14 @@ impl TimelineView {
                 .by_id(track)
                 .is_some_and(|t| crate::timeline::gap_at(t, a) == Some((a, b)))
         });
+        if let Some(&id) = self.targets.get(sheet_id)
+            && p.tracks(sheet_id).by_id(id).is_none_or(|t| t.is_main())
+        {
+            self.targets.remove(sheet_id);
+        }
+        self.enlarged = self
+            .enlarged
+            .filter(|&id| p.tracks(sheet_id).by_id(id).is_some());
     }
 
     fn hold_tools(&mut self, bindings: &Bindings, fired: &Fired, input: &egui::InputState) {
