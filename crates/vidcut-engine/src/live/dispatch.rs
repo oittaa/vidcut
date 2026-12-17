@@ -1245,9 +1245,11 @@ impl Live {
                 };
                 self.gui_change(vec![GuiChange::Target(id)], |s| json!(s))
             }
-            Request::Window(WindowCommand::GuiTimeline(mut o)) => {
-                let raw = std::mem::take(&mut o.track_heights);
-                let heights: Result<std::collections::BTreeMap<_, _>> = raw
+            Request::Window(WindowCommand::GuiTimeline {
+                options,
+                track_heights,
+            }) => {
+                let heights: Result<std::collections::BTreeMap<_, _>> = track_heights
                     .into_iter()
                     .map(|(name, h)| {
                         let p = self
@@ -1260,7 +1262,7 @@ impl Live {
                     .collect();
                 match heights {
                     Ok(heights) => {
-                        self.gui_change(vec![GuiChange::Timeline(o, heights)], |s| json!(s))
+                        self.gui_change(vec![GuiChange::Timeline(options, heights)], |s| json!(s))
                     }
                     Err(e) => Step::Now(Err(e)),
                 }

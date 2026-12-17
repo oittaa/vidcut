@@ -105,11 +105,7 @@ pub(super) fn resolve_vca_strip(
     sheet_id: &SheetId,
     strip: &StripRef,
 ) -> Result<Strip> {
-    if !p.compound_path.is_empty() {
-        return Err(Error::invalid(
-            "close the open compound clip first: the VCAs are the timeline's",
-        ));
-    }
+    p.check_vcas()?;
     resolve_strip(p, sheet_id, strip)
 }
 

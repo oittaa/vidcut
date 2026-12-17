@@ -324,11 +324,6 @@ vidcut_project::patch_struct! {
         /// How the Timeline Viewer compares the timeline with its linked
         /// offline reference clip: `off`, `wipe`, `mix` or `difference`.
         offline_compare: OfflineCompare,
-        ;
-        /// Heights of single tracks of the open timeline on the Edit page, 22
-        /// to 300 points, by track id.
-        #[serde(default)]
-        track_heights: BTreeMap<String, f32>,
     }
 }
 
