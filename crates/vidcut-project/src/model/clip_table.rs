@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
@@ -67,7 +68,7 @@ pub(super) struct ClipTable {
     clips: Pages<Slot>,
     slots: u32,
     free: Option<u32>,
-    ids: Shared<BTreeSet<(ClipId, u32)>>,
+    ids: Shared<HashMap<ClipId, u32>>,
     rows: u32,
     links: Pages<Group>,
     last_link: u32,
@@ -90,7 +91,6 @@ struct Held {
     clip: Arc<Clip>,
     row: RowNo,
     chunk: u32,
-    id: ClipId,
     link: Option<(u32, u32)>,
     follows: Vec<ClipId>,
     ends: Vec<(TimelineId, i64)>,
@@ -167,13 +167,12 @@ impl ClipTable {
         }
     }
 
-    pub(crate) fn all(&self, id: ClipId) -> impl Iterator<Item = ClipNo> + '_ {
-        let same = self.ids.range((id, 0)..=(id, u32::MAX));
-        same.map(|&(_, no)| ClipNo(no))
+    pub(crate) fn no(&self, id: ClipId) -> Option<ClipNo> {
+        self.ids.get(&id).map(|&no| ClipNo(no))
     }
 
     pub(crate) fn find_on(&self, id: ClipId, row: RowNo) -> Option<ClipNo> {
-        self.all(id).find(|&no| self.row_of(no) == row)
+        self.no(id).filter(|&no| self.row_of(no) == row)
     }
 
     pub(crate) fn get(&self, no: ClipNo) -> &Clip {
@@ -217,7 +216,6 @@ impl ClipTable {
         let no = ClipNo(no);
         let placed = Placed::of(no, clip.start, &clip);
         let held = Held {
-            id: clip.id,
             clip: Arc::new(clip.clip),
             row,
             chunk: 0,
@@ -226,7 +224,7 @@ impl ClipTable {
             ends: Vec::new(),
         };
         self.clips.set(no.0, Slot::Held(held));
-        self.name(no);
+        self.name(no, self.get(no).id);
         self.join(no);
         self.follow(no);
         self.hold(no);
@@ -236,7 +234,7 @@ impl ClipTable {
 
     pub(crate) fn take(&mut self, no: ClipNo) -> Arc<Clip> {
         self.leave(no);
-        self.unname(no);
+        self.unname(no, self.get(no).id);
         self.unfollow(no);
         self.set_masked(no, false);
         for (id, end) in std::mem::take(&mut self.held_mut(no).ends) {
@@ -257,6 +255,7 @@ impl ClipTable {
     ) -> ClipMut<'a> {
         let placed = clips.get(at).expect(HELD);
         ClipMut {
+            id: self.get(placed.no).id,
             table: self,
             clips,
             at,
@@ -352,27 +351,25 @@ impl ClipTable {
         }
     }
 
-    fn name(&mut self, no: ClipNo) {
-        let id = self.held(no).id;
-        self.ids.insert((id, no.0));
+    fn name(&mut self, no: ClipNo, id: ClipId) {
+        if let Entry::Vacant(slot) = self.ids.entry(id) {
+            slot.insert(no.0);
+        }
     }
 
-    fn unname(&mut self, no: ClipNo) {
-        let id = self.held(no).id;
-        self.ids.remove(&(id, no.0));
+    fn unname(&mut self, no: ClipNo, id: ClipId) {
+        if self.ids.get(&id) == Some(&no.0) {
+            self.ids.remove(&id);
+        }
     }
 
-    fn settled(&mut self, no: ClipNo) {
+    fn settled(&mut self, no: ClipNo, was: ClipId) {
         let held = self.held(no);
         let id = held.clip.id;
-        let (renamed, relinked) = (
-            id != held.id,
-            held.clip.link != held.link.map(|(link, _)| link),
-        );
-        if renamed {
-            self.unname(no);
-            self.held_mut(no).id = id;
-            self.name(no);
+        let relinked = held.clip.link != held.link.map(|(link, _)| link);
+        if id != was {
+            self.unname(no, was);
+            self.name(no, id);
         }
         if relinked {
             self.leave(no);
@@ -487,6 +484,7 @@ pub struct ClipMut<'a> {
     clips: &'a mut Sequence<Placed>,
     at: usize,
     no: ClipNo,
+    id: ClipId,
     pub start: i64,
 }
 
@@ -533,6 +531,6 @@ impl Drop for ClipMut<'_> {
         if self.clips.get(self.at) != Some(now) {
             self.clips.set(self.at, now);
         }
-        self.table.settled(self.no);
+        self.table.settled(self.no, self.id);
     }
 }

@@ -812,8 +812,8 @@ impl Tracks {
         out
     }
 
-    pub fn nos(&self, id: ClipId) -> impl Iterator<Item = ClipNo> + '_ {
-        self.table.all(id)
+    pub fn no(&self, id: ClipId) -> Option<ClipNo> {
+        self.table.no(id)
     }
 
     pub fn by_no(&self, no: ClipNo) -> &Clip {
@@ -867,20 +867,11 @@ impl Tracks {
     }
 
     pub fn find(&self, id: ClipId) -> Option<ClipAt> {
-        let mut all = self.places_of(id);
-        let first = all.next()?;
-        let order = |at: &ClipAt| (at.layer, at.track, at.clip);
-        Some(all.fold(first, |a, b| if order(&b) < order(&a) { b } else { a }))
-    }
-
-    pub fn places_of(&self, id: ClipId) -> impl Iterator<Item = ClipAt> + '_ {
-        self.table.all(id).filter_map(|no| self.place(no))
+        self.place(self.table.no(id)?)
     }
 
     pub fn only(&self, ids: impl IntoIterator<Item = ClipId>) -> Self {
-        let mut places: Vec<ClipAt> = (ids.into_iter())
-            .flat_map(|id| self.places_of(id))
-            .collect();
+        let mut places: Vec<ClipAt> = (ids.into_iter()).filter_map(|id| self.find(id)).collect();
         places.sort_unstable();
         places.dedup();
         let tracks = self.iter().enumerate().map(|(track, t)| {

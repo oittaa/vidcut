@@ -1352,6 +1352,21 @@ impl Clip {
         all
     }
 
+    pub fn each_follow_mut(&mut self, f: &mut impl FnMut(&mut Option<PathFollow>)) {
+        let Some(pic) = self.picture.as_deref_mut() else {
+            return;
+        };
+        f(&mut pic.follow);
+        for e in &mut pic.effects {
+            if let Some(m) = e.mask.as_mut() {
+                f(&mut m.follow);
+            }
+        }
+        for g in pic.grade.iter_mut().chain(&mut pic.pre_clip_grade) {
+            g.each_follow_mut(f);
+        }
+    }
+
     pub fn generates(&self) -> bool {
         self.draws() || self.title().is_some()
     }

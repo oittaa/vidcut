@@ -899,34 +899,9 @@ pub(crate) fn apply_mask(
     Ok(next)
 }
 
-fn each_grade_follow_mut(g: &mut Grade, f: &mut impl FnMut(&mut Option<PathFollow>)) {
-    g.visit_nodes_mut(&mut |d| {
-        for w in &mut d.windows {
-            f(&mut w.follow);
-        }
-    });
-}
-
-fn each_clip_follow_mut(c: &mut Clip, f: &mut impl FnMut(&mut Option<PathFollow>)) {
-    if let Some(pic) = c.picture.as_mut() {
-        f(&mut pic.follow);
-        for e in &mut pic.effects {
-            if let Some(m) = e.mask.as_mut() {
-                f(&mut m.follow);
-            }
-        }
-        if let Some(g) = pic.grade.as_mut() {
-            each_grade_follow_mut(g, f);
-        }
-        if let Some(g) = pic.pre_clip_grade.as_mut() {
-            each_grade_follow_mut(g, f);
-        }
-    }
-}
-
 fn each_tracks_follow_mut(tracks: &mut Tracks, f: &mut impl FnMut(&mut Option<PathFollow>)) {
     for at in tracks.followers() {
-        each_clip_follow_mut(&mut tracks.edit(at), f);
+        tracks.edit(at).each_follow_mut(f);
     }
 }
 
@@ -935,14 +910,14 @@ fn each_follow_mut(p: &mut Project, mut f: impl FnMut(&mut Option<PathFollow>)) 
     for t in &mut p.timelines {
         each_tracks_follow_mut(&mut t.sheet.tracks, &mut f);
         if let Some(g) = t.grade.as_mut() {
-            each_grade_follow_mut(g, &mut f);
+            g.each_follow_mut(&mut f);
         }
     }
     for k in &mut p.compounds {
         each_tracks_follow_mut(&mut k.sheet.tracks, &mut f);
     }
     for g in p.color_groups.iter_mut().flat_map(|g| g.grades_mut()) {
-        each_grade_follow_mut(g.raw_mut(), &mut f);
+        g.raw_mut().each_follow_mut(&mut f);
     }
 }
 
@@ -998,7 +973,7 @@ pub(crate) fn remap_follows_in_tracks(
     };
     each_tracks_follow_mut(tracks, &mut remap);
     if let Some(g) = grade {
-        each_grade_follow_mut(g, &mut remap);
+        g.each_follow_mut(&mut remap);
     }
 }
 
@@ -1017,7 +992,7 @@ pub(crate) fn retarget_split(
     for place in p.tracks_mut(sheet_id).following(left_id) {
         let mut c = p.tracks_mut(sheet_id).edit(place);
         if c.id == right_id || c.start >= at {
-            each_clip_follow_mut(&mut c, &mut retarget);
+            c.each_follow_mut(&mut retarget);
         }
     }
 }
@@ -1040,12 +1015,10 @@ pub fn remap_follows(
         }
     };
     let set: HashSet<ClipId> = clips.iter().copied().collect();
-    p.tracks_mut(sheet_id).each_clip(
-        |c| set.contains(&c.id),
-        |c| each_clip_follow_mut(c, &mut remap),
-    );
+    p.tracks_mut(sheet_id)
+        .each_clip(|c| set.contains(&c.id), |c| c.each_follow_mut(&mut remap));
     if timeline_grade && let Some(g) = p.timeline_of_mut(sheet_id).and_then(|t| t.grade.as_mut()) {
-        each_grade_follow_mut(g, &mut remap);
+        g.each_follow_mut(&mut remap);
     }
 }
 

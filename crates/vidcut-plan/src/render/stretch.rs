@@ -51,7 +51,7 @@ fn between_cuts(
             if inner.len() < 2 {
                 return Ok(None);
             }
-            let mut pieces = pieces_between(sheet_id, (p, within), &lanes, p.height(), inner)?;
+            let mut pieces = pieces_between(sheet_id, p, &lanes, p.height(), inner)?;
             let mut starts = vec![inner[0]];
             starts.extend(pieces.iter().scan(inner[0], |at, piece| {
                 *at += piece.frames();

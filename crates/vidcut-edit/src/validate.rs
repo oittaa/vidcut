@@ -8,9 +8,9 @@ use vidcut_project::edited::{self, Held, Of};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Canvas, Clip, ClipAudio, ClipId, Clips, ColorGroupId, Contents, Copied, CueId, Draft, Edited,
-    Grab, Grade, MarkerId, Media, Project, SharedNode, SubtitleTrack, Timeline, TrackId, TrackKind,
-    TrackView, TransitionId,
+    Canvas, Clip, ClipAt, ClipAudio, ClipId, Clips, ColorGroupId, Contents, Copied, CueId, Draft,
+    Edited, Grab, Grade, MarkerId, Media, Project, SharedNode, SubtitleTrack, Timeline, TrackId,
+    TrackKind, TrackView, TransitionId,
 };
 use vidcut_project::nesting;
 use vidcut_project::shared::SharedVec;
@@ -378,7 +378,13 @@ fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {
         }) else {
             return false;
         };
-        if !apart(row, at) || p.tracks(sheet_id).nos(c.id).count() != 1 {
+        let found = p.tracks(sheet_id).find(c.id);
+        let own = ClipAt {
+            track: i,
+            layer: now.layer,
+            clip: at,
+        };
+        if !apart(row, at) || found != Some(own) {
             return false;
         }
         names.clip(&c, &mut v);

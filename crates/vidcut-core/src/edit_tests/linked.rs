@@ -9,15 +9,7 @@ fn linked_project() -> Project {
         "method": "edit.append",
         "params": { "media": "m1" }
     }));
-    let mut p = f.editor.project().clone();
-    let mut a = p.tracks(&p.open_sheet()).at(0).clips.at(0).cloned();
-    a.id = ClipId::new(2);
-    a.video = false;
-    a.link = Some(1);
-    p.tracks_mut(&p.open_sheet()).clip_mut(0, 0).audio = None;
-    p.tracks_mut(&p.open_sheet()).clip_mut(0, 0).link = Some(1);
-    p.tracks_mut(&p.open_sheet()).clips_mut(1).push(a);
-    p
+    f.editor.project().clone()
 }
 
 fn offsets(p: &Project) -> HashMap<ClipId, i64> {

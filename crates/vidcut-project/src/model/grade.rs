@@ -173,6 +173,14 @@ impl Grade {
         }
     }
 
+    pub fn each_follow_mut(&mut self, f: &mut impl FnMut(&mut Option<PathFollow>)) {
+        self.visit_nodes_mut(&mut |d| {
+            for w in &mut d.windows {
+                f(&mut w.follow);
+            }
+        });
+    }
+
     pub fn unshared(&mut self) {
         self.visit_nodes_mut(&mut |d| d.shared = None);
     }
