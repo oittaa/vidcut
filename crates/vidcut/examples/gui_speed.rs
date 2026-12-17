@@ -53,7 +53,7 @@ const OUT: f64 = 0.01;
 const EDIT_EVERY: f64 = 0.2;
 const CLICK: Duration = Duration::from_millis(350);
 const RULER: Vec2 = vec2(0.3, 0.26);
-const TRACK: (&str, f32) = ("V2", 0.634);
+const TRACK: (usize, f32) = (2, 0.634);
 const WIDE: f64 = 56.0;
 const MOVE: &str = "Move";
 const TRIM: &str = "Trim";
@@ -495,7 +495,11 @@ impl Driven {
         let snap = self.live.snapshot();
         let (step, (track, down)) = (&STEPS[self.at], TRACK);
         let under = snap.active().position;
-        let track = snap.project().and_then(|p| p.track(&p.open_sheet(), track));
+        let slot = vidcut_project::model::TrackSlot::new(TrackKind::Video, track)
+            .expect("valid video track slot");
+        let track = snap
+            .project()
+            .and_then(|p| p.tracks(&p.open_sheet()).by_slot(slot));
         let head = track.and_then(|t| {
             let clips = t.clips.iter().filter(|c| c.start > under);
             let joined = |c: &Clip| t.transitions.iter().any(|x| x.to.as_ref() == Some(&c.id));

@@ -39,8 +39,7 @@ fn own_pictures(
     };
     let wanted = match track {
         Some(id) => {
-            let t = p
-                .track(sheet_id, id)
+            let t = track_view(p, sheet_id, id)
                 .filter(|t| t.kind == TrackKind::Video)
                 .ok_or_else(|| Error::not_found(format!("no video track {id}")))?;
             Some(t.id)
@@ -250,7 +249,8 @@ pub(crate) fn query(
         }
         Request::Timeline(TimelineCommand::TimelineEditPoints {}) => {
             let points = p
-                .track(sheet_id, vidcut_project::model::MAIN)
+                .tracks(sheet_id)
+                .by_slot(vidcut_project::model::TrackSlot::MAIN)
                 .map(|t| t.edit_points())
                 .unwrap_or_default();
             json!(
@@ -461,10 +461,7 @@ pub(crate) fn query(
                 None => (0, i64::MAX),
             };
             let tracks: Vec<usize> = match track {
-                Some(id) => vec![
-                    p.subtitle_index(sheet_id, id)
-                        .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
-                ],
+                Some(id) => vec![resolve_subtitle_index(p, sheet_id, id)?],
                 None => (0..p.subtitles(sheet_id).len()).collect(),
             };
             json!(
@@ -645,9 +642,7 @@ pub(crate) fn query(
             overwrite,
         }) => {
             let ti = match track {
-                Some(id) => p
-                    .subtitle_index(sheet_id, id)
-                    .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
+                Some(id) => resolve_subtitle_index(p, sheet_id, id)?,
                 None => lookup::subtitles::shown(p, sheet_id)?,
             };
             let format = format
@@ -1133,8 +1128,7 @@ pub(crate) fn query(
                     .dynamics
                     .unwrap_or_else(vidcut_project::dynamics::first),
                 vidcut_commands::TrackOrBusRef::Track(name) => {
-                    let t = p
-                        .track(sheet_id, name)
+                    let t = track_view(p, sheet_id, name)
                         .ok_or_else(|| Error::not_found(format!("no track or bus {name}")))?;
                     if !t.has_sound() {
                         return Err(Error::invalid(format!(

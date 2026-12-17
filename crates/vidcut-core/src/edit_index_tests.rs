@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::test_support::Fixture;
+use crate::test_support::{self, Fixture};
 use vidcut_commands::IndexFilter;
 use vidcut_edit::ops::markers_pdf::{ThumbRgb, render};
 use vidcut_project::lookup::index::MarkerRow;
@@ -276,11 +276,17 @@ fn track_move_reorders_video_tracks_while_keeping_fixed_ids() {
     ));
     f.ok(req("track.move", json!({ "track": "V1", "to": "V2" })));
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].media(),
+        test_support::track(f.editor.project(), &f.sheet(), "V1")
+            .unwrap()
+            .clips[0]
+            .media(),
         Some(f.editor.project().media.iter().nth(1).unwrap().id)
     );
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "V2").unwrap().clips[0].media(),
+        test_support::track(f.editor.project(), &f.sheet(), "V2")
+            .unwrap()
+            .clips[0]
+            .media(),
         Some(f.editor.project().media.iter().next().unwrap().id)
     );
 }
@@ -305,16 +311,26 @@ fn track_move_reorders_audio_tracks_and_remaps_duck_and_monitor() {
     f.ok(req("timeline.set", json!({ "monitor": "A1" })));
     f.ok(req("track.move", json!({ "track": "A1", "to": "A2" })));
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "A1").unwrap().clips[0].media(),
+        test_support::track(f.editor.project(), &f.sheet(), "A1")
+            .unwrap()
+            .clips[0]
+            .media(),
         Some(f.editor.project().media.iter().nth(1).unwrap().id)
     );
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "A2").unwrap().clips[0].media(),
+        test_support::track(f.editor.project(), &f.sheet(), "A2")
+            .unwrap()
+            .clips[0]
+            .media(),
         Some(f.editor.project().media.iter().next().unwrap().id)
     );
     let p = f.editor.project();
     let tracks = p.tracks(&f.sheet());
-    let duck = p.track(&f.sheet(), "A2").unwrap().duck.clone().unwrap();
+    let duck = test_support::track(p, &f.sheet(), "A2")
+        .unwrap()
+        .duck
+        .clone()
+        .unwrap();
     assert_eq!(tracks.write_duck(&duck).sources, vec!["A1".to_string()]);
     let monitor = p.monitor_track(&f.sheet()).and_then(|m| tracks.place_of(m));
     assert_eq!(monitor.as_deref(), Some("A2"));
@@ -353,7 +369,7 @@ fn monitor_track_gates_timeline_monitor_and_routes_plan_audio() {
     let p = f.editor.project();
     let monitor = (p.monitor_track(&f.sheet())).and_then(|m| p.tracks(&f.sheet()).place_of(m));
     assert_eq!(monitor.as_deref(), Some("A1"));
-    let a1 = p.track(&f.sheet(), "A1").unwrap().id;
+    let a1 = test_support::track(p, &f.sheet(), "A1").unwrap().id;
     let plan = vidcut_plan::render::flatten(p, &f.sheet(), 0, 25).unwrap();
     assert!(plan.buses.iter().any(|b| b.id == BusOrTrack::Track(a1)));
     f.ok(req("track.set", json!({ "track": "A1", "monitor": false })));
@@ -419,7 +435,9 @@ fn clip_marker_add_list_filter_and_split_partition() {
     assert_eq!(rows[0]["clip"], "c1");
     assert_eq!(rows[0]["keywords"], json!(["music", "beat"]));
     f.ok(req("edit.split", json!({ "at": "20f" })));
-    let clips = &f.editor.project().track(&f.sheet(), "V1").unwrap().clips;
+    let clips = &test_support::track(f.editor.project(), &f.sheet(), "V1")
+        .unwrap()
+        .clips;
     assert_eq!(clips[0].markers.len(), 1);
     assert_eq!(clips[0].markers[0].name, "Beat");
     assert_eq!(clips[1].markers.len(), 1);
@@ -614,7 +632,7 @@ fn insert_at_remaps_timeline_monitor_without_violations() {
     f.ok(req("track.set", json!({ "track": "A2", "monitor": true })));
     f.ok(req("timeline.set", json!({ "monitor": "A2" })));
     let mut p = f.editor.project().clone();
-    let a2_idx = p.track_index(&p.open_sheet(), "A2").unwrap();
+    let a2_idx = test_support::track_index(&p, &p.open_sheet(), "A2").unwrap();
     let p_sheet = &p.open_sheet();
     let inserted = vidcut_edit::ops::insert_track_at(
         &mut p,
@@ -645,12 +663,7 @@ fn sound_plan_clears_monitored_track_so_other_track_is_heard() {
     ));
     f.ok(req("track.set", json!({ "track": "A1", "monitor": true })));
     f.ok(req("timeline.set", json!({ "monitor": "A1" })));
-    let a2 = f
-        .editor
-        .project()
-        .tracks(&f.sheet())
-        .id_at_place("A2")
-        .unwrap();
+    let a2 = test_support::track_id(f.editor.project(), &f.sheet(), "A2").unwrap();
     let plan = crate::editor::sound_plan(f.editor.project(), &f.sheet(), 0, 40, &[a2]).unwrap();
     let has_source = plan.audio.iter().any(|lane| {
         lane.iter()
@@ -871,7 +884,7 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
         "close the open compound clip first: monitoring is on the tracks of a timeline"
     );
     let mut cloned = f.editor.project().clone();
-    let a1_idx = cloned.track_index(&cloned.open_sheet(), "A1").unwrap();
+    let a1_idx = test_support::track_index(&cloned, &cloned.open_sheet(), "A1").unwrap();
     let cloned_sheet = &cloned.open_sheet();
     vidcut_edit::ops::insert_track_at(
         &mut cloned,

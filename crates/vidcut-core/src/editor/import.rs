@@ -14,7 +14,7 @@ use vidcut_edit::{ops, validate};
 use vidcut_project::model::{
     Bus, Clip, ClipFilter, ClipId, ClipSource, Compound, Format, Grade, GradeTool, Marker, Media,
     MediaInfo, Project, Sheet, Strips, SubtitleTrack, Subtitles, Timeline, TimelineSettings, Track,
-    TrackKind, Tracks, Transition, Vca,
+    TrackKind, TrackSlot, Tracks, Transition, Vca,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::time::{Rational, TimeSpec, rescale};
@@ -911,7 +911,11 @@ pub(super) fn place_imported(
         placed.insert(&c.track);
     }
     for id in &placed {
-        if let Some(mut track) = p.rows_mut(sheet_id, id) {
+        if let Some(at) = TrackSlot::parse(id)
+            .ok()
+            .and_then(|slot| p.tracks(sheet_id).index_of_slot(slot))
+        {
+            let mut track = p.tracks_mut(sheet_id).track_mut(at);
             for k in 0..=track.layers.len() {
                 track.row(k).sort();
             }
@@ -952,8 +956,12 @@ pub(super) fn place_imported(
             Some(id) => id,
             None => p.alloc_transition_id(),
         };
-        p.track_mut(sheet_id, track)
-            .expect("made above")
+        let at = TrackSlot::parse(track)
+            .ok()
+            .and_then(|slot| p.tracks(sheet_id).index_of_slot(slot))
+            .expect("made above");
+        p.tracks_mut(sheet_id)
+            .head_mut(at)
             .transitions
             .push(Transition {
                 id,
@@ -1660,7 +1668,11 @@ fn put_imported(
             "clip {name:?} of the OTIO file: {why}"
         )));
     }
-    let mut t = p.rows_mut(sheet_id, track).expect("made above");
+    let at = TrackSlot::parse(track)
+        .ok()
+        .and_then(|slot| p.tracks(sheet_id).index_of_slot(slot))
+        .expect("made above");
+    let mut t = p.tracks_mut(sheet_id).track_mut(at);
     while t.layers.len() < from.layer {
         t.insert_layer(t.layers.len(), Vec::new());
     }
@@ -1691,7 +1703,7 @@ impl Routes {
 
 fn ensure_tracks(p: &mut Project, sheet_id: &SheetId, t: &otio::Imported) -> Result<()> {
     for s in &t.tracks {
-        let slot = super::resolve::parse_track_slot(&s.id)?;
+        let slot = TrackSlot::parse(&s.id)?;
         ops::ensure_track(p, sheet_id, slot);
     }
     Ok(())
@@ -1707,7 +1719,10 @@ pub(super) fn add_tracks(
     if let Some(Routes { buses, vcas }) = routes {
         for s in &t.tracks {
             let tracks = p.tracks(sheet_id);
-            let Some(at) = tracks.index_at_place(&s.id) else {
+            let Some(at) = TrackSlot::parse(&s.id)
+                .ok()
+                .and_then(|slot| tracks.index_of_slot(slot))
+            else {
                 continue;
             };
             let mut head = s.clone();

@@ -1,6 +1,6 @@
 use crate::editor::Editor;
 use crate::otio::{Locations, export, import};
-use crate::test_support::{FakeEnv, media_info};
+use crate::test_support::{FakeEnv, media_info, track};
 use serde_json::Value;
 use serde_json::json;
 use std::path::PathBuf;
@@ -553,9 +553,7 @@ fn multicam_direct_audio_track_placement_populates_angle_and_channels() {
         "edit.append",
         json!({ "compound": &cid, "track": "A1" }),
     );
-    let c = &ed
-        .project()
-        .track(&ed.project().open_sheet(), "A1")
+    let c = &track(ed.project(), &ed.project().open_sheet(), "A1")
         .unwrap()
         .clips[0];
     assert!(!c.video);
@@ -585,25 +583,19 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
         "multicam.cut",
         json!({ "angle": 2, "at": "50f" }),
     );
-    let v1: Vec<Option<u32>> = ed
-        .project()
-        .track(&ed.project().open_sheet(), "V1")
+    let v1: Vec<Option<u32>> = track(ed.project(), &ed.project().open_sheet(), "V1")
         .unwrap()
         .clips
         .iter()
         .map(|c| c.angle())
         .collect();
-    let a1: Vec<Option<u32>> = ed
-        .project()
-        .track(&ed.project().open_sheet(), "A1")
+    let a1: Vec<Option<u32>> = track(ed.project(), &ed.project().open_sheet(), "A1")
         .unwrap()
         .clips
         .iter()
         .map(|c| c.angle())
         .collect();
-    let a2: Vec<Option<u32>> = ed
-        .project()
-        .track(&ed.project().open_sheet(), "A2")
+    let a2: Vec<Option<u32>> = track(ed.project(), &ed.project().open_sheet(), "A2")
         .unwrap()
         .clips
         .iter()
@@ -612,9 +604,7 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
     assert_eq!(v1, vec![Some(1), Some(2)]);
     assert_eq!(a1, vec![Some(1)]);
     assert_eq!(a2, vec![Some(2)]);
-    let first_v1 = ed
-        .project()
-        .track(&ed.project().open_sheet(), "V1")
+    let first_v1 = track(ed.project(), &ed.project().open_sheet(), "V1")
         .unwrap()
         .clips[0]
         .id;
@@ -625,24 +615,21 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
         json!({ "angle": 2, "clips": [first_v1] }),
     );
     assert_eq!(
-        ed.project()
-            .track(&ed.project().open_sheet(), "V1")
+        track(ed.project(), &ed.project().open_sheet(), "V1")
             .unwrap()
             .clips[0]
             .angle(),
         Some(2)
     );
     assert_eq!(
-        ed.project()
-            .track(&ed.project().open_sheet(), "A1")
+        track(ed.project(), &ed.project().open_sheet(), "A1")
             .unwrap()
             .clips[0]
             .angle(),
         Some(1)
     );
     assert_eq!(
-        ed.project()
-            .track(&ed.project().open_sheet(), "A2")
+        track(ed.project(), &ed.project().open_sheet(), "A2")
             .unwrap()
             .clips[0]
             .angle(),
@@ -700,16 +687,13 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
     assert_eq!(k2.sheet.tracks.at(0).clips[0].markers[0].name, "Cue");
     assert_eq!(k2.sheet.tracks.at(2).clips[0].markers.len(), 1);
     assert_eq!(k2.sheet.tracks.at(2).clips[0].markers[0].at, 15);
-    let v1_id = ed
-        .project()
-        .track(&ed.project().open_sheet(), "V1")
+    let v1_id = track(ed.project(), &ed.project().open_sheet(), "V1")
         .unwrap()
         .clips[0]
         .id;
     ok(&mut ed, &env, "edit.decompose", json!({ "clips": [v1_id] }));
     assert_eq!(
-        ed.project()
-            .track(&ed.project().open_sheet(), "A1")
+        track(ed.project(), &ed.project().open_sheet(), "A1")
             .unwrap()
             .clips[0]
             .audio
@@ -719,8 +703,7 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
         vec![0]
     );
     assert_eq!(
-        ed.project()
-            .track(&ed.project().open_sheet(), "A2")
+        track(ed.project(), &ed.project().open_sheet(), "A2")
             .unwrap()
             .clips[0]
             .audio
@@ -806,15 +789,12 @@ fn multicam_source_tracks_patching_respects_audio_layout_and_lead_sound() {
         }),
     );
     assert!(
-        ed.project()
-            .track(&ed.project().open_sheet(), "V1")
+        track(ed.project(), &ed.project().open_sheet(), "V1")
             .unwrap()
             .clips
             .is_empty()
     );
-    let a1 = &ed
-        .project()
-        .track(&ed.project().open_sheet(), "A1")
+    let a1 = &track(ed.project(), &ed.project().open_sheet(), "A1")
         .unwrap()
         .clips[0];
     assert!(!a1.video);

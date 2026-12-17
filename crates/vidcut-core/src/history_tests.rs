@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::test_support::Fixture;
+use crate::test_support::{self, Fixture};
 use vidcut_project::model::Project;
 
 fn req(method: &str, params: Value) -> Value {
@@ -200,8 +200,7 @@ fn the_project_at_an_undone_step_is_as_it_was() {
     f.ok(req("edit.delete", json!({"clips": "c1"})));
     let before = f.editor.project_at(3).unwrap();
     assert_eq!(
-        before
-            .track(&before.open_sheet(), "V1")
+        test_support::track(&before, &before.open_sheet(), "V1")
             .unwrap()
             .clips
             .len(),

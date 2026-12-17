@@ -1,4 +1,4 @@
-use crate::test_support::Fixture;
+use crate::test_support::{self, Fixture};
 use serde_json::json;
 use std::sync::Arc;
 use vidcut_plan::render::ducking::{Measured, any, hear};
@@ -22,11 +22,12 @@ fn hear_and_any_cover_bus_sidechain_ducking() {
         }}
     }));
     let mut p = f.editor.project().clone();
-    let a2 = p.tracks(&p.open_sheet()).id_at_place("A2").unwrap();
-    let a1 = p.track_mut(&p.open_sheet(), "A1").unwrap();
+    let sheet = p.open_sheet();
+    let a2 = test_support::track_id(&p, &sheet, "A2").unwrap();
+    let a1 = test_support::track_mut(&mut p, &sheet, "A1").unwrap();
     a1.duck = Some(Duck::new(vec![a2]));
     a1.muted = true;
-    let mut plan = flatten(&p, &p.open_sheet(), 0, 48).unwrap();
+    let mut plan = flatten(&p, &sheet, 0, 48).unwrap();
     assert!(plan.ducking.is_empty());
     assert!(any(&plan));
     let speech = Arc::new(VoiceActivity {

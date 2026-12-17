@@ -45,7 +45,7 @@ pub type Capture = Box<dyn FnOnce(Result<Image>) + Send>;
 pub enum TrimEditor {
     Open {
         at: Option<i64>,
-        track: String,
+        track: vidcut_project::model::TrackId,
         by: Option<i64>,
         side: TrimSide,
         transition: bool,
@@ -64,14 +64,17 @@ pub struct Screens {
 pub enum GuiChange {
     SelectEdit {
         near: i64,
-        track: String,
+        track: vidcut_project::model::TrackId,
         side: TrimSide,
         add: bool,
     },
     EditSide(TrimSide),
     Deselect,
-    Target(String),
-    Timeline(TimelineOptions),
+    Target(vidcut_project::model::TrackId),
+    Timeline(
+        TimelineOptions,
+        std::collections::BTreeMap<vidcut_project::model::TrackId, f32>,
+    ),
     AudioZoom(f64),
     Workspace(Screens),
     Show(GuiPanel),

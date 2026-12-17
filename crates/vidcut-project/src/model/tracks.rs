@@ -14,7 +14,7 @@ use super::clip_table::{Changed, ClipNo, ClipTable, OnRow, RowNo};
 use super::sequence::{self, Sequence};
 use super::{
     Bus, BusId, BusOrTrack, Clip, ClipId, ClipMut, Duck, Inside, Marker, MarkerId, Placed, Timed,
-    TimelineId, Track, TrackDynamics, TrackId, TrackKind,
+    TimelineId, Track, TrackDynamics, TrackId, TrackKind, TrackSlot,
 };
 
 #[derive(Debug, Clone)]
@@ -385,6 +385,10 @@ impl<'a> TrackView<'a> {
         format!("{}{}", self.kind.letter(), self.number)
     }
 
+    pub fn is_main(&self) -> bool {
+        self.kind == TrackKind::Video && self.number == 1
+    }
+
     pub fn row(&self, layer: usize) -> Option<Clips<'a>> {
         let order = match layer {
             0 => &self.head.clips,
@@ -553,14 +557,17 @@ impl Tracks {
         self.by_id(id).map(|t| t.place())
     }
 
-    pub fn index_at_place(&self, place: &str) -> Option<usize> {
-        let (kind, number) = parse_place(place)?;
-        let mut of_kind = (self.heads.iter().enumerate()).filter(|(_, h)| h.kind == kind);
-        of_kind.nth(number - 1).map(|(track, _)| track)
+    pub fn index_of_slot(&self, slot: TrackSlot) -> Option<usize> {
+        let mut of_kind = (self.heads.iter().enumerate()).filter(|(_, h)| h.kind == slot.kind);
+        of_kind.nth(slot.index()).map(|(track, _)| track)
     }
 
-    pub fn id_at_place(&self, place: &str) -> Option<TrackId> {
-        self.index_at_place(place).map(|track| self.heads[track].id)
+    pub fn by_slot(&self, slot: TrackSlot) -> Option<TrackView<'_>> {
+        self.index_of_slot(slot).map(|track| self.view(track))
+    }
+
+    pub fn id_of_slot(&self, slot: TrackSlot) -> Option<TrackId> {
+        self.index_of_slot(slot).map(|track| self.heads[track].id)
     }
 
     pub fn write_strip(&self, strip: &BusOrTrack) -> Option<String> {
@@ -571,10 +578,12 @@ impl Tracks {
     }
 
     pub(super) fn read_strip(&self, strip: &str) -> Option<BusOrTrack> {
-        BusId::parse(strip)
-            .ok()
-            .map(BusOrTrack::Bus)
-            .or_else(|| self.id_at_place(strip).map(BusOrTrack::Track))
+        BusId::parse(strip).ok().map(BusOrTrack::Bus).or_else(|| {
+            TrackSlot::parse(strip)
+                .ok()
+                .and_then(|slot| self.id_of_slot(slot))
+                .map(BusOrTrack::Track)
+        })
     }
 
     pub fn write_duck(&self, duck: &Duck) -> Duck<String> {
@@ -584,9 +593,25 @@ impl Tracks {
 
     fn read_duck(&self, duck: Duck<String>) -> Result<Duck> {
         let sources = (duck.sources.iter())
-            .map(|s| (self.id_at_place(s)).ok_or_else(|| Error::not_found(format!("no track {s}"))))
+            .map(|s| {
+                TrackSlot::parse(s)
+                    .ok()
+                    .and_then(|slot| self.id_of_slot(slot))
+                    .ok_or_else(|| Error::not_found(format!("no track {s}")))
+            })
             .collect::<Result<_>>()?;
         Ok(duck.with_sources(sources))
+    }
+
+    pub fn kept_duck(&self, duck: Duck<String>) -> Duck {
+        let sources = (duck.sources.iter())
+            .filter_map(|s| {
+                TrackSlot::parse(s)
+                    .ok()
+                    .and_then(|slot| self.id_of_slot(slot))
+            })
+            .collect();
+        duck.with_sources(sources)
     }
 
     pub fn write_dynamics(&self, dynamics: &TrackDynamics) -> TrackDynamics<String> {
@@ -605,12 +630,6 @@ impl Tracks {
             })
             .transpose()?;
         Ok(dynamics.with_source(source))
-    }
-
-    pub fn kept_duck(&self, duck: Duck<String>) -> Duck {
-        let sources = duck.sources.iter().filter_map(|s| self.id_at_place(s));
-        let sources = sources.collect();
-        duck.with_sources(sources)
     }
 
     pub fn kept_dynamics(&self, dynamics: TrackDynamics<String>) -> TrackDynamics {
@@ -1421,16 +1440,4 @@ impl JsonSchema for Tracks {
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         Vec::<Track>::json_schema(generator)
     }
-}
-
-fn parse_place(name: &str) -> Option<(TrackKind, usize)> {
-    let kind = match name.as_bytes().first()? {
-        b'V' => TrackKind::Video,
-        b'A' => TrackKind::Audio,
-        _ => return None,
-    };
-    let number = &name[1..];
-    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
-    let number = (digits && !number.starts_with('0')).then(|| number.parse().ok())??;
-    Some((kind, number))
 }

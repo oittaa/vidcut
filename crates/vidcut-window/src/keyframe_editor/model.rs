@@ -435,10 +435,11 @@ impl From<Timed> for Holder {
         let id = KeyHolder::Clip(clip.id);
         let mut p = Project::new(Default::default());
         let sheet_id = &p.open_sheet();
-        p.rows_mut(sheet_id, vidcut_project::model::MAIN)
-            .expect("a new project has V1")
-            .clips()
-            .push(clip);
+        let main = p
+            .tracks(sheet_id)
+            .index_of_slot(vidcut_project::model::TrackSlot::MAIN)
+            .expect("a new project has V1");
+        p.tracks_mut(sheet_id).track_mut(main).clips().push(clip);
         Self::of(sheet_id, &Arc::new(p), &id).expect("the clip was just put on V1")
     }
 }

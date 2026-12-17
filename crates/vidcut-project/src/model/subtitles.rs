@@ -634,13 +634,6 @@ impl SubtitleTrack {
         format!("S{}", at + 1)
     }
 
-    pub fn at_place(tracks: &[Self], place: &str) -> Option<usize> {
-        let number = place.strip_prefix('S')?;
-        let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
-        let number: usize = (digits && !number.starts_with('0')).then(|| number.parse().ok())??;
-        (number <= tracks.len()).then(|| number - 1)
-    }
-
     fn named(&self, at: usize) -> NamedSubtitleTrack {
         self.clone().with_id(Self::place(at))
     }

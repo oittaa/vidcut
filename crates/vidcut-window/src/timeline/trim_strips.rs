@@ -3,11 +3,11 @@ use eframe::egui::{
     StrokeKind, pos2, vec2,
 };
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project, Timed};
+use vidcut_project::model::{Clip, ClipId, Project, Timed, TrackId};
 
 use crate::bridge;
 use crate::bridge::{TileKey, Tiled};
-use crate::timeline::{EditSel, Side, TrackRef};
+use crate::timeline::{EditSel, Side};
 use crate::workspace::{Workspace, fit};
 use crate::{theme, tiles};
 use vidcut_project::lookup::filmstrip;
@@ -28,13 +28,13 @@ fn strip_height(area: Rect) -> f32 {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TrimAnchor {
-    track: TrackRef,
+    track: TrackId,
     out: Option<(ClipId, i64)>,
     inc: Option<(ClipId, i64)>,
 }
 
 impl TrimAnchor {
-    fn of(track: TrackRef, out: Option<Timed<&Clip>>, inc: Option<Timed<&Clip>>) -> Self {
+    fn of(track: TrackId, out: Option<Timed<&Clip>>, inc: Option<Timed<&Clip>>) -> Self {
         let held = |c: Option<Timed<&Clip>>| c.map(|c| (c.id, c.duration));
         Self {
             track,
@@ -43,7 +43,7 @@ impl TrimAnchor {
         }
     }
 
-    fn holds(&self, track: TrackRef, out: Option<Timed<&Clip>>, inc: Option<Timed<&Clip>>) -> bool {
+    fn holds(&self, track: TrackId, out: Option<Timed<&Clip>>, inc: Option<Timed<&Clip>>) -> bool {
         let id = |h: Option<(ClipId, i64)>| h.map(|(id, _)| id);
         self.track == track
             && id(self.out) == out.map(|c| c.id)
@@ -100,7 +100,7 @@ pub(crate) type Ends<'a> = (Option<Timed<&'a Clip>>, Option<Timed<&'a Clip>>);
 pub(super) type Held = Option<(Side, i64, bool)>;
 
 pub(crate) fn ends<'a>(p: &'a Project, sheet_id: &SheetId, e: EditSel) -> Ends<'a> {
-    p.track(sheet_id, &e.track.id()).map_or((None, None), |t| {
+    p.tracks(sheet_id).by_id(e.track).map_or((None, None), |t| {
         (t.clips.ending(e.at), t.clips.starting(e.at))
     })
 }
@@ -135,7 +135,7 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn anchored(&mut self, track: TrackRef, (out, inc): Ends) -> (i64, i64) {
+    pub(crate) fn anchored(&mut self, track: TrackId, (out, inc): Ends) -> (i64, i64) {
         if !self
             .timeline
             .trim_anchor
@@ -202,9 +202,9 @@ impl Workspace {
     ) {
         ui.allocate_rect(band, Sense::hover());
         let (out, inc) = ends(p, sheet_id, e);
-        if p.track(sheet_id, &e.track.id()).is_none() {
+        let Some(place) = p.tracks(sheet_id).place_of(e.track) else {
             return;
-        }
+        };
         let (out_moved, in_moved) = self.anchored(e.track, (out, inc));
         let row = (band.height() - GAP) / 2.0;
         let h = (row - BAR).max(8.0);
@@ -280,7 +280,7 @@ impl Workspace {
         if let Some(x) = &fade {
             let sound = bridge::ask().sound_paired(p, sheet_id, x.from, x.to);
             let room = bridge::ask()
-                .dissolve_room(p, sheet_id, &e.track.id(), e.at)
+                .dissolve_room(p, sheet_id, e.track, e.at)
                 .unwrap_or((x.before, x.after));
             let bar = FadeBar {
                 x,
@@ -289,7 +289,7 @@ impl Workspace {
                 roll: out.is_some() && inc.is_some(),
                 ppf: w / step as f32,
             };
-            self.fade_bar(ui, &painter, [gap, top, bottom], e, &bar, &fx);
+            self.fade_bar(ui, &painter, [gap, top, bottom], (&place, e), &bar, &fx);
         }
         if out.is_some() && inc.is_some() {
             mark(gap.shrink2(vec2(0.0, 4.0)), 3.0, Color32::WHITE);
@@ -302,7 +302,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         painter: &Painter,
         [gap, top, bottom]: [Rect; 3],
-        e: EditSel,
+        (place, e): (&str, EditSel),
         bar: &FadeBar,
         fx: &dyn Fn(i64) -> f32,
     ) {
@@ -386,7 +386,7 @@ impl Workspace {
             self.send(
                 "edit.dissolve",
                 crate::timeline::fades::resized(
-                    &e.track.id(),
+                    place,
                     e.at,
                     (before, after),
                     sound,
@@ -501,8 +501,9 @@ mod tests {
 
     #[test]
     fn numbers_count_from_where_the_edit_was_when_the_editor_opened() {
+        let mut ids = vidcut_project::model::NextIds::first();
         let anchor = TrimAnchor::of(
-            TrackRef::MAIN,
+            ids.alloc_track(),
             Some(clip("c1", 50).view()),
             Some(clip("c2", 40).view()),
         );

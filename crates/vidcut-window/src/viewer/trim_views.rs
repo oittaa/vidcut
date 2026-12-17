@@ -1,14 +1,14 @@
 use eframe::egui::{self, CursorIcon, Key, Rect, RichText, Sense, pos2, vec2};
 use vidcut_commands::{Page, Request};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project, Timed};
+use vidcut_project::model::{Clip, ClipId, Project, Timed, TrackId, TrackKind};
 
 use crate::bridge;
 use crate::bridge::PlayerId;
 use crate::timeline::gesture::Gesture;
 use crate::timeline::tools::first_clip;
 use crate::timeline::trim_strips::{Ends, ROLL_GRAB, ends, shift_of};
-use crate::timeline::{EditSel, Side, TrackRef, edits};
+use crate::timeline::{EditSel, Side, edits, track_of_clip};
 use crate::viewer::TwoUpMode;
 use crate::workspace::Workspace;
 use vidcut_project::model::Edge;
@@ -23,7 +23,7 @@ pub(super) struct Multiview {
 }
 
 enum View {
-    Cells(String, Vec<(i64, &'static str)>),
+    Cells(TrackId, Vec<(i64, &'static str)>),
     Whole(i64),
 }
 
@@ -40,13 +40,15 @@ fn four(c: Timed<&Clip>) -> Vec<(i64, &'static str)> {
     ]
 }
 
-fn picture_track(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Option<String> {
-    TrackRef::of_clip(p, sheet_id, clip)
-        .filter(|t| !t.audio)
-        .map(|t| t.id())
+fn picture_track(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Option<TrackId> {
+    let id = track_of_clip(p, sheet_id, clip)?;
+    p.tracks(sheet_id)
+        .by_id(id)
+        .filter(|t| t.kind == TrackKind::Video)
+        .map(|t| t.id)
 }
 
-fn at_edit(track: Option<String>, at: i64) -> View {
+fn at_edit(track: Option<TrackId>, at: i64) -> View {
     match track {
         Some(track) => View::Cells(track, two(at)),
         None => View::Whole(at),
@@ -138,7 +140,12 @@ impl Workspace {
                     .into_iter()
                     .find(|(was, _)| was == lead)
                     .map_or(lead.at, |(_, now)| now.at);
-                at_edit((!lead.track.audio).then(|| lead.track.id()), at)
+                let picture = q
+                    .tracks(&q.open_sheet())
+                    .by_id(lead.track)
+                    .filter(|t| t.kind == TrackKind::Video)
+                    .map(|t| t.id);
+                at_edit(picture, at)
             }
             Gesture::Slip { clips } => {
                 let c = first_clip(&q, &q.open_sheet(), clips)?;
@@ -167,7 +174,7 @@ impl Workspace {
                     area,
                     &m.project,
                     sheet_id,
-                    track,
+                    *track,
                     TwoUpMode::Multiview,
                     cells,
                 );
@@ -204,7 +211,7 @@ impl Workspace {
             pictures,
             drawn,
             sheet_id,
-            &e.track.id(),
+            e.track,
             TwoUpMode::TrimEditor,
             &[(at - 1, OUT), (at, IN)],
         );

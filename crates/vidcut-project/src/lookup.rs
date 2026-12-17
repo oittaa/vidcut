@@ -36,15 +36,17 @@ pub mod transition;
 
 use crate::model::SheetId;
 use crate::model::{
-    Clip, ClipId, Edge, MAIN, Media, MediaId, MediaUpscaler, Project, Sharpness, Timed, TrackClip,
-    TrackKind, TrackView, Tracks, Upscaler,
+    Clip, ClipId, Edge, Media, MediaId, MediaUpscaler, Project, Sharpness, Timed, TrackClip,
+    TrackKind, TrackSlot, TrackView, Tracks, Upscaler,
 };
 use crate::pace::{ClipPlay, Fit, TIME_EPS};
 use crate::time::Rational;
 use vidcut_base::error::{Error, Result};
 
 pub fn main_index(p: &Project, sheet_id: &SheetId) -> usize {
-    p.track_index(sheet_id, MAIN).expect("every project has V1")
+    p.tracks(sheet_id)
+        .index_of_slot(TrackSlot::MAIN)
+        .expect("every project has V1")
 }
 
 pub fn unlocked(p: &Project, sheet_id: &SheetId, ti: usize) -> Result<()> {
@@ -70,7 +72,7 @@ pub const VIDEO_TRACKS: u32 = 99;
 pub const AUDIO_TRACKS: u32 = 999;
 
 pub fn nearest_edit(p: &Project, sheet_id: &SheetId, playhead: i64) -> i64 {
-    let main = p.track(sheet_id, MAIN);
+    let main = p.tracks(sheet_id).by_slot(TrackSlot::MAIN);
     let end = main.and_then(|t| t.clips.last()).map_or(0, |c| c.end());
     let points = main.map_or(vec![0], |t| t.edits_beside(playhead));
     points
@@ -80,7 +82,7 @@ pub fn nearest_edit(p: &Project, sheet_id: &SheetId, playhead: i64) -> i64 {
 }
 
 pub fn edit_has_handles(p: &Project, sheet_id: &SheetId, e: i64) -> bool {
-    let Some(t) = p.track(sheet_id, MAIN) else {
+    let Some(t) = p.tracks(sheet_id).by_slot(TrackSlot::MAIN) else {
         return true;
     };
     let stuck = |c: Option<Timed<&Clip>>, tail| {

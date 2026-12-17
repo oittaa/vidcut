@@ -1,4 +1,4 @@
-use crate::test_support::Fixture;
+use crate::test_support::{Fixture, track};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_project::model::ClipId;
@@ -124,10 +124,7 @@ fn a_range_cuts_each_track_at_the_marks_and_nests_what_is_between() {
     let moved = json!({"clips": [upper], "to": 0, "mode": "overwrite", "track": "V2"});
     f.ok(req("edit.move", moved));
     f.ok(req("edit.compound_range", json!({"range": "10f..40f"})));
-    let host = f
-        .editor
-        .project()
-        .track(&f.sheet(), "V1")
+    let host = track(f.editor.project(), &f.sheet(), "V1")
         .unwrap()
         .clips
         .at(1)
@@ -144,10 +141,7 @@ fn a_range_leaves_a_clip_on_a_locked_track_out_whole() {
     let b = f.append_on("m1", "V2", 0, 140);
     f.ok(req("track.set", json!({"track": "V2", "locked": true})));
     f.ok(req("edit.compound_range", json!({"range": "70f..121f"})));
-    let host = f
-        .editor
-        .project()
-        .track(&f.sheet(), "V1")
+    let host = track(f.editor.project(), &f.sheet(), "V1")
         .unwrap()
         .clips
         .at(1)
@@ -267,7 +261,7 @@ fn a_range_goes_on_the_lowest_track_with_clips_in_it() {
     f.ok(req("edit.move", moved));
     f.ok(req("edit.compound_range", json!({"range": "30f..40f"})));
     let p = f.editor.project();
-    let v2 = p.track(&p.open_sheet(), "V2").unwrap();
+    let v2 = track(p, &p.open_sheet(), "V2").unwrap();
     assert_eq!(
         p.clip_compound(&v2.clips[1])
             .unwrap()
@@ -791,7 +785,7 @@ fn audio_only_compound_gets_temporary_v1_and_drops_empty_v1_on_close() {
     let ac = f.append_on("m1", "A1", 0, 30);
     let ah = nest(&mut f, &[ac]);
     f.ok(req("compound.open", json!({"clip": ah[0]})));
-    assert!(f.editor.project().track(&f.sheet(), "V1").is_some());
+    assert!(track(f.editor.project(), &f.sheet(), "V1").is_some());
     f.append_on("m1", "A1", 30, 50);
     f.ok(req("compound.close", json!({})));
     let p = f.editor.project();
@@ -1108,7 +1102,10 @@ fn shortening_inner_clips_preserves_edge_dissolve_on_trimmed_placement() {
     let closed = f.ok(req("compound.close", json!({})));
     assert!(closed.warnings.is_empty());
     let p = f.editor.project();
-    assert_eq!(p.track(&p.open_sheet(), "V1").unwrap().transitions.len(), 1);
+    assert_eq!(
+        track(p, &p.open_sheet(), "V1").unwrap().transitions.len(),
+        1
+    );
     assert_eq!(
         p.clip_compound(&p.clip(&p.open_sheet(), hosts[0]).unwrap())
             .unwrap()
@@ -2436,7 +2433,7 @@ fn timeline_as_take_selector_and_refuses_self_nesting() {
             .len(),
         2
     );
-    let a1 = &p.track(&p.open_sheet(), "A1").unwrap().clips[0];
+    let a1 = &track(p, &p.open_sheet(), "A1").unwrap().clips[0];
     assert_eq!(a1.compound(), Some(t2));
     let err = f.err(req("take.add", json!({"clip": c1, "timeline": t1})));
     assert!(err.message.contains("itself"));
@@ -2486,7 +2483,7 @@ fn create_timeline_using_selected_clips_mixes_timelines_compounds_and_media() {
             "use_marks": true,
         }),
     ));
-    let v1 = &f.editor.project().track(&f.sheet(), "V1").unwrap().clips;
+    let v1 = &track(f.editor.project(), &f.sheet(), "V1").unwrap().clips;
     assert_eq!(v1.len(), 3);
     assert_eq!(
         (v1[0].compound(), v1.at(0).start, v1[0].duration),
@@ -2514,7 +2511,7 @@ fn create_timeline_using_selected_clips_mixes_timelines_compounds_and_media() {
         }),
     ));
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].duration,
+        track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[0].duration,
         100
     );
 }
@@ -2532,7 +2529,7 @@ fn mark_clip_and_match_frame_on_nested_timelines() {
         "edit.append",
         json!({"timeline": t2, "range": "5f..25f"}),
     ));
-    let host_clip = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].id;
+    let host_clip = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[0].id;
 
     f.ok(req(
         "marks.clip",
@@ -2610,7 +2607,7 @@ fn decompose_nested_timeline_places_subtitles_and_inserts_on_collision() {
         "edit.append",
         json!({"timeline": t1, "range": "5f..45f"}),
     ));
-    let nested = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].id;
+    let nested = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[0].id;
     f.ok(req("edit.decompose", json!({"clips": [nested]})));
     let p = f.editor.project();
     assert_eq!(p.subtitles(&p.open_sheet()).len(), 2);

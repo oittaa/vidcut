@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use vidcut_base::lru::Lru;
 use vidcut_commands::IndexFilter;
 use vidcut_project::model::{
-    Clip, ClipId, MarkerId, Project, SubtitleTrack, Timed, TrackFormat, TrackKind, TrackView,
-    TransitionId,
+    Clip, ClipId, MarkerId, Project, SubtitleTrack, Timed, TrackFormat, TrackId, TrackKind,
+    TrackSlot, TrackView, TransitionId,
 };
 use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout};
 
@@ -19,6 +19,7 @@ use crate::dialog::{self, NamePrompt};
 use crate::export::Picked;
 use crate::folders::Kind;
 use crate::reach::Reach;
+use crate::timeline::RowTrack;
 use crate::timeline::paint::marker_color;
 use crate::workspace::{Workspace, dim};
 use crate::{theme, tiles};
@@ -368,7 +369,7 @@ pub(super) fn cell_text(ui: &mut egui::Ui, text: &str) {
 const INDEX_ROWS_KEPT: usize = 4;
 const MARKER_ROWS_KEPT: usize = 2;
 
-type RowsKey = (usize, u64, usize, IndexFilter, Vec<String>);
+type RowsKey = (usize, u64, usize, IndexFilter, Vec<TrackId>);
 type MarkersKey = (usize, u64, Option<String>, String, Option<(usize, bool)>);
 
 #[derive(Debug)]
@@ -448,9 +449,9 @@ pub(super) struct IndexView {
     kept: Lru<RowsKey, Arc<EditRows>, INDEX_ROWS_KEPT>,
     markers: Lru<MarkersKey, Arc<Vec<MarkerRow>>, MARKER_ROWS_KEPT>,
     kinds: [bool; 3],
-    picked_tracks: Vec<String>,
-    dragging_track: Option<(String, usize)>,
-    renaming: Option<(String, String)>,
+    picked_tracks: Vec<RowTrack>,
+    dragging_track: Option<(RowTrack, usize)>,
+    renaming: Option<(RowTrack, String)>,
     marker_color: Option<String>,
     marker_mode: MarkerMode,
     picked_marker: Option<MarkerKey>,
@@ -493,9 +494,23 @@ impl Default for IndexView {
     }
 }
 
-#[derive(Default)]
+impl IndexView {
+    pub(super) fn clear_project_state(&mut self) {
+        self.kept.clear();
+        self.markers.clear();
+        self.picked_tracks.clear();
+        self.dragging_track = None;
+        self.renaming = None;
+        self.picked_marker = None;
+        self.editing = None;
+        self.followed = None;
+    }
+}
+
 struct TrackRow {
-    id: String,
+    track: RowTrack,
+    place: String,
+    order: usize,
     kind: usize,
     color: Option<String>,
     bar_color: Color32,
@@ -534,7 +549,9 @@ fn track_rows(p: &Project, sheet_id: &SheetId, kinds: [bool; 3]) -> Vec<TrackRow
             let bar_color =
                 theme::clip_color(lookup::track_color(t)).unwrap_or_else(|| theme::colors().accent);
             out.push(TrackRow {
-                id: t.place(),
+                track: RowTrack::Track(t.id),
+                place: t.place(),
+                order: t.number(),
                 kind,
                 color: t.color.clone(),
                 bar_color,
@@ -555,13 +572,22 @@ fn track_rows(p: &Project, sheet_id: &SheetId, kinds: [bool; 3]) -> Vec<TrackRow
         let bar_color = theme::colors().text_dim;
         for (at, s) in p.subtitles(sheet_id).iter().enumerate().rev() {
             out.push(TrackRow {
-                id: SubtitleTrack::place(at),
+                track: RowTrack::Subtitle(s.id),
+                place: SubtitleTrack::place(at),
+                order: at + 1,
                 kind: 2,
+                color: None,
                 bar_color,
                 name: s.name.clone().unwrap_or_default(),
                 locked: s.locked,
                 enabled: Some(s.shown),
-                ..TrackRow::default()
+                solo: None,
+                muted: None,
+                format: None,
+                monitor: None,
+                adc: None,
+                adc_latency: 0,
+                vca: None,
             });
         }
     }
@@ -580,13 +606,6 @@ fn text_cell(ui: &mut egui::Ui, text: &mut String) -> (bool, bool) {
     }
     let gone = ui.input(|i| i.key_pressed(egui::Key::Escape));
     (edit.lost_focus() && !gone, gone)
-}
-
-fn removal_order(ids: &mut [String]) {
-    ids.sort_by_key(|id| {
-        let n: usize = id[1..].parse().unwrap_or(0);
-        (id.chars().next(), std::cmp::Reverse(n))
-    });
 }
 
 fn column_layouts_submenu(
@@ -789,7 +808,7 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         p: &Arc<Project>,
-        tracks: &[String],
+        tracks: &[TrackId],
     ) -> Arc<EditRows> {
         let filter = self.timeline.index.filter.clone();
         let missing = self.snap.missing.clone();
@@ -890,7 +909,12 @@ impl Workspace {
             "columns": columns,
             "overwrite": true,
         });
-        let tracks = self.timeline.active_tracks(&p, sheet_id);
+        let tracks: Vec<String> = self
+            .timeline
+            .active_tracks(&p, sheet_id)
+            .into_iter()
+            .filter_map(|id| p.tracks(sheet_id).place_of(id))
+            .collect();
         if !tracks.is_empty() {
             params["tracks"] = json!(tracks);
         }
@@ -949,7 +973,7 @@ impl Workspace {
             renaming,
             ..
         } = &mut self.timeline.index;
-        let picked = |r: usize| picked_tracks.contains(&rows[r].id);
+        let picked = |r: usize| picked_tracks.contains(&rows[r].track);
         let out = table(
             ui,
             Table {
@@ -962,7 +986,7 @@ impl Workspace {
             track_cols,
             &mut |ui, r, c| {
                 let row = &rows[r];
-                let set = |key: &str, on: bool| json!({ "track": row.id, key: on });
+                let set = |key: &str, on: bool| json!({ "track": row.place, key: on });
                 match c {
                     0 => {
                         let rect = ui.max_rect();
@@ -975,7 +999,7 @@ impl Workspace {
                     1 => {
                         let rect = ui.max_rect();
                         row_rects.push((r, rect));
-                        cell_text(ui, &row.id);
+                        cell_text(ui, &row.place);
                         let resp = ui.allocate_rect(rect, Sense::click_and_drag());
                         if resp.hovered() || resp.dragged() {
                             ui.ctx().set_cursor_icon(CursorIcon::Grab);
@@ -984,14 +1008,14 @@ impl Workspace {
                             clicked_row = Some(r);
                         }
                         if resp.drag_started() {
-                            *dragging_track = Some((row.id.clone(), row.kind));
+                            *dragging_track = Some((row.track, row.kind));
                         }
                     }
-                    2 => match renaming.as_mut().filter(|(id, _)| *id == row.id) {
+                    2 => match renaming.as_mut().filter(|(id, _)| *id == row.track) {
                         Some((_, text)) => {
                             let (done, gone) = text_cell(ui, text);
                             if done {
-                                renamed = Some((row.id.clone(), text.clone()));
+                                renamed = Some((row.place.clone(), text.clone()));
                             }
                             if done || gone {
                                 *renaming = None;
@@ -999,7 +1023,7 @@ impl Workspace {
                         }
                         None => {
                             if click_cell(ui, &row.name) {
-                                *renaming = Some((row.id.clone(), row.name.clone()));
+                                *renaming = Some((row.track, row.name.clone()));
                             }
                         }
                     },
@@ -1052,17 +1076,16 @@ impl Workspace {
                         if let Some(color) =
                             crate::timeline::track_color_menu(ui, row.color.as_deref())
                         {
-                            let mut targets: Vec<String> = if picked_tracks.contains(&row.id) {
-                                picked_tracks
-                                    .iter()
-                                    .filter(|id| !id.starts_with('S'))
-                                    .cloned()
+                            let mut targets: Vec<String> = if picked_tracks.contains(&row.track) {
+                                rows.iter()
+                                    .filter(|r| picked_tracks.contains(&r.track) && r.kind != 2)
+                                    .map(|r| r.place.clone())
                                     .collect()
                             } else {
-                                vec![row.id.clone()]
+                                vec![row.place.clone()]
                             };
                             if targets.is_empty() {
-                                targets.push(row.id.clone());
+                                targets.push(row.place.clone());
                             }
                             for id in targets {
                                 menu_sets.push(json!({ "track": id, "color": color }));
@@ -1078,23 +1101,29 @@ impl Workspace {
                                 .selectable_label(row.format == Some(f), f.label())
                                 .clicked()
                             {
-                                menu_sets.push(json!({ "track": row.id, "format": f }));
+                                menu_sets.push(json!({ "track": row.place, "format": f }));
                                 ui.close();
                             }
                         }
                     });
                 }
                 if ui.button("Delete Tracks").clicked() {
-                    let mut ids = picked_tracks.clone();
-                    if !ids.contains(&row.id) {
-                        ids = vec![row.id.clone()];
-                    }
-                    removed = Some(ids);
+                    let mut ids: Vec<(usize, usize, String)> = if picked_tracks.contains(&row.track)
+                    {
+                        rows.iter()
+                            .filter(|r| picked_tracks.contains(&r.track))
+                            .map(|r| (r.kind, r.order, r.place.clone()))
+                            .collect()
+                    } else {
+                        vec![(row.kind, row.order, row.place.clone())]
+                    };
+                    ids.sort_by_key(|(k, n, _)| (*k, std::cmp::Reverse(*n)));
+                    removed = Some(ids.into_iter().map(|(_, _, p)| p).collect::<Vec<_>>());
                     ui.close();
                 }
             }),
         );
-        if let Some((from_id, kind)) = dragging_track.clone() {
+        if let Some((from_id, kind)) = *dragging_track {
             let down = ui.input(|i| i.pointer.primary_down());
             let ptr = ui.input(|i| i.pointer.interact_pos());
             let same_kind: Vec<usize> = rows
@@ -1103,7 +1132,7 @@ impl Workspace {
                 .filter(|(_, r)| r.kind == kind)
                 .map(|(i, _)| i)
                 .collect();
-            let src_slot = same_kind.iter().position(|&r| rows[r].id == from_id);
+            let src_slot = same_kind.iter().position(|&r| rows[r].track == from_id);
             let target = ptr.and_then(|pos| {
                 row_rects
                     .iter()
@@ -1133,13 +1162,16 @@ impl Workspace {
                 }
             } else {
                 *dragging_track = None;
-                if let Some((dest, _, _)) = resolved {
-                    moved = Some((from_id, rows[same_kind[dest]].id.clone()));
+                if let (Some(src), Some((dest, _, _))) = (src_slot, resolved) {
+                    moved = Some((
+                        rows[same_kind[src]].place.clone(),
+                        rows[same_kind[dest]].place.clone(),
+                    ));
                 }
             }
         }
         if let Some(r) = out.clicked.or(clicked_row) {
-            let id = rows[r].id.clone();
+            let id = rows[r].track;
             let add = ui.input(|i| i.modifiers.command || i.modifiers.shift);
             match (add, picked_tracks.iter().position(|t| *t == id)) {
                 (true, Some(i)) => {
@@ -1157,8 +1189,7 @@ impl Workspace {
         if let Some((from, to)) = moved {
             self.send("track.move", json!({ "track": from, "to": to }));
         }
-        if let Some(mut ids) = removed {
-            removal_order(&mut ids);
+        if let Some(ids) = removed {
             self.timeline.index.picked_tracks.clear();
             let gone: Vec<Value> = (ids.iter())
                 .map(|t| json!({ "track": t, "force": true }))
@@ -1505,16 +1536,25 @@ impl crate::timeline::TimelineView {
         pdf
     }
 
-    fn active_tracks(&self, p: &Project, sheet_id: &SheetId) -> Vec<String> {
+    fn active_tracks(&self, p: &Project, sheet_id: &SheetId) -> Vec<TrackId> {
         if !self.index.active {
             return Vec::new();
         }
-        let target = self.target.as_deref();
-        let rows = self.source_controls.rows_of(true, 1, false, target);
-        let mut tracks = vec![target.unwrap_or(vidcut_project::model::MAIN).to_string()];
+        let tracks_ref = p.tracks(sheet_id);
+        let target = self.target(p, sheet_id);
+        let rows = self
+            .source_controls
+            .rows_of(true, 1, false, target.map(TrackSlot::of));
+        let mut tracks: Vec<TrackId> = target
+            .map(|t| t.id)
+            .or_else(|| tracks_ref.id_of_slot(TrackSlot::MAIN))
+            .into_iter()
+            .collect();
         for (_, to) in rows {
-            if p.track(sheet_id, &to).is_some() && !tracks.contains(&to) {
-                tracks.push(to);
+            if let Some(id) = tracks_ref.id_of_slot(to)
+                && !tracks.contains(&id)
+            {
+                tracks.push(id);
             }
         }
         tracks

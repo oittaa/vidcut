@@ -39,8 +39,11 @@ pub use masks::{
 pub(crate) use query::query;
 pub use resolve::{
     compound_context, mark_duration, media_context, patch_duck, rate, resolve_any_clip,
-    resolve_clip, resolve_cue, source_context, timeline_context,
+    resolve_bus_or_track, resolve_clip, resolve_cue, resolve_strip, resolve_subtitle_index,
+    resolve_subtitle_track, resolve_track, resolve_track_or_vca, resolve_track_there,
+    source_context, timeline_context,
 };
+pub(crate) use resolve::{subtitle_view, track_view};
 pub use speech::known_voice_json;
 pub(crate) use speech::sound_plan;
 pub use state::{Editor, Entry, History, Moved};

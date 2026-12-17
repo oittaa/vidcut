@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 use std::time::Instant;
 use vidcut_project::model::SheetId;
@@ -7,7 +7,7 @@ use eframe::egui::{self, CursorIcon, Rect, Sense, pos2};
 use vidcut_commands::{
     ClipView, Page, ScrollbarMode, TimelineOptions, ViewerBackground, WaveformStyle,
 };
-use vidcut_project::model::{Project, TimelineId, TrackKind, TrackView};
+use vidcut_project::model::{Project, TimelineId, TrackId, TrackKind, TrackView};
 use vidcut_settings::shortcuts::Action;
 
 use super::paint::Wave;
@@ -29,7 +29,7 @@ const PLAYHEAD_GRAB: f32 = 6.0;
 pub(super) struct TrackHeights {
     video: f32,
     audio: f32,
-    tracks: HashMap<String, f32>,
+    tracks: HashMap<TrackId, f32>,
 }
 
 impl Default for TrackHeights {
@@ -50,7 +50,7 @@ impl TrackHeights {
         }
     }
 
-    pub(super) fn tracks(&self) -> &HashMap<String, f32> {
+    pub(super) fn tracks(&self) -> &HashMap<TrackId, f32> {
         &self.tracks
     }
 }
@@ -125,11 +125,12 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         set: &TimelineOptions,
+        track_heights: &BTreeMap<TrackId, f32>,
     ) -> Result<(), String> {
         let mut heights = [set.video_height, set.audio_height]
             .into_iter()
             .flatten()
-            .chain(set.track_heights.values().copied());
+            .chain(track_heights.values().copied());
         if heights.any(|h| !ROWS.contains(&h)) {
             return Err("A track height goes from 22 to 300 points".into());
         }
@@ -140,14 +141,22 @@ impl Workspace {
             return Err("The waveform zoom goes from 0.25 to 8".into());
         }
         let p = self.shown_project();
-        let gone = |id: &String| p.as_ref().is_none_or(|p| p.track(sheet_id, id).is_none());
-        match set.track_heights.keys().find(|id| gone(id)) {
-            Some(id) => Err(format!("no track {id}")),
-            None => Ok(()),
+        let gone = |id: &TrackId| {
+            p.as_ref()
+                .is_none_or(|p| p.tracks(sheet_id).by_id(*id).is_none())
+        };
+        match track_heights.keys().any(gone) {
+            true => Err("Track is no longer on the timeline".into()),
+            false => Ok(()),
         }
     }
 
-    pub(super) fn set_view_options(&mut self, sheet_id: &SheetId, set: &TimelineOptions) {
+    pub(super) fn set_view_options(
+        &mut self,
+        sheet_id: &SheetId,
+        set: &TimelineOptions,
+        track_heights: &BTreeMap<TrackId, f32>,
+    ) {
         let o = &mut self.timeline.options;
         let before = o.clone();
         o.subtitle_tracks = set.subtitle_tracks.unwrap_or(o.subtitle_tracks);
@@ -170,7 +179,7 @@ impl Workspace {
             self.kind_height(sheet_id, TrackKind::Audio, h);
         }
         if let Some(heights) = self.heights_mut() {
-            let set = set.track_heights.iter().map(|(id, h)| (id.clone(), *h));
+            let set = track_heights.iter().map(|(&id, &h)| (id, h));
             heights.tracks.extend(set);
         }
         if let Some(bg) = set.viewer_background {
@@ -190,9 +199,9 @@ impl Workspace {
             TrackKind::Video => heights.video = h,
             TrackKind::Audio => heights.audio = h,
         }
-        let other = |id: &String| {
+        let other = |id: &TrackId| {
             p.as_ref()
-                .and_then(|p| p.track(sheet_id, id))
+                .and_then(|p| p.tracks(sheet_id).by_id(*id))
                 .is_some_and(|t| t.kind != kind)
         };
         heights.tracks.retain(|id, _| other(id));
@@ -302,11 +311,14 @@ impl Workspace {
         if let Some(heights) = self.heights_mut() {
             heights
                 .tracks
-                .retain(|id, _| p.track(sheet_id, id).is_some());
+                .retain(|&id, _| p.tracks(sheet_id).by_id(id).is_some());
         }
         let press = ui.input(|i| i.pointer.press_origin());
         for row in &rows.rows {
-            let Some(t) = p.track(sheet_id, &row.track) else {
+            let Some(tid) = row.track.track() else {
+                continue;
+            };
+            let Some(t) = p.tracks(sheet_id).by_id(tid) else {
                 continue;
             };
             let top = row.rect.rect.top();
@@ -318,25 +330,21 @@ impl Workspace {
                 pos2(header.left(), top - DIVIDER),
                 pos2(header.right(), top + DIVIDER),
             );
-            let id = ui.scope_id().with(("track-divider", &row.track));
+            let id = ui.scope_id().with(("track-divider", tid));
             let resp = ui.interact(strip, id, Sense::drag());
             if resp.hovered() || resp.dragged() {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
             }
             if resp.drag_started() {
-                self.timeline.resizing = Some((row.track.clone(), self.row_height(t)));
+                self.timeline.resizing = Some((tid, self.row_height(t)));
             }
-            let held = self
-                .timeline
-                .resizing
-                .clone()
-                .filter(|(id, _)| *id == row.track);
+            let held = self.timeline.resizing.filter(|(id, _)| *id == tid);
             if let (true, Some((_, from)), Some(press), Some(at)) =
                 (resp.dragged(), held, press, resp.interact_pointer_pos())
             {
                 let h = (from + press.y - at.y).clamp(LEAST_ROW, TALLEST_ROW);
                 if let Some(heights) = self.heights_mut() {
-                    heights.tracks.insert(row.track.clone(), h);
+                    heights.tracks.insert(tid, h);
                 }
             }
             if resp.drag_stopped() {
@@ -369,7 +377,8 @@ impl Workspace {
         }
         let kind = pos
             .and_then(|q| layout.lower.at(q.y))
-            .and_then(|r| p.track(sheet_id, &r.track))
+            .and_then(|r| r.track.track())
+            .and_then(|id| p.tracks(sheet_id).by_id(id))
             .map(|t| t.kind);
         let Some(kind) = kind.filter(|_| dy != 0.0) else {
             return true;
@@ -520,7 +529,7 @@ impl crate::timeline::TimelineView {
         }
         let heights = key.and_then(|k| self.heights.get(&k));
         heights
-            .and_then(|h| h.tracks.get(&t.place()).copied())
+            .and_then(|h| h.tracks.get(&t.id).copied())
             .unwrap_or_else(|| {
                 heights
                     .map(|h| h.of(t.kind))

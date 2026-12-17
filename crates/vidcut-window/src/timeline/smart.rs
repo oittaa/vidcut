@@ -3,7 +3,7 @@ use std::time::Duration;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, Painter, Stroke, pos2};
-use vidcut_project::model::{MAIN, Project};
+use vidcut_project::model::{Project, TrackSlot};
 
 use super::geometry::{Rows, Scale};
 use crate::theme;
@@ -107,8 +107,18 @@ pub(super) fn mark(painter: &Painter, x: f32, bottom: f32, s: &Smart) {
     painter.add(egui::Shape::convex_polygon(points, s.color(), Stroke::NONE));
 }
 
-pub(super) fn flash(painter: &Painter, rows: &Rows, scale: &Scale, s: &Smart) {
-    let Some(row) = rows.get(MAIN).filter(|_| s.flash > 0.0) else {
+pub(super) fn flash(
+    painter: &Painter,
+    p: &Project,
+    sheet_id: &SheetId,
+    rows: &Rows,
+    scale: &Scale,
+    s: &Smart,
+) {
+    let Some(main) = p.tracks(sheet_id).id_of_slot(TrackSlot::MAIN) else {
+        return;
+    };
+    let Some(row) = rows.get_track(main).filter(|_| s.flash > 0.0) else {
         return;
     };
     let x = scale.xf(s.at);

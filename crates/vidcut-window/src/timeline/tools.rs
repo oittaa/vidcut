@@ -7,14 +7,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_commands::{ClipRef, EditCommand, OneOrMany, Page, Request};
 use vidcut_project::analysis;
-use vidcut_project::model::{ClipId, Project, Timed, TrackKind};
+use vidcut_project::model::{ClipId, Project, Timed, TrackId, TrackKind, TrackSlot};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speech::Detect;
 use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::Action;
 
 use super::board::{Item, Of, Spot, Stage};
-use super::{EditSel, Side, TrackRef};
+use super::{EditSel, Side};
 use crate::bridge;
 use crate::bridge::{Audition, MAX_SPEED, PlayerId};
 use crate::export::Ask;
@@ -297,12 +297,12 @@ struct StripesFrom {
     bands: Bands,
 }
 
-fn stripe_row(p: &Project, sheet_id: &SheetId, rows: &Rows, s: &Stripe) -> Option<String> {
+fn stripe_row(p: &Project, sheet_id: &SheetId, rows: &Rows, s: &Stripe) -> Option<TrackId> {
     let on = || {
         Some(
             p.tracks(sheet_id)
                 .at(p.tracks(sheet_id).find(s.clip)?.track)
-                .place(),
+                .id,
         )
     };
     rows.bands.row(p, sheet_id, s.clip).or_else(on)
@@ -333,8 +333,8 @@ pub(super) fn stripe_at(
         return None;
     }
     let row = rows.at(pos.y)?;
-    let on_row =
-        |s: &Stripe| stripe_row(p, sheet_id, rows, s).as_deref() == Some(row.track.as_str());
+    let row_track = row.track.track()?;
+    let on_row = |s: &Stripe| stripe_row(p, sheet_id, rows, s) == Some(row_track);
     let spans = d
         .stripes
         .iter()
@@ -476,7 +476,7 @@ pub(crate) fn heard(
             });
         }
         (_, Some(e)) => {
-            let t = p.track(sheet_id, &e.track.id())?;
+            let t = p.tracks(sheet_id).by_id(e.track)?;
             let out = t.clips.ending(e.at);
             let inc = t.clips.starting(e.at);
             match (e.side, out, inc) {
@@ -995,11 +995,13 @@ impl Workspace {
                     .map(|(_, s)| s)
             } else {
                 let at = lookup::nearest_edit(p, sheet_id, self.snap.timeline.position);
-                Some(EditSel {
-                    at,
-                    side: Side::Both,
-                    track: TrackRef::MAIN,
-                })
+                p.tracks(sheet_id)
+                    .id_of_slot(TrackSlot::MAIN)
+                    .map(|track| EditSel {
+                        at,
+                        side: Side::Both,
+                        track,
+                    })
             };
             self.timeline.set_edit(sel);
         }
@@ -1491,10 +1493,10 @@ impl crate::timeline::TimelineView {
         let cut = Color32::from_rgba_unmultiplied(225, 50, 45, 110);
         let kept = Color32::from_rgba_unmultiplied(150, 150, 155, 70);
         let lines = Color32::from_rgba_unmultiplied(205, 205, 210, 120);
-        let mut found: Option<HashMap<String, Vec<Item>>> = None;
-        let mut on_row = |row: &str| {
+        let mut found: Option<HashMap<TrackId, Vec<Item>>> = None;
+        let mut on_row = |row: TrackId| {
             let found = found.get_or_insert_with(|| {
-                let mut all: HashMap<String, Vec<Item>> = HashMap::new();
+                let mut all: HashMap<TrackId, Vec<Item>> = HashMap::new();
                 for s in d.stripes.iter() {
                     let Some(track) = stripe_row(p, sheet_id, rows, s) else {
                         continue;
@@ -1509,10 +1511,14 @@ impl crate::timeline::TimelineView {
                 }
                 all
             });
-            found.remove(row).unwrap_or_default()
+            found.remove(&row).unwrap_or_default()
         };
         for row in &rows.rows {
-            let Some(t) = p.track(sheet_id, &row.track) else {
+            let Some(t) = row
+                .track
+                .track()
+                .and_then(|id| p.tracks(sheet_id).by_id(id))
+            else {
                 continue;
             };
             let version = stage.version();
@@ -1528,12 +1534,12 @@ impl crate::timeline::TimelineView {
                     stripes: d.stripes.clone(),
                     bands: rows.bands.clone(),
                 };
-                (from, on_row(&row.track))
+                (from, on_row(t.id))
             });
         }
         if let Some((held, edge)) = d.held
             && let Some(s) = d.stripes.get(held)
-            && let Some(row) = stripe_row(p, sheet_id, rows, s).and_then(|t| rows.get(&t))
+            && let Some(row) = stripe_row(p, sheet_id, rows, s).and_then(|t| rows.get_track(t))
         {
             let x = match edge {
                 Edge::Head => scale.xf(s.start),
@@ -1564,8 +1570,10 @@ impl crate::timeline::TimelineView {
             Color32::from_rgba_unmultiplied(230, 50, 45, 150),
         );
         for row in &rows.rows {
-            let video = p
-                .track(sheet_id, &row.track)
+            let video = row
+                .track
+                .track()
+                .and_then(|id| p.tracks(sheet_id).by_id(id))
                 .filter(|t| t.kind == TrackKind::Video);
             let Some(t) = video else {
                 continue;

@@ -3,12 +3,12 @@ use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 use vidcut_commands::Request;
-use vidcut_project::model::{ClipId, Project};
+use vidcut_project::model::{ClipId, Project, TrackId, TrackKind};
 
 use crate::bridge;
 use crate::workspace;
 
-use super::{EditSel, Side, TrackRef, audio_edge, audio_edit_at, ripples};
+use super::{EditSel, Side, audio_edge, audio_edit_at, ripples};
 use vidcut_project::model::Edge;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub(crate) enum Cut {
 
 impl Cut {
     pub(super) fn of(p: &Project, sheet_id: &SheetId, e: &EditSel) -> Option<Self> {
-        let t = p.track(sheet_id, &e.track.id())?;
+        let t = p.tracks(sheet_id).by_id(e.track)?;
         if e.side == Side::Audio {
             return audio_edit_at(p, sheet_id, t, e.at).map(|(id, edge)| match edge {
                 Edge::Tail => Self::Audio(id),
@@ -191,7 +191,14 @@ impl Plan {
             );
             cuts.push((*e, c, if facing { -1 } else { 1 }));
         }
-        cuts.sort_by_key(|(e, ..)| (e.track.audio, e.track.n, e.at));
+        cuts.sort_by_key(|(e, ..)| {
+            let t = p.tracks(sheet_id).by_id(e.track);
+            (
+                t.is_some_and(|t| t.kind == TrackKind::Audio),
+                t.map_or(usize::MAX, |t| t.number()),
+                e.at,
+            )
+        });
         Ok(Self { cuts })
     }
 
@@ -219,7 +226,7 @@ impl Plan {
         let mut frames: Vec<i64> = moving().map(|((e, ..), _)| e.at).collect();
         frames.sort_unstable();
         frames.dedup();
-        let mut mates: HashMap<TrackRef, (i64, i64)> = HashMap::new();
+        let mut mates: HashMap<TrackId, (i64, i64)> = HashMap::new();
         for ((e, ..), _) in moving() {
             mates.entry(e.track).or_default().0 += 1;
         }

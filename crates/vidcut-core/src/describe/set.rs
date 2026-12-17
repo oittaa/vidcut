@@ -799,7 +799,10 @@ impl Words<'_> {
         let p = self.params;
         let id = self.text("track");
         let old = self.project.and_then(|pr| {
-            match (pr.track(sheet_id, &id), pr.subtitle_track(sheet_id, &id)) {
+            match (
+                crate::editor::track_view(pr, sheet_id, &id),
+                crate::editor::subtitle_view(pr, sheet_id, &id),
+            ) {
                 (Some(t), _) => Some(json!({
                     "locked": t.locked,
                     "muted": t.muted,
@@ -850,7 +853,9 @@ impl Words<'_> {
         s.put("auto_select", "Auto Select", &raw, |t| {
             t["auto_select"].clone()
         });
-        let usual = (self.project.and_then(|pr| pr.track(sheet_id, &id)))
+        let usual = self
+            .project
+            .and_then(|pr| crate::editor::track_view(pr, sheet_id, &id))
             .map_or(Value::Null, |t| json!(lookup::usual_track_color(t.kind)));
         s.usual("color", "Color", &raw, usual, |t| t["color"].clone());
         s.put("muted", "Mute", &raw, |t| t["muted"].clone());

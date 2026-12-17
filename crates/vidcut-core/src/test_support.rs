@@ -14,7 +14,8 @@ use vidcut_plan::render::{AudioPiece, RenderPlan};
 use vidcut_project::analysis::{AudioLevels, Loudness, PictureStats};
 use vidcut_project::folder::Folder;
 use vidcut_project::model::{
-    AudioInfo, ClipId, ImageSequence, Media, MediaInfo, Project, Settings, VideoInfo, proxy_size,
+    AudioInfo, ClipId, Head, ImageSequence, Media, MediaInfo, Project, Settings, TrackId, TrackMut,
+    TrackSlot, TrackView, VideoInfo, proxy_size,
 };
 use vidcut_project::sources::Sources;
 use vidcut_project::time::Rational;
@@ -577,7 +578,8 @@ impl Fixture {
     pub(crate) fn v1(&self) -> Vec<(ClipId, i64, i64, i64)> {
         self.editor
             .project()
-            .track(&self.sheet(), "V1")
+            .tracks(&self.sheet())
+            .by_slot(TrackSlot::MAIN)
             .unwrap()
             .clips
             .iter()
@@ -586,9 +588,7 @@ impl Fixture {
     }
 
     pub(crate) fn track(&self, id: &str) -> Vec<(ClipId, i64, i64, i64)> {
-        self.editor
-            .project()
-            .track(&self.sheet(), id)
+        track(self.editor.project(), &self.sheet(), id)
             .map(|t| {
                 t.clips
                     .iter()
@@ -620,6 +620,41 @@ impl Fixture {
         let r = self.ok(json!({"method": "edit.append", "params": {"media": media, "track": track, "range": format!("{a}f..{b}f")}}));
         ClipId::deserialize(&r.result["clip"]).unwrap()
     }
+}
+
+pub(crate) fn track<'a>(p: &'a Project, sheet: &SheetId, place: &str) -> Option<TrackView<'a>> {
+    let slot = TrackSlot::parse(place).ok()?;
+    p.tracks(sheet).by_slot(slot)
+}
+
+pub(crate) fn track_mut<'a>(
+    p: &'a mut Project,
+    sheet: &SheetId,
+    place: &str,
+) -> Option<&'a mut Head> {
+    let slot = TrackSlot::parse(place).ok()?;
+    let at = p.tracks(sheet).index_of_slot(slot)?;
+    Some(p.tracks_mut(sheet).head_mut(at))
+}
+
+pub(crate) fn rows_mut<'a>(
+    p: &'a mut Project,
+    sheet: &SheetId,
+    place: &str,
+) -> Option<TrackMut<'a>> {
+    let slot = TrackSlot::parse(place).ok()?;
+    let at = p.tracks(sheet).index_of_slot(slot)?;
+    Some(p.tracks_mut(sheet).track_mut(at))
+}
+
+pub(crate) fn track_index(p: &Project, sheet: &SheetId, place: &str) -> Option<usize> {
+    let slot = TrackSlot::parse(place).ok()?;
+    p.tracks(sheet).index_of_slot(slot)
+}
+
+pub(crate) fn track_id(p: &Project, sheet: &SheetId, place: &str) -> Option<TrackId> {
+    let slot = TrackSlot::parse(place).ok()?;
+    p.tracks(sheet).id_of_slot(slot)
 }
 
 pub(crate) fn row(

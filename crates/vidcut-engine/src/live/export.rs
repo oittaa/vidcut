@@ -87,7 +87,7 @@ impl Live {
         else {
             return None;
         };
-        let track_id = p.tracks(sheet_id).id_at_place(track)?;
+        let track_id = vidcut_core::editor::resolve_track(p, sheet_id, track).ok()?;
         let d = vidcut_core::editor::patch_duck(p, sheet_id, track_id, set).ok()?;
         let isolate = lookup::isolation_runs(*voice_isolation_on, *voice_isolation)
             && *download

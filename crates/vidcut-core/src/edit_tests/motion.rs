@@ -564,7 +564,9 @@ fn split_retargets_self_following_mask_on_right_half() {
         }
     }));
     f.ok(serde_json::json!({"method": "edit.split", "params": {"at": "20f"}}));
-    let right = &f.editor.project().track(&f.sheet(), "V1").unwrap().clips[1];
+    let right = &crate::test_support::track(f.editor.project(), &f.sheet(), "V1")
+        .unwrap()
+        .clips[1];
     let target = right.picture.as_ref().unwrap().effects[0]
         .mask
         .as_ref()
@@ -651,9 +653,12 @@ fn otio_import_remaps_picture_follow_clip_id() {
     }));
     let _ = std::fs::remove_dir_all(&dir);
     let p2 = f2.editor.project();
-    let v1_id = p2.track(&p2.open_sheet(), "V1").unwrap().clips.at(0).id;
-    let pf = p2
-        .track(&p2.open_sheet(), "V2")
+    let v1_id = crate::test_support::track(p2, &p2.open_sheet(), "V1")
+        .unwrap()
+        .clips
+        .at(0)
+        .id;
+    let pf = crate::test_support::track(p2, &p2.open_sheet(), "V2")
         .unwrap()
         .clips
         .at(0)
@@ -702,7 +707,10 @@ fn otio_import_remaps_effect_mask_follow_clip_id() {
     }));
     let _ = std::fs::remove_dir_all(&dir);
     let p2 = f2.editor.project();
-    let v1 = &p2.track(&p2.open_sheet(), "V1").unwrap().clips.at(0);
+    let v1 = &crate::test_support::track(p2, &p2.open_sheet(), "V1")
+        .unwrap()
+        .clips
+        .at(0);
     let mf = v1.picture.as_ref().unwrap().effects[0]
         .mask
         .as_ref()

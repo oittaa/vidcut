@@ -23,7 +23,9 @@ use serde_json::json;
 use vidcut_commands::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
 };
-use vidcut_project::model::{ApplyKeys, MarkPart, Marks, Media, MediaId, Project, TrackKind};
+use vidcut_project::model::{
+    ApplyKeys, MarkPart, Marks, Media, MediaId, Project, TrackId, TrackKind, TrackSlot,
+};
 use vidcut_project::time::{Rational, parse_frame_number};
 use vidcut_settings::shortcuts::{Action, Bindings};
 
@@ -1379,7 +1381,7 @@ impl Workspace {
             pictures,
             drawn,
             sheet_id,
-            &e.track.id(),
+            e.track,
             TwoUpMode::TrimEditor,
             &[(at - 1, "Out (outgoing)"), (at, "In (incoming)")],
         );
@@ -1461,15 +1463,15 @@ impl Workspace {
                 pictures,
                 &p,
                 &shown,
-                &e.track.id(),
+                e.track,
                 TwoUpMode::DynamicTrim,
                 &[(at - 1, "Out (outgoing)"), (at, "In (incoming)")],
             ),
             (DynamicTarget::Edits(_), None) => {}
             (DynamicTarget::Clips(ids), None) => {
                 let Some((track, start, end)) = first_clip(&p, &shown, ids).and_then(|c| {
-                    let track = crate::timeline::TrackRef::of_clip(&p, &shown, c.id)?;
-                    Some((track.id(), c.start, c.end()))
+                    let track = crate::timeline::track_of_clip(&p, &shown, c.id)?;
+                    Some((track, c.start, c.end()))
                 }) else {
                     return;
                 };
@@ -1478,7 +1480,7 @@ impl Workspace {
                     pictures,
                     &p,
                     &shown,
-                    &track,
+                    track,
                     TwoUpMode::DynamicTrim,
                     &[
                         (start, "First frame"),
@@ -1554,7 +1556,7 @@ impl Workspace {
         area: Rect,
         p: &vidcut_project::model::Project,
         sheet_id: &SheetId,
-        track: &str,
+        track: TrackId,
         mode: TwoUpMode,
         cells: &[(i64, &str)],
     ) {
@@ -1578,7 +1580,7 @@ impl Workspace {
         if let Some(players) = &mut players {
             players.engine.keep(cells.len());
         }
-        let track = p.track(sheet_id, track);
+        let track = p.tracks(sheet_id).by_id(track);
         let mut shown = vec![None; cells.len()];
         for (i, &(frame, label)) in cells.iter().enumerate() {
             let cell = Rect::from_min_size(
@@ -2078,7 +2080,7 @@ impl Workspace {
         let at = self.snap.timeline.position;
         let text = self
             .project()
-            .and_then(|p| p.track(sheet_id, "V1"))
+            .and_then(|p| p.tracks(sheet_id).by_slot(TrackSlot::MAIN))
             .and_then(|t| t.clip_at(at).map(|i| t.clips.at(i)))
             .map(|c| {
                 let first = c.start == at;
@@ -2472,7 +2474,7 @@ impl Workspace {
         let (has_out, has_in) = self
             .project()
             .and_then(|p| {
-                p.track(sheet_id, &e.track.id()).map(|t| {
+                p.tracks(sheet_id).by_id(e.track).map(|t| {
                     (
                         t.clips.ending(e.at).is_some(),
                         t.clips.starting(e.at).is_some(),
@@ -2582,7 +2584,7 @@ impl Workspace {
         let points: Vec<i64> = match id {
             PlayerId::Timeline => self
                 .project()
-                .and_then(|p| p.track(sheet_id, "V1"))
+                .and_then(|p| p.tracks(sheet_id).by_slot(TrackSlot::MAIN))
                 .map(|t| t.edit_points())
                 .unwrap_or_default(),
             PlayerId::Source => self.snap.tape.iter().map(|e| e.start).collect(),

@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 use vidcut_commands::{EditCommand, Page, Request, ViewerMode};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
-    ClipId, FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject,
+    ClipId, FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject, TrackId,
+    TrackSlot,
 };
 use vidcut_project::time::{Rational, format_timecode};
 use vidcut_settings::shortcuts::{Action, Panel};
@@ -316,14 +317,23 @@ impl Workspace {
                 continue;
             };
             match change {
+                bridge::GuiChange::Target(t) => {
+                    if let Some(p) = self.project_shared()
+                        && let Some(tr) = p.tracks(sheet_id).by_id(t)
+                    {
+                        self.timeline.set_target(sheet_id, tr);
+                    }
+                }
                 bridge::GuiChange::SelectEdit {
                     near,
                     track,
                     side,
                     add,
-                } => self.select_edit(near, &track, side.into(), add)?,
+                } => self.select_edit(near, track, side.into(), add)?,
                 bridge::GuiChange::EditSide(side) => self.set_edit_side(side.into())?,
-                bridge::GuiChange::Timeline(o) => self.set_timeline_options(sheet_id, &o)?,
+                bridge::GuiChange::Timeline(o, heights) => {
+                    self.set_timeline_options(sheet_id, &o, &heights)?
+                }
                 bridge::GuiChange::Show(GuiPanel::QuickExport | GuiPanel::Mixer)
                     if self.project().is_none() =>
                 {
@@ -518,7 +528,6 @@ impl Workspace {
                 | bridge::GuiChange::ClipLabel(_)
                 | bridge::GuiChange::MixerVca(_)
                 | bridge::GuiChange::Deselect
-                | bridge::GuiChange::Target(_)
                 | bridge::GuiChange::EditTool(_)
                 | bridge::GuiChange::LayoutLock(_)
                 | bridge::GuiChange::LayoutSaved { .. }
@@ -650,7 +659,7 @@ impl Workspace {
         profiling::function_scope!();
         use vidcut_commands::GuiPanel;
         let page = self.desk.page;
-        let (edit, edits) = self.timeline.selected_edit_points();
+        let (edit, edits) = self.timeline.selected_edit_points(self.project(), sheet_id);
         let mut s = bridge::GuiState {
             page,
             grade: self.shown_level(sheet_id),
@@ -671,7 +680,7 @@ impl Workspace {
             edit,
             edits,
             timeline: crate::bridge::TimelineViewState {
-                base: self.timeline_state(),
+                base: self.timeline_state(sheet_id),
                 viewer_background: self.viewer.background(),
             },
             audio_zoom: self.viewer.audio_zoom(),
@@ -704,7 +713,7 @@ impl Workspace {
         self.color.state(page, &mut s);
         self.export.state(&mut s);
         self.sound.state(&mut s);
-        self.timeline.state(&mut s);
+        self.timeline.state(self.project(), sheet_id, &mut s);
         self.pages.state(&mut s);
         s
     }
@@ -2014,7 +2023,7 @@ impl Workspace {
             };
             let points = match (markers, dynamic_track) {
                 (true, _) => self.marker_points(sheet_id, id),
-                (false, Some(t)) => self.track_edit_points(sheet_id, &t.id()),
+                (false, Some(t)) => self.track_edit_points(sheet_id, t),
                 (false, None) => self.edit_points(sheet_id, id),
             };
             let at = match id {
@@ -2030,22 +2039,30 @@ impl Workspace {
                 self.seek(id, f, false);
                 if dynamic && !markers {
                     self.dynamic_commit(sheet_id);
-                    let (side, track) = self.timeline.lead_edit().map_or(
-                        (crate::timeline::Side::Both, crate::timeline::TrackRef::MAIN),
-                        |e| (e.side, e.track),
-                    );
-                    let at = if side == crate::timeline::Side::Audio {
-                        self.project()
-                            .and_then(|p| {
-                                let t = p.track(sheet_id, &track.id())?;
-                                Some(crate::timeline::audio_at_cut(p, sheet_id, t, f))
-                            })
-                            .unwrap_or(f)
-                    } else {
-                        f
-                    };
-                    self.timeline
-                        .set_edit(Some(crate::timeline::EditSel { at, side, track }));
+                    let lead = self
+                        .timeline
+                        .lead_edit()
+                        .map(|e| (e.side, e.track))
+                        .or_else(|| {
+                            let main = self
+                                .project()
+                                .and_then(|p| p.tracks(sheet_id).id_of_slot(TrackSlot::MAIN))?;
+                            Some((crate::timeline::Side::Both, main))
+                        });
+                    if let Some((side, track)) = lead {
+                        let at = if side == crate::timeline::Side::Audio {
+                            self.project()
+                                .and_then(|p| {
+                                    let t = p.tracks(sheet_id).by_id(track)?;
+                                    Some(crate::timeline::audio_at_cut(p, sheet_id, t, f))
+                                })
+                                .unwrap_or(f)
+                        } else {
+                            f
+                        };
+                        self.timeline
+                            .set_edit(Some(crate::timeline::EditSel { at, side, track }));
+                    }
                 } else if !markers
                     && id == PlayerId::Timeline
                     && self.desk.page == Page::Edit
@@ -2380,10 +2397,10 @@ impl Workspace {
         }
     }
 
-    fn track_edit_points(&mut self, sheet_id: &SheetId, track: &str) -> Vec<i64> {
+    fn track_edit_points(&mut self, sheet_id: &SheetId, track: TrackId) -> Vec<i64> {
         self.shown_project()
             .and_then(|p| {
-                p.track(sheet_id, track).map(|t| {
+                p.tracks(sheet_id).by_id(track).map(|t| {
                     let mut v = t.edit_points();
                     v.push(t.end());
                     v.dedup();

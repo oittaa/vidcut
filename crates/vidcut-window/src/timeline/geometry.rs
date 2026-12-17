@@ -5,8 +5,8 @@ use vidcut_project::model::{CueId, SheetId, Timed};
 use eframe::egui::{Pos2, Rect, pos2, vec2};
 use vidcut_project::fader::GAIN;
 use vidcut_project::model::{
-    Clip, ClipId, Clips, Edge, Keyframe, MAIN, Project, RowAt, SubtitleTrack, TrackKind, TrackView,
-    Transition,
+    Clip, ClipId, Clips, Edge, Keyframe, Project, RowAt, SubtitleTrack, SubtitleTrackId, TrackId,
+    TrackKind, TrackSlot, TrackView, Transition,
 };
 use vidcut_project::transitions::placed_in;
 
@@ -78,9 +78,129 @@ impl TrackRect {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum RowTrack {
+    Track(TrackId),
+    Subtitle(SubtitleTrackId),
+}
+
+impl RowTrack {
+    pub(crate) fn track(self) -> Option<TrackId> {
+        match self {
+            Self::Track(id) => Some(id),
+            Self::Subtitle(_) => None,
+        }
+    }
+
+    pub(crate) fn subtitle(self) -> Option<SubtitleTrackId> {
+        match self {
+            Self::Subtitle(id) => Some(id),
+            Self::Track(_) => None,
+        }
+    }
+
+    pub(crate) fn is_subtitle(self) -> bool {
+        matches!(self, Self::Subtitle(_))
+    }
+
+    pub(crate) fn place(self, p: &Project, sheet_id: &SheetId) -> Option<String> {
+        match self {
+            Self::Track(id) => p.tracks(sheet_id).place_of(id),
+            Self::Subtitle(id) => p.subtitle_index_of(sheet_id, id).map(SubtitleTrack::place),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum DropTarget {
+    Track(TrackId),
+    New(TrackKind),
+}
+
+impl DropTarget {
+    pub(super) fn track(self) -> Option<TrackId> {
+        match self {
+            Self::Track(id) => Some(id),
+            Self::New(_) => None,
+        }
+    }
+
+    pub(super) fn kind(self, p: &Project, sheet_id: &SheetId) -> Option<TrackKind> {
+        match self {
+            Self::Track(id) => p.tracks(sheet_id).by_id(id).map(|t| t.kind),
+            Self::New(k) => Some(k),
+        }
+    }
+
+    pub(super) fn place(self, p: &Project, sheet_id: &SheetId) -> Option<String> {
+        match self {
+            Self::Track(id) => p.tracks(sheet_id).place_of(id),
+            Self::New(kind) => Some(format!(
+                "{}{}",
+                kind.letter(),
+                p.tracks_of(sheet_id, kind).len() + 1
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum SubtitleDropTarget {
+    Track(SubtitleTrackId),
+    New,
+}
+
+impl SubtitleDropTarget {
+    pub(super) fn place(self, p: &Project, sheet_id: &SheetId) -> Option<String> {
+        match self {
+            Self::Track(id) => p.subtitle_index_of(sheet_id, id).map(SubtitleTrack::place),
+            Self::New => Some(format!("S{}", p.subtitles(sheet_id).len() + 1)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum PreviewRow {
+    Track(DropTarget),
+    Subtitle(SubtitleDropTarget),
+}
+
+impl From<DropTarget> for PreviewRow {
+    fn from(target: DropTarget) -> Self {
+        Self::Track(target)
+    }
+}
+
+impl From<SubtitleDropTarget> for PreviewRow {
+    fn from(target: SubtitleDropTarget) -> Self {
+        Self::Subtitle(target)
+    }
+}
+
+impl From<TrackId> for PreviewRow {
+    fn from(id: TrackId) -> Self {
+        Self::Track(DropTarget::Track(id))
+    }
+}
+
+impl From<SubtitleTrackId> for PreviewRow {
+    fn from(id: SubtitleTrackId) -> Self {
+        Self::Subtitle(SubtitleDropTarget::Track(id))
+    }
+}
+
+impl From<RowTrack> for PreviewRow {
+    fn from(row: RowTrack) -> Self {
+        match row {
+            RowTrack::Track(id) => Self::Track(DropTarget::Track(id)),
+            RowTrack::Subtitle(id) => Self::Subtitle(SubtitleDropTarget::Track(id)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Row {
-    pub(super) track: String,
+    pub(super) track: RowTrack,
     pub(super) rect: TrackRect,
 }
 
@@ -97,16 +217,16 @@ pub(super) struct Rows {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Bands {
     pub(super) paired: bool,
-    alone: Vec<(String, String)>,
+    alone: Vec<(TrackId, TrackId)>,
 }
 
 impl Bands {
     pub(super) fn of(p: &Project, sheet_id: &SheetId) -> Self {
-        let mut alone: Vec<(String, String)> = Vec::new();
+        let mut alone: Vec<(TrackId, TrackId)> = Vec::new();
         for i in p.tracks_of(sheet_id, TrackKind::Video) {
             let t = p.tracks(sheet_id).at(i);
             if let Some(a) = over(p, sheet_id, t).filter(|a| alone.iter().all(|(_, b)| b != a)) {
-                alone.push((t.place(), a));
+                alone.push((t.id, a));
             }
         }
         Self {
@@ -115,12 +235,12 @@ impl Bands {
         }
     }
 
-    pub(super) fn alone_under(&self, video: &str) -> Option<&str> {
-        let found = self.alone.iter().find(|(v, _)| v == video);
-        found.map(|(_, a)| a.as_str())
+    pub(super) fn alone_under(&self, video: TrackId) -> Option<TrackId> {
+        let found = self.alone.iter().find(|(v, _)| *v == video);
+        found.map(|(_, a)| *a)
     }
 
-    pub(super) fn row(&self, p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<String> {
+    pub(super) fn row(&self, p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<TrackId> {
         let at = p
             .tracks(sheet_id)
             .find(id)
@@ -131,12 +251,10 @@ impl Bands {
         }
         let c = on.clips.at(at.clip);
         match kin(p, sheet_id, &c, TrackKind::Video).min_by_key(|(at, _)| at.track) {
-            Some((at, _)) => {
-                is_top(p, sheet_id, &c).then(|| p.tracks(sheet_id).at(at.track).place())
-            }
+            Some((at, _)) => is_top(p, sheet_id, &c).then(|| p.tracks(sheet_id).at(at.track).id),
             None => {
-                let found = self.alone.iter().find(|(_, a)| *a == on.place());
-                found.map(|(v, _)| v.clone())
+                let found = self.alone.iter().find(|(_, a)| *a == on.id);
+                found.map(|(v, _)| *v)
             }
         }
     }
@@ -172,13 +290,13 @@ pub(super) fn in_band(
     p: &Project,
     sheet_id: &SheetId,
     t: TrackView<'_>,
-    under: Option<&str>,
+    under: Option<TrackId>,
     on: TrackView<'_>,
     sound: &Clip,
 ) -> bool {
     let mut pictures = kin(p, sheet_id, sound, TrackKind::Video).peekable();
     match pictures.peek() {
-        None => under == Some(on.place().as_str()),
+        None => under == Some(on.id),
         Some(_) => {
             is_top(p, sheet_id, sound)
                 && pictures.any(|(at, _)| p.tracks(sheet_id).at(at.track).id == t.id)
@@ -238,23 +356,24 @@ pub(super) fn heard_on<'a>(
         .collect()
 }
 
-pub(super) fn over(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> Option<String> {
+pub(super) fn over(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> Option<TrackId> {
     let lowest = heard_on(p, sheet_id, t)
         .into_iter()
         .min_by_key(|a| a.number());
     let first = || {
         audio_tracks(p, sheet_id)
-            .filter(|_| t.place() == MAIN)
+            .filter(|_| t.is_main())
             .min_by_key(|a| a.number())
     };
-    lowest.or_else(first).map(|a| a.place())
+    lowest.or_else(first).map(|a| a.id)
 }
 
-fn own_rows(p: &Project, sheet_id: &SheetId) -> HashSet<String> {
-    let label = p
-        .track(sheet_id, MAIN)
+fn own_rows(p: &Project, sheet_id: &SheetId) -> HashSet<TrackId> {
+    let tracks = p.tracks(sheet_id);
+    let label = tracks
+        .by_slot(TrackSlot::MAIN)
         .and_then(|v| over(p, sheet_id, v))
-        .and_then(|a| p.track(sheet_id, &a))
+        .and_then(|a| tracks.by_id(a))
         .map_or(0, |a| a.number());
     let pictured = |a: &TrackView<'_>| {
         let mut videos = p
@@ -265,7 +384,7 @@ fn own_rows(p: &Project, sheet_id: &SheetId) -> HashSet<String> {
     };
     audio_tracks(p, sheet_id)
         .filter(|t| t.number() > label && !t.clips.is_empty() && !pictured(t))
-        .map(|t| t.place())
+        .map(|t| t.id)
         .collect()
 }
 
@@ -303,10 +422,6 @@ pub(super) const NEW_TRACK_STRIP: f32 = 14.0;
 
 pub(super) const MARK_BAND: f32 = 12.0;
 
-pub(super) fn is_subtitle(track: &str) -> bool {
-    track.starts_with('S')
-}
-
 const ENLARGE: f32 = 3.0;
 const ENLARGED_MIN: f32 = 180.0;
 
@@ -317,10 +432,10 @@ pub(super) struct Heights<'a> {
 }
 
 impl Rows {
-    pub(super) fn places(&self) -> Vec<(&str, [u32; 3])> {
+    pub(super) fn places(&self) -> Vec<(RowTrack, [u32; 3])> {
         let place = |r: &TrackRect| [r.rect.top(), r.rect.bottom(), r.audio_top].map(f32::to_bits);
         (self.rows.iter())
-            .map(|row| (row.track.as_str(), place(&row.rect)))
+            .map(|row| (row.track, place(&row.rect)))
             .collect()
     }
 
@@ -332,22 +447,24 @@ impl Rows {
         heights: Heights,
         min: f32,
         strip: f32,
-        enlarged: Option<&str>,
+        enlarged: Option<TrackId>,
         lift: f32,
         linked: bool,
     ) -> Self {
         profiling::function_scope!();
-        let mut order: Vec<(String, f32, f32)> = match heights.subtitle {
-            Some(h) => (0..p.subtitles(sheet_id).len())
+        let mut order: Vec<(RowTrack, f32, f32)> = match heights.subtitle {
+            Some(h) => p
+                .subtitles(sheet_id)
+                .iter()
                 .rev()
-                .map(|at| (SubtitleTrack::place(at), h, 0.0))
+                .map(|s| (RowTrack::Subtitle(s.id), h, 0.0))
                 .collect(),
             None => Vec::new(),
         };
         let share = |t: TrackView<'_>| match t.kind {
             TrackKind::Audio => 1.0,
             TrackKind::Video if !linked => 0.0,
-            TrackKind::Video if t.place() == MAIN => 0.32,
+            TrackKind::Video if t.is_main() => 0.32,
             TrackKind::Video => 0.3,
         };
         let (bands, rowed) = if linked {
@@ -361,10 +478,17 @@ impl Rows {
                 .rev()
                 .chain(p.tracks_of(sheet_id, TrackKind::Audio))
                 .map(|i| p.tracks(sheet_id).at(i))
-                .filter(|t| !linked || t.kind != TrackKind::Audio || rowed.contains(&t.place()))
-                .map(|t| (t.place(), (heights.of)(t), share(t))),
+                .filter(|t| !linked || t.kind != TrackKind::Audio || rowed.contains(&t.id))
+                .map(|t| (RowTrack::Track(t.id), (heights.of)(t), share(t))),
         );
-        let mut rows = Self::stack(&order, area, min, strip, enlarged, heights.fit);
+        let mut rows = Self::stack(
+            &order,
+            area,
+            min,
+            strip,
+            enlarged.map(RowTrack::Track),
+            heights.fit,
+        );
         let over = (rows.used() - (area.height() - strip).max(1.0)).max(0.0);
         rows.lift(area.bottom() + 1.0 - rows.used() + lift.clamp(0.0, over));
         Self { bands, ..rows }
@@ -378,10 +502,10 @@ impl Rows {
         strip: f32,
         lift: f32,
     ) -> Self {
-        let order: Vec<(String, f32, f32)> = p
+        let order: Vec<(RowTrack, f32, f32)> = p
             .tracks_of(sheet_id, TrackKind::Audio)
             .into_iter()
-            .map(|i| (p.tracks(sheet_id).at(i).place(), height, 1.0))
+            .map(|i| (RowTrack::Track(p.tracks(sheet_id).at(i).id), height, 1.0))
             .collect();
         let mut rows = Self::stack(&order, area, height, strip, None, true);
         let over = (rows.used() - (area.height() - strip).max(1.0)).max(0.0);
@@ -412,14 +536,14 @@ impl Rows {
     }
 
     fn stack(
-        order: &[(String, f32, f32)],
+        order: &[(RowTrack, f32, f32)],
         area: Rect,
         min: f32,
         strip: f32,
-        enlarged: Option<&str>,
+        enlarged: Option<RowTrack>,
         fit: bool,
     ) -> Self {
-        let big = order.iter().position(|t| Some(t.0.as_str()) == enlarged);
+        let big = order.iter().position(|t| Some(t.0) == enlarged);
         let want: Vec<f32> = order
             .iter()
             .enumerate()
@@ -459,7 +583,7 @@ impl Rows {
                     Rect::from_min_max(pos2(area.left(), y), pos2(area.right(), y + h - 1.0));
                 y += h;
                 Row {
-                    track: id.clone(),
+                    track: *id,
                     rect: TrackRect::new(rect, *share),
                 }
             })
@@ -470,8 +594,16 @@ impl Rows {
         }
     }
 
-    pub(super) fn get(&self, track: &str) -> Option<&Row> {
+    pub(super) fn get(&self, track: RowTrack) -> Option<&Row> {
         self.rows.iter().find(|r| r.track == track)
+    }
+
+    pub(super) fn get_track(&self, id: TrackId) -> Option<&Row> {
+        self.get(RowTrack::Track(id))
+    }
+
+    pub(super) fn get_subtitle(&self, id: SubtitleTrackId) -> Option<&Row> {
+        self.get(RowTrack::Subtitle(id))
     }
 
     pub(super) fn at(&self, y: f32) -> Option<&Row> {
@@ -513,16 +645,15 @@ impl Rows {
         .contains(pos)
     }
 
-    pub(super) fn target(&self, p: &Project, sheet_id: &SheetId, y: f32) -> Option<String> {
+    pub(super) fn target(&self, y: f32) -> Option<DropTarget> {
         if let Some(r) = self.at(y) {
-            return (!is_subtitle(&r.track)).then(|| r.track.clone());
+            return r.track.track().map(DropTarget::Track);
         }
         let (top, bottom) = self.span();
-        let count = |k| p.tracks_of(sheet_id, k).len() + 1;
         if y < top && y >= self.area.top() - 4.0 && !self.audio_page {
-            Some(format!("V{}", count(TrackKind::Video)))
+            Some(DropTarget::New(TrackKind::Video))
         } else if y > bottom && y <= self.area.bottom() + 24.0 {
-            Some(format!("A{}", count(TrackKind::Audio)))
+            Some(DropTarget::New(TrackKind::Audio))
         } else {
             None
         }
@@ -533,24 +664,24 @@ impl Rows {
         p: &Project,
         sheet_id: &SheetId,
         y: f32,
-    ) -> Option<String> {
-        let next = format!("S{}", p.subtitles(sheet_id).len() + 1);
+    ) -> Option<SubtitleDropTarget> {
         if let Some(r) = self.at(y) {
-            return Some(if is_subtitle(&r.track) {
-                r.track.clone()
-            } else if p.subtitles(sheet_id).is_empty() {
-                next
-            } else {
-                SubtitleTrack::place(0)
+            return Some(match r.track {
+                RowTrack::Subtitle(id) => SubtitleDropTarget::Track(id),
+                RowTrack::Track(_) => match p.subtitles(sheet_id).first() {
+                    Some(first) => SubtitleDropTarget::Track(first.id),
+                    None => SubtitleDropTarget::New,
+                },
             });
         }
         let (top, _) = self.span();
-        (y < top && y >= self.area.top() - 4.0 && !self.audio_page).then_some(next)
+        (y < top && y >= self.area.top() - 4.0 && !self.audio_page)
+            .then_some(SubtitleDropTarget::New)
     }
 
-    pub(super) fn phantom(&self, track: &str) -> TrackRect {
+    pub(super) fn phantom(&self, above: bool, audio: bool) -> TrackRect {
         let (top, bottom) = self.span();
-        let rect = if track.starts_with('V') || is_subtitle(track) {
+        let rect = if above {
             Rect::from_min_max(
                 pos2(
                     self.area.left(),
@@ -564,12 +695,70 @@ impl Rows {
                 pos2(self.area.right(), bottom + NEW_TRACK_STRIP),
             )
         };
-        TrackRect::new(rect, if track.starts_with('A') { 1.0 } else { 0.3 })
+        TrackRect::new(rect, if audio { 1.0 } else { 0.3 })
     }
 
-    pub(super) fn rect_of(&self, track: &str) -> TrackRect {
-        self.get(track)
-            .map_or_else(|| self.phantom(track), |r| r.rect)
+    pub(super) fn rect_of_target(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: DropTarget,
+    ) -> TrackRect {
+        match target {
+            DropTarget::Track(id) => self.get_track(id).map_or_else(
+                || {
+                    let audio = p
+                        .tracks(sheet_id)
+                        .by_id(id)
+                        .is_some_and(|t| t.kind == TrackKind::Audio);
+                    self.phantom(!audio, audio)
+                },
+                |r| r.rect,
+            ),
+            DropTarget::New(TrackKind::Video) => self.phantom(true, false),
+            DropTarget::New(TrackKind::Audio) => self.phantom(false, true),
+        }
+    }
+
+    pub(super) fn rect_of_subtitle(&self, target: SubtitleDropTarget) -> TrackRect {
+        match target {
+            SubtitleDropTarget::Track(id) => self
+                .get_subtitle(id)
+                .map_or_else(|| self.phantom(true, false), |r| r.rect),
+            SubtitleDropTarget::New => self.phantom(true, false),
+        }
+    }
+
+    pub(super) fn rect_of_preview(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        row: PreviewRow,
+    ) -> (TrackRect, Option<String>) {
+        match row {
+            PreviewRow::Track(DropTarget::Track(id)) => match self.get_track(id) {
+                Some(r) => (r.rect, None),
+                None => (
+                    self.rect_of_target(p, sheet_id, DropTarget::Track(id)),
+                    p.tracks(sheet_id).place_of(id),
+                ),
+            },
+            PreviewRow::Track(target @ DropTarget::New(_)) => (
+                self.rect_of_target(p, sheet_id, target),
+                target.place(p, sheet_id),
+            ),
+            PreviewRow::Subtitle(SubtitleDropTarget::Track(id)) => match self.get_subtitle(id) {
+                Some(r) => (r.rect, None),
+                None => (
+                    self.rect_of_subtitle(SubtitleDropTarget::Track(id)),
+                    p.subtitle_index_of(sheet_id, id).map(SubtitleTrack::place),
+                ),
+            },
+            PreviewRow::Subtitle(SubtitleDropTarget::New) => (
+                self.rect_of_subtitle(SubtitleDropTarget::New),
+                SubtitleDropTarget::New.place(p, sheet_id),
+            ),
+        }
     }
 }
 
@@ -859,7 +1048,7 @@ pub(super) fn speed_label_at(
     pos: Pos2,
 ) -> Option<(ClipId, SpeedLabel)> {
     let r = rows.at(pos.y)?;
-    let t = p.track(sheet_id, &r.track)?;
+    let t = p.tracks(sheet_id).by_id(r.track.track()?)?;
     let f = scale.under(pos.x);
     let c = t.clips.within(f, f + 1).first()?;
     speed_labels(&r.rect, scale, c)
@@ -1199,10 +1388,10 @@ pub(super) fn in_drop_row(
     p: &Project,
     sheet_id: &SheetId,
     rows: &Rows,
-    track: &str,
+    track: TrackId,
     y: f32,
 ) -> bool {
-    let (Some(t), Some(r)) = (p.track(sheet_id, track), rows.get(track)) else {
+    let (Some(t), Some(r)) = (p.tracks(sheet_id).by_id(track), rows.get_track(track)) else {
         return false;
     };
     shows_layers(rows, t) && layer_at(t, &r.rect, y) == 0
@@ -1249,10 +1438,10 @@ pub(super) fn hit_rows(
     rows: &Rows,
     scale: &Scale,
     pos: Pos2,
-) -> (Option<String>, Hit) {
+) -> (Option<RowTrack>, Hit) {
     match rows.at(pos.y) {
         Some(r) => {
-            let what = match p.track(sheet_id, &r.track) {
+            let what = match r.track.track().and_then(|id| p.tracks(sheet_id).by_id(id)) {
                 None => Hit::Empty,
                 Some(t) if shows_layers(rows, t) => match layer_at(t, &r.rect, pos.y) {
                     0 => Hit::Empty,
@@ -1266,7 +1455,7 @@ pub(super) fn hit_rows(
                     h => h,
                 },
             };
-            (Some(r.track.clone()), what)
+            (Some(r.track), what)
         }
         None => (None, Hit::Empty),
     }
@@ -1483,11 +1672,15 @@ mod tests {
 
     #[test]
     fn rows_stack_keeps_readable_heights_and_overflows_when_fit_is_false() {
+        let mut p = Project::new(Default::default());
+        let v2 = p.alloc_track_id();
+        let v1 = p.alloc_track_id();
+        let a1 = p.alloc_track_id();
         let rows = Rows::stack(
             &[
-                ("V2".into(), 80.0, 0.0),
-                ("V1".into(), 130.0, 0.25),
-                ("A1".into(), 60.0, 0.0),
+                (RowTrack::Track(v2), 80.0, 0.0),
+                (RowTrack::Track(v1), 130.0, 0.25),
+                (RowTrack::Track(a1), 60.0, 0.0),
             ],
             Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 180.0)),
             22.0,
@@ -1495,9 +1688,12 @@ mod tests {
             None,
             false,
         );
-        assert_eq!(rows.get("V2").unwrap().rect.rect.height().round(), 79.0);
-        assert_eq!(rows.get("V1").unwrap().rect.rect.height().round(), 129.0);
-        assert_eq!(rows.get("A1").unwrap().rect.rect.height().round(), 59.0);
+        assert_eq!(rows.get_track(v2).unwrap().rect.rect.height().round(), 79.0);
+        assert_eq!(
+            rows.get_track(v1).unwrap().rect.rect.height().round(),
+            129.0
+        );
+        assert_eq!(rows.get_track(a1).unwrap().rect.rect.height().round(), 59.0);
         assert!(rows.overflow(6.0) > 0.0);
     }
 }

@@ -903,7 +903,7 @@ impl Stage<'_> {
     ) {
         let (gpu, scene) = (&self.shared.gpu, &mut *self.scene);
         let used = scene.used;
-        let list = scene.lists.entry(of.clone());
+        let list = scene.lists.entry(*of);
         let list = list.or_insert_with(|| List::new(gpu));
         list.used = used;
         if !list.from().is_some_and(same) {

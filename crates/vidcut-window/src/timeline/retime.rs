@@ -2,7 +2,7 @@ use crate::bridge;
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
 use vidcut_project::catalog::{PARAKEET_ULTRA_GGUF, listed};
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{Project, SheetId, SubtitleTrack, SubtitleTrackId, TrackId};
 
 use crate::export::Ask;
 use crate::text::speech::Hear;
@@ -14,15 +14,15 @@ const LISTED: usize = 200;
 #[derive(Debug, Clone, PartialEq)]
 struct Key {
     words: bool,
-    heard: Vec<String>,
+    heard: Vec<TrackId>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Retime {
-    track: String,
+    track: SubtitleTrackId,
     words: bool,
     hear: Hear,
-    heard: Vec<String>,
+    heard: Vec<TrackId>,
     asked: Option<(Key, Ask)>,
     found: Option<(Key, Value)>,
     error: Option<(Key, String)>,
@@ -36,12 +36,17 @@ impl Retime {
         }
     }
 
-    fn params(&self, download: bool) -> Value {
-        let mut p = json!({ "track": self.track, "words": self.words, "tracks": self.heard });
+    fn params(&self, p: &Project, sheet_id: &SheetId, track: &str, download: bool) -> Value {
+        let tracks: Vec<String> = self
+            .heard
+            .iter()
+            .filter_map(|&id| p.tracks(sheet_id).place_of(id))
+            .collect();
+        let mut params = json!({ "track": track, "words": self.words, "tracks": tracks });
         if download {
-            p["download"] = json!(true);
+            params["download"] = json!(true);
         }
-        p
+        params
     }
 
     fn current(&self) -> Option<&Value> {
@@ -206,7 +211,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(at) = p.subtitle_index(sheet_id, &d.track) else {
+        let Some(at) = p.subtitle_index_of(sheet_id, d.track) else {
             return;
         };
         if let Some((key, ask)) = &d.asked
@@ -281,15 +286,16 @@ impl Workspace {
                 cancel = ui.button("Cancel").clicked();
             });
         });
+        let place = SubtitleTrack::place(at);
         if find {
-            let mut dry = d.params(!needs.is_empty());
+            let mut dry = d.params(&p, sheet_id, &place, !needs.is_empty());
             dry["dry_run"] = json!(true);
             d.found = None;
             d.error = None;
             d.asked = Some((d.key(), Ask::send(&self.live, ctx, "subtitles.retime", dry)));
         }
         if apply {
-            self.send("subtitles.retime", d.params(false));
+            self.send("subtitles.retime", d.params(&p, sheet_id, &place, false));
         } else if open && !cancel {
             self.timeline.retime = Some(d);
         }
@@ -297,10 +303,15 @@ impl Workspace {
 }
 
 impl crate::timeline::TimelineView {
-    pub(super) fn open_retime(&mut self, track: &str) {
+    pub(super) fn open_retime(&mut self, track: SubtitleTrackId) {
         self.retime = Some(Retime {
-            track: track.to_string(),
-            ..Retime::default()
+            track,
+            words: false,
+            hear: Hear::default(),
+            heard: Vec::new(),
+            asked: None,
+            found: None,
+            error: None,
         });
     }
 }

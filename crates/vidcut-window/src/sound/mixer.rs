@@ -2088,7 +2088,10 @@ mod tests {
     fn vca_assign_targets_and_commands_cover_plain_alt_and_ctrl_alt() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
-        if p.track(&p.open_sheet(), "A1").is_none() {
+        let a1_slot =
+            vidcut_project::model::TrackSlot::new(vidcut_project::model::TrackKind::Audio, 1)
+                .unwrap();
+        if p.tracks(&p.open_sheet()).by_slot(a1_slot).is_none() {
             let id = p.alloc_track_id();
             p.tracks_mut(&p.open_sheet())
                 .push(vidcut_project::model::Track::new(
@@ -2111,8 +2114,11 @@ mod tests {
         );
 
         let sheet = p.open_sheet();
-        let a1 = MixerStrip::Track(p.track(&sheet, "A1").unwrap().id);
-        let a2 = MixerStrip::Track(p.track(&sheet, "A2").unwrap().id);
+        let a2_slot =
+            vidcut_project::model::TrackSlot::new(vidcut_project::model::TrackKind::Audio, 2)
+                .unwrap();
+        let a1 = MixerStrip::Track(p.tracks(&sheet).id_of_slot(a1_slot).unwrap());
+        let a2 = MixerStrip::Track(p.tracks(&sheet).id_of_slot(a2_slot).unwrap());
         let b1 = MixerStrip::Bus(p.buses()[0].id);
         let b2 = MixerStrip::Bus(p.buses()[1].id);
         let mut vcas = VcaId::all();

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use vidcut_commands::{EditTool, Page};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    ClipId, Ease, MAIN, Project, Timed, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
+    ClipId, Ease, Project, Timed, TrackKind, TrackSlot, USUAL_X_LEVEL, USUAL_X_POINT,
 };
 use vidcut_settings::shortcuts::Action;
 
@@ -22,7 +22,7 @@ use super::edit_points::{
     WHEEL_ZOOM_POINTS, ZOOM, audio_edge, blade_at, gap_grab, hit_edit, repaint_in,
 };
 use super::widgets::{mark_grab, on_badge};
-use super::{ActiveDrag, Layout, SectionSpeed, TrackRef, drag_moved_with, edits, geometry};
+use super::{ActiveDrag, Layout, SectionSpeed, drag_moved_with, edits, geometry, track_of_clip};
 use vidcut_project::lookup;
 use vidcut_project::model::Edge;
 
@@ -110,16 +110,15 @@ impl Workspace {
         {
             g
         } else if let Some((track, at, end, x, sound)) = rows.at(press.y).and_then(|r| {
-            let t = p.track(sheet_id, &r.track)?;
+            let tid = r.track.track()?;
+            let t = p.tracks(sheet_id).by_id(tid)?;
             let (at, end) = geometry::fade_edge_at(p, t, &scale, &r.rect, press)?;
             let x = geometry::track_transition(p, t, at)?;
             let sound =
                 t.kind == TrackKind::Audio || bridge::ask().sound_paired(p, sheet_id, x.from, x.to);
-            Some((r.track.clone(), at, end, x.clone(), sound))
+            Some((tid, at, end, x.clone(), sound))
         }) {
-            if let Some(t) = TrackRef::of(&track) {
-                self.select_transition(t, at);
-            }
+            self.select_transition(track, at);
             Gesture::Fade {
                 track,
                 at,
@@ -137,7 +136,7 @@ impl Workspace {
             .at(press.y)
             .filter(|_| self.volume_shown())
             .and_then(|r| {
-                let t = p.track(sheet_id, &r.track)?;
+                let t = p.tracks(sheet_id).by_id(r.track.track()?)?;
                 geometry::volume_target(t, &scale, &r.rect, press, &self.timeline.keys)
             })
         {
@@ -154,7 +153,9 @@ impl Workspace {
         } else if let Some(g) = self.edits_gesture(p, sheet_id, &what, mods.command) {
             g
         } else {
-            let track = track.unwrap_or_else(|| MAIN.to_string());
+            let track = track
+                .and_then(super::RowTrack::track)
+                .or_else(|| p.tracks(sheet_id).id_of_slot(TrackSlot::MAIN));
             let tool = self.edit_tool();
             let ripple = match self.trim_ripple() {
                 edits::Ripple::Setting if mods.alt && p.settings.ripple_on => edits::Ripple::Off,
@@ -287,9 +288,12 @@ impl Workspace {
                         true => LeastStart::of(p, sheet_id, &clips, start, gap),
                         false => LeastStart::default(),
                     };
+                    let Some(from) = track.or_else(|| track_of_clip(p, sheet_id, id)) else {
+                        return;
+                    };
                     Gesture::Move {
                         clips,
-                        from: track,
+                        from,
                         grab: scale.frame(press.x),
                         start,
                         len,
@@ -371,7 +375,7 @@ impl Workspace {
             return None;
         }
         let r = rows.at(pos.y)?;
-        let t = p.track(sheet_id, &r.track)?;
+        let t = p.tracks(sheet_id).by_id(r.track.track()?)?;
         geometry::elastic_target(t, scale, &r.rect, pos, self.timeline.elastic_clip(p))
     }
 
@@ -430,7 +434,7 @@ impl Workspace {
             return None;
         }
         let r = rows.at(pos.y)?;
-        let t = p.track(sheet_id, &r.track)?;
+        let t = p.tracks(sheet_id).by_id(r.track.track()?)?;
         geometry::fade_target(t, scale, &r.rect, pos)
     }
 
@@ -621,7 +625,7 @@ impl Workspace {
                 p,
                 sheet_id,
                 clips,
-                from,
+                *from,
                 ((*grab - *start as f64).max(0.0), *len),
                 (pos, released),
             )
@@ -841,7 +845,7 @@ impl Workspace {
         let volume = self.volume_shown();
         let on_volume = |pos: Pos2| {
             rows.at(pos.y).filter(|_| volume).and_then(|r| {
-                let t = p.track(sheet_id, &r.track)?;
+                let t = p.tracks(sheet_id).by_id(r.track.track()?)?;
                 geometry::volume_target(t, &scale, &r.rect, pos, &keys)
                     .map(|(clip, _, on)| (clip, on))
             })
@@ -892,9 +896,15 @@ impl Workspace {
             self.timeline.key_menu = None;
             self.timeline.cue_menu = None;
             let faded = rows.at(pos.y).and_then(|r| {
-                let at =
-                    geometry::transition_at(p, p.track(sheet_id, &r.track)?, &scale, &r.rect, pos)?;
-                Some((TrackRef::of(&r.track)?, at))
+                let tid = r.track.track()?;
+                let at = geometry::transition_at(
+                    p,
+                    p.tracks(sheet_id).by_id(tid)?,
+                    &scale,
+                    &r.rect,
+                    pos,
+                )?;
+                Some((tid, at))
             });
             if let Some((track, at)) = faded {
                 self.select_transition(track, at);
@@ -1002,9 +1012,15 @@ impl Workspace {
             .at(pos.y)
             .filter(|_| !on_ruler && !matches!(what, Hit::Roll { .. }))
             .and_then(|r| {
-                let at =
-                    geometry::transition_at(p, p.track(sheet_id, &r.track)?, &scale, &r.rect, pos)?;
-                Some((TrackRef::of(&r.track)?, at))
+                let tid = r.track.track()?;
+                let at = geometry::transition_at(
+                    p,
+                    p.tracks(sheet_id).by_id(tid)?,
+                    &scale,
+                    &r.rect,
+                    pos,
+                )?;
+                Some((tid, at))
             });
         if resp.double_clicked() || resp.triple_clicked() {
             let fade = self
@@ -1049,7 +1065,7 @@ impl Workspace {
                 self.open_title(sheet_id, id);
             } else if let Hit::Roll { outgoing, .. } | Hit::Edge(outgoing, Edge::Tail) = what
                 && let Some(c) = p.clip(sheet_id, outgoing)
-                && let Some(track) = TrackRef::of_clip(p, sheet_id, outgoing)
+                && let Some(track) = track_of_clip(p, sheet_id, outgoing)
             {
                 self.open_trim_editor(c.end(), track);
             } else if let Hit::Clip(id) | Hit::Slip(id) = what

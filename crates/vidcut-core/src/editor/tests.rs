@@ -349,15 +349,13 @@ fn edit_copy_and_cut_range_respect_auto_select_and_across() {
     }));
     assert_eq!(cut.result["clips"].as_array().unwrap().len(), 1);
     let p = f.editor.project();
-    let v1_end = p
-        .track(&p.open_sheet(), "V1")
+    let v1_end = crate::test_support::track(p, &p.open_sheet(), "V1")
         .unwrap()
         .clips
         .iter()
         .map(|c| c.end())
         .max();
-    let v2_end = p
-        .track(&p.open_sheet(), "V2")
+    let v2_end = crate::test_support::track(p, &p.open_sheet(), "V2")
         .unwrap()
         .clips
         .iter()
@@ -387,15 +385,13 @@ fn edit_cut_range_lifts_only_auto_select_tracks() {
         "params": { "range": "10f..30f", "auto_select": true }
     }));
     let p = f.editor.project();
-    let v1: Vec<(i64, i64)> = p
-        .track(&p.open_sheet(), "V1")
+    let v1: Vec<(i64, i64)> = crate::test_support::track(p, &p.open_sheet(), "V1")
         .unwrap()
         .clips
         .iter()
         .map(|c| (c.start, c.end()))
         .collect();
-    let v2: Vec<(i64, i64)> = p
-        .track(&p.open_sheet(), "V2")
+    let v2: Vec<(i64, i64)> = crate::test_support::track(p, &p.open_sheet(), "V2")
         .unwrap()
         .clips
         .iter()
@@ -443,10 +439,7 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
     .unwrap();
     let cut = f.editor.apply(req, &f.env, Some(50)).unwrap();
     assert!(cut.result.get("playhead").is_none());
-    let v1: Vec<(i64, i64)> = f
-        .editor
-        .project()
-        .track(&f.sheet(), "V1")
+    let v1: Vec<(i64, i64)> = crate::test_support::track(f.editor.project(), &f.sheet(), "V1")
         .unwrap()
         .clips
         .iter()
@@ -468,10 +461,7 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
     .unwrap();
     let cut = f2.editor.apply(req, &f2.env, Some(50)).unwrap();
     assert!(cut.result.get("playhead").is_none());
-    let v1: Vec<(i64, i64)> = f2
-        .editor
-        .project()
-        .track(&f2.sheet(), "V1")
+    let v1: Vec<(i64, i64)> = crate::test_support::track(f2.editor.project(), &f2.sheet(), "V1")
         .unwrap()
         .clips
         .iter()

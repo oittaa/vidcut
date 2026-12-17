@@ -2428,14 +2428,14 @@ pub fn unheard(
 #[cfg(test)]
 mod unheard_tests {
     use super::*;
-    use crate::test_support::Fixture;
+    use crate::test_support::{Fixture, track_index};
 
     #[test]
     fn unheard_emits_clip_track_and_solo_safe_notes_in_order() {
         let mut f = Fixture::new(&[(4.0, true)]);
         f.append("m1", 0, 48);
         let mut p = f.editor.project().clone();
-        let a1 = p.track_index(&p.open_sheet(), "A1").unwrap();
+        let a1 = track_index(&p, &p.open_sheet(), "A1").unwrap();
         p.tracks_mut(&p.open_sheet()).head_mut(a1).volume_db = -3.0;
         p.tracks_mut(&p.open_sheet()).head_mut(a1).solo_safe = true;
         p.tracks_mut(&p.open_sheet())
@@ -2447,7 +2447,7 @@ mod unheard_tests {
         let p_sheet = &p.open_sheet();
         let a2_id =
             vidcut_edit::ops::add_track(&mut p, p_sheet, vidcut_project::model::TrackKind::Audio);
-        let a2 = p.track_index(&p.open_sheet(), &a2_id).unwrap();
+        let a2 = track_index(&p, &p.open_sheet(), &a2_id).unwrap();
         p.tracks_mut(&p.open_sheet()).head_mut(a2).solo = true;
         assert_eq!(
             unheard(&p, &p.open_sheet(), None),
@@ -2474,7 +2474,7 @@ mod unheard_tests {
         let mut f = Fixture::new(&[(4.0, true)]);
         f.append("m1", 0, 48);
         let mut p = f.editor.project().clone();
-        let a1 = p.track_index(&p.open_sheet(), "A1").unwrap();
+        let a1 = track_index(&p, &p.open_sheet(), "A1").unwrap();
         p.tracks_mut(&p.open_sheet()).head_mut(a1).volume_db = -6.0;
         assert!(unheard(&p, &p.open_sheet(), Some((48, 96))).is_empty());
     }

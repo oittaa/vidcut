@@ -1,4 +1,4 @@
-use crate::test_support::Fixture;
+use crate::test_support::{Fixture, track};
 use vidcut_edit::ops::filmstrip::*;
 use vidcut_project::lookup::filmstrip::extends;
 use vidcut_project::lookup::filmstrip::strip;
@@ -51,7 +51,7 @@ fn a_cut_extends_on_the_side_whose_clip_has_media_past_it() {
     let f = two_clips();
     let p = f.editor.project();
     assert_eq!(
-        extends(p, p.track(&p.open_sheet(), "V1").unwrap(), 50),
+        extends(p, track(p, &p.open_sheet(), "V1").unwrap(), 50),
         (true, true)
     );
 }
@@ -62,7 +62,7 @@ fn a_clip_ending_on_its_medias_last_frame_cannot_extend_its_out() {
     f.append("m1", 0, 50);
     let p = f.editor.project();
     assert_eq!(
-        extends(p, p.track(&p.open_sheet(), "V1").unwrap(), 50),
+        extends(p, track(p, &p.open_sheet(), "V1").unwrap(), 50),
         (false, false)
     );
 }

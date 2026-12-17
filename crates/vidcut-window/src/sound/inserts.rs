@@ -804,7 +804,8 @@ mod tests {
     fn paste_to_selected_batches_selected_tracks_and_skips_buses() {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
-        if p.track(&p.open_sheet(), "A1").is_none() {
+        let a1 = vidcut_project::model::TrackSlot::new(TrackKind::Audio, 1).unwrap();
+        if p.tracks(&p.open_sheet()).by_slot(a1).is_none() {
             let id = p.alloc_track_id();
             p.tracks_mut(&p.open_sheet())
                 .push(Track::new(id, TrackKind::Audio));
@@ -859,7 +860,8 @@ mod tests {
         use vidcut_project::model::Strip;
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
-        let a1_id = p.track(&p.open_sheet(), "A1").unwrap().id;
+        let a1_slot = vidcut_project::model::TrackSlot::new(TrackKind::Audio, 1).unwrap();
+        let a1_id = p.tracks(&p.open_sheet()).id_of_slot(a1_slot).unwrap();
         let mut b1 = Bus::first();
         b1.volume_db = -3.5;
         let b2 = Bus::next(std::slice::from_ref(&b1), TrackFormat::Stereo);

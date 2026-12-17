@@ -558,7 +558,9 @@ mod tests {
     fn bus_in_use_checks_outputs_sends_sidechain_and_monitor() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
-        if p.track(&p.open_sheet(), "A1").is_none() {
+        let a1 = vidcut_project::model::TrackSlot::new(vidcut_project::model::TrackKind::Audio, 1)
+            .unwrap();
+        if p.tracks(&p.open_sheet()).by_slot(a1).is_none() {
             let id = p.alloc_track_id();
             p.tracks_mut(&p.open_sheet())
                 .push(vidcut_project::model::Track::new(

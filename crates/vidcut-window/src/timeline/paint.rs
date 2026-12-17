@@ -9,8 +9,8 @@ use eframe::egui::{
 };
 use vidcut_commands::ClipView;
 use vidcut_project::model::{
-    Clip, ClipId, ClipNo, Clips, Marker, Media, MediaId, MediaPool, Order, Project, RowNo,
-    TrackKind, TrackView, Transition, Transitions,
+    Clip, ClipId, ClipNo, Clips, Marker, Media, MediaId, MediaPool, Order, Project, RowNo, TrackId,
+    TrackKind, TrackSlot, TrackView, Transition, Transitions,
 };
 use vidcut_project::render_cache::Part;
 use vidcut_project::shared::SharedVec;
@@ -19,8 +19,8 @@ use vidcut_project::transitions::placed_in;
 use super::board::{self, How, Item, Keyed, Kind, Of, Pen, Place, Spot, Spread, Stage};
 use super::details::{Detail, Placed, is_keyed};
 use super::geometry::{
-    ALL, Bands, Rows, Scale, TrackRect, chosen_on, elastic, handle_point, heard_on, in_band,
-    key_point, layer_row, sound_band, sound_of, volume_level,
+    ALL, Bands, DropTarget, PreviewRow, Rows, Scale, TrackRect, chosen_on, elastic, handle_point,
+    heard_on, in_band, key_point, layer_row, sound_band, sound_of, volume_level,
 };
 use super::gesture::{Preview, Target};
 use crate::bridge::{Picture, Strips, TileKey, Tiled};
@@ -378,7 +378,7 @@ struct KeysFrom {
 
 struct SoundCutsFrom {
     edition: u64,
-    under: Option<String>,
+    under: Option<TrackId>,
     cuts: Vec<Transitions>,
 }
 
@@ -460,11 +460,11 @@ pub(super) fn track(
         return;
     }
     if tr.audio_top > rect.top() && bands.paired {
-        let under = bands.alone_under(&t.place());
+        let under = bands.alone_under(t.id);
         stage.sounds(spread, t, t, Kind::Sounds);
         let sounds = heard(stage.sounds_in(t, Kind::Sounds, (a, b)), least);
         drawn.sounds(sheet_id, stage, &sounds);
-        if let Some(under) = under.and_then(|id| p.track(sheet_id, id)) {
+        if let Some(under) = under.and_then(|id| p.tracks(sheet_id).by_id(id)) {
             stage.sounds(spread, t, under, Kind::Alone);
             let alone = heard(stage.sounds_in(under, Kind::Alone, (a, b)), least);
             drawn.sounds(sheet_id, stage, &alone);
@@ -553,14 +553,19 @@ fn heard(places: &[Place], least: i32) -> Vec<(usize, bool)> {
     wide.map(|x| (x.clip(), x.silent())).collect()
 }
 
-fn sound_cuts(sheet_id: &SheetId, drawn: &Drawn<'_>, under: Option<&str>, stage: &mut Stage<'_>) {
+fn sound_cuts(
+    sheet_id: &SheetId,
+    drawn: &Drawn<'_>,
+    under: Option<TrackId>,
+    stage: &mut Stage<'_>,
+) {
     let Drawn { tr, p, t, .. } = *drawn;
     let strip = TrackRect::new(tr.rect.with_min_y(tr.audio_top), 1.0);
     if strip.rect.height() < CUT_LEAST {
         return;
     }
     let mut tracks = heard_on(p, sheet_id, t);
-    let below = under.and_then(|id| p.track(sheet_id, id));
+    let below = under.and_then(|id| p.tracks(sheet_id).by_id(id));
     if let Some(below) = below.filter(|x| tracks.iter().all(|t| t.id != x.id)) {
         tracks.push(below);
     }
@@ -574,7 +579,7 @@ fn sound_cuts(sheet_id: &SheetId, drawn: &Drawn<'_>, under: Option<&str>, stage:
     tracks.sort_by_key(|on| on.id);
     let same = |was: &SoundCutsFrom| {
         was.edition == edition
-            && was.under.as_deref() == under
+            && was.under == under
             && was.cuts.iter().eq(tracks.iter().map(|on| &on.transitions))
     };
     let spot = Spot {
@@ -593,7 +598,7 @@ fn sound_cuts(sheet_id: &SheetId, drawn: &Drawn<'_>, under: Option<&str>, stage:
         });
         let from = SoundCutsFrom {
             edition,
-            under: under.map(str::to_string),
+            under,
             cuts: tracks.iter().map(|on| on.transitions.clone()).collect(),
         };
         (from, cuts.collect())
@@ -1204,21 +1209,26 @@ pub(super) fn preview(
     sheet_id: &SheetId,
     pv: &Preview,
 ) {
-    let track = pv.row.as_deref().unwrap_or(vidcut_project::model::MAIN);
-    let tr = rows.rect_of(track);
+    let row = pv.row.unwrap_or_else(|| {
+        p.tracks(sheet_id).id_of_slot(TrackSlot::MAIN).map_or(
+            PreviewRow::Track(DropTarget::New(TrackKind::Video)),
+            PreviewRow::from,
+        )
+    });
+    let (tr, new_label) = rows.rect_of_preview(p, sheet_id, row);
     let rect = tr.rect;
-    let new_track = rows.get(track).is_none();
+    let new_track = new_label.is_some();
     let mut painter = painter.clone();
     if new_track {
         painter.set_clip_rect(painter.clip_rect().union(rect));
     }
     let painter = &painter;
-    if new_track && (pv.ghost.is_some() || pv.request.is_some()) {
+    if let Some(label) = new_label.filter(|_| pv.ghost.is_some() || pv.request.is_some()) {
         painter.rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(18));
         painter.text(
             pos2(rows.area.left() + 4.0, rect.center().y),
             Align2::LEFT_CENTER,
-            format!("new track {track}"),
+            format!("new track {label}"),
             FontId::proportional(10.0),
             theme::colors().text_dim,
         );
@@ -1397,11 +1407,19 @@ pub(super) fn marks(
             let x = scale.xf(from)..=scale.xf(to).max(scale.xf(from) + 2.0);
             Rect::from_x_y_ranges(x, r.y_range())
         };
-        let own = m.lit.on(&row.track, a - 1, b + 1);
+        let place = row.track.place(p, sheet_id);
+        let own = place
+            .as_deref()
+            .into_iter()
+            .flat_map(|name| m.lit.on(name, a - 1, b + 1));
         for span in m.lit.everywhere(a - 1, b + 1).chain(own) {
             painter.rect_filled(band(span), CornerRadius::ZERO, fill);
         }
-        let Some(t) = p.track(sheet_id, &row.track) else {
+        let Some(t) = row
+            .track
+            .track()
+            .and_then(|id| p.tracks(sheet_id).by_id(id))
+        else {
             continue;
         };
         let shown = t.clips.within(a - 1, b + 1);
@@ -1414,8 +1432,10 @@ pub(super) fn marks(
                 StrokeKind::Inside,
             );
         }
-        for span in m.lit.on(&row.track, a - 1, b + 1) {
-            painter.rect_stroke(band(span), 0.0, edge, StrokeKind::Inside);
+        if let Some(name) = place.as_deref() {
+            for span in m.lit.on(name, a - 1, b + 1) {
+                painter.rect_stroke(band(span), 0.0, edge, StrokeKind::Inside);
+            }
         }
     }
 }

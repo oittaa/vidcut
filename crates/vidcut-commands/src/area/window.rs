@@ -14,11 +14,11 @@ use vidcut_project::time::{DurationSpec, TimeSpec};
 use crate::area::Area;
 use crate::defaults::one_frame;
 use crate::types::{
-    AutomationRow, ClipLabel, ClipRef, CurveEdit, CurveHistogram, CurveMode, DynamicTrimMode,
+    AutomationRows, ClipLabel, ClipRef, CurveEdit, CurveHistogram, CurveMode, DynamicTrimMode,
     EditTool, GeneratorSettings, GradePalette, GuiPanel, KeyframeFilter, NodeZoom, OfflineCompare,
     Page, PathTool, PrimariesView, ScreenshotTarget, SoftClipEdit, StackedTimelineAction,
-    TimeRulerUnit, TimecodeDisplay, TimelineOptions, TrackOrBusRef, TrackOrVcaRef, TrimSide,
-    ViewerFrame, ViewerMode, Viewers,
+    TimeRulerUnit, TimecodeDisplay, TimelineOptions, TrackOrBusRef, TrimSide, ViewerFrame,
+    ViewerMode, Viewers,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -812,8 +812,8 @@ pub enum WindowCommand {
         /// The control that the row of each audio track (`A1`) or VCA (`VCA1`)
         /// shows, as `{"A1": "fader", "VCA1": "fader"}`. `none` shows the
         /// clips only. A track left out keeps its control.
-        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        tracks: BTreeMap<TrackOrVcaRef, AutomationRow>,
+        #[serde(default, skip_serializing_if = "AutomationRows::is_empty")]
+        tracks: AutomationRows,
         /// The Pencil: on, a drag on a row draws points. Left out, it
         /// keeps its state.
         #[serde(default, skip_serializing_if = "Option::is_none")]

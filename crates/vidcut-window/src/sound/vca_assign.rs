@@ -342,12 +342,13 @@ impl crate::sound::SoundUi {
 mod tests {
     use super::*;
     use crate::bridge;
-    use vidcut_project::model::{Settings, TrackKind};
+    use vidcut_project::model::{Settings, TrackKind, TrackSlot};
 
     fn project() -> Project {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
-        if p.track(&p.open_sheet(), "A1").is_none() {
+        let a1 = TrackSlot::new(TrackKind::Audio, 1).unwrap();
+        if p.tracks(&p.open_sheet()).by_slot(a1).is_none() {
             let id = p.alloc_track_id();
             p.tracks_mut(&p.open_sheet())
                 .push(vidcut_project::model::Track::new(id, TrackKind::Audio));

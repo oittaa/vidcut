@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use vidcut_project::model::{
     BusId, BusOrTrack, MediaId, SheetId, Strip, SubtitleSlot, SubtitleTrack, SubtitleTrackId,
-    TrackId, TrackOrVca, TrackSlot,
+    TrackId, TrackOrVca, TrackSlot, TrackView,
 };
 
 use serde_json::{Value, json};
@@ -26,29 +26,57 @@ use super::speech::{clip_speech, hearing, pool_item, reuse};
 use super::*;
 use vidcut_project::lookup;
 
-pub(super) fn resolve_track(p: &Project, sheet_id: &SheetId, name: &str) -> Result<TrackId> {
-    p.tracks(sheet_id)
-        .id_at_place(name)
+pub(crate) fn track_view<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    name: &str,
+) -> Option<TrackView<'a>> {
+    let slot = TrackSlot::parse(name).ok()?;
+    p.tracks(sheet_id).by_slot(slot)
+}
+
+pub(crate) fn subtitle_view<'a>(
+    p: &'a Project,
+    sheet_id: &SheetId,
+    name: &str,
+) -> Option<&'a SubtitleTrack> {
+    let slot = SubtitleSlot::parse(name).ok()?;
+    p.subtitles(sheet_id).get(slot.index())
+}
+
+pub fn resolve_track(p: &Project, sheet_id: &SheetId, name: &str) -> Result<TrackId> {
+    TrackSlot::parse(name)
+        .ok()
+        .and_then(|slot| p.tracks(sheet_id).id_of_slot(slot))
         .ok_or_else(|| Error::not_found(format!("no track {name}")))
 }
 
-pub(super) fn resolve_track_there(p: &Project, sheet_id: &SheetId, name: &str) -> Result<TrackId> {
-    p.tracks(sheet_id)
-        .id_at_place(name)
+pub fn resolve_track_there(p: &Project, sheet_id: &SheetId, name: &str) -> Result<TrackId> {
+    TrackSlot::parse(name)
+        .ok()
+        .and_then(|slot| p.tracks(sheet_id).id_of_slot(slot))
         .ok_or_else(|| Error::not_found(format!("there is no {name}")))
 }
 
-pub(super) fn resolve_subtitle_track(
+pub fn resolve_subtitle_index(p: &Project, sheet_id: &SheetId, name: &str) -> Result<usize> {
+    SubtitleSlot::parse(name)
+        .ok()
+        .map(SubtitleSlot::index)
+        .filter(|&i| i < p.subtitles(sheet_id).len())
+        .ok_or_else(|| Error::not_found(format!("no subtitle track {name}")))
+}
+
+pub fn resolve_subtitle_track(
     p: &Project,
     sheet_id: &SheetId,
     name: &str,
 ) -> Result<SubtitleTrackId> {
-    p.subtitle_track(sheet_id, name)
+    subtitle_view(p, sheet_id, name)
         .map(|t| t.id)
         .ok_or_else(|| Error::not_found(format!("no subtitle track {name}")))
 }
 
-pub(super) fn resolve_bus_or_track(
+pub fn resolve_bus_or_track(
     p: &Project,
     sheet_id: &SheetId,
     strip: &TrackOrBusRef,
@@ -72,11 +100,24 @@ pub(super) fn resolve_send_strip(
     resolve_bus_or_track(p, sheet_id, strip)
 }
 
-pub(super) fn resolve_strip(p: &Project, sheet_id: &SheetId, strip: &StripRef) -> Result<Strip> {
+pub(super) fn resolve_vca_strip(
+    p: &Project,
+    sheet_id: &SheetId,
+    strip: &StripRef,
+) -> Result<Strip> {
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "close the open compound clip first: the VCAs are the timeline's",
+        ));
+    }
+    resolve_strip(p, sheet_id, strip)
+}
+
+pub fn resolve_strip(p: &Project, sheet_id: &SheetId, strip: &StripRef) -> Result<Strip> {
     match strip {
-        StripRef::Track(name) => p
-            .tracks(sheet_id)
-            .id_at_place(name)
+        StripRef::Track(name) => TrackSlot::parse(name)
+            .ok()
+            .and_then(|slot| p.tracks(sheet_id).id_of_slot(slot))
             .map(Strip::Track)
             .ok_or_else(|| Error::not_found(format!("no track, bus or VCA {name}"))),
         StripRef::Bus(id) => Ok(Strip::Bus(*id)),
@@ -84,7 +125,7 @@ pub(super) fn resolve_strip(p: &Project, sheet_id: &SheetId, strip: &StripRef) -
     }
 }
 
-pub(super) fn resolve_track_or_vca(
+pub fn resolve_track_or_vca(
     p: &Project,
     sheet_id: &SheetId,
     strip: &TrackOrVcaRef,
@@ -127,39 +168,29 @@ pub(super) fn resolve_shown_automation(
 }
 
 pub(super) fn resolve_track_slot(p: &Project, sheet_id: &SheetId, id: &str) -> Result<TrackSlot> {
-    let kind = match id.chars().next() {
-        Some('V') => TrackKind::Video,
-        Some('A') => TrackKind::Audio,
-        _ => return Err(Error::not_found(format!("no track {id}"))),
-    };
-    let n: usize = id[1..]
-        .parse()
-        .map_err(|_| Error::not_found(format!("no track {id}")))?;
-    if let Some(slot) = TrackSlot::new(kind, n) {
+    if let Ok(slot) = TrackSlot::parse(id) {
         return Ok(slot);
     }
-    Err(Error::not_found(format!(
-        "no track {id} (the next new {} track is {}{})",
-        match kind {
-            TrackKind::Video => "video",
-            TrackKind::Audio => "audio",
-        },
-        kind.letter(),
-        p.tracks_of(sheet_id, kind).len() + 1
-    )))
-}
-
-pub(super) fn parse_track_slot(id: &str) -> Result<TrackSlot> {
-    let kind = match id.chars().next() {
-        Some('V') => TrackKind::Video,
-        Some('A') => TrackKind::Audio,
-        _ => return Err(Error::usage(format!("{id:?} is not a track (V1, A2…)"))),
+    let kind = match id.as_bytes().first() {
+        Some(b'V') => Some(TrackKind::Video),
+        Some(b'A') => Some(TrackKind::Audio),
+        _ => None,
     };
-    id[1..]
-        .parse()
-        .ok()
-        .and_then(|n| TrackSlot::new(kind, n))
-        .ok_or_else(|| Error::usage(format!("{id:?} is not a track (V1, A2…)")))
+    if let Some(kind) = kind
+        && !id[1..].is_empty()
+        && id[1..].bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(Error::not_found(format!(
+            "no track {id} (the next new {} track is {}{})",
+            match kind {
+                TrackKind::Video => "video",
+                TrackKind::Audio => "audio",
+            },
+            kind.letter(),
+            p.tracks_of(sheet_id, kind).len() + 1
+        )));
+    }
+    Err(Error::not_found(format!("no track {id}")))
 }
 
 pub(super) fn resolve_subtitle_slot(
@@ -167,18 +198,15 @@ pub(super) fn resolve_subtitle_slot(
     sheet_id: &SheetId,
     id: &str,
 ) -> Result<SubtitleSlot> {
-    id.strip_prefix('S')
-        .and_then(|rest| rest.parse().ok())
-        .and_then(SubtitleSlot::new)
-        .ok_or_else(|| {
-            let next = SubtitleTrack::place(p.subtitles(sheet_id).len());
-            Error::not_found(format!(
-                "no subtitle track {id} (the next new one is {next})"
-            ))
-        })
+    SubtitleSlot::parse(id).map_err(|_| {
+        let next = SubtitleTrack::place(p.subtitles(sheet_id).len());
+        Error::not_found(format!(
+            "no subtitle track {id} (the next new one is {next})"
+        ))
+    })
 }
 
-fn parse_track_or_bus(text: &str) -> TrackOrBusRef {
+pub(super) fn parse_track_or_bus(text: &str) -> TrackOrBusRef {
     serde::Deserialize::deserialize(
         serde::de::value::StrDeserializer::<serde::de::value::Error>::new(text),
     )
@@ -209,7 +237,7 @@ pub fn patch_duck(
                         "{target_name} can't duck under itself"
                     )));
                 }
-                match p.track(sheet_id, s) {
+                match track_view(p, sheet_id, s) {
                     None => {
                         return Err(Error::not_found(format!(
                             "no track {s} to duck {target_name} under"
@@ -247,9 +275,9 @@ pub(super) fn resolve_track_sidechain(
     };
     match parse_track_or_bus(src) {
         TrackOrBusRef::Bus(id) => Ok(Some(Some(BusOrTrack::Bus(id)))),
-        TrackOrBusRef::Track(name) => p
-            .tracks(sheet_id)
-            .id_at_place(&name)
+        TrackOrBusRef::Track(name) => TrackSlot::parse(&name)
+            .ok()
+            .and_then(|slot| p.tracks(sheet_id).id_of_slot(slot))
             .map(|id| Some(Some(BusOrTrack::Track(id))))
             .ok_or_else(|| {
                 Error::not_found(format!("no track {name} for the sidechain of {target}"))
@@ -274,9 +302,9 @@ pub(super) fn resolve_bus_sidechain(
     };
     match parse_track_or_bus(src) {
         TrackOrBusRef::Bus(id) => Ok(Some(Some(BusOrTrack::Bus(id)))),
-        TrackOrBusRef::Track(name) => p
-            .tracks(sheet_id)
-            .id_at_place(&name)
+        TrackOrBusRef::Track(name) => TrackSlot::parse(&name)
+            .ok()
+            .and_then(|slot| p.tracks(sheet_id).id_of_slot(slot))
             .map(|id| Some(Some(BusOrTrack::Track(id))))
             .ok_or_else(|| {
                 Error::not_found(format!(
@@ -370,8 +398,7 @@ pub fn resolve_clip(
         ClipRef::At(on) => on,
     };
     let track = &on.track;
-    let t = p
-        .track(sheet_id, track)
+    let t = track_view(p, sheet_id, track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
     let frame = resolve(p, sheet_id, &on.at, playhead)?;
     let ci = t
@@ -462,7 +489,7 @@ pub fn resolve_any_clip(
         return Ok(id);
     }
     if let ClipRef::At(on) = r
-        && let Some(t) = p.track(sheet_id, &on.track)
+        && let Some(t) = track_view(p, sheet_id, &on.track)
         && !t.layers.is_empty()
     {
         let frame = resolve(p, sheet_id, &on.at, playhead)?;
@@ -809,7 +836,7 @@ pub(super) fn resolve_holder(
 ) -> Result<KeyHolder> {
     match r {
         HolderRef::Cue(id) => cue_of(p, sheet_id, *id).map(KeyHolder::Cue),
-        HolderRef::Clip(ClipRef::At(on)) if p.subtitle_track(sheet_id, &on.track).is_some() => {
+        HolderRef::Clip(ClipRef::At(on)) if subtitle_view(p, sheet_id, &on.track).is_some() => {
             cue_at(p, sheet_id, on, playhead).map(KeyHolder::Cue)
         }
         HolderRef::Clip(r) => resolve_clip(p, sheet_id, r, playhead).map(KeyHolder::Clip),
@@ -917,8 +944,7 @@ fn cue_of(p: &Project, sheet_id: &SheetId, id: CueId) -> Result<CueId> {
 
 fn cue_at(p: &Project, sheet_id: &SheetId, on: &TrackAt, playhead: Option<i64>) -> Result<CueId> {
     let track = &on.track;
-    let t = p
-        .subtitle_track(sheet_id, track)
+    let t = subtitle_view(p, sheet_id, track)
         .ok_or_else(|| Error::not_found(format!("no subtitle track {track}")))?;
     let frame = resolve(p, sheet_id, &on.at, playhead)?;
     let ci = ops::subtitles::cue_at(t, frame)
@@ -1079,14 +1105,6 @@ pub(super) fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
     })
 }
 
-pub(super) fn audio_number(track: &str) -> Option<usize> {
-    track
-        .strip_prefix('A')?
-        .parse()
-        .ok()
-        .filter(|&n| (1..=lookup::AUDIO_TRACKS as usize).contains(&n))
-}
-
 pub(super) fn source_rows(
     p: &Project,
     sheet_id: &SheetId,
@@ -1157,10 +1175,9 @@ pub(super) fn source_rows(
             match to {
                 None => s.audio_only = true,
                 Some(t)
-                    if p.track(sheet_id, t)
-                        .is_some_and(|x| x.kind == TrackKind::Video) =>
+                    if track_view(p, sheet_id, t).is_some_and(|x| x.kind == TrackKind::Video) =>
                 {
-                    let slot = TrackSlot::of(p.track(sheet_id, t).expect("video track"));
+                    let slot = TrackSlot::of(track_view(p, sheet_id, t).expect("video track"));
                     if s.track.is_some_and(|given| given != slot) {
                         return Err(Error::usage(format!(
                             "track and source_tracks V1 name two tracks: {} and {t}",
@@ -1173,7 +1190,13 @@ pub(super) fn source_rows(
             }
             continue;
         }
-        let Some(row) = audio_number(from).map(|n| n - 1).filter(|&n| n < sounds) else {
+        let sound_slot = |t: &str| {
+            TrackSlot::parse(t)
+                .ok()
+                .filter(|s| s.kind == TrackKind::Audio)
+                .map(|s| s.number)
+        };
+        let Some(row) = sound_slot(from).map(|n| n - 1).filter(|&n| n < sounds) else {
             if params.tape {
                 continue;
             }
@@ -1182,7 +1205,7 @@ pub(super) fn source_rows(
         let dest = match to {
             None => None,
             Some(t) => Some(
-                audio_number(t).ok_or_else(|| Error::usage(format!("{from} cannot go on {t}")))?,
+                sound_slot(t).ok_or_else(|| Error::usage(format!("{from} cannot go on {t}")))?,
             ),
         };
         s.sound_rows.insert(row, dest);
@@ -1657,7 +1680,10 @@ pub(super) fn inner_tracks(
     let mut out = BTreeMap::new();
     for (inner, to) in asked {
         let tracks = k.contents().tracks;
-        let Some(t) = tracks.index_at_place(inner).map(|i| tracks.at(i)) else {
+        let Some(t) = TrackSlot::parse(inner)
+            .ok()
+            .and_then(|slot| tracks.by_slot(slot))
+        else {
             return Err(Error::not_found(format!(
                 "{} has no track {inner}",
                 k.name()
@@ -1665,7 +1691,7 @@ pub(super) fn inner_tracks(
         };
         let dest = match to {
             None => None,
-            Some(to) => match p.track(sheet_id, to) {
+            Some(to) => match track_view(p, sheet_id, to) {
                 None => return Err(Error::not_found(format!("no track {to}"))),
                 Some(x) if x.kind != t.kind => {
                     return Err(Error::usage(format!("{inner} cannot go on {to}")));

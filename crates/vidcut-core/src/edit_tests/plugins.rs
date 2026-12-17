@@ -1,5 +1,5 @@
 use crate::otio;
-use crate::test_support::Fixture;
+use crate::test_support::{Fixture, track, track_id};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -16,7 +16,7 @@ fn audio_fixture() -> (Project, ClipId) {
     let mut f = Fixture::new(&[(4.0, true)]);
     let _ = f.append("m1", 0, 48);
     let p = f.editor.project().clone();
-    let id = p.track(&p.open_sheet(), "A1").unwrap().clips[0].id;
+    let id = track(&p, &p.open_sheet(), "A1").unwrap().clips[0].id;
     (p, id)
 }
 
@@ -211,7 +211,7 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
     let (mut p, _) = audio_fixture();
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
-    let a1 = BusOrTrack::Track(p.tracks(&p.open_sheet()).id_at_place("A1").unwrap());
+    let a1 = BusOrTrack::Track(track_id(&p, &p.open_sheet(), "A1").unwrap());
     let p_sheet = &p.open_sheet();
     inserts::add_plugin(&mut p, p_sheet, a1, lim, None).unwrap();
     let p_sheet = &p.open_sheet();
@@ -237,7 +237,7 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
     let p_sheet = &p.open_sheet();
     inserts::moved(&mut p, p_sheet, a1, 1, (Some(a2), None), true).unwrap();
     assert!(matches!(
-        p.track(&p.open_sheet(), "A2").unwrap().inserts[0],
+        track(&p, &p.open_sheet(), "A2").unwrap().inserts[0],
         Insert::Plugin(ref x) if x.params.get(&0) == Some(&0.5)
     ));
     let p_sheet = &p.open_sheet();
@@ -254,7 +254,7 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
     )
     .unwrap();
     assert!(matches!(
-        p.track(&p.open_sheet(), "A2").unwrap().inserts[0],
+        track(&p, &p.open_sheet(), "A2").unwrap().inserts[0],
         Insert::Reverb(_)
     ));
 }
@@ -266,7 +266,7 @@ fn otio_round_trips_clip_and_track_plugins_and_reports_unheard() {
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
     let p_sheet = &p.open_sheet();
     add(&mut p, p_sheet, &[cid], &lim, None).unwrap();
-    let a1 = BusOrTrack::Track(p.tracks(&p.open_sheet()).id_at_place("A1").unwrap());
+    let a1 = BusOrTrack::Track(track_id(&p, &p.open_sheet(), "A1").unwrap());
     let p_sheet = &p.open_sheet();
     inserts::add_plugin(&mut p, p_sheet, a1, lim, None).unwrap();
     let p_sheet = &p.open_sheet();

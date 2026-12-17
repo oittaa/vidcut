@@ -31,6 +31,14 @@ pub(super) struct AutomationView {
 }
 
 impl AutomationView {
+    pub(super) fn clear_project_state(&mut self) {
+        let pencil = self.pencil;
+        *self = Self {
+            pencil,
+            ..Self::default()
+        };
+    }
+
     pub(super) fn unpick(&mut self) {
         self.picked.clear();
         self.range = None;
@@ -682,7 +690,11 @@ impl Workspace {
         stage: &mut Stage<'_>,
     ) {
         for row in &rows.rows {
-            let Some(t) = p.track(sheet_id, &row.track) else {
+            let Some(t) = row
+                .track
+                .track()
+                .and_then(|id| p.tracks(sheet_id).by_id(id))
+            else {
                 continue;
             };
             let key = TrackOrVca::Track(t.id);
@@ -737,9 +749,14 @@ impl Workspace {
             super::geometry::hit_rows(p, sheet_id, rows, scale, pos).1,
             Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } | Hit::Slip(_)
         );
-        let on_volume = p.track(sheet_id, &row.track).is_some_and(|t| {
-            super::geometry::volume_target(t, scale, &row.rect, pos, &self.timeline.keys).is_some()
-        });
+        let on_volume = row
+            .track
+            .track()
+            .and_then(|id| p.tracks(sheet_id).by_id(id))
+            .is_some_and(|t| {
+                super::geometry::volume_target(t, scale, &row.rect, pos, &self.timeline.keys)
+                    .is_some()
+            });
         pos.y < row.rect.rect.center().y
             && !on_clip_part
             && !on_volume
@@ -756,7 +773,7 @@ impl Workspace {
         param: Param,
     ) -> Option<Lane<'a>> {
         let t = p.tracks(sheet_id).by_id(track)?;
-        let row = rows.get(&t.place())?;
+        let row = rows.get_track(track)?;
         Some(Lane::new(t.into(), param, row.rect.rect, *scale))
     }
 
@@ -770,9 +787,9 @@ impl Workspace {
         pos: Pos2,
     ) -> bool {
         let shown = rows.at(pos.y).filter(|_| rows.audio_page).and_then(|row| {
-            let t = p.track(sheet_id, &row.track)?;
-            let param = self.automation_row(&TrackOrVca::Track(t.id))?;
-            self.lane(p, sheet_id, rows, scale, t.id, param)
+            let tid = row.track.track()?;
+            let param = self.automation_row(&TrackOrVca::Track(tid))?;
+            self.lane(p, sheet_id, rows, scale, tid, param)
         });
         let icon = shown.and_then(|lane| {
             let selects = || self.selects_range(p, sheet_id, rows, scale, pos);
@@ -811,7 +828,7 @@ impl Workspace {
             return false;
         };
         let shown = rows.at(pos.y).and_then(|row| {
-            let t = p.track(sheet_id, &row.track)?;
+            let t = p.tracks(sheet_id).by_id(row.track.track()?)?;
             let param = self.automation_row(&TrackOrVca::Track(t.id))?;
             Some((row, t, self.lane(p, sheet_id, rows, scale, t.id, param)?))
         });
@@ -1170,9 +1187,7 @@ impl Workspace {
         };
         let target = self
             .timeline
-            .target
-            .as_deref()
-            .and_then(|name| p.track(sheet_id, name))
+            .target(p, sheet_id)
             .map(|t| TrackOrVca::Track(t.id));
         let Some((track, param)) = paste_target(
             p,

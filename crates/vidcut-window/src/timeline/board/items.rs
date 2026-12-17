@@ -4,7 +4,7 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 use eframe::egui::Color32;
 use eframe::wgpu;
-use vidcut_project::model::{ClipNo, RowNo};
+use vidcut_project::model::{ClipNo, RowNo, SubtitleTrackId};
 
 use super::gpu::{Gpu, Store};
 use super::scene::{NONE, frame};
@@ -41,13 +41,13 @@ pub(in crate::timeline) struct Item {
     no: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::timeline) enum Of {
     Cuts(RowNo),
     SoundCuts(RowNo),
     Keys(RowNo),
     PartKeys(RowNo),
-    Cues(String),
+    Cues(SubtitleTrackId),
     Markers,
     CacheLine,
     Boring(RowNo),

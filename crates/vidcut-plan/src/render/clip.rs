@@ -322,9 +322,13 @@ pub fn generator_tape(
         (0, b),
         vidcut_project::model::ClipSource::Generator(generator.clone()),
     );
+    let main = alone
+        .tracks(sheet_id)
+        .index_of_slot(vidcut_project::model::TrackSlot::MAIN)
+        .expect("every project has V1");
     alone
-        .rows_mut(sheet_id, vidcut_project::model::MAIN)
-        .expect("every project has V1")
+        .tracks_mut(sheet_id)
+        .track_mut(main)
         .clips()
         .push(clip);
     let mut plan = flatten(&alone, sheet_id, a, b)?;

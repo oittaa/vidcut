@@ -2245,10 +2245,6 @@ impl Project {
         None
     }
 
-    pub fn track_index(&self, sheet_id: &SheetId, place: &str) -> Option<usize> {
-        self.tracks(sheet_id).index_at_place(place)
-    }
-
     pub fn tracks_of(&self, sheet_id: &SheetId, kind: TrackKind) -> Vec<usize> {
         (0..self.tracks(sheet_id).len())
             .filter(|&i| self.tracks(sheet_id).at(i).kind == kind)
@@ -2368,21 +2364,6 @@ impl Project {
             return false;
         }
         has_fader || !crate::fader::fader_silent(b.volume_db + vca.volume_db)
-    }
-
-    pub fn track(&self, sheet_id: &SheetId, place: &str) -> Option<TrackView<'_>> {
-        let tracks = self.tracks(sheet_id);
-        tracks.index_at_place(place).map(|at| tracks.at(at))
-    }
-
-    pub fn track_mut(&mut self, sheet_id: &SheetId, place: &str) -> Option<&mut Head> {
-        let at = self.tracks(sheet_id).index_at_place(place)?;
-        Some(self.tracks_mut(sheet_id).head_mut(at))
-    }
-
-    pub fn rows_mut(&mut self, sheet_id: &SheetId, place: &str) -> Option<TrackMut<'_>> {
-        let at = self.tracks(sheet_id).index_at_place(place)?;
-        Some(self.tracks_mut(sheet_id).track_mut(at))
     }
 
     pub fn media(&self, id: MediaId) -> Option<&Media> {
@@ -2824,12 +2805,17 @@ impl Project {
         self.memories.iter().find(|m| m.slot == slot)
     }
 
-    pub fn subtitle_index(&self, sheet_id: &SheetId, place: &str) -> Option<usize> {
-        SubtitleTrack::at_place(self.subtitles(sheet_id), place)
+    pub fn subtitle_index_of(&self, sheet_id: &SheetId, id: SubtitleTrackId) -> Option<usize> {
+        self.subtitles(sheet_id).iter().position(|t| t.id == id)
     }
 
-    pub fn subtitle_track(&self, sheet_id: &SheetId, place: &str) -> Option<&SubtitleTrack> {
-        (self.subtitle_index(sheet_id, place)).map(|at| &self.subtitles(sheet_id)[at])
+    pub fn subtitle_by_id(
+        &self,
+        sheet_id: &SheetId,
+        id: SubtitleTrackId,
+    ) -> Option<&SubtitleTrack> {
+        self.subtitle_index_of(sheet_id, id)
+            .map(|at| &self.subtitles(sheet_id)[at])
     }
 
     pub fn find_cue(&self, sheet_id: &SheetId, id: CueId) -> Option<(usize, usize)> {

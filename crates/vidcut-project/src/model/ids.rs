@@ -459,16 +459,11 @@ impl TrackSlot {
         self.number - 1
     }
 
-    fn parse(text: &str) -> Result<Self, Error> {
-        let kind = match text.chars().next() {
-            Some('V') => super::TrackKind::Video,
-            Some('A') => super::TrackKind::Audio,
-            _ => return Err(Error::usage(format!("{text:?} is not a track (V1, A2…)"))),
-        };
-        text[1..]
-            .parse()
-            .ok()
-            .and_then(|n| Self::new(kind, n))
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        number(text, "V")
+            .map(|n| (super::TrackKind::Video, n))
+            .or_else(|| number(text, "A").map(|n| (super::TrackKind::Audio, n)))
+            .and_then(|(kind, n)| usize::try_from(n).ok().and_then(|n| Self::new(kind, n)))
             .ok_or_else(|| Error::usage(format!("{text:?} is not a track (V1, A2…)")))
     }
 }
@@ -528,9 +523,9 @@ impl SubtitleSlot {
         self.number - 1
     }
 
-    fn parse(text: &str) -> Result<Self, Error> {
-        text.strip_prefix('S')
-            .and_then(|rest| rest.parse().ok())
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        number(text, "S")
+            .and_then(|n| usize::try_from(n).ok())
             .and_then(Self::new)
             .ok_or_else(|| Error::usage(format!("{text:?} is not a subtitle track (S1, S2…)")))
     }

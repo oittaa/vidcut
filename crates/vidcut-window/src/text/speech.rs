@@ -6,7 +6,7 @@ use serde_json::json;
 use vidcut_project::catalog::{
     self, File, MOSS_GGUF, Need, PARAKEET_ULTRA_GGUF, WESPEAKER_ONNX, file_of,
 };
-use vidcut_project::model::{CueId, MediaId, Project, SubtitleTrack};
+use vidcut_project::model::{CueId, MediaId, Project, SubtitleTrack, SubtitleTrackId, TrackId};
 use vidcut_project::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
 use vidcut_settings::looks::{Look, LookKind, Styled};
 
@@ -38,7 +38,7 @@ const MODELS: [(SpeechModel, &str); 5] = [
 #[derive(Debug, Clone, PartialEq)]
 enum Onto {
     Highest,
-    Track(String),
+    Track(SubtitleTrackId),
     New,
 }
 
@@ -357,8 +357,8 @@ fn track_choice(ui: &mut egui::Ui, s: &mut Settings, p: &Project, sheet_id: &She
     let shown = match (&s.onto, highest) {
         (Onto::Highest, Some(at)) => tracks[at].display_name(at),
         (Onto::Track(id), _) => p
-            .subtitle_index(sheet_id, id)
-            .map_or_else(|| id.clone(), |at| tracks[at].display_name(at)),
+            .subtitle_index_of(sheet_id, *id)
+            .map_or_else(|| id.to_string(), |at| tracks[at].display_name(at)),
         (Onto::New, _) | (Onto::Highest, None) => "New Track".into(),
     };
     egui::ComboBox::from_id_salt("speech-track")
@@ -366,14 +366,13 @@ fn track_choice(ui: &mut egui::Ui, s: &mut Settings, p: &Project, sheet_id: &She
         .width(190.0)
         .show_ui(ui, |ui| {
             for (at, t) in tracks.iter().enumerate().rev() {
-                let place = SubtitleTrack::place(at);
                 let on = match &s.onto {
                     Onto::Highest => highest == Some(at),
-                    Onto::Track(id) => *id == place,
+                    Onto::Track(id) => *id == t.id,
                     Onto::New => false,
                 };
                 if ui.selectable_label(on, t.display_name(at)).clicked() {
-                    s.onto = Onto::Track(place);
+                    s.onto = Onto::Track(t.id);
                 }
             }
             let new = s.onto == Onto::New || (s.onto == Onto::Highest && highest.is_none());
@@ -544,25 +543,25 @@ struct Dialog {
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Hear(HashMap<String, bool>);
+pub(crate) struct Hear(HashMap<TrackId, bool>);
 
 impl Hear {
-    fn heard(&self, p: &Project, sheet_id: &SheetId) -> Vec<String> {
+    fn heard(&self, p: &Project, sheet_id: &SheetId) -> Vec<TrackId> {
         let solo = p.any_solo(sheet_id);
         p.tracks(sheet_id)
             .iter()
             .filter(|t| t.every_clip().any(|c| c.audio.is_some()))
-            .filter(|t| {
-                self.0
-                    .get(&t.place())
-                    .copied()
-                    .unwrap_or(p.audible(*t, solo))
-            })
-            .map(|t| t.place())
+            .filter(|t| self.0.get(&t.id).copied().unwrap_or(p.audible(*t, solo)))
+            .map(|t| t.id)
             .collect()
     }
 
-    pub(crate) fn ui(&mut self, ui: &mut egui::Ui, p: &Project, sheet_id: &SheetId) -> Vec<String> {
+    pub(crate) fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> Vec<TrackId> {
         let solo = p.any_solo(sheet_id);
         let mut heard = Vec::new();
         ui.horizontal_wrapped(|ui| {
@@ -575,11 +574,7 @@ impl Hear {
                 ui.label(dim("No track has sound"));
             }
             for t in sounding {
-                let mut on = self
-                    .0
-                    .get(&t.place())
-                    .copied()
-                    .unwrap_or(p.audible(t, solo));
+                let mut on = self.0.get(&t.id).copied().unwrap_or(p.audible(t, solo));
                 let label = match &t.name {
                     Some(name) => format!("{} {name}", t.place()),
                     None => t.place(),
@@ -590,10 +585,10 @@ impl Hear {
                     false => r,
                 };
                 if r.changed() {
-                    self.0.insert(t.place(), on);
+                    self.0.insert(t.id, on);
                 }
                 if on {
-                    heard.push(t.place());
+                    heard.push(t.id);
                 }
             }
         });
@@ -601,22 +596,23 @@ impl Hear {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 struct WordTimes {
-    track: String,
+    track: SubtitleTrackId,
     cue: Option<CueId>,
 }
 
 impl WordTimes {
-    fn params(&self, download: bool) -> serde_json::Value {
-        let mut params = json!({ "track": self.track });
+    fn params(&self, p: &Project, sheet_id: &SheetId, download: bool) -> Option<serde_json::Value> {
+        let track = SubtitleTrack::place(p.subtitle_index_of(sheet_id, self.track)?);
+        let mut params = json!({ "track": track });
         if let Some(cue) = &self.cue {
             params["cues"] = json!([cue]);
         }
         if download {
             params["download"] = json!(true);
         }
-        params
+        Some(params)
     }
 }
 
@@ -642,16 +638,12 @@ fn marked(p: &Project, sheet_id: &SheetId) -> Option<(i64, i64)> {
 fn heard_files(
     p: &Project,
     sheet_id: &SheetId,
-    heard: &[String],
+    heard: &[TrackId],
     (a, b): (i64, i64),
     skip: &HashSet<MediaId>,
 ) -> Vec<MediaId> {
     let mut out: Vec<MediaId> = Vec::new();
-    for t in p
-        .tracks(sheet_id)
-        .iter()
-        .filter(|t| heard.contains(&t.place()))
-    {
+    for t in p.tracks(sheet_id).iter().filter(|t| heard.contains(&t.id)) {
         for (layer, at, from, to) in vidcut_project::layers::showing(t) {
             let c = t.row(layer).expect("a layer of the track").at(at);
             let Some(sound) = &c.audio else {
@@ -714,7 +706,7 @@ fn to_transcribe(
     p: &Project,
     sheet_id: &SheetId,
     s: &Settings,
-    heard: &[String],
+    heard: &[TrackId],
     span: (i64, i64),
 ) -> Vec<MediaId> {
     let mut media = heard_files(p, sheet_id, heard, span, &HashSet::new());
@@ -909,34 +901,44 @@ impl Workspace {
         self.open_hearing(Vec::new());
     }
 
-    pub(crate) fn time_words(&mut self, track: &str) {
-        self.request_word_times(WordTimes {
-            track: track.to_string(),
-            cue: None,
-        });
+    pub(crate) fn time_words(&mut self, sheet_id: &SheetId, track: SubtitleTrackId) {
+        self.request_word_times(sheet_id, WordTimes { track, cue: None });
     }
 
-    pub(super) fn update_word_timings(&mut self, track: &str, cue: CueId) {
-        self.request_word_times(WordTimes {
-            track: track.to_string(),
-            cue: Some(cue),
-        });
+    pub(super) fn update_word_timings(
+        &mut self,
+        sheet_id: &SheetId,
+        track: SubtitleTrackId,
+        cue: CueId,
+    ) {
+        self.request_word_times(
+            sheet_id,
+            WordTimes {
+                track,
+                cue: Some(cue),
+            },
+        );
     }
 
-    fn request_word_times(&mut self, target: WordTimes) {
+    fn request_word_times(&mut self, sheet_id: &SheetId, target: WordTimes) {
         if bridge::ask()
             .missing_for_speech(&[&PARAKEET_ULTRA_GGUF])
             .is_empty()
         {
-            self.send("subtitles.time_words", target.params(false));
-            self.export.open_jobs();
+            if let Some(params) = self
+                .project()
+                .and_then(|p| target.params(p, sheet_id, false))
+            {
+                self.send("subtitles.time_words", params);
+                self.export.open_jobs();
+            }
         } else {
             self.text.speech.word_times = Some(target);
         }
     }
 
-    fn word_times_window(&mut self, ctx: &egui::Context) {
-        let Some(target) = self.text.speech.word_times.clone() else {
+    fn word_times_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
+        let Some(target) = self.text.speech.word_times else {
             return;
         };
         let needs = bridge::ask().missing_for_speech(&[&PARAKEET_ULTRA_GGUF]);
@@ -946,8 +948,13 @@ impl Workspace {
         };
         match ask_download(ctx, "word-times-download", &needs, go) {
             Some(true) => {
-                self.send("subtitles.time_words", target.params(true));
-                self.export.open_jobs();
+                if let Some(params) = self
+                    .project()
+                    .and_then(|p| target.params(p, sheet_id, true))
+                {
+                    self.send("subtitles.time_words", params);
+                    self.export.open_jobs();
+                }
                 self.text.speech.word_times = None;
             }
             Some(false) => self.text.speech.word_times = None,
@@ -1022,7 +1029,7 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         s: &Settings,
-        heard: &[String],
+        heard: &[TrackId],
         go: Go,
         from_transcript: bool,
     ) {
@@ -1033,9 +1040,13 @@ impl Workspace {
             true => "in..out",
             false => "start..end",
         };
+        let tracks: Vec<String> = heard
+            .iter()
+            .filter_map(|&id| p.tracks(sheet_id).place_of(id))
+            .collect();
         let mut params = json!({
             "range": range,
-            "tracks": heard,
+            "tracks": tracks,
             "chars": s.chars,
             "lines": s.lines,
             "gap": s.gap,
@@ -1057,7 +1068,11 @@ impl Workspace {
         }
         match &s.onto {
             Onto::Highest => {}
-            Onto::Track(id) => params["track"] = json!(id),
+            Onto::Track(id) => {
+                if let Some(at) = p.subtitle_index_of(sheet_id, *id) {
+                    params["track"] = json!(SubtitleTrack::place(at));
+                }
+            }
             Onto::New => params["track"] = json!(format!("S{}", p.subtitles(sheet_id).len() + 1)),
         }
         if go.download {
@@ -1069,7 +1084,7 @@ impl Workspace {
     }
 
     pub(crate) fn speech_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        self.word_times_window(ctx);
+        self.word_times_window(sheet_id, ctx);
         let Some(mut d) = self.text.speech.dialog.take() else {
             return;
         };
@@ -1098,11 +1113,11 @@ impl Workspace {
             .map_or_else(String::new, |(_, t)| t.clone());
         let s = &mut d.settings;
         if let Onto::Track(id) = &s.onto
-            && p.subtitle_index(sheet_id, id).is_none()
+            && p.subtitle_index_of(sheet_id, *id).is_none()
         {
             s.onto = Onto::Highest;
         }
-        let mut heard: Vec<String> = Vec::new();
+        let mut heard: Vec<TrackId> = Vec::new();
         let mut open = true;
         let (mut create, mut cancel) = (false, false);
         let transcribing = !d.media.is_empty();
@@ -1454,7 +1469,7 @@ impl Workspace {
         sheet_id: &SheetId,
         s: &Settings,
         d: &Dialog,
-        heard: &[String],
+        heard: &[TrackId],
     ) -> (f64, String) {
         if !d.media.is_empty() {
             return (duration(p, &d.media), files(d.media.len()));
