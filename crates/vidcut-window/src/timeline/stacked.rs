@@ -2295,7 +2295,7 @@ impl crate::timeline::TimelineView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_project::model::Settings;
+    use vidcut_project::model::{NextIds, Settings};
 
     fn two_timeline_project() -> (Project, TimelineId, TimelineId) {
         let mut p = Project::new(Settings::default());
@@ -2353,74 +2353,67 @@ mod tests {
 
     #[test]
     fn set_tab_enforces_uniqueness_across_panes() {
+        let mut ids = NextIds::first();
+        let (t1, t2) = (ids.alloc_timeline(), ids.alloc_timeline());
         let mut st = StackedTimelines::default();
-        st.panes
-            .push(StackedPane::new(Some(TimelineId::new(1)), 4.0));
-        st.panes[0].tabs.push(Some(TimelineId::new(2)));
+        st.panes.push(StackedPane::new(Some(t1), 4.0));
+        st.panes[0].tabs.push(Some(t2));
         st.add_pane(None, 4.0);
 
-        let opened = st.set_tab(1, 0, TimelineId::new(2));
-        assert_eq!(opened, Some(TimelineId::new(2)));
-        assert_eq!(st.panes[0].tabs, vec![Some(TimelineId::new(1))]);
-        assert_eq!(st.panes[1].tabs, vec![Some(TimelineId::new(2))]);
+        let opened = st.set_tab(1, 0, t2);
+        assert_eq!(opened, Some(t2));
+        assert_eq!(st.panes[0].tabs, vec![Some(t1)]);
+        assert_eq!(st.panes[1].tabs, vec![Some(t2)]);
         assert_eq!(st.active_pane, 1);
     }
 
     #[test]
     fn move_tab_reorders_within_and_across_panes() {
+        let mut ids = NextIds::first();
+        let (t1, t2, t3, t4) = (
+            ids.alloc_timeline(),
+            ids.alloc_timeline(),
+            ids.alloc_timeline(),
+            ids.alloc_timeline(),
+        );
         let mut st = StackedTimelines::default();
         st.panes.push(StackedPane {
-            tabs: vec![
-                Some(TimelineId::new(1)),
-                Some(TimelineId::new(2)),
-                Some(TimelineId::new(3)),
-            ],
+            tabs: vec![Some(t1), Some(t2), Some(t3)],
             active_tab: 0,
             scroll: 0.0,
             ppf: 4.0,
             rows_lift: 0.0,
         });
         st.move_tab(0, 0, 0, 3);
-        assert_eq!(
-            st.panes[0].tabs,
-            vec![
-                Some(TimelineId::new(2)),
-                Some(TimelineId::new(3)),
-                Some(TimelineId::new(1))
-            ]
-        );
+        assert_eq!(st.panes[0].tabs, vec![Some(t2), Some(t3), Some(t1)]);
         assert_eq!(st.panes[0].active_tab, 2);
 
-        st.add_pane(Some(TimelineId::new(4)), 4.0);
+        st.add_pane(Some(t4), 4.0);
         st.move_tab(0, 1, 1, 0);
-        assert_eq!(
-            st.panes[0].tabs,
-            vec![Some(TimelineId::new(2)), Some(TimelineId::new(1))]
-        );
-        assert_eq!(
-            st.panes[1].tabs,
-            vec![Some(TimelineId::new(3)), Some(TimelineId::new(4))]
-        );
+        assert_eq!(st.panes[0].tabs, vec![Some(t2), Some(t1)]);
+        assert_eq!(st.panes[1].tabs, vec![Some(t3), Some(t4)]);
         assert_eq!(st.active_pane, 1);
         assert_eq!(st.panes[1].active_tab, 0);
     }
 
     #[test]
     fn close_tab_and_close_other_tabs_update_state() {
+        let mut ids = NextIds::first();
+        let (t1, t2, t3) = (
+            ids.alloc_timeline(),
+            ids.alloc_timeline(),
+            ids.alloc_timeline(),
+        );
         let mut st = StackedTimelines::default();
         st.panes.push(StackedPane {
-            tabs: vec![
-                Some(TimelineId::new(1)),
-                Some(TimelineId::new(2)),
-                Some(TimelineId::new(3)),
-            ],
+            tabs: vec![Some(t1), Some(t2), Some(t3)],
             active_tab: 1,
             scroll: 0.0,
             ppf: 4.0,
             rows_lift: 0.0,
         });
         st.close_other_tabs(0, 1);
-        assert_eq!(st.panes[0].tabs, vec![Some(TimelineId::new(2))]);
+        assert_eq!(st.panes[0].tabs, vec![Some(t2)]);
         assert_eq!(st.panes[0].active_tab, 0);
 
         st.close_tab(0, 0);
@@ -2429,15 +2422,16 @@ mod tests {
 
     #[test]
     fn close_pane_refuses_last_pane() {
+        let mut ids = NextIds::first();
+        let (t1, t2) = (ids.alloc_timeline(), ids.alloc_timeline());
         let mut st = StackedTimelines::default();
-        st.panes
-            .push(StackedPane::new(Some(TimelineId::new(1)), 4.0));
+        st.panes.push(StackedPane::new(Some(t1), 4.0));
         assert!(st.close_pane(0).is_err());
 
-        st.add_pane(Some(TimelineId::new(2)), 4.0);
+        st.add_pane(Some(t2), 4.0);
         let next = st.close_pane(1).expect("closes second pane");
         assert_eq!(st.panes.len(), 1);
-        assert_eq!(next, Some(TimelineId::new(1)));
+        assert_eq!(next, Some(t1));
     }
 
     #[test]
@@ -2571,22 +2565,18 @@ mod tests {
 
     #[test]
     fn open_or_focus_honors_tab_when_pane_is_none() {
+        let mut ids = NextIds::first();
+        let (t1, t2) = (ids.alloc_timeline(), ids.alloc_timeline());
         let mut st = StackedTimelines::default();
         st.panes.push(StackedPane {
-            tabs: vec![Some(TimelineId::new(1)), None],
+            tabs: vec![Some(t1), None],
             active_tab: 0,
             scroll: 0.0,
             ppf: 4.0,
             rows_lift: 0.0,
         });
-        assert_eq!(
-            st.open_or_focus(TimelineId::new(2), None, Some(1)),
-            Some(TimelineId::new(2))
-        );
-        assert_eq!(
-            st.panes[0].tabs,
-            vec![Some(TimelineId::new(1)), Some(TimelineId::new(2))]
-        );
+        assert_eq!(st.open_or_focus(t2, None, Some(1)), Some(t2));
+        assert_eq!(st.panes[0].tabs, vec![Some(t1), Some(t2)]);
         assert_eq!(st.panes[0].active_tab, 1);
     }
 

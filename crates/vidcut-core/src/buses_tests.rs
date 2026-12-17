@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
-use vidcut_project::model::{BusId, TrackFormat, TrackOrBus};
+use vidcut_project::model::{BusId, BusOrTrack, TrackFormat};
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
@@ -155,11 +155,11 @@ fn a_track_goes_to_its_bus_by_number_after_a_remove() {
     f.ok(req("bus.remove", json!({"bus": "B2"})));
     let buses = f.editor.project().buses();
     let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 50).unwrap();
-    let ids: Vec<TrackOrBus> = plan.buses.iter().map(|b| b.id.clone()).collect();
+    let ids: Vec<BusOrTrack> = plan.buses.iter().map(|b| b.id).collect();
     assert_eq!(
         (ids, plan.strips[0].outputs.clone()),
         (
-            vec![TrackOrBus::Bus(buses[0].id), TrackOrBus::Bus(buses[1].id)],
+            vec![BusOrTrack::Bus(buses[0].id), BusOrTrack::Bus(buses[1].id)],
             vec![1]
         )
     );

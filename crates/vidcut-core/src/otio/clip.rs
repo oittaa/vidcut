@@ -277,7 +277,7 @@ pub(super) struct Place<'a> {
 
 pub(super) struct Reader<'a> {
     pub fps: Rational,
-    pub next_clip: u64,
+    pub next_id: vidcut_project::model::NextIds,
     pub base: Option<&'a Path>,
     pub(crate) unplayed: Vec<String>,
     pub titles: Vec<String>,
@@ -286,9 +286,7 @@ pub(super) struct Reader<'a> {
 
 impl Reader<'_> {
     fn new_clip(&mut self) -> Result<ClipId> {
-        let id = ClipId::new(self.next_clip);
-        self.next_clip = self.next_clip.checked_add(1).ok_or_else(super::too_large)?;
-        Ok(id)
+        self.next_id.try_alloc_clip().ok_or_else(super::too_large)
     }
 
     pub(super) fn item(&mut self, item: &Value, place: &Place) -> Result<Option<ImportedClip>> {

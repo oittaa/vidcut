@@ -18,7 +18,7 @@ pub(super) struct NoiseDialog {
 }
 
 impl NoiseDialog {
-    fn params(&self) -> (&'static str, Value) {
+    fn params(&self, tracks: Option<&vidcut_project::model::Tracks>) -> (&'static str, Value) {
         let n = &self.settings;
         let settings = json!({
             "on": n.on,
@@ -31,7 +31,7 @@ impl NoiseDialog {
             "dry_wet": n.dry_wet,
             "level_db": n.level_db,
         });
-        self.applies.request("noise_reduction", settings)
+        self.applies.request(tracks, "noise_reduction", settings)
     }
 
     pub(super) fn on_insert(&self) -> bool {
@@ -142,7 +142,8 @@ impl Workspace {
                 .copy_effect(CopiedEffect::NoiseReduction(d.settings));
         }
         if apply {
-            let (method, params) = d.params();
+            let p = self.project_shared();
+            let (method, params) = d.params(p.as_deref().map(|p| p.tracks(sheet_id)));
             self.send(method, params);
         }
         if open && !done && !apply {

@@ -6,7 +6,7 @@ use vidcut_commands::SmartSwitchTracks;
 use vidcut_edit::ops::smart_switch::{heal_group, target_groups};
 use vidcut_project::analysis::Detections;
 use vidcut_project::analysis::Found;
-use vidcut_project::model::{ClipId, TransitionId};
+use vidcut_project::model::ClipId;
 
 fn face_detections(secs: f64, boxes: Vec<Found>) -> Arc<Detections> {
     let steps = (secs * 2.0).ceil() as usize + 1;
@@ -311,9 +311,10 @@ fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
         .clip_mut(0, 1)
         .angle_mut()
         .unwrap() = Some(2);
+    let tid = p.alloc_transition_id();
     let v1 = p.track_mut(&p.open_sheet(), "V1").unwrap();
     v1.transitions.push(vidcut_project::model::Transition {
-        id: TransitionId::new(1),
+        id: tid,
         from: Some(right_v),
         to: None,
         before: 12,

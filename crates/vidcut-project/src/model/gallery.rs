@@ -63,7 +63,7 @@ impl Default for PowerGrades {
     fn default() -> Self {
         Self {
             albums: vec![Album {
-                id: AlbumId::PowerGrade(1),
+                id: AlbumId::powergrade_id(1),
                 name: "PowerGrade 1".into(),
             }],
             stills: Vec::new(),
@@ -83,13 +83,13 @@ impl PowerGrades {
     }
 
     pub fn alloc_album_id(&mut self) -> AlbumId {
-        let id = AlbumId::PowerGrade(self.next_album);
+        let id = AlbumId::powergrade_id(self.next_album);
         self.next_album += 1;
         id
     }
 
     pub fn alloc_still_id(&mut self) -> StillId {
-        let id = StillId::PowerGrade(self.next_still);
+        let id = StillId::powergrade_id(self.next_still);
         self.next_still += 1;
         id
     }

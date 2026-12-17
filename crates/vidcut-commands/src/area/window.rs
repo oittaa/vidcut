@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{
-    AlbumId, ColorGroupId, GeneratorKind, KeyParam, RenderJobId, StillId, TrackOrVca, WindowFind,
+    AlbumId, ColorGroupId, GeneratorKind, KeyParam, RenderJobId, StillId, WindowFind,
 };
 use vidcut_project::time::{DurationSpec, TimeSpec};
 
@@ -17,7 +17,8 @@ use crate::types::{
     AutomationRow, ClipLabel, ClipRef, CurveEdit, CurveHistogram, CurveMode, DynamicTrimMode,
     EditTool, GeneratorSettings, GradePalette, GuiPanel, KeyframeFilter, NodeZoom, OfflineCompare,
     Page, PathTool, PrimariesView, ScreenshotTarget, SoftClipEdit, StackedTimelineAction,
-    TimeRulerUnit, TimecodeDisplay, TimelineOptions, TrimSide, ViewerFrame, ViewerMode, Viewers,
+    TimeRulerUnit, TimecodeDisplay, TimelineOptions, TrackOrBusRef, TrackOrVcaRef, TrimSide,
+    ViewerFrame, ViewerMode, Viewers,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -430,7 +431,7 @@ pub enum WindowCommand {
         /// track, and leaving `track` out or empty switches to Clip mode.
         /// The `pan` and `dynamics` windows also take a bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        track: Option<vidcut_project::model::TrackOrBus>,
+        track: Option<TrackOrBusRef>,
         /// The number of the insert of the `insert` window, from 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         insert: Option<usize>,
@@ -812,7 +813,7 @@ pub enum WindowCommand {
         /// shows, as `{"A1": "fader", "VCA1": "fader"}`. `none` shows the
         /// clips only. A track left out keeps its control.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        tracks: BTreeMap<TrackOrVca, AutomationRow>,
+        tracks: BTreeMap<TrackOrVcaRef, AutomationRow>,
         /// The Pencil: on, a drag on a row draws points. Left out, it
         /// keeps its state.
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -66,11 +66,10 @@ pub(crate) fn planned(
             continue;
         }
         seen.push(t.id);
-        let place = t.place();
         let ducked: Vec<usize> = lanes
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.track == place)
+            .filter(|(_, l)| l.track == t.id)
             .map(|(i, _)| i)
             .collect();
         if ducked.is_empty() {

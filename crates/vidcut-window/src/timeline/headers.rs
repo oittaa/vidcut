@@ -1519,12 +1519,7 @@ impl Workspace {
                 let mut at = child.new_child(egui::UiBuilder::new().max_rect(line));
                 (self.timeline.automation).row_menu(&mut at, t.into(), line.width());
             }
-            self.track_meter(
-                child.painter(),
-                parts.meter,
-                &t.place(),
-                &meters.of(&t.place()),
-            );
+            self.track_meter(child.painter(), parts.meter, &t.place(), &meters.of(t.id));
         }
         self.keep_meters_live(ui.ctx(), &meters.mix);
     }

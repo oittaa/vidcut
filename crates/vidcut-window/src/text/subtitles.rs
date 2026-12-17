@@ -1266,8 +1266,14 @@ impl Workspace {
             self.text.adding = None;
             match result {
                 Ok(r) => {
-                    if let Some(id) = r.result["results"][0]["cue"].as_str()
-                        && let Ok(id) = id.parse()
+                    if let Some(text) = r.result["results"][0]["cue"].as_str()
+                        && let Some(id) = self.project().and_then(|p| {
+                            p.subtitles(sheet_id)
+                                .iter()
+                                .flat_map(|t| t.cues.iter())
+                                .find(|c| c.id.to_string() == text)
+                                .map(|c| c.id)
+                        })
                     {
                         self.open_cue(sheet_id, id);
                         if let Some(d) = &mut self.text.cue_dialog {

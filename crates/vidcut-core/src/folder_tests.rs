@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use vidcut_project::model::{ChangedId, MediaId};
+use vidcut_project::model::ChangedId;
 
 use serde_json::{Value, json};
 
@@ -79,7 +79,7 @@ fn the_folder_bin_goes_into_the_bin_given() {
     ));
     assert_eq!(r.result["bin"], "Projects/shoot");
     assert_eq!(
-        f.editor.project().media(MediaId::new(1)).unwrap().bin,
+        f.editor.project().media.iter().next().unwrap().bin,
         "Projects/shoot"
     );
 }
@@ -115,7 +115,12 @@ fn importing_a_folder_again_adds_only_its_new_files() {
     f.env = std::mem::take(&mut f.env).with("/shoot/b.mp4", media_info(2.0, fps(25), true));
     let r = f.ok(req("media.add_folder", json!({"path": "/shoot"})));
     assert_eq!(r.result["media"], json!(["m1", "m2"]));
-    assert_eq!(r.changes.created, [ChangedId::Media(MediaId::new(2))]);
+    assert_eq!(
+        r.changes.created,
+        [ChangedId::Media(
+            f.editor.project().media.iter().nth(1).unwrap().id
+        )]
+    );
 }
 
 #[test]
@@ -153,7 +158,7 @@ fn numbered_images_come_in_as_one_clip_with_sequence() {
         json!({"path": "/shoot", "sequence": true, "fps": "24"}),
     ));
     assert_eq!(r.result["media"], json!(["m1", "m2"]));
-    let m = f.editor.project().media(MediaId::new(2)).unwrap();
+    let m = f.editor.project().media.iter().nth(1).unwrap();
     assert_eq!(m.name, "img_[0001-0012].png");
     assert_eq!(m.info.video.as_ref().unwrap().fps, fps(24));
 }

@@ -24,11 +24,29 @@ fn ok(ed: &mut Editor, env: &FakeEnv, method: &str, params: Value) -> Value {
 }
 
 fn add_file(ed: &mut Editor, env: &FakeEnv, path: &str) -> MediaId {
-    ok(ed, env, "media.add", json!({ "paths": [path] }))["media"][0]
+    let id = ok(ed, env, "media.add", json!({ "paths": [path] }))["media"][0]
         .as_str()
         .unwrap()
-        .parse()
+        .to_string();
+    ed.project()
+        .media
+        .iter()
+        .find(|m| m.id.to_string() == id)
         .unwrap()
+        .id
+}
+
+fn multicam_clip(ed: &mut Editor, env: &FakeEnv, params: Value) -> TimelineId {
+    let id = ok(ed, env, "multicam.clip", params)["compound"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ed.project()
+        .compounds
+        .iter()
+        .find(|k| k.id.to_string() == id)
+        .unwrap()
+        .id
 }
 
 fn audio_stream(index: usize, channels: u16, tracks: StreamTracks) -> AudioInfo {
@@ -87,13 +105,7 @@ fn multicam_subtracks_use_adaptive_k_and_empty_adaptive_2() {
     for (name, _) in specs {
         ids.push(add_file(&mut ed, &env, name));
     }
-    let made = ok(
-        &mut ed,
-        &env,
-        "multicam.clip",
-        json!({ "media": ids, "sync": "timecode" }),
-    );
-    let cid: TimelineId = made["compound"].as_str().unwrap().parse().unwrap();
+    let cid = multicam_clip(&mut ed, &env, json!({ "media": ids, "sync": "timecode" }));
     let k = ed.project().compound(cid).unwrap();
     let audio: Vec<(TrackFormat, usize)> = k
         .sheet
@@ -146,11 +158,7 @@ fn multicam_source_audio_keeps_homogeneous_and_collapses_mixed_to_mono() {
         add_file(&mut ed, &env, "s51.mov"),
     );
     let layout_of = |ed: &mut Editor, media: Value| {
-        let cid = ok(ed, &env, "multicam.clip", json!({ "media": media }))["compound"]
-            .as_str()
-            .unwrap()
-            .parse::<TimelineId>()
-            .unwrap();
+        let cid = multicam_clip(ed, &env, json!({ "media": media }));
         let k = ed.project().compound(cid).unwrap();
         audio_layout(ed.project(), k)
     };
@@ -213,16 +221,11 @@ fn multicam_reference_audio_copies_angle_one() {
         add_file(&mut ed, &env, "c_st.mov"),
         add_file(&mut ed, &env, "b_nosound.mov"),
     );
-    let ref_id = ok(
+    let ref_id = multicam_clip(
         &mut ed,
         &env,
-        "multicam.clip",
         json!({ "media": [&s51, &st, &nosound], "audio": "reference" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    );
     let ref_k = ed.project().compound(ref_id).unwrap();
     let ref_audio_tracks: Vec<(TrackFormat, Option<MediaId>)> = ref_k
         .sheet
@@ -268,16 +271,11 @@ fn multicam_adaptive_and_all_audio_modes() {
         add_file(&mut ed, &env, "c_st.mov"),
         add_file(&mut ed, &env, "b_nosound.mov"),
     );
-    let adap_id = ok(
+    let adap_id = multicam_clip(
         &mut ed,
         &env,
-        "multicam.clip",
         json!({ "media": [&s51, &st], "audio": "adaptive" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    );
     assert_eq!(
         audio_layout(ed.project(), ed.project().compound(adap_id).unwrap()),
         vec![MulticamTrack {
@@ -286,16 +284,11 @@ fn multicam_adaptive_and_all_audio_modes() {
             channels: vec![0, 1],
         }]
     );
-    let all_id = ok(
+    let all_id = multicam_clip(
         &mut ed,
         &env,
-        "multicam.clip",
         json!({ "media": [&s51, &nosound, &st], "audio": "all" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    );
     assert_eq!(
         audio_layout(ed.project(), ed.project().compound(all_id).unwrap()),
         vec![
@@ -340,16 +333,7 @@ fn multicam_deep_copies_source_markers_to_video_and_audio_subtracks() {
         "markers.add",
         json!({ "media": &id, "at": "40f", "name": "Note", "color": "red" }),
     );
-    let cid = ok(
-        &mut ed,
-        &env,
-        "multicam.clip",
-        json!({ "media": [&id], "name": "MC" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    let cid = multicam_clip(&mut ed, &env, json!({ "media": [&id], "name": "MC" }));
     ok(&mut ed, &env, "markers.remove", json!({ "marker": k1 }));
     ok(
         &mut ed,
@@ -417,16 +401,11 @@ fn multicam_otio_stack_names_channels_and_round_trip() {
     let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
     let a = add_file(&mut ed, &env, "a.mov");
     let b = add_file(&mut ed, &env, "b.mov");
-    let all_id = ok(
+    let all_id = multicam_clip(
         &mut ed,
         &env,
-        "multicam.clip",
         json!({ "media": [&a, &b], "name": "Show", "audio": "all" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    );
     ok(&mut ed, &env, "edit.append", json!({ "compound": &all_id }));
     let doc = export(
         ed.project(),
@@ -527,16 +506,11 @@ fn multicam_adaptive_multistream_plan_routes_streams_to_distinct_slots() {
     );
     let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
     let id = add_file(&mut ed, &env, "m2.mov");
-    let cid = ok(
+    let cid = multicam_clip(
         &mut ed,
         &env,
-        "multicam.clip",
         json!({ "media": [&id], "audio": "adaptive" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    );
     ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
     let plan = vidcut_plan::render::flatten(
         ed.project(),
@@ -572,16 +546,7 @@ fn multicam_direct_audio_track_placement_populates_angle_and_channels() {
     let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
     let a = add_file(&mut ed, &env, "a_nosound.mov");
     let b = add_file(&mut ed, &env, "b_st.mov");
-    let cid = ok(
-        &mut ed,
-        &env,
-        "multicam.clip",
-        json!({ "media": [&a, &b], "audio": "all" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    let cid = multicam_clip(&mut ed, &env, json!({ "media": [&a, &b], "audio": "all" }));
     ok(
         &mut ed,
         &env,
@@ -612,16 +577,7 @@ fn multicam_all_mode_cut_and_switch_preserve_per_angle_audio_tracks() {
     let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
     let a = add_file(&mut ed, &env, "a_st.mov");
     let b = add_file(&mut ed, &env, "b_mono.mov");
-    let cid = ok(
-        &mut ed,
-        &env,
-        "multicam.clip",
-        json!({ "media": [&a, &b], "audio": "all" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    let cid = multicam_clip(&mut ed, &env, json!({ "media": [&a, &b], "audio": "all" }));
     ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
     ok(
         &mut ed,
@@ -717,16 +673,11 @@ fn multicam_otio_unpack_restores_clip_markers_and_decompose_preserves_channels()
         "markers.add",
         json!({ "media": &a, "at": "15f", "name": "Cue" }),
     );
-    let cid = ok(
+    let cid = multicam_clip(
         &mut ed,
         &env,
-        "multicam.clip",
         json!({ "media": [&a, &b], "sync": "in", "name": "Mix" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    );
     ok(&mut ed, &env, "edit.append", json!({ "compound": &cid }));
     let mut doc = export(
         ed.project(),
@@ -794,16 +745,11 @@ fn multicam_source_mixed_uses_outer_mono_format_and_compound_tape_plays_all_stre
     let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
     let a = add_file(&mut ed, &env, "a_m2.mov");
     let b = add_file(&mut ed, &env, "b_mono.mov");
-    let cid = ok(
+    let cid = multicam_clip(
         &mut ed,
         &env,
-        "multicam.clip",
         json!({ "media": [&a, &b], "audio": "source" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    );
     let tape = crate::editor::compound_tape(ed.project(), cid).unwrap();
     let tape_heard: Vec<(u32, Vec<u32>, Vec<u32>)> = tape
         .audio
@@ -849,16 +795,7 @@ fn multicam_source_tracks_patching_respects_audio_layout_and_lead_sound() {
     let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
     let a = add_file(&mut ed, &env, "a_st.mov");
     let b = add_file(&mut ed, &env, "b_mono.mov");
-    let cid = ok(
-        &mut ed,
-        &env,
-        "multicam.clip",
-        json!({ "media": [&a, &b], "audio": "all" }),
-    )["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    let cid = multicam_clip(&mut ed, &env, json!({ "media": [&a, &b], "audio": "all" }));
     ok(
         &mut ed,
         &env,
@@ -906,11 +843,7 @@ fn multicam_copied_markers_rescale_duration_across_fps_and_conform() {
         "markers.add",
         json!({ "media": &id, "at": "3f", "duration": "4f", "name": "Beat" }),
     );
-    let cid = ok(&mut ed, &env, "multicam.clip", json!({ "media": [&id] }))["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    let cid = multicam_clip(&mut ed, &env, json!({ "media": [&id] }));
     let mut clip = ed
         .project()
         .compound(cid)
@@ -945,11 +878,7 @@ fn multicam_five_one_film_preserves_order_and_loudest_match_tie_is_deterministic
     );
     let mut ed = Editor::new(Project::new(Settings::default()), Default::default());
     let id = add_file(&mut ed, &env, "film.mov");
-    let cid = ok(&mut ed, &env, "multicam.clip", json!({ "media": [&id] }))["compound"]
-        .as_str()
-        .unwrap()
-        .parse::<TimelineId>()
-        .unwrap();
+    let cid = multicam_clip(&mut ed, &env, json!({ "media": [&id] }));
     let k = ed.project().compound(cid).unwrap();
     assert_eq!(
         audio_layout(ed.project(), k),

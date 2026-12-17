@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use vidcut_base::error::{Error, Result};
 use vidcut_project::dynamics::{PRESETS, checked, patched_with_user, preset, preset_name};
 use vidcut_project::model::{
-    BusOrTrack, Compressor, DynamicsPreset, Expander, Limiter, Sidechain, TrackDynamics, TrackOrBus,
+    BusOrTrack, Compressor, DynamicsPreset, Expander, Limiter, Sidechain, TrackDynamics,
 };
 use vidcut_project::sound_sets::TrackDynamicsSet;
 
@@ -234,7 +234,7 @@ pub fn delete_user_preset(dir: &Path, name: &str, dry_run: bool) -> Result<PathB
     Ok(path)
 }
 
-fn named_source(set: &TrackDynamicsSet) -> Option<Option<TrackOrBus>> {
+fn named_source(set: &TrackDynamicsSet) -> Option<Option<String>> {
     set.sidechain.as_ref().and_then(|c| c.source.clone())
 }
 
@@ -254,7 +254,7 @@ pub fn check_bus(
     patched_with(old, set, source, true, &presets_dir()).map(|_| ())
 }
 
-pub fn patched_named(set: &TrackDynamicsSet) -> Result<TrackDynamics<TrackOrBus>> {
+pub fn patched_named(set: &TrackDynamicsSet) -> Result<TrackDynamics<String>> {
     patched_with(None, set, named_source(set), false, &presets_dir())
 }
 

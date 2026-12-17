@@ -156,10 +156,10 @@ pub(super) fn try_edit(
                     .monitor
                     .as_ref()
                     .map(|m| match m {
-                        vidcut_project::model::TrackOrBus::Bus(id) => {
+                        vidcut_commands::TrackOrBusRef::Bus(id) => {
                             Ok(vidcut_project::model::BusOrTrack::Bus(*id))
                         }
-                        vidcut_project::model::TrackOrBus::Track(name) => p
+                        vidcut_commands::TrackOrBusRef::Track(name) => p
                             .whole_timeline(id)
                             .and_then(|t| t.sheet.tracks.id_at_place(name))
                             .map(vidcut_project::model::BusOrTrack::Track)

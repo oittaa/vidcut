@@ -53,10 +53,8 @@ impl<T> OneOrMany<T> {
 pub mod or_blank {
     use std::borrow::Cow;
     use std::fmt::Display;
-    use std::str::FromStr;
 
     use serde::{Deserialize, Deserializer, Serializer, de};
-    use vidcut_base::Error;
 
     pub fn serialize<T: Display, S: Serializer>(
         value: &Option<Option<T>>,
@@ -68,7 +66,7 @@ pub mod or_blank {
         }
     }
 
-    pub fn deserialize<'de, T: FromStr<Err = Error>, D: Deserializer<'de>>(
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<Option<T>>, D::Error> {
         let Some(text) = Option::<Cow<str>>::deserialize(deserializer)? else {
@@ -76,8 +74,9 @@ pub mod or_blank {
         };
         match text.is_empty() {
             true => Ok(Some(None)),
-            false => (text.parse().map(|id| Some(Some(id))))
-                .map_err(|e: Error| de::Error::custom(e.message)),
+            false => {
+                T::deserialize(de::value::StrDeserializer::new(&text)).map(|id| Some(Some(id)))
+            }
         }
     }
 }

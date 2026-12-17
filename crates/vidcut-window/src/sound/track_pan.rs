@@ -2,7 +2,7 @@ use eframe::egui::{self, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_project::fader::PAN;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Bus, Project, TrackOrBus, TrackView};
+use vidcut_project::model::{Bus, BusOrTrack, Project, TrackView};
 
 use crate::dialog;
 use crate::number::slider;
@@ -16,12 +16,13 @@ const DOT: f32 = 3.0;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct TrackPanUi {
-    open: Option<TrackOrBus>,
-    dragging: Option<(TrackOrBus, f64)>,
+    open: Option<BusOrTrack>,
+    dragging: Option<(BusOrTrack, f64)>,
 }
 
 pub(super) struct PanOf {
-    id: TrackOrBus,
+    id: BusOrTrack,
+    place: String,
     name: String,
     pan: f64,
     on: Option<bool>,
@@ -32,9 +33,11 @@ pub(super) struct PanOf {
 
 impl PanOf {
     pub(super) fn track(t: TrackView<'_>) -> Self {
+        let place = t.place();
         Self {
-            id: TrackOrBus::Track(t.place()),
-            name: t.name.clone().unwrap_or_else(|| t.place()),
+            id: BusOrTrack::Track(t.id),
+            name: t.name.clone().unwrap_or_else(|| place.clone()),
+            place,
             pan: t.pan,
             on: Some(t.pan_on),
             automated: false,
@@ -59,7 +62,8 @@ impl PanOf {
 
     pub(super) fn bus(b: &Bus) -> Self {
         Self {
-            id: TrackOrBus::Bus(b.id),
+            id: BusOrTrack::Bus(b.id),
+            place: b.id.to_string(),
             name: b.name.clone(),
             pan: b.pan,
             on: None,
@@ -69,22 +73,23 @@ impl PanOf {
         }
     }
 
-    fn of(p: &Project, sheet_id: &SheetId, id: &TrackOrBus) -> Result<Self, String> {
+    fn of(p: &Project, sheet_id: &SheetId, id: BusOrTrack) -> Result<Self, String> {
         match id {
-            TrackOrBus::Bus(bus) => {
-                let b = p.bus(*bus).ok_or_else(|| format!("no bus {bus}"))?;
+            BusOrTrack::Bus(bus) => {
+                let b = p.bus(bus).ok_or_else(|| format!("no bus {bus}"))?;
                 match b.outputs.is_empty() && b.sends.is_empty() {
                     true => Err(format!("{bus} routes to no bus: it has no pan")),
                     false => Ok(Self::bus(&b)),
                 }
             }
-            TrackOrBus::Track(name) => {
+            BusOrTrack::Track(tid) => {
                 let t = p
-                    .track(sheet_id, name)
-                    .ok_or_else(|| format!("no track {name}"))?;
+                    .tracks(sheet_id)
+                    .by_id(tid)
+                    .ok_or_else(|| format!("no track {tid}"))?;
                 match t.has_sound() {
                     true => Ok(Self::track(t)),
-                    false => Err(format!("{name} has no sound")),
+                    false => Err(format!("{} has no sound", t.place())),
                 }
             }
         }
@@ -96,7 +101,7 @@ impl PanOf {
             None => ("bus.set", "bus"),
         };
         let mut params = serde_json::Map::new();
-        params.insert(key.into(), json!(self.id));
+        params.insert(key.into(), json!(self.place));
         if let Value::Object(fields) = fields {
             params.extend(fields);
         }
@@ -147,11 +152,11 @@ fn pan_field(ui: &mut egui::Ui, value: f64) -> Option<f64> {
 }
 
 impl Workspace {
-    pub(crate) fn open_track_pan(&mut self, id: &TrackOrBus) -> Result<(), String> {
+    pub(crate) fn open_track_pan(&mut self, id: BusOrTrack) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
         PanOf::of(&p, &p.open_sheet(), id)?;
         self.sound.track_pan = TrackPanUi {
-            open: Some(id.clone()),
+            open: Some(id),
             dragging: None,
         };
         Ok(())
@@ -193,11 +198,11 @@ impl Workspace {
             let r = r.on_hover_text("Drag To Pan, Double-Click To Open");
             if r.double_clicked() {
                 self.sound.track_pan.dragging = None;
-                let _ = self.open_track_pan(&it.id);
+                let _ = self.open_track_pan(it.id);
             } else if r.dragged() {
                 let moved = f64::from(r.drag_delta().x / half) * *PAN.end();
                 let to = (pan + moved).clamp(*PAN.start(), *PAN.end());
-                self.sound.track_pan.dragging = Some((it.id.clone(), to));
+                self.sound.track_pan.dragging = Some((it.id, to));
             }
             if it.records {
                 if r.dragged() {
@@ -224,13 +229,13 @@ impl Workspace {
     }
 
     pub(crate) fn track_pan_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(id) = self.sound.track_pan.open.clone() else {
+        let Some(id) = self.sound.track_pan.open else {
             return;
         };
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Ok(it) = PanOf::of(&p, sheet_id, &id) else {
+        let Ok(it) = PanOf::of(&p, sheet_id, id) else {
             self.sound.track_pan = TrackPanUi::default();
             return;
         };
@@ -284,7 +289,7 @@ impl Workspace {
             } else if slid {
                 self.put_pan(&it, value);
             } else if sliding {
-                self.sound.track_pan.dragging = Some((id.clone(), value));
+                self.sound.track_pan.dragging = Some((id, value));
             }
         }
         if !open || close {

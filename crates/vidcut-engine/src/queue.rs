@@ -260,11 +260,11 @@ mod tests {
     use super::*;
     use vidcut_project::model::RenderJob;
 
-    fn job(id: &str, out: &str) -> RenderJob {
+    fn job(queue: &[RenderJob], out: &str) -> RenderJob {
         RenderJob {
-            id: id.parse().unwrap(),
+            id: RenderJob::next_id(queue),
             name: None,
-            timeline: vidcut_project::model::TimelineId::new(1),
+            timeline: vidcut_project::model::NextIds::first().alloc_timeline(),
             export: serde_json::from_value(json!({ "output": out })).unwrap(),
             status: None,
         }
@@ -278,11 +278,13 @@ mod tests {
         let empty_path = dir.path().join("empty.vidcut");
 
         let mut a = Project::new(Default::default());
-        a.queue.push(job("r1", "alpha.mp4"));
+        let job_a = job(&a.queue, "alpha.mp4");
+        a.queue.push(job_a);
         vidcut_core::Store::create(&a_path, &a).unwrap();
 
         let mut b = Project::new(Default::default());
-        b.queue.push(job("r1", "beta.mp4"));
+        let job_b = job(&b.queue, "beta.mp4");
+        b.queue.push(job_b);
         vidcut_core::Store::create(&b_path, &b).unwrap();
 
         let empty = Project::new(Default::default());

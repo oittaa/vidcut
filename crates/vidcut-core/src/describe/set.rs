@@ -7,8 +7,7 @@ use super::{Words, db};
 use vidcut_project::duck::{AMOUNT_DB, HOLD_MS, LOOKAHEAD_MS, RECOVERY_MS, RISE_MS, THRESHOLD_DB};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, DynamicZoom, MarkerId, Marks, Media, Picture, Project, SubtitleStyle, Timed, Title,
-    TitleKind,
+    Clip, DynamicZoom, Marks, Media, Picture, Project, SubtitleStyle, Timed, Title, TitleKind,
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
@@ -917,8 +916,8 @@ impl Words<'_> {
     pub(super) fn bus_set(&self) -> String {
         let id = self.text("bus");
         let old = self.project.and_then(|pr| {
-            let bus = serde::Deserialize::deserialize(&self.params["bus"]).ok()?;
-            let b = pr.bus(bus)?;
+            let buses = pr.buses();
+            let b = buses.iter().find(|b| b.id.to_string() == id)?;
             Some(json!({
                 "name": b.name,
                 "format": b.format,
@@ -955,8 +954,7 @@ impl Words<'_> {
     pub(super) fn vca_set(&self) -> String {
         let id = self.text("vca");
         let old = self.project.and_then(|pr| {
-            let vca = serde::Deserialize::deserialize(&self.params["vca"]).ok()?;
-            let v = pr.vca(vca)?;
+            let v = pr.vcas().iter().find(|v| v.id.to_string() == id)?;
             Some(json!({
                 "volume_db": v.volume_db,
                 "muted": v.muted,
@@ -1100,9 +1098,15 @@ impl Words<'_> {
 
     pub(super) fn marker_set(&self, sheet_id: &SheetId) -> String {
         let given = self.text("marker");
-        let id = given.parse::<MarkerId>().ok();
-        let found =
-            (self.project.zip(id)).and_then(|(pr, id)| pr.marker(sheet_id, id).map(|m| (pr, m)));
+        let found = self.project.and_then(|pr| {
+            pr.markers(sheet_id)
+                .iter()
+                .chain(pr.media.iter().flat_map(|m| &m.markers))
+                .chain((pr.tracks(sheet_id).every_clip()).flat_map(|c| &c.clip.markers))
+                .find(|k| k.id.to_string() == given)
+                .map(|m| (pr, m))
+        });
+        let id = found.map(|(_, m)| m.id);
         let media = self.marker_media(&given);
         let clip_at = self.project.and_then(|pr| {
             pr.tracks(sheet_id)

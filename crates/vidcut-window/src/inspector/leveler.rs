@@ -183,7 +183,7 @@ mod tests {
         let mut p = Project::new(Settings::default());
         let id = p.alloc_track_id();
         let mut a1 = Track::new(id, TrackKind::Audio);
-        let make = |id: &str, l: Option<DialogueLeveler>| {
+        let make = |id: ClipId, l: Option<DialogueLeveler>| {
             let mut c: vidcut_project::model::Timed = serde_json::from_value(json!({
                 "id": id, "media": "m1", "start": 0, "duration": 30,
                 "source_in": 0, "video": false, "enabled": true
@@ -199,18 +199,15 @@ mod tests {
             on: false,
             ..switched_on()
         };
+        let (c1, c2, c3) = (p.alloc_clip_id(), p.alloc_clip_id(), p.alloc_clip_id());
         a1.clips = vec![
-            make("c1", None),
-            make("c2", Some(off)),
-            make("c3", Some(switched_on())),
+            make(c1, None),
+            make(c2, Some(off)),
+            make(c3, Some(switched_on())),
         ]
         .into();
         p.tracks_mut(&p.open_sheet()).push(a1);
-        let got = reset_targets(
-            &p,
-            &p.open_sheet(),
-            &[ClipId::new(1), ClipId::new(2), ClipId::new(3)],
-        );
-        assert_eq!(got, vec![ClipId::new(2), ClipId::new(3)]);
+        let got = reset_targets(&p, &p.open_sheet(), &[c1, c2, c3]);
+        assert_eq!(got, vec![c2, c3]);
     }
 }

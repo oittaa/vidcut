@@ -24,11 +24,12 @@ pub(super) fn dissolve(
     after: i64,
 ) -> Project {
     let mut p = f.editor.project().clone();
+    let id = p.alloc_transition_id();
     p.track_mut(&p.open_sheet(), "V1")
         .unwrap()
         .transitions
         .push(vidcut_project::model::Transition {
-            id: TransitionId::new(1),
+            id,
             from,
             to,
             before,
@@ -47,11 +48,12 @@ pub(super) fn cross_fade(
     after: i64,
 ) -> Project {
     let mut p = f.editor.project().clone();
+    let id = p.alloc_transition_id();
     p.track_mut(&p.open_sheet(), "A1")
         .unwrap()
         .transitions
         .push(vidcut_project::model::Transition {
-            id: TransitionId::new(1),
+            id,
             from,
             to,
             before,

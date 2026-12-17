@@ -2,7 +2,7 @@ use eframe::egui::{self, CornerRadius, RichText, Sense, vec2};
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    BUS_CHANNELS_MOST, BUSES_MOST, Bus, BusId, FIRST_BUS, Project, TrackFormat, TrackOrBus,
+    BUS_CHANNELS_MOST, BUSES_MOST, Bus, BusId, BusOrTrack, FIRST_BUS, Project, TrackFormat,
     TrackView,
 };
 
@@ -221,8 +221,8 @@ impl Workspace {
         let now_bus = p.monitor();
         let mon_track = mon_track.and_then(|id| p.tracks(sheet_id).by_id(id));
         let current_id = mon_track
-            .map(|t| TrackOrBus::Track(t.place()))
-            .or_else(|| buses.get(now_bus).map(|b| TrackOrBus::Bus(b.id)));
+            .map(|t| BusOrTrack::Track(t.id))
+            .or_else(|| buses.get(now_bus).map(|b| BusOrTrack::Bus(b.id)));
         let label = match mon_track {
             Some(t) => match &t.name {
                 Some(n) if !n.is_empty() => format!("{} {n}", t.place()),
@@ -235,11 +235,11 @@ impl Workspace {
         if (buses.len() < 2 && tracks.is_empty()) || !p.compound_path.is_empty() {
             return ui.label(label);
         }
-        let mut to: Option<TrackOrBus> = None;
+        let mut to: Option<BusOrTrack> = None;
         let r = ui.menu_button(label, |ui| {
             for b in buses.iter() {
-                let id = TrackOrBus::Bus(b.id);
-                let tick = if current_id.as_ref() == Some(&id) {
+                let id = BusOrTrack::Bus(b.id);
+                let tick = if current_id == Some(id) {
                     egui_phosphor::regular::CHECK
                 } else {
                     "   "
@@ -252,8 +252,8 @@ impl Workspace {
             if !tracks.is_empty() {
                 ui.separator();
                 for t in &tracks {
-                    let id = TrackOrBus::Track(t.place());
-                    let tick = if current_id.as_ref() == Some(&id) {
+                    let id = BusOrTrack::Track(t.id);
+                    let tick = if current_id == Some(id) {
                         egui_phosphor::regular::CHECK
                     } else {
                         "   "
@@ -269,8 +269,11 @@ impl Workspace {
                 }
             }
         });
-        if let Some(target) = to.filter(|id| current_id.as_ref() != Some(id)) {
-            self.send("timeline.set", json!({ "monitor": target }));
+        if let Some(target) = to.filter(|id| current_id != Some(*id)) {
+            self.send(
+                "timeline.set",
+                json!({ "monitor": target.place(p.tracks(sheet_id)) }),
+            );
         }
         r.response
     }

@@ -361,7 +361,7 @@ pub(super) struct Joined<'a> {
     groups: HashMap<ColorGroupId, ColorGroupId>,
     compounds: HashMap<String, TimelineId>,
     nested: HashMap<TimelineId, &'a Timeline>,
-    strips: Strips<vidcut_project::model::TrackOrBus>,
+    strips: Strips<String>,
     clips: HashMap<ClipId, ClipId>,
     unshared: bool,
     lost: BTreeSet<&'static str>,
@@ -586,7 +586,7 @@ impl<'a> Joined<'a> {
     fn dress(
         &mut self,
         p: &mut Project,
-        (id, named): (TimelineId, Strips<vidcut_project::model::TrackOrBus>),
+        (id, named): (TimelineId, Strips<String>),
         source: &Timeline,
         (from, to): (Rational, Rational),
     ) {
@@ -1906,11 +1906,8 @@ mod tests {
         let mut p = f.editor.project().clone();
         p.set_open_fps(Rational::new(50, 1).unwrap());
         let mut kept = otio::import(&doc, None).unwrap();
-        let ids: MediaIds = kept
-            .clips
-            .iter()
-            .map(|c| (media_key(c), MediaId::new(1)))
-            .collect();
+        let m1 = p.media.iter().next().unwrap().id;
+        let ids: MediaIds = kept.clips.iter().map(|c| (media_key(c), m1)).collect();
         frames_kept(&p, &mut kept, &ids);
         let a1_kept = kept.tracks.iter().find(|t| t.id == "A1").unwrap();
         assert_eq!(a1_kept.automation.fader[0].frame, 10);

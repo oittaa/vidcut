@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 use std::fmt;
-use std::str::FromStr;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::{self, Visitor};
@@ -69,33 +68,79 @@ impl<T> Visitor<'_> for Either<T> {
 
 macro_rules! numbered {
     ($(#[$doc:meta])* $name:ident, $prefix:literal, $missing:literal) => {
+        numbered!(
+            @impl $(#[$doc])* $name,
+            $prefix,
+            concat!("^", $prefix, "[0-9]+$"),
+            concat!("an id like ", $prefix, "12"),
+            |_| true,
+            $missing,
+            ""
+        );
+    };
+    ($(#[$doc:meta])* $name:ident, $prefix:literal, min 1, $missing:literal) => {
+        numbered!(
+            @impl $(#[$doc])* $name,
+            $prefix,
+            concat!("^", $prefix, "[1-9][0-9]*$"),
+            concat!("an id like ", $prefix, "1"),
+            |n| n >= 1,
+            $missing,
+            ""
+        );
+    };
+    ($(#[$doc:meta])* $name:ident, $prefix:literal, range 1..=$most:ident, $missing:literal, $suffix:literal) => {
+        numbered!(
+            @impl $(#[$doc])* $name,
+            $prefix,
+            concat!("^", $prefix, "[1-9][0-9]*$"),
+            concat!("an id like ", $prefix, "1"),
+            |n| (1..=$most as u64).contains(&n),
+            $missing,
+            $suffix
+        );
+    };
+    (@impl $(#[$doc:meta])* $name:ident, $prefix:literal, $pattern:expr, $expect:expr, $ok:expr, $missing:literal, $suffix:literal) => {
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $name(u64);
 
         impl $name {
-            pub const fn new(number: u64) -> Self {
+            #[allow(dead_code)]
+            pub(crate) const fn new(number: u64) -> Self {
                 Self(number)
             }
 
-            pub const fn number(self) -> u64 {
+            #[allow(dead_code)]
+            pub(crate) const fn number(self) -> u64 {
                 self.0
+            }
+
+            fn checked(n: u64) -> Result<Self, Error> {
+                let ok: fn(u64) -> bool = $ok;
+                match ok(n) {
+                    true => Ok(Self(n)),
+                    false => Err(Error::not_found(format!(
+                        concat!($missing, $prefix, "{}", $suffix),
+                        n
+                    ))),
+                }
+            }
+
+            pub(crate) fn parse(text: &str) -> Result<Self, Error> {
+                let ok: fn(u64) -> bool = $ok;
+                number(text, $prefix)
+                    .filter(|&n| ok(n))
+                    .map(Self)
+                    .ok_or_else(|| {
+                        Error::not_found(format!(concat!($missing, "{}", $suffix), text))
+                    })
             }
         }
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(f, concat!($prefix, "{}"), self.0)
-            }
-        }
-
-        impl FromStr for $name {
-            type Err = Error;
-
-            fn from_str(text: &str) -> Result<Self, Error> {
-                number(text, $prefix)
-                    .map(Self)
-                    .ok_or_else(|| Error::not_found(format!(concat!($missing, "{}"), text)))
             }
         }
 
@@ -110,11 +155,7 @@ macro_rules! numbered {
 
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let either = Either(
-                    |n| Ok(Self(n)),
-                    <Self as FromStr>::from_str,
-                    concat!("an id like ", $prefix, "12"),
-                );
+                let either = Either(Self::checked, Self::parse, $expect);
                 match deserializer.is_human_readable() {
                     true => deserializer.deserialize_any(either),
                     false => deserializer.deserialize_u64(either),
@@ -132,7 +173,7 @@ macro_rules! numbered {
             }
 
             fn json_schema(_: &mut SchemaGenerator) -> Schema {
-                json_schema!({ "type": "string", "pattern": concat!("^", $prefix, "[0-9]+$") })
+                json_schema!({ "type": "string", "pattern": $pattern })
             }
         }
     };
@@ -142,43 +183,45 @@ macro_rules! numbered_two {
     ($(#[$doc:meta])* $name:ident, $a:ident $pa:literal, $b:ident $pb:literal, $missing:literal) => {
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub enum $name {
-            $a(u64),
-            $b(u64),
-        }
+        pub struct $name(bool, u64);
 
         impl $name {
-            pub fn project(self) -> Option<u64> {
-                match self {
-                    Self::$a(n) => Some(n),
-                    Self::$b(_) => None,
+            pub(crate) const fn project_id(number: u64) -> Self {
+                Self(false, number)
+            }
+
+            pub(crate) const fn powergrade_id(number: u64) -> Self {
+                Self(true, number)
+            }
+
+            #[allow(dead_code)]
+            pub(crate) const fn project(self) -> Option<u64> {
+                match self.0 {
+                    false => Some(self.1),
+                    true => None,
                 }
             }
 
-            pub fn powergrade(self) -> Option<u64> {
-                match self {
-                    Self::$b(n) => Some(n),
-                    Self::$a(_) => None,
+            pub(crate) const fn powergrade(self) -> Option<u64> {
+                match self.0 {
+                    true => Some(self.1),
+                    false => None,
                 }
+            }
+
+            pub(crate) fn parse(text: &str) -> Result<Self, Error> {
+                (number(text, $pa).map(Self::project_id))
+                    .or_else(|| number(text, $pb).map(Self::powergrade_id))
+                    .ok_or_else(|| Error::not_found(format!(concat!($missing, "{}"), text)))
             }
         }
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                match self {
-                    Self::$a(n) => write!(f, concat!($pa, "{}"), n),
-                    Self::$b(n) => write!(f, concat!($pb, "{}"), n),
+                match self.0 {
+                    false => write!(f, concat!($pa, "{}"), self.1),
+                    true => write!(f, concat!($pb, "{}"), self.1),
                 }
-            }
-        }
-
-        impl FromStr for $name {
-            type Err = Error;
-
-            fn from_str(text: &str) -> Result<Self, Error> {
-                (number(text, $pa).map(Self::$a))
-                    .or_else(|| number(text, $pb).map(Self::$b))
-                    .ok_or_else(|| Error::not_found(format!(concat!($missing, "{}"), text)))
             }
         }
 
@@ -191,7 +234,7 @@ macro_rules! numbered_two {
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
                 let text = Cow::<str>::deserialize(deserializer)?;
-                text.parse().map_err(|e: Error| de::Error::custom(e.message))
+                Self::parse(&text).map_err(|e| de::Error::custom(e.message))
             }
         }
 
@@ -242,78 +285,24 @@ numbered!(
 
 numbered!(SubtitleTrackId, "st", "no subtitle track ");
 
-/// A bus id, from 1. Text is `B<N>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct BusId(u64);
+numbered!(
+    /// A bus id, from 1. Text is `B<N>`.
+    BusId,
+    "B",
+    min 1,
+    "no bus "
+);
 
 pub const FIRST_BUS: BusId = BusId(1);
 
-impl BusId {
-    pub(crate) const fn new(number: u64) -> Self {
-        Self(number)
-    }
-
-    pub(crate) const fn number(self) -> u64 {
-        self.0
-    }
-
-    fn checked(number: u64) -> Result<Self, Error> {
-        match number >= 1 {
-            true => Ok(Self(number)),
-            false => Err(Error::not_found(format!("no bus B{number}"))),
-        }
-    }
-
-    fn parse(text: &str) -> Result<Self, Error> {
-        number(text, "B")
-            .filter(|&n| n >= 1)
-            .map(Self)
-            .ok_or_else(|| Error::not_found(format!("no bus {text}")))
-    }
-}
-
-impl fmt::Display for BusId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "B{}", self.0)
-    }
-}
-
-impl Serialize for BusId {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match serializer.is_human_readable() {
-            true => serializer.collect_str(self),
-            false => serializer.serialize_u64(self.0),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for BusId {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let either = Either(Self::checked, Self::parse, "a bus id like B1");
-        match deserializer.is_human_readable() {
-            true => deserializer.deserialize_any(either),
-            false => deserializer.deserialize_u64(either),
-        }
-    }
-}
-
-impl JsonSchema for BusId {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "BusId".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({ "type": "string", "pattern": "^B[1-9][0-9]*$" })
-    }
-}
-
-/// A VCA id, from 1 to 128. Text is `VCA<N>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct VcaId(u64);
+numbered!(
+    /// A VCA id, from 1 to 128. Text is `VCA<N>`.
+    VcaId,
+    "VCA",
+    range 1..=VCAS_MOST,
+    "no VCA ",
+    ": the VCAs are VCA1 to VCA128"
+);
 
 pub const FIRST_VCA: VcaId = VcaId(1);
 
@@ -331,85 +320,96 @@ impl VcaId {
         let end = (highest + 1).clamp(min_listed, VCAS_MOST) as u64;
         (1..=end).map(Self)
     }
+}
 
-    fn checked(number: u64) -> Result<Self, Error> {
-        match (1..=VCAS_MOST as u64).contains(&number) {
-            true => Ok(Self(number)),
-            false => Err(Error::not_found(format!(
-                "no VCA VCA{number}: the VCAs are VCA1 to VCA{VCAS_MOST}"
-            ))),
+/// An audio track (`TrackId`) or VCA (`VcaId`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TrackOrVca {
+    Track(TrackId),
+    Vca(VcaId),
+}
+
+impl TrackOrVca {
+    pub fn is_vca(self) -> bool {
+        matches!(self, Self::Vca(_))
+    }
+
+    pub fn track(self) -> Option<TrackId> {
+        match self {
+            Self::Track(id) => Some(id),
+            Self::Vca(_) => None,
         }
     }
 
-    fn parse(text: &str) -> Result<Self, Error> {
-        number(text, "VCA")
-            .filter(|n| (1..=VCAS_MOST as u64).contains(n))
-            .map(Self)
-            .ok_or_else(|| {
-                Error::not_found(format!(
-                    "no VCA {text}: the VCAs are VCA1 to VCA{VCAS_MOST}"
-                ))
-            })
-    }
-}
-
-impl fmt::Display for VcaId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "VCA{}", self.0)
-    }
-}
-
-impl Serialize for VcaId {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match serializer.is_human_readable() {
-            true => serializer.collect_str(self),
-            false => serializer.serialize_u64(self.0),
+    pub fn vca(self) -> Option<VcaId> {
+        match self {
+            Self::Vca(id) => Some(id),
+            Self::Track(_) => None,
         }
     }
-}
 
-impl<'de> Deserialize<'de> for VcaId {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let either = Either(Self::checked, Self::parse, "a VCA id like VCA1");
-        match deserializer.is_human_readable() {
-            true => deserializer.deserialize_any(either),
-            false => deserializer.deserialize_u64(either),
+    pub fn place(self, tracks: &super::Tracks) -> String {
+        match self {
+            Self::Track(id) => tracks.place_of(id).unwrap_or_else(|| id.to_string()),
+            Self::Vca(id) => id.to_string(),
         }
     }
 }
 
-impl JsonSchema for VcaId {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "VcaId".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({ "type": "string", "pattern": "^VCA[1-9][0-9]*$" })
+impl From<TrackId> for TrackOrVca {
+    fn from(id: TrackId) -> Self {
+        Self::Track(id)
     }
 }
 
-/// A Mixer strip: a track place (`A1`), a bus (`B2`) or a VCA (`VCA1`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+impl From<VcaId> for TrackOrVca {
+    fn from(id: VcaId) -> Self {
+        Self::Vca(id)
+    }
+}
+
+/// A Mixer strip: a track (`TrackId`), a bus (`BusId`) or a VCA (`VcaId`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Strip {
-    Track(String),
+    Track(TrackId),
     Bus(BusId),
     Vca(VcaId),
 }
 
 impl Strip {
-    pub fn track(place: impl Into<String>) -> Self {
-        Self::Track(place.into())
-    }
-
-    pub fn vca(&self) -> Option<VcaId> {
+    pub fn track(self) -> Option<TrackId> {
         match self {
-            Self::Vca(id) => Some(*id),
+            Self::Track(id) => Some(id),
             _ => None,
         }
+    }
+
+    pub fn bus(self) -> Option<BusId> {
+        match self {
+            Self::Bus(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn vca(self) -> Option<VcaId> {
+        match self {
+            Self::Vca(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn place(self, tracks: &super::Tracks) -> String {
+        match self {
+            Self::Track(id) => tracks.place_of(id).unwrap_or_else(|| id.to_string()),
+            Self::Bus(id) => id.to_string(),
+            Self::Vca(id) => id.to_string(),
+        }
+    }
+}
+
+impl From<TrackId> for Strip {
+    fn from(id: TrackId) -> Self {
+        Self::Track(id)
     }
 }
 
@@ -420,234 +420,6 @@ impl From<BusId> for Strip {
 }
 
 impl From<VcaId> for Strip {
-    fn from(id: VcaId) -> Self {
-        Self::Vca(id)
-    }
-}
-
-impl fmt::Display for Strip {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Track(name) => f.write_str(name),
-            Self::Bus(id) => id.fmt(f),
-            Self::Vca(id) => id.fmt(f),
-        }
-    }
-}
-
-impl Serialize for Strip {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for Strip {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = Cow::<str>::deserialize(deserializer)?;
-        if let Ok(id) = VcaId::parse(&text) {
-            return Ok(Self::Vca(id));
-        }
-        if let Ok(id) = BusId::parse(&text) {
-            return Ok(Self::Bus(id));
-        }
-        Ok(Self::Track(text.into_owned()))
-    }
-}
-
-impl JsonSchema for Strip {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "Strip".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({ "type": "string" })
-    }
-}
-
-/// An audio track place (`A1`) or a bus (`B2`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum TrackOrBus {
-    Track(String),
-    Bus(BusId),
-}
-
-impl TrackOrBus {
-    pub fn track(place: impl Into<String>) -> Self {
-        Self::Track(place.into())
-    }
-
-    pub fn bus(&self) -> Option<BusId> {
-        match self {
-            Self::Bus(id) => Some(*id),
-            Self::Track(_) => None,
-        }
-    }
-
-    pub fn is_bus(&self) -> bool {
-        matches!(self, Self::Bus(_))
-    }
-}
-
-impl From<BusId> for TrackOrBus {
-    fn from(id: BusId) -> Self {
-        Self::Bus(id)
-    }
-}
-
-impl fmt::Display for TrackOrBus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Track(name) => f.write_str(name),
-            Self::Bus(id) => id.fmt(f),
-        }
-    }
-}
-
-impl Serialize for TrackOrBus {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for TrackOrBus {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = Cow::<str>::deserialize(deserializer)?;
-        Ok(match BusId::parse(&text) {
-            Ok(id) => Self::Bus(id),
-            Err(_) => Self::Track(text.into_owned()),
-        })
-    }
-}
-
-impl JsonSchema for TrackOrBus {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "TrackOrBus".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({ "type": "string" })
-    }
-}
-
-/// An audio track place (`A1`) or a VCA (`VCA1`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum TrackOrVca {
-    Track(String),
-    Vca(VcaId),
-}
-
-impl TrackOrVca {
-    pub fn track(place: impl Into<String>) -> Self {
-        Self::Track(place.into())
-    }
-
-    pub fn is_vca(&self) -> bool {
-        matches!(self, Self::Vca(_))
-    }
-}
-
-impl From<VcaId> for TrackOrVca {
-    fn from(id: VcaId) -> Self {
-        Self::Vca(id)
-    }
-}
-
-impl fmt::Display for TrackOrVca {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Track(name) => f.write_str(name),
-            Self::Vca(id) => id.fmt(f),
-        }
-    }
-}
-
-impl Serialize for TrackOrVca {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for TrackOrVca {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = Cow::<str>::deserialize(deserializer)?;
-        Ok(match VcaId::parse(&text) {
-            Ok(id) => Self::Vca(id),
-            Err(_) => Self::Track(text.into_owned()),
-        })
-    }
-}
-
-impl JsonSchema for TrackOrVca {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "TrackOrVca".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({ "type": "string" })
-    }
-}
-
-/// A resolved audio track (`TrackId`) or VCA (`VcaId`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum TrackOrVcaId {
-    Track(TrackId),
-    Vca(VcaId),
-}
-
-impl TrackOrVcaId {
-    pub fn shown(self, tracks: &super::Tracks) -> TrackOrVca {
-        match self {
-            Self::Track(id) => TrackOrVca::Track(tracks.place_of(id).unwrap_or_default()),
-            Self::Vca(id) => TrackOrVca::Vca(id),
-        }
-    }
-}
-
-impl From<TrackId> for TrackOrVcaId {
-    fn from(id: TrackId) -> Self {
-        Self::Track(id)
-    }
-}
-
-impl From<VcaId> for TrackOrVcaId {
-    fn from(id: VcaId) -> Self {
-        Self::Vca(id)
-    }
-}
-
-/// A resolved Mixer strip: a track (`TrackId`), a bus (`BusId`) or a VCA (`VcaId`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum StripId {
-    Track(TrackId),
-    Bus(BusId),
-    Vca(VcaId),
-}
-
-impl From<TrackId> for StripId {
-    fn from(id: TrackId) -> Self {
-        Self::Track(id)
-    }
-}
-
-impl From<BusId> for StripId {
-    fn from(id: BusId) -> Self {
-        Self::Bus(id)
-    }
-}
-
-impl From<VcaId> for StripId {
     fn from(id: VcaId) -> Self {
         Self::Vca(id)
     }
@@ -864,22 +636,20 @@ pub enum KeyHolder {
     Cue(CueId),
 }
 
+impl KeyHolder {
+    fn parse(text: &str) -> Result<Self, Error> {
+        match text.starts_with('q') {
+            true => CueId::parse(text).map(Self::Cue),
+            false => ClipId::parse(text).map(Self::Clip),
+        }
+    }
+}
+
 impl fmt::Display for KeyHolder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Clip(id) => id.fmt(f),
             Self::Cue(id) => id.fmt(f),
-        }
-    }
-}
-
-impl FromStr for KeyHolder {
-    type Err = Error;
-
-    fn from_str(text: &str) -> Result<Self, Error> {
-        match text.starts_with('q') {
-            true => text.parse().map(Self::Cue),
-            false => text.parse().map(Self::Clip),
         }
     }
 }
@@ -893,8 +663,7 @@ impl Serialize for KeyHolder {
 impl<'de> Deserialize<'de> for KeyHolder {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = Cow::<str>::deserialize(deserializer)?;
-        text.parse()
-            .map_err(|e: Error| de::Error::custom(e.message))
+        Self::parse(&text).map_err(|e| de::Error::custom(e.message))
     }
 }
 
@@ -909,6 +678,21 @@ pub enum ChangedId {
     Cue(CueId),
     Still(StillId),
     Timeline(TimelineId),
+}
+
+impl ChangedId {
+    fn parse(text: &str) -> Result<Self, Error> {
+        (AlbumId::parse(text).map(Self::Album).ok())
+            .or_else(|| ColorGroupId::parse(text).map(Self::ColorGroup).ok())
+            .or_else(|| ClipId::parse(text).map(Self::Clip).ok())
+            .or_else(|| SyncGroupId::parse(text).map(Self::SyncGroup).ok())
+            .or_else(|| MarkerId::parse(text).map(Self::Marker).ok())
+            .or_else(|| MediaId::parse(text).map(Self::Media).ok())
+            .or_else(|| CueId::parse(text).map(Self::Cue).ok())
+            .or_else(|| StillId::parse(text).map(Self::Still).ok())
+            .or_else(|| TimelineId::parse(text).map(Self::Timeline).ok())
+            .ok_or_else(|| Error::usage(format!("{text} is not the id of a changed item")))
+    }
 }
 
 impl fmt::Display for ChangedId {
@@ -927,23 +711,6 @@ impl fmt::Display for ChangedId {
     }
 }
 
-impl FromStr for ChangedId {
-    type Err = Error;
-
-    fn from_str(text: &str) -> Result<Self, Error> {
-        (text.parse().map(Self::Album).ok())
-            .or_else(|| text.parse().map(Self::ColorGroup).ok())
-            .or_else(|| text.parse().map(Self::Clip).ok())
-            .or_else(|| text.parse().map(Self::SyncGroup).ok())
-            .or_else(|| text.parse().map(Self::Marker).ok())
-            .or_else(|| text.parse().map(Self::Media).ok())
-            .or_else(|| text.parse().map(Self::Cue).ok())
-            .or_else(|| text.parse().map(Self::Still).ok())
-            .or_else(|| text.parse().map(Self::Timeline).ok())
-            .ok_or_else(|| Error::usage(format!("{text} is not the id of a changed item")))
-    }
-}
-
 impl Serialize for ChangedId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
@@ -953,8 +720,7 @@ impl Serialize for ChangedId {
 impl<'de> Deserialize<'de> for ChangedId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = Cow::<str>::deserialize(deserializer)?;
-        text.parse()
-            .map_err(|e: Error| de::Error::custom(e.message))
+        Self::parse(&text).map_err(|e| de::Error::custom(e.message))
     }
 }
 
@@ -978,22 +744,20 @@ pub enum PoolItemId {
     Timeline(TimelineId),
 }
 
+impl PoolItemId {
+    fn parse(text: &str) -> Result<Self, Error> {
+        (number(text, "m").map(|n| Self::Media(MediaId(n))))
+            .or_else(|| number(text, "t").map(|n| Self::Timeline(TimelineId(n))))
+            .ok_or_else(|| Error::not_found(format!("no media or timeline {text}")))
+    }
+}
+
 impl fmt::Display for PoolItemId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Media(id) => id.fmt(f),
             Self::Timeline(id) => id.fmt(f),
         }
-    }
-}
-
-impl FromStr for PoolItemId {
-    type Err = Error;
-
-    fn from_str(text: &str) -> Result<Self, Error> {
-        (number(text, "m").map(|n| Self::Media(MediaId(n))))
-            .or_else(|| number(text, "t").map(|n| Self::Timeline(TimelineId(n))))
-            .ok_or_else(|| Error::not_found(format!("no media or timeline {text}")))
     }
 }
 
@@ -1006,8 +770,7 @@ impl Serialize for PoolItemId {
 impl<'de> Deserialize<'de> for PoolItemId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = Cow::<str>::deserialize(deserializer)?;
-        text.parse()
-            .map_err(|e: Error| de::Error::custom(e.message))
+        Self::parse(&text).map_err(|e| de::Error::custom(e.message))
     }
 }
 

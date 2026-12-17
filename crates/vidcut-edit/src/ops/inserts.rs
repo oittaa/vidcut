@@ -2,8 +2,7 @@ use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::inserts::INSERTS_MOST;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    AudioPlugin, Bus, BusOrTrack, Insert, InsertEffect, Project, TrackFormat, TrackKind,
-    TrackOrBus, TrackView,
+    AudioPlugin, Bus, BusOrTrack, Insert, InsertEffect, Project, TrackFormat, TrackKind, TrackView,
 };
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::sound_sets::{AudioPluginSet, NoiseReductionSet, ReverbSet};
@@ -53,14 +52,14 @@ fn strip_mut<'a>(
     }
 }
 
-fn place(id: &TrackOrBus, inserts: &[Insert], n: usize) -> Result<usize> {
+fn place(id: &str, inserts: &[Insert], n: usize) -> Result<usize> {
     match (1..=inserts.len()).contains(&n) {
         true => Ok(n - 1),
         false => Err(Error::not_found(format!("{id} has no insert {n}"))),
     }
 }
 
-fn slot(id: &TrackOrBus, inserts: &[Insert], at: Option<usize>) -> Result<usize> {
+fn slot(id: &str, inserts: &[Insert], at: Option<usize>) -> Result<usize> {
     let len = inserts.len();
     match at {
         None => Ok(len),
@@ -72,7 +71,7 @@ fn slot(id: &TrackOrBus, inserts: &[Insert], at: Option<usize>) -> Result<usize>
     }
 }
 
-fn room(id: &TrackOrBus, inserts: &[Insert], bus: bool) -> Result<()> {
+fn room(id: &str, inserts: &[Insert], bus: bool) -> Result<()> {
     let what = if bus { "bus" } else { "track" };
     match inserts.len() < INSERTS_MOST {
         true => Ok(()),
@@ -141,7 +140,7 @@ pub fn add(
     if effect == InsertEffect::Plugin {
         return Err(Error::usage("give `plugin` with `effect: plugin`"));
     }
-    let name = track.shown(p.tracks(sheet_id));
+    let name = track.place(p.tracks(sheet_id));
     let (inserts, format, bus) = strip_mut(p, sheet_id, track)?;
     room(&name, inserts, bus)?;
     let k = slot(&name, inserts, at)?;
@@ -161,7 +160,7 @@ pub fn add_plugin(
     if let Some(why) = vidcut_project::plugins::problem(&plugin) {
         return Err(Error::invalid(why));
     }
-    let name = track.shown(p.tracks(sheet_id));
+    let name = track.place(p.tracks(sheet_id));
     let (inserts, format, bus) = strip_mut(p, sheet_id, track)?;
     room(&name, inserts, bus)?;
     let k = slot(&name, inserts, at)?;
@@ -187,7 +186,7 @@ pub fn set(
             "give only one of noise_reduction, reverb or plugin",
         ));
     }
-    let name = track.shown(p.tracks(sheet_id));
+    let name = track.place(p.tracks(sheet_id));
     let (inserts, format, _) = strip_mut(p, sheet_id, track)?;
     let k = place(&name, inserts, n)?;
     let mut next = match change.effect {
@@ -221,12 +220,7 @@ pub fn set(
     Ok(())
 }
 
-fn apply_settings(
-    start: Insert,
-    track: &TrackOrBus,
-    n: usize,
-    change: &InsertChange,
-) -> Result<Insert> {
+fn apply_settings(start: Insert, track: &str, n: usize, change: &InsertChange) -> Result<Insert> {
     match (
         start,
         &change.noise_reduction,
@@ -269,7 +263,7 @@ fn apply_settings(
 }
 
 pub fn remove(p: &mut Project, sheet_id: &SheetId, track: BusOrTrack, n: usize) -> Result<()> {
-    let name = track.shown(p.tracks(sheet_id));
+    let name = track.place(p.tracks(sheet_id));
     let (inserts, _, _) = strip_mut(p, sheet_id, track)?;
     let k = place(&name, inserts, n)?;
     inserts.remove(k);
@@ -290,7 +284,7 @@ pub fn moved(
             "cannot move an insert between a track and a bus",
         ));
     }
-    let name = track.shown(p.tracks(sheet_id));
+    let name = track.place(p.tracks(sheet_id));
     let (inserts, format, bus) = strip_mut(p, sheet_id, track)?;
     let k = place(&name, inserts, n)?;
     let insert = inserts[k].clone();
@@ -308,7 +302,7 @@ pub fn moved(
         inserts.insert(at, insert);
         return Ok(());
     }
-    let dest_name = dest.shown(p.tracks(sheet_id));
+    let dest_name = dest.place(p.tracks(sheet_id));
     let (dst_inserts, dst_format, dst_bus) = strip_mut(p, sheet_id, dest)?;
     room(&dest_name, dst_inserts, dst_bus)?;
     let at = slot(&dest_name, dst_inserts, to)?;

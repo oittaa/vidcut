@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use vidcut_project::equalizer::track as equalizer;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    AudioPlugin, Bus, ClipId, EffectsOrder, Insert, InsertEffect, NoiseReduction, Project, Reverb,
-    Sidechain, Strip, TrackDynamics, TrackEqualizer, TrackOrBus, TrackView, Tracks,
+    AudioPlugin, Bus, BusOrTrack, ClipId, EffectsOrder, Insert, InsertEffect, NoiseReduction,
+    Project, Reverb, Sidechain, Strip, TrackDynamics, TrackEqualizer, TrackView, Tracks,
 };
 
 use super::track_leveler::ON;
@@ -20,20 +20,34 @@ const EFFECTS: [InsertEffect; 2] = [InsertEffect::NoiseReduction, InsertEffect::
 pub(crate) enum Applies {
     Clips(Vec<ClipId>),
     Insert {
-        track: TrackOrBus,
+        track: BusOrTrack,
         n: usize,
         was: Vec<Insert>,
     },
 }
 
 impl Applies {
-    pub(crate) fn request(&self, key: &str, settings: Value) -> (&'static str, Value) {
+    pub(crate) fn request(
+        &self,
+        tracks: Option<&Tracks>,
+        key: &str,
+        settings: Value,
+    ) -> (&'static str, Value) {
         match self {
             Self::Clips(clips) => ("clip.set", json!({ "clips": clips, key: settings })),
-            Self::Insert { track, n, .. } => (
-                "insert.set",
-                json!({ "track": track, "insert": n, key: settings }),
-            ),
+            Self::Insert { track, n, .. } => {
+                let place = match tracks {
+                    Some(tracks) => track.place(tracks),
+                    None => match track {
+                        BusOrTrack::Bus(id) => id.to_string(),
+                        BusOrTrack::Track(id) => id.to_string(),
+                    },
+                };
+                (
+                    "insert.set",
+                    json!({ "track": place, "insert": n, key: settings }),
+                )
+            }
         }
     }
 
@@ -42,8 +56,8 @@ impl Applies {
             return false;
         };
         let Some(now) = p.and_then(|p| match track {
-            TrackOrBus::Track(name) => p.track(sheet_id, name).map(|t| t.inserts.clone()),
-            TrackOrBus::Bus(id) => p.bus(*id).map(|b| b.inserts),
+            BusOrTrack::Track(id) => p.tracks(sheet_id).by_id(*id).map(|t| t.inserts.clone()),
+            BusOrTrack::Bus(id) => p.bus(*id).map(|b| b.inserts),
         }) else {
             return true;
         };
@@ -74,7 +88,7 @@ pub(super) struct CopiedTrack {
     volume_db: f64,
     pan: f64,
     pan_on: bool,
-    dynamics: Option<TrackDynamics<TrackOrBus>>,
+    dynamics: Option<TrackDynamics>,
     equalizer: Option<TrackEqualizer>,
 }
 
@@ -84,14 +98,14 @@ pub(super) struct CopiedBus {
     effects_order: EffectsOrder,
     volume_db: f64,
     pan: f64,
-    dynamics: Option<TrackDynamics<TrackOrBus>>,
+    dynamics: Option<TrackDynamics>,
 }
 
 fn dynamics_request(
     sheet_id: &SheetId,
     p: Option<&Project>,
-    target: &TrackOrBus,
-    copied: Option<&TrackDynamics<TrackOrBus>>,
+    target: BusOrTrack,
+    copied: Option<&TrackDynamics>,
     had: bool,
 ) -> Option<Value> {
     let Some(copied) = copied else {
@@ -103,26 +117,25 @@ fn dynamics_request(
         to.expander.on = false;
     }
     if let Some(p) = p {
+        let tracks = p.tracks(sheet_id);
         let valid = match target {
-            TrackOrBus::Track(name) => vidcut_project::dynamics::checked_source(
-                p,
-                sheet_id,
-                name,
+            BusOrTrack::Track(id) => vidcut_project::dynamics::checked_track_source(
+                tracks,
+                id,
                 to.sidechain.source.as_ref(),
             )
             .is_ok(),
-            TrackOrBus::Bus(id) => {
+            BusOrTrack::Bus(id) => {
                 let mut buses = p.buses().into_owned();
-                let source = vidcut_project::dynamics::checked_bus_source(
-                    p,
-                    sheet_id,
+                let source = vidcut_project::dynamics::checked_bus_strip(
+                    tracks,
                     &buses,
-                    *id,
+                    id,
                     to.sidechain.source.as_ref(),
                 );
-                match (source, Bus::position(&buses, *id)) {
-                    (Ok(source), Some(i)) => {
-                        buses[i].dynamics = Some(to.clone().with_source(source));
+                match (source, Bus::position(&buses, id)) {
+                    (Ok(()), Some(i)) => {
+                        buses[i].dynamics = Some(to.clone());
                         lookup::buses::order(&buses).is_some()
                     }
                     (ok, None) => ok.is_ok(),
@@ -134,6 +147,10 @@ fn dynamics_request(
             to.sidechain = Sidechain::default();
         }
     }
+    let source = to.sidechain.source.and_then(|s| match p {
+        Some(p) => Some(s.place(p.tracks(sheet_id))),
+        None => s.bus().map(|id| id.to_string()),
+    });
     let mut v = json!({
         "on": to.on,
         "compressor": to.compressor,
@@ -141,7 +158,7 @@ fn dynamics_request(
         "makeup_db": to.makeup_db,
         "sidechain": {
             "on": to.sidechain.on,
-            "source": to.sidechain.source,
+            "source": source,
         },
     });
     if !bus {
@@ -151,7 +168,7 @@ fn dynamics_request(
 }
 
 impl Copied {
-    fn of_track(tracks: &Tracks, t: TrackView<'_>) -> Self {
+    fn of_track(t: TrackView<'_>) -> Self {
         Self::Track(Box::new(CopiedTrack {
             inserts: t.inserts.clone(),
             effects_order: t.effects_order,
@@ -160,18 +177,18 @@ impl Copied {
             volume_db: t.volume_db,
             pan: t.pan,
             pan_on: t.pan_on,
-            dynamics: t.dynamics.as_ref().map(|d| tracks.write_dynamics(d)),
+            dynamics: t.dynamics.clone(),
             equalizer: t.equalizer.clone(),
         }))
     }
 
-    fn of_bus(tracks: &Tracks, b: &Bus) -> Self {
+    fn of_bus(b: &Bus) -> Self {
         Self::Bus(Box::new(CopiedBus {
             inserts: b.inserts.clone(),
             effects_order: b.effects_order,
             volume_db: b.volume_db,
             pan: b.pan,
-            dynamics: b.dynamics.as_ref().map(|d| tracks.write_dynamics(d)),
+            dynamics: b.dynamics.clone(),
         }))
     }
 
@@ -197,7 +214,7 @@ impl Copied {
         if let Some(d) = dynamics_request(
             sheet_id,
             p,
-            &TrackOrBus::Track(t.place()),
+            BusOrTrack::Track(t.id),
             c.dynamics.as_ref(),
             t.dynamics.is_some(),
         ) {
@@ -232,7 +249,7 @@ impl Copied {
         if let Some(d) = dynamics_request(
             sheet_id,
             p,
-            &TrackOrBus::Bus(b.id),
+            BusOrTrack::Bus(b.id),
             c.dynamics.as_ref(),
             b.dynamics.is_some(),
         ) {
@@ -251,7 +268,7 @@ impl Copied {
         match self {
             Self::Track(_) => {
                 for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
-                    if selected.contains(&Strip::Track(t.place()))
+                    if selected.contains(&Strip::Track(t.id))
                         && let Some(params) = self.track_request(sheet_id, Some(p), t)
                     {
                         commands.push(("track.set", params));
@@ -287,7 +304,8 @@ impl Copied {
 }
 
 struct StripInserts<'a> {
-    id: TrackOrBus,
+    id: BusOrTrack,
+    place: String,
     channels: usize,
     effects_in: bool,
     inserts: &'a [Insert],
@@ -296,7 +314,8 @@ struct StripInserts<'a> {
 impl<'a> StripInserts<'a> {
     fn track(t: TrackView<'a>) -> Self {
         Self {
-            id: TrackOrBus::Track(t.place()),
+            id: BusOrTrack::Track(t.id),
+            place: t.place(),
             channels: t.format.channels(),
             effects_in: t.effects_in,
             inserts: &t.head.inserts,
@@ -305,7 +324,8 @@ impl<'a> StripInserts<'a> {
 
     fn bus(b: &'a Bus) -> Self {
         Self {
-            id: TrackOrBus::Bus(b.id),
+            id: BusOrTrack::Bus(b.id),
+            place: b.id.to_string(),
             channels: b.format.channels(),
             effects_in: b.effects_in,
             inserts: &b.inserts,
@@ -319,7 +339,8 @@ impl<'a> StripInserts<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Dragged {
-    track: TrackOrBus,
+    track: BusOrTrack,
+    place: String,
     insert: usize,
 }
 
@@ -333,13 +354,13 @@ pub(super) fn title(e: InsertEffect) -> &'static str {
     }
 }
 
-fn moved(d: &Dragged, track: &TrackOrBus, to: Option<usize>, copy: bool) -> Asked {
-    if &d.track == track && to == Some(d.insert) && !copy {
+fn moved(d: &Dragged, track: BusOrTrack, place: &str, to: Option<usize>, copy: bool) -> Asked {
+    if d.track == track && to == Some(d.insert) && !copy {
         return None;
     }
-    let mut params = json!({ "track": d.track, "insert": d.insert });
-    if &d.track != track {
-        params["to_track"] = json!(track);
+    let mut params = json!({ "track": d.place, "insert": d.insert });
+    if d.track != track {
+        params["to_track"] = json!(place);
     }
     if let Some(n) = to {
         params["to"] = json!(n);
@@ -368,7 +389,7 @@ fn dropped(
         return None;
     }
     let copy = ui.input(|i| i.modifiers.alt);
-    moved(&d, &strip.id, to, copy)
+    moved(&d, strip.id, &strip.place, to, copy)
 }
 
 impl Workspace {
@@ -392,12 +413,12 @@ impl Workspace {
                 asked = Some(if s.id.is_bus() {
                     (
                         "bus.set",
-                        json!({ "bus": s.id, "effects_in": !s.effects_in }),
+                        json!({ "bus": s.place, "effects_in": !s.effects_in }),
                     )
                 } else {
                     (
                         "track.set",
-                        json!({ "track": s.id, "effects_in": !s.effects_in }),
+                        json!({ "track": s.place, "effects_in": !s.effects_in }),
                     )
                 });
             }
@@ -416,7 +437,7 @@ impl Workspace {
                             .add_enabled(s.takes(e), egui::Button::new(title(e)))
                             .clicked()
                         {
-                            asked = Some(("insert.add", json!({ "track": s.id, "effect": e })));
+                            asked = Some(("insert.add", json!({ "track": s.place, "effect": e })));
                             ui.close();
                         }
                     }
@@ -425,7 +446,7 @@ impl Workspace {
                         asked = Some((
                             "insert.add",
                             json!({
-                                "track": s.id,
+                                "track": s.place,
                                 "effect": InsertEffect::Plugin,
                                 "plugin": info.id,
                                 "format": info.format,
@@ -453,10 +474,11 @@ impl Workspace {
     ) -> Asked {
         let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        let drag = ui.interact(rect, egui::Id::unique(("insert", &s.id, n)), Sense::drag());
+        let drag = ui.interact(rect, egui::Id::unique(("insert", s.id, n)), Sense::drag());
         if drag.drag_started() {
             drag.dnd_set_drag_payload(Dragged {
-                track: s.id.clone(),
+                track: s.id,
+                place: s.place.clone(),
                 insert: n,
             });
         }
@@ -490,11 +512,11 @@ impl Workspace {
         if slot.small_button(dot).on_hover_text(tip).clicked() {
             asked = Some((
                 "insert.set",
-                json!({ "track": s.id, "insert": n, "on": !on }),
+                json!({ "track": s.place, "insert": n, "on": !on }),
             ));
         }
         if slot.small_button("Controls").clicked() {
-            let _ = self.open_insert(&s.id, n, None);
+            let _ = self.open_insert(s.id, n, None);
         }
         let plugin_groups = self.sound.plugins.enabled_by_category();
         let r = slot.menu_button(RichText::new(ARROWS_LEFT_RIGHT).small(), |ui| {
@@ -505,7 +527,7 @@ impl Workspace {
                 {
                     asked = Some((
                         "insert.set",
-                        json!({ "track": s.id, "insert": n, "effect": e }),
+                        json!({ "track": s.place, "insert": n, "effect": e }),
                     ));
                     ui.close();
                 }
@@ -515,7 +537,7 @@ impl Workspace {
                 asked = Some((
                     "insert.set",
                     json!({
-                        "track": s.id,
+                        "track": s.place,
                         "insert": n,
                         "effect": InsertEffect::Plugin,
                         "plugin": {
@@ -529,7 +551,7 @@ impl Workspace {
         });
         r.response.on_hover_text("Replace");
         match r.inner.is_some() {
-            true => self.sound.mixer.menu = Some((s.id.clone(), n)),
+            true => self.sound.mixer.menu = Some((s.id, n)),
             false if menu => self.sound.mixer.menu = None,
             false => {}
         }
@@ -538,37 +560,39 @@ impl Workspace {
             .on_hover_text("Delete")
             .clicked()
         {
-            asked = Some(("insert.remove", json!({ "track": s.id, "insert": n })));
+            asked = Some(("insert.remove", json!({ "track": s.place, "insert": n })));
         }
         asked
     }
 
     pub(crate) fn open_insert(
         &mut self,
-        track: &TrackOrBus,
+        track: BusOrTrack,
         n: usize,
         native: Option<bool>,
     ) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
+        let sheet = p.open_sheet();
         let (list, channels): (Vec<Insert>, usize) = match track {
-            TrackOrBus::Bus(id) => {
-                let b = p.bus(*id).ok_or_else(|| format!("no track or bus {id}"))?;
+            BusOrTrack::Bus(id) => {
+                let b = p.bus(id).ok_or_else(|| format!("no track or bus {id}"))?;
                 (b.inserts, b.format.channels())
             }
-            TrackOrBus::Track(name) => {
+            BusOrTrack::Track(id) => {
                 let t = p
-                    .track(&p.open_sheet(), name)
-                    .ok_or_else(|| format!("no track or bus {name}"))?;
+                    .tracks(&sheet)
+                    .by_id(id)
+                    .ok_or_else(|| format!("no track or bus {id}"))?;
                 (t.inserts.clone(), t.format.channels())
             }
         };
         let i = n
             .checked_sub(1)
             .and_then(|k| list.get(k))
-            .ok_or_else(|| format!("{track} has no insert {n}"))?
+            .ok_or_else(|| format!("{} has no insert {n}", track.place(p.tracks(&sheet))))?
             .clone();
         let applies = Applies::Insert {
-            track: track.clone(),
+            track,
             n,
             was: list,
         };
@@ -579,7 +603,7 @@ impl Workspace {
             Insert::Reverb(settings) => self.inspector.open_reverb_with(applies, *settings),
             Insert::Plugin(plug) => {
                 self.sound
-                    .open_insert_plugin(track.clone(), n, plug.clone(), rate, ch, native)
+                    .open_insert_plugin(track, n, plug.clone(), rate, ch, native)
             }
         }
         Ok(())
@@ -598,14 +622,12 @@ impl Workspace {
 
     pub(super) fn strip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, t: TrackView<'_>) {
         if ui.button("Inspect Track").clicked() {
-            let _ = self.inspect_audio_track(sheet_id, Some(&t.place()), ui.ctx());
+            let _ = self.inspect_audio_track(sheet_id, Some(t.id), ui.ctx());
             ui.close();
         }
         ui.separator();
-        if ui.button("Copy").clicked()
-            && let Some(p) = self.project_shared()
-        {
-            self.sound.mixer.copied = Some(Copied::of_track(p.tracks(sheet_id), t));
+        if ui.button("Copy").clicked() {
+            self.sound.mixer.copied = Some(Copied::of_track(t));
             ui.close();
         }
         let project = self.project_shared();
@@ -655,10 +677,8 @@ impl Workspace {
     }
 
     pub(super) fn bus_strip_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, b: &Bus) {
-        if ui.button("Copy").clicked()
-            && let Some(p) = self.project_shared()
-        {
-            self.sound.mixer.copied = Some(Copied::of_bus(p.tracks(sheet_id), b));
+        if ui.button("Copy").clicked() {
+            self.sound.mixer.copied = Some(Copied::of_bus(b));
             ui.close();
         }
         let project = self.project_shared();
@@ -694,7 +714,7 @@ mod tests {
     use crate::bridge;
     use serde_json::json;
     use vidcut_project::model::{
-        Bus, BusOrTrack, Project, Settings, Sidechain, Track, TrackDynamics, TrackFormat, TrackId,
+        Bus, BusOrTrack, NextIds, Project, Settings, Sidechain, Track, TrackDynamics, TrackFormat,
         TrackKind, Tracks,
     };
 
@@ -706,7 +726,7 @@ mod tests {
         let tracks = p.tracks_mut(&p.open_sheet());
         tracks.push(Track::new(a1, TrackKind::Audio));
         tracks.push(Track::new(a2, TrackKind::Audio));
-        let mut src = Track::new(TrackId::new(1), TrackKind::Audio);
+        let mut src = Track::new(NextIds::first().alloc_track(), TrackKind::Audio);
         src.dynamics = Some(vidcut_project::dynamics::first());
         let at = tracks.index_of(a2).unwrap();
         tracks.head_mut(at).dynamics = Some(TrackDynamics {
@@ -717,7 +737,7 @@ mod tests {
             ..vidcut_project::dynamics::first()
         });
         let sheet = p.open_sheet();
-        let req = Copied::of_track(p.tracks(&sheet), Tracks::from(vec![src]).at(0))
+        let req = Copied::of_track(Tracks::from(vec![src]).at(0))
             .track_request(&sheet, Some(&p), p.tracks(&sheet).at(at))
             .unwrap();
         assert_eq!(
@@ -734,7 +754,7 @@ mod tests {
         let tracks = p.tracks_mut(&p.open_sheet());
         tracks.push(Track::new(a1, TrackKind::Audio));
         tracks.push(Track::new(a2, TrackKind::Audio));
-        let mut src = Track::new(TrackId::new(1), TrackKind::Audio);
+        let mut src = Track::new(NextIds::first().alloc_track(), TrackKind::Audio);
         src.dynamics = Some(TrackDynamics {
             sidechain: Sidechain {
                 on: true,
@@ -744,7 +764,7 @@ mod tests {
         });
         let sheet = p.open_sheet();
         let dst = p.tracks(&sheet).by_id(a2).unwrap();
-        let req = Copied::of_track(p.tracks(&sheet), Tracks::from(vec![src]).at(0))
+        let req = Copied::of_track(Tracks::from(vec![src]).at(0))
             .track_request(&sheet, Some(&p), dst)
             .unwrap();
         assert_eq!(
@@ -770,7 +790,7 @@ mod tests {
         let mut tl = p.new_timeline("Timeline 1".into(), String::new());
         tl.buses = Some(vec![b1, b2.clone(), b3.clone()]);
         p.add_timeline(tl);
-        let req = Copied::of_bus(p.tracks(&p.open_sheet()), &b3)
+        let req = Copied::of_bus(&b3)
             .bus_request(&p.open_sheet(), Some(&p), &b2)
             .unwrap();
         assert_eq!(
@@ -789,21 +809,21 @@ mod tests {
             p.tracks_mut(&p.open_sheet())
                 .push(Track::new(id, TrackKind::Audio));
         }
-        let id = p.alloc_track_id();
+        let a2_id = p.alloc_track_id();
         p.tracks_mut(&p.open_sheet())
-            .push(Track::new(id, TrackKind::Audio));
-        let id = p.alloc_track_id();
+            .push(Track::new(a2_id, TrackKind::Audio));
+        let a3_id = p.alloc_track_id();
         p.tracks_mut(&p.open_sheet())
-            .push(Track::new(id, TrackKind::Audio));
+            .push(Track::new(a3_id, TrackKind::Audio));
         use vidcut_project::model::{FIRST_BUS, Strip};
-        let mut src = Track::new(TrackId::new(1), TrackKind::Audio);
+        let mut src = Track::new(NextIds::first().alloc_track(), TrackKind::Audio);
         src.volume_db = -6.0;
-        let copied = Copied::of_track(p.tracks(&p.open_sheet()), Tracks::from(vec![src]).at(0));
+        let copied = Copied::of_track(Tracks::from(vec![src]).at(0));
         let one = copied
             .paste_selected_request(
                 &p,
                 &p.open_sheet(),
-                &[Strip::track("A2"), Strip::Bus(FIRST_BUS)],
+                &[Strip::Track(a2_id), Strip::Bus(FIRST_BUS)],
             )
             .unwrap();
         assert_eq!(one.0, "track.set");
@@ -814,8 +834,8 @@ mod tests {
                 &p,
                 &p.open_sheet(),
                 &[
-                    Strip::track("A2"),
-                    Strip::track("A3"),
+                    Strip::Track(a2_id),
+                    Strip::Track(a3_id),
                     Strip::Bus(FIRST_BUS),
                 ],
             )
@@ -839,18 +859,19 @@ mod tests {
         use vidcut_project::model::Strip;
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
+        let a1_id = p.track(&p.open_sheet(), "A1").unwrap().id;
         let mut b1 = Bus::first();
         b1.volume_db = -3.5;
         let b2 = Bus::next(std::slice::from_ref(&b1), TrackFormat::Stereo);
         let b3 = Bus::next(&[b1.clone(), b2.clone()], TrackFormat::Mono);
         let (b2_id, b3_id) = (b2.id, b3.id);
         *p.buses_mut().unwrap() = vec![b1.clone(), b2, b3];
-        let copied = Copied::of_bus(p.tracks(&p.open_sheet()), &b1);
+        let copied = Copied::of_bus(&b1);
         let many = copied
             .paste_selected_request(
                 &p,
                 &p.open_sheet(),
-                &[Strip::track("A1"), Strip::Bus(b2_id), Strip::Bus(b3_id)],
+                &[Strip::Track(a1_id), Strip::Bus(b2_id), Strip::Bus(b3_id)],
             )
             .unwrap();
         assert_eq!(many.0, "apply");
@@ -862,7 +883,7 @@ mod tests {
         assert_eq!(cmds[1]["params"]["bus"], json!("B3"));
         assert!(
             copied
-                .paste_selected_request(&p, &p.open_sheet(), &[Strip::track("A1")])
+                .paste_selected_request(&p, &p.open_sheet(), &[Strip::Track(a1_id)])
                 .is_none()
         );
     }

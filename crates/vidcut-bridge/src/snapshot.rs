@@ -999,9 +999,10 @@ mod tests {
     }
 
     fn placed(start: i64, source_in: i64) -> Timed {
+        let mut ids = vidcut_project::model::NextIds::first();
         let clip = Clip {
-            id: ClipId::new(1),
-            source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
+            id: ids.alloc_clip(),
+            source: vidcut_project::model::ClipSource::Media(ids.alloc_media()),
             duration: 20,
             source_in,
             phase: 0.0,
@@ -1071,8 +1072,9 @@ mod tests {
 
     #[test]
     fn a_tape_source_frame_is_inside_the_clip() {
+        let mut ids = vidcut_project::model::NextIds::first();
         let tape = [TapeEntry {
-            media: MediaId::new(1),
+            media: ids.alloc_media(),
             start: 900,
             frames: 500,
         }];

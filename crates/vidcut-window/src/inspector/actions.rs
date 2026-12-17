@@ -1200,8 +1200,8 @@ impl Workspace {
 }
 
 impl crate::inspector::Inspector {
-    pub(crate) fn audio_track(&self) -> Option<String> {
-        self.audio_track.clone()
+    pub(crate) fn audio_track(&self) -> Option<vidcut_project::model::TrackId> {
+        self.audio_track
     }
 }
 

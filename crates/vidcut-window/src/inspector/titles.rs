@@ -1168,7 +1168,11 @@ mod tests {
         stored.style.size = Some(100.0 / 1080.0);
         stored.style.size_in_points = true;
 
-        let mut dialog = TitleDialog::new(ClipId::new(1), Some(&stored), [1920.0, 1080.0]);
+        let mut dialog = TitleDialog::new(
+            vidcut_project::model::NextIds::first().alloc_clip(),
+            Some(&stored),
+            [1920.0, 1080.0],
+        );
         dialog.text = "Edited".to_string();
         let edited = title_of(&dialog, &stored).unwrap();
         assert!(edited.style.size_in_points);

@@ -4,7 +4,6 @@ use vidcut_commands::{ClipAttribute, PasteKeyTiming};
 use vidcut_edit::ops::attributes::*;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::ElasticWave;
-use vidcut_project::model::MediaId;
 
 #[test]
 fn flags_attribute_picked_pasted_and_removed() {
@@ -26,8 +25,9 @@ fn flags_attribute_picked_pasted_and_removed() {
         "method": "clip.paste_attributes",
         "params": { "clips": [c2], "from": c1, "attributes": ["flags"] }
     }));
+    let m2 = f.editor.project().media.iter().nth(1).unwrap().id;
     assert_eq!(
-        f.editor.project().media(MediaId::new(2)).unwrap().flags,
+        f.editor.project().media(m2).unwrap().flags,
         vec!["blue", "red"]
     );
 
@@ -35,14 +35,7 @@ fn flags_attribute_picked_pasted_and_removed() {
         "method": "clip.remove_attributes",
         "params": { "clips": [c2], "attributes": ["flags"] }
     }));
-    assert!(
-        f.editor
-            .project()
-            .media(MediaId::new(2))
-            .unwrap()
-            .flags
-            .is_empty()
-    );
+    assert!(f.editor.project().media(m2).unwrap().flags.is_empty());
 }
 
 #[test]
@@ -503,8 +496,9 @@ fn empty_register_flags_clear_target_without_fallback_and_reject_invalid_flag() 
         Some(&["Blue".into()]),
     )
     .unwrap_err();
+    let m1 = p.media.iter().next().unwrap().id;
     assert_eq!(err.code, vidcut_base::error::ErrorCode::InvalidEdit);
-    assert_eq!(p.media(MediaId::new(1)).unwrap().flags, vec!["blue"]);
+    assert_eq!(p.media(m1).unwrap().flags, vec!["blue"]);
 
     let p_sheet = &p.open_sheet();
     paste_with_flags(
@@ -518,7 +512,7 @@ fn empty_register_flags_clear_target_without_fallback_and_reject_invalid_flag() 
         Some(&reg.flags),
     )
     .unwrap();
-    assert!(p.media(MediaId::new(1)).unwrap().flags.is_empty());
+    assert!(p.media(m1).unwrap().flags.is_empty());
 }
 
 #[test]

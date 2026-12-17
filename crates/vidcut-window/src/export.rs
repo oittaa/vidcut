@@ -1821,7 +1821,12 @@ impl Workspace {
                 Ok(r) => match s.from {
                     From::Quick => self.export.quick = None,
                     From::Page => {
-                        if let Some(id) = r.result["id"].as_str().and_then(|id| id.parse().ok()) {
+                        if let Some(text) = r.result["id"].as_str()
+                            && let Some(id) = self
+                                .project()
+                                .and_then(|p| p.queue.iter().find(|j| j.id.to_string() == text))
+                                .map(|j| j.id)
+                        {
                             self.export.selected = vec![id];
                         }
                         if let Some(d) = &mut self.export.render {
@@ -5194,31 +5199,38 @@ mod tests {
 
     #[test]
     fn approve_pending_reviews_approves_one_rejects_unknown_and_clears_all() {
+        let mut ids = vidcut_project::model::NextIds::first();
+        let timeline = ids.alloc_timeline();
+        let export: vidcut_project::export::ExportParams =
+            serde_json::from_value(json!({ "output": "a.mov" })).unwrap();
+        let mut queue = Vec::new();
+        let mut next_job = || {
+            let id = vidcut_project::model::RenderJob::next_id(&queue);
+            queue.push(vidcut_project::model::RenderJob {
+                id,
+                name: None,
+                timeline,
+                export: export.clone(),
+                status: None,
+            });
+            id
+        };
+        let (r1, r2, unknown) = (next_job(), next_job(), next_job());
         let mut pending = vec![
             super::ReviewJob {
-                job: vidcut_project::model::RenderJobId::new(1),
+                job: r1,
                 title: "Job 1".into(),
                 outputs: vec![std::path::PathBuf::from("a.mov")],
             },
             super::ReviewJob {
-                job: vidcut_project::model::RenderJobId::new(2),
+                job: r2,
                 title: "Job 2".into(),
                 outputs: vec![std::path::PathBuf::from("b.mov")],
             },
         ];
-        assert!(
-            super::approve_pending_reviews(
-                &mut pending,
-                Some(vidcut_project::model::RenderJobId::new(9))
-            )
-            .is_err()
-        );
+        assert!(super::approve_pending_reviews(&mut pending, Some(unknown)).is_err());
         assert_eq!(pending.len(), 2);
-        super::approve_pending_reviews(
-            &mut pending,
-            Some(vidcut_project::model::RenderJobId::new(1)),
-        )
-        .unwrap();
+        super::approve_pending_reviews(&mut pending, Some(r1)).unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].job.to_string(), "r2");
         super::approve_pending_reviews(&mut pending, None).unwrap();

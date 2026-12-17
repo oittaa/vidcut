@@ -1014,6 +1014,158 @@ impl Store {
     }
 }
 
+struct SqlU64(u64);
+
+impl<'de> serde::Deserializer<'de> for SqlU64 {
+    type Error = serde::de::value::Error;
+
+    fn is_human_readable(&self) -> bool {
+        false
+    }
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> std::result::Result<V::Value, Self::Error> {
+        visitor.visit_u64(self.0)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+fn from_sql_id<T: serde::de::DeserializeOwned>(path: &Path, n: u64) -> Result<T> {
+    T::deserialize(SqlU64(n))
+        .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))
+}
+
+fn sql_id<T: Serialize>(id: T) -> u64 {
+    struct Put;
+    macro_rules! unsupported {
+        ($($name:ident($($ty:ty),*)),* $(,)?) => {
+            $(fn $name(self, $(_: $ty),*) -> std::result::Result<u64, serde::de::value::Error> {
+                Err(serde::ser::Error::custom("expected u64"))
+            })*
+        };
+    }
+    impl serde::Serializer for Put {
+        type Ok = u64;
+        type Error = serde::de::value::Error;
+        type SerializeSeq = serde::ser::Impossible<u64, Self::Error>;
+        type SerializeTuple = serde::ser::Impossible<u64, Self::Error>;
+        type SerializeTupleStruct = serde::ser::Impossible<u64, Self::Error>;
+        type SerializeTupleVariant = serde::ser::Impossible<u64, Self::Error>;
+        type SerializeMap = serde::ser::Impossible<u64, Self::Error>;
+        type SerializeStruct = serde::ser::Impossible<u64, Self::Error>;
+        type SerializeStructVariant = serde::ser::Impossible<u64, Self::Error>;
+
+        fn is_human_readable(&self) -> bool {
+            false
+        }
+
+        fn serialize_u64(self, v: u64) -> std::result::Result<u64, Self::Error> {
+            Ok(v)
+        }
+
+        unsupported!(
+            serialize_bool(bool),
+            serialize_i8(i8),
+            serialize_i16(i16),
+            serialize_i32(i32),
+            serialize_i64(i64),
+            serialize_u8(u8),
+            serialize_u16(u16),
+            serialize_u32(u32),
+            serialize_f32(f32),
+            serialize_f64(f64),
+            serialize_char(char),
+            serialize_str(&str),
+            serialize_bytes(&[u8]),
+            serialize_none(),
+            serialize_unit(),
+            serialize_unit_struct(&'static str),
+            serialize_unit_variant(&'static str, u32, &'static str),
+        );
+
+        fn serialize_some<V: ?Sized + Serialize>(
+            self,
+            _: &V,
+        ) -> std::result::Result<u64, Self::Error> {
+            Err(serde::ser::Error::custom("expected u64"))
+        }
+        fn serialize_newtype_struct<V: ?Sized + Serialize>(
+            self,
+            _: &'static str,
+            _: &V,
+        ) -> std::result::Result<u64, Self::Error> {
+            Err(serde::ser::Error::custom("expected u64"))
+        }
+        fn serialize_newtype_variant<V: ?Sized + Serialize>(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: &V,
+        ) -> std::result::Result<u64, Self::Error> {
+            Err(serde::ser::Error::custom("expected u64"))
+        }
+        fn serialize_seq(
+            self,
+            _: Option<usize>,
+        ) -> std::result::Result<Self::SerializeSeq, Self::Error> {
+            Err(serde::ser::Error::custom("expected u64"))
+        }
+        fn serialize_tuple(
+            self,
+            _: usize,
+        ) -> std::result::Result<Self::SerializeTuple, Self::Error> {
+            Err(serde::ser::Error::custom("expected u64"))
+        }
+        fn serialize_tuple_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> std::result::Result<Self::SerializeTupleStruct, Self::Error> {
+            Err(serde::ser::Error::custom("expected u64"))
+        }
+        fn serialize_tuple_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> std::result::Result<Self::SerializeTupleVariant, Self::Error> {
+            Err(serde::ser::Error::custom("expected u64"))
+        }
+        fn serialize_map(
+            self,
+            _: Option<usize>,
+        ) -> std::result::Result<Self::SerializeMap, Self::Error> {
+            Err(serde::ser::Error::custom("expected u64"))
+        }
+        fn serialize_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> std::result::Result<Self::SerializeStruct, Self::Error> {
+            Err(serde::ser::Error::custom("expected u64"))
+        }
+        fn serialize_struct_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> std::result::Result<Self::SerializeStructVariant, Self::Error> {
+            Err(serde::ser::Error::custom("expected u64"))
+        }
+    }
+    id.serialize(Put).expect("numbered id")
+}
+
 fn clear_dirty(conn: &Connection, path: &Path) -> Result<()> {
     conn.execute(
         "UPDATE history_meta SET external_dirty = 0 WHERE id = 1 AND external_dirty != 0",
@@ -1066,15 +1218,15 @@ fn load_project_from_conn(
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
-            let owner = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
-            let id: u64 = r.get(1).map_err(|e| sqlite_err(path, e))?;
-            let track_id = TrackId::new(r.get(2).map_err(|e| sqlite_err(path, e))?);
+            let owner: TimelineId = from_sql_id(path, r.get(0).map_err(|e| sqlite_err(path, e))?)?;
+            let id: ClipId = from_sql_id(path, r.get(1).map_err(|e| sqlite_err(path, e))?)?;
+            let track_id: TrackId = from_sql_id(path, r.get(2).map_err(|e| sqlite_err(path, e))?)?;
             let layer: usize = r.get(3).map_err(|e| sqlite_err(path, e))?;
             let raw: String = r.get(4).map_err(|e| sqlite_err(path, e))?;
             let clip = decode_clip(
                 conn,
                 path,
-                (ClipId::new(id), &raw),
+                (id, &raw),
                 &mut frame_cache,
                 &mut sample_cache,
                 blob_hashes,
@@ -1094,8 +1246,8 @@ fn load_project_from_conn(
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
-            let owner = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
-            let id = TrackId::new(r.get(1).map_err(|e| sqlite_err(path, e))?);
+            let owner: TimelineId = from_sql_id(path, r.get(0).map_err(|e| sqlite_err(path, e))?)?;
+            let id: TrackId = from_sql_id(path, r.get(1).map_err(|e| sqlite_err(path, e))?)?;
             let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
             let tr: TrackRow = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
@@ -1154,8 +1306,9 @@ fn load_project_from_conn(
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
-            let tl_id = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
-            let sub_id = SubtitleTrackId::new(r.get(1).map_err(|e| sqlite_err(path, e))?);
+            let tl_id: TimelineId = from_sql_id(path, r.get(0).map_err(|e| sqlite_err(path, e))?)?;
+            let sub_id: SubtitleTrackId =
+                from_sql_id(path, r.get(1).map_err(|e| sqlite_err(path, e))?)?;
             let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
             let cue: Cue = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
@@ -1171,8 +1324,9 @@ fn load_project_from_conn(
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
-            let tl_id = TimelineId::new(r.get(0).map_err(|e| sqlite_err(path, e))?);
-            let id = SubtitleTrackId::new(r.get(1).map_err(|e| sqlite_err(path, e))?);
+            let tl_id: TimelineId = from_sql_id(path, r.get(0).map_err(|e| sqlite_err(path, e))?)?;
+            let id: SubtitleTrackId =
+                from_sql_id(path, r.get(1).map_err(|e| sqlite_err(path, e))?)?;
             let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
             let sr: SubtitleTrackRow = serde_json::from_str(&raw).map_err(|e| {
                 Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
@@ -1358,7 +1512,7 @@ fn delete_gone_sheets(tx: &Connection, old: &Project, new: &Project) -> Result<(
     };
     let kept: HashSet<TimelineId> = new.timelines.iter().map(|t| t.id).collect();
     for t in old.timelines.iter().filter(|t| !kept.contains(&t.id)) {
-        let id = t.id.number();
+        let id = sql_id(t.id);
         run("DELETE FROM cues WHERE tl_id = ?1", id)?;
         run("DELETE FROM subtitles WHERE tl_id = ?1", id)?;
         run("DELETE FROM clips WHERE owner = ?1", id)?;
@@ -1367,7 +1521,7 @@ fn delete_gone_sheets(tx: &Connection, old: &Project, new: &Project) -> Result<(
     }
     let kept: HashSet<TimelineId> = new.compounds.iter().map(|k| k.id).collect();
     for k in old.compounds.iter().filter(|k| !kept.contains(&k.id)) {
-        let id = k.id.number();
+        let id = sql_id(k.id);
         run("DELETE FROM clips WHERE owner = ?1", id)?;
         run("DELETE FROM tracks WHERE owner = ?1", id)?;
         run("DELETE FROM compounds WHERE id = ?1", id)?;
@@ -1386,7 +1540,7 @@ fn sync_media(tx: &Connection, dir: &Path, old: Option<&MediaPool>, new: &MediaP
             .map_err(|e| Error::internal(e.to_string()))?;
         for m in old {
             if !keep.contains(&m.id) {
-                del.execute(params![m.id.number()])
+                del.execute(params![sql_id(m.id)])
                     .map_err(|e| Error::internal(e.to_string()))?;
             }
         }
@@ -1409,7 +1563,7 @@ fn sync_media(tx: &Connection, dir: &Path, old: Option<&MediaPool>, new: &MediaP
             relativize_media(&mut rel, dir);
             let data = serde_json::to_string(&rel).map_err(json_err)?;
             ins.execute(params![
-                rel.id.number(),
+                sql_id(rel.id),
                 ord as i64,
                 rel.path.to_string_lossy().as_ref(),
                 rel.name,
@@ -1432,7 +1586,7 @@ fn sync_media(tx: &Connection, dir: &Path, old: Option<&MediaPool>, new: &MediaP
         relativize_media(&mut rel, dir);
         let data = serde_json::to_string(&rel).map_err(json_err)?;
         ins.execute(params![
-            rel.id.number(),
+            sql_id(rel.id),
             ord as i64,
             rel.path.to_string_lossy().as_ref(),
             rel.name,
@@ -1472,7 +1626,7 @@ fn sync_timelines(
             tx.execute(
                 "INSERT OR REPLACE INTO timelines (id, ord, name, bin, data) \
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![new_t.id.number(), ord as i64, new_t.name, new_t.bin, data],
+                params![sql_id(new_t.id), ord as i64, new_t.name, new_t.bin, data],
             )
             .map_err(|e| Error::internal(e.to_string()))?;
         }
@@ -1516,7 +1670,7 @@ fn sync_compounds(
             let data = serde_json::to_string(&row).map_err(json_err)?;
             tx.execute(
                 "INSERT OR REPLACE INTO compounds (id, ord, name, data) VALUES (?1, ?2, ?3, ?4)",
-                params![new_k.id.number(), ord as i64, new_k.name, data],
+                params![sql_id(new_k.id), ord as i64, new_k.name, data],
             )
             .map_err(|e| Error::internal(e.to_string()))?;
         }
@@ -1543,8 +1697,8 @@ fn upsert_track(tx: &Connection, owner: TimelineId, ord: usize, tr: TrackView<'_
     )
     .map_err(|e| Error::internal(e.to_string()))?
     .execute(params![
-        owner.number(),
-        tr.id.number(),
+        sql_id(owner),
+        sql_id(tr.id),
         ord as i64,
         kind,
         data
@@ -1577,7 +1731,7 @@ fn sync_tracks(
     for t in old.iter().filter(|t| new.index_of(t.id).is_none()) {
         tx.execute(
             "DELETE FROM tracks WHERE owner = ?1 AND id = ?2",
-            params![owner.number(), t.id.number()],
+            params![sql_id(owner), sql_id(t.id)],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
     }
@@ -1598,11 +1752,11 @@ fn sync_tracks(
                 )
                 .map_err(|e| Error::internal(e.to_string()))?
                 .execute(params![
-                    now.track.number(),
+                    sql_id(now.track),
                     now.layer,
                     now.clip.start,
-                    owner.number(),
-                    now.clip.id.number()
+                    sql_id(owner),
+                    sql_id(now.clip.id)
                 ])
                 .map_err(|e| Error::internal(e.to_string()))?;
             }
@@ -1612,7 +1766,7 @@ fn sync_tracks(
             (Some(was), None) => {
                 tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
                     .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![owner.number(), was.clip.id.number()])
+                    .execute(params![sql_id(owner), sql_id(was.clip.id)])
                     .map_err(|e| Error::internal(e.to_string()))?;
             }
             (None, None) => {}
@@ -1636,13 +1790,13 @@ fn put_clip(
     )
     .map_err(|e| Error::internal(e.to_string()))?
     .execute(params![
-        owner.number(),
-        clip.id.number(),
-        track.number(),
+        sql_id(owner),
+        sql_id(clip.id),
+        sql_id(track),
         layer,
         clip.start,
         clip.duration,
-        clip.media().map(MediaId::number),
+        clip.media().map(sql_id),
         data,
     ])
     .map_err(|e| Error::internal(e.to_string()))?;
@@ -1661,7 +1815,7 @@ fn upsert_subtitle_track(
         "INSERT OR REPLACE INTO subtitles (tl_id, id, ord, data) VALUES (?1, ?2, ?3, ?4)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
-    .execute(params![tl_id.number(), sr.id.number(), ord as i64, data])
+    .execute(params![sql_id(tl_id), sql_id(sr.id), ord as i64, data])
     .map_err(|e| Error::internal(e.to_string()))?;
     Ok(())
 }
@@ -1679,12 +1833,12 @@ fn sync_subtitles(
         for s in old.iter().filter(|s| new.index_of(s.id).is_none()) {
             tx.execute(
                 "DELETE FROM cues WHERE tl_id = ?1 AND sub_id = ?2",
-                params![tl_id.number(), s.id.number()],
+                params![sql_id(tl_id), sql_id(s.id)],
             )
             .map_err(|e| Error::internal(e.to_string()))?;
             tx.execute(
                 "DELETE FROM subtitles WHERE tl_id = ?1 AND id = ?2",
-                params![tl_id.number(), s.id.number()],
+                params![sql_id(tl_id), sql_id(s.id)],
             )
             .map_err(|e| Error::internal(e.to_string()))?;
         }
@@ -1730,7 +1884,7 @@ fn sync_cues(
                 .map_err(|e| Error::internal(e.to_string()))?;
             for c in old {
                 if !keep.contains(&c.id) {
-                    del.execute(params![tl_id.number(), sub_id.number(), c.id.number()])
+                    del.execute(params![sql_id(tl_id), sql_id(sub_id), sql_id(c.id)])
                         .map_err(|e| Error::internal(e.to_string()))?;
                 }
             }
@@ -1750,9 +1904,9 @@ fn sync_cues(
                     .map_err(|e| Error::internal(e.to_string()))?
                     .execute(params![
                         ord as i64,
-                        tl_id.number(),
-                        sub_id.number(),
-                        new_c.id.number()
+                        sql_id(tl_id),
+                        sql_id(sub_id),
+                        sql_id(new_c.id)
                     ])
                     .map_err(|e| Error::internal(e.to_string()))?;
                 }
@@ -1765,9 +1919,9 @@ fn sync_cues(
                     )
                     .map_err(|e| Error::internal(e.to_string()))?
                     .execute(params![
-                        tl_id.number(),
-                        sub_id.number(),
-                        new_c.id.number(),
+                        sql_id(tl_id),
+                        sql_id(sub_id),
+                        sql_id(new_c.id),
                         ord as i64,
                         new_c.start,
                         new_c.duration,
@@ -1788,9 +1942,9 @@ fn sync_cues(
     for (ord, new_c) in new.iter().enumerate() {
         let data = serde_json::to_string(new_c).map_err(json_err)?;
         ins.execute(params![
-            tl_id.number(),
-            sub_id.number(),
-            new_c.id.number(),
+            sql_id(tl_id),
+            sql_id(sub_id),
+            sql_id(new_c.id),
             ord as i64,
             new_c.start,
             new_c.duration,
@@ -2043,7 +2197,7 @@ fn decode_clip(
     let mut val: Value = serde_json::from_str(raw)
         .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))?;
     if let Some(fields) = val.as_object_mut() {
-        fields.insert("id".into(), Value::from(id.number()));
+        fields.insert("id".into(), Value::from(id.to_string()));
     }
     let mut stab_hash = None;
     let mut sample_hashes = Vec::new();
@@ -2489,6 +2643,7 @@ mod tests {
 
     fn motion_clip(
         id: ClipId,
+        media: MediaId,
         start: i64,
         samples: Vec<PathSample>,
     ) -> vidcut_project::model::Timed {
@@ -2496,7 +2651,7 @@ mod tests {
             start,
             clip: Clip {
                 id,
-                source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
+                source: vidcut_project::model::ClipSource::Media(media),
                 duration: 20,
                 source_in: 0,
                 phase: 0.0,
@@ -2624,15 +2779,13 @@ mod tests {
         let dir = vidcut_system::dirs::canonical(tmp.path()).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut project = fixture.editor.project().clone();
-        project.media.get_mut(MediaId::new(1)).unwrap().path = dir.join("1.mp4");
+        let m1 = project.media.iter().next().unwrap().id;
+        project.media.get_mut(m1).unwrap().path = dir.join("1.mp4");
         let path = dir.join("p.vidcut");
         let store = Store::create(&path, &project).unwrap();
         let mut editor = store.load().unwrap();
         store.save(&mut editor, &project).unwrap();
-        assert_eq!(
-            editor.project().media(MediaId::new(1)).unwrap().path,
-            dir.join("1.mp4")
-        );
+        assert_eq!(editor.project().media(m1).unwrap().path, dir.join("1.mp4"));
     }
 
     #[test]
@@ -2691,11 +2844,13 @@ mod tests {
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let samples = sample_path();
         let mut proj = fixture.editor.project().clone();
+        let m1 = proj.media.iter().next().unwrap().id;
+        let (c1, c2) = (proj.alloc_clip_id(), proj.alloc_clip_id());
         proj.tracks_mut(&proj.open_sheet())
             .clips_mut(0)
             .replace(vec![
-                motion_clip(ClipId::new(1), 0, samples.clone()),
-                motion_clip(ClipId::new(2), 20, samples),
+                motion_clip(c1, m1, 0, samples.clone()),
+                motion_clip(c2, m1, 20, samples),
             ]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
@@ -2720,11 +2875,13 @@ mod tests {
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let samples = sample_path();
         let mut proj = fixture.editor.project().clone();
+        let m1 = proj.media.iter().next().unwrap().id;
+        let (c1, c2) = (proj.alloc_clip_id(), proj.alloc_clip_id());
         proj.tracks_mut(&proj.open_sheet())
             .clips_mut(0)
             .replace(vec![
-                motion_clip(ClipId::new(1), 0, samples.clone()),
-                motion_clip(ClipId::new(2), 20, samples),
+                motion_clip(c1, m1, 0, samples.clone()),
+                motion_clip(c2, m1, 20, samples),
             ]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
@@ -2777,7 +2934,8 @@ mod tests {
         std::fs::create_dir_all(&b).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.media.get_mut(MediaId::new(1)).unwrap().path = a.join("clip.mp4");
+        let m1 = proj.media.iter().next().unwrap().id;
+        proj.media.get_mut(m1).unwrap().path = a.join("clip.mp4");
         let path_a = a.join("p.vidcut");
         let store = Store::create(&path_a, &proj).unwrap();
         add_bin(&store, "scenes");
@@ -2788,7 +2946,7 @@ mod tests {
         let moved = Store::open(&path_b).unwrap().load().unwrap();
         assert_eq!(
             (
-                moved.project().media(MediaId::new(1)).unwrap().path.clone(),
+                moved.project().media(m1).unwrap().path.clone(),
                 moved.project().bins.clone(),
                 moved.history_counts()
             ),
@@ -2801,9 +2959,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let mut proj = fixture.editor.project().clone();
+        let m1 = proj.media.iter().next().unwrap().id;
+        let c1 = proj.alloc_clip_id();
         proj.tracks_mut(&proj.open_sheet())
             .clips_mut(0)
-            .replace(vec![motion_clip(ClipId::new(1), 0, sample_path())]);
+            .replace(vec![motion_clip(c1, m1, 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         store
@@ -2850,9 +3010,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let mut proj = fixture.editor.project().clone();
+        let m1 = proj.media.iter().next().unwrap().id;
+        let c1 = proj.alloc_clip_id();
         proj.tracks_mut(&proj.open_sheet())
             .clips_mut(0)
-            .replace(vec![motion_clip(ClipId::new(1), 0, sample_path())]);
+            .replace(vec![motion_clip(c1, m1, 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
         let mut ed = store.load().unwrap();
@@ -2932,7 +3094,8 @@ mod tests {
         std::fs::create_dir_all(&a).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.media.get_mut(MediaId::new(1)).unwrap().path = a.join("clip.mp4");
+        let m1 = proj.media.iter().next().unwrap().id;
+        proj.media.get_mut(m1).unwrap().path = a.join("clip.mp4");
         let path_a = a.join("p.vidcut");
         let store = Store::create(&path_a, &proj).unwrap();
         store.close();
@@ -2947,7 +3110,7 @@ mod tests {
         assert_eq!(
             (
                 moved.project().settings.ripple_on,
-                moved.project().media(MediaId::new(1)).unwrap().path.clone()
+                moved.project().media(m1).unwrap().path.clone()
             ),
             (true, b.join("clip.mp4"))
         );
@@ -2962,7 +3125,8 @@ mod tests {
         std::fs::create_dir_all(&a).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        proj.media.get_mut(MediaId::new(1)).unwrap().path = a.join("clip.mp4");
+        let m1 = proj.media.iter().next().unwrap().id;
+        proj.media.get_mut(m1).unwrap().path = a.join("clip.mp4");
         let path_a = a.join("p.vidcut");
         let store = Store::create(&path_a, &proj).unwrap();
         let mut env = FakeEnv::default();
@@ -2990,10 +3154,7 @@ mod tests {
         let undo =
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
         moved.apply(undo, &FakeEnv::default(), None).unwrap();
-        assert_eq!(
-            moved.project().media(MediaId::new(1)).unwrap().path,
-            b.join("clip.mp4")
-        );
+        assert_eq!(moved.project().media(m1).unwrap().path, b.join("clip.mp4"));
     }
 
     #[test]
@@ -3072,7 +3233,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fixture = crate::test_support::Fixture::new(&[(10.0, true)]);
         let mut proj = fixture.editor.project().clone();
-        let mut clip = motion_clip(ClipId::new(1), 0, Vec::new());
+        let m1 = proj.media.iter().next().unwrap().id;
+        let c1 = proj.alloc_clip_id();
+        let mut clip = motion_clip(c1, m1, 0, Vec::new());
         clip.duration = 24;
         clip.picture = Some(
             Picture {

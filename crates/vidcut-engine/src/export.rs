@@ -1876,7 +1876,7 @@ pub(crate) fn prepare(
                     Unheard::File(m) => {
                         p.media(m).map_or_else(|| m.to_string(), |m| m.name.clone())
                     }
-                    Unheard::Bus(b) => b.to_string(),
+                    Unheard::Bus(b) => b.place(p.tracks(sheet_id)),
                 };
                 if !unheard_reverb.contains(&name) {
                     unheard_reverb.push(name);
@@ -3308,8 +3308,12 @@ mod tests {
     fn completed_clips_marks_only_finished_per_clip_outputs_and_not_single_clip() {
         let dir = TempDir::new("completed-clips");
         let mut p = proxy_project(false, false, false);
+        let id1 = p.tracks(&p.open_sheet()).at(0).clips.at(0).id;
         let mut c2 = p.tracks(&p.open_sheet()).at(0).clips.at(0).cloned();
-        c2.id = ClipId::new(2);
+        let id2 = vidcut_project::model::NextIds::starting_after_clip(Some(id1))
+            .unwrap()
+            .alloc_clip();
+        c2.id = id2;
         c2.start = 24;
         p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c2);
         let single = prepare(
@@ -3333,11 +3337,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(completed_clips(&per, 0), Vec::<ClipId>::new());
-        assert_eq!(completed_clips(&per, 1), vec![ClipId::new(1)]);
-        assert_eq!(
-            completed_clips(&per, 2),
-            vec![ClipId::new(1), ClipId::new(2)]
-        );
+        assert_eq!(completed_clips(&per, 1), vec![id1]);
+        assert_eq!(completed_clips(&per, 2), vec![id1, id2]);
     }
 
     fn named_24fps_project(title: &str) -> Project {
@@ -3956,6 +3957,7 @@ mod tests {
     fn resolved_job_target_resolves_recorded_single_and_per_clip_paths() {
         let dir = TempDir::new("job-target");
         let p = named_24fps_project("Main Cut");
+        let tl = p.timelines[0].id;
         let single: ExportParams = serde_json::from_value(json!({
             "output": dir.0.join("draft.mov"),
             "preset": "h264-master",
@@ -3964,13 +3966,12 @@ mod tests {
             "subfolder": "deliver/day1"
         }))
         .unwrap();
-        let (path, is_dir) = resolved_job_target(&single, TimelineId::new(1), None, Some(&p), None);
+        let (path, is_dir) = resolved_job_target(&single, tl, None, Some(&p), None);
         assert!(!is_dir);
         assert_eq!(path, dir.0.join("deliver/day1/Main Cut_v2.mov"));
 
         let recorded = vec![dir.0.join("actual/rendered.mov")];
-        let (rec_path, rec_dir) =
-            resolved_job_target(&single, TimelineId::new(1), None, Some(&p), Some(&recorded));
+        let (rec_path, rec_dir) = resolved_job_target(&single, tl, None, Some(&p), Some(&recorded));
         assert!(!rec_dir);
         assert_eq!(rec_path, dir.0.join("actual/rendered.mov"));
 
@@ -3981,8 +3982,7 @@ mod tests {
             "subfolder": "vfx"
         }))
         .unwrap();
-        let (clip_dir, clip_is_dir) =
-            resolved_job_target(&per_clip, TimelineId::new(1), None, Some(&p), None);
+        let (clip_dir, clip_is_dir) = resolved_job_target(&per_clip, tl, None, Some(&p), None);
         assert!(clip_is_dir);
         assert_eq!(clip_dir, dir.0.join("uncreated-clips/vfx"));
     }
@@ -3995,7 +3995,7 @@ mod tests {
         let clip_a = vidcut_project::model::Timed {
             start: 0,
             clip: Clip {
-                id: ClipId::new(1),
+                id: p.next_id.alloc_clip(),
                 duration: 48,
                 ..base.clone()
             },
@@ -4003,7 +4003,7 @@ mod tests {
         let clip_b = vidcut_project::model::Timed {
             start: 72,
             clip: Clip {
-                id: ClipId::new(2),
+                id: p.next_id.alloc_clip(),
                 duration: 48,
                 ..base.clone()
             },
@@ -4013,7 +4013,7 @@ mod tests {
         let mut title = vidcut_project::model::Timed {
             start: 10,
             clip: Clip {
-                id: ClipId::new(3),
+                id: p.next_id.alloc_clip(),
                 duration: 30,
                 ..base
             },

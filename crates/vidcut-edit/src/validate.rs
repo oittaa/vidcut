@@ -127,7 +127,7 @@ fn compounds(p: &Project, v: &mut Vec<String>) {
         if p.find_timeline(k.id).is_some() {
             v.push(format!("compound {} has the id of a timeline", k.id));
         }
-        if !(1..p.next_id.timeline).contains(&k.id.number()) {
+        if !p.next_id.allocated_timeline(k.id) {
             v.push(format!(
                 "compound id {} is not t1 to t{}",
                 k.id,
@@ -855,8 +855,7 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
         if !ids.insert(g.id) {
             v.push(format!("duplicate color group {}", g.id));
         }
-        let n = g.id.number();
-        if n == 0 || n >= p.next_id.color_group {
+        if !p.next_id.allocated_color_group(g.id) {
             v.push(format!(
                 "color group id {} is not cg1 to cg{}",
                 g.id,
@@ -926,8 +925,7 @@ fn albums(p: &Project, v: &mut Vec<String>) {
         if !ids.insert(a.id) {
             v.push(format!("duplicate album {}", a.id));
         }
-        let n = a.id.project();
-        if n.is_none_or(|n| n == 0 || n >= p.next_id.album) {
+        if !p.next_id.allocated_album(a.id) {
             v.push(format!(
                 "album id {} is not a1 to a{}",
                 a.id,
@@ -950,8 +948,7 @@ fn stills(p: &Project, v: &mut Vec<String>) {
         if p.album(s.album).is_none() {
             v.push(format!("still {} is in unknown album {}", s.id, s.album));
         }
-        let n = s.id.project();
-        if n.is_none_or(|n| n == 0 || n >= p.next_id.still) {
+        if !p.next_id.allocated_still(s.id) {
             v.push(format!(
                 "still id {} is not s1 to s{}",
                 s.id,
@@ -1084,7 +1081,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         if !ids.insert(t.id) {
             v.push(format!("duplicate timeline {}", t.id));
         }
-        if !(1..p.next_id.timeline).contains(&t.id.number()) {
+        if !p.next_id.allocated_timeline(t.id) {
             v.push(format!(
                 "timeline id {} is not t1 to t{}",
                 t.id,

@@ -24,10 +24,63 @@ use super::player;
 use super::*;
 use vidcut_project::lookup;
 
+fn resolve_track_ref(
+    p: Option<&vidcut_project::Project>,
+    sheet_id: &SheetId,
+    track: &vidcut_commands::TrackOrBusRef,
+) -> Result<vidcut_project::model::TrackId> {
+    let p = p.ok_or_else(|| Error::invalid("Open a project first"))?;
+    match track {
+        vidcut_commands::TrackOrBusRef::Track(name) => p
+            .tracks(sheet_id)
+            .id_at_place(name)
+            .ok_or_else(|| Error::not_found(format!("no track {name}"))),
+        vidcut_commands::TrackOrBusRef::Bus(id) => Err(Error::not_found(format!("no track {id}"))),
+    }
+}
+
+fn resolve_bus_or_track_ref(
+    p: Option<&vidcut_project::Project>,
+    sheet_id: &SheetId,
+    track: &vidcut_commands::TrackOrBusRef,
+) -> Result<vidcut_project::model::BusOrTrack> {
+    let p = p.ok_or_else(|| Error::invalid("Open a project first"))?;
+    match track {
+        vidcut_commands::TrackOrBusRef::Bus(id) => Ok(vidcut_project::model::BusOrTrack::Bus(*id)),
+        vidcut_commands::TrackOrBusRef::Track(name) => p
+            .tracks(sheet_id)
+            .id_at_place(name)
+            .map(vidcut_project::model::BusOrTrack::Track)
+            .ok_or_else(|| Error::not_found(format!("no track {name}"))),
+    }
+}
+
+fn resolve_track_or_vca_ref(
+    p: Option<&vidcut_project::Project>,
+    sheet_id: &SheetId,
+    strip: &vidcut_commands::TrackOrVcaRef,
+) -> Result<vidcut_project::model::TrackOrVca> {
+    let p = p.ok_or_else(|| Error::invalid("Open a project first"))?;
+    match strip {
+        vidcut_commands::TrackOrVcaRef::Vca(id) => Ok(vidcut_project::model::TrackOrVca::Vca(*id)),
+        vidcut_commands::TrackOrVcaRef::Track(name) => p
+            .tracks(sheet_id)
+            .id_at_place(name)
+            .map(vidcut_project::model::TrackOrVca::Track)
+            .ok_or_else(|| Error::not_found(format!("no track {name}"))),
+    }
+}
+
 pub(super) fn inspector_track_target(
-    track: Option<vidcut_project::model::TrackOrBus>,
-) -> Option<String> {
-    track.map(|t| t.to_string()).filter(|t| !t.is_empty())
+    p: Option<&vidcut_project::Project>,
+    sheet_id: &SheetId,
+    track: Option<vidcut_commands::TrackOrBusRef>,
+) -> Result<Option<vidcut_project::model::TrackId>> {
+    match track {
+        None => Ok(None),
+        Some(vidcut_commands::TrackOrBusRef::Track(s)) if s.is_empty() => Ok(None),
+        Some(t) => resolve_track_ref(p, sheet_id, &t).map(Some),
+    }
 }
 
 fn set_layout_prefs(locked: Option<bool>, active: Option<String>) -> Result<()> {
@@ -411,23 +464,32 @@ impl Live {
             }
             Request::Window(WindowCommand::PlayerState {}) => Step::Now(Ok(self.state_response())),
             Request::Sound(SoundCommand::MixerPreview { strip, volume_db }) => {
-                use vidcut_project::model::Strip;
+                use vidcut_commands::StripRef;
                 let heard = match &strip {
-                    Strip::Bus(id) => self.player.preview_bus(*id, volume_db),
-                    Strip::Vca(id) => self.preview_vca(*id, volume_db),
-                    Strip::Track(name) => self.player.preview_fader(name, volume_db),
+                    StripRef::Bus(id) => self.player.preview_bus(*id, volume_db),
+                    StripRef::Vca(id) => self.preview_vca(*id, volume_db),
+                    StripRef::Track(name) => {
+                        match self
+                            .project
+                            .as_ref()
+                            .and_then(|o| o.project().tracks(sheet_id).id_at_place(name))
+                        {
+                            Some(id) => self.player.preview_fader(id, volume_db),
+                            None => self.player.timeline_playing().then_some(false),
+                        }
+                    }
                 };
                 match heard {
                     None => Step::Now(Ok(answer(json!({ "live": false })))),
                     Some(true) => Step::Now(Ok(answer(json!({ "live": true })))),
                     Some(false) => match &strip {
-                        Strip::Bus(id) => Step::Now(Err(Error::not_found(format!(
+                        StripRef::Bus(id) => Step::Now(Err(Error::not_found(format!(
                             "the timeline has no bus {id}"
                         )))),
-                        Strip::Vca(id) => {
+                        StripRef::Vca(id) => {
                             Step::Now(Err(Error::not_found(format!("the timeline has no {id}"))))
                         }
-                        Strip::Track(name) => Step::Now(Err(Error::media(format!(
+                        StripRef::Track(name) => Step::Now(Err(Error::media(format!(
                             "{name} has no sound in the timeline's mix"
                         )))),
                     },
@@ -766,16 +828,27 @@ impl Live {
                 panel: GuiPanel::Inspector,
                 track,
                 ..
-            }) => self.gui_change(
-                vec![GuiChange::InspectTrack(inspector_track_target(track))],
-                |s| json!(s),
-            ),
+            }) => match inspector_track_target(
+                self.project.as_ref().map(|o| o.project()),
+                sheet_id,
+                track,
+            ) {
+                Ok(target) => self.gui_change(vec![GuiChange::InspectTrack(target)], |s| json!(s)),
+                Err(e) => Step::Now(Err(e)),
+            },
             Request::Window(WindowCommand::GuiShow {
                 panel: GuiPanel::Equalizer,
                 track,
                 ..
             }) => match track {
-                Some(t) => self.gui_change(vec![GuiChange::Equalizer(t.to_string())], |s| json!(s)),
+                Some(t) => match resolve_track_ref(
+                    self.project.as_ref().map(|o| o.project()),
+                    sheet_id,
+                    &t,
+                ) {
+                    Ok(id) => self.gui_change(vec![GuiChange::Equalizer(id)], |s| json!(s)),
+                    Err(e) => Step::Now(Err(e)),
+                },
                 None => Step::Now(Err(Error::usage("give the track of the equalizer"))),
             },
             Request::Window(WindowCommand::GuiShow {
@@ -783,7 +856,14 @@ impl Live {
                 track,
                 ..
             }) => match track {
-                Some(t) => self.gui_change(vec![GuiChange::Dynamics(t)], |s| json!(s)),
+                Some(t) => match resolve_bus_or_track_ref(
+                    self.project.as_ref().map(|o| o.project()),
+                    sheet_id,
+                    &t,
+                ) {
+                    Ok(id) => self.gui_change(vec![GuiChange::Dynamics(id)], |s| json!(s)),
+                    Err(e) => Step::Now(Err(e)),
+                },
                 None => Step::Now(Err(Error::usage(
                     "give the track or the bus of the dynamics",
                 ))),
@@ -793,9 +873,14 @@ impl Live {
                 track,
                 ..
             }) => match track {
-                Some(t) => {
-                    self.gui_change(vec![GuiChange::PathSettings(t.to_string())], |s| json!(s))
-                }
+                Some(t) => match resolve_track_ref(
+                    self.project.as_ref().map(|o| o.project()),
+                    sheet_id,
+                    &t,
+                ) {
+                    Ok(id) => self.gui_change(vec![GuiChange::PathSettings(id)], |s| json!(s)),
+                    Err(e) => Step::Now(Err(e)),
+                },
                 None => Step::Now(Err(Error::usage("give the track of Path Settings"))),
             },
             Request::Window(WindowCommand::GuiShow {
@@ -803,7 +888,14 @@ impl Live {
                 track,
                 ..
             }) => match track {
-                Some(t) => self.gui_change(vec![GuiChange::BusSends(t)], |s| json!(s)),
+                Some(t) => match resolve_bus_or_track_ref(
+                    self.project.as_ref().map(|o| o.project()),
+                    sheet_id,
+                    &t,
+                ) {
+                    Ok(id) => self.gui_change(vec![GuiChange::BusSends(id)], |s| json!(s)),
+                    Err(e) => Step::Now(Err(e)),
+                },
                 None => Step::Now(Err(Error::usage("give the track or bus of Bus Sends"))),
             },
             Request::Window(WindowCommand::GuiShow {
@@ -811,7 +903,14 @@ impl Live {
                 track,
                 ..
             }) => match track {
-                Some(t) => self.gui_change(vec![GuiChange::Pan(t)], |s| json!(s)),
+                Some(t) => match resolve_bus_or_track_ref(
+                    self.project.as_ref().map(|o| o.project()),
+                    sheet_id,
+                    &t,
+                ) {
+                    Ok(id) => self.gui_change(vec![GuiChange::Pan(id)], |s| json!(s)),
+                    Err(e) => Step::Now(Err(e)),
+                },
                 None => Step::Now(Err(Error::usage("give the track or the bus of the pan"))),
             },
             Request::Window(WindowCommand::GuiShow {
@@ -819,7 +918,14 @@ impl Live {
                 track,
                 ..
             }) => match track {
-                Some(t) => self.gui_change(vec![GuiChange::Leveler(t.to_string())], |s| json!(s)),
+                Some(t) => match resolve_track_ref(
+                    self.project.as_ref().map(|o| o.project()),
+                    sheet_id,
+                    &t,
+                ) {
+                    Ok(id) => self.gui_change(vec![GuiChange::Leveler(id)], |s| json!(s)),
+                    Err(e) => Step::Now(Err(e)),
+                },
                 None => Step::Now(Err(Error::usage("give the track of the Dialogue Leveler"))),
             },
             Request::Window(WindowCommand::GuiShow {
@@ -830,7 +936,16 @@ impl Live {
                 ..
             }) => match (track, insert) {
                 (Some(t), Some(n)) => {
-                    self.gui_change(vec![GuiChange::Insert(t, n, native)], |s| json!(s))
+                    match resolve_bus_or_track_ref(
+                        self.project.as_ref().map(|o| o.project()),
+                        sheet_id,
+                        &t,
+                    ) {
+                        Ok(id) => {
+                            self.gui_change(vec![GuiChange::Insert(id, n, native)], |s| json!(s))
+                        }
+                        Err(e) => Step::Now(Err(e)),
+                    }
                 }
                 _ => Step::Now(Err(Error::usage(
                     "give the track or bus and the number of the insert",
@@ -861,7 +976,25 @@ impl Live {
                 self.gui_change(vec![GuiChange::ViewerOverlay(on)], |s| json!(s))
             }
             Request::Window(WindowCommand::GuiAutomation { tracks, pencil }) => {
-                self.gui_change(vec![GuiChange::Automation(tracks, pencil)], |s| json!(s))
+                let resolved: Result<std::collections::BTreeMap<_, _>> = tracks
+                    .into_iter()
+                    .map(|(k, v)| {
+                        Ok((
+                            resolve_track_or_vca_ref(
+                                self.project.as_ref().map(|o| o.project()),
+                                sheet_id,
+                                &k,
+                            )?,
+                            v,
+                        ))
+                    })
+                    .collect();
+                match resolved {
+                    Ok(tracks) => {
+                        self.gui_change(vec![GuiChange::Automation(tracks, pencil)], |s| json!(s))
+                    }
+                    Err(e) => Step::Now(Err(e)),
+                }
             }
             Request::Window(WindowCommand::GuiMixer { vca }) => {
                 self.gui_change(vec![GuiChange::MixerVca(vca)], |s| json!(s))
@@ -2574,11 +2707,14 @@ impl Live {
                     SoundCommand::AutomationCopy { track, .. }
                     | SoundCommand::AutomationCut { track, .. },
                 ) => {
-                    if let Some(line) = Copied::read(&r.result, "automation") {
-                        self.clipboard.held = Held::Automation {
-                            track: track.clone(),
-                            line,
-                        };
+                    if let Some(line) = Copied::read(&r.result, "automation")
+                        && let Ok(track) = resolve_track_or_vca_ref(
+                            self.project.as_ref().map(|o| o.project()),
+                            &self.sheet(),
+                            track,
+                        )
+                    {
+                        self.clipboard.held = Held::Automation { track, line };
                     }
                 }
                 Request::Sound(SoundCommand::AutomationRecord { .. }) if !r.dry_run => {

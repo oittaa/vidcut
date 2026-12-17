@@ -42,8 +42,7 @@ fn fixed(p: &Project, mut export: ExportParams) -> Result<(TimelineId, ExportPar
 
 pub fn add(p: &mut Project, export: ExportParams) -> Result<RenderJobId> {
     let (timeline, export) = fixed(p, export)?;
-    let n = (p.queue.iter()).map(|j| j.id.number()).max().unwrap_or(0) + 1;
-    let id = RenderJobId::new(n);
+    let id = RenderJob::next_id(&p.queue);
     p.queue.push(RenderJob {
         id,
         name: None,

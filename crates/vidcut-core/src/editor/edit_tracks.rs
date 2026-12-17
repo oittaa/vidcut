@@ -362,7 +362,7 @@ pub(super) fn try_edit(
                 let id = resolve_track(p, sheet_id, track)?;
                 let duck = match duck {
                     Some(Some(set)) => {
-                        let d = vidcut_project::duck::patched(p, sheet_id, track, set)?;
+                        let d = patch_duck(p, sheet_id, id, set)?;
                         if d.on && !dry_run {
                             vidcut_plan::render::ducking::measure(
                                 p, sheet_id, id, &d, env, *download,
@@ -729,7 +729,7 @@ pub(super) fn try_edit(
                     ));
                 }
                 let resolved: Vec<
-                    vidcut_project::automation::Move<vidcut_project::model::TrackOrVcaId>,
+                    vidcut_project::automation::Move<vidcut_project::model::TrackOrVca>,
                 > = moves
                     .iter()
                     .map(|m| {

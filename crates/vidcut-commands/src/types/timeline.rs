@@ -694,7 +694,7 @@ vidcut_project::patch_struct! {
         /// The bus that playback plays, as its id (`B2`): the monitor menu of
         /// the toolbar. Each timeline keeps its own. An export plays its Output
         /// Tracks instead.
-        monitor: vidcut_project::model::TrackOrBus,
+        monitor: crate::TrackOrBusRef,
         ;
         /// The media id (`m<N>`) linked as the timeline's offline reference
         /// clip. An empty string unlinks it.

@@ -2287,7 +2287,8 @@ fn encode(
                     bus: plan
                         .buses
                         .get(bus)
-                        .map_or_else(String::new, |b| b.id.to_string()),
+                        .and_then(|b| b.id.bus())
+                        .map_or_else(String::new, |id| id.to_string()),
                     encoder: o.spec.name.clone(),
                     rate: o.spec.rate,
                     channels: o.layout.count_ones() as u16,
@@ -3222,7 +3223,7 @@ mod tests {
             channels: 2,
             frames: 24,
             video: vec![VideoPiece::Source {
-                media: Some(vidcut_project::model::MediaId::new(1)),
+                media: Some(vidcut_project::model::NextIds::first().alloc_media()),
                 path: "/media/hdr.mp4".into(),
                 origin: 0.0,
                 source_frame: 0,

@@ -567,7 +567,7 @@ mod tests {
 
     use vidcut_base::ErrorCode;
     use vidcut_project::Project;
-    use vidcut_project::model::{ImageSequence, Media, MediaId, Settings};
+    use vidcut_project::model::{ImageSequence, Media, Settings};
     use zip::CompressionMethod;
     use zip::write::SimpleFileOptions;
 
@@ -672,12 +672,9 @@ mod tests {
             count: 1,
         };
         std::fs::write(sequence.file(&pics, 0), b"p").unwrap();
-        let (items, _) = plan(
-            &project(media(&pics.join("first.png"), Some(sequence))),
-            &[MediaId::new(1)],
-            &[MediaId::new(1)],
-        )
-        .unwrap();
+        let p = project(media(&pics.join("first.png"), Some(sequence)));
+        let id = p.media.iter().next().unwrap().id;
+        let (items, _) = plan(&p, &[id], &[id]).unwrap();
         assert_eq!(items[0].files[0].1, "media/pics/_._evil_1.png");
     }
 
@@ -692,12 +689,9 @@ mod tests {
             count: 1,
         };
         std::fs::write(sequence.file(&pics, 0), b"p").unwrap();
-        let (items, _) = plan(
-            &project(media(&pics.join("first.png"), Some(sequence))),
-            &[MediaId::new(1)],
-            &[MediaId::new(1)],
-        )
-        .unwrap();
+        let p = project(media(&pics.join("first.png"), Some(sequence)));
+        let id = p.media.iter().next().unwrap().id;
+        let (items, _) = plan(&p, &[id], &[id]).unwrap();
         assert_eq!(items[0].files[0].1, "media/pics/frame_0001.png");
     }
 
@@ -706,12 +700,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("clip.mov");
         std::fs::write(&src, MEDIA_BYTES).unwrap();
-        let (items, _) = plan(
-            &project(media(&src, None)),
-            &[MediaId::new(1)],
-            &[MediaId::new(1)],
-        )
-        .unwrap();
+        let p = project(media(&src, None));
+        let id = p.media.iter().next().unwrap().id;
+        let (items, _) = plan(&p, &[id], &[id]).unwrap();
         let out = root.path().join("cut.otioz");
         let cancel = AtomicBool::new(false);
         write(
@@ -835,12 +826,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let src = root.path().join("clip.mov");
         std::fs::write(&src, MEDIA_BYTES).unwrap();
-        let (items, _) = plan(
-            &project(media(&src, None)),
-            &[MediaId::new(1)],
-            &[MediaId::new(1)],
-        )
-        .unwrap();
+        let p = project(media(&src, None));
+        let id = p.media.iter().next().unwrap().id;
+        let (items, _) = plan(&p, &[id], &[id]).unwrap();
         let out = root.path().join("cut.otioz");
         let cancel = AtomicBool::new(false);
         write(

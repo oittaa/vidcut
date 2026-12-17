@@ -27,10 +27,9 @@ use super::video::{clip_file, origin_of, zero_i64};
 /// in that order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Strip {
-    /// The track that this strip belongs to, as `A1`. Left out for
-    /// sidechains.
+    /// The track that this strip belongs to. Left out for sidechains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub track: Option<String>,
+    pub track: Option<TrackId>,
     /// The lanes of the plan's `audio` that it mixes: its track's own.
     pub lanes: Vec<usize>,
     /// The Dialogue Leveler of its track. It runs on the whole mix, across
@@ -45,7 +44,7 @@ pub struct Strip {
     pub inserts: Vec<vidcut_project::model::Insert>,
     /// The Dynamics of its track. Left out when they are not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dynamics: Option<vidcut_project::model::TrackDynamics<vidcut_project::model::TrackOrBus>>,
+    pub dynamics: Option<vidcut_project::model::TrackDynamics>,
     /// The sound that its Compressor reads, the Sidechain: that of the source
     /// track, after the volume of its clips. The strip has none of the mute,
     /// fader or pan of the track, and its Dynamics read their own sound. Left
@@ -189,8 +188,8 @@ pub struct StripSend {
 /// it. Its inserts and Dynamics run on the mix before its fader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BusMix {
-    /// Its id, as `B2` (or a monitored audio track like `A1`).
-    pub id: vidcut_project::model::TrackOrBus,
+    /// Its id: a bus (`B2`) or a monitored audio track.
+    pub id: BusOrTrack,
     /// Its channels.
     pub format: TrackFormat,
     /// Its fader, in dB.
@@ -230,7 +229,7 @@ pub struct BusMix {
     pub effects_order: vidcut_project::model::EffectsOrder,
     /// Its Dynamics. Left out when they are not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dynamics: Option<vidcut_project::model::TrackDynamics<vidcut_project::model::TrackOrBus>>,
+    pub dynamics: Option<vidcut_project::model::TrackDynamics>,
     /// The sound of a track that its Compressor reads, the Sidechain. Left
     /// out without a track Sidechain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -244,7 +243,7 @@ pub struct BusMix {
 impl Default for BusMix {
     fn default() -> Self {
         Self {
-            id: vidcut_project::model::TrackOrBus::Bus(vidcut_project::model::FIRST_BUS),
+            id: BusOrTrack::Bus(vidcut_project::model::FIRST_BUS),
             format: TrackFormat::default(),
             gain_db: 0.0,
             silent: false,
@@ -1376,11 +1375,11 @@ pub(super) fn planned_audio(
         lanes.resize(
             audio.len(),
             LaneTrack {
-                track: track.place(),
+                track: track.id,
                 volume_db: p.fader_db(track),
             },
         );
-        let mut strip = strip_for(p, sheet_id, track);
+        let mut strip = strip_for(p, track);
         strip.lanes.extend(first..audio.len());
         let source = (track.dynamics.as_ref())
             .filter(|d| d.heard() && d.compressor.on)
@@ -1489,7 +1488,7 @@ pub(super) fn planned_buses(
     let mut out = Vec::with_capacity(buses.len());
     for b in buses.iter() {
         let heard = (b.dynamics.as_ref()).filter(|d| d.bus_heard());
-        let dynamics = heard.map(|d| p.tracks(sheet_id).write_dynamics(d));
+        let dynamics = heard.cloned();
         let source = heard
             .filter(|d| d.compressor.on)
             .and_then(|d| d.sidechain.source());
@@ -1525,7 +1524,7 @@ pub(super) fn planned_buses(
             })
             .collect();
         out.push(BusMix {
-            id: vidcut_project::model::TrackOrBus::Bus(b.id),
+            id: BusOrTrack::Bus(b.id),
             format: b.format,
             gain_db,
             silent,
@@ -1561,7 +1560,7 @@ fn sidechain_of(
     let audio = track_lanes(p, sheet_id, ti, false, span)?;
     let lanes = vec![
         LaneTrack {
-            track: p.tracks(sheet_id).at(ti).place(),
+            track: p.tracks(sheet_id).at(ti).id,
             volume_db: 0.0,
         };
         audio.len()
@@ -1573,7 +1572,7 @@ fn sidechain_of(
         law: PanLaw::Stereo,
         gain_db: 0.0,
         format: None,
-        ..strip_for(p, sheet_id, p.tracks(sheet_id).at(ti))
+        ..strip_for(p, p.tracks(sheet_id).at(ti))
     };
     Ok(SoundMix {
         audio,
@@ -1599,7 +1598,7 @@ pub fn levelled_tracks(
         let first = mix.audio.len();
         mix.audio
             .extend(track_lanes(p, sheet_id, ti, false, (a, b))?);
-        let mut strip = strip_for(p, sheet_id, t);
+        let mut strip = strip_for(p, t);
         strip.lanes.extend(first..mix.audio.len());
         automated(p, t, &mut strip, a);
         mix.strips.push(strip);
@@ -1607,9 +1606,9 @@ pub fn levelled_tracks(
     Ok(mix)
 }
 
-fn strip_for(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> Strip {
+fn strip_for(p: &Project, t: TrackView<'_>) -> Strip {
     Strip {
-        track: Some(t.place()),
+        track: Some(t.id),
         leveler: t
             .dialogue_leveler
             .filter(vidcut_project::model::DialogueLeveler::heard)
@@ -1618,9 +1617,7 @@ fn strip_for(p: &Project, sheet_id: &SheetId, t: TrackView<'_>) -> Strip {
             .filter(|i| t.effects_in && i.heard())
             .cloned()
             .collect(),
-        dynamics: (t.dynamics.as_ref())
-            .filter(|d| d.heard())
-            .map(|d| p.tracks(sheet_id).write_dynamics(d)),
+        dynamics: (t.dynamics.as_ref()).filter(|d| d.heard()).cloned(),
         equalizer: t.equalizer.clone().filter(|e| e.heard()),
         effects_order: t.effects_order,
         trim_db: t.trim_db,

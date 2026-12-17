@@ -839,7 +839,7 @@ fn open_timeline(project: &mut Value) -> Option<&mut Value> {
     list.iter_mut().find(|t| t["id"] == open)
 }
 
-fn named_strips(project: &mut Value, (buses, monitor): Strips<vidcut_project::model::TrackOrBus>) {
+fn named_strips(project: &mut Value, (buses, monitor): Strips<String>) {
     let Some(t) = open_timeline(project).and_then(Value::as_object_mut) else {
         return;
     };
@@ -851,9 +851,7 @@ fn named_strips(project: &mut Value, (buses, monitor): Strips<vidcut_project::mo
     }
 }
 
-fn taken_strips(
-    project: &mut Value,
-) -> serde_json::Result<Strips<vidcut_project::model::TrackOrBus>> {
+fn taken_strips(project: &mut Value) -> serde_json::Result<Strips<String>> {
     let Some(t) = open_timeline(project).and_then(Value::as_object_mut) else {
         return Ok((None, None));
     };
@@ -917,13 +915,7 @@ fn part(
         .map(|m| written(m, locations))
         .collect();
     let mut next_id = p.next_id.clone();
-    let id = open.map_or_else(
-        || {
-            next_id.timeline += 1;
-            TimelineId::new(next_id.timeline - 1)
-        },
-        |t| t.id,
-    );
+    let id = open.map_or_else(|| next_id.alloc_timeline(), |t| t.id);
     let mut grade = p.timeline_grade().cloned();
     grade.iter_mut().for_each(|g| g.renumber(&Moved(-a)));
     let f = p.format();
@@ -1431,7 +1423,7 @@ pub struct Imported {
     pub own: bool,
     pub(crate) has_audio_tracks: bool,
     pub project: Option<Project>,
-    pub strips: Strips<vidcut_project::model::TrackOrBus>,
+    pub strips: Strips<String>,
     pub warnings: Vec<String>,
 }
 
@@ -1846,7 +1838,7 @@ fn transitions_of(
             }
         }
         out.push(ImportedTransition {
-            id: our_str(b.item, "transition").and_then(|id| id.parse().ok()),
+            id: TransitionId::deserialize(&b.item["metadata"][VIDCUT]["transition"]).ok(),
             sound,
             from,
             to,
@@ -1929,18 +1921,14 @@ pub fn holds_project(doc: &Value) -> bool {
     doc["metadata"][VIDCUT]["project"].is_object()
 }
 
-fn our_str(item: &Value, key: &str) -> Option<String> {
-    item["metadata"][VIDCUT][key].as_str().map(String::from)
-}
-
-fn last_written_clip(v: &Value) -> u64 {
-    let here = ClipId::deserialize(&v["metadata"][VIDCUT]["clip"]["id"]).map_or(0, ClipId::number);
+fn last_written_clip(v: &Value) -> Option<ClipId> {
+    let here = ClipId::deserialize(&v["metadata"][VIDCUT]["clip"]["id"]).ok();
     let inner = match v {
-        Value::Object(map) => map.values().map(last_written_clip).max(),
-        Value::Array(list) => list.iter().map(last_written_clip).max(),
+        Value::Object(map) => map.values().filter_map(last_written_clip).max(),
+        Value::Array(list) => list.iter().filter_map(last_written_clip).max(),
         _ => None,
     };
-    here.max(inner.unwrap_or(0))
+    here.max(inner)
 }
 
 fn too_large() -> Error {
@@ -1958,7 +1946,10 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     let start_tc = time(&tl["global_start_time"]).map_or(0, |(v, r)| frames(v, r, fps));
     let mut reader = clip::Reader {
         fps,
-        next_clip: (last_written_clip(&tl["tracks"]).checked_add(1)).ok_or_else(too_large)?,
+        next_id: vidcut_project::model::NextIds::starting_after_clip(last_written_clip(
+            &tl["tracks"],
+        ))
+        .ok_or_else(too_large)?,
         base,
         unplayed: Vec::new(),
         titles: Vec::new(),
@@ -2136,7 +2127,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             markers.push(k);
         }
     }
-    let read = |mut v: Value| -> Result<(Project, Strips<vidcut_project::model::TrackOrBus>)> {
+    let read = |mut v: Value| -> Result<(Project, Strips<String>)> {
         let strips = taken_strips(&mut v).map_err(|e| Error::invalid(e.to_string()))?;
         let named = NamedProject::deserialize(v).map_err(|e| Error::invalid(e.to_string()))?;
         Ok((named.into_project()?, strips))

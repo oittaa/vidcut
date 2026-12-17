@@ -527,7 +527,7 @@ pub fn set(
             if !ok {
                 return Err(Error::not_found(format!(
                     "no bus or monitored track {}",
-                    m.shown(&t.sheet.tracks)
+                    m.place(&t.sheet.tracks)
                 )));
             }
             Some(m)

@@ -18,7 +18,7 @@ use vidcut_project::generators::{Axis, CENTER};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel,
-    EffectKind, MediaId, Picture, PictureTool, Project, Timed, Upscaler,
+    EffectKind, MediaId, Picture, PictureTool, Project, Timed, TrackId, Upscaler,
 };
 
 use super::controls::{
@@ -31,29 +31,26 @@ use super::effects::{effects, speed_section, tab_has, tint_bytes, with_model};
 use super::fields::{Direction, Key};
 
 pub(super) fn next_audio_track(
-    picked: Option<String>,
+    picked: Option<TrackId>,
     selected: &[vidcut_project::model::Strip],
     mixer_seen: &mut Vec<vidcut_project::model::Strip>,
-    is_audio: impl Fn(&str) -> bool,
-) -> Option<String> {
+    is_audio: impl Fn(TrackId) -> bool,
+) -> Option<TrackId> {
     if picked.is_none() && *mixer_seen == selected {
         return None;
     }
-    let track_name = |strip: &vidcut_project::model::Strip| match strip {
-        vidcut_project::model::Strip::Track(name) => Some(name.clone()),
-        _ => None,
-    };
+    let track_id = |strip: &vidcut_project::model::Strip| strip.track();
     let added = picked
         .or_else(|| {
             selected
                 .iter()
                 .rev()
                 .find(|id| !mixer_seen.contains(id))
-                .and_then(track_name)
+                .and_then(track_id)
         })
-        .or_else(|| selected.last().and_then(track_name));
+        .or_else(|| selected.last().and_then(track_id));
     *mixer_seen = selected.to_vec();
-    added.filter(|id| is_audio(id))
+    added.filter(|&id| is_audio(id))
 }
 
 impl Workspace {
@@ -1002,7 +999,7 @@ impl Workspace {
     pub(crate) fn inspect_audio_track(
         &mut self,
         sheet_id: &SheetId,
-        id: Option<&str>,
+        id: Option<TrackId>,
         ctx: &egui::Context,
     ) -> Result<(), String> {
         let next = match id {
@@ -1012,12 +1009,13 @@ impl Workspace {
                 }
                 let p = self.project_shared().ok_or("Open a project first")?;
                 let t = p
-                    .track(sheet_id, id)
+                    .tracks(sheet_id)
+                    .by_id(id)
                     .ok_or_else(|| format!("no track {id}"))?;
                 if !t.has_sound() {
-                    return Err(format!("{id} has no sound"));
+                    return Err(format!("{} has no sound", t.place()));
                 }
-                Some(id.to_string())
+                Some(id)
             }
             None => None,
         };
@@ -1040,7 +1038,7 @@ impl Workspace {
             |id| {
                 self.snap
                     .project()
-                    .is_some_and(|p| p.track(sheet_id, id).is_some_and(|t| t.has_sound()))
+                    .is_some_and(|p| p.tracks(sheet_id).by_id(id).is_some_and(|t| t.has_sound()))
             },
         );
         if let Some(id) = next
@@ -1117,10 +1115,10 @@ impl Workspace {
         if self.text.track_dialog_open() || self.inspector.pinned.is_some() {
             self.inspector.audio_track = None;
         }
-        if let Some(id) = &self.inspector.audio_track
+        if let Some(id) = self.inspector.audio_track
             && !shared
                 .as_ref()
-                .is_some_and(|p| p.track(sheet_id, id).is_some_and(|t| t.has_sound()))
+                .is_some_and(|p| p.tracks(sheet_id).by_id(id).is_some_and(|t| t.has_sound()))
         {
             self.inspector.audio_track = None;
         }
@@ -1137,25 +1135,23 @@ impl Workspace {
                 .map(|s| s.id)
                 .or_else(|| first.map(|c| c.id))?;
             let (ti, _) = p.find_clip(sheet_id, id)?;
-            p.tracks(sheet_id)
-                .at(ti)
-                .has_sound()
-                .then(|| p.tracks(sheet_id).at(ti).place())
+            let t = p.tracks(sheet_id).at(ti);
+            t.has_sound().then_some(t.id)
         });
-        let audio_tracks: Vec<(String, String)> = shared
+        let audio_tracks: Vec<(TrackId, String)> = shared
             .as_ref()
             .map(|p| {
                 p.tracks(sheet_id)
                     .iter()
                     .filter(|t| t.has_sound())
-                    .map(|t| (t.place(), t.name.clone().unwrap_or_else(|| t.place())))
+                    .map(|t| (t.id, t.name.clone().unwrap_or_else(|| t.place())))
                     .collect()
             })
             .unwrap_or_default();
-        if let (Some(p), Some(tid)) = (&shared, self.inspector.audio_track.clone())
-            && let Some(track) = p.track(sheet_id, &tid)
+        if let (Some(p), Some(tid)) = (&shared, self.inspector.audio_track)
+            && let Some(track) = p.tracks(sheet_id).by_id(tid)
         {
-            let mut next_track: Option<Option<String>> = None;
+            let mut next_track: Option<Option<TrackId>> = None;
             ui.horizontal(|ui| {
                 dialog::switch(ui, |ui| {
                     if ui
@@ -1172,7 +1168,7 @@ impl Workspace {
                     .show_ui(ui, |ui| {
                         for (id, label) in &audio_tracks {
                             if ui.selectable_label(*id == tid, label).clicked() && *id != tid {
-                                next_track = Some(Some(id.clone()));
+                                next_track = Some(Some(*id));
                             }
                         }
                     });
@@ -1195,13 +1191,13 @@ impl Workspace {
             .unwrap_or(Tab::Video);
         if let (Some(p), Some(first)) = (&shared, first) {
             ui.horizontal(|ui| {
-                if let Some(tid) = clip_audio_track.as_ref()
+                if let Some(tid) = clip_audio_track
                     && self.inspector.pinned.is_none()
                 {
                     dialog::switch(ui, |ui| {
                         let _ = ui.add(egui::Button::selectable(true, "Clip"));
                         if ui.add(egui::Button::selectable(false, "Track")).clicked() {
-                            self.inspector.audio_track = Some(tid.clone());
+                            self.inspector.audio_track = Some(tid);
                         }
                     });
                 }
@@ -1275,7 +1271,7 @@ impl Workspace {
                             ui.menu_button("Inspect Audio Track", |ui| {
                                 for (id, label) in &audio_tracks {
                                     if ui.button(label).clicked() {
-                                        self.inspector.audio_track = Some(id.clone());
+                                        self.inspector.audio_track = Some(*id);
                                         ui.close();
                                     }
                                 }

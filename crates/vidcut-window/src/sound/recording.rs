@@ -52,7 +52,7 @@ impl Recorder {
         now: i64,
         value: Option<f64>,
     ) {
-        let key = (track.clone(), param, source);
+        let key = (*track, param, source);
         let held_by_source = self.holding.contains(&key);
         let held_any = (self.holding.iter()).any(|(t, p, _)| t == track && *p == param);
         let last = (self.moves.iter_mut().rev()).find(|m| &m.track == track && m.param == param);
@@ -72,7 +72,7 @@ impl Recorder {
             }
             (Some(v), _) => {
                 self.moves.push(Move {
-                    track: track.clone(),
+                    track: *track,
                     param,
                     points: vec![Point {
                         frame: now,
@@ -151,10 +151,16 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let moves: Vec<Move> = (moves.into_iter())
+        let moves: Vec<Move<String>> = (moves.into_iter())
             .filter(|m| {
-                Strip::of(&p, sheet_id, &m.track)
+                Strip::of(&p, sheet_id, m.track)
                     .is_some_and(|s| lookup::recording::latched(&p, s, m.param).is_ok())
+            })
+            .map(|m| Move {
+                track: m.track.place(p.tracks(sheet_id)),
+                param: m.param,
+                points: m.points,
+                release: m.release,
             })
             .collect();
         if !moves.is_empty() {
@@ -163,18 +169,18 @@ impl Workspace {
             return;
         }
         for (track, _) in heard {
-            match &track {
-                TrackOrVca::Track(name) => {
-                    if let Some(t) = p.track(sheet_id, name) {
+            match track {
+                TrackOrVca::Track(id) => {
+                    if let Some(t) = p.tracks(sheet_id).by_id(id) {
                         let level = p.fader_db(t);
                         self.send(
                             "mixer.preview",
-                            json!({ "strip": track, "volume_db": level }),
+                            json!({ "strip": t.place(), "volume_db": level }),
                         );
                     }
                 }
                 TrackOrVca::Vca(id) => {
-                    if let Some(v) = p.vca(*id) {
+                    if let Some(v) = p.vca(id) {
                         let at = self.snap.timeline.position as f64;
                         let own = p
                             .followed_vca(v)
@@ -183,7 +189,7 @@ impl Workspace {
                         let above = p.vca_level_at(v.vca, at).volume_db;
                         self.send(
                             "mixer.preview",
-                            json!({ "strip": track, "volume_db": own + above }),
+                            json!({ "strip": id, "volume_db": own + above }),
                         );
                     }
                 }
@@ -213,25 +219,19 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let mut tracks: Vec<TrackOrVca> = self
-            .sound
-            .recording
-            .moves
-            .iter()
-            .map(|m| m.track.clone())
-            .collect();
+        let mut tracks: Vec<TrackOrVca> =
+            self.sound.recording.moves.iter().map(|m| m.track).collect();
         tracks.sort();
         tracks.dedup();
         let at = now as f64;
         let mut levels = Vec::new();
         for track in tracks {
             let silent = *vidcut_project::fader::FADER.start();
-            let Some(strip) = Strip::of(&p, sheet_id, &track) else {
+            let Some(strip) = Strip::of(&p, sheet_id, track) else {
                 continue;
             };
             let (fader, above) = match strip {
                 Strip::Track(t) => {
-                    let t = p.track(sheet_id, &t.place()).expect("found");
                     let fader = p.followed(t).at(Param::Fader, at).unwrap_or(t.volume_db);
                     (fader, p.fader_db(t) - fader)
                 }
@@ -251,17 +251,17 @@ impl Workspace {
                 true => silent,
                 false => line + above,
             };
-            levels.push((track, level));
+            levels.push((track, strip.label(), level));
         }
-        for (track, level) in levels {
+        for (track, label, level) in levels {
             if (self.sound.recording.heard.iter()).any(|(t, l)| *t == track && *l == level) {
                 continue;
             }
             self.sound.recording.heard.retain(|(t, _)| *t != track);
-            self.sound.recording.heard.push((track.clone(), level));
+            self.sound.recording.heard.push((track, level));
             self.send(
                 "mixer.preview",
-                json!({ "strip": track, "volume_db": level }),
+                json!({ "strip": label, "volume_db": level }),
             );
         }
     }
@@ -291,7 +291,8 @@ impl Workspace {
             false => (strip.automation().points(param), strip.own(param)),
         };
         let (points, (a, z)) =
-            lookup::recording::lines(&id, line, param, &moves, &pass, latch, now).ok()?;
+            lookup::recording::lines(&strip.label(), line, param, &moves, &pass, latch, now)
+                .ok()?;
         Some(Recorded {
             value: line_at(&points, param.ramp(), now as f64),
             trim,

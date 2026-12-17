@@ -3,8 +3,7 @@ use crate::bridge::Model;
 use eframe::egui;
 use serde_json::json;
 use vidcut_project::catalog::DPDFNET_ONNX;
-use vidcut_project::model::ClipId;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{ClipId, SheetId, TrackId};
 use vidcut_project::{Project, catalog};
 
 use crate::number::Number;
@@ -14,7 +13,7 @@ use vidcut_project::lookup;
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Isolate {
     Clips(Vec<ClipId>),
-    Track(String),
+    Track(TrackId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,15 +92,21 @@ impl Workspace {
                     "download": download,
                 }),
             ),
-            Isolate::Track(track) => self.send(
-                "track.set",
-                json!({
-                    "track": track,
-                    "voice_isolation_on": switch,
-                    "voice_isolation": amount,
-                    "download": download,
-                }),
-            ),
+            Isolate::Track(track) => {
+                let place = self
+                    .project()
+                    .and_then(|p| p.tracks(&p.open_sheet()).place_of(*track))
+                    .unwrap_or_else(|| track.to_string());
+                self.send(
+                    "track.set",
+                    json!({
+                        "track": place,
+                        "voice_isolation_on": switch,
+                        "voice_isolation": amount,
+                        "download": download,
+                    }),
+                )
+            }
         }
     }
 

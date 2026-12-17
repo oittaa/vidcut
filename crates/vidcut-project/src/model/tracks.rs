@@ -13,8 +13,8 @@ use vidcut_base::error::{Error, Result};
 use super::clip_table::{Changed, ClipNo, ClipTable, OnRow, RowNo};
 use super::sequence::{self, Sequence};
 use super::{
-    Bus, BusOrTrack, Clip, ClipId, ClipMut, Duck, Inside, Marker, MarkerId, Placed, Timed,
-    TimelineId, Track, TrackDynamics, TrackId, TrackKind, TrackOrBus,
+    Bus, BusId, BusOrTrack, Clip, ClipId, ClipMut, Duck, Inside, Marker, MarkerId, Placed, Timed,
+    TimelineId, Track, TrackDynamics, TrackId, TrackKind,
 };
 
 #[derive(Debug, Clone)]
@@ -61,7 +61,7 @@ impl Order {
 
 pub type Head = Track<Order>;
 
-pub type NamedTrack = Track<SharedVec<Timed>, String, TrackOrBus>;
+pub type NamedTrack = Track<SharedVec<Timed>, String, String>;
 
 pub(super) struct NamedTracks<'a>(pub(super) &'a Tracks);
 
@@ -563,18 +563,18 @@ impl Tracks {
         self.index_at_place(place).map(|track| self.heads[track].id)
     }
 
-    pub fn write_strip(&self, strip: &BusOrTrack) -> Option<TrackOrBus> {
+    pub fn write_strip(&self, strip: &BusOrTrack) -> Option<String> {
         match strip {
-            BusOrTrack::Bus(id) => Some(TrackOrBus::Bus(*id)),
-            BusOrTrack::Track(id) => self.place_of(*id).map(TrackOrBus::Track),
+            BusOrTrack::Bus(id) => Some(id.to_string()),
+            BusOrTrack::Track(id) => self.place_of(*id),
         }
     }
 
-    pub(super) fn read_strip(&self, strip: &TrackOrBus) -> Option<BusOrTrack> {
-        match strip {
-            TrackOrBus::Bus(id) => Some(BusOrTrack::Bus(*id)),
-            TrackOrBus::Track(name) => self.id_at_place(name).map(BusOrTrack::Track),
-        }
+    pub(super) fn read_strip(&self, strip: &str) -> Option<BusOrTrack> {
+        BusId::parse(strip)
+            .ok()
+            .map(BusOrTrack::Bus)
+            .or_else(|| self.id_at_place(strip).map(BusOrTrack::Track))
     }
 
     pub fn write_duck(&self, duck: &Duck) -> Duck<String> {
@@ -589,7 +589,7 @@ impl Tracks {
         Ok(duck.with_sources(sources))
     }
 
-    pub fn write_dynamics(&self, dynamics: &TrackDynamics) -> TrackDynamics<TrackOrBus> {
+    pub fn write_dynamics(&self, dynamics: &TrackDynamics) -> TrackDynamics<String> {
         let source = dynamics.sidechain.source.as_ref();
         let written = source.and_then(|s| self.write_strip(s));
         let lost = source.is_some() && written.is_none();
@@ -598,8 +598,8 @@ impl Tracks {
         out
     }
 
-    fn read_dynamics(&self, dynamics: TrackDynamics<TrackOrBus>) -> Result<TrackDynamics> {
-        let source = (dynamics.sidechain.source.as_ref())
+    fn read_dynamics(&self, dynamics: TrackDynamics<String>) -> Result<TrackDynamics> {
+        let source = (dynamics.sidechain.source.as_deref())
             .map(|s| {
                 (self.read_strip(s)).ok_or_else(|| Error::not_found(format!("no track or bus {s}")))
             })
@@ -613,8 +613,8 @@ impl Tracks {
         duck.with_sources(sources)
     }
 
-    pub fn kept_dynamics(&self, dynamics: TrackDynamics<TrackOrBus>) -> TrackDynamics {
-        let source = dynamics.sidechain.source.as_ref();
+    pub fn kept_dynamics(&self, dynamics: TrackDynamics<String>) -> TrackDynamics {
+        let source = dynamics.sidechain.source.as_deref();
         let kept = source.and_then(|s| self.read_strip(s));
         let lost = source.is_some() && kept.is_none();
         let mut out = dynamics.with_source(kept);
@@ -622,17 +622,17 @@ impl Tracks {
         out
     }
 
-    pub(super) fn kept_bus(&self, mut bus: Bus<TrackOrBus>) -> Bus {
+    pub(super) fn kept_bus(&self, mut bus: Bus<String>) -> Bus {
         let dynamics = bus.dynamics.take().map(|d| self.kept_dynamics(d));
         bus.with_dynamics(dynamics)
     }
 
-    pub(super) fn write_bus(&self, bus: &Bus) -> Bus<TrackOrBus> {
+    pub(super) fn write_bus(&self, bus: &Bus) -> Bus<String> {
         let dynamics = bus.dynamics.as_ref().map(|d| self.write_dynamics(d));
         bus.clone().with_dynamics(dynamics)
     }
 
-    pub(super) fn read_bus(&self, mut bus: Bus<TrackOrBus>) -> Result<Bus> {
+    pub(super) fn read_bus(&self, mut bus: Bus<String>) -> Result<Bus> {
         let dynamics = bus.dynamics.take();
         let dynamics = dynamics.map(|d| self.read_dynamics(d)).transpose()?;
         Ok(bus.with_dynamics(dynamics))
@@ -671,7 +671,7 @@ impl Tracks {
         &mut self,
         track: usize,
         duck: Option<Duck<String>>,
-        dynamics: Option<TrackDynamics<TrackOrBus>>,
+        dynamics: Option<TrackDynamics<String>>,
     ) -> Result<()> {
         let duck = duck.map(|d| self.read_duck(d)).transpose()?;
         let dynamics = dynamics.map(|d| self.read_dynamics(d)).transpose()?;

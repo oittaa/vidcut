@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 use crate::compressor;
 use crate::model::{
     Bus, BusId, BusOrTrack, ClipCompressor, Compressor, DynamicsPreset, Expander, Limiter, Project,
-    Sidechain, TrackDynamics, TrackId, TrackOrBus, Tracks,
+    Sidechain, TrackDynamics, TrackId, Tracks,
 };
 use crate::sound_sets::{ExpanderSet, LimiterSet, SidechainSet, TrackDynamicsSet};
 use vidcut_base::error::{Error, Result};
@@ -316,68 +316,6 @@ pub fn patched_with_user<S: Clone>(
         return Err(Error::invalid("a bus has no Expander/Gate"));
     }
     Ok(d)
-}
-
-pub fn checked_source(
-    p: &Project,
-    sheet_id: &SheetId,
-    target: &str,
-    source: Option<&TrackOrBus>,
-) -> Result<Option<BusOrTrack>> {
-    let Some(source) = source else {
-        return Ok(None);
-    };
-    let TrackOrBus::Track(name) = source else {
-        return Err(Error::not_found(format!(
-            "no track {source} for the sidechain of {target}"
-        )));
-    };
-    if name == target {
-        return Err(Error::invalid(format!(
-            "{target} can't be the sidechain source of itself"
-        )));
-    }
-    match p.track(sheet_id, name) {
-        None => Err(Error::not_found(format!(
-            "no track {name} for the sidechain of {target}"
-        ))),
-        Some(t) if !t.has_sound() => Err(Error::invalid(format!(
-            "{name} is not an audio track: it can't be the sidechain source of {target}"
-        ))),
-        Some(t) => Ok(Some(BusOrTrack::Track(t.id))),
-    }
-}
-
-pub fn checked_bus_source(
-    p: &Project,
-    sheet_id: &SheetId,
-    buses: &[Bus],
-    target: BusId,
-    source: Option<&TrackOrBus>,
-) -> Result<Option<BusOrTrack>> {
-    let Some(source) = source else {
-        return Ok(None);
-    };
-    match source {
-        TrackOrBus::Bus(id) if *id == target => Err(Error::invalid(format!(
-            "{target} can't be the sidechain source of itself"
-        ))),
-        TrackOrBus::Bus(id) if Bus::position(buses, *id).is_some() => {
-            Ok(Some(BusOrTrack::Bus(*id)))
-        }
-        TrackOrBus::Bus(id) => Err(Error::not_found(format!(
-            "no track or bus {id} for the sidechain of {target}"
-        ))),
-        TrackOrBus::Track(name) => match p.track(sheet_id, name) {
-            Some(t) if t.has_sound() => Ok(Some(BusOrTrack::Track(t.id))),
-            Some(_) => Err(Error::invalid(format!(
-                "{name} is not an audio track: it can't be the sidechain source of {target}"
-            ))),
-            None => Err(Error::not_found(format!(
-                "no track or bus {name} for the sidechain of {target}"
-            ))),
-        },
-    }
 }
 
 fn track_source_problem(tracks: &Tracks, target: &str, source: TrackId) -> Result<()> {

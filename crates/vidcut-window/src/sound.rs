@@ -19,7 +19,7 @@ use crate::bridge::{GuiChange, GuiState};
 use eframe::egui;
 use vidcut_commands::GuiPanel;
 use vidcut_project::automation::Param;
-use vidcut_project::model::{Strip, TrackOrVca};
+use vidcut_project::model::{Strip, TrackId, TrackOrVca};
 use vidcut_project::playback::Levels;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo};
 
@@ -159,7 +159,7 @@ impl SoundUi {
         &self.mixer.selected
     }
 
-    pub(crate) fn take_picked_track(&mut self) -> Option<String> {
+    pub(crate) fn take_picked_track(&mut self) -> Option<TrackId> {
         self.mixer.picked_track.take()
     }
 }

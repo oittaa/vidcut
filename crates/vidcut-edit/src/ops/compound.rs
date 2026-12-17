@@ -275,9 +275,8 @@ pub(crate) fn spread_blocks(
 }
 
 pub fn pooled_id(p: &Project, query: &str) -> Result<TimelineId> {
-    let id = query.parse::<TimelineId>().ok();
     p.pool_compounds()
-        .find(|x| Some(x.id) == id)
+        .find(|x| x.id.to_string() == query)
         .or_else(|| p.pool_compounds().find(|x| x.name == query))
         .map(|x| x.id)
         .ok_or_else(|| Error::not_found(format!("no compound clip {query:?}")))

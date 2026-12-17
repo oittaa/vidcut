@@ -1,6 +1,6 @@
 use crate::automation::{Move, OnStop, Param, Point, Ramp, RecordMode, Touch, line_at};
 use crate::fader::fader_px;
-use crate::model::{Project, TrackOrVca};
+use crate::model::Project;
 use vidcut_base::error::{Error, Result};
 
 use super::automation::Strip;
@@ -55,7 +55,7 @@ pub fn latched(p: &Project, strip: Strip<'_>, param: Param) -> Result<bool> {
     match p.settings.automation_touch {
         Touch::Off if !strip.armed() => Err(Error::invalid(format!(
             "Touch is off and {} is not armed: arm it with {} automation_armed",
-            strip.id(),
+            strip.label(),
             match strip {
                 Strip::Vca(_) => "vca.set",
                 Strip::Track(_) => "track.set",
@@ -81,11 +81,11 @@ pub fn written<T>(
     stop: i64,
 ) -> Result<(Vec<Point>, Span)> {
     let line = (strip.automation().points(param), strip.own(param));
-    lines(&strip.id(), line, param, moves, pass, latch, stop)
+    lines(&strip.label(), line, param, moves, pass, latch, stop)
 }
 
 pub fn lines<T>(
-    track: &TrackOrVca,
+    track: &str,
     (old, own): (&[Point], f64),
     param: Param,
     moves: &[&Move<T>],
@@ -109,7 +109,7 @@ pub fn lines<T>(
 }
 
 fn runs<T>(
-    track: &TrackOrVca,
+    track: &str,
     param: Param,
     moves: &[&Move<T>],
     latch: bool,

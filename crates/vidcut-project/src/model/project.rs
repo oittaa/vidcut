@@ -300,7 +300,7 @@ impl From<ProjectFile> for Project {
     }
 }
 
-type NamedTimeline = Timeline<TrackOrBus, Vec<NamedTrack>, Vec<NamedSubtitleTrack>>;
+type NamedTimeline = Timeline<String, Vec<NamedTrack>, Vec<NamedSubtitleTrack>>;
 
 #[derive(Deserialize)]
 pub struct NamedProject(ProjectFile<NamedTimeline, NamedCompound>);
@@ -566,6 +566,13 @@ pub struct RenderJob {
     pub status: Option<RenderStatus>,
 }
 
+impl RenderJob {
+    pub fn next_id(queue: &[Self]) -> RenderJobId {
+        let n = queue.iter().map(|j| j.id.number()).max().unwrap_or(0) + 1;
+        RenderJobId::new(n)
+    }
+}
+
 /// What the last render of a job gave.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -741,7 +748,7 @@ impl<'a> TimelineOut<'a, BusOrTrack, &'a Tracks, SubtitleTrackId> {
     }
 }
 
-impl<'a> TimelineOut<'a, TrackOrBus, NamedTracks<'a>, String> {
+impl<'a> TimelineOut<'a, String, NamedTracks<'a>, String> {
     fn named(t: &'a Timeline, s: Contents<'a>) -> Self {
         let (buses, monitor) = t.write_strips(&t.sheet.tracks);
         Self::of(
@@ -830,13 +837,13 @@ impl NamedTimeline {
 }
 
 impl Timeline {
-    pub fn write_strips(&self, tracks: &Tracks) -> Strips<TrackOrBus> {
+    pub fn write_strips(&self, tracks: &Tracks) -> Strips<String> {
         let buses = (self.buses.as_ref()).map(|b| b.iter().map(|b| tracks.write_bus(b)).collect());
         let monitor = self.monitor.as_ref().and_then(|m| tracks.write_strip(m));
         (buses, monitor)
     }
 
-    pub fn keep_strips(&mut self, (buses, monitor): Strips<TrackOrBus>) {
+    pub fn keep_strips(&mut self, (buses, monitor): Strips<String>) {
         let tracks = &self.sheet.tracks;
         self.buses = buses.map(|b| b.into_iter().map(|b| tracks.kept_bus(b)).collect());
         self.monitor = monitor.and_then(|m| tracks.read_strip(&m));
@@ -1405,6 +1412,123 @@ fn first_id() -> u64 {
     1
 }
 
+impl NextIds {
+    pub const fn first() -> Self {
+        Self {
+            media: 1,
+            clip: 1,
+            track: 1,
+            subtitle_track: 1,
+            marker: 1,
+            transition: 1,
+            cue: 1,
+            group: 1,
+            timeline: 1,
+            still: 1,
+            shared: 1,
+            album: 1,
+            color_group: 1,
+        }
+    }
+
+    pub fn alloc_media(&mut self) -> MediaId {
+        let id = MediaId::new(self.media);
+        self.media += 1;
+        id
+    }
+
+    pub fn alloc_clip(&mut self) -> ClipId {
+        let id = ClipId::new(self.clip);
+        self.clip += 1;
+        id
+    }
+
+    pub fn try_alloc_clip(&mut self) -> Option<ClipId> {
+        let id = ClipId::new(self.clip);
+        self.clip = self.clip.checked_add(1)?;
+        Some(id)
+    }
+
+    pub fn starting_after_clip(last: Option<ClipId>) -> Option<Self> {
+        let clip = match last {
+            Some(id) => id.number().checked_add(1)?,
+            None => 1,
+        };
+        Some(Self {
+            clip,
+            ..Self::first()
+        })
+    }
+
+    pub fn alloc_track(&mut self) -> TrackId {
+        let id = TrackId::new(self.track);
+        self.track += 1;
+        id
+    }
+
+    pub fn alloc_subtitle_track(&mut self) -> SubtitleTrackId {
+        let id = SubtitleTrackId::new(self.subtitle_track);
+        self.subtitle_track += 1;
+        id
+    }
+
+    pub fn alloc_marker(&mut self) -> MarkerId {
+        let id = MarkerId::new(self.marker);
+        self.marker += 1;
+        id
+    }
+
+    pub fn alloc_transition(&mut self) -> TransitionId {
+        let id = TransitionId::new(self.transition);
+        self.transition += 1;
+        id
+    }
+
+    pub fn alloc_cue(&mut self) -> CueId {
+        let id = CueId::new(self.cue);
+        self.cue += 1;
+        id
+    }
+
+    pub fn alloc_group(&mut self) -> SyncGroupId {
+        let id = SyncGroupId::new(self.group);
+        self.group += 1;
+        id
+    }
+
+    pub fn alloc_timeline(&mut self) -> TimelineId {
+        let id = TimelineId::new(self.timeline);
+        self.timeline += 1;
+        id
+    }
+
+    pub fn alloc_color_group(&mut self) -> ColorGroupId {
+        let id = ColorGroupId::new(self.color_group);
+        self.color_group += 1;
+        id
+    }
+
+    pub fn peek_color_group(&self) -> ColorGroupId {
+        ColorGroupId::new(self.color_group)
+    }
+
+    pub fn allocated_timeline(&self, id: TimelineId) -> bool {
+        (1..self.timeline).contains(&id.number())
+    }
+
+    pub fn allocated_color_group(&self, id: ColorGroupId) -> bool {
+        (1..self.color_group).contains(&id.number())
+    }
+
+    pub fn allocated_album(&self, id: AlbumId) -> bool {
+        id.project().is_some_and(|n| (1..self.album).contains(&n))
+    }
+
+    pub fn allocated_still(&self, id: StillId) -> bool {
+        id.project().is_some_and(|n| (1..self.still).contains(&n))
+    }
+}
+
 impl Project {
     pub fn bytes_apart(&self, was: &Self) -> usize {
         let compound = |now: &Compound, was: &Compound| {
@@ -1451,7 +1575,7 @@ impl Project {
                 color_group: 1,
             },
             albums: vec![Album {
-                id: AlbumId::Project(1),
+                id: AlbumId::project_id(1),
                 name: "Stills 1".into(),
             }]
             .into(),
@@ -2663,7 +2787,7 @@ impl Project {
     }
 
     pub fn alloc_still_id(&mut self) -> StillId {
-        let id = StillId::Project(self.next_id.still);
+        let id = StillId::project_id(self.next_id.still);
         self.next_id.still += 1;
         id
     }
@@ -2673,7 +2797,7 @@ impl Project {
     }
 
     pub fn alloc_album_id(&mut self) -> AlbumId {
-        let id = AlbumId::Project(self.next_id.album);
+        let id = AlbumId::project_id(self.next_id.album);
         self.next_id.album += 1;
         id
     }

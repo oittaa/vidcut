@@ -108,8 +108,7 @@ impl Workspace {
         );
         if header_resp.clicked() {
             self.timeline.automation.unpick();
-            self.timeline.automation.focus =
-                self.automation_row(&id).map(|param| (id.clone(), param));
+            self.timeline.automation.focus = self.automation_row(&id).map(|param| (id, param));
         }
         header_resp.context_menu(|ui| {
             self.timeline.automation.clear_item(ui, v.into());

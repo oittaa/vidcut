@@ -3,9 +3,7 @@ use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_project::fader::FADER;
-use vidcut_project::model::{
-    Bus, Project, Strip, StripId, TrackKind, VCAS_MOST, Vca, VcaId, VcaLevel,
-};
+use vidcut_project::model::{Bus, Project, Strip, TrackKind, VCAS_MOST, Vca, VcaId, VcaLevel};
 
 pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
     let rows: Vec<Value> = (p.vcas().iter())
@@ -24,23 +22,23 @@ pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
     json!(rows)
 }
 
-pub(crate) fn members(p: &Project, sheet_id: &SheetId, id: VcaId) -> Vec<Strip> {
+pub(crate) fn members(p: &Project, sheet_id: &SheetId, id: VcaId) -> Vec<String> {
     let on = |vca: Option<VcaId>| vca == Some(id);
-    let mut out: Vec<Strip> = (p.tracks(sheet_id).iter())
+    let mut out: Vec<String> = (p.tracks(sheet_id).iter())
         .filter(|t| on(t.vca))
-        .map(|t| Strip::Track(t.place()))
+        .map(|t| t.place())
         .collect();
     out.extend(
         p.buses()
             .iter()
             .filter(|b| on(b.vca))
-            .map(|b| Strip::Bus(b.id)),
+            .map(|b| b.id.to_string()),
     );
     out.extend(
         p.vcas()
             .iter()
             .filter(|v| on(v.vca))
-            .map(|v| Strip::Vca(v.id)),
+            .map(|v| v.id.to_string()),
     );
     out
 }
@@ -51,16 +49,11 @@ enum Member {
     Vca(VcaId),
 }
 
-pub fn assign(
-    p: &mut Project,
-    sheet_id: &SheetId,
-    strip: StripId,
-    on: Option<VcaId>,
-) -> Result<()> {
+pub fn assign(p: &mut Project, sheet_id: &SheetId, strip: Strip, on: Option<VcaId>) -> Result<()> {
     let mut vcas = p.vcas_mut()?.clone();
     let mut buses = p.buses().into_owned();
     let member = match strip {
-        StripId::Track(id) => {
+        Strip::Track(id) => {
             let tracks = p.tracks(sheet_id);
             let i = tracks
                 .index_of(id)
@@ -74,11 +67,11 @@ pub fn assign(
             }
             Member::Track(i)
         }
-        StripId::Bus(id) => Member::Bus(
+        Strip::Bus(id) => Member::Bus(
             Bus::position(&buses, id)
                 .ok_or_else(|| Error::not_found(format!("no track, bus or VCA {id}")))?,
         ),
-        StripId::Vca(id) => {
+        Strip::Vca(id) => {
             made(&mut vcas, id);
             Member::Vca(id)
         }

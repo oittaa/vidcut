@@ -1061,12 +1061,7 @@ pub(crate) fn query(
         Request::Media(MediaCommand::AnalyzeDucking { track, range, duck }) => {
             let (a, b) = measured_range(p, sheet_id, playhead, range.as_ref())?;
             let id = resolve_track(p, sheet_id, track)?;
-            let d = vidcut_project::duck::patched(
-                p,
-                sheet_id,
-                track,
-                &duck.clone().unwrap_or_default(),
-            )?;
+            let d = patch_duck(p, sheet_id, id, &duck.clone().unwrap_or_default())?;
             let g = vidcut_plan::render::ducking::graph(p, sheet_id, id, &d, (a, b), env)?;
             json!({
                 "track": track, "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
@@ -1132,12 +1127,12 @@ pub(crate) fn query(
                 ));
             }
             let current = match target {
-                vidcut_project::model::TrackOrBus::Bus(id) => p
+                vidcut_commands::TrackOrBusRef::Bus(id) => p
                     .bus(*id)
                     .ok_or_else(|| Error::not_found(format!("no track or bus {id}")))?
                     .dynamics
                     .unwrap_or_else(vidcut_project::dynamics::first),
-                vidcut_project::model::TrackOrBus::Track(name) => {
+                vidcut_commands::TrackOrBusRef::Track(name) => {
                     let t = p
                         .track(sheet_id, name)
                         .ok_or_else(|| Error::not_found(format!("no track or bus {name}")))?;

@@ -58,29 +58,32 @@ pub(super) fn can_assign_vca_strip(p: &Project, strip: &Strip, target: Option<Vc
     false
 }
 
-fn current_vca(p: &Project, sheet_id: &SheetId, strip: &Strip) -> Option<VcaId> {
+fn current_vca(p: &Project, sheet_id: &SheetId, strip: Strip) -> Option<VcaId> {
     match strip {
-        Strip::Track(name) => p.track(sheet_id, name).and_then(|t| t.vca),
+        Strip::Track(id) => p.tracks(sheet_id).by_id(id).and_then(|t| t.vca),
         Strip::Bus(id) => {
             let buses = p.buses();
-            Bus::position(&buses, *id).and_then(|i| buses[i].vca)
+            Bus::position(&buses, id).and_then(|i| buses[i].vca)
         }
-        Strip::Vca(id) => p.vca(*id).and_then(|v| v.vca),
+        Strip::Vca(id) => p.vca(id).and_then(|v| v.vca),
     }
 }
 
 pub(super) fn toggle_vca_command(
     p: &Project,
     sheet_id: &SheetId,
-    strip: &Strip,
+    strip: Strip,
     vca: VcaId,
 ) -> Option<(&'static str, Value)> {
     let on = current_vca(p, sheet_id, strip) == Some(vca);
     let next = (!on).then_some(vca);
-    if !can_assign_vca_strip(p, strip, next) {
+    if !can_assign_vca_strip(p, &strip, next) {
         return None;
     }
-    Some(("vca.assign", json!({ "strip": strip, "vca": next })))
+    Some((
+        "vca.assign",
+        json!({ "strip": strip.place(p.tracks(sheet_id)), "vca": next }),
+    ))
 }
 
 pub(super) fn unassign_all_vca_commands(p: &Project, sheet_id: &SheetId, id: VcaId) -> Vec<Value> {
@@ -131,7 +134,7 @@ fn available_strips(p: &Project, sheet_id: &SheetId) -> Vec<StripRow> {
     let mut rows = Vec::new();
     for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
         rows.push(StripRow {
-            id: Strip::Track(t.place()),
+            id: Strip::Track(t.id),
             name: track_label(t),
             kind: "Track",
             vca: t.vca,
@@ -276,7 +279,7 @@ impl Workspace {
                                     let can = on || can_assign_vca_strip(&p, &row.id, Some(d.vca));
                                     let btn = egui::Button::selectable(on, &row.name);
                                     if ui.add_enabled(can, btn).clicked() {
-                                        asked = toggle_vca_command(&p, sheet_id, &row.id, d.vca);
+                                        asked = toggle_vca_command(&p, sheet_id, row.id, d.vca);
                                     }
                                     ui.label(row.kind);
                                     ui.label(vca_badge(row.vca));
@@ -290,7 +293,7 @@ impl Workspace {
                                 let on = row.vca == Some(d.vca);
                                 let can = on || can_assign_vca_strip(&p, &row.id, Some(d.vca));
                                 if strip_tile(ui, row, on, can).clicked() {
-                                    asked = toggle_vca_command(&p, sheet_id, &row.id, d.vca);
+                                    asked = toggle_vca_command(&p, sheet_id, row.id, d.vca);
                                 }
                             }
                         });
@@ -364,6 +367,12 @@ mod tests {
     #[test]
     fn can_assign_blocks_self_and_nested_cycles() {
         let p = project();
+        let a1 = p
+            .tracks(&p.open_sheet())
+            .iter()
+            .find(|t| t.has_sound())
+            .unwrap()
+            .id;
         let b2 = p.buses()[1].id;
         let mut vcas = VcaId::all();
         let (v1, v2, v3) = (
@@ -371,7 +380,7 @@ mod tests {
             vcas.next().unwrap(),
             vcas.next().unwrap(),
         );
-        assert!(can_assign_vca_strip(&p, &Strip::track("A1"), Some(v2)));
+        assert!(can_assign_vca_strip(&p, &Strip::Track(a1), Some(v2)));
         assert!(can_assign_vca_strip(&p, &Strip::Bus(b2), Some(v1)));
         assert!(!can_assign_vca_strip(&p, &Strip::Vca(v1), Some(v1)));
         assert!(!can_assign_vca_strip(&p, &Strip::Vca(v2), Some(v1)));
@@ -382,19 +391,25 @@ mod tests {
     #[test]
     fn toggle_and_unassign_all_build_expected_commands() {
         let p = project();
+        let a1 = p
+            .tracks(&p.open_sheet())
+            .iter()
+            .find(|t| t.has_sound())
+            .unwrap()
+            .id;
         let b2 = p.buses()[1].id;
         let mut vcas = VcaId::all();
         let (v1, v2) = (vcas.next().unwrap(), vcas.next().unwrap());
         assert_eq!(
-            toggle_vca_command(&p, &p.open_sheet(), &Strip::track("A1"), v1),
+            toggle_vca_command(&p, &p.open_sheet(), Strip::Track(a1), v1),
             Some(("vca.assign", json!({ "strip": "A1", "vca": Value::Null })))
         );
         assert_eq!(
-            toggle_vca_command(&p, &p.open_sheet(), &Strip::Bus(b2), v1),
+            toggle_vca_command(&p, &p.open_sheet(), Strip::Bus(b2), v1),
             Some(("vca.assign", json!({ "strip": "B2", "vca": "VCA1" })))
         );
         assert_eq!(
-            toggle_vca_command(&p, &p.open_sheet(), &Strip::Vca(v2), v1),
+            toggle_vca_command(&p, &p.open_sheet(), Strip::Vca(v2), v1),
             None
         );
         assert_eq!(

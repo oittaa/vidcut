@@ -1,12 +1,11 @@
 use serde::Deserialize;
-use vidcut_project::model::MediaId;
 
 use super::diff::{moved_only, project_change, to_json, undo_step};
 use super::state::over;
 
 use vidcut_commands::WindowCommand;
 use vidcut_project::lookup;
-use vidcut_project::model::{ClipId, Marker, MarkerId};
+use vidcut_project::model::{ClipId, Marker, NextIds};
 
 #[test]
 fn past_the_limit_all_but_90_percent_of_it_go() {
@@ -15,8 +14,9 @@ fn past_the_limit_all_but_90_percent_of_it_go() {
 
 #[test]
 fn a_marker_that_only_moved_changes_only_its_time() {
+    let id = NextIds::first().alloc_marker();
     let marker = |at| Marker {
-        id: MarkerId::new(1),
+        id,
         at,
         duration: 1,
         name: "a".into(),
@@ -39,13 +39,18 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
 
     let mut base = Project::new(Settings::default());
     let tl = base.new_timeline("T1".into(), String::new());
+    let tl_id = tl.id;
     base.add_timeline(tl);
     let fps = base.fps();
+    let clip_id = base.alloc_clip_id();
+    let cg_id = base.alloc_color_group_id();
+    let still_id = base.alloc_still_id();
+    let album_id = base.albums[0].id;
     base.stills.push(Still {
-        id: vidcut_project::model::StillId::Project(1),
-        album: vidcut_project::model::AlbumId::Project(1),
-        clip: Some(ClipId::new(1)),
-        timeline: Some(vidcut_project::model::TimelineId::new(1)),
+        id: still_id,
+        album: album_id,
+        clip: Some(clip_id),
+        timeline: Some(tl_id),
         track: 1,
         shot: 1,
         grab: Copied::new(Grab::default(), fps),
@@ -61,7 +66,7 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
         ),
     });
     base.color_groups.push(ColorGroup {
-        id: vidcut_project::model::ColorGroupId::new(1),
+        id: cg_id,
         name: "G1".into(),
         pre: None,
         post: None,
@@ -69,8 +74,9 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
     });
 
     let mut edited = base.clone();
+    let marker_id = edited.alloc_marker_id();
     edited.markers_mut(&edited.open_sheet()).push(Marker {
-        id: MarkerId::new(1),
+        id: marker_id,
         at: 12,
         duration: 1,
         name: "m".into(),
@@ -78,7 +84,6 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
         note: String::new(),
         keywords: Vec::new(),
     });
-    edited.next_id.marker += 1;
     edited.stills[0].label = "warm".into();
 
     let actual = project_change(&mut base, &mut edited).unwrap();
@@ -522,7 +527,7 @@ fn offline_ref_link_offset_lock_undo_and_unlink() {
     assert_eq!(
         f.editor.project().offline_ref(),
         Some(&OfflineRef {
-            media: MediaId::new(1),
+            media: f.editor.project().media.iter().next().unwrap().id,
             offset: 0,
             offset_locked: false,
         })
@@ -565,25 +570,26 @@ fn offline_ref_frame_aligns_timecode_and_offset() {
 
     let f = Fixture::new(&[(20.0, true)]);
     let mut p = f.editor.project().clone();
+    let m1 = p.media.iter().next().unwrap().id;
     p.timeline_mut().unwrap().offline_ref = Some(OfflineRef {
-        media: MediaId::new(1),
+        media: m1,
         offset: 12,
         offset_locked: false,
     });
     assert_eq!(
         p.offline_ref_frame(50).map(|(m, at)| (m.id, at)),
-        Some((MediaId::new(1), 62))
+        Some((m1, 62))
     );
 
     let hour = p.start_tc();
-    p.media.get_mut(MediaId::new(1)).unwrap().info.timecode = Some(StartTimecode {
+    p.media.get_mut(m1).unwrap().info.timecode = Some(StartTimecode {
         count: hour,
         rate: p.fps(),
         drop_frame: false,
     });
     assert_eq!(p.offline_ref_frame(50).map(|(_, at)| at), Some(62));
 
-    p.media.get_mut(MediaId::new(1)).unwrap().info.timecode = Some(StartTimecode {
+    p.media.get_mut(m1).unwrap().info.timecode = Some(StartTimecode {
         count: hour - 300,
         rate: p.fps(),
         drop_frame: false,
@@ -612,8 +618,12 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
     .unwrap();
     f.editor.apply(link, &f.env, None).unwrap();
 
+    let (m1, m2) = (
+        f.editor.project().media.iter().next().unwrap().id,
+        f.editor.project().media.iter().nth(1).unwrap().id,
+    );
     let used = otio::used_media(f.editor.project(), &f.sheet(), None);
-    assert_eq!(used, vec![MediaId::new(1), MediaId::new(2)]);
+    assert_eq!(used, vec![m1, m2]);
 
     let exported = otio::export(
         f.editor.project(),
@@ -639,7 +649,7 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
     assert_eq!(
         loaded.project().offline_ref(),
         Some(&OfflineRef {
-            media: MediaId::new(2),
+            media: m2,
             offset: -12,
             offset_locked: true,
         })
@@ -730,18 +740,19 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     use serde_json::json;
 
     let mut f = Fixture::new(&[(10.0, true)]);
+    let m1 = f.editor.project().media.iter().next().unwrap().id;
     let open = f.editor.project().open_id().unwrap();
     send_req(&mut f, "timeline.set", json!({ "offline_ref": "m1" })).unwrap();
     let info = send_req(&mut f, "media.get", json!({ "media": "m1" })).unwrap();
     assert_eq!(info.result["used_by"], json!([open]));
 
     send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
-    assert!(f.editor.project().files_used().contains(&MediaId::new(1)));
-    assert!(f.editor.project().media(MediaId::new(1)).unwrap().removed);
+    assert!(f.editor.project().files_used().contains(&m1));
+    assert!(f.editor.project().media(m1).unwrap().removed);
     assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 
     send_req(&mut f, "timeline.new", json!({ "name": "Timeline 2" })).unwrap();
-    assert!(f.editor.project().files_used().contains(&MediaId::new(1)));
+    assert!(f.editor.project().files_used().contains(&m1));
     assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 
     send_req(
@@ -750,7 +761,7 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
         json!({ "timeline": open, "offline_ref": "" }),
     )
     .unwrap();
-    assert!(f.editor.project().media(MediaId::new(1)).is_none());
+    assert!(f.editor.project().media(m1).is_none());
     assert!(vidcut_edit::validate::violations(f.editor.project(), &f.sheet()).is_empty());
 }
 
@@ -776,8 +787,9 @@ fn otio_import_offline_ref_skips_matte_pool_items() {
 
     let mut dest = Fixture::new(&[(10.0, true), (10.0, true)]);
     let mut p = dest.editor.project().clone();
-    let mut matte = p.media(MediaId::new(2)).unwrap().clone();
-    matte.id = MediaId::new(0);
+    let m2 = p.media.iter().nth(1).unwrap().id;
+    let mut matte = p.media(m2).unwrap().clone();
+    matte.id = p.alloc_media_id();
     matte.matte = Some(Matte { of: None });
     p.media.push(matte);
     dest.editor = Editor::new(p, History::default());
@@ -791,7 +803,7 @@ fn otio_import_offline_ref_skips_matte_pool_items() {
     assert_eq!(
         dest.editor.project().offline_ref(),
         Some(&OfflineRef {
-            media: MediaId::new(2),
+            media: m2,
             offset: 0,
             offset_locked: false,
         })

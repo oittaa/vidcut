@@ -989,7 +989,7 @@ impl Live {
             copied_clip: self.clipboard.shown(),
             key_clipboard: self.clipboard.keys(),
             automation_clipboard: (self.clipboard.automation())
-                .map(|(t, c)| (t.clone(), c.param, c.params())),
+                .map(|(t, c)| (*t, c.param, c.params())),
             node_clipboard: self.clipboard.node.is_some(),
             grade_clipboard: self.clipboard.grade.is_some(),
             window_clipboard: (self.clipboard.window.as_ref()).map(|w| w.shape.kind()),

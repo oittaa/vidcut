@@ -1,7 +1,7 @@
 use crate::model::SheetId;
 use serde_json::{Value, json};
 
-use crate::model::{Bus, BusSend, Project, TrackKind, TrackOrBus, TrackView};
+use crate::model::{Bus, BusSend, Project, TrackKind, TrackView};
 
 pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
     let buses = p.buses();
@@ -18,15 +18,12 @@ pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
                 }
             };
             let tracks = audio(&|t| t.outputs.contains(&id));
-            let mut sends: Vec<TrackOrBus> = audio(&|t| t.sends.iter().any(|s| s.targets(id)))
-                .into_iter()
-                .map(TrackOrBus::Track)
-                .collect();
+            let mut sends = audio(&|t| t.sends.iter().any(|s| s.targets(id)));
             sends.extend(
                 buses
                     .iter()
                     .filter(|other| other.sends.iter().any(|s| s.targets(id)))
-                    .map(|other| TrackOrBus::Bus(other.id)),
+                    .map(|other| other.id.to_string()),
             );
             let mut v = json!({
                 "id": id, "name": b.name, "format": b.format,

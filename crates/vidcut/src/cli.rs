@@ -1848,8 +1848,10 @@ fn read_batch(file: &str) -> Result<Vec<Request>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_commands::{CueRef, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand};
-    use vidcut_project::model::CueId;
+    use vidcut_commands::{
+        CueRef, SoundCommand, StripRef, SubtitlesCommand, TimelineCommand, WindowCommand,
+    };
+    use vidcut_project::model::NextIds;
 
     #[test]
     fn every_command_group_says_what_it_is_for() {
@@ -1882,7 +1884,7 @@ mod tests {
         assert_eq!(
             env.request,
             Request::Sound(SoundCommand::MixerPreview {
-                strip: vidcut_project::model::Strip::Bus(b2),
+                strip: StripRef::Bus(b2),
                 volume_db: -6.0,
             })
         );
@@ -1920,7 +1922,7 @@ mod tests {
         assert_eq!(
             env.request,
             Request::Subtitles(SubtitlesCommand::SubtitlesSetWord {
-                cue: CueRef::Id(CueId::new(1)),
+                cue: CueRef::Id(NextIds::first().alloc_cue()),
                 word: 1,
                 style: SubtitleStyle {
                     color: Some("#ff0000".into()),
@@ -1949,7 +1951,7 @@ mod tests {
         assert_eq!(
             env.request,
             Request::Subtitles(SubtitlesCommand::SubtitlesSet {
-                cue: CueRef::Id(CueId::new(1)),
+                cue: CueRef::Id(NextIds::first().alloc_cue()),
                 text: None,
                 start: None,
                 end: None,

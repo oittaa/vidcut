@@ -1,5 +1,5 @@
 use std::time::Instant;
-use vidcut_project::model::SheetId;
+use vidcut_project::model::{SheetId, TrackId};
 
 use eframe::egui;
 use serde_json::json;
@@ -13,40 +13,42 @@ use crate::workspace::Workspace;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct PathSettingsUi {
-    open: Option<String>,
-    trim: Option<Draft<f64, String>>,
+    open: Option<TrackId>,
+    trim: Option<Draft<f64, TrackId>>,
 }
 
 impl Workspace {
-    pub(crate) fn open_path_settings(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn open_path_settings(&mut self, id: TrackId) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
         let t = p
-            .track(&p.open_sheet(), id)
+            .tracks(&p.open_sheet())
+            .by_id(id)
             .ok_or_else(|| format!("no track {id}"))?;
         if !t.has_sound() {
-            return Err(format!("{id} has no sound"));
+            return Err(format!("{} has no sound", t.place()));
         }
         self.inspector.path_settings = PathSettingsUi {
-            open: Some(id.to_string()),
+            open: Some(id),
             trim: None,
         };
         Ok(())
     }
 
     pub(crate) fn path_settings_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
-        let Some(id) = self.inspector.path_settings.open.clone() else {
+        let Some(id) = self.inspector.path_settings.open else {
             return;
         };
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(t) = p.track(sheet_id, &id).filter(|t| t.has_sound()) else {
+        let Some(t) = p.tracks(sheet_id).by_id(id).filter(|t| t.has_sound()) else {
             self.inspector.path_settings = PathSettingsUi::default();
             return;
         };
-        let name = t.name.clone().unwrap_or_else(|| t.place());
+        let place = t.place();
+        let name = t.name.clone().unwrap_or_else(|| place.clone());
         let draft = self.inspector.path_settings.trim.take().filter(|d| {
-            d.owners == [id.clone()]
+            d.owners == [id]
                 && d.since
                     .is_none_or(|s| landing(d.to, s.elapsed(), d.from, t.trim_db).is_some())
         });
@@ -102,7 +104,7 @@ impl Workspace {
             });
         });
         let draft_of = |from: f64, to: f64, since| Draft {
-            owners: vec![id.clone()],
+            owners: vec![id],
             from,
             to,
             since,
@@ -113,7 +115,7 @@ impl Workspace {
             self.send(
                 "track.set",
                 json!({
-                    "track": id,
+                    "track": place,
                     "polarity": false,
                     "trim_db": 0.0,
                     "effects_in": true,
@@ -121,10 +123,13 @@ impl Workspace {
             );
         } else {
             if polarity != t.polarity {
-                self.send("track.set", json!({ "track": id, "polarity": polarity }));
+                self.send("track.set", json!({ "track": place, "polarity": polarity }));
             }
             if insert_on != t.effects_in {
-                self.send("track.set", json!({ "track": id, "effects_in": insert_on }));
+                self.send(
+                    "track.set",
+                    json!({ "track": place, "effects_in": insert_on }),
+                );
             }
             let rounded = (trim * 10.0).round() / 10.0;
             let rounded = if rounded == 0.0 { 0.0 } else { rounded };
@@ -134,7 +139,7 @@ impl Workspace {
                 && (rounded != shown || draft.as_ref().is_some_and(|d| d.since.is_none()))
             {
                 if rounded != t.trim_db {
-                    self.send("track.set", json!({ "track": id, "trim_db": rounded }));
+                    self.send("track.set", json!({ "track": place, "trim_db": rounded }));
                     Some(draft_of(t.trim_db, rounded, Some(Instant::now())))
                 } else {
                     None

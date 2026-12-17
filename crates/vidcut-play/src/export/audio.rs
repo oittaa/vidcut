@@ -37,18 +37,18 @@ fn strip_mask(strip: &Strip, routed: bool, mix: u64) -> u64 {
     }
 }
 
-pub enum Unheard<'a> {
+pub enum Unheard {
     File(MediaId),
-    Bus(&'a vidcut_project::model::TrackOrBus),
+    Bus(vidcut_project::model::BusOrTrack),
 }
 
-pub fn unheard_reverbs(plan: &RenderPlan) -> Vec<Unheard<'_>> {
+pub fn unheard_reverbs(plan: &RenderPlan) -> Vec<Unheard> {
     let mix = channel_layout(plan.channels).bits();
     let heard = plan.mixes().into_iter();
     heard.flat_map(|parts| reverbs_lost(parts, mix)).collect()
 }
 
-fn reverbs_lost(parts: MixParts<'_>, mix: u64) -> Vec<Unheard<'_>> {
+fn reverbs_lost(parts: MixParts<'_>, mix: u64) -> Vec<Unheard> {
     let mut wide = vec![false; parts.audio.len()];
     let mut inserted = vec![false; parts.audio.len()];
     for s in parts.strips {
@@ -65,7 +65,7 @@ fn reverbs_lost(parts: MixParts<'_>, mix: u64) -> Vec<Unheard<'_>> {
         }
     }
     let lanes = parts.audio.iter().zip(wide).zip(inserted);
-    let mut out: Vec<Unheard<'_>> = lanes
+    let mut out: Vec<Unheard> = lanes
         .flat_map(|((lane, w), r)| lane.iter().map(move |piece| (piece, w, r)))
         .flat_map(|(piece, wide, inserted)| match piece {
             AudioPiece::Source { reverb, .. } if inserted || (wide && reverb.is_some()) => {
@@ -78,7 +78,7 @@ fn reverbs_lost(parts: MixParts<'_>, mix: u64) -> Vec<Unheard<'_>> {
         if b.format.channels() > vidcut_project::reverb::MOST_CHANNELS
             && b.inserts.iter().any(|i| matches!(i, Insert::Reverb(_)))
         {
-            out.push(Unheard::Bus(&b.id));
+            out.push(Unheard::Bus(b.id));
         }
     }
     out
@@ -1735,7 +1735,7 @@ fn merge_dynamics_meter(dst: &mut DynamicsMeter, src: DynamicsMeter) {
 }
 
 struct Mixed {
-    track: Option<String>,
+    track: Option<vidcut_project::model::TrackId>,
     lanes: Vec<usize>,
     outputs: Vec<Fed>,
     sends: Vec<Sent>,
@@ -1747,7 +1747,7 @@ struct Mixed {
     effects_order: EffectsOrder,
     trim: f32,
     inserts: Vec<Inserted>,
-    dynamics: Option<(TrackDynamics<vidcut_project::model::TrackOrBus>, Dynamics)>,
+    dynamics: Option<(TrackDynamics, Dynamics)>,
     key: Option<(SoundMix, AudioMix)>,
     filter: Option<Filter<TrackEqualizer>>,
     pan: f64,
@@ -1772,7 +1772,7 @@ impl Mixed {
     fn of(bus: &Strip, rate: u32, mask: u64, declick: i64) -> Self {
         let channels = mask.count_ones() as u16;
         Self {
-            track: bus.track.clone(),
+            track: bus.track,
             lanes: bus.lanes.clone(),
             outputs: Vec::new(),
             sends: Vec::new(),
@@ -2178,7 +2178,7 @@ struct BusSent {
 }
 
 struct Routed {
-    id: vidcut_project::model::TrackOrBus,
+    id: vidcut_project::model::BusOrTrack,
     format: TrackFormat,
     mask: u64,
     channels: usize,
@@ -2193,7 +2193,7 @@ struct Routed {
     at: i64,
     effects_order: EffectsOrder,
     inserts: Vec<Inserted>,
-    dynamics: Option<(TrackDynamics<vidcut_project::model::TrackOrBus>, Dynamics)>,
+    dynamics: Option<(TrackDynamics, Dynamics)>,
     key: Option<(SoundMix, AudioMix)>,
     key_bus: Option<usize>,
     last_in_peak: f32,
@@ -2207,7 +2207,7 @@ impl Routed {
     fn of(b: &BusMix, rate: u32, mask: u64, declick: i64, index: usize, count: usize) -> Self {
         let channels = mask.count_ones() as u16;
         Self {
-            id: b.id.clone(),
+            id: b.id,
             format: b.format,
             mask,
             channels: usize::from(channels),
@@ -3006,9 +3006,9 @@ impl AudioMix {
         if let Some(meters) = meters {
             meters.clear();
             for s in &self.strips {
-                if let Some(id) = &s.track {
+                if let Some(id) = s.track {
                     meters.push(StripMeter {
-                        id: vidcut_project::model::TrackOrBus::Track(id.clone()),
+                        id: vidcut_project::model::BusOrTrack::Track(id),
                         input: s.last_in_peak,
                         output: s.last_out_peak,
                         gr_db: s.last_meter.gr_db,
@@ -3020,7 +3020,7 @@ impl AudioMix {
             }
             for b in &self.buses {
                 meters.push(StripMeter {
-                    id: b.id.clone(),
+                    id: b.id,
                     input: b.last_in_peak,
                     output: b.last_out_peak,
                     gr_db: b.last_meter.gr_db,
@@ -3090,7 +3090,8 @@ mod tests {
         AudioPiece, BusMix, PanLaw, RenderPlan, SoundMix, SoundSource, Strip,
     };
     use vidcut_project::model::{
-        AudioPlugin, Bus, BusId, Compressor, FIRST_BUS, TrackDynamics, TrackFormat, TrackOrBus,
+        AudioPlugin, Bus, BusId, BusOrTrack, Compressor, FIRST_BUS, NextIds, TrackDynamics,
+        TrackFormat,
     };
 
     fn bus_id_2() -> BusId {
@@ -3213,7 +3214,7 @@ mod tests {
 
     fn bus(format: TrackFormat, gain_db: f64, silent: bool, outputs: Vec<usize>) -> BusMix {
         BusMix {
-            id: vidcut_project::model::TrackOrBus::Bus(vidcut_project::model::FIRST_BUS),
+            id: vidcut_project::model::BusOrTrack::Bus(vidcut_project::model::FIRST_BUS),
             format,
             gain_db,
             silent,
@@ -3787,7 +3788,7 @@ mod tests {
             ..base
         };
         let buses = [BusMix {
-            id: TrackOrBus::Bus(FIRST_BUS),
+            id: BusOrTrack::Bus(FIRST_BUS),
             dynamics: Some(dynamics),
             ..bus(TrackFormat::Stereo, -6.0, false, vec![])
         }];
@@ -3822,13 +3823,13 @@ mod tests {
             };
             let buses = [
                 BusMix {
-                    id: TrackOrBus::Bus(FIRST_BUS),
+                    id: BusOrTrack::Bus(FIRST_BUS),
                     dynamics: Some(dynamics.clone()),
                     key_bus: Some(1),
                     ..bus(TrackFormat::Stereo, 0.0, false, vec![])
                 },
                 BusMix {
-                    id: TrackOrBus::Bus(bus_id_2()),
+                    id: BusOrTrack::Bus(bus_id_2()),
                     ..bus(TrackFormat::Stereo, 0.0, false, vec![])
                 },
             ];
@@ -3865,13 +3866,13 @@ mod tests {
         };
         let buses = [
             BusMix {
-                id: TrackOrBus::Bus(FIRST_BUS),
+                id: BusOrTrack::Bus(FIRST_BUS),
                 dynamics: Some(dynamics),
                 key_bus: Some(1),
                 ..bus(TrackFormat::Stereo, 0.0, false, vec![])
             },
             BusMix {
-                id: TrackOrBus::Bus(bus_id_2()),
+                id: BusOrTrack::Bus(bus_id_2()),
                 ..bus(TrackFormat::Stereo, 0.0, true, vec![])
             },
         ];
@@ -3898,8 +3899,9 @@ mod tests {
             },
             ..base
         };
+        let a1_id = NextIds::first().alloc_track();
         let strip = Strip {
-            track: Some("A1".into()),
+            track: Some(a1_id),
             dynamics: Some(dynamics),
             key: Some(SoundMix::of_lanes(vec![vec![piece(&key)]])),
             ..routed(TrackFormat::Stereo, vec![])
@@ -3909,7 +3911,7 @@ mod tests {
         let a1 = metered
             .strips
             .iter()
-            .find(|s| s.id == TrackOrBus::Track("A1".into()))
+            .find(|s| s.id == BusOrTrack::Track(a1_id))
             .unwrap();
         assert_eq!((f64::from(a1.gr_db[1]) * 10.0).round() / 10.0, -18.0);
         assert_eq!(a1.sidechain, 0.5);
@@ -3922,8 +3924,9 @@ mod tests {
         wav(&target, 2, 0.25);
         let mut eq = vidcut_project::equalizer::track::first();
         eq.gain_db = -12.0;
+        let a1_id = NextIds::first().alloc_track();
         let strip = Strip {
-            track: Some("A1".into()),
+            track: Some(a1_id),
             effects_order: vidcut_project::model::EffectsOrder::FxDyEq,
             dynamics: None,
             equalizer: Some(eq),
@@ -3934,7 +3937,7 @@ mod tests {
         let a1 = metered
             .strips
             .iter()
-            .find(|s| s.id == TrackOrBus::Track("A1".into()))
+            .find(|s| s.id == BusOrTrack::Track(a1_id))
             .unwrap();
         assert_eq!((a1.input * 100.0).round() / 100.0, 0.25);
         assert_eq!((a1.output * 100.0).round() / 100.0, 0.25);
@@ -4238,7 +4241,7 @@ mod tests {
         let buses = [
             bus(TrackFormat::Mono, 0.0, false, vec![]),
             BusMix {
-                id: TrackOrBus::Bus(bus_id_2()),
+                id: BusOrTrack::Bus(bus_id_2()),
                 pan: 100.0,
                 sends: vec![vidcut_plan::render::StripSend {
                     bus: 0,
@@ -4276,7 +4279,7 @@ mod tests {
             let buses = [
                 bus(TrackFormat::Stereo, 0.0, false, vec![]),
                 BusMix {
-                    id: TrackOrBus::Bus(bus_id_2()),
+                    id: BusOrTrack::Bus(bus_id_2()),
                     dynamics: Some(dynamics.clone()),
                     sends: vec![vidcut_plan::render::StripSend {
                         bus: 0,
@@ -4317,7 +4320,7 @@ mod tests {
         let buses = [
             bus(TrackFormat::Stereo, 0.0, false, vec![]),
             BusMix {
-                id: TrackOrBus::Bus(bus_id_2()),
+                id: BusOrTrack::Bus(bus_id_2()),
                 vca_faders: vec![Curve {
                     ramp: Ramp::Fader,
                     points: vec![(0, drop6)],
@@ -4345,7 +4348,7 @@ mod tests {
         let buses = [
             bus(TrackFormat::Stereo, 0.0, false, vec![]),
             BusMix {
-                id: TrackOrBus::Bus(bus_id_2()),
+                id: BusOrTrack::Bus(bus_id_2()),
                 vca_faders: vec![Curve {
                     ramp: Ramp::Fader,
                     points: vec![(0, drop6)],

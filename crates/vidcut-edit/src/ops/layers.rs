@@ -379,15 +379,19 @@ pub fn swap_in(p: &mut Project, sheet_id: &SheetId, request: &Request) -> Result
     };
     let mut named = Vec::new();
     strings(&v, false, &mut named);
+    let wanted: HashSet<&str> = named.iter().copied().collect();
     let (mut found, mut bottom) = (None, HashSet::new());
-    for id in named.iter().filter_map(|s| s.parse::<ClipId>().ok()) {
-        for (ti, t) in p.tracks(sheet_id).iter().enumerate() {
-            if let Some((k, _)) = t.layer_of(id) {
+    for (ti, t) in p.tracks(sheet_id).iter().enumerate() {
+        for c in t.every_clip() {
+            if !wanted.contains(c.id.to_string().as_str()) {
+                continue;
+            }
+            if let Some((k, _)) = t.layer_of(c.id) {
                 if found.is_some_and(|f| f != (ti, k)) {
                     return Err(mixed());
                 }
                 found = Some((ti, k));
-            } else if t.clip(id).is_some() {
+            } else {
                 bottom.insert(ti);
             }
         }

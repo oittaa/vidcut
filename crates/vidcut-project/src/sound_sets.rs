@@ -139,7 +139,7 @@ crate::patch_struct! {
             deserialize_with = "given",
             skip_serializing_if = "Option::is_none"
         )]
-        source: Option<Option<crate::model::TrackOrBus>>,
+        source: Option<Option<String>>,
     }
 
     /// A change to an Expander or Gate: each field given replaces its own. A

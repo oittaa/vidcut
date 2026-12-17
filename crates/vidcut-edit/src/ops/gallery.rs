@@ -1199,17 +1199,18 @@ mod tests {
 
     #[test]
     fn album_sort_orders_by_date_created_and_name() {
+        let mut p = vidcut_project::model::Project::new(vidcut_project::model::Settings::default());
         let list = vec![
             Album {
-                id: vidcut_project::model::AlbumId::Project(1),
+                id: p.albums[0].id,
                 name: "Stills 1".into(),
             },
             Album {
-                id: vidcut_project::model::AlbumId::Project(2),
+                id: p.alloc_album_id(),
                 name: "beta".into(),
             },
             Album {
-                id: vidcut_project::model::AlbumId::Project(3),
+                id: p.alloc_album_id(),
                 name: "Alpha".into(),
             },
         ];

@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use vidcut_project::model::{
-    BusId, BusOrTrack, MediaId, SheetId, Strip, StripId, SubtitleSlot, SubtitleTrack,
-    SubtitleTrackId, TrackId, TrackOrBus, TrackOrVca, TrackOrVcaId, TrackSlot,
+    BusId, BusOrTrack, MediaId, SheetId, Strip, SubtitleSlot, SubtitleTrack, SubtitleTrackId,
+    TrackId, TrackOrVca, TrackSlot,
 };
 
 use serde_json::{Value, json};
@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, NewTrack, OneOrMany, ProjectCommand,
-    Request, SourceParams, SubtitlesCommand, TimelineCommand, TrackAt,
+    Request, SourceParams, StripRef, SubtitlesCommand, TimelineCommand, TrackAt, TrackOrBusRef,
+    TrackOrVcaRef,
 };
 use vidcut_edit::ops::{self, Source};
 use vidcut_project::model::{
@@ -50,18 +51,18 @@ pub(super) fn resolve_subtitle_track(
 pub(super) fn resolve_bus_or_track(
     p: &Project,
     sheet_id: &SheetId,
-    strip: &TrackOrBus,
+    strip: &TrackOrBusRef,
 ) -> Result<BusOrTrack> {
     match strip {
-        TrackOrBus::Bus(id) => Ok(BusOrTrack::Bus(*id)),
-        TrackOrBus::Track(name) => resolve_track(p, sheet_id, name).map(BusOrTrack::Track),
+        TrackOrBusRef::Bus(id) => Ok(BusOrTrack::Bus(*id)),
+        TrackOrBusRef::Track(name) => resolve_track(p, sheet_id, name).map(BusOrTrack::Track),
     }
 }
 
 pub(super) fn resolve_send_strip(
     p: &Project,
     sheet_id: &SheetId,
-    strip: &TrackOrBus,
+    strip: &TrackOrBusRef,
 ) -> Result<BusOrTrack> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
@@ -71,34 +72,34 @@ pub(super) fn resolve_send_strip(
     resolve_bus_or_track(p, sheet_id, strip)
 }
 
-pub(super) fn resolve_strip(p: &Project, sheet_id: &SheetId, strip: &Strip) -> Result<StripId> {
+pub(super) fn resolve_strip(p: &Project, sheet_id: &SheetId, strip: &StripRef) -> Result<Strip> {
     match strip {
-        Strip::Track(name) => p
+        StripRef::Track(name) => p
             .tracks(sheet_id)
             .id_at_place(name)
-            .map(StripId::Track)
+            .map(Strip::Track)
             .ok_or_else(|| Error::not_found(format!("no track, bus or VCA {name}"))),
-        Strip::Bus(id) => Ok(StripId::Bus(*id)),
-        Strip::Vca(id) => Ok(StripId::Vca(*id)),
+        StripRef::Bus(id) => Ok(Strip::Bus(*id)),
+        StripRef::Vca(id) => Ok(Strip::Vca(*id)),
     }
 }
 
 pub(super) fn resolve_track_or_vca(
     p: &Project,
     sheet_id: &SheetId,
-    strip: &TrackOrVca,
-) -> Result<TrackOrVcaId> {
+    strip: &TrackOrVcaRef,
+) -> Result<TrackOrVca> {
     match strip {
-        TrackOrVca::Track(name) => resolve_track(p, sheet_id, name).map(TrackOrVcaId::Track),
-        TrackOrVca::Vca(id) => Ok(TrackOrVcaId::Vca(*id)),
+        TrackOrVcaRef::Track(name) => resolve_track(p, sheet_id, name).map(TrackOrVca::Track),
+        TrackOrVcaRef::Vca(id) => Ok(TrackOrVca::Vca(*id)),
     }
 }
 
 pub(super) fn resolve_clear_automation(
     p: &Project,
     sheet_id: &SheetId,
-    strip: &TrackOrVca,
-) -> Result<TrackOrVcaId> {
+    strip: &TrackOrVcaRef,
+) -> Result<TrackOrVca> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",
@@ -110,8 +111,8 @@ pub(super) fn resolve_clear_automation(
 pub(super) fn resolve_shown_automation(
     p: &Project,
     sheet_id: &SheetId,
-    strip: &TrackOrVca,
-) -> Result<TrackOrVcaId> {
+    strip: &TrackOrVcaRef,
+) -> Result<TrackOrVca> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",
@@ -177,6 +178,58 @@ pub(super) fn resolve_subtitle_slot(
         })
 }
 
+fn parse_track_or_bus(text: &str) -> TrackOrBusRef {
+    serde::Deserialize::deserialize(
+        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(text),
+    )
+    .unwrap_or_else(|_| TrackOrBusRef::Track(text.to_string()))
+}
+
+pub fn patch_duck(
+    p: &Project,
+    sheet_id: &SheetId,
+    target: TrackId,
+    set: &vidcut_project::sound_sets::DuckSet,
+) -> Result<vidcut_project::model::Duck> {
+    if set.all_other_tracks && set.sources.is_some() {
+        return Err(Error::invalid(
+            "duck takes sources or all_other_tracks, not both",
+        ));
+    }
+    let target_name = p
+        .tracks(sheet_id)
+        .place_of(target)
+        .ok_or_else(|| Error::not_found(format!("no track {target}")))?;
+    let sources = match &set.sources {
+        Some(names) => {
+            let mut ids = Vec::with_capacity(names.len());
+            for s in names {
+                if s == &target_name {
+                    return Err(Error::invalid(format!(
+                        "{target_name} can't duck under itself"
+                    )));
+                }
+                match p.track(sheet_id, s) {
+                    None => {
+                        return Err(Error::not_found(format!(
+                            "no track {s} to duck {target_name} under"
+                        )));
+                    }
+                    Some(t) if !t.has_sound() => {
+                        return Err(Error::invalid(format!(
+                            "{s} is not an audio track: {target_name} can't duck under it"
+                        )));
+                    }
+                    Some(t) => ids.push(t.id),
+                }
+            }
+            Some(ids)
+        }
+        None => None,
+    };
+    vidcut_project::duck::patched(p, sheet_id, target, set, sources)
+}
+
 pub(super) fn resolve_track_sidechain(
     p: &Project,
     sheet_id: &SheetId,
@@ -192,11 +245,11 @@ pub(super) fn resolve_track_sidechain(
     let Some(src) = src else {
         return Ok(Some(None));
     };
-    match src {
-        TrackOrBus::Bus(id) => Ok(Some(Some(BusOrTrack::Bus(*id)))),
-        TrackOrBus::Track(name) => p
+    match parse_track_or_bus(src) {
+        TrackOrBusRef::Bus(id) => Ok(Some(Some(BusOrTrack::Bus(id)))),
+        TrackOrBusRef::Track(name) => p
             .tracks(sheet_id)
-            .id_at_place(name)
+            .id_at_place(&name)
             .map(|id| Some(Some(BusOrTrack::Track(id))))
             .ok_or_else(|| {
                 Error::not_found(format!("no track {name} for the sidechain of {target}"))
@@ -219,11 +272,11 @@ pub(super) fn resolve_bus_sidechain(
     let Some(src) = src else {
         return Ok(Some(None));
     };
-    match src {
-        TrackOrBus::Bus(id) => Ok(Some(Some(BusOrTrack::Bus(*id)))),
-        TrackOrBus::Track(name) => p
+    match parse_track_or_bus(src) {
+        TrackOrBusRef::Bus(id) => Ok(Some(Some(BusOrTrack::Bus(id)))),
+        TrackOrBusRef::Track(name) => p
             .tracks(sheet_id)
-            .id_at_place(name)
+            .id_at_place(&name)
             .map(|id| Some(Some(BusOrTrack::Track(id))))
             .ok_or_else(|| {
                 Error::not_found(format!(
@@ -1796,7 +1849,7 @@ mod tests {
         }))
         .unwrap();
         let src = Source {
-            media: Some(MediaId::new(1)),
+            media: Some(p.media.iter().next().unwrap().id),
             range: (0, 24),
             track: TrackSlot::new(TrackKind::Audio, 2),
             ..Source::default()

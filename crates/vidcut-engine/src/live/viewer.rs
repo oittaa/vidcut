@@ -1866,8 +1866,16 @@ impl Live {
             "two_up": self.renderer.two_up(),
             "clipboard": self.clipboard.clips(),
             "keyframe_clipboard": self.clipboard.keys(),
-            "automation_clipboard": (self.clipboard.automation())
-                .map(|(t, c)| json!({ "track": t, "param": c.param, "params": c.params() })),
+            "automation_clipboard": (self.clipboard.automation()).map(|(t, c)| {
+                let track = match self.project.as_ref() {
+                    Some(open) => t.place(open.project().tracks(&open.project().open_sheet())),
+                    None => match *t {
+                        vidcut_project::model::TrackOrVca::Track(id) => id.to_string(),
+                        vidcut_project::model::TrackOrVca::Vca(id) => id.to_string(),
+                    },
+                };
+                json!({ "track": track, "param": c.param, "params": c.params() })
+            }),
             "node_clipboard": self.clipboard.node.is_some(),
             "grade_clipboard": self.clipboard.grade.is_some(),
             "window_clipboard": (self.clipboard.window.as_ref()).map(|w| w.shape.kind()),

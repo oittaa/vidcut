@@ -303,10 +303,10 @@ impl BusOrTrack {
         }
     }
 
-    pub fn shown(self, tracks: &super::Tracks) -> TrackOrBus {
+    pub fn place(self, tracks: &super::Tracks) -> String {
         match self {
-            Self::Bus(id) => TrackOrBus::Bus(id),
-            Self::Track(id) => TrackOrBus::Track(tracks.place_of(id).unwrap_or_default()),
+            Self::Bus(id) => id.to_string(),
+            Self::Track(id) => tracks.place_of(id).unwrap_or_else(|| id.to_string()),
         }
     }
 }
