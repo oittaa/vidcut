@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::json;
 use vidcut_project::model::ChangedId;
 
-use crate::test_support::{Fixture, row};
+use crate::test_support::{self, Fixture, row};
 use vidcut_base::error::ErrorCode;
 use vidcut_project::lookup;
 use vidcut_project::model::{ClipId, FilterMethod, WindowMethod};
@@ -808,10 +808,7 @@ fn an_edit_that_changes_nothing_is_no_undo_step() {
     assert!(same.changes.is_empty());
     let undo = f.ok(json!({"method": "history.undo", "params": {}}));
     assert_eq!(undo.rev, rev + 1);
-    let a1 = f
-        .editor
-        .project()
-        .track(&f.sheet(), "A1")
+    let a1 = test_support::track(f.editor.project(), &f.sheet(), "A1")
         .unwrap()
         .volume_db;
     assert_eq!(a1, 0.0, "the undo took back the real change");
@@ -1161,9 +1158,7 @@ fn a_sample_put_in_a_gap_takes_its_bends_away() {
 }
 
 fn spans_of(f: &Fixture, track: &str) -> Vec<(i64, i64)> {
-    f.editor
-        .project()
-        .track(&f.sheet(), track)
+    test_support::track(f.editor.project(), &f.sheet(), track)
         .unwrap()
         .clips
         .iter()

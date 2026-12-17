@@ -57,38 +57,14 @@ use std::sync::Arc;
 use std::time::Instant;
 use vidcut_commands::{ClipView, EditTool};
 use vidcut_project::lookup;
-use vidcut_project::model::{ClipId, ClipRetime, PictureTransition, Project, Speed};
+use vidcut_project::model::{ClipId, ClipRetime, PictureTransition, Project, Speed, TrackId};
 use vidcut_settings::shortcuts::Action;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct TrackRef {
-    pub(crate) audio: bool,
-    n: u16,
-}
+pub(crate) use geometry::RowTrack;
 
-impl TrackRef {
-    pub(crate) const MAIN: Self = Self { audio: false, n: 1 };
-
-    fn of(id: &str) -> Option<Self> {
-        let (kind, n) = id.split_at_checked(1)?;
-        Some(Self {
-            audio: match kind {
-                "V" => false,
-                "A" => true,
-                _ => return None,
-            },
-            n: n.parse().ok()?,
-        })
-    }
-
-    pub(crate) fn of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<Self> {
-        let (t, _) = p.find_clip(sheet_id, id)?;
-        Self::of(&p.tracks(sheet_id).at(t).place())
-    }
-
-    pub(crate) fn id(self) -> String {
-        format!("{}{}", if self.audio { 'A' } else { 'V' }, self.n)
-    }
+pub(crate) fn track_of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<TrackId> {
+    let (t, _) = p.find_clip(sheet_id, id)?;
+    Some(p.tracks(sheet_id).at(t).id)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -267,26 +243,26 @@ pub(crate) struct TimelineView {
     last_playhead: Option<i64>,
     rows_lift: f32,
     heights: HashMap<vidcut_project::model::TimelineId, view::TrackHeights>,
-    resizing: Option<(String, f32)>,
+    resizing: Option<(TrackId, f32)>,
     placing_playhead: bool,
     drag: Option<ActiveDrag>,
     edit: Option<EditSel>,
     edits: Vec<EditSel>,
-    gap: Option<(TrackRef, i64, i64)>,
+    gap: Option<(TrackId, i64, i64)>,
     chosen: (
         crate::bridge::Picked<ClipId>,
         crate::bridge::Picked<vidcut_project::model::CueId>,
     ),
     trim_open: bool,
-    transition: Option<(TrackRef, i64)>,
+    transition: Option<(TrackId, i64)>,
     transition_menu: Option<bool>,
     ruler_menu: Option<bool>,
     range_menu: Option<bool>,
     fade_dialog: Option<fades::FadeDialog>,
     fade_in_frames: bool,
-    transition_frames: Option<(TrackRef, i64, i64)>,
-    transition_color: Option<(TrackRef, i64, [u8; 3], egui::Id)>,
-    transition_values: Option<(TrackRef, i64, PictureTransition)>,
+    transition_frames: Option<(TrackId, i64, i64)>,
+    transition_color: Option<(TrackId, i64, [u8; 3], egui::Id)>,
+    transition_values: Option<(TrackId, i64, PictureTransition)>,
     clip_menu: Option<(bool, ClipId)>,
     keys: Vec<(ClipId, i64)>,
     keys_copied: Option<ClipId>,
@@ -301,7 +277,7 @@ pub(crate) struct TimelineView {
     smart: smart::Idle,
     marker_dialog: Option<MarkerDialog>,
     duration_dialog: Option<String>,
-    delete_track: Option<String>,
+    delete_track: Option<RowTrack>,
     speed_dialog: Option<SpeedDialog>,
     speed_ripple: bool,
     section_list: Option<SectionSpeed>,
@@ -311,7 +287,7 @@ pub(crate) struct TimelineView {
     normalize_last: Option<crate::timeline::normalize::Choice>,
     batch_fades: Option<crate::timeline::batch_fades::BatchDialog>,
     batch_last: Option<crate::timeline::batch_fades::Settings>,
-    track_naming: Option<(String, String)>,
+    track_naming: Option<(RowTrack, String)>,
     attributes: Option<crate::timeline::attributes::AttributesDialog>,
     paste_last: Option<crate::timeline::attributes::PasteChoice>,
     boring_dialog: Option<(f64, i64)>,
@@ -326,7 +302,7 @@ pub(crate) struct TimelineView {
     tracks: usize,
     rev: u64,
     sent_trim: Option<SentTrim>,
-    enlarged: Option<String>,
+    enlarged: Option<TrackId>,
     drag_cache: Option<DragPreviewCache>,
     cue_menu: Option<cues::CueMenu>,
     retime: Option<crate::timeline::retime::Retime>,
@@ -338,7 +314,7 @@ pub(crate) struct TimelineView {
     video_only: bool,
     audio_only: bool,
     source_controls: vidcut_commands::SourceControls,
-    target: Option<String>,
+    target: Option<TrackId>,
     trim_anchor: Option<crate::timeline::trim_strips::TrimAnchor>,
     automation: crate::timeline::automation::AutomationView,
     index: crate::timeline::edit_index::IndexView,

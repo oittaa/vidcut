@@ -23,7 +23,7 @@ use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
     Clip, ClipId, Ease, Effect, GeneratorKind, Grade, Media, Played, Project, Timed, Title,
-    TrackClip,
+    TrackClip, TrackId,
 };
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_settings::layouts;
@@ -169,17 +169,10 @@ impl Edits for Answers {
         p: &Project,
         sheet_id: &SheetId,
         filter: &IndexFilter,
-        tracks: &[String],
+        tracks: &[TrackId],
         present: &dyn Fn(&Media) -> bool,
     ) -> Vec<IndexRow> {
-        let ids: Vec<_> = tracks
-            .iter()
-            .filter_map(|t| p.tracks(sheet_id).id_at_place(t))
-            .collect();
-        if !tracks.is_empty() && ids.is_empty() {
-            return Vec::new();
-        }
-        ops::index::rows(p, sheet_id, filter, &ids, present)
+        ops::index::rows(p, sheet_id, filter, tracks, present)
     }
 
     fn slide_room(
@@ -206,23 +199,21 @@ impl Edits for Answers {
         &self,
         p: &Project,
         sheet_id: &SheetId,
-        track: &str,
+        track: TrackId,
         at: i64,
     ) -> Option<(i64, i64)> {
-        let id = p.tracks(sheet_id).id_at_place(track)?;
-        ops::dissolve_room(p, sheet_id, id, at)
+        ops::dissolve_room(p, sheet_id, track, at)
     }
 
     fn dissolve_sides(
         &self,
         p: &Project,
         sheet_id: &SheetId,
-        track: &str,
+        track: TrackId,
         at: i64,
         shape: Shape,
     ) -> Option<(i64, i64)> {
-        let id = p.tracks(sheet_id).id_at_place(track)?;
-        ops::dissolve_sides(p, sheet_id, id, at, shape)
+        ops::dissolve_sides(p, sheet_id, track, at, shape)
     }
 
     fn sound_paired(

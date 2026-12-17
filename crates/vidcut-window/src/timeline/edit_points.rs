@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, MAIN, Project, TrackKind, TrackView};
+use vidcut_project::model::{Clip, ClipId, Project, TrackId, TrackKind, TrackSlot, TrackView};
 
-use super::{TrackRef, geometry};
+use super::{geometry, track_of_clip};
 use vidcut_project::lookup;
 use vidcut_project::model::Edge;
 
@@ -57,7 +57,7 @@ pub(crate) fn edit_at_on(
                 Some(EditSel {
                     at,
                     side,
-                    track: TrackRef::of(&t.place())?,
+                    track: t.id,
                 })
             })
         })
@@ -74,12 +74,13 @@ pub(super) fn nearest_edit_on(
         .filter_map(|at| edit_at_on(p, sheet_id, at, auto_select).map(|sel| (at, sel)))
         .collect();
     if candidates.is_empty() && !auto_select {
+        let track = p.tracks(sheet_id).id_of_slot(TrackSlot::MAIN)?;
         return Some((
             0,
             EditSel {
                 at: 0,
                 side: Side::Both,
-                track: TrackRef::MAIN,
+                track,
             },
         ));
     }
@@ -92,7 +93,7 @@ pub(super) fn nearest_edit_on(
 pub(crate) struct EditSel {
     pub(crate) at: i64,
     pub(crate) side: Side,
-    pub(crate) track: TrackRef,
+    pub(crate) track: TrackId,
 }
 
 impl EditSel {
@@ -117,7 +118,7 @@ pub(super) fn gap_grab(
     pos: Pos2,
 ) -> Option<Gesture> {
     let row = rows.at(pos.y)?;
-    let t = p.track(sheet_id, &row.track)?;
+    let t = p.tracks(sheet_id).by_id(row.track.track()?)?;
     let (a, b) = gap_at(t, scale.frame(pos.x).floor() as i64)?;
     let near = |x: i64| (pos.x - scale.xf(x)).abs() <= GAP_EDGE;
     let edge = match (near(a), near(b)) {
@@ -126,7 +127,7 @@ pub(super) fn gap_grab(
         (false, false) => return None,
     };
     Some(Gesture::GapTrim {
-        track: t.place(),
+        track: t.id,
         gap: (a, b),
         edge,
     })
@@ -134,9 +135,11 @@ pub(super) fn gap_grab(
 
 pub(super) fn ripples(p: &Project, sheet_id: &SheetId, clip: ClipId) -> bool {
     p.find_clip(sheet_id, clip).is_some_and(|(ti, ci)| {
-        let start = p.tracks(sheet_id).at(ti).clips.at(ci).start;
-        p.tracks(sheet_id).at(ti).place() == MAIN
-            || p.track(sheet_id, MAIN)
+        let tracks = p.tracks(sheet_id);
+        let start = tracks.at(ti).clips.at(ci).start;
+        tracks.at(ti).is_main()
+            || tracks
+                .by_slot(TrackSlot::MAIN)
                 .and_then(|v1| v1.clips.last())
                 .is_none_or(|x| x.end() <= start)
     })
@@ -162,7 +165,7 @@ pub(super) fn blade_at(
 pub(super) fn linked_edits(p: &Project, sheet_id: &SheetId, found: Vec<EditSel>) -> Vec<EditSel> {
     let mut out = found.clone();
     for e in &found {
-        let Some(t) = p.track(sheet_id, &e.track.id()) else {
+        let Some(t) = p.tracks(sheet_id).by_id(e.track) else {
             continue;
         };
         for c in (t.clips.within(e.at - 1, e.at + 1).iter())
@@ -170,8 +173,7 @@ pub(super) fn linked_edits(p: &Project, sheet_id: &SheetId, found: Vec<EditSel>)
         {
             let head = c.start == e.at;
             for id in p.tied(sheet_id, c.id) {
-                let (Some(x), Some(track)) =
-                    (p.clip(sheet_id, id), TrackRef::of_clip(p, sheet_id, id))
+                let (Some(x), Some(track)) = (p.clip(sheet_id, id), track_of_clip(p, sheet_id, id))
                 else {
                     continue;
                 };
@@ -198,7 +200,7 @@ pub(super) fn hit_edit(p: &Project, sheet_id: &SheetId, what: &Hit) -> Option<Ed
         Hit::AudioEdit { clip, edge } => (clip, audio_edge(p, sheet_id, clip, edge)?, Side::Audio),
         _ => return None,
     };
-    let track = TrackRef::of_clip(p, sheet_id, id)?;
+    let track = track_of_clip(p, sheet_id, id)?;
     Some(EditSel { at, side, track })
 }
 
@@ -249,7 +251,7 @@ pub(super) struct SentTrim {
 }
 
 pub(super) fn edit_exists(p: &Project, sheet_id: &SheetId, e: &EditSel) -> bool {
-    let Some(t) = p.track(sheet_id, &e.track.id()) else {
+    let Some(t) = p.tracks(sheet_id).by_id(e.track) else {
         return false;
     };
     match e.side {

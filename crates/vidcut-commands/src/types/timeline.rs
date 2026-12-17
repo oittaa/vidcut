@@ -600,6 +600,58 @@ impl SourceControls {
         out
     }
 
+    pub fn slot_rows_of(
+        &self,
+        picture: bool,
+        sounds: usize,
+        audio_only: bool,
+        target: Option<vidcut_project::model::TrackSlot>,
+    ) -> Vec<(
+        vidcut_project::model::TrackSlot,
+        vidcut_project::model::TrackSlot,
+    )> {
+        use vidcut_project::model::{TrackKind, TrackSlot};
+        let video = target
+            .filter(|t| t.kind == TrackKind::Video)
+            .unwrap_or(TrackSlot::MAIN);
+        let picture_leads = picture
+            && !audio_only
+            && !self.off.contains("V1")
+            && !target.is_some_and(|t| t.kind == TrackKind::Audio);
+        let base = match picture_leads {
+            true => video.number,
+            false => target
+                .filter(|t| t.kind == TrackKind::Audio)
+                .map_or(1, |t| t.number),
+        };
+        let own = |n: usize| base + n - 1;
+        let routed = |n: usize| {
+            self.rows
+                .get(&format!("A{n}"))
+                .and_then(|to| sound_number(to))
+                .filter(|&m| m <= sounds)
+                .map_or_else(|| own(n), own)
+        };
+        let mut sound: Vec<usize> = (1..=sounds).map(routed).collect();
+        let unique: BTreeSet<usize> = sound.iter().copied().collect();
+        if unique.len() != sound.len() {
+            sound = (1..=sounds).map(own).collect();
+        }
+        let mut out = Vec::new();
+        if picture {
+            out.push((TrackSlot::MAIN, video));
+        }
+        for (k, row) in sound.into_iter().enumerate() {
+            if let (Some(from), Some(to)) = (
+                TrackSlot::new(TrackKind::Audio, k + 1),
+                TrackSlot::new(TrackKind::Audio, row),
+            ) {
+                out.push((from, to));
+            }
+        }
+        out
+    }
+
     pub fn edit_tracks(
         &self,
         picture: bool,

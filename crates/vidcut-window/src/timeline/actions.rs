@@ -37,9 +37,13 @@ impl Workspace {
                     Side::In => "start",
                     Side::Both | Side::Audio => "center",
                 };
+                let track = self
+                    .project()
+                    .and_then(|p| p.tracks(&self.shown_sheet()).place_of(e.track))
+                    .unwrap_or_else(|| e.track.to_string());
                 json!({
                     "at": e.at,
-                    "track": e.track.id(),
+                    "track": track,
                     "align": align,
                     "picture": e.side != Side::Audio,
                 })
@@ -157,16 +161,17 @@ impl Workspace {
         let target = self
             .timeline
             .target
-            .clone()
             .filter(|_| {
                 !matches!(
                     method,
                     "edit.append" | "edit.place_on_top" | "edit.source_overwrite"
                 )
             })
-            .filter(|t| {
+            .and_then(|id| {
                 self.project()
-                    .is_some_and(|p| p.track(sheet_id, t).is_some())
+                    .and_then(|p| p.tracks(sheet_id).by_id(id))
+                    .filter(|t| !t.is_main())
+                    .map(|t| t.place())
             });
         let sources: Vec<Value> = sources
             .into_iter()
@@ -350,10 +355,13 @@ impl Workspace {
     }
 
     pub(crate) fn selected_transition_params(&self, kind: &PictureTransition) -> Option<Value> {
-        let audio = self
-            .timeline
-            .edit
-            .is_some_and(|e| e.side == Side::Audio || e.track.audio);
+        let audio = self.timeline.edit.is_some_and(|e| {
+            e.side == Side::Audio
+                || self
+                    .project()
+                    .and_then(|p| p.tracks(&self.shown_sheet()).by_id(e.track))
+                    .is_some_and(|t| t.kind == vidcut_project::model::TrackKind::Audio)
+        });
         let none = self.timeline.edit.is_none() && self.snap.selection.clips.is_empty();
         if audio || none {
             return None;
@@ -491,7 +499,7 @@ impl TimelineView {
         match change {
             GuiChange::Deselect => self.set_edit(None),
             GuiChange::Target(t) => {
-                self.target = (t != vidcut_project::model::MAIN).then_some(t);
+                self.target = Some(t);
             }
             GuiChange::EditTool(tool) => self.tool = tool,
             other => return Some(other),
@@ -499,9 +507,12 @@ impl TimelineView {
         None
     }
 
-    pub(crate) fn state(&self, s: &mut GuiState) {
+    pub(crate) fn state(&self, p: Option<&Project>, sheet_id: &SheetId, s: &mut GuiState) {
         s.edit_tool = self.tool;
-        s.target = (self.target.clone()).unwrap_or_else(|| vidcut_project::model::MAIN.into());
+        s.target = self
+            .target
+            .and_then(|id| p?.tracks(sheet_id).place_of(id))
+            .unwrap_or_else(|| vidcut_project::model::MAIN.into());
         s.automation_pencil = self.automation.pencil;
     }
 
@@ -536,7 +547,8 @@ impl TimelineView {
             self.dynamic = None;
         }
         self.gap = self.gap.filter(|&(track, a, b)| {
-            p.track(sheet_id, &track.id())
+            p.tracks(sheet_id)
+                .by_id(track)
                 .is_some_and(|t| crate::timeline::gap_at(t, a) == Some((a, b)))
         });
     }

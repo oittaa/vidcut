@@ -3,13 +3,13 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, Cue, CueId, Place, Project, SubtitleTrack};
+use vidcut_project::model::{ClipId, Cue, CueId, Place, Project, SubtitleTrack, SubtitleTrackId};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speakers::Speakers;
 use vidcut_settings::looks::{LookKind, Styled};
 
 use super::board::{Font, Item, Lane, Of, Spot, Stage};
-use super::geometry::{Row, Rows, Scale, TrackRect, header_parts, is_subtitle};
+use super::geometry::{Row, RowTrack, Rows, Scale, TrackRect, header_parts};
 use super::gesture::Gesture;
 use super::{header_button, icon, paint};
 use crate::bridge;
@@ -43,7 +43,7 @@ impl CueHit {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct CueMenu {
     pub(super) upper: bool,
-    pub(super) track: String,
+    pub(super) track: SubtitleTrackId,
     pub(super) cue: Option<CueId>,
 }
 
@@ -219,7 +219,7 @@ pub(super) fn paint_track(
     painter: &Painter,
     tr: &TrackRect,
     scale: &Scale,
-    (place, t): (&str, &SubtitleTrack),
+    t: &SubtitleTrack,
     speakers: &Speakers,
     selected: &Picked<CueId>,
     compact: bool,
@@ -253,7 +253,7 @@ pub(super) fn paint_track(
             && was.picked.same(selected)
             && was.speakers == *speakers
     };
-    let from = stage.items(spot, Of::Cues(place.to_string()), same, || {
+    let from = stage.items(spot, Of::Cues(t.id), same, || {
         let from = CuesFrom {
             cues: t.cues.clone(),
             shown: t.shown,
@@ -311,8 +311,9 @@ impl Workspace {
         upper: bool,
         additive: bool,
     ) -> Option<Gesture> {
-        let row = rows.at(press.y).filter(|r| is_subtitle(&r.track))?;
-        let t = p.subtitle_track(sheet_id, &row.track)?;
+        let row = rows.at(press.y)?;
+        let sub_id = row.track.subtitle()?;
+        let t = p.subtitle_by_id(sheet_id, sub_id)?;
         let under = hit(t, scale, row.rect.rect, press).filter(|_| !t.locked);
         Some(match under {
             Some(CueHit::Edge(cue, edge)) => {
@@ -343,7 +344,7 @@ impl Workspace {
                     .max()?;
                 Gesture::CueMove {
                     cues,
-                    from: row.track.clone(),
+                    from: sub_id,
                     grab: scale.frame(press.x),
                     start,
                     len: end - start,
@@ -369,7 +370,12 @@ impl Workspace {
         scale: &Scale,
         pos: Pos2,
     ) {
-        let Some(t) = p.subtitle_track(sheet_id, &row.track).filter(|t| !t.locked) else {
+        let Some(t) = row
+            .track
+            .subtitle()
+            .and_then(|id| p.subtitle_by_id(sheet_id, id))
+            .filter(|t| !t.locked)
+        else {
             return;
         };
         let Some(CueHit::Edge(id, edge)) = hit(t, scale, row.rect.rect, pos) else {
@@ -408,11 +414,14 @@ impl Workspace {
         pos: Pos2,
         upper: bool,
     ) -> bool {
-        let Some(row) = rows.at(pos.y).filter(|r| is_subtitle(&r.track)) else {
+        let Some(row) = rows.at(pos.y) else {
+            return false;
+        };
+        let Some(sub_id) = row.track.subtitle() else {
             return false;
         };
         let cue = p
-            .subtitle_track(sheet_id, &row.track)
+            .subtitle_by_id(sheet_id, sub_id)
             .and_then(|t| hit(t, scale, row.rect.rect, pos))
             .map(|h| h.cue());
         if let Some(id) = &cue {
@@ -424,7 +433,7 @@ impl Workspace {
         }
         self.timeline.cue_menu = Some(CueMenu {
             upper,
-            track: row.track.clone(),
+            track: sub_id,
             cue,
         });
         self.timeline.clip_menu = None;
@@ -461,11 +470,14 @@ impl Workspace {
         upper: bool,
         mods: egui::Modifiers,
     ) -> bool {
-        let Some(row) = rows.at(pos.y).filter(|r| is_subtitle(&r.track)) else {
+        let Some(row) = rows.at(pos.y) else {
+            return false;
+        };
+        let Some(sub_id) = row.track.subtitle() else {
             return false;
         };
         let under = p
-            .subtitle_track(sheet_id, &row.track)
+            .subtitle_by_id(sheet_id, sub_id)
             .and_then(|t| hit(t, scale, row.rect.rect, pos))
             .map(|h| h.cue());
         if resp.double_clicked() || resp.triple_clicked() {
@@ -602,10 +614,19 @@ impl Workspace {
             }
             ui.separator();
         }
-        self.subtitle_track_items(sheet_id, ui, &m.track);
+        self.subtitle_track_items(sheet_id, ui, m.track);
     }
 
-    fn subtitle_track_items(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, track: &str) {
+    fn subtitle_track_items(
+        &mut self,
+        sheet_id: &SheetId,
+        ui: &mut egui::Ui,
+        track: SubtitleTrackId,
+    ) {
+        let place = self
+            .project()
+            .and_then(|p| p.subtitle_index_of(sheet_id, track))
+            .map(SubtitleTrack::place);
         if ui.button("Add Subtitle").clicked() {
             self.add_subtitle(sheet_id, ui.ctx(), Some(track));
             ui.close();
@@ -619,12 +640,14 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Synchronize Word Timings").clicked() {
-            self.time_words(track);
+            if let Some(place) = &place {
+                self.time_words(place);
+            }
             ui.close();
         }
         let style = self
             .project()
-            .and_then(|p| p.subtitle_track(sheet_id, track))
+            .and_then(|p| p.subtitle_by_id(sheet_id, track))
             .map(|t| t.style.clone());
         let looks = self.inspector.looks(LookKind::Subtitles).to_vec();
         ui.menu_button("Apply Look", |ui| {
@@ -637,7 +660,9 @@ impl Workspace {
                 }
                 let r = ui.selectable_label(style.as_ref() == Some(&s.style), &l.name);
                 if r.clicked() {
-                    self.send("track.set", json!({ "track": track, "look": l.name }));
+                    if let Some(place) = &place {
+                        self.send("track.set", json!({ "track": place, "look": l.name }));
+                    }
                     ui.close();
                 }
             }
@@ -705,7 +730,7 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         ctx: &egui::Context,
-        track: Option<&str>,
+        track: Option<SubtitleTrackId>,
     ) {
         let at = self.snap.timeline.position;
         let Some(batch) = self.project().map(|p| new_cue(p, sheet_id, track, at)) else {
@@ -786,11 +811,11 @@ impl Workspace {
                 .truncate(),
         );
         if r.double_clicked() {
-            self.timeline.track_naming = Some((id.clone(), t.display_name(ti)));
+            self.timeline.track_naming = Some((RowTrack::Subtitle(t.id), t.display_name(ti)));
             ui.memory_mut(|m| m.request_focus(field));
         }
         r.context_menu(|ui| {
-            self.subtitle_track_items(sheet_id, ui, &id);
+            self.subtitle_track_items(sheet_id, ui, t.id);
             if ui.button("Name and Style…").clicked() {
                 self.open_track_dialog(sheet_id, ti, t);
                 ui.close();
@@ -827,7 +852,14 @@ impl Workspace {
         child.spacing_mut().button_padding.x = 3.0;
         let parts = header_parts(rect);
         super::label_line(&child, parts.label);
-        self.track_label(&mut child, parts.label, &id, p, sheet_id, false);
+        self.track_label(
+            &mut child,
+            parts.label,
+            RowTrack::Subtitle(t.id),
+            p,
+            sheet_id,
+            false,
+        );
         let destination = parts.name.with_max_x(parts.name.left() + DESTINATION);
         let label = format!("ST{}", id.trim_start_matches('S'));
         let r = child.put(
@@ -849,12 +881,12 @@ impl Workspace {
                 .max_rect(parts.name.with_min_x(destination.right() + 4.0))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        let field = egui::Id::unique(("subtitle-track-name", &id));
+        let field = egui::Id::unique(("subtitle-track-name", t.id));
         if self
             .timeline
             .track_naming
             .as_ref()
-            .is_some_and(|(naming, _)| *naming == id)
+            .is_some_and(|(naming, _)| *naming == RowTrack::Subtitle(t.id))
         {
             self.track_name_field(&mut name, (ti, t), field);
         } else {

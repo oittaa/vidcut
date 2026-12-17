@@ -1,4 +1,4 @@
-use super::geometry::{NEW_TRACK_STRIP, Rows};
+use super::geometry::{NEW_TRACK_STRIP, RowTrack, Rows};
 use crate::bridge;
 use crate::bridge::PlayerId;
 use crate::theme;
@@ -11,15 +11,14 @@ use vidcut_commands::{EditTool, Page};
 use vidcut_project::automation::Param;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    ADAPTIVE_MOST, Clip, MAIN, Project, SubtitleTrack, TrackFormat, TrackKind, TrackView,
+    ADAPTIVE_MOST, Clip, Project, TrackFormat, TrackId, TrackKind, TrackSlot, TrackView,
 };
 use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::ZOOM;
 use super::widgets::{
     Toolbar, colored_header_button, every_track, format_label, header_button, held_header_button,
-    icon, icon_toggle, kind_title, label_line, renumbered, slot, spread, track_color_menu,
-    track_title,
+    icon, icon_toggle, kind_title, label_line, slot, spread, track_color_menu, track_title,
 };
 use super::{BOX_CONTROL, HEADER, geometry, tools, view};
 use vidcut_project::lookup;
@@ -243,7 +242,7 @@ impl Workspace {
         for row in &rows.rows {
             let r = row.rect.rect;
             let at = Rect::from_min_max(pos2(strip, r.top()), pos2(upper.right(), r.bottom()));
-            self.track_label(ui, at, &row.track, p, sheet_id, true);
+            self.track_label(ui, at, row.track, p, sheet_id, true);
         }
         self.timeline_tools(ui, lower.shrink2(vec2(3.0, 0.0)), p, sheet_id);
     }
@@ -329,16 +328,16 @@ impl Workspace {
         &self,
         p: &Project,
         sheet_id: &SheetId,
-    ) -> (Vec<TrackFormat>, Vec<(String, String)>) {
+    ) -> (Vec<TrackFormat>, Vec<(TrackSlot, TrackSlot)>) {
         let Some((picture, formats)) = self.source_shape(p) else {
             return (Vec::new(), Vec::new());
         };
         let target = self
             .timeline
             .target
-            .as_deref()
-            .filter(|t| p.track(sheet_id, t).is_some());
-        let rows = self.timeline.source_controls.rows_of(
+            .and_then(|id| p.tracks(sheet_id).by_id(id))
+            .map(TrackSlot::of);
+        let rows = self.timeline.source_controls.slot_rows_of(
             picture,
             formats.len(),
             self.timeline.audio_only,
@@ -351,28 +350,33 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         at: Rect,
-        id: &str,
-        rows: &[(String, String)],
+        id: TrackSlot,
+        rows: &[(TrackSlot, TrackSlot)],
     ) {
-        let on = !self.timeline.source_controls.off.contains(id);
-        let r = header_button(ui, at, id, &format!("Source {id}"), on);
+        let label = id.to_string();
+        let on = !self.timeline.source_controls.off.contains(&label);
+        let r = header_button(ui, at, &label, &format!("Source {label}"), on);
         if r.clicked() {
             let mut off = self.timeline.source_controls.off.clone();
             if on {
-                off.insert(id.to_string());
+                off.insert(label.clone());
             } else {
-                off.remove(id);
+                off.remove(&label);
             }
             self.timeline.source_controls.off = off.clone();
             self.send("gui.source_tracks", json!({ "off": off }));
         }
-        if !id.starts_with('A') {
+        if id.kind != TrackKind::Audio {
             return;
         }
         r.context_menu(|ui| {
-            for (other, _) in rows.iter().filter(|(o, _)| o.starts_with('A') && o != id) {
-                if ui.button(other).clicked() {
-                    let next = self.timeline.source_controls.swapped(id, other);
+            for &(other, _) in rows
+                .iter()
+                .filter(|(o, _)| o.kind == TrackKind::Audio && *o != id)
+            {
+                let other_name = other.to_string();
+                if ui.button(&other_name).clicked() {
+                    let next = self.timeline.source_controls.swapped(&label, &other_name);
                     self.send("gui.source_tracks", json!({ "rows": next.rows }));
                     self.timeline.source_controls = next;
                     ui.close();
@@ -409,19 +413,25 @@ impl Workspace {
         rows: &Rows,
         p: &Project,
         sheet_id: &SheetId,
-        source: &(Vec<TrackFormat>, Vec<(String, String)>),
+        source: &(Vec<TrackFormat>, Vec<(TrackSlot, TrackSlot)>),
     ) {
         let (formats, all) = source;
-        let mut lone: Vec<(usize, &String, &String)> = all
+        let mut lone: Vec<(usize, TrackSlot, TrackSlot)> = all
             .iter()
-            .filter(|(id, row)| id.starts_with('A') && p.track(sheet_id, row).is_none())
-            .filter_map(|(id, row)| Some((row[1..].parse().ok()?, id, row)))
+            .filter(|(id, row)| {
+                id.kind == TrackKind::Audio && p.tracks(sheet_id).by_slot(*row).is_none()
+            })
+            .map(|&(id, row)| (row.number, id, row))
             .collect();
         lone.sort();
         let Some(bottom) = rows
             .rows
             .iter()
-            .filter(|r| p.track(sheet_id, &r.track).is_some())
+            .filter(|r| {
+                r.track
+                    .track()
+                    .is_some_and(|id| p.tracks(sheet_id).by_id(id).is_some())
+            })
             .map(|r| r.rect.rect.bottom())
             .reduce(f32::max)
         else {
@@ -440,18 +450,14 @@ impl Workspace {
             child.set_clip_rect(line.intersect(child.clip_rect()));
             let (at, rest) = geometry::source_strip(line);
             self.source_control(&mut child, at, id, all);
-            let format = id[1..]
-                .parse::<usize>()
-                .ok()
-                .and_then(|n| formats.get(n - 1))
-                .map_or(String::new(), |f| f.label());
+            let format = formats.get(id.index()).map_or(String::new(), |f| f.label());
             let c = theme::colors();
             let font = egui::TextStyle::Small.resolve(child.style());
             let painter = child.painter();
             painter.text(
                 rest.right_center() - vec2(4.0, 0.0),
                 Align2::RIGHT_CENTER,
-                row,
+                row.to_string(),
                 font.clone(),
                 c.text_dim,
             );
@@ -836,7 +842,7 @@ impl Workspace {
             .clicked()
             && let Some(t) = shown
         {
-            self.timeline.open_retime(&SubtitleTrack::place(t));
+            self.timeline.open_retime(p.subtitles(sheet_id)[t].id);
             ui.close();
         }
         if shown.is_none() {
@@ -928,7 +934,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         at: Rect,
-        track: &str,
+        track: RowTrack,
         p: &Project,
         sheet_id: &SheetId,
         upper: bool,
@@ -938,28 +944,31 @@ impl Workspace {
             egui::Id::unique(("track-label", track, upper)),
             Sense::click(),
         );
-        let subtitle =
-            (p.subtitle_index(sheet_id, track)).map(|ti| (ti, &p.subtitles(sheet_id)[ti]));
-        let auto = p
-            .track(sheet_id, track)
-            .filter(|_| self.desk.page == Page::Edit && !upper);
-        let (on, text) = match (subtitle, auto) {
-            (Some(_), _) => (false, format!("ST{}", track.trim_start_matches('S'))),
-            (None, Some(t)) => (t.auto_select, track.to_string()),
-            (None, None) => (self.timeline.is_target(track), track.to_string()),
+        let subtitle = track
+            .subtitle()
+            .and_then(|id| p.subtitle_index_of(sheet_id, id))
+            .map(|ti| (ti, &p.subtitles(sheet_id)[ti]));
+        let av = track.track().and_then(|id| p.tracks(sheet_id).by_id(id));
+        let auto = av.filter(|_| self.desk.page == Page::Edit && !upper);
+        let place = track.place(p, sheet_id).unwrap_or_default();
+        let (on, text) = match (subtitle, auto, av) {
+            (Some((ti, _)), _, _) => (false, format!("ST{}", ti + 1)),
+            (None, Some(t), _) => (t.auto_select, place.clone()),
+            (None, None, Some(t)) => (self.timeline.is_target(t), place.clone()),
+            (None, None, None) => (false, place.clone()),
         };
         r.widget_info(|| match (subtitle, auto) {
             (Some(_), _) => {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Inspector {track}"))
+                egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Inspector {place}"))
             }
             (None, Some(_)) => egui::WidgetInfo::selected(
                 egui::Role::Button,
                 true,
                 on,
-                format!("Auto Select {track}"),
+                format!("Auto Select {place}"),
             ),
             (None, None) => {
-                egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("Target {track}"))
+                egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("Target {place}"))
             }
         });
         let c = theme::colors();
@@ -971,10 +980,10 @@ impl Workspace {
             c.text_dim
         };
         let font = egui::TextStyle::Small.resolve(ui.style());
-        let under = p
-            .track(sheet_id, track)
+        let under = av
             .filter(|_| self.paired_rows())
-            .and_then(|t| geometry::over(p, sheet_id, t));
+            .and_then(|t| geometry::over(p, sheet_id, t))
+            .and_then(|id| p.tracks(sheet_id).place_of(id));
         let lines = |s: String| ui.painter().layout_no_wrap(s, font.clone(), color);
         let mut galley = lines(match &under {
             Some(a) => format!("{text}\n{a}"),
@@ -992,13 +1001,14 @@ impl Workspace {
                 .galley(pos, galley, color);
         }
         if r.clicked() {
-            match (subtitle, auto) {
-                (Some((ti, s)), _) => self.open_track_dialog(sheet_id, ti, s),
-                (None, Some(t)) => {
+            match (subtitle, auto, av) {
+                (Some((ti, s)), _, _) => self.open_track_dialog(sheet_id, ti, s),
+                (None, Some(t), _) => {
                     let keys = ui.input(|i| i.modifiers);
                     self.auto_select_click(p, sheet_id, t, keys);
                 }
-                (None, None) => self.timeline.target = (track != MAIN).then(|| track.to_string()),
+                (None, None, Some(t)) => self.timeline.target = (!t.is_main()).then_some(t.id),
+                (None, None, None) => {}
             }
         }
         r
@@ -1012,9 +1022,9 @@ impl Workspace {
         keys: egui::Modifiers,
     ) {
         let kind = |x: &TrackView<'_>| x.kind == t.kind;
-        let (change, label): (Vec<(String, bool)>, String) = if keys.alt {
+        let (change, label): (Vec<(TrackId, bool)>, String) = if keys.alt {
             let all = p.tracks(sheet_id).iter().filter(kind);
-            let change = all.map(|x| (x.place(), x.id == t.id)).collect();
+            let change = all.map(|x| (x.id, x.id == t.id)).collect();
             (change, format!("Auto Select Only {}", t.place()))
         } else if keys.shift {
             let on = !t.auto_select;
@@ -1022,7 +1032,7 @@ impl Workspace {
                 .tracks(sheet_id)
                 .iter()
                 .filter(kind)
-                .map(|x| (x.place(), on))
+                .map(|x| (x.id, on))
                 .collect();
             let what = if on { "On" } else { "Off" };
             (
@@ -1030,14 +1040,18 @@ impl Workspace {
                 format!("Auto Select {what} for {}", kind_title(t.kind)),
             )
         } else {
-            let change = vec![(t.place(), !t.auto_select)];
+            let change = vec![(t.id, !t.auto_select)];
             (change, format!("Auto Select {}", t.place()))
         };
-        let change: Vec<(&str, bool)> = (change.iter())
-            .filter(|(id, on)| p.track(sheet_id, id).is_some_and(|x| x.auto_select != *on))
-            .map(|(id, on)| (id.as_str(), *on))
+        let change: Vec<(String, bool)> = change
+            .into_iter()
+            .filter_map(|(id, on)| {
+                let x = p.tracks(sheet_id).by_id(id)?;
+                (x.auto_select != on).then(|| (x.place(), on))
+            })
             .collect();
-        self.set_tracks(&change, "auto_select", label);
+        let refs: Vec<(&str, bool)> = change.iter().map(|(id, on)| (id.as_str(), *on)).collect();
+        self.set_tracks(&refs, "auto_select", label);
     }
 
     pub(super) fn set_tracks(&mut self, change: &[(&str, bool)], field: &str, label: String) {
@@ -1078,11 +1092,17 @@ impl Workspace {
                 pos2(lower_rect.left() + 2.0, r.top()),
                 pos2(lower_rect.left() + HEADER - 4.0, r.bottom()),
             );
-            if let Some(ti) = p.subtitle_index(sheet_id, &row.track) {
-                self.subtitle_header(ui, rect, ti, p, sheet_id);
+            if let Some(sub_id) = row.track.subtitle() {
+                if let Some(ti) = p.subtitle_index_of(sheet_id, sub_id) {
+                    self.subtitle_header(ui, rect, ti, p, sheet_id);
+                }
                 continue;
             }
-            let Some(t) = p.track(sheet_id, &row.track) else {
+            let Some(t) = row
+                .track
+                .track()
+                .and_then(|id| p.tracks(sheet_id).by_id(id))
+            else {
                 continue;
             };
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -1097,7 +1117,7 @@ impl Workspace {
                 ui.painter().rect_filled(bar, 0.0, color);
             }
             let (source_at, rect) = geometry::source_strip(rect);
-            if let Some((id, _)) = source.1.iter().find(|(_, r)| *r == t.place()) {
+            if let Some(&(id, _)) = source.1.iter().find(|(_, r)| *r == TrackSlot::of(t)) {
                 self.source_control(&mut child, source_at, id, &source.1);
             } else if edit {
                 self.timeline
@@ -1111,7 +1131,8 @@ impl Workspace {
                 Sense::click(),
             );
             let naming = edit
-                && (self.timeline.track_naming.as_ref()).is_some_and(|(id, _)| *id == t.place());
+                && (self.timeline.track_naming.as_ref())
+                    .is_some_and(|(id, _)| *id == RowTrack::Track(t.id));
             let shown = match edit {
                 true => Some(track_title(t)),
                 false => t.name.clone(),
@@ -1148,16 +1169,23 @@ impl Workspace {
                 match edit {
                     true => {
                         let field = egui::Id::unique(("track-name", &t.id));
-                        self.timeline.track_naming = Some((t.place(), track_title(t)));
+                        self.timeline.track_naming = Some((RowTrack::Track(t.id), track_title(t)));
                         child.memory_mut(|m| m.request_focus(field));
                     }
-                    false => self.timeline.target = (t.place() != MAIN).then(|| t.place()),
+                    false => self.timeline.target = (!t.is_main()).then_some(t.id),
                 }
             }
             if t.has_sound() {
                 format_label(&child, parts.name, t);
             }
-            let pick = self.track_label(&mut child, parts.label, &t.place(), p, sheet_id, false);
+            let pick = self.track_label(
+                &mut child,
+                parts.label,
+                RowTrack::Track(t.id),
+                p,
+                sheet_id,
+                false,
+            );
             let cut = self.desk.page == Page::Cut;
             let sound_row = cut && t.kind == TrackKind::Audio;
             area.union(pick).context_menu(|ui| {
@@ -1176,8 +1204,8 @@ impl Workspace {
                 let pair: Vec<TrackView<'_>> = std::iter::once(t)
                     .chain(
                         geometry::over(p, sheet_id, t)
-                            .filter(|a| rows.rows.iter().all(|r| &r.track != a))
-                            .and_then(|a| p.track(sheet_id, &a))
+                            .filter(|&a| rows.rows.iter().all(|r| r.track != RowTrack::Track(a)))
+                            .and_then(|a| p.tracks(sheet_id).by_id(a))
                             .filter(|a| a.number() == t.number()),
                     )
                     .collect();
@@ -1202,7 +1230,7 @@ impl Workspace {
                     self.send("apply", json!({ "commands": commands, "label": label }));
                     if pair.iter().all(|x| !x.locked) {
                         for x in &pair {
-                            self.timeline.renumber_after(&x.place());
+                            self.timeline.forget_track(x.id);
                         }
                     }
                     ui.close();
@@ -1238,7 +1266,7 @@ impl Workspace {
                 false => (parts.icons[1], parts.icons[0]),
             };
             if !edit {
-                let enlarged = self.timeline.enlarged == Some(t.place());
+                let enlarged = self.timeline.enlarged == Some(t.id);
                 let glyph = if enlarged {
                     icon::SHRINK
                 } else {
@@ -1249,7 +1277,7 @@ impl Workspace {
                     .on_hover_text("Enlarge Track")
                     .clicked()
                 {
-                    self.timeline.enlarged = (!enlarged).then(|| t.place());
+                    self.timeline.enlarged = (!enlarged).then_some(t.id);
                 }
             }
             let shift = edit && child.input(|i| i.modifiers.shift);
@@ -1293,7 +1321,7 @@ impl Workspace {
             }
             if t.has_sound() || self.paired_rows() {
                 let (shown, heard) = if t.has_sound() {
-                    (Some(t.place()), vec![t.place()])
+                    (Some(t.id), vec![t.place()])
                 } else {
                     (
                         geometry::over(p, sheet_id, t),
@@ -1301,7 +1329,7 @@ impl Workspace {
                     )
                 };
                 let muted = shown
-                    .and_then(|id| p.track(sheet_id, &id))
+                    .and_then(|id| p.tracks(sheet_id).by_id(id))
                     .is_some_and(|a| a.muted);
                 let sound = if muted {
                     icon::AUDIO_OFF
@@ -1364,7 +1392,7 @@ impl Workspace {
             }
             let paired = geometry::over(p, sheet_id, t)
                 .filter(|_| self.paired_rows())
-                .and_then(|id| p.track(sheet_id, &id));
+                .and_then(|id| p.tracks(sheet_id).by_id(id));
             let solo = if t.kind == TrackKind::Audio {
                 Some(t)
             } else {
@@ -1416,7 +1444,11 @@ impl Workspace {
             if !r.intersects(rows.area) {
                 continue;
             }
-            let Some(t) = p.track(sheet_id, &row.track) else {
+            let Some(t) = row
+                .track
+                .track()
+                .and_then(|id| p.tracks(sheet_id).by_id(id))
+            else {
                 continue;
             };
             let rect = Rect::from_min_max(
@@ -1438,10 +1470,17 @@ impl Workspace {
                 Sense::click(),
             );
             if area.clicked() {
-                self.timeline.target = (t.place() != MAIN).then(|| t.place());
+                self.timeline.target = (!t.is_main()).then_some(t.id);
                 self.timeline.automation.focus = None;
             }
-            let pick = self.track_label(&mut child, parts.label, &t.place(), p, sheet_id, false);
+            let pick = self.track_label(
+                &mut child,
+                parts.label,
+                RowTrack::Track(t.id),
+                p,
+                sheet_id,
+                false,
+            );
             area.union(pick)
                 .context_menu(|ui| self.audio_header_menu(ui, p, sheet_id, t));
             if let Some(at) = parts.name {
@@ -1626,21 +1665,24 @@ impl Workspace {
         if ui.button(text).clicked() {
             match (lookup::tracks::last_of_kind(p, sheet_id, t), t.has_clips()) {
                 (true, _) => {}
-                (false, true) => self.timeline.delete_track = Some(t.place()),
-                (false, false) => self.remove_track(sheet_id, &t.place()),
+                (false, true) => self.timeline.delete_track = Some(RowTrack::Track(t.id)),
+                (false, false) => self.remove_track(sheet_id, RowTrack::Track(t.id)),
             }
             ui.close();
         }
     }
 
-    pub(super) fn remove_track(&mut self, sheet_id: &SheetId, id: &str) {
-        self.send("track.remove", json!({ "track": id, "force": true }));
-        let locked = self
-            .project()
-            .and_then(|p| p.track(sheet_id, id))
-            .is_some_and(|t| t.locked);
-        if !locked {
-            self.timeline.renumber_after(id);
+    pub(super) fn remove_track(&mut self, sheet_id: &SheetId, id: RowTrack) {
+        let Some(place) = self.project().and_then(|p| id.place(p, sheet_id)) else {
+            return;
+        };
+        self.send("track.remove", json!({ "track": place, "force": true }));
+        let locked = self.project().is_some_and(|p| match id {
+            RowTrack::Track(tid) => p.tracks(sheet_id).by_id(tid).is_some_and(|t| t.locked),
+            RowTrack::Subtitle(sid) => p.subtitle_by_id(sheet_id, sid).is_some_and(|t| t.locked),
+        });
+        if !locked && let RowTrack::Track(tid) = id {
+            self.timeline.forget_track(tid);
         }
     }
 
@@ -1657,7 +1699,7 @@ impl Workspace {
             });
         });
         if delete {
-            self.remove_track(sheet_id, &id);
+            self.remove_track(sheet_id, id);
         } else if open && !cancel {
             self.timeline.delete_track = Some(id);
         }
@@ -1670,21 +1712,21 @@ impl crate::timeline::TimelineView {
         ui: &mut egui::Ui,
         at: Rect,
         t: TrackView<'_>,
-        rows: &[(String, String)],
+        rows: &[(TrackSlot, TrackSlot)],
     ) {
         let want = match t.kind {
-            TrackKind::Video => "V1",
-            TrackKind::Audio => "A1",
+            TrackKind::Video => TrackSlot::MAIN,
+            TrackKind::Audio => TrackSlot::new(TrackKind::Audio, 1).expect("A1"),
         };
-        if rows.iter().all(|(id, _)| id != want) {
+        if rows.iter().all(|&(id, _)| id != want) {
             return;
         }
         let r = ui.interact(at, egui::Id::unique(("source-slot", &t.id)), Sense::click());
         let name = format!("Source Slot {}", t.place());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
         r.context_menu(|ui| {
-            if ui.button(want).clicked() {
-                self.target = (t.place() != MAIN).then(|| t.place());
+            if ui.button(want.to_string()).clicked() {
+                self.target = (!t.is_main()).then_some(t.id);
                 ui.close();
             }
         });
@@ -1753,11 +1795,12 @@ impl crate::timeline::TimelineView {
         painter.rect_filled(thumb, 3.0, shade);
     }
 
-    pub(super) fn renumber_after(&mut self, removed: &str) {
-        self.target = self.target.as_deref().and_then(|x| renumbered(x, removed));
-        self.enlarged = self
-            .enlarged
-            .as_deref()
-            .and_then(|x| renumbered(x, removed));
+    pub(super) fn forget_track(&mut self, removed: TrackId) {
+        if self.target == Some(removed) {
+            self.target = None;
+        }
+        if self.enlarged == Some(removed) {
+            self.enlarged = None;
+        }
     }
 }

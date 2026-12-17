@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{FakeEnv, Fixture, media_info, still_info};
+use crate::test_support::{self, FakeEnv, Fixture, media_info, still_info};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{AudioInfo, EffectValue, Effects, Handle, MediaInfo};
@@ -492,10 +492,7 @@ fn keyed_pan_round_trips_without_vidcut_metadata() {
     let mut other = Fixture::new(&[(10.0, true)]);
     let res = other.ok(req("timeline.import", json!({"otio": doc})));
     assert_eq!(res.result["warnings"], json!([]));
-    let a = other
-        .editor
-        .project()
-        .track(&other.sheet(), "A1")
+    let a = test_support::track(other.editor.project(), &other.sheet(), "A1")
         .unwrap()
         .clips
         .at(0)
@@ -534,10 +531,7 @@ fn disabled_keyed_pan_round_trips_without_vidcut_metadata() {
     let mut other = Fixture::new(&[(10.0, true)]);
     let res = other.ok(req("timeline.import", json!({"otio": doc})));
     assert_eq!(res.result["warnings"], json!([]));
-    let a = other
-        .editor
-        .project()
-        .track(&other.sheet(), "A1")
+    let a = test_support::track(other.editor.project(), &other.sheet(), "A1")
         .unwrap()
         .clips
         .at(0)
@@ -568,10 +562,7 @@ fn keyed_centered_pan_round_trips_with_vidcut_metadata() {
     let mut other = Fixture::new(&[(10.0, true)]);
     let res = other.ok(req("timeline.import", json!({"otio": written(&f)})));
     assert_eq!(res.result["warnings"], json!([]));
-    let a = other
-        .editor
-        .project()
-        .track(&other.sheet(), "A1")
+    let a = test_support::track(other.editor.project(), &other.sheet(), "A1")
         .unwrap()
         .clips
         .at(0)
@@ -955,10 +946,7 @@ fn an_equalizer_survives_a_stripped_otio_round_trip() {
             },
         }),
     ));
-    let original = f
-        .editor
-        .project()
-        .track(&f.sheet(), "A1")
+    let original = test_support::track(f.editor.project(), &f.sheet(), "A1")
         .unwrap()
         .clips
         .at(0)
@@ -971,10 +959,7 @@ fn an_equalizer_survives_a_stripped_otio_round_trip() {
     strip_vidcut(&mut doc);
     let mut other = Fixture::new(&[(10.0, true)]);
     let ans = other.ok(req("timeline.import", json!({"otio": doc})));
-    let imported = other
-        .editor
-        .project()
-        .track(&other.sheet(), "A1")
+    let imported = test_support::track(other.editor.project(), &other.sheet(), "A1")
         .unwrap()
         .clips
         .at(0)

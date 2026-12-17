@@ -6,10 +6,11 @@ use crate::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Color32, Key, Rect};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::time::Duration;
 use vidcut_commands::{EditTool, Page, ViewerMode};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, ClipRetime, MarkerId, Project, TrackKind, TrackView};
+use vidcut_project::model::{ClipId, ClipRetime, MarkerId, Project, TrackId, TrackKind, TrackView};
 use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{
@@ -18,8 +19,7 @@ use super::edit_points::{
 };
 use super::widgets::{marker_colors, marker_field};
 use super::{
-    EDGE_GLOW, MarkerDialog, RING, SectionSpeed, SpeedDialog, TrackRef, edits, geometry, paint,
-    tools,
+    EDGE_GLOW, MarkerDialog, RING, SectionSpeed, SpeedDialog, edits, geometry, paint, tools,
 };
 use vidcut_project::lookup;
 
@@ -288,15 +288,15 @@ impl Workspace {
         {
             return edits::request(trims, ripple);
         }
-        let picks = |e: &EditSel| {
-            p.track(sheet_id, &e.track.id())
-                .is_some_and(|t| t.auto_select)
+        let order = |e: &EditSel| {
+            let t = p.tracks(sheet_id).by_id(e.track);
+            (
+                t.is_some_and(|t| t.kind == TrackKind::Audio),
+                !t.is_some_and(|t| t.auto_select),
+                t.map_or(usize::MAX, |t| t.number()),
+            )
         };
-        let lead = trims
-            .iter()
-            .min_by_key(|(e, ..)| (e.track.audio, !picks(e), e.track.n))?
-            .0
-            .at;
+        let lead = trims.iter().min_by_key(|(e, ..)| order(e))?.0.at;
         let moving = trims.iter().filter(|(.., by)| *by != 0).cloned();
         let (group, rest): (Vec<edits::Trim>, Vec<edits::Trim>) =
             moving.partition(|(e, ..)| e.at == lead);
@@ -742,7 +742,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn open_trim_editor(&mut self, at: i64, track: TrackRef) {
+    pub(super) fn open_trim_editor(&mut self, at: i64, track: TrackId) {
         self.timeline.set_edit(Some(EditSel {
             at,
             side: Side::Both,
@@ -799,7 +799,7 @@ impl Workspace {
         (e, at): (EditSel, i64),
         (stopped, glow, reach): (bool, f32, f32),
     ) {
-        let Some(row) = rows.get(&e.track.id()) else {
+        let Some(row) = rows.get_track(e.track) else {
             return;
         };
         let x = scale.xf(at);
@@ -808,7 +808,7 @@ impl Workspace {
         } else {
             row.rect.rect.y_range()
         };
-        let (out_ok, in_ok) = match (e.side, p.track(sheet_id, &e.track.id())) {
+        let (out_ok, in_ok) = match (e.side, p.tracks(sheet_id).by_id(e.track)) {
             (Side::Audio, _) | (_, None) => (true, true),
             (_, Some(t)) => lookup::filmstrip::extends(p, t, at),
         };
@@ -877,7 +877,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn select_transition(&mut self, track: TrackRef, at: i64) {
+    pub(super) fn select_transition(&mut self, track: TrackId, at: i64) {
         self.open_trim_editor(at, track);
         self.timeline.transition = Some((track, at));
         if !self.snap.selection.clips.is_empty() {
@@ -891,7 +891,7 @@ impl Workspace {
         sheet_id: &SheetId,
         e: EditSel,
     ) -> Option<vidcut_project::model::Transition> {
-        geometry::track_transition(p, p.track(sheet_id, &e.track.id())?, e.at).cloned()
+        geometry::track_transition(p, p.tracks(sheet_id).by_id(e.track)?, e.at).cloned()
     }
 
     pub(crate) fn drawn_playhead(&self) -> i64 {
@@ -937,10 +937,13 @@ impl Workspace {
     }
 
     pub(crate) fn trim_editor_edit(&self) -> Option<EditSel> {
-        let e = self
-            .timeline
-            .edit
-            .filter(|e| e.side != Side::Audio && !e.track.audio)?;
+        let e = self.timeline.edit.filter(|e| {
+            e.side != Side::Audio
+                && self
+                    .project()
+                    .and_then(|p| p.tracks(&self.shown_sheet()).by_id(e.track))
+                    .is_some_and(|t| t.kind == TrackKind::Video)
+        })?;
         let running = self
             .timeline
             .dynamic
@@ -963,11 +966,11 @@ impl Workspace {
             self.timeline.set_edit(None);
             return;
         };
-        let (Some(t), Some(p)) = (TrackRef::of(&track), self.shown_project()) else {
+        let Some(p) = self.shown_project() else {
             return;
         };
         let nearest = |at: i64| {
-            p.track(sheet_id, &track).and_then(|tr| {
+            p.tracks(sheet_id).by_id(track).and_then(|tr| {
                 tr.clips
                     .iter()
                     .flat_map(|c| {
@@ -982,7 +985,7 @@ impl Workspace {
         let shown = self
             .timeline
             .edit
-            .filter(|e| e.side != Side::Audio && e.track == t);
+            .filter(|e| e.side != Side::Audio && e.track == track);
         let edit = match (at, shown) {
             (Some(at), _) => nearest(at),
             (None, Some(e)) => Some(e.at),
@@ -993,14 +996,14 @@ impl Workspace {
             self.timeline.trim_open = true;
             self.show_timeline();
         } else {
-            self.open_trim_editor(edit, t);
+            self.open_trim_editor(edit, track);
         }
-        self.timeline.transition = transition.then_some((t, edit));
+        self.timeline.transition = transition.then_some((track, edit));
         if let Some(by) = by {
             self.timeline.set_edit(Some(EditSel {
                 at: edit,
                 side: Side::Both,
-                track: t,
+                track,
             }));
             if self.set_edit_side(side.into()).is_ok() {
                 self.nudge_edit(sheet_id, side.into(), by);
@@ -1011,24 +1014,26 @@ impl Workspace {
     pub(crate) fn select_edit(
         &mut self,
         near: i64,
-        track: &str,
+        track: TrackId,
         side: Side,
         add: bool,
     ) -> Result<(), String> {
-        let t = TrackRef::of(track).ok_or_else(|| format!("There is no {track}"))?;
         let p = self.shown_project().ok_or("No project is open")?;
+        let sheet = p.open_sheet();
         let tr = p
-            .track(&p.open_sheet(), track)
+            .tracks(&sheet)
+            .by_id(track)
             .ok_or_else(|| format!("There is no {track}"))?;
+        let place = tr.place();
         let at = match side {
-            Side::Audio => closest_cut(audio_points(&p, &p.open_sheet(), tr), near),
+            Side::Audio => closest_cut(audio_points(&p, &sheet, tr), near),
             _ => nearest_edit(tr, near, side),
         };
         let at = at.ok_or_else(|| match side {
-            Side::Audio => format!("{track} has no clip with sound"),
-            _ => format!("{track} has no clips"),
+            Side::Audio => format!("{place} has no clip with sound"),
+            _ => format!("{place} has no clips"),
         })?;
-        let e = EditSel { at, side, track: t };
+        let e = EditSel { at, side, track };
         if add {
             self.timeline.toggle_edit(e);
         } else {
@@ -1043,17 +1048,19 @@ impl Workspace {
             return Err("No edit is selected".into());
         }
         let p = self.shown_project().ok_or("No project is open")?;
+        let sheet = p.open_sheet();
         let sided = |e: &EditSel| -> Result<EditSel, String> {
             let t = p
-                .track(&p.open_sheet(), &e.track.id())
-                .ok_or_else(|| format!("There is no {}", e.track.id()))?;
+                .tracks(&sheet)
+                .by_id(e.track)
+                .ok_or_else(|| format!("There is no {}", e.track))?;
             let at = match (e.side, side) {
                 (Side::Audio, Side::Audio) => e.at,
-                (Side::Audio, _) => audio_points(&p, &p.open_sheet(), t)
+                (Side::Audio, _) => audio_points(&p, &sheet, t)
                     .into_iter()
                     .find(|&(_, at)| at == e.at)
                     .map_or(e.at, |(cut, _)| cut),
-                (_, Side::Audio) => audio_points(&p, &p.open_sheet(), t)
+                (_, Side::Audio) => audio_points(&p, &sheet, t)
                     .into_iter()
                     .find(|&(cut, _)| cut == e.at)
                     .map(|(_, at)| at)
@@ -1078,6 +1085,7 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         set: &vidcut_commands::TimelineOptions,
+        track_heights: &BTreeMap<TrackId, f32>,
     ) -> Result<(), String> {
         if set.zoom.is_some_and(|z| !ZOOM.contains(&z)) {
             return Err("The zoom goes from 0.01 to 40 pixels a frame".into());
@@ -1088,7 +1096,7 @@ impl Workspace {
         if set.jump_frames.is_some_and(|f| !JUMP_FRAMES.contains(&f)) {
             return Err("Jump Cuts goes from 1 to 120 frames".into());
         }
-        self.check_view(sheet_id, set)?;
+        self.check_view(sheet_id, set, track_heights)?;
         let mut colors = (set.flag_color.iter()).chain(set.hidden_flags.iter().flatten());
         if let Some(c) = colors.find(|c| !lookup::MARKER_COLORS.contains(&c.as_str())) {
             return Err(format!(
@@ -1138,12 +1146,20 @@ impl Workspace {
         if *o != before {
             o.save();
         }
-        self.set_view_options(sheet_id, set);
+        self.set_view_options(sheet_id, set, track_heights);
         Ok(())
     }
 
-    pub(crate) fn timeline_state(&self) -> crate::bridge::TimelineState {
+    pub(crate) fn timeline_state(&self, sheet_id: &SheetId) -> crate::bridge::TimelineState {
         let o = &self.timeline.options;
+        let track_heights = match (self.shown_heights(), self.project()) {
+            (Some(h), Some(p)) => h
+                .tracks()
+                .iter()
+                .filter_map(|(&k, &v)| Some((p.tracks(sheet_id).place_of(k)?, v)))
+                .collect(),
+            _ => BTreeMap::new(),
+        };
         crate::bridge::TimelineState {
             zoom: o.ppf,
             fixed_playhead: o.fixed_playhead,
@@ -1161,9 +1177,7 @@ impl Workspace {
             stacked_timelines: o.stacked_timelines,
             video_height: self.kind_row(TrackKind::Video),
             audio_height: self.kind_row(TrackKind::Audio),
-            track_heights: self.shown_heights().map_or_else(Default::default, |h| {
-                h.tracks().iter().map(|(k, v)| (k.clone(), *v)).collect()
-            }),
+            track_heights,
             fixed_at: o.fixed_at,
             non_rectified: o.non_rectified,
             full_waveforms: o.full_waveforms,
@@ -1258,17 +1272,31 @@ impl crate::timeline::TimelineView {
 
     pub(crate) fn selected_edit_points(
         &self,
+        p: Option<&Project>,
+        sheet_id: &SheetId,
     ) -> (
         Option<crate::bridge::EditPoint>,
         Vec<crate::bridge::EditPoint>,
     ) {
-        let point = |e: EditSel| crate::bridge::EditPoint {
-            at: e.at,
-            track: e.track.id(),
-            side: e.side.into(),
+        let point = |e: EditSel| {
+            let track = p
+                .and_then(|p| p.tracks(sheet_id).place_of(e.track))
+                .unwrap_or_else(|| e.track.to_string());
+            crate::bridge::EditPoint {
+                at: e.at,
+                track,
+                side: e.side.into(),
+            }
         };
         let mut all = self.selected_edits();
-        all.sort_by_key(|e| (e.at, e.track.audio, e.track.n));
+        all.sort_by_key(|e| {
+            let t = p.and_then(|p| p.tracks(sheet_id).by_id(e.track));
+            (
+                e.at,
+                t.is_some_and(|t| t.kind == TrackKind::Audio),
+                t.map_or(usize::MAX, |t| t.number()),
+            )
+        });
         (self.edit.map(point), all.into_iter().map(point).collect())
     }
 }

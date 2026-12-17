@@ -306,18 +306,3 @@ pub(super) enum Toolbar {
     ZoomIn,
     Summary,
 }
-
-pub(super) fn renumbered(id: &str, removed: &str) -> Option<String> {
-    let split = |x: &str| {
-        let n: usize = x.get(1..)?.parse().ok()?;
-        Some((x.get(..1)?.to_string(), n))
-    };
-    let (Some((k, n)), Some((rk, rn))) = (split(id), split(removed)) else {
-        return Some(id.to_string());
-    };
-    match (k == rk, n.cmp(&rn)) {
-        (true, std::cmp::Ordering::Equal) => None,
-        (true, std::cmp::Ordering::Greater) => Some(format!("{k}{}", n - 1)),
-        _ => Some(id.to_string()),
-    }
-}

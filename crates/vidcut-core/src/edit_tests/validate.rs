@@ -1,4 +1,4 @@
-use crate::test_support::Fixture;
+use crate::test_support::{Fixture, track_mut};
 use serde::Deserialize;
 use serde_json::json;
 use vidcut_edit::validate::violations;
@@ -16,7 +16,8 @@ fn gains_out_of_range_make_a_project_inconsistent() {
         .as_mut()
         .unwrap()
         .gain_db = 1000.0;
-    let a1 = p.track_mut(&p.open_sheet(), "A1").unwrap();
+    let sheet = p.open_sheet();
+    let a1 = track_mut(&mut p, &sheet, "A1").unwrap();
     a1.volume_db = f64::NAN;
     let v = violations(&p, &p.open_sheet()).join("; ");
     assert!(v.contains("gain 1000 dB outside -100..30 dB"), "{v}");

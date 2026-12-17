@@ -1,5 +1,6 @@
 use serde_json::json;
 
+use crate::test_support;
 use vidcut_project::transitions;
 
 use super::{audio_pieces, cross_fade, fixture, heard, req};
@@ -56,7 +57,7 @@ fn a_clip_after_a_cross_fades_cut_is_heard_at_its_share_through_it() {
     f.append("m2", 10, 60);
     let a1 = f.track("A1");
     let p = cross_fade(&f, Some(a1[0].0), Some(a1[1].0), 2, 2);
-    let t = p.track(&p.open_sheet(), "A1").unwrap();
+    let t = test_support::track(&p, &p.open_sheet(), "A1").unwrap();
     let fades = transitions::cross_fades(&p, t);
     assert_eq!(transitions::heard_at(&fades, t.clips.at(1), 49), Some(0.5));
 }
@@ -365,9 +366,15 @@ fn gain_keys_at_elastic_wave_off_use_clip_content_origin() {
         "speed.move",
         json!({"clips": [v], "at": "60f", "to": "80f"}),
     );
-    let a = f.editor.project().track(&f.sheet(), "A1").unwrap().clips[0].id;
+    let a = test_support::track(f.editor.project(), &f.sheet(), "A1")
+        .unwrap()
+        .clips[0]
+        .id;
     req(&mut f, "edit.split", json!({"clips": [v, a], "at": "80f"}));
-    let r_id = f.editor.project().track(&f.sheet(), "A1").unwrap().clips[1].id;
+    let r_id = test_support::track(f.editor.project(), &f.sheet(), "A1")
+        .unwrap()
+        .clips[1]
+        .id;
     req(
         &mut f,
         "keyframes.add",
@@ -408,7 +415,8 @@ fn flatten_led_prerolls_track_plugin_strictly_under_one_second_across_fps() {
         "test.echo",
         "Echo",
     );
-    p.track_mut(&p.open_sheet(), "A1")
+    let sheet = p.open_sheet();
+    test_support::track_mut(&mut p, &sheet, "A1")
         .unwrap()
         .inserts
         .push(vidcut_project::model::Insert::Plugin(plug));
@@ -463,7 +471,8 @@ fn flatten_led_prerolls_clip_plugin_only_when_clip_spans_mark_in() {
         "test.echo",
         "Echo",
     );
-    p.rows_mut(&p.open_sheet(), "A1")
+    let sheet = p.open_sheet();
+    test_support::rows_mut(&mut p, &sheet, "A1")
         .unwrap()
         .clips()
         .edit(0)
@@ -473,17 +482,17 @@ fn flatten_led_prerolls_clip_plugin_only_when_clip_spans_mark_in() {
         .plugins
         .push(plug);
 
-    let spanning = flatten_led(&p, &p.open_sheet(), 40, 80).unwrap();
+    let spanning = flatten_led(&p, &sheet, 40, 80).unwrap();
     assert_eq!(spanning.lead, 23);
-    let short_head = flatten_led(&p, &p.open_sheet(), 10, 80).unwrap();
+    let short_head = flatten_led(&p, &sheet, 10, 80).unwrap();
     assert_eq!(short_head.lead, 10);
 
-    p.rows_mut(&p.open_sheet(), "A1")
+    test_support::rows_mut(&mut p, &sheet, "A1")
         .unwrap()
         .clips()
         .edit(0)
         .duration = 25;
-    let ended = flatten_led(&p, &p.open_sheet(), 40, 80).unwrap();
+    let ended = flatten_led(&p, &sheet, 40, 80).unwrap();
     assert_eq!(ended.lead, 0);
 }
 

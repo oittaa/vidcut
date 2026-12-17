@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::test_support::Fixture;
+use crate::test_support::{self, Fixture};
 use vidcut_project::model::{BusId, BusOrTrack, TrackFormat};
 
 fn req(method: &str, params: Value) -> Value {
@@ -21,9 +21,7 @@ fn names(f: &mut Fixture) -> Vec<String> {
 }
 
 fn outputs(f: &Fixture, track: &str) -> Vec<BusId> {
-    f.editor
-        .project()
-        .track(&f.sheet(), track)
+    test_support::track(f.editor.project(), &f.sheet(), track)
         .unwrap()
         .outputs
         .clone()
@@ -314,7 +312,10 @@ fn a_saved_project_keeps_its_buses_and_outputs() {
 }
 
 fn outputs_of(p: &vidcut_project::Project) -> Vec<BusId> {
-    p.track(&p.open_sheet(), "A1").unwrap().outputs.clone()
+    test_support::track(p, &p.open_sheet(), "A1")
+        .unwrap()
+        .outputs
+        .clone()
 }
 
 #[test]
@@ -353,7 +354,7 @@ fn shared_bus_send_shares_level_detaches_on_bus_remove_and_removes_all_in_one_un
     let p = f.editor.project();
     let buses = p.buses();
     let (b3, b4) = (buses[2].id, buses[3].id);
-    let s = &p.track(&p.open_sheet(), "A1").unwrap().sends[0];
+    let s = &test_support::track(p, &p.open_sheet(), "A1").unwrap().sends[0];
     assert_eq!(s.buses, [b3, b4]);
     assert_eq!(s.label(&buses), "Bus 3 + Bus 4");
     assert_eq!(s.strip_label(&buses), "+ Bus 3");
@@ -370,7 +371,10 @@ fn shared_bus_send_shares_level_detaches_on_bus_remove_and_removes_all_in_one_un
         json!({"track": "A1", "bus": "B4", "level_db": -3.0}),
     ));
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "A1").unwrap().sends[0].level_db,
+        test_support::track(f.editor.project(), &f.sheet(), "A1")
+            .unwrap()
+            .sends[0]
+            .level_db,
         -3.0
     );
 
@@ -379,40 +383,48 @@ fn shared_bus_send_shares_level_detaches_on_bus_remove_and_removes_all_in_one_un
         json!({"track": "A1", "bus": "B3", "only": true}),
     ));
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "A1").unwrap().sends[0].buses,
+        test_support::track(f.editor.project(), &f.sheet(), "A1")
+            .unwrap()
+            .sends[0]
+            .buses,
         [b4]
     );
     f.ok(req("history.undo", json!({})));
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "A1").unwrap().sends[0].buses,
+        test_support::track(f.editor.project(), &f.sheet(), "A1")
+            .unwrap()
+            .sends[0]
+            .buses,
         [b3, b4]
     );
 
     f.ok(req("send.remove", json!({"track": "A1", "bus": "B3"})));
     assert!(
-        f.editor
-            .project()
-            .track(&f.sheet(), "A1")
+        test_support::track(f.editor.project(), &f.sheet(), "A1")
             .unwrap()
             .sends
             .is_empty()
     );
     f.ok(req("history.undo", json!({})));
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "A1").unwrap().sends[0].buses,
+        test_support::track(f.editor.project(), &f.sheet(), "A1")
+            .unwrap()
+            .sends[0]
+            .buses,
         [b3, b4]
     );
 
     f.ok(req("bus.remove", json!({"bus": "B3"})));
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "A1").unwrap().sends[0].buses,
+        test_support::track(f.editor.project(), &f.sheet(), "A1")
+            .unwrap()
+            .sends[0]
+            .buses,
         [b4]
     );
     f.ok(req("bus.remove", json!({"bus": "B4"})));
     assert!(
-        f.editor
-            .project()
-            .track(&f.sheet(), "A1")
+        test_support::track(f.editor.project(), &f.sheet(), "A1")
             .unwrap()
             .sends
             .is_empty()

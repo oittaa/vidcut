@@ -20,7 +20,9 @@ use vidcut_project::speech::{Detect, FindSpeech, HearFrom};
 use vidcut_project::time::TimeSpec;
 use vidcut_project::transcript::{self, Speech};
 
-use super::resolve::{ctx, hear_speech, length, parakeet_asked, resolve, resolve_clips};
+use super::resolve::{
+    ctx, hear_speech, length, parakeet_asked, resolve, resolve_clips, track_id_in,
+};
 use super::*;
 use vidcut_project::lookup;
 
@@ -62,9 +64,7 @@ pub(super) fn heard_tracks(
     }
     let mut wanted = std::collections::HashSet::with_capacity(list.len());
     for id in list {
-        let tid = p
-            .tracks(sheet_id)
-            .id_at_place(id)
+        let tid = track_id_in(p.tracks(sheet_id), id)
             .ok_or_else(|| Error::not_found(format!("tracks: no track {id}")))?;
         wanted.insert(tid);
     }
@@ -1151,9 +1151,7 @@ pub(super) fn retime_subtitles(
     r: &Retime<'_>,
 ) -> Result<Value> {
     let ti = match r.track {
-        Some(id) => p
-            .subtitle_index(sheet_id, id)
-            .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
+        Some(id) => resolve_subtitle_index(p, sheet_id, id)?,
         None => lookup::subtitles::shown(p, sheet_id)?,
     };
     ops::subtitles::unlocked(p, sheet_id, ti)?;

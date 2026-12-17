@@ -627,7 +627,9 @@ mod tests {
     fn project() -> Project {
         let mut p = Project::new(Settings::default());
         crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
-        if p.track(&p.open_sheet(), "A1").is_none() {
+        let a1 = vidcut_project::model::TrackSlot::new(vidcut_project::model::TrackKind::Audio, 1)
+            .unwrap();
+        if p.tracks(&p.open_sheet()).by_slot(a1).is_none() {
             let sheet = p.open_sheet();
             crate::ops::tracks::add_track(&mut p, &sheet, vidcut_project::model::TrackKind::Audio);
         }
@@ -655,7 +657,10 @@ mod tests {
     fn bus_sidechain_accepts_track_and_other_bus_but_refuses_self() {
         let mut p = project();
         let b2 = add(&mut p, None, Some("Sub"), None).unwrap();
-        let a1 = p.tracks(&p.open_sheet()).id_at_place("A1").unwrap();
+        let slot =
+            vidcut_project::model::TrackSlot::new(vidcut_project::model::TrackKind::Audio, 1)
+                .unwrap();
+        let a1 = p.tracks(&p.open_sheet()).id_of_slot(slot).unwrap();
         let p_sheet = &p.open_sheet();
         assert!(set(&mut p, p_sheet, FIRST_BUS, &sidechain_props(a1.into())).is_ok());
         let p_sheet = &p.open_sheet();

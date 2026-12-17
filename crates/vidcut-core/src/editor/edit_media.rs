@@ -161,7 +161,7 @@ pub(super) fn try_edit(
                         }
                         vidcut_commands::TrackOrBusRef::Track(name) => p
                             .whole_timeline(id)
-                            .and_then(|t| t.sheet.tracks.id_at_place(name))
+                            .and_then(|t| track_id_in(&t.sheet.tracks, name))
                             .map(vidcut_project::model::BusOrTrack::Track)
                             .ok_or_else(|| {
                                 Error::not_found(format!("no bus or monitored track {m}"))

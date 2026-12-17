@@ -6,7 +6,7 @@ use serde_json::json;
 use vidcut_project::catalog::{
     self, File, MOSS_GGUF, Need, PARAKEET_ULTRA_GGUF, WESPEAKER_ONNX, file_of,
 };
-use vidcut_project::model::{CueId, MediaId, Project, SubtitleTrack};
+use vidcut_project::model::{CueId, MediaId, Project, SubtitleTrack, SubtitleTrackId};
 use vidcut_project::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
 use vidcut_settings::looks::{Look, LookKind, Styled};
 
@@ -38,7 +38,7 @@ const MODELS: [(SpeechModel, &str); 5] = [
 #[derive(Debug, Clone, PartialEq)]
 enum Onto {
     Highest,
-    Track(String),
+    Track(SubtitleTrackId),
     New,
 }
 
@@ -357,8 +357,8 @@ fn track_choice(ui: &mut egui::Ui, s: &mut Settings, p: &Project, sheet_id: &She
     let shown = match (&s.onto, highest) {
         (Onto::Highest, Some(at)) => tracks[at].display_name(at),
         (Onto::Track(id), _) => p
-            .subtitle_index(sheet_id, id)
-            .map_or_else(|| id.clone(), |at| tracks[at].display_name(at)),
+            .subtitle_index_of(sheet_id, *id)
+            .map_or_else(|| id.to_string(), |at| tracks[at].display_name(at)),
         (Onto::New, _) | (Onto::Highest, None) => "New Track".into(),
     };
     egui::ComboBox::from_id_salt("speech-track")
@@ -366,14 +366,13 @@ fn track_choice(ui: &mut egui::Ui, s: &mut Settings, p: &Project, sheet_id: &She
         .width(190.0)
         .show_ui(ui, |ui| {
             for (at, t) in tracks.iter().enumerate().rev() {
-                let place = SubtitleTrack::place(at);
                 let on = match &s.onto {
                     Onto::Highest => highest == Some(at),
-                    Onto::Track(id) => *id == place,
+                    Onto::Track(id) => *id == t.id,
                     Onto::New => false,
                 };
                 if ui.selectable_label(on, t.display_name(at)).clicked() {
-                    s.onto = Onto::Track(place);
+                    s.onto = Onto::Track(t.id);
                 }
             }
             let new = s.onto == Onto::New || (s.onto == Onto::Highest && highest.is_none());
@@ -1057,7 +1056,11 @@ impl Workspace {
         }
         match &s.onto {
             Onto::Highest => {}
-            Onto::Track(id) => params["track"] = json!(id),
+            Onto::Track(id) => {
+                if let Some(at) = p.subtitle_index_of(sheet_id, *id) {
+                    params["track"] = json!(SubtitleTrack::place(at));
+                }
+            }
             Onto::New => params["track"] = json!(format!("S{}", p.subtitles(sheet_id).len() + 1)),
         }
         if go.download {
@@ -1098,7 +1101,7 @@ impl Workspace {
             .map_or_else(String::new, |(_, t)| t.clone());
         let s = &mut d.settings;
         if let Onto::Track(id) = &s.onto
-            && p.subtitle_index(sheet_id, id).is_none()
+            && p.subtitle_index_of(sheet_id, *id).is_none()
         {
             s.onto = Onto::Highest;
         }

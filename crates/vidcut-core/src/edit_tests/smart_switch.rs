@@ -1,4 +1,4 @@
-use crate::test_support::{Fixture, levels};
+use crate::test_support::{Fixture, levels, track, track_mut};
 use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -81,8 +81,8 @@ fn multicam_smart_switch_visual_mode_detects_wide_and_creates_undoable_edits() {
     assert_eq!(res.result["cuts"], json!(3));
     assert_eq!(res.result["wide_angle"], json!(3));
     let p = f.editor.project();
-    let v1 = p.track(&p.open_sheet(), "V1").unwrap();
-    let a1 = p.track(&p.open_sheet(), "A1").unwrap();
+    let v1 = track(p, &p.open_sheet(), "V1").unwrap();
+    let a1 = track(p, &p.open_sheet(), "A1").unwrap();
     let v_names: Vec<String> = v1.clips.iter().map(|c| p.clip_name(&c).unwrap()).collect();
     assert_eq!(
         v_names,
@@ -137,7 +137,7 @@ fn multicam_smart_switch_audio_only_works_without_faces() {
 #[test]
 fn multicam_smart_switch_video_only_leaves_audio_track_uncut() {
     let mut f = multicam_fixture(true);
-    let a1_id = f.editor.project().track(&f.sheet(), "A1").unwrap().clips[0].id;
+    let a1_id = track(f.editor.project(), &f.sheet(), "A1").unwrap().clips[0].id;
     f.ok(json!({
         "method": "multicam.smart_switch",
         "params": {
@@ -148,8 +148,8 @@ fn multicam_smart_switch_video_only_leaves_audio_track_uncut() {
         }
     }));
     let p = f.editor.project();
-    assert_eq!(p.track(&p.open_sheet(), "V1").unwrap().clips.len(), 4);
-    assert_eq!(p.track(&p.open_sheet(), "A1").unwrap().clips.len(), 1);
+    assert_eq!(track(p, &p.open_sheet(), "V1").unwrap().clips.len(), 4);
+    assert_eq!(track(p, &p.open_sheet(), "A1").unwrap().clips.len(), 1);
 }
 
 #[test]
@@ -165,18 +165,14 @@ fn multicam_smart_switch_rerun_heals_previous_through_edits() {
     }));
     assert_eq!(rerun.result["cuts"], json!(1));
     assert_eq!(
-        f.editor
-            .project()
-            .track(&f.sheet(), "V1")
+        track(f.editor.project(), &f.sheet(), "V1")
             .unwrap()
             .clips
             .len(),
         2
     );
     assert_eq!(
-        f.editor
-            .project()
-            .track(&f.sheet(), "A1")
+        track(f.editor.project(), &f.sheet(), "A1")
             .unwrap()
             .clips
             .len(),
@@ -191,15 +187,12 @@ fn multicam_smart_switch_handles_gap_between_two_clips_without_bridging() {
         "method": "edit.split",
         "params": { "at": ["100f", "175f"] }
     }));
-    let mid_id = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[1].id;
+    let mid_id = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[1].id;
     f.ok(json!({
         "method": "edit.delete",
         "params": { "clips": [mid_id], "lift": true }
     }));
-    let ids: Vec<ClipId> = f
-        .editor
-        .project()
-        .track(&f.sheet(), "V1")
+    let ids: Vec<ClipId> = track(f.editor.project(), &f.sheet(), "V1")
         .unwrap()
         .clips
         .iter()
@@ -230,7 +223,7 @@ fn multicam_smart_switch_respects_inner_track_solo() {
     }));
     assert_eq!(res.result["cuts"], json!(0));
     assert_eq!(
-        f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].angle(),
+        track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[0].angle(),
         Some(1)
     );
 }
@@ -266,18 +259,15 @@ fn multicam_smart_switch_rejects_unknown_wide_angle() {
 fn abutting_jump_cut_clips_form_separate_target_groups() {
     let mut f = multicam_fixture(false);
     let cid = f.editor.project().compounds[0].id;
-    let v1_id = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].id;
+    let v1_id = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[0].id;
     f.ok(json!({ "method": "edit.split", "params": { "at": "72f" } }));
-    let second_v1 = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[1].id;
+    let second_v1 = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[1].id;
     f.ok(json!({ "method": "edit.delete", "params": { "clips": [second_v1], "lift": true } }));
     f.ok(json!({
         "method": "edit.append",
         "params": { "compound": cid, "range": "200f..272f" }
     }));
-    let all_v1: Vec<ClipId> = f
-        .editor
-        .project()
-        .track(&f.sheet(), "V1")
+    let all_v1: Vec<ClipId> = track(f.editor.project(), &f.sheet(), "V1")
         .unwrap()
         .clips
         .iter()
@@ -304,7 +294,7 @@ fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
     f.ok(json!({ "method": "edit.split", "params": { "at": "120f" } }));
     let mut p = f.editor.project().clone();
     let (left_v, right_v) = {
-        let v1 = p.track(&p.open_sheet(), "V1").unwrap();
+        let v1 = track(&p, &p.open_sheet(), "V1").unwrap();
         (v1.clips[0].id, v1.clips[1].id)
     };
     *p.tracks_mut(&p.open_sheet())
@@ -312,7 +302,8 @@ fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
         .angle_mut()
         .unwrap() = Some(2);
     let tid = p.alloc_transition_id();
-    let v1 = p.track_mut(&p.open_sheet(), "V1").unwrap();
+    let sheet = p.open_sheet();
+    let v1 = track_mut(&mut p, &sheet, "V1").unwrap();
     v1.transitions.push(vidcut_project::model::Transition {
         id: tid,
         from: Some(right_v),
@@ -324,7 +315,7 @@ fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
     let p_sheet = &p.open_sheet();
     let kept = heal_group(&mut p, p_sheet, &[left_v, right_v]);
     assert_eq!(kept, vec![left_v]);
-    let v1 = p.track(&p.open_sheet(), "V1").unwrap();
+    let v1 = track(&p, &p.open_sheet(), "V1").unwrap();
     assert_eq!(v1.clips.len(), 1);
     assert_eq!(v1.clips[0].duration, 250);
     assert_eq!(v1.transitions[0].from, Some(left_v));
@@ -366,10 +357,7 @@ fn multicam_smart_switch_preserves_all_mode_audio_tracks() {
         }
     }));
     assert_eq!(res.result["cuts"], json!(1));
-    let v1_angles: Vec<Option<u32>> = f
-        .editor
-        .project()
-        .track(&f.sheet(), "V1")
+    let v1_angles: Vec<Option<u32>> = track(f.editor.project(), &f.sheet(), "V1")
         .unwrap()
         .clips
         .iter()
@@ -377,16 +365,14 @@ fn multicam_smart_switch_preserves_all_mode_audio_tracks() {
         .collect();
     assert_eq!(v1_angles, vec![Some(1), Some(2)]);
     for (track_id, expected_angle) in [("A1", 1), ("A2", 2), ("A3", 3)] {
-        let tr = f.editor.project().track(&f.sheet(), track_id).unwrap();
+        let tr = track(f.editor.project(), &f.sheet(), track_id).unwrap();
         assert_eq!(tr.clips.len(), 1);
         assert_eq!(tr.clips[0].angle(), Some(expected_angle));
     }
     let explicit: Vec<ClipId> = ["V1", "A1", "A2", "A3"]
         .into_iter()
         .flat_map(|tid| {
-            f.editor
-                .project()
-                .track(&f.sheet(), tid)
+            track(f.editor.project(), &f.sheet(), tid)
                 .unwrap()
                 .clips
                 .iter()
@@ -405,7 +391,7 @@ fn multicam_smart_switch_preserves_all_mode_audio_tracks() {
     }));
     assert_eq!(rerun.result["cuts"], json!(1));
     for (track_id, expected_angle) in [("A1", 1), ("A2", 2), ("A3", 3)] {
-        let tr = f.editor.project().track(&f.sheet(), track_id).unwrap();
+        let tr = track(f.editor.project(), &f.sheet(), track_id).unwrap();
         assert_eq!(tr.clips.len(), 1);
         assert_eq!(tr.clips[0].angle(), Some(expected_angle));
     }

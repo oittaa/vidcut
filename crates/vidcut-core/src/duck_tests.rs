@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::test_support::Fixture;
+use crate::test_support::{self, Fixture};
 use vidcut_plan::render::{Dip, DipGrid};
 use vidcut_project::model::{Duck, NextIds};
 
@@ -93,9 +93,7 @@ fn ducked(set: serde_json::Value) -> Duck {
         .unwrap()
         .extend(set.as_object().unwrap().clone());
     f.ok(json!({"method": "track.set", "params": {"track": "A2", "duck": duck}}));
-    f.editor
-        .project()
-        .track(&f.sheet(), "A2")
+    test_support::track(f.editor.project(), &f.sheet(), "A2")
         .unwrap()
         .duck
         .clone()
@@ -164,7 +162,11 @@ fn sources_of_new(audio_tracks: usize, duck: serde_json::Value) -> Vec<String> {
     f.ok(json!({"method": "track.set", "params": {"track": "A2", "duck": duck}}));
     let p = f.editor.project();
     let tracks = p.tracks(&f.sheet());
-    let duck = p.track(&f.sheet(), "A2").unwrap().duck.clone().unwrap();
+    let duck = test_support::track(p, &f.sheet(), "A2")
+        .unwrap()
+        .duck
+        .clone()
+        .unwrap();
     tracks.write_duck(&duck).sources
 }
 

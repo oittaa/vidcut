@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use crate::editor::{Editor, History};
-use crate::test_support::{Fixture, media_info, row, still_info};
+use crate::test_support::{self, Fixture, media_info, row, still_info};
 use vidcut_project::model::{Project, Settings};
 use vidcut_project::time::Rational;
 
@@ -45,10 +45,7 @@ fn a_centered_dissolve_into_a_still_at_its_source_start_is_centered() {
         "edit.dissolve",
         json!({"at": 50, "length": "30f", "sound": false}),
     ));
-    let t = &f
-        .editor
-        .project()
-        .track(&f.sheet(), "V1")
+    let t = &test_support::track(f.editor.project(), &f.sheet(), "V1")
         .unwrap()
         .transitions[0];
     assert_eq!((t.before, t.after), (15, 15));

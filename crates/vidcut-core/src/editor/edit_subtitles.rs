@@ -404,9 +404,7 @@ pub(super) fn try_edit(
                 };
                 let ti = match (track, &named) {
                     (Some(id), Some(ids)) => {
-                        let ti = p
-                            .subtitle_index(sheet_id, id)
-                            .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?;
+                        let ti = resolve_subtitle_index(p, sheet_id, id)?;
                         let at = lookup::subtitles::places(p, sheet_id, ids);
                         let on = |id: &&CueId| at.get(id).is_some_and(|x| x.0 == ti);
                         if let Some(other) = ids.iter().find(|id| !on(id)) {
@@ -414,9 +412,7 @@ pub(super) fn try_edit(
                         }
                         ti
                     }
-                    (Some(id), None) => p
-                        .subtitle_index(sheet_id, id)
-                        .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))?,
+                    (Some(id), None) => resolve_subtitle_index(p, sheet_id, id)?,
                     (None, Some(ids)) => {
                         let at = lookup::subtitles::places(p, sheet_id, ids);
                         let on = |id: &CueId| at.get(id).map(|x| x.0);

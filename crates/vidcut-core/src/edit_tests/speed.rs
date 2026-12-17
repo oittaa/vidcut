@@ -1,4 +1,4 @@
-use crate::test_support::Fixture;
+use crate::test_support::{Fixture, track};
 use serde_json::{Value, json};
 use vidcut_project::model::ClipId;
 
@@ -7,7 +7,7 @@ fn req(f: &mut Fixture, method: &str, params: Value) {
 }
 
 fn audio_id(f: &Fixture, index: usize) -> ClipId {
-    f.editor.project().track(&f.sheet(), "A1").unwrap().clips[index].id
+    track(f.editor.project(), &f.sheet(), "A1").unwrap().clips[index].id
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn head_trim_left_at_elastic_wave_off_keeps_bounds_and_restores_mode() {
         "edit.overwrite",
         json!({"media": "m1", "at": "100f", "range": "100f..250f"}),
     );
-    let v = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].id;
+    let v = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[0].id;
     req(
         &mut f,
         "keyframes.add",
@@ -125,7 +125,7 @@ fn speed_move_on_linked_split_clip_at_off_keeps_audio_source() {
         json!({"clips": [a], "elastic_wave": "off"}),
     );
     req(&mut f, "edit.split", json!({"clips": [v, a], "at": "100f"}));
-    let v_right = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[1].id;
+    let v_right = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[1].id;
     let a_right = audio_id(&f, 1);
     let r = f.editor.project().clip(&f.sheet(), a_right).unwrap();
     assert_eq!(r.source_in, 100);
@@ -162,7 +162,7 @@ fn rate_stretch_head_overwrite_shifts_start_and_keeps_end() {
         "edit.overwrite",
         json!({"media": "m1", "at": "100f", "range": "0f..100f"}),
     );
-    let v = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].id;
+    let v = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[0].id;
     req(
         &mut f,
         "edit.rate_stretch",
@@ -206,10 +206,7 @@ fn rate_stretch_rejects_still_and_locked_track() {
     );
     still.ok(json!({"method": "media.add", "params": {"paths": ["/media/still.png"]}}));
     still.ok(json!({"method": "edit.overwrite", "params": {"media": "m1", "at": "0f"}}));
-    let sid = still
-        .editor
-        .project()
-        .track(&still.sheet(), "V1")
+    let sid = track(still.editor.project(), &still.sheet(), "V1")
         .unwrap()
         .clips[0]
         .id;
@@ -442,7 +439,7 @@ fn rate_stretch_linked_title_and_audio_keeps_title_and_stretches_audio() {
         "titles.add",
         json!({"text": "Title", "at": "0f", "duration": "100f", "track": "V2"}),
     );
-    let t = f.editor.project().track(&f.sheet(), "V2").unwrap().clips[0].id;
+    let t = track(f.editor.project(), &f.sheet(), "V2").unwrap().clips[0].id;
     req(&mut f, "clip.link", json!({"clips": [a1, t]}));
     req(
         &mut f,

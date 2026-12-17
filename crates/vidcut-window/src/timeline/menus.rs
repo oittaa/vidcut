@@ -11,12 +11,12 @@ use std::collections::HashSet;
 use vidcut_commands::{Page, Request};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    ClipCache, ClipId, ElasticWave, MediaId, PictureTool, Project, TimelineId,
+    ClipCache, ClipId, ElasticWave, MediaId, PictureTool, Project, TimelineId, TrackId,
 };
 use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{EditSel, Side, gap_at};
-use super::{ActiveDrag, TrackRef, geometry};
+use super::{ActiveDrag, geometry};
 use vidcut_project::lookup;
 
 impl Workspace {
@@ -27,13 +27,13 @@ impl Workspace {
         rows: &Rows,
         scale: &Scale,
         pos: Pos2,
-    ) -> Option<(TrackRef, i64, i64)> {
+    ) -> Option<(TrackId, i64, i64)> {
         let r = rows.at(pos.y)?;
-        let track = TrackRef::of(&r.track)?;
-        if self.desk.page != Page::Edit && track != TrackRef::MAIN {
+        let track = r.track.track()?;
+        let t = p.tracks(sheet_id).by_id(track).filter(|t| !t.locked)?;
+        if self.desk.page != Page::Edit && !t.is_main() {
             return None;
         }
-        let t = p.track(sheet_id, &r.track).filter(|t| !t.locked)?;
         let (a, b) = gap_at(t, scale.under(pos.x))?;
         Some((track, a, b))
     }
@@ -42,12 +42,12 @@ impl Workspace {
         &self,
         p: &Project,
         sheet_id: &SheetId,
-    ) -> Option<(TrackRef, i64, i64)> {
+    ) -> Option<(TrackId, i64, i64)> {
         let (track, a, b) = self.timeline.gap?;
         let sel = &self.snap.selection;
         let alone =
             sel.clips.is_empty() && sel.cues.is_empty() && self.timeline.lead_edit().is_none();
-        let t = p.track(sheet_id, &track.id())?;
+        let t = p.tracks(sheet_id).by_id(track)?;
         (alone && !t.locked && gap_at(t, a) == Some((a, b))).then_some((track, a, b))
     }
 
@@ -62,7 +62,7 @@ impl Workspace {
         let Some((track, a, b)) = self.selected_gap(p, sheet_id) else {
             return;
         };
-        let Some(row) = rows.get(&track.id()) else {
+        let Some(row) = rows.get_track(track) else {
             return;
         };
         let rect = Rect::from_x_y_ranges(scale.xf(a)..=scale.xf(b), row.rect.rect.y_range());
@@ -91,7 +91,7 @@ impl Workspace {
             return true;
         };
         let join = |q: &Project, e: &EditSel| {
-            let t = q.track(sheet_id, &e.track.id())?;
+            let t = q.tracks(sheet_id).by_id(e.track)?;
             let clips = [t.clips.ending(e.at), t.clips.starting(e.at)];
             let clips: Vec<ClipId> = (clips.into_iter().flatten()).map(|c| c.id).collect();
             Some(json!({ "at": e.at, "clips": clips }))
@@ -123,10 +123,13 @@ impl Workspace {
         if lift || !(edit || p.settings.ripple_on) {
             return true;
         }
+        let Some(place) = p.tracks(sheet_id).place_of(track) else {
+            return false;
+        };
         match self.desk.page {
             Page::Edit => self.send(
                 "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f"), "across": true, "track": track.id() }),
+                json!({ "range": format!("{a}f..{b}f"), "across": true, "track": place }),
             ),
             _ => self.send("edit.close_gap", json!({ "at": format!("{a}f") })),
         }

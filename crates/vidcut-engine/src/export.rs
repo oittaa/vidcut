@@ -337,12 +337,13 @@ pub(crate) fn timeline(
     if b <= a {
         return Err(Error::invalid("nothing to export: the range is empty"));
     }
+    let sub_ids = resolve_subtitle_ids(p, sheet_id, params.subtitles.as_deref())?;
     let subtitles = vidcut_project::subtitles::beside(
         p,
         sheet_id,
         &params.output,
         (a, b),
-        params.subtitles.as_deref(),
+        sub_ids.as_deref(),
         params.subtitle_format,
         true,
     )?;
@@ -491,6 +492,19 @@ pub(crate) fn write_subtitles(files: &[vidcut_project::subtitles::Beside]) -> Re
     Ok(())
 }
 
+fn resolve_subtitle_ids(
+    p: &Project,
+    sheet_id: &SheetId,
+    ids: Option<&[String]>,
+) -> Result<Option<Vec<vidcut_project::model::SubtitleTrackId>>> {
+    ids.map(|ids| {
+        ids.iter()
+            .map(|id| vidcut_core::editor::resolve_subtitle_track(p, sheet_id, id))
+            .collect()
+    })
+    .transpose()
+}
+
 pub(crate) fn subtitles_beside(
     p: &Project,
     sheet_id: &SheetId,
@@ -504,13 +518,14 @@ pub(crate) fn subtitles_beside(
     {
         return Ok(all);
     }
+    let sub_ids = resolve_subtitle_ids(p, sheet_id, params.subtitles.as_deref())?;
     for o in &prepared.outputs {
         all.extend(vidcut_project::subtitles::beside(
             p,
             sheet_id,
             &o.path,
             o.range,
-            params.subtitles.as_deref(),
+            sub_ids.as_deref(),
             params.subtitle_format,
             false,
         )?);
@@ -565,10 +580,7 @@ fn subtitle_tracks(
     let chosen: Vec<usize> = match &params.subtitles {
         Some(ids) => ids
             .iter()
-            .map(|id| {
-                p.subtitle_index(sheet_id, id)
-                    .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))
-            })
+            .map(|id| vidcut_core::editor::resolve_subtitle_index(p, sheet_id, id))
             .collect::<Result<_>>()?,
         None => p
             .subtitles(sheet_id)

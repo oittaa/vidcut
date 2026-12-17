@@ -9,7 +9,10 @@ use vidcut_commands::{
     PictureCommand, PoolMode, ProjectCommand, RegisterScope, Request, Response, ScreenshotTarget,
     SoundCommand, SubtitlesCommand, TimelineCommand, ViewerMode, WindowCommand,
 };
-use vidcut_core::editor::{compound_context, media_context, moved_to};
+use vidcut_core::editor::{
+    compound_context, media_context, moved_to, resolve_bus_or_track, resolve_track,
+    resolve_track_or_vca, resolve_track_there,
+};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
     AngleChoice, AngleStep, ApplyKeys, ClipId, Copied, Format, Marks, TrackClip,
@@ -31,10 +34,7 @@ fn resolve_track_ref(
 ) -> Result<vidcut_project::model::TrackId> {
     let p = p.ok_or_else(|| Error::invalid("Open a project first"))?;
     match track {
-        vidcut_commands::TrackOrBusRef::Track(name) => p
-            .tracks(sheet_id)
-            .id_at_place(name)
-            .ok_or_else(|| Error::not_found(format!("no track {name}"))),
+        vidcut_commands::TrackOrBusRef::Track(name) => resolve_track(p, sheet_id, name),
         vidcut_commands::TrackOrBusRef::Bus(id) => Err(Error::not_found(format!("no track {id}"))),
     }
 }
@@ -45,14 +45,7 @@ fn resolve_bus_or_track_ref(
     track: &vidcut_commands::TrackOrBusRef,
 ) -> Result<vidcut_project::model::BusOrTrack> {
     let p = p.ok_or_else(|| Error::invalid("Open a project first"))?;
-    match track {
-        vidcut_commands::TrackOrBusRef::Bus(id) => Ok(vidcut_project::model::BusOrTrack::Bus(*id)),
-        vidcut_commands::TrackOrBusRef::Track(name) => p
-            .tracks(sheet_id)
-            .id_at_place(name)
-            .map(vidcut_project::model::BusOrTrack::Track)
-            .ok_or_else(|| Error::not_found(format!("no track {name}"))),
-    }
+    resolve_bus_or_track(p, sheet_id, track)
 }
 
 fn resolve_track_or_vca_ref(
@@ -61,14 +54,7 @@ fn resolve_track_or_vca_ref(
     strip: &vidcut_commands::TrackOrVcaRef,
 ) -> Result<vidcut_project::model::TrackOrVca> {
     let p = p.ok_or_else(|| Error::invalid("Open a project first"))?;
-    match strip {
-        vidcut_commands::TrackOrVcaRef::Vca(id) => Ok(vidcut_project::model::TrackOrVca::Vca(*id)),
-        vidcut_commands::TrackOrVcaRef::Track(name) => p
-            .tracks(sheet_id)
-            .id_at_place(name)
-            .map(vidcut_project::model::TrackOrVca::Track)
-            .ok_or_else(|| Error::not_found(format!("no track {name}"))),
-    }
+    resolve_track_or_vca(p, sheet_id, strip)
 }
 
 pub(super) fn inspector_track_target(
@@ -472,7 +458,7 @@ impl Live {
                         match self
                             .project
                             .as_ref()
-                            .and_then(|o| o.project().tracks(sheet_id).id_at_place(name))
+                            .and_then(|o| resolve_track(o.project(), sheet_id, name).ok())
                         {
                             Some(id) => self.player.preview_fader(id, volume_db),
                             None => self.player.timeline_playing().then_some(false),
@@ -681,13 +667,21 @@ impl Live {
                             None => return Step::Now(Err(no_project())),
                         };
                         let p = open.project();
-                        let track =
-                            track.unwrap_or_else(|| vidcut_project::model::MAIN.to_string());
-                        if p.track(sheet_id, &track).is_none() {
-                            return Step::Now(Err(Error::not_found(format!(
-                                "there is no {track}"
-                            ))));
-                        }
+                        let track_id = match track {
+                            Some(name) => match resolve_track_there(p, sheet_id, &name) {
+                                Ok(id) => id,
+                                Err(e) => return Step::Now(Err(e)),
+                            },
+                            None => match p
+                                .tracks(sheet_id)
+                                .id_of_slot(vidcut_project::model::TrackSlot::MAIN)
+                            {
+                                Some(id) => id,
+                                None => {
+                                    return Step::Now(Err(Error::not_found("there is no V1")));
+                                }
+                            },
+                        };
                         let near = match p
                             .time_context(sheet_id, Some(self.player.position(TIMELINE)))
                             .resolve(&at)
@@ -697,7 +691,7 @@ impl Live {
                         };
                         changes.push(GuiChange::SelectEdit {
                             near,
-                            track,
+                            track: track_id,
                             side: side.unwrap_or_default(),
                             add,
                         });
@@ -888,13 +882,14 @@ impl Live {
                 track,
                 ..
             }) => match track {
-                Some(t) => match resolve_bus_or_track_ref(
-                    self.project.as_ref().map(|o| o.project()),
-                    sheet_id,
-                    &t,
-                ) {
-                    Ok(id) => self.gui_change(vec![GuiChange::BusSends(id)], |s| json!(s)),
-                    Err(e) => Step::Now(Err(e)),
+                Some(t) => match self.project.as_ref().map(|o| o.project()) {
+                    Some(p) if !p.compound_path.is_empty() => {
+                        Step::Now(Err(Error::invalid("Close the compound clip first")))
+                    }
+                    p => match resolve_bus_or_track_ref(p, sheet_id, &t) {
+                        Ok(id) => self.gui_change(vec![GuiChange::BusSends(id)], |s| json!(s)),
+                        Err(e) => Step::Now(Err(e)),
+                    },
                 },
                 None => Step::Now(Err(Error::usage("give the track or bus of Bus Sends"))),
             },
@@ -1241,17 +1236,34 @@ impl Live {
                 }
             }
             Request::Window(WindowCommand::GuiTarget { track }) => {
-                let known = self
+                let Some(id) = self
                     .project
                     .as_ref()
-                    .is_some_and(|o| o.project().track(sheet_id, &track).is_some());
-                if !known {
+                    .and_then(|o| resolve_track_there(o.project(), sheet_id, &track).ok())
+                else {
                     return Step::Now(Err(Error::not_found(format!("there is no {track}"))));
-                }
-                self.gui_change(vec![GuiChange::Target(track)], |s| json!(s))
+                };
+                self.gui_change(vec![GuiChange::Target(id)], |s| json!(s))
             }
-            Request::Window(WindowCommand::GuiTimeline(o)) => {
-                self.gui_change(vec![GuiChange::Timeline(o)], |s| json!(s))
+            Request::Window(WindowCommand::GuiTimeline(mut o)) => {
+                let raw = std::mem::take(&mut o.track_heights);
+                let heights: Result<std::collections::BTreeMap<_, _>> = raw
+                    .into_iter()
+                    .map(|(name, h)| {
+                        let p = self
+                            .project
+                            .as_ref()
+                            .map(|o| o.project())
+                            .ok_or_else(|| Error::not_found(format!("no track {name}")))?;
+                        Ok((resolve_track(p, sheet_id, &name)?, h))
+                    })
+                    .collect();
+                match heights {
+                    Ok(heights) => {
+                        self.gui_change(vec![GuiChange::Timeline(o, heights)], |s| json!(s))
+                    }
+                    Err(e) => Step::Now(Err(e)),
+                }
             }
             Request::Window(WindowCommand::GuiStackedTimelines {
                 action,
@@ -1730,13 +1742,26 @@ impl Live {
                     None => return Step::Now(Err(no_project())),
                 };
                 let p = open.project();
-                let track = track.unwrap_or_else(|| vidcut_project::model::MAIN.to_string());
-                match p.track(sheet_id, &track) {
-                    Some(t) if !t.clips.is_empty() => {}
-                    Some(_) => {
-                        return Step::Now(Err(Error::usage(format!("{track} has no clips"))));
-                    }
-                    None => return Step::Now(Err(Error::usage(format!("there is no {track}")))),
+                let (track_id, track_name) = match track {
+                    Some(name) => match resolve_track_there(p, sheet_id, &name) {
+                        Ok(id) => (id, name),
+                        Err(_) => {
+                            return Step::Now(Err(Error::usage(format!("there is no {name}"))));
+                        }
+                    },
+                    None => match p
+                        .tracks(sheet_id)
+                        .id_of_slot(vidcut_project::model::TrackSlot::MAIN)
+                    {
+                        Some(id) => (id, vidcut_project::model::MAIN.to_string()),
+                        None => return Step::Now(Err(Error::usage("there is no V1"))),
+                    },
+                };
+                if p.tracks(sheet_id)
+                    .by_id(track_id)
+                    .is_none_or(|t| t.clips.is_empty())
+                {
+                    return Step::Now(Err(Error::usage(format!("{track_name} has no clips"))));
                 }
                 let at = match at {
                     Some(t) => match p
@@ -1750,7 +1775,7 @@ impl Live {
                 };
                 self.renderer.trim_editor(TrimEditor::Open {
                     at,
-                    track,
+                    track: track_id,
                     by,
                     side,
                     transition,

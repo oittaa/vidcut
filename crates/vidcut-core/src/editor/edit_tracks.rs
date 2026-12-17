@@ -759,6 +759,7 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Sound(SoundCommand::VcaAssign { strip, vca }) => {
+                p.vcas_mut()?;
                 let strip = resolve_strip(p, sheet_id, strip)?;
                 ops::vcas::assign(p, sheet_id, strip, *vca)?;
                 Value::Null
@@ -816,19 +817,26 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Timeline(TimelineCommand::TrackMove { track, to }) => {
-                if track.starts_with('S') || to.starts_with('S') {
-                    if !(track.starts_with('S') && to.starts_with('S')) {
+                enum MoveTrack {
+                    Track(vidcut_project::model::TrackId),
+                    Subtitle(vidcut_project::model::SubtitleTrackId),
+                }
+                let one = |name: &str| match name.starts_with('S') {
+                    true => resolve_subtitle_track(p, sheet_id, name).map(MoveTrack::Subtitle),
+                    false => resolve_track(p, sheet_id, name).map(MoveTrack::Track),
+                };
+                match (one(track)?, one(to)?) {
+                    (MoveTrack::Subtitle(from), MoveTrack::Subtitle(to)) => {
+                        ops::subtitles::move_track(p, sheet_id, from, to)?;
+                    }
+                    (MoveTrack::Track(from), MoveTrack::Track(to)) => {
+                        ops::move_track(p, sheet_id, from, to)?;
+                    }
+                    _ => {
                         return Err(Error::invalid(format!(
                             "cannot move {track} to {to}: tracks must have the same kind"
                         )));
                     }
-                    let from = resolve_subtitle_track(p, sheet_id, track)?;
-                    let to = resolve_subtitle_track(p, sheet_id, to)?;
-                    ops::subtitles::move_track(p, sheet_id, from, to)?;
-                } else {
-                    let from = resolve_track(p, sheet_id, track)?;
-                    let to = resolve_track(p, sheet_id, to)?;
-                    ops::move_track(p, sheet_id, from, to)?;
                 }
                 Value::Null
             }

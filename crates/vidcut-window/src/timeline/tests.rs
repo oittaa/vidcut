@@ -4,7 +4,6 @@ mod suite {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::super::TrackRef;
     use super::super::dialogs::track_toggle_plan;
     use super::super::edit_points::{
         EditSel, Side, edit_at_on, edit_points_on, nearest_edit, nearest_edit_on, repaint_in,
@@ -229,7 +228,7 @@ mod suite {
                 EditSel {
                     at: 30,
                     side: Side::In,
-                    track: TrackRef::of("V2").unwrap(),
+                    track: t2,
                 },
             ))
         );

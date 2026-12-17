@@ -14,7 +14,7 @@ use super::clip_table::{Changed, ClipNo, ClipTable, OnRow, RowNo};
 use super::sequence::{self, Sequence};
 use super::{
     Bus, BusId, BusOrTrack, Clip, ClipId, ClipMut, Duck, Inside, Marker, MarkerId, Placed, Timed,
-    TimelineId, Track, TrackDynamics, TrackId, TrackKind,
+    TimelineId, Track, TrackDynamics, TrackId, TrackKind, TrackSlot,
 };
 
 #[derive(Debug, Clone)]
@@ -385,6 +385,10 @@ impl<'a> TrackView<'a> {
         format!("{}{}", self.kind.letter(), self.number)
     }
 
+    pub fn is_main(&self) -> bool {
+        self.kind == TrackKind::Video && self.number == 1
+    }
+
     pub fn row(&self, layer: usize) -> Option<Clips<'a>> {
         let order = match layer {
             0 => &self.head.clips,
@@ -553,13 +557,26 @@ impl Tracks {
         self.by_id(id).map(|t| t.place())
     }
 
-    pub fn index_at_place(&self, place: &str) -> Option<usize> {
+    pub fn index_of_slot(&self, slot: TrackSlot) -> Option<usize> {
+        let mut of_kind = (self.heads.iter().enumerate()).filter(|(_, h)| h.kind == slot.kind);
+        of_kind.nth(slot.index()).map(|(track, _)| track)
+    }
+
+    pub fn by_slot(&self, slot: TrackSlot) -> Option<TrackView<'_>> {
+        self.index_of_slot(slot).map(|track| self.view(track))
+    }
+
+    pub fn id_of_slot(&self, slot: TrackSlot) -> Option<TrackId> {
+        self.index_of_slot(slot).map(|track| self.heads[track].id)
+    }
+
+    fn index_at_place(&self, place: &str) -> Option<usize> {
         let (kind, number) = parse_place(place)?;
         let mut of_kind = (self.heads.iter().enumerate()).filter(|(_, h)| h.kind == kind);
         of_kind.nth(number - 1).map(|(track, _)| track)
     }
 
-    pub fn id_at_place(&self, place: &str) -> Option<TrackId> {
+    fn id_at_place(&self, place: &str) -> Option<TrackId> {
         self.index_at_place(place).map(|track| self.heads[track].id)
     }
 
@@ -607,13 +624,7 @@ impl Tracks {
         Ok(dynamics.with_source(source))
     }
 
-    pub fn kept_duck(&self, duck: Duck<String>) -> Duck {
-        let sources = duck.sources.iter().filter_map(|s| self.id_at_place(s));
-        let sources = sources.collect();
-        duck.with_sources(sources)
-    }
-
-    pub fn kept_dynamics(&self, dynamics: TrackDynamics<String>) -> TrackDynamics {
+    fn kept_dynamics(&self, dynamics: TrackDynamics<String>) -> TrackDynamics {
         let source = dynamics.sidechain.source.as_deref();
         let kept = source.and_then(|s| self.read_strip(s));
         let lost = source.is_some() && kept.is_none();

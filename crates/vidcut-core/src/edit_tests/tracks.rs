@@ -8,7 +8,7 @@ fn effects_order_trim_polarity_and_bus_inserts_round_trip_otio() {
     let mut f = crate::test_support::Fixture::new(&[(4.0, true)]);
     f.append("m1", 0, 50);
     let mut p = f.editor.project().clone();
-    let a1_id = p.tracks(&p.open_sheet()).id_at_place("A1").unwrap();
+    let a1_id = crate::test_support::track_id(&p, &p.open_sheet(), "A1").unwrap();
     let p_sheet = &p.open_sheet();
     set_track(
         &mut p,

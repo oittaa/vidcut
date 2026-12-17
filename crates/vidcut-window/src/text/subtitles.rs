@@ -7,7 +7,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_project::model::{
     Cue, CueId, LetterCase, MediaId, Place, Project, Settings, SpeakerPaint, Speakers,
-    SubtitleAlign, SubtitleStyle, SubtitleTrack, SubtitleWords, Title, TitleAnchor, WordsShow,
+    SubtitleAlign, SubtitleStyle, SubtitleTrack, SubtitleTrackId, SubtitleWords, Title,
+    TitleAnchor, WordsShow,
 };
 use vidcut_project::time::{Rational, TimeSpec};
 use vidcut_settings::looks::{LookKind, Styled, SubtitleLook};
@@ -494,17 +495,22 @@ fn overwrite(cues: &[Cue], id: Option<CueId>, was: (i64, i64), now: (i64, i64)) 
     commands
 }
 
-pub(crate) fn new_cue(p: &Project, sheet_id: &SheetId, track: Option<&str>, at: i64) -> Value {
+pub(crate) fn new_cue(
+    p: &Project,
+    sheet_id: &SheetId,
+    track: Option<SubtitleTrackId>,
+    at: i64,
+) -> Value {
+    let on = match track {
+        Some(t) => p.subtitle_index_of(sheet_id, t),
+        None => lookup::subtitles::usual_track(p, sheet_id),
+    };
     let mut params = json!({ "text": NEW_TEXT, "at": at });
-    if let Some(t) = track {
-        params["track"] = json!(t);
+    if let Some(ti) = track.and(on) {
+        params["track"] = json!(SubtitleTrack::place(ti));
     }
     let label = bridge::ask().label("subtitles.add", &params, p, sheet_id);
     let mut commands = vec![command("subtitles.add", params)];
-    let on = match track {
-        Some(t) => p.subtitle_index(sheet_id, t),
-        None => lookup::subtitles::usual_track(p, sheet_id),
-    };
     if let Some(ti) = on {
         let end = at + lookup::subtitles::default_length(p);
         let cues = &p.subtitles(sheet_id)[ti].cues;
@@ -644,7 +650,7 @@ fn cue_row(
 
 #[derive(Debug)]
 pub(super) struct TrackDialog {
-    track: String,
+    track: SubtitleTrackId,
     name: String,
     language: String,
     hint: String,
@@ -711,7 +717,12 @@ const PAINTS: [(Option<SpeakerPaint>, &str); 4] = [
     (Some(SpeakerPaint::None), "No colors"),
 ];
 
-pub(super) type SubtitlesKey = (u64, Option<String>, Vec<Typing>, Option<SubtitleStyle>);
+pub(super) type SubtitlesKey = (
+    u64,
+    Option<SubtitleTrackId>,
+    Vec<Typing>,
+    Option<SubtitleStyle>,
+);
 
 pub(crate) fn format_name(f: vidcut_project::model::SubtitleFileFormat) -> &'static str {
     match f {
@@ -1080,10 +1091,12 @@ impl Workspace {
 
     fn track_params(&self, d: &TrackDialog) -> Result<Option<Value>, String> {
         let p = self.project().ok_or_else(String::new)?;
-        let t = p
-            .subtitle_track(&p.open_sheet(), &d.track)
+        let sheet = p.open_sheet();
+        let at = p
+            .subtitle_index_of(&sheet, d.track)
             .ok_or_else(String::new)?;
-        let mut params = json!({ "track": d.track });
+        let t = &p.subtitles(&sheet)[at];
+        let mut params = json!({ "track": SubtitleTrack::place(at) });
         if d.name.trim() != t.name.as_deref().unwrap_or_default() {
             params["name"] = json!(d.name.trim());
         }
@@ -1152,7 +1165,7 @@ impl Workspace {
             &styled,
         );
         let mut d = TrackDialog {
-            track: SubtitleTrack::place(at),
+            track: t.id,
             name: t.name.clone().unwrap_or_default(),
             language: t.language.clone().unwrap_or_default(),
             hint: t.display_name(at),
@@ -1187,7 +1200,7 @@ impl Workspace {
         };
         let shown = p.subtitles(sheet_id).iter().position(|t| t.shown);
         let track = shown.map(|at| &p.subtitles(sheet_id)[at]);
-        let place = shown.map(SubtitleTrack::place);
+        let shown_id = track.map(|t| t.id);
         let typing: Vec<Typing> = self
             .text
             .cue_landings
@@ -1199,9 +1212,9 @@ impl Workspace {
             .text
             .track_dialog
             .as_ref()
-            .filter(|d| place.as_ref() == Some(&d.track))
+            .filter(|d| shown_id == Some(d.track))
             .and_then(|d| d.preview.clone());
-        let key = (p.rev, place, typing.clone(), styling.clone());
+        let key = (p.rev, shown_id, typing.clone(), styling.clone());
         if self.text.subtitles_sent.as_ref() == Some(&key) {
             return;
         }
@@ -1614,7 +1627,7 @@ impl Workspace {
                 let track = &p.subtitles(sheet_id)[at.0];
                 let free = self.text.adding.is_none();
                 if ui.add_enabled(free, egui::Button::new("Add New")).clicked() {
-                    self.add_subtitle(sheet_id, ui.ctx(), Some(&SubtitleTrack::place(at.0)));
+                    self.add_subtitle(sheet_id, ui.ctx(), Some(track.id));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     for (label, by) in [("Next", 1), ("Prev", -1)] {
@@ -1819,7 +1832,7 @@ impl Workspace {
         };
         let Some((t, frame)) = self.project().and_then(|p| {
             Some((
-                p.subtitle_track(sheet_id, &d.track)?.clone(),
+                p.subtitle_by_id(sheet_id, d.track)?.clone(),
                 frame_of(&p.settings),
             ))
         }) else {
@@ -2033,13 +2046,13 @@ impl Workspace {
         &mut self,
         sheet_id: &SheetId,
         ctx: &egui::Context,
-        track: Option<&str>,
+        track: Option<SubtitleTrackId>,
     ) {
         let Some(p) = self.project() else {
             return;
         };
         let ti = match track {
-            Some(t) => p.subtitle_index(sheet_id, t),
+            Some(t) => p.subtitle_index_of(sheet_id, t),
             None => lookup::subtitles::shown(p, sheet_id).ok(),
         };
         let Some(ti) = ti else {

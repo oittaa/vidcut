@@ -1,4 +1,4 @@
-use crate::test_support::Fixture;
+use crate::test_support::{Fixture, track};
 use serde_json::json;
 use vidcut_commands::{ClipAttribute, PasteKeyTiming};
 use vidcut_edit::ops::attributes::*;
@@ -165,7 +165,7 @@ fn paste_keyed_speed_updates_linked_audio_and_elastic_wave() {
     }));
     let p = f.editor.project();
     assert!(vidcut_edit::validate::violations(p, &p.open_sheet()).is_empty());
-    let a2 = &p.track(&p.open_sheet(), "A1").unwrap().clips[1];
+    let a2 = &track(p, &p.open_sheet(), "A1").unwrap().clips[1];
     assert_eq!(a2.duration, 70);
     assert_eq!(a2.audio.as_ref().unwrap().elastic_wave, ElasticWave::Voice);
 }
@@ -219,8 +219,8 @@ fn paste_keyed_speed_with_linked_audio_starting_before_video_keeps_sync() {
         "method": "edit.overwrite",
         "params": { "media": "m2", "at": "120f", "range": "20f..120f" }
     }));
-    let v2 = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[1].id;
-    let a2 = f.editor.project().track(&f.sheet(), "A1").unwrap().clips[1].id;
+    let v2 = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[1].id;
+    let a2 = track(f.editor.project(), &f.sheet(), "A1").unwrap().clips[1].id;
     f.ok(json!({
         "method": "edit.move",
         "params": { "clips": [a2], "to": "100f", "alone": true }
@@ -259,7 +259,7 @@ fn paste_keyed_speed_with_linked_audio_starting_before_video_keeps_sync() {
 fn paste_with_key_timing_none_bakes_static_values_without_keyframes() {
     let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
     let a = f.append("m1", 0, 100);
-    let a1 = f.editor.project().track(&f.sheet(), "A1").unwrap().clips[0].id;
+    let a1 = track(f.editor.project(), &f.sheet(), "A1").unwrap().clips[0].id;
     let b = f.append("m2", 0, 100);
     f.ok(json!({
         "method": "clip.set",
@@ -307,8 +307,7 @@ fn paste_with_key_timing_none_bakes_static_values_without_keyframes() {
     let pic = gb.picture.as_ref().unwrap();
     assert_eq!(pic.opacity, Some(0.4));
     assert!(pic.opacity_keys.is_empty());
-    let aud = p
-        .track(&p.open_sheet(), "A1")
+    let aud = track(p, &p.open_sheet(), "A1")
         .unwrap()
         .clips
         .at(1)
@@ -326,7 +325,7 @@ fn paste_none_bakes_split_clip_comp_at_source_in_and_unshares_grade() {
     let mut f = Fixture::new(&[(10.0, false), (10.0, false)]);
     let _first = f.append("m1", 0, 100);
     f.ok(json!({ "method": "edit.split", "params": { "at": "30f" } }));
-    let a = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[1].id;
+    let a = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[1].id;
     let b = f.append("m2", 0, 60);
 
     let added = f.ok(json!({

@@ -11,14 +11,16 @@ use egui_phosphor::regular as icon;
 use serde_json::json;
 use vidcut_commands::{GuiPanel, Page, Request, StackedTimelineAction, TimelineCommand};
 use vidcut_project::model::{
-    ClipId, Project, SheetKey, TimelineId, TrackClip, TrackKind, TrackSlot, TrackView,
+    ClipId, Project, SheetKey, TimelineId, TrackClip, TrackId, TrackSlot, TrackView,
 };
 
 use super::board::Shown;
-use super::geometry::{Heights, Hit, NEW_TRACK_STRIP, Rows, SNAP_PX, Scale, Snap, hit_rows};
+use super::geometry::{
+    Heights, Hit, NEW_TRACK_STRIP, RowTrack, Rows, SNAP_PX, Scale, Snap, hit_rows,
+};
 use super::gesture::HELD_FRAME;
 use super::paint::{self, Assets, Look};
-use super::{HEADER, LEAST_ROW, LOWER_RULER, TrackRef, ZOOM, cues, repaint_in};
+use super::{HEADER, LEAST_ROW, LOWER_RULER, ZOOM, cues, repaint_in};
 use crate::bridge;
 use crate::bridge::{
     Picked, PlayerId, StackedPaneState, StackedTimelinesChange, StackedTimelinesState,
@@ -73,7 +75,7 @@ pub(super) struct CrossDrag {
     pub(super) source_timeline: TimelineId,
     pub(super) from_source: bool,
     pub(super) clips: Vec<ClipId>,
-    pub(super) lead_track: TrackRef,
+    pub(super) lead_track: TrackSlot,
     pub(super) grab_offset: i64,
     pub(super) len: i64,
 }
@@ -89,7 +91,7 @@ pub(super) struct TabDropSlot {
 #[derive(Debug, Clone)]
 pub(super) struct ActiveCrossPreview {
     pub(super) pane: usize,
-    pub(super) track: TrackRef,
+    pub(super) track: Option<TrackId>,
     pub(super) at: i64,
     pub(super) len: i64,
 }
@@ -567,18 +569,15 @@ pub(super) fn project_for_timeline(p: &Project, id: TimelineId) -> Option<Projec
     Some(view)
 }
 
-pub(super) fn shift_track_clips(clips: &mut [TrackClip], from_lead: TrackRef, to_lead: TrackRef) {
-    if from_lead.audio != to_lead.audio {
+pub(super) fn shift_track_clips(clips: &mut [TrackClip], from_lead: TrackSlot, to_lead: TrackSlot) {
+    if from_lead.kind != to_lead.kind {
         return;
     }
-    let delta = i32::from(to_lead.n) - i32::from(from_lead.n);
+    let delta = to_lead.number as i32 - from_lead.number as i32;
     if delta == 0 {
         return;
     }
-    let kind = match to_lead.audio {
-        true => TrackKind::Audio,
-        false => TrackKind::Video,
-    };
+    let kind = to_lead.kind;
     for tc in clips.iter_mut() {
         if tc.track.kind == kind
             && let Some(slot) =
@@ -635,10 +634,10 @@ fn target_drop_position(
     sheet_id: &SheetId,
     pos: Pos2,
     grab_offset: i64,
-    lead_track: TrackRef,
+    lead_track: TrackSlot,
     snapping: bool,
     playhead: Option<i64>,
-) -> Option<(TrackRef, i64)> {
+) -> Option<(TrackSlot, Option<TrackId>, i64)> {
     if !geo.body.contains(pos) {
         return None;
     }
@@ -651,13 +650,19 @@ fn target_drop_position(
     } else {
         raw
     };
-    let track = geo
+    let tracks = p.tracks(sheet_id);
+    let hit = geo
         .rows
         .at(pos.y)
-        .and_then(|r| TrackRef::of(&r.track))
-        .filter(|tr| tr.audio == lead_track.audio)
-        .unwrap_or(lead_track);
-    Some((track, at))
+        .and_then(|r| r.track.track())
+        .and_then(|id| tracks.by_id(id))
+        .map(|t| (TrackSlot::of(t), t.id))
+        .filter(|(slot, _)| slot.kind == lead_track.kind);
+    let (slot, id) = match hit {
+        Some((slot, id)) => (slot, Some(id)),
+        None => (lead_track, tracks.id_of_slot(lead_track)),
+    };
+    Some((slot, id, at))
 }
 
 impl Workspace {
@@ -966,7 +971,7 @@ impl Workspace {
         p: &Project,
         sheet_id: &SheetId,
         clips: &[ClipId],
-        from_track: &str,
+        from_track: TrackId,
         (grab, len): (f64, i64),
         (pos, released): (Pos2, bool),
     ) -> bool {
@@ -974,7 +979,7 @@ impl Workspace {
             return false;
         }
         let active = self.timeline.stacked.active_pane;
-        let Some(lead_track) = TrackRef::of(from_track) else {
+        let Some(lead_track) = p.tracks(sheet_id).by_id(from_track).map(TrackSlot::of) else {
             return false;
         };
         let target = self
@@ -999,7 +1004,7 @@ impl Workspace {
         let dst_playhead = self.snap.playheads.get(&SheetKey::from(dst_id)).copied();
         let dst_grab = rescale_frames(grab.round() as i64, p.fps(), dst_proj.fps());
         let dst_len = rescale_frames(len, p.fps(), dst_proj.fps()).max(1);
-        let Some((dst_track, dst_at)) = target_drop_position(
+        let Some((dst_track, dst_track_id, dst_at)) = target_drop_position(
             &geo,
             &dst_proj,
             &dst_proj.open_sheet(),
@@ -1030,7 +1035,7 @@ impl Workspace {
         } else {
             self.timeline.stacked.active_cross_preview = Some(ActiveCrossPreview {
                 pane: dst_pane,
-                track: dst_track,
+                track: dst_track_id,
                 at: dst_at,
                 len: dst_len,
             });
@@ -1761,7 +1766,7 @@ impl Workspace {
                 pos2(content.left() - 2.0, row.rect.rect.bottom()),
             );
             rows_painter.rect_filled(band, 2.0, c.panel);
-            let label = row.track.as_str();
+            let label = row.track.place(view, sheet_id).unwrap_or_default();
             rows_painter.text(
                 pos2(band.left() + 8.0, band.center().y),
                 Align2::LEFT_CENTER,
@@ -1821,21 +1826,27 @@ impl Workspace {
             let Some(stage) = &mut stage else {
                 continue;
             };
-            if let Some(s) = view.subtitle_track(sheet_id, &row.track) {
-                cues::paint_track(
-                    &rows_painter,
-                    &row.rect,
-                    &scale,
-                    (&row.track, s),
-                    &view.speakers,
-                    &empty_cues,
-                    false,
-                    &[],
-                    stage,
-                );
+            if let Some(sub_id) = row.track.subtitle() {
+                if let Some(s) = view.subtitle_by_id(sheet_id, sub_id) {
+                    cues::paint_track(
+                        &rows_painter,
+                        &row.rect,
+                        &scale,
+                        s,
+                        &view.speakers,
+                        &empty_cues,
+                        false,
+                        &[],
+                        stage,
+                    );
+                }
                 continue;
             }
-            let Some(t) = view.track(sheet_id, &row.track) else {
+            let Some(t) = row
+                .track
+                .track()
+                .and_then(|id| view.tracks(sheet_id).by_id(id))
+            else {
                 continue;
             };
             paint::track(
@@ -1926,7 +1937,10 @@ impl Workspace {
             {
                 let (track, hit) = hit_rows(view, sheet_id, &rows, &scale, press);
                 if let Hit::Clip(cid) = hit
-                    && let Some(lead_track) = track.as_deref().and_then(TrackRef::of)
+                    && let Some(lead_track) = track
+                        .and_then(RowTrack::track)
+                        .and_then(|id| view.tracks(sheet_id).by_id(id))
+                        .map(TrackSlot::of)
                     && let Some(c) = view.clip(sheet_id, cid)
                 {
                     let mut clips = if read_only && selected_ids.contains(&cid) {
@@ -2106,7 +2120,7 @@ impl Workspace {
                 .map_or(p.settings.fps, |t| t.sheet.fps);
             let dst_grab = rescale_frames(drag.grab_offset, src_fps, dst_proj.fps());
             let dst_len = rescale_frames(drag.len, src_fps, dst_proj.fps()).max(1);
-            if let Some((dst_track, dst_at)) = target_drop_position(
+            if let Some((dst_track, dst_track_id, dst_at)) = target_drop_position(
                 &geo,
                 &dst_proj,
                 &dst_proj.open_sheet(),
@@ -2136,7 +2150,7 @@ impl Workspace {
                     }
                     return;
                 }
-                paint_cross_drop_box(ui, &geo, dst_track, dst_at, dst_len);
+                paint_cross_drop_box(ui, &geo, dst_track_id, dst_at, dst_len);
                 repaint_in(ui.ctx(), HELD_FRAME);
                 return;
             }
@@ -2168,11 +2182,9 @@ impl Workspace {
     }
 }
 
-fn paint_cross_drop_box(ui: &egui::Ui, geo: &PaneGeo, track: TrackRef, at: i64, len: i64) {
-    let tid = track.id();
-    let y_range = geo
-        .rows
-        .get(&tid)
+fn paint_cross_drop_box(ui: &egui::Ui, geo: &PaneGeo, track: Option<TrackId>, at: i64, len: i64) {
+    let y_range = track
+        .and_then(|id| geo.rows.get_track(id))
         .map(|r| r.rect.rect.y_range())
         .unwrap_or_else(|| geo.rows.area.y_range());
     let x0 = geo.scale.xf(at).max(geo.content.left());
@@ -2436,6 +2448,7 @@ mod tests {
 
     #[test]
     fn shift_track_clips_remaps_same_kind_only() {
+        use vidcut_project::model::TrackKind;
         let clip: vidcut_project::model::Timed = serde_json::from_value(json!({
             "id": "c1",
             "media": "m1",
@@ -2460,8 +2473,8 @@ mod tests {
         ];
         shift_track_clips(
             &mut clips,
-            TrackRef { audio: false, n: 1 },
-            TrackRef { audio: false, n: 3 },
+            TrackSlot::MAIN,
+            TrackSlot::new(TrackKind::Video, 3).unwrap(),
         );
         assert_eq!(clips[0].track, TrackSlot::new(TrackKind::Video, 3).unwrap());
         assert_eq!(clips[1].track, TrackSlot::new(TrackKind::Audio, 1).unwrap());

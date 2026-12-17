@@ -23,7 +23,7 @@ use vidcut_project::masks::Size;
 use vidcut_project::model::{
     AudioPlugin, Clip, ClipId, Ease, Effect, FindModel, GeneratorKind, Grade, GradeWindow, Media,
     Picture, Played, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus, Timed,
-    TimelineId, TimelineSpace, Title, TrackClip, Upscaler,
+    TimelineId, TimelineSpace, Title, TrackClip, TrackId, Upscaler,
 };
 use vidcut_project::place::{Level, OnFrame};
 use vidcut_project::playback::OutputDevice;
@@ -178,7 +178,7 @@ pub trait Edits {
         p: &Project,
         sheet_id: &SheetId,
         filter: &IndexFilter,
-        tracks: &[String],
+        tracks: &[TrackId],
         present: &dyn Fn(&Media) -> bool,
     ) -> Vec<IndexRow>;
     fn slide_room(
@@ -199,14 +199,14 @@ pub trait Edits {
         &self,
         p: &Project,
         sheet_id: &SheetId,
-        track: &str,
+        track: TrackId,
         at: i64,
     ) -> Option<(i64, i64)>;
     fn dissolve_sides(
         &self,
         p: &Project,
         sheet_id: &SheetId,
-        track: &str,
+        track: TrackId,
         at: i64,
         shape: Shape,
     ) -> Option<(i64, i64)>;

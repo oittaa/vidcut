@@ -7,7 +7,7 @@ mod vtt;
 use crate::model::SheetId;
 use std::path::Path;
 
-use crate::model::{Place, SubtitleFileFormat, SubtitleStyle, SubtitleTrack};
+use crate::model::{Place, SubtitleFileFormat, SubtitleStyle, SubtitleTrack, SubtitleTrackId};
 use crate::speech::SubtitleFormat;
 use vidcut_base::error::{Error, Result};
 
@@ -303,7 +303,7 @@ pub fn beside(
     sheet_id: &SheetId,
     output: &Path,
     range: (i64, i64),
-    tracks: Option<&[String]>,
+    tracks: Option<&[SubtitleTrackId]>,
     format: Option<SubtitleFormat>,
     timeline: bool,
 ) -> Result<Vec<Beside>> {
@@ -311,8 +311,8 @@ pub fn beside(
     let chosen: Vec<usize> = match tracks {
         Some(ids) => ids
             .iter()
-            .map(|id| {
-                p.subtitle_index(sheet_id, id)
+            .map(|&id| {
+                p.subtitle_index_of(sheet_id, id)
                     .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))
             })
             .collect::<Result<_>>()?,

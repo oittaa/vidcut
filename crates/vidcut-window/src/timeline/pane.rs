@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use vidcut_commands::{ClipView, EditTool, Page};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, CueId, MAIN, Project, TrackKind, TrackView};
+use vidcut_project::model::{ClipId, CueId, Project, TrackKind, TrackView};
 use vidcut_project::render_cache::Part;
 
 use super::board::Shown;
@@ -182,7 +182,7 @@ impl Workspace {
             .map(|t| match t.kind {
                 _ if edit_rows => self.row_height(t),
                 TrackKind::Audio => LOWER_ROWS[2],
-                _ if t.place() == MAIN => LOWER_ROWS[0],
+                _ if t.is_main() => LOWER_ROWS[0],
                 _ => LOWER_ROWS[1],
             })
             .sum::<f32>()
@@ -354,7 +354,7 @@ impl Workspace {
                     upper_rect.max,
                 ),
                 Heights {
-                    of: &|t| match t.place() == MAIN {
+                    of: &|t| match t.is_main() {
                         true => UPPER_TRACK,
                         false => UPPER_OTHER,
                     },
@@ -372,7 +372,7 @@ impl Workspace {
         let edit_rows = self.desk.page == Page::Edit;
         let cut_rows = |t: TrackView<'_>| match t.kind {
             TrackKind::Audio => LOWER_ROWS[2],
-            _ if t.place() == MAIN => LOWER_ROWS[0],
+            _ if t.is_main() => LOWER_ROWS[0],
             _ => LOWER_ROWS[1],
         };
         let edit_height = |t: TrackView<'_>| self.row_height(t);
@@ -400,7 +400,9 @@ impl Workspace {
                 },
                 LEAST_ROW,
                 NEW_TRACK_STRIP,
-                (self.timeline.enlarged.as_deref()).filter(|_| self.desk.page != Page::Edit),
+                self.timeline
+                    .enlarged
+                    .filter(|_| self.desk.page != Page::Edit),
                 self.timeline.rows_lift,
                 self.paired_rows(),
             ),
@@ -528,21 +530,27 @@ impl Workspace {
                 let Some(stage) = &mut stage else {
                     continue;
                 };
-                if let Some(s) = drawn.subtitle_track(drawn_sheet, &row.track) {
-                    cues::paint_track(
-                        &painter,
-                        &row.rect,
-                        &upper_scale,
-                        (&row.track, s),
-                        &drawn.speakers,
-                        &selection.cues,
-                        true,
-                        &typing,
-                        stage,
-                    );
+                if let Some(sub_id) = row.track.subtitle() {
+                    if let Some(s) = drawn.subtitle_by_id(drawn_sheet, sub_id) {
+                        cues::paint_track(
+                            &painter,
+                            &row.rect,
+                            &upper_scale,
+                            s,
+                            &drawn.speakers,
+                            &selection.cues,
+                            true,
+                            &typing,
+                            stage,
+                        );
+                    }
                     continue;
                 }
-                let Some(t) = drawn.track(drawn_sheet, &row.track) else {
+                let Some(t) = row
+                    .track
+                    .track()
+                    .and_then(|id| drawn.tracks(drawn_sheet).by_id(id))
+                else {
                     continue;
                 };
                 let compact = Look {
@@ -551,8 +559,8 @@ impl Workspace {
                     durations: false,
                     fades: false,
                     lanes: false,
-                    names: look.names && row.track == MAIN,
-                    target: self.timeline.is_target(&row.track),
+                    names: look.names && t.is_main(),
+                    target: self.timeline.is_target(t),
                     ..look
                 };
                 paint::track(
@@ -590,7 +598,7 @@ impl Workspace {
                 paint::marks(&painter, &layout.upper, &upper_scale, drawn, drawn_sheet, m);
             }
             if let Some(s) = &smart {
-                smart::flash(&painter, &layout.upper, &upper_scale, s);
+                smart::flash(&painter, drawn, drawn_sheet, &layout.upper, &upper_scale, s);
             }
             self.paint_edit_selection(
                 (sheet_id, drawn_sheet),
@@ -628,7 +636,12 @@ impl Workspace {
                     pos2(lower_rect.left() + 1.0, row.rect.rect.top()),
                     pos2(content.left() - 2.0, row.rect.rect.bottom()),
                 );
-                if self.timeline.is_target(&row.track) {
+                let targeted = row
+                    .track
+                    .track()
+                    .and_then(|id| drawn.tracks(drawn_sheet).by_id(id))
+                    .is_some_and(|t| self.timeline.is_target(t));
+                if targeted {
                     painter.rect_filled(band, 2.0, theme::colors().panel_target);
                     painter.rect_filled(
                         Rect::from_min_size(band.min, vec2(3.0, band.height())),
@@ -681,21 +694,27 @@ impl Workspace {
                 let Some(stage) = &mut stage else {
                     continue;
                 };
-                if let Some(s) = drawn.subtitle_track(drawn_sheet, &row.track) {
-                    cues::paint_track(
-                        &painter,
-                        &row.rect,
-                        &lower_scale,
-                        (&row.track, s),
-                        &drawn.speakers,
-                        &selection.cues,
-                        false,
-                        &typing,
-                        stage,
-                    );
+                if let Some(sub_id) = row.track.subtitle() {
+                    if let Some(s) = drawn.subtitle_by_id(drawn_sheet, sub_id) {
+                        cues::paint_track(
+                            &painter,
+                            &row.rect,
+                            &lower_scale,
+                            s,
+                            &drawn.speakers,
+                            &selection.cues,
+                            false,
+                            &typing,
+                            stage,
+                        );
+                    }
                     continue;
                 }
-                let Some(t) = drawn.track(drawn_sheet, &row.track) else {
+                let Some(t) = row
+                    .track
+                    .track()
+                    .and_then(|id| drawn.tracks(drawn_sheet).by_id(id))
+                else {
                     continue;
                 };
                 let look = Look {
@@ -706,7 +725,7 @@ impl Workspace {
                         false => ClipView::None,
                     },
                     durations: look.durations && row.rect.rect.height() >= 40.0,
-                    target: self.timeline.is_target(&row.track),
+                    target: self.timeline.is_target(t),
                     ..look
                 };
                 paint::track(
@@ -733,7 +752,7 @@ impl Workspace {
                 );
             }
             if let Some(s) = &smart {
-                smart::flash(&painter, &layout.lower, &lower_scale, s);
+                smart::flash(&painter, drawn, drawn_sheet, &layout.lower, &lower_scale, s);
             }
             self.paint_gap(&painter, &layout.lower, &lower_scale, drawn, drawn_sheet);
             self.paint_edit_selection(
@@ -747,10 +766,11 @@ impl Workspace {
             );
             if let Some(e) = self.timeline.edit
                 && self.timeline.transition == Some((e.track, e.at))
-                && let Some(row) = layout.lower.get(&e.track.id())
+                && let Some(row) = layout.lower.get_track(e.track)
+                && let Some(t) = p.tracks(sheet_id).by_id(e.track)
                 && let Some(x) = self.trim_transition(&p, sheet_id, e)
             {
-                let bottom = match e.track.audio {
+                let bottom = match t.kind == TrackKind::Audio {
                     true => row.rect.rect.bottom(),
                     false => row.rect.audio_top.max(row.rect.rect.top() + 4.0),
                 };
@@ -974,7 +994,7 @@ impl Workspace {
                     .show(|ui| ui.add(egui::Label::new(why).extend()));
                     continue;
                 }
-                if let Some(row) = rows.at(pos.y).filter(|r| geometry::is_subtitle(&r.track)) {
+                if let Some(row) = rows.at(pos.y).filter(|r| r.track.is_subtitle()) {
                     self.cue_hover(ui, &p, sheet_id, row, scale, pos);
                     continue;
                 }
@@ -1006,7 +1026,7 @@ impl Workspace {
                     .at(pos.y)
                     .filter(|_| self.volume_shown())
                     .and_then(|r| {
-                        let t = p.track(sheet_id, &r.track)?;
+                        let t = p.tracks(sheet_id).by_id(r.track.track()?)?;
                         geometry::volume_target(t, scale, &r.rect, pos, &self.timeline.keys)
                     });
                 let on_key = on_volume
@@ -1021,7 +1041,7 @@ impl Workspace {
                     .and_then(|r| {
                         geometry::transition_at(
                             &p,
-                            p.track(sheet_id, &r.track)?,
+                            p.tracks(sheet_id).by_id(r.track.track()?)?,
                             scale,
                             &r.rect,
                             pos,
@@ -1030,7 +1050,7 @@ impl Workspace {
                     .is_some();
                 if !on_transition
                     && let Hit::AudioEdit { clip, edge } = what
-                    && let Some(row) = track.as_deref().and_then(|t| rows.get(t))
+                    && let Some(row) = track.and_then(|t| rows.get(t))
                     && let Some(at) = audio_edge(&p, sheet_id, clip, edge)
                 {
                     let x = scale.xf(at);
@@ -1043,7 +1063,7 @@ impl Workspace {
                 }
                 if tool == Some(EditTool::Blade)
                     && let Hit::Clip(id) = what
-                    && let Some(row) = track.as_deref().and_then(|t| rows.get(t))
+                    && let Some(row) = track.and_then(|t| rows.get(t))
                 {
                     let Some(at) = blade_at(&p, sheet_id, id, scale, pos.x, self.blade_snap())
                     else {
@@ -1069,7 +1089,7 @@ impl Workspace {
                     continue;
                 }
                 if let Hit::Clip(id) | Hit::Slip(id) = what
-                    && let Some(row) = track.as_deref().and_then(|t| rows.get(t))
+                    && let Some(row) = track.and_then(|t| rows.get(t))
                     && let Some(c) = p.clip(sheet_id, id)
                     && let Some(handle) = geometry::slip_handle(&row.rect, scale, c)
                 {
@@ -1105,7 +1125,7 @@ impl Workspace {
                         .unwrap_or_default(),
                     _ => Vec::new(),
                 };
-                if let Some(row) = track.as_deref().and_then(|t| rows.get(t)) {
+                if let Some(row) = track.and_then(|t| rows.get(t)) {
                     let ys = row.rect.rect.y_range();
                     for (x, side) in &ends {
                         let span = |w: f32| {
@@ -1122,7 +1142,7 @@ impl Workspace {
                     .and_then(|r| {
                         geometry::fade_edge_at(
                             &p,
-                            p.track(sheet_id, &r.track)?,
+                            p.tracks(sheet_id).by_id(r.track.track()?)?,
                             scale,
                             &r.rect,
                             pos,
@@ -1293,8 +1313,8 @@ impl crate::timeline::TimelineView {
         }
     }
 
-    pub(super) fn is_target(&self, track: &str) -> bool {
-        self.target.as_deref() == Some(track) || (self.target.is_none() && track == MAIN)
+    pub(super) fn is_target(&self, t: TrackView<'_>) -> bool {
+        self.target == Some(t.id) || (self.target.is_none() && t.is_main())
     }
 
     pub(super) fn playhead_color(&self) -> Color32 {

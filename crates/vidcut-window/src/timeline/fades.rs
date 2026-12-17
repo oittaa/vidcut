@@ -4,12 +4,12 @@ use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AudioTransition, FadeGain, MAX_ANGLE, MAX_BORDER, MotionEase, PictureTransition, Project,
-    PushPreset, SlidePreset, SmoothMode, SmoothProcess, Transition,
+    PushPreset, SlidePreset, SmoothMode, SmoothProcess, TrackId, TrackKind, Transition,
 };
 use vidcut_project::time::{Rational, format_timecode, parse_media_timecode};
 use vidcut_project::transitions;
 
-use super::{EditSel, TrackRef, geometry};
+use super::{EditSel, geometry};
 use crate::bridge;
 use crate::bridge::PlayerId;
 use crate::inspector::key_diamond;
@@ -18,7 +18,7 @@ use crate::workspace::Workspace;
 
 #[derive(Debug, Clone)]
 pub(super) struct FadeDialog {
-    pub(super) track: TrackRef,
+    pub(super) track: TrackId,
     pub(super) at: i64,
     pub(super) text: String,
 }
@@ -92,14 +92,14 @@ pub(super) fn audio_kind(x: &Transition) -> AudioTransition {
 }
 
 pub(super) fn realigned(
-    track: TrackRef,
+    track: &str,
     at: i64,
     (x, sound): (&Transition, bool),
     align: &str,
 ) -> Value {
     json!({
         "at": at,
-        "track": track.id(),
+        "track": track,
         "length": format!("{}f", x.before + x.after),
         "align": align,
         "sound": sound,
@@ -107,10 +107,10 @@ pub(super) fn realigned(
     })
 }
 
-pub(super) fn realigned_audio(track: TrackRef, at: i64, x: &Transition, align: &str) -> Value {
+pub(super) fn realigned_audio(track: &str, at: i64, x: &Transition, align: &str) -> Value {
     json!({
         "at": at,
-        "track": track.id(),
+        "track": track,
         "length": format!("{}f", x.before + x.after),
         "align": align,
         "picture": false,
@@ -195,13 +195,14 @@ pub(super) fn typed(text: &str, fps: Rational, in_frames: bool) -> Option<i64> {
 fn with_sound(
     p: &Project,
     sheet_id: &SheetId,
-    track: TrackRef,
+    track: TrackId,
     at: i64,
-) -> Option<(Transition, bool)> {
-    let t = p.track(sheet_id, &track.id())?;
+) -> Option<(String, bool, Transition, bool)> {
+    let t = p.tracks(sheet_id).by_id(track)?;
     let x = geometry::track_transition(p, t, at)?;
-    let sound = track.audio || bridge::ask().sound_paired(p, sheet_id, x.from, x.to);
-    Some((x.clone(), sound))
+    let audio = t.kind == TrackKind::Audio;
+    let sound = audio || bridge::ask().sound_paired(p, sheet_id, x.from, x.to);
+    Some((t.place(), audio, x.clone(), sound))
 }
 
 impl Workspace {
@@ -214,37 +215,37 @@ impl Workspace {
         Some((e, x))
     }
 
-    fn realign_transition(&self, sheet_id: &SheetId, track: TrackRef, at: i64, align: &str) {
-        let Some((x, sound)) = self
+    fn realign_transition(&self, sheet_id: &SheetId, track: TrackId, at: i64, align: &str) {
+        let Some((place, audio, x, sound)) = self
             .project()
             .and_then(|p| with_sound(p, sheet_id, track, at))
         else {
             return;
         };
-        let params = match track.audio {
-            true => realigned_audio(track, at, &x, align),
-            false => realigned(track, at, (&x, sound), align),
+        let params = match audio {
+            true => realigned_audio(&place, at, &x, align),
+            false => realigned(&place, at, (&x, sound), align),
         };
         self.send("edit.dissolve", params);
     }
 
-    fn resize_transition(&self, sheet_id: &SheetId, track: TrackRef, at: i64, length: i64) {
+    fn resize_transition(&self, sheet_id: &SheetId, track: TrackId, at: i64, length: i64) {
         let Some(p) = self.project() else {
             return;
         };
-        let Some((x, sound)) = with_sound(p, sheet_id, track, at) else {
+        let Some((place, audio, x, sound)) = with_sound(p, sheet_id, track, at) else {
             return;
         };
         let room = bridge::ask()
-            .dissolve_room(p, sheet_id, &track.id(), at)
+            .dissolve_room(p, sheet_id, track, at)
             .unwrap_or((x.before, x.after));
         let (before, after) = changed(x.before, x.after, length, room);
         if (before, after) == (x.before, x.after) {
             return;
         }
-        let params = match track.audio {
-            true => resized_audio(&track.id(), at, (before, after), audio_kind(&x)),
-            false => resized(&track.id(), at, (before, after), sound, &kind(&x)),
+        let params = match audio {
+            true => resized_audio(&place, at, (before, after), audio_kind(&x)),
+            false => resized(&place, at, (before, after), sound, &kind(&x)),
         };
         self.send("edit.dissolve", params);
     }
@@ -253,9 +254,15 @@ impl Workspace {
         let Some((e, _)) = self.selected_transition(sheet_id) else {
             return false;
         };
+        let Some(place) = self
+            .project()
+            .and_then(|p| p.tracks(sheet_id).place_of(e.track))
+        else {
+            return false;
+        };
         self.send(
             "edit.remove_transition",
-            json!({ "at": e.at, "track": e.track.id() }),
+            json!({ "at": e.at, "track": place }),
         );
         true
     }
@@ -281,7 +288,7 @@ impl Workspace {
         };
         let locked = self
             .project()
-            .and_then(|p| p.track(sheet_id, &e.track.id()))
+            .and_then(|p| p.tracks(sheet_id).by_id(e.track))
             .is_some_and(|t| t.locked);
         if ui
             .add_enabled(!locked, egui::Button::new("Change Transition Duration…"))
@@ -306,7 +313,7 @@ impl Workspace {
     pub(crate) fn settle_transition_drafts(
         &mut self,
         sheet_id: &SheetId,
-        showing: Option<(TrackRef, i64)>,
+        showing: Option<(TrackId, i64)>,
         ctx: &egui::Context,
     ) {
         if let Some((track, at, f)) = self.timeline.transition_frames
@@ -331,9 +338,10 @@ impl Workspace {
         }
     }
 
-    fn transition_kind(&self, track: TrackRef, at: i64) -> Option<PictureTransition> {
+    fn transition_kind(&self, track: TrackId, at: i64) -> Option<PictureTransition> {
         let p = self.project()?;
-        p.track(&p.open_sheet(), &track.id())
+        p.tracks(&p.open_sheet())
+            .by_id(track)
             .and_then(|t| geometry::picture_transition(p, t, at))
             .and_then(vidcut_project::transitions::kind_of)
     }
@@ -341,21 +349,27 @@ impl Workspace {
     fn set_transition(
         &mut self,
         sheet_id: &SheetId,
-        track: TrackRef,
+        track: TrackId,
         at: i64,
         k: &PictureTransition,
     ) {
         if self.transition_kind(track, at).as_ref() == Some(k) {
             return;
         }
+        let Some(place) = self
+            .project()
+            .and_then(|p| p.tracks(sheet_id).place_of(track))
+        else {
+            return;
+        };
         self.send_asking(
             sheet_id,
             "edit.transition",
-            json!({ "at": at, "track": track.id(), "transition": k }),
+            json!({ "at": at, "track": place, "transition": k }),
         );
     }
 
-    fn recolor_transition(&mut self, sheet_id: &SheetId, track: TrackRef, at: i64, color: [u8; 3]) {
+    fn recolor_transition(&mut self, sheet_id: &SheetId, track: TrackId, at: i64, color: [u8; 3]) {
         let Some(mut now) = self.transition_kind(track, at) else {
             return;
         };
@@ -370,21 +384,28 @@ impl Workspace {
         self.set_transition(sheet_id, track, at, &now);
     }
 
-    fn audio_transition_kind(&self, track: TrackRef, at: i64) -> Option<AudioTransition> {
+    fn audio_transition_kind(&self, track: TrackId, at: i64) -> Option<AudioTransition> {
         let p = self.project()?;
-        p.track(&p.open_sheet(), &track.id())
+        p.tracks(&p.open_sheet())
+            .by_id(track)
             .and_then(|t| geometry::track_transition(p, t, at))
             .and_then(vidcut_project::transitions::audio_kind_of)
     }
 
-    fn set_audio_transition(&mut self, track: TrackRef, at: i64, k: AudioTransition) {
+    fn set_audio_transition(&mut self, track: TrackId, at: i64, k: AudioTransition) {
         let k = k.normalized();
         if self.audio_transition_kind(track, at) == Some(k) {
             return;
         }
+        let Some(place) = self
+            .project()
+            .and_then(|p| p.tracks(&p.open_sheet()).place_of(track))
+        else {
+            return;
+        };
         self.send(
             "edit.transition",
-            json!({ "at": at, "track": track.id(), "audio_transition": k }),
+            json!({ "at": at, "track": place, "audio_transition": k }),
         );
     }
 
@@ -406,8 +427,12 @@ impl Workspace {
         };
         let (mut set, mut align, mut dragged, mut commit) = (None, None, false, false);
         let gains = FadeGain::CHOICES.map(|g| (g, g.label()));
+        let place = self
+            .project()
+            .and_then(|p| p.tracks(sheet_id).place_of(e.track))
+            .unwrap_or_default();
         ui.label(RichText::new("Transition - Cross Fade").strong());
-        ui.label(dim(format!("{}   {}", e.track.id(), self.tc(e.at))));
+        ui.label(dim(format!("{place}   {}", self.tc(e.at))));
         dialog::form(ui, "audio-transition-form", |ui| {
             dialog::row(ui, "Transition Type", |ui| {
                 egui::ComboBox::from_id_salt("audio-transition-type")
@@ -480,13 +505,18 @@ impl Workspace {
         let Some((e, x)) = selected else {
             return false;
         };
-        let Some((fps, width)) = self
-            .project()
-            .map(|p| (p.fps(), f64::from(p.width().max(1))))
-        else {
+        let Some((fps, width, audio, place)) = self.project().and_then(|p| {
+            let t = p.tracks(sheet_id).by_id(e.track)?;
+            Some((
+                p.fps(),
+                f64::from(p.width().max(1)),
+                t.kind == TrackKind::Audio,
+                t.place(),
+            ))
+        }) else {
             return false;
         };
-        if e.track.audio {
+        if audio {
             return self.audio_transition_form(sheet_id, ui, e, &x, fps);
         }
         let kind = vidcut_project::transitions::kind_of(&x);
@@ -509,7 +539,7 @@ impl Workspace {
             _ => None,
         };
         ui.label(RichText::new("Transition").strong());
-        ui.label(dim(format!("{}   {}", e.track.id(), self.tc(e.at))));
+        ui.label(dim(format!("{place}   {}", self.tc(e.at))));
         dialog::form(ui, "transition-form", |ui| {
             dialog::row(ui, "Transition Type", |ui| {
                 let name = vidcut_project::transitions::name(&x);
@@ -850,9 +880,8 @@ mod tests {
             after: 10,
             otio: vidcut_project::transitions::wipe_otio(&wipe, 20).into(),
         };
-        let track = super::TrackRef::MAIN;
         assert_eq!(
-            super::realigned(track, 100, (&x, false), "end")["transition"],
+            super::realigned("V1", 100, (&x, false), "end")["transition"],
             serde_json::json!({"type": "wipe", "angle": 90})
         );
     }
@@ -906,8 +935,7 @@ mod tests {
             after: 12,
             otio: vidcut_project::transitions::cross_fade_otio(mixed).into(),
         };
-        let track = super::TrackRef::of("A1").unwrap();
-        let params = super::realigned_audio(track, 100, &x, "start");
+        let params = super::realigned_audio("A1", 100, &x, "start");
         assert_eq!(params["picture"], false);
         assert_eq!(params["sound"], true);
         assert_eq!(

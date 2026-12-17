@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use crate::editor::timeline_tape;
-use crate::test_support::Fixture;
+use crate::test_support::{Fixture, track, track_mut};
 use vidcut_project::model::*;
 use vidcut_project::time::Rational;
 
@@ -201,9 +201,10 @@ fn a_wipe_plays_as_a_cut() {
     let c2 = f.append("m2", 10, 60);
     let mut p = dissolve(&f, Some(c1), Some(c2), 5, 5);
     let wipe = json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Wipe"});
-    let track = p.track_mut(&p.open_sheet(), "V1").unwrap();
+    let sheet = p.open_sheet();
+    let track = track_mut(&mut p, &sheet, "V1").unwrap();
     track.transitions.change(|list| list[0].otio = wipe.into());
-    let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
+    let plan = flatten(&p, &sheet, 0, 100).unwrap();
     assert_eq!(shown(&plan), ["m1@0+50", "m2@10+50"]);
 }
 
@@ -407,7 +408,7 @@ fn composition_alone_keeps_below_for_adjustment() {
         "adjustment.add",
         json!({"at": "20f", "duration": "30f", "track": "V2"}),
     );
-    let id = f.editor.project().track(&f.sheet(), "V2").unwrap().clips[0].id;
+    let id = track(f.editor.project(), &f.sheet(), "V2").unwrap().clips[0].id;
     let alone = composition_alone(f.editor.project(), &f.sheet(), id).unwrap();
     assert_eq!(alone.range, (20, 50));
     assert_eq!(shown(&alone), vec!["adjustment+30 over m1@20+30"]);
@@ -646,7 +647,7 @@ fn flatten_clip_with_timeline_effects_toggles_upper_overlays_and_keeps_timeline_
         "adjustment.add",
         json!({"track": "V2", "at": "12f", "duration": "24f"}),
     );
-    let adj = f.editor.project().track(&f.sheet(), "V2").unwrap().clips[0].id;
+    let adj = track(f.editor.project(), &f.sheet(), "V2").unwrap().clips[0].id;
     req(
         &mut f,
         "grade.set",
@@ -691,7 +692,7 @@ fn flatten_clip_with_timeline_effects_toggles_upper_overlays_and_keeps_timeline_
 fn flatten_clip_with_timeline_effects_keeps_upper_transitions_from_linked_audio() {
     let mut f = Fixture::new(&[(10.0, true)]);
     let _v = f.append("m1", 0, 48);
-    let a = f.editor.project().track(&f.sheet(), "A1").unwrap().clips[0].id;
+    let a = track(f.editor.project(), &f.sheet(), "A1").unwrap().clips[0].id;
     req(&mut f, "track.add", json!({"kind": "video"}));
     req(
         &mut f,
@@ -790,7 +791,7 @@ fn nested_timeline_of_other_frame_size_fills_uhd_without_bars() {
         json!({"name": "UHD", "own": {"width": 3840, "height": 2160}}),
     );
     req(&mut f, "edit.append", json!({"timeline": vert}));
-    let clip = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].id;
+    let clip = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[0].id;
 
     let unmapped_of = |plan: &RenderPlan| -> Vec<bool> {
         let src = match &plan.video[0] {
@@ -1038,7 +1039,7 @@ fn nested_timeline_grade_retimed_tracks_pace_and_inner_follows() {
         "edit.append",
         json!({"timeline": t1, "range": "0f..40f"}),
     );
-    let host_c = f.editor.project().track(&f.sheet(), "V1").unwrap().clips[0].id;
+    let host_c = track(f.editor.project(), &f.sheet(), "V1").unwrap().clips[0].id;
 
     let inspect = |p: &Project| -> (Vec<i64>, i64, usize, [f64; 9], [f64; 9]) {
         let plan = flatten_video(p, &p.open_sheet(), 0, 10).unwrap();

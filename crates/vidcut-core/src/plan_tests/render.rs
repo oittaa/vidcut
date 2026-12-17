@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::test_support::Fixture;
+use crate::test_support::{self, Fixture};
 use vidcut_project::model::*;
 
 use vidcut_plan::render::*;
@@ -25,7 +25,8 @@ pub(super) fn dissolve(
 ) -> Project {
     let mut p = f.editor.project().clone();
     let id = p.alloc_transition_id();
-    p.track_mut(&p.open_sheet(), "V1")
+    let sheet = p.open_sheet();
+    test_support::track_mut(&mut p, &sheet, "V1")
         .unwrap()
         .transitions
         .push(vidcut_project::model::Transition {
@@ -49,7 +50,8 @@ pub(super) fn cross_fade(
 ) -> Project {
     let mut p = f.editor.project().clone();
     let id = p.alloc_transition_id();
-    p.track_mut(&p.open_sheet(), "A1")
+    let sheet = p.open_sheet();
+    test_support::track_mut(&mut p, &sheet, "A1")
         .unwrap()
         .transitions
         .push(vidcut_project::model::Transition {

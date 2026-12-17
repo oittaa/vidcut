@@ -1,4 +1,4 @@
-use crate::test_support::Fixture;
+use crate::test_support::{self, Fixture};
 use serde_json::json;
 use vidcut_project::model::Transition;
 use vidcut_project::transitions::prune;
@@ -11,7 +11,8 @@ fn a_dissolve_needing_media_past_a_fast_clips_end_is_dropped() {
     let c2 = f.append("m2", 10, 60);
     let mut p = f.editor.project().clone();
     let id = p.alloc_transition_id();
-    p.track_mut(&p.open_sheet(), "V1")
+    let p_sheet = p.open_sheet();
+    test_support::track_mut(&mut p, &p_sheet, "V1")
         .unwrap()
         .transitions
         .push(Transition {
@@ -23,6 +24,5 @@ fn a_dissolve_needing_media_past_a_fast_clips_end_is_dropped() {
             otio: json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Dissolve"})
                 .into(),
         });
-    let p_sheet = &p.open_sheet();
-    assert_eq!(prune(&mut p, p_sheet), 1);
+    assert_eq!(prune(&mut p, &p_sheet), 1);
 }

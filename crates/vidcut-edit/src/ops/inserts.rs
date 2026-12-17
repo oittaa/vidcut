@@ -366,7 +366,9 @@ mod tests {
     fn project() -> Project {
         let mut p = Project::new(Settings::default());
         crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
-        if p.track(&p.open_sheet(), "A1").is_none() {
+        let a1 = vidcut_project::model::TrackSlot::new(vidcut_project::model::TrackKind::Audio, 1)
+            .unwrap();
+        if p.tracks(&p.open_sheet()).by_slot(a1).is_none() {
             let sheet = p.open_sheet();
             crate::ops::tracks::add_track(&mut p, &sheet, vidcut_project::model::TrackKind::Audio);
         }
@@ -404,7 +406,10 @@ mod tests {
         use vidcut_project::model::{BusOrTrack, FIRST_BUS};
         let b1 = BusOrTrack::Bus(FIRST_BUS);
         let mut p = project();
-        let a1 = BusOrTrack::Track(p.tracks(&p.open_sheet()).id_at_place("A1").unwrap());
+        let slot =
+            vidcut_project::model::TrackSlot::new(vidcut_project::model::TrackKind::Audio, 1)
+                .unwrap();
+        let a1 = BusOrTrack::Track(p.tracks(&p.open_sheet()).id_of_slot(slot).unwrap());
         let p_sheet = &p.open_sheet();
         add(&mut p, p_sheet, a1, InsertEffect::Reverb, None).unwrap();
         let p_sheet = &p.open_sheet();

@@ -2,9 +2,11 @@ use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
+use super::keyframes::AutomationRow;
 use super::timeline::{ClipAttribute, PasteKeyTiming};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
-use serde::de::{self, Visitor};
+use serde::de::{self, MapAccess, Visitor};
+use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use vidcut_project::model::{BusId, ClipId, CueId, TrackKind, VcaId};
@@ -16,7 +18,7 @@ fn parse_id<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
 }
 
 /// Command parameter naming an audio track (`A1`) or a bus (`B1`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TrackOrBusRef {
     Bus(BusId),
     Track(String),
@@ -74,7 +76,7 @@ impl JsonSchema for TrackOrBusRef {
 }
 
 /// Command parameter naming an audio track (`A1`) or a VCA (`VCA1`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum TrackOrVcaRef {
     Track(String),
     Vca(VcaId),
@@ -126,7 +128,7 @@ impl JsonSchema for TrackOrVcaRef {
 }
 
 /// Command parameter naming an audio track (`A1`), a bus (`B1`), or a VCA (`VCA1`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum StripRef {
     Track(String),
     Bus(BusId),
@@ -185,6 +187,77 @@ impl JsonSchema for StripRef {
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({ "type": "string" })
+    }
+}
+
+/// Command parameter mapping audio track (`A1`) or VCA (`VCA1`) names to automation rows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AutomationRows(pub Vec<(TrackOrVcaRef, AutomationRow)>);
+
+impl AutomationRows {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl IntoIterator for AutomationRows {
+    type Item = (TrackOrVcaRef, AutomationRow);
+    type IntoIter = std::vec::IntoIter<Self::Item>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl Serialize for AutomationRows {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (k, v) in &self.0 {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for AutomationRows {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RowsVisitor;
+
+        impl<'de> Visitor<'de> for RowsVisitor {
+            type Value = AutomationRows;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a map of audio track or VCA names to automation rows")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut rows = Vec::with_capacity(map.size_hint().unwrap_or(0));
+                while let Some(pair) = map.next_entry()? {
+                    rows.push(pair);
+                }
+                Ok(AutomationRows(rows))
+            }
+        }
+
+        deserializer.deserialize_map(RowsVisitor)
+    }
+}
+
+impl JsonSchema for AutomationRows {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "AutomationRows".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let row = generator.subschema_for::<AutomationRow>();
+        json_schema!({
+            "type": "object",
+            "additionalProperties": row
+        })
     }
 }
 
