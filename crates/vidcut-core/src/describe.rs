@@ -909,13 +909,15 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
             }
         }
         EditCommand::EditFlattenLayers { .. } => "Flatten Audio Track Layers".into(),
-        EditCommand::EditTrim { clip, edge, by, .. } => {
+        EditCommand::EditTrim {
+            clip, edge, by, to, ..
+        } => {
             let c = std::slice::from_ref(clip);
             format!(
                 "Trim the {} of {} {}{}",
                 edge_word(*edge),
                 d.clips(sheet_id, c),
-                d.by_spec(sheet_id, by.as_ref(), None),
+                d.by_spec(sheet_id, by.as_ref(), to.as_ref()),
                 d.place(sheet_id, c, Some(*edge))
             )
         }
@@ -2046,18 +2048,15 @@ fn describe_color(
             "Ripple Node Changes to Current Group".into()
         }
         ColorCommand::GradeRipple {
-            clip, group: false, ..
+            clips,
+            group: false,
+            ..
         } => {
-            format!(
-                "Ripple Node Changes to {}",
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            )
+            let list = clips.as_ref().map(|c| c.to_vec()).unwrap_or_default();
+            format!("Ripple Node Changes to {}", d.clips(sheet_id, &list))
         }
-        ColorCommand::GradeAppendNode { clip, .. } => {
-            format!(
-                "Append Node to {}",
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            )
+        ColorCommand::GradeAppendNode { clips, .. } => {
+            format!("Append Node to {}", d.clips(sheet_id, &clips.to_vec()))
         }
         ColorCommand::GradeApply { prior: Some(1), .. } => "Apply Grade From One Clip Prior".into(),
         ColorCommand::GradeApply { prior: Some(2), .. } => {
@@ -2128,11 +2127,11 @@ fn describe_color(
         ),
         ColorCommand::GradeWindowMoveAdd { target, .. } => format!(
             "Add a Frame mode keyframe to a window of {}",
-            target_desc(false, target.clip.as_ref())
+            target_desc(target.timeline, target.clip.as_ref())
         ),
         ColorCommand::GradeWindowMoveRemove { target, .. } => format!(
             "Delete a Frame mode keyframe of a window of {}",
-            target_desc(false, target.clip.as_ref())
+            target_desc(target.timeline, target.clip.as_ref())
         ),
         ColorCommand::GradeWindowRemove { target, .. } => {
             format!(
@@ -2511,13 +2510,9 @@ fn describe_subtitles(
         SubtitlesCommand::SubtitlesRetime { .. } => "Re-time subtitles to the speech".into(),
         SubtitlesCommand::SubtitlesTimeWords {
             cues: Some(cues), ..
-        } => {
+        } if !cues.to_vec().is_empty() => {
             let ids = cues.to_vec();
-            if ids.is_empty() {
-                "Synchronize Word Timings".into()
-            } else {
-                format!("Update Word Timings on {}", d.cues(sheet_id, &ids))
-            }
+            format!("Update Word Timings on {}", d.cues(sheet_id, &ids))
         }
         SubtitlesCommand::SubtitlesTimeWords {
             track: Some(track), ..
@@ -2868,7 +2863,10 @@ fn viewer_desc(
 }
 
 fn key_param(param: KeyParam) -> String {
-    serde_str(&param).replace('_', " ")
+    match param {
+        KeyParam::Effect(e) => serde_str(&e.value).replace('_', " "),
+        other => serde_str(&other).replace('_', " "),
+    }
 }
 
 fn key_value(param: KeyParam, v: &KeyValue) -> String {

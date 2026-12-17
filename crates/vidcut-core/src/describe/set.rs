@@ -215,7 +215,10 @@ impl<'a, T> Set<'a, T> {
         show: impl Fn(&str) -> String,
         old: impl Fn(&T) -> Option<&std::path::Path>,
     ) -> bool {
-        let new_s = new.map(|p| p.to_string_lossy().into_owned());
+        let Some(new) = new else {
+            return false;
+        };
+        let new_s = new.to_string_lossy().into_owned();
         let to_shown = |v: Option<String>| match v {
             Some(x) if !x.is_empty() => Shown::of(show(&x)),
             _ => Shown::usual(),
@@ -225,7 +228,7 @@ impl<'a, T> Set<'a, T> {
             .iter()
             .map(|t| to_shown(old(t).map(|p| p.to_string_lossy().into_owned())))
             .collect();
-        self.f.shown(name, olds, to_shown(new_s));
+        self.f.shown(name, olds, to_shown(Some(new_s)));
         true
     }
 
@@ -2126,8 +2129,8 @@ fn ducking(
     if let Some(detect) = duck.detect {
         let olds = before
             .iter()
-            .map(|d| match d {
-                Some(d) => Shown::of(word(&serde_str(&d.detect))),
+            .map(|d| match d.as_ref().and_then(|d| d.detect) {
+                Some(x) => Shown::of(word(&serde_str(&x))),
                 None => Shown::usual_as(word("speech")),
             })
             .collect();

@@ -1747,21 +1747,10 @@ impl Area for EditCommand {
                     push_clip_refs(clips.iter(), out);
                 }
             }
-            Self::EditPaste {
-                clips: Some(clips), ..
-            } => out.extend(clips.iter().map(|tc| tc.clip.id)),
-            Self::ClipPasteAttributes {
-                clips,
-                from,
-                copied,
-                ..
-            } => {
+            Self::ClipPasteAttributes { clips, from, .. } => {
                 push_clip_refs(clips.iter(), out);
                 if let Some(from) = from {
                     push_clip_ref(from, out);
-                }
-                if let Some(copied) = copied {
-                    out.extend(copied.iter().map(|tc| tc.clip.id));
                 }
             }
             _ => {}
