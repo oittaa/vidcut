@@ -1074,9 +1074,9 @@ impl Workspace {
                     .and_then(|p| p.parent().map(Path::to_path_buf))
             })
             .unwrap_or_default();
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-project-dialog",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let path = if new.is_some() {
                     dialogs.save_file("New Project", &folder, "untitled.vidcut", &["vidcut"])

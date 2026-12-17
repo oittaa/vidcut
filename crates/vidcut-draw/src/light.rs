@@ -4,9 +4,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use vidcut_base::lru::ByBytes;
 use vidcut_plan::render::{Clock, Image, VideoPiece};
 use vidcut_project::fingerprint::Origin;
-use vidcut_project::lru::ByBytes;
 use vidcut_project::model::{ColorSpace, Hdr, LightLevel};
 use vidcut_project::time::Rational;
 
@@ -939,7 +939,7 @@ fn on_threads<T: Send, R: Send, S>(
                     .name(format!("vidcut-light-{i}"))
                     .spawn_scoped(scope, || -> Result<Vec<R>> {
                         if job {
-                            vidcut_project::threads::Work::Job.begin();
+                            vidcut_system::threads::Work::Job.begin();
                         }
                         let mut own = state();
                         let mut made = Vec::new();
@@ -1083,7 +1083,7 @@ impl Lights {
             .map(|d| d.join(format!("light-{}", origin.name)));
         let held = self.0.borrow().get(&origin).cloned();
         let known = held.or_else(|| {
-            let read = vidcut_project::disk_cache::read(file.as_ref()?)?;
+            let read = vidcut_system::disk_cache::read(file.as_ref()?)?;
             let a = Arc::new(from_bytes(origin.check(&read)?)?);
             self.0.borrow_mut().insert(origin.clone(), a.clone());
             Some(a)
@@ -1101,7 +1101,7 @@ impl Lights {
         let a = Arc::new(a);
         self.0.borrow_mut().insert(origin.clone(), a.clone());
         if let Some(f) = &file {
-            let _ = vidcut_project::disk_cache::write(f, &origin.stamp(&to_bytes(&a)));
+            let _ = vidcut_system::disk_cache::write(f, &origin.stamp(&to_bytes(&a)));
         }
         Ok(Some(a))
     }

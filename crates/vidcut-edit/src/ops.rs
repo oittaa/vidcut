@@ -74,9 +74,9 @@ pub use transition::{
 use follow::{Rider, Steps};
 use repace::repace;
 use tails::{Later, Tail, fit_in, gaps_across, tails_across, trim_tails};
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{KeyTiming, MoveMode};
 use vidcut_project::clip_effects::{self, cut};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::{
     AUDIO_TRACKS, CLIP_COLORS, ClipSpans, ISOLATION, MARKER_COLORS, UpscaleSet, VIDEO_TRACKS,

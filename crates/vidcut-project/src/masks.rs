@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::disk_cache::{self, Kind};
-use crate::lru::ByBytes;
+use vidcut_base::lru::ByBytes;
+use vidcut_system::disk_cache::{self, Kind};
 
 pub const SIDE: usize = 256;
 const CELLS: usize = SIDE * SIDE;

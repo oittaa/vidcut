@@ -4,12 +4,12 @@ use vidcut_project::model::SheetId;
 use serde_json::{Value, json};
 
 use crate::transcripts;
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     EditCommand, MediaCommand, ProjectCommand, Request, SoundCommand, SubtitlesCommand,
     TimelineCommand,
 };
 use vidcut_edit::ops::{self};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{CueId, Project, SubtitleTrack};
 use vidcut_project::speech::HearFrom;
 use vidcut_project::transcript::{self};
@@ -187,7 +187,12 @@ pub(super) fn try_edit(
             }) => {
                 let looked = look
                     .as_deref()
-                    .map(|l| vidcut_edit::ops::looks::subtitle_look(env, l))
+                    .map(|l| {
+                        vidcut_edit::ops::looks::subtitle_look(
+                            env.looks(vidcut_settings::looks::LookKind::Subtitles),
+                            l,
+                        )
+                    })
                     .transpose()?;
                 let chars = &chars
                     .or(looked.as_ref().and_then(|l| l.chars))

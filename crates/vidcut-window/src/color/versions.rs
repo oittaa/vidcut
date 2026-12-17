@@ -362,7 +362,7 @@ impl Workspace {
     }
 
     pub(super) fn grade_version_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
-        use vidcut_project::shortcuts::Action;
+        use vidcut_settings::shortcuts::Action;
         for (action, text) in [
             (Action::GradeVersionPrevious, "Previous Version"),
             (Action::GradeVersionNext, "Next Version"),
@@ -381,9 +381,9 @@ impl Workspace {
     pub(super) fn grade_version_key(
         &mut self,
         sheet_id: &SheetId,
-        action: vidcut_project::shortcuts::Action,
+        action: vidcut_settings::shortcuts::Action,
     ) {
-        use vidcut_project::shortcuts::Action;
+        use vidcut_settings::shortcuts::Action;
         if let Some(group) =
             (self.shown_level(sheet_id).group()).and_then(|_| self.color_group(sheet_id))
         {

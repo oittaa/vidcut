@@ -3,9 +3,9 @@ use std::ops::RangeInclusive;
 use serde_json::{Value, json};
 
 use crate::color_spaces::{BT2020_LUMA, HLG_GAMMA, sdr_picture_code};
-use crate::error::{Error, Result};
 use crate::keyframes::{checked_handle, value_at};
 use crate::model::{Chart, EbuLevel, Generator, Gradient, Keyframe, TimelineSpace};
+use vidcut_base::error::{Error, Result};
 
 const BT709_TO_BT2020: [[f64; 3]; 3] = [
     [0.62740389, 0.32928304, 0.04331307],

@@ -183,31 +183,6 @@ pub enum ViewerBackground {
     AlertRed,
 }
 
-/// A page of the window.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Page {
-    /// The timeline, the viewer and the Media tab.
-    #[default]
-    Cut,
-    /// The Media tab, a Source Viewer and a Timeline Viewer, the
-    /// Inspector, and one tall timeline with full track headers and the
-    /// keyframe tray.
-    Edit,
-    /// The node editor of a clip's composition, its viewer and its
-    /// Inspector.
-    Effects,
-    /// The primary correction of the clip at the playhead or of the
-    /// timeline, its viewer and the timeline.
-    Color,
-    /// The render settings, the viewer and the timeline with the range to
-    /// render, and the render queue.
-    Export,
-    /// The audio tracks as tall rows, with a header for each track, the
-    /// meters and the viewer at the top, and the Mixer at the right.
-    Audio,
-}
-
 /// A zoom of a node editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -220,19 +195,6 @@ pub enum NodeZoom {
     Fit,
     /// The usual size.
     Original,
-}
-
-/// The viewers that the effects page shows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Viewers {
-    /// The two viewers, side by side.
-    #[default]
-    Both,
-    /// Only the left viewer.
-    Left,
-    /// Only the right viewer.
-    Right,
 }
 
 /// The unit of the time ruler in the Keyframes tab.
@@ -477,60 +439,6 @@ pub enum IndexFilter {
     Stills,
     /// The compound clips.
     Compounds,
-}
-
-/// Media tab sort orders.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PoolSort {
-    /// Import order.
-    #[default]
-    Added,
-    Name,
-    Duration,
-    /// The file's modification time.
-    Date,
-    /// The label of the file's start timecode; media without one count
-    /// as 00:00:00:00 (decision D59).
-    Timecode,
-    /// The camera name, then the start timecode. Media without a name come
-    /// first.
-    Camera,
-    /// The day of Date Created, then the start timecode. Media without a
-    /// date come first.
-    DateTime,
-    /// The bin, then the start timecode.
-    Bin,
-    /// The scene, the shot, then the take. Media without one come first.
-    SceneShot,
-    /// The Clip Color, then the start timecode. Media without a color come
-    /// first.
-    ClipColor,
-    /// The media with no fresh proxy, then those with one.
-    OnlineStatus,
-}
-
-/// How the Media tab shows its items (spec §3).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum PoolMode {
-    /// Pictures in a grid (the Grid button).
-    #[default]
-    Thumbnail,
-    /// A strip of each one's pictures, as wide as the pool.
-    Filmstrip,
-    /// A row for each, its details in columns.
-    List,
-    /// A card for each: a picture that scrubs, a line that follows the sort,
-    /// its start timecode, Date Created and camera, its scene, shot and take,
-    /// and its name and comment. By `name`, the cards go by first letter
-    /// under a heading, and by timecode inside a letter; Source Tape takes
-    /// that order. By `date`, they go under a heading for each day. By
-    /// `timecode`, they go under a heading for each Date Created, and by
-    /// timecode inside a date. By `camera`, `date_time`, `bin`, `scene_shot`,
-    /// `clip_color` and `online_status`, they go under a heading for each
-    /// value.
-    Metadata,
 }
 
 /// What a click or a drag on the selected motion path in the viewer does.

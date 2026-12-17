@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-use vidcut_project::threads::Work;
+use vidcut_system::threads::Work;
 
 use crate::error::Result;
 

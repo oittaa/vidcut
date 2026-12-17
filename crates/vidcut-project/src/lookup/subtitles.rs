@@ -1,12 +1,12 @@
 use crate::model::SheetId;
 use std::collections::{HashMap, HashSet};
 
-use crate::error::{Error, Result};
 use crate::model::{
     Copied, CueId, CueWord, Project, SubtitleBackground, SubtitleOutline, SubtitleStyle,
     SubtitleTrack, SubtitleWords, TextStroke, Title, TrackCue, size_fits,
 };
 use crate::subtitles;
+use vidcut_base::error::{Error, Result};
 
 const DEFAULT_SECS: f64 = 3.0;
 

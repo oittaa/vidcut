@@ -471,7 +471,7 @@ pub(crate) fn ensure_in(dir: &Path, spec: &FixtureSpec) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(spec.file_name());
     if !path.exists() {
-        let (tmp, file) = vidcut_project::temp::file(&path)?;
+        let (tmp, file) = vidcut_system::temp::file(&path)?;
         drop(file);
         generate(spec, tmp.path())?;
         match tmp.keep(&path) {

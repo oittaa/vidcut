@@ -1,7 +1,7 @@
 use super::{Read, Timed, clock, srt};
 use crate::cue_text::{self as text, Dialect, PALETTE, Tag, Token};
-use crate::error::{Error, Result};
 use crate::model::{Place, SubtitleAlign, SubtitleStyle, Title, TitleAnchor};
+use vidcut_base::error::{Error, Result};
 
 fn place(settings: &str) -> Place {
     let Some(line) = settings

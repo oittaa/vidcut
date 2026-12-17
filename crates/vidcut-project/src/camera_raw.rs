@@ -5,8 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::error::{Error, Result};
 use crate::model::Hdr;
+use vidcut_base::error::{Error, Result};
 
 pub const EXPOSURE_RANGE: RangeInclusive<f64> = -5.0..=5.0;
 pub const KELVIN_RANGE: RangeInclusive<f64> = 2000.0..=50_000.0;

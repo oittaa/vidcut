@@ -1,12 +1,12 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use vidcut_base::lru::ByBytes;
 use vidcut_project::camera_raw::{
     CinemaDngSettings, DNG_DEFAULT_KELVIN, DngColorSpace, DngGamma, KELVIN_RANGE, RawColorScience,
     RawDecodeQuality, RawFormat, RawInfo, TINT_RANGE,
 };
 use vidcut_project::color_spaces::{self, Xy};
-use vidcut_project::lru::ByBytes;
 use vidcut_project::time::Rational;
 
 use crate::ffmpeg::{ffi, format, frame};

@@ -6,9 +6,9 @@ use serde_json::json;
 use vidcut_project::catalog::{
     self, File, MOSS_GGUF, Need, PARAKEET_ULTRA_GGUF, WESPEAKER_ONNX, file_of,
 };
-use vidcut_project::looks::{Look, LookKind, Styled};
 use vidcut_project::model::{CueId, MediaId, Project, SubtitleTrack};
 use vidcut_project::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
+use vidcut_settings::looks::{Look, LookKind, Styled};
 
 use crate::bridge;
 use crate::library::look_tiles::{Tiles, Took};
@@ -424,7 +424,7 @@ pub(crate) fn ask_download(
         if needs.iter().any(|n| !n.system) {
             dialog::note(
                 ui,
-                format!("Kept in {}", vidcut_project::dirs::models().display()),
+                format!("Kept in {}", vidcut_system::dirs::models().display()),
             );
         }
         if needs.iter().any(|n| n.system) {

@@ -1,5 +1,5 @@
-use crate::error::{Error, Result};
 use crate::model::{Project, RenderJob};
+use vidcut_base::error::{Error, Result};
 
 pub fn top(p: &Project) -> Project {
     let mut top = p.clone();

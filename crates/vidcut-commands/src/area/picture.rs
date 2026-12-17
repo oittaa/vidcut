@@ -4,7 +4,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::composition::NodeInput;
-use vidcut_project::looks::{LookKind, SubtitleLook, TitleLook};
 use vidcut_project::model::{
     CopiedKey, Ease, EffectType, EffectValue, FindModel, GeneratorKind, Handle, KeyParam, KeyValue,
     Node, PathBend, PathSample, PictureTool, StabilizeMode, Subject, TitleAlign, TitleAnchor,
@@ -14,6 +13,7 @@ use vidcut_project::patch::given;
 use vidcut_project::sound_sets::AudioPluginSet;
 use vidcut_project::speech::{ReframeBox, ReframeMode};
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
+use vidcut_settings::looks::{LookKind, SubtitleLook, TitleLook};
 
 use crate::OneOrMany;
 use crate::area::Area;

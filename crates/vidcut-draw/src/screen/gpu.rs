@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 
 use super::params::PARAMS;
 use super::{MATTE, MIXING, TARGET, blur, light, lut, out, pipes, scope, sharpen, vignette};

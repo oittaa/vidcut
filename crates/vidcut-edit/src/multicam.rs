@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 use crate::ops::clip_markers::in_whole_file;
 use crate::ops::{self, has_bin};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::analysis::{Listen, SoundMatch};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::multicam::{
     SyncClip, SyncOpen, SyncRow, angle_count, angle_name, drop_clip, frames, lock_lined_up,
     one_hour, origin, row_camera, settle, shift_clip,

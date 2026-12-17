@@ -95,7 +95,7 @@ pub enum PrinterColor {
 }
 
 impl PrinterColor {
-    pub(crate) fn channels(self) -> [f64; 3] {
+    pub fn channels(self) -> [f64; 3] {
         match self {
             Self::Red => [1.0, 0.0, 0.0],
             Self::Green => [0.0, 1.0, 0.0],

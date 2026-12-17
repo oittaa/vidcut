@@ -1,4 +1,4 @@
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, Project};
 

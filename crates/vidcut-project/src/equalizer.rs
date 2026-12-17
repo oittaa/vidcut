@@ -1,9 +1,9 @@
 use std::f64::consts::PI;
 use std::ops::RangeInclusive;
 
-use crate::error::{Error, Result};
 use crate::model::{EqBand, EqKind, Equalizer};
 use crate::sound_sets::{EqBandSet, EqualizerSet};
+use vidcut_base::error::{Error, Result};
 
 pub mod graphic;
 pub mod track;

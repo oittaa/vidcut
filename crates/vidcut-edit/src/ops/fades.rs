@@ -4,7 +4,7 @@ use vidcut_project::model::SheetId;
 use serde::Serialize;
 
 use super::transition;
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::{linked, locate};
 use vidcut_project::model::{
     Clip, ClipId, Project, SoundFade, Timed, TransitionId, USUAL_X_LEVEL, USUAL_X_POINT,

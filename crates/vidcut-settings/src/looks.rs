@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
-use crate::model::{
+use vidcut_base::error::{Error, Result};
+use vidcut_project::model::{
     LetterCase, SubtitleBackground, SubtitleOutline, SubtitleStyle, SubtitleWords, TextStroke,
     Title, TitleAlign, TitleAnchor, TitleKind, TitleShadow, TitleStyle, WordsShow,
 };
@@ -172,7 +172,7 @@ pub struct Listing {
 }
 
 pub fn dir() -> PathBuf {
-    crate::dirs::config().join("looks")
+    vidcut_system::dirs::config().join("looks")
 }
 
 fn subtitle(name: &str, description: &'static str, look: SubtitleLook) -> Look {
@@ -383,4 +383,23 @@ pub fn checked_name(what: &str, name: &str) -> Result<String> {
              not starting or ending with a dot"
         )))
     }
+}
+
+pub fn parse_toml(text: &str, kind: LookKind) -> std::result::Result<Styled, String> {
+    match kind {
+        LookKind::Subtitles => Ok(Styled::Subtitles(
+            toml::from_str(text).map_err(|e| e.message().to_string())?,
+        )),
+        LookKind::Titles => Ok(Styled::Titles(
+            toml::from_str(text).map_err(|e| e.message().to_string())?,
+        )),
+    }
+}
+
+pub fn format_toml(styled: &Styled) -> Result<String> {
+    match styled {
+        Styled::Subtitles(l) => toml::to_string(l),
+        Styled::Titles(l) => toml::to_string(l),
+    }
+    .map_err(|e| Error::internal(e.to_string()))
 }

@@ -7,13 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use vidcut_base::lru::Lru;
+use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, Response, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_core::editor::Env;
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{Format, Marks, MediaId};
 use vidcut_project::sources::Sources;
-use vidcut_project::threads::Work;
-use vidcut_project::{Error, Project, Result, fingerprint};
+use vidcut_project::{Project, fingerprint};
+use vidcut_system::threads::Work;
 
 use super::drops;
 use super::helpers::*;
@@ -197,18 +198,18 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let registers_dir: Arc<Path> = Arc::from(
         config
             .registers_dir
-            .unwrap_or_else(vidcut_project::dirs::config),
+            .unwrap_or_else(vidcut_system::dirs::config),
     );
     let (proj_regs, glob_regs) = crate::registers::load_summaries(None, &registers_dir);
     let registers = Arc::new(RegistersSnapshot {
         project: proj_regs,
         global: glob_regs,
     });
-    let preferences = vidcut_project::preferences::path();
+    let preferences = vidcut_settings::preferences::path();
     if let Some(dir) = preferences.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let themes = vidcut_project::themes::dir();
+    let themes = vidcut_settings::themes::dir();
     let _ = std::fs::create_dir_all(&themes);
     let look_changed = tx.clone();
     crate::look::watch(std::sync::Arc::new(move || {
@@ -361,7 +362,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         duck_kept: Default::default(),
         coloring: None,
         uncolored: None,
-        playheads: vidcut_project::lru::Lru::new(),
+        playheads: vidcut_base::lru::Lru::new(),
         open_timeline: None,
         heard: None,
         source_cache: None,
@@ -371,7 +372,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let thread_shared = shared.clone();
     let project = config.project;
     let create = config.create;
-    let thread = vidcut_project::threads::spawn("vidcut-session", Work::Interactive, move || {
+    let thread = vidcut_system::threads::spawn("vidcut-session", Work::Interactive, move || {
         if let Some(e) = theme_error {
             live.notice(e, true);
         }
@@ -404,7 +405,7 @@ pub(super) fn start_previews(
     notify: Arc<dyn Fn() + Send + Sync>,
 ) -> Option<Sender<Preview>> {
     let (tx, rx) = channel::<Preview>();
-    vidcut_project::threads::spawn("vidcut-preview", Work::Interactive, move || {
+    vidcut_system::threads::spawn("vidcut-preview", Work::Interactive, move || {
         let mut past = vidcut_core::past::Past::default();
         while let Ok(mut job) = rx.recv() {
             std::thread::sleep(Duration::from_millis(30));
@@ -564,16 +565,16 @@ pub(super) fn make_thumbs(
 pub(super) fn chosen_name() -> String {
     crate::preferences::load()
         .map(|p| p.appearance.theme)
-        .unwrap_or_else(|_| vidcut_project::themes::DEFAULT.into())
+        .unwrap_or_else(|_| vidcut_settings::themes::DEFAULT.into())
 }
 
-pub(super) fn chosen_theme(name: &str) -> (vidcut_project::themes::Theme, Option<String>) {
+pub(super) fn chosen_theme(name: &str) -> (vidcut_settings::themes::Theme, Option<String>) {
     let look = crate::look::current();
-    match vidcut_project::themes::load(name, &look) {
+    match vidcut_settings::themes::load(name, &look) {
         Ok(t) => (t, None),
         Err(e) => (
-            vidcut_project::themes::load(vidcut_project::themes::DEFAULT, &look)
-                .unwrap_or_else(|_| vidcut_project::themes::default_theme().clone()),
+            vidcut_settings::themes::load(vidcut_settings::themes::DEFAULT, &look)
+                .unwrap_or_else(|_| vidcut_settings::themes::default_theme().clone()),
             Some(format!(
                 "The theme {name} doesn't load, so the default one shows. {}",
                 e.message

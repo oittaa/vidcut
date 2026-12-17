@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use vidcut_base::lru::Lru;
+use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_core::editor::{TimelineFile, Unpacked};
-use vidcut_project::lru::Lru;
+use vidcut_project::Project;
 use vidcut_project::model::{ImageSequence, MediaId};
-use vidcut_project::{Error, ErrorCode, Project, Result};
 use zip::write::SimpleFileOptions;
 
 const CONTENT: &str = "content.otio";
@@ -231,8 +232,8 @@ pub(crate) fn write(
         }
     }
     let part = match kind {
-        Kind::Otioz => vidcut_project::temp::file(out).map(|(part, _)| part),
-        Kind::Otiod => vidcut_project::temp::dir(out),
+        Kind::Otioz => vidcut_system::temp::file(out).map(|(part, _)| part),
+        Kind::Otiod => vidcut_system::temp::dir(out),
     }
     .map_err(io_error(out))?;
     let total = items.iter().map(|i| i.bytes).sum();
@@ -248,7 +249,7 @@ pub(crate) fn write(
     }
 }
 
-fn replace_dir(part: vidcut_project::temp::Temp, out: &Path) -> Result<()> {
+fn replace_dir(part: vidcut_system::temp::Temp, out: &Path) -> Result<()> {
     let parent = out
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -525,8 +526,7 @@ pub(crate) fn open(path: &Path, unpack: Option<&Path>, write: bool) -> Result<Ti
                 if let Some(dir) = target.parent() {
                     std::fs::create_dir_all(dir).map_err(io_error(dir))?;
                 }
-                let (part, file) =
-                    vidcut_project::temp::file(&target).map_err(io_error(&target))?;
+                let (part, file) = vidcut_system::temp::file(&target).map_err(io_error(&target))?;
                 let mut out = BufWriter::new(file);
                 let entry = zip.by_index(*i).map_err(&err)?;
                 let mut limited = entry.take(size.saturating_add(1));
@@ -565,8 +565,9 @@ mod tests {
     use std::path::Path;
     use std::sync::atomic::AtomicBool;
 
+    use vidcut_base::ErrorCode;
+    use vidcut_project::Project;
     use vidcut_project::model::{ImageSequence, Media, MediaId, Settings};
-    use vidcut_project::{ErrorCode, Project};
     use zip::CompressionMethod;
     use zip::write::SimpleFileOptions;
 
@@ -815,7 +816,7 @@ mod tests {
         let out = root.path().join("cut.otiod");
         std::fs::create_dir(&out).unwrap();
         std::fs::write(out.join(super::CONTENT), b"old").unwrap();
-        let part = vidcut_project::temp::dir(&out).unwrap();
+        let part = vidcut_system::temp::dir(&out).unwrap();
         std::fs::remove_dir(part.path()).unwrap();
         let err = super::replace_dir(part, &out).unwrap_err();
         assert_eq!(err.code, ErrorCode::Usage);

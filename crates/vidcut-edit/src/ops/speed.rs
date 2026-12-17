@@ -3,8 +3,8 @@ use super::repace::{
     backward, edges, forms, in_media, kept, keyed as rekeyed, over, repace, voiced,
 };
 use super::{Refit, change_speed, plain_speed_edit, split_clip, stretch_clip_keys};
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{KeyTiming, PasteKeyTiming};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::speed::{Stretch, changeable, paced, speed_leads};
 use vidcut_project::lookup::{check_trimmed, linked, locate};
 use vidcut_project::model::SheetId;

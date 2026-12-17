@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{EffectChange, KindChange};
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     ClipId, ColorSpaceTransform, Ease, Effect, EffectKind, EffectType, EffectValue, FilmGrain,
     GaussianBlur, Glow, GrainPreset, MosaicBlur, Project, Sharpen, TimelineSpace, Vignette,

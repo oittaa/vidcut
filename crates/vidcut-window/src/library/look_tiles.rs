@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use eframe::egui::{self, RichText, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions};
 use vidcut_project::letters::Sprite;
-use vidcut_project::looks::{Look, Styled};
 use vidcut_project::model::{SubtitleOutline, SubtitleStyle};
+use vidcut_settings::looks::{Look, Styled};
 
 use super::title_browser::picture;
 use crate::bridge::{self, Fonts};

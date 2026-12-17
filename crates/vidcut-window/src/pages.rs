@@ -7,7 +7,7 @@ pub(crate) mod screens;
 
 use crate::bridge::{GuiChange, GuiState};
 use vidcut_commands::{GuiPanel, LayoutPreset, Page};
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 #[derive(Default)]
 pub(crate) struct PagesUi {
@@ -34,7 +34,7 @@ pub(crate) struct PagesUi {
 
 impl PagesUi {
     pub(crate) fn new(
-        look: &vidcut_project::preferences::Appearance,
+        look: &vidcut_settings::preferences::Appearance,
         layout_prefs_rev: u64,
     ) -> (Self, Option<LayoutPreset>) {
         let ask = crate::bridge::ask();

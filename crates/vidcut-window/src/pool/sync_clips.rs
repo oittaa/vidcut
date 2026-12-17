@@ -5,9 +5,9 @@ use eframe::egui::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_project::model::{AngleSync, GroupClip, GroupRow, MediaId, Project, SyncGroupId};
-use vidcut_project::shortcuts::{Action, Bindings, Panel};
 use vidcut_project::tape::visible;
 use vidcut_project::time::format_timecode;
+use vidcut_settings::shortcuts::{Action, Bindings, Panel};
 
 use super::sync_bin::Film;
 use crate::export::Ask;
@@ -785,9 +785,9 @@ impl crate::pool::PoolUi {
             ask.stop();
         }
         if let Some(sound) = s.sound.take() {
-            let _ = vidcut_project::threads::closing(
+            let _ = vidcut_system::threads::closing(
                 "vidcut-sync-clips-close",
-                vidcut_project::threads::Work::Interactive,
+                vidcut_system::threads::Work::Interactive,
                 move || drop(sound),
             );
         }

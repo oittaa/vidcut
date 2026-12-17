@@ -5,9 +5,9 @@ use std::sync::Arc;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
 use crate::model::{Duck, DuckDetect, Project, TrackId, Tracks};
 use crate::sound_sets::DuckSet;
+use vidcut_base::error::{Error, Result};
 
 pub const AMOUNT_DB: f64 = 2.7;
 pub const LOOKAHEAD_MS: f64 = 15.0;

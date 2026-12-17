@@ -1,0 +1,15 @@
+[package]
+name = "vidcut-base"
+description = "vidcut helpers: limited caches and errors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+schemars.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

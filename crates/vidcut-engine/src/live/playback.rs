@@ -3,18 +3,20 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
+use vidcut_base::{Error, Result};
 use vidcut_commands::{Response, ViewerMode};
 use vidcut_core::editor::Env;
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
-use vidcut_project::disk_cache::Kind;
 use vidcut_project::model::{Media, MediaId, TimelineSpace};
 use vidcut_project::model::{SheetId, SheetKey};
 use vidcut_project::sources::Sources;
-use vidcut_project::threads::Work;
 use vidcut_project::time::rescale;
-use vidcut_project::{Error, Project, Result, dirs, disk_cache, fingerprint};
+use vidcut_project::{Project, fingerprint};
+use vidcut_system::disk_cache::Kind;
+use vidcut_system::threads::Work;
+use vidcut_system::{dirs, disk_cache};
 
 use super::helpers::*;
 use super::player::skipped_to;
@@ -30,7 +32,7 @@ impl Live {
     }
 
     pub(super) fn open_project(&mut self, path: &Path, create: Option<project::New>) -> Result<()> {
-        let again = vidcut_project::dirs::canonical(path).ok() == self.open_path();
+        let again = vidcut_system::dirs::canonical(path).ok() == self.open_path();
         if again {
             self.close_project();
         }
@@ -89,8 +91,8 @@ impl Live {
 
     pub(super) fn remember_recent(&self, path: &Path) {
         let file = dirs::state().join("recent.json");
-        let canonical = vidcut_project::dirs::canonical(path).unwrap_or(path.to_path_buf());
-        let held = vidcut_project::temp::lock(&file);
+        let canonical = vidcut_system::dirs::canonical(path).unwrap_or(path.to_path_buf());
+        let held = vidcut_system::temp::lock(&file);
         let mut recent: Vec<PathBuf> = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -99,7 +101,7 @@ impl Live {
         recent.insert(0, canonical);
         recent.truncate(10);
         if held.is_ok() {
-            let _ = vidcut_project::temp::write(&file, json!(recent).to_string().as_bytes());
+            let _ = vidcut_system::temp::write(&file, json!(recent).to_string().as_bytes());
         }
         crate::render_caches::remember(path);
     }
@@ -282,7 +284,7 @@ impl Live {
             let colors = render::timeline_colors(&of, &of.open_sheet());
             let _ = tx.send(Msg::Colors(of, colors));
         };
-        let spawned = vidcut_project::threads::spawn("vidcut-colors", Work::Job, job);
+        let spawned = vidcut_system::threads::spawn("vidcut-colors", Work::Job, job);
         self.coloring = spawned.is_ok().then_some(p);
     }
 
@@ -451,7 +453,7 @@ impl Live {
                 let streams = m.info.audio.len();
                 let wanted = sound;
                 let origin = fingerprint::media_origin(&m);
-                let cache = Kind::Waveforms.file(&origin, &format!("peaks-{channels}ch"));
+                let cache = Kind::Waveforms.file(&origin.name, &format!("peaks-{channels}ch"));
                 self.workers.run(move || {
                     let cached = disk_cache::read(&cache).and_then(|b| {
                         vidcut_project::waveform::Waveform::from_bytes(origin.check(&b)?)
@@ -641,7 +643,7 @@ impl Live {
         }
         self.masks_making = true;
         let tx = self.tx.clone();
-        let _ = vidcut_project::threads::spawn("vidcut-masks", Work::Job, move || {
+        let _ = vidcut_system::threads::spawn("vidcut-masks", Work::Job, move || {
             let env = AvEnv::new();
             let mut failed = Vec::new();
             let mut error = None;
@@ -678,7 +680,7 @@ impl Live {
         }
         self.duck_measuring.extend(missing.iter().cloned());
         let tx = self.tx.clone();
-        let _ = vidcut_project::threads::spawn("vidcut-measure", Work::Job, move || {
+        let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Job, move || {
             let mut failed = None;
             let mut failed_ids = Vec::new();
             let mut kept = Vec::new();

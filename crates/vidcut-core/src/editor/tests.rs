@@ -715,7 +715,7 @@ fn send_req(
     f: &mut crate::test_support::Fixture,
     method: &str,
     params: serde_json::Value,
-) -> vidcut_project::error::Result<vidcut_commands::Response> {
+) -> vidcut_base::error::Result<vidcut_commands::Response> {
     let req = vidcut_commands::Envelope::from_json(serde_json::json!({
         "method": method,
         "params": params

@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
 use super::{Source, clear_range, ensure_sound_track, place, split_at, tracks};
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::MoveMode;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::linked::{beside, fixes, offset, others};
 use vidcut_project::lookup::{locate, main_index, unlocked};
 use vidcut_project::model::{

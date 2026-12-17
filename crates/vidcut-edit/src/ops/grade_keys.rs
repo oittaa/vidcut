@@ -3,7 +3,7 @@ use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::model::{
     EffectKeys, Grade, GradeKey, GradeKeyKind, GradeNode, KeyStep, Keyframe, Project, Timed,
     TrackKind, WindowKey,

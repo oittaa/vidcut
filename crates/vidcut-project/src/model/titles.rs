@@ -385,7 +385,7 @@ pub enum TitleKind {
 }
 
 impl TitleKind {
-    pub(crate) fn is_text(&self) -> bool {
+    pub fn is_text(&self) -> bool {
         *self == Self::Text
     }
 }
@@ -593,7 +593,7 @@ impl TitleShadow {
 }
 
 impl TitleStyle {
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 }

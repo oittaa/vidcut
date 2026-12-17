@@ -1,6 +1,6 @@
-use crate::error::{Error, Result};
 use crate::lookup::subtitles::checked_color;
 use crate::model::{Picture, Project, TitleShadow};
+use vidcut_base::error::{Error, Result};
 
 const DEFAULT_SECS: f64 = 5.0;
 

@@ -3611,7 +3611,7 @@ mod tests {
         use crate::timeline::EditTool;
         let now = Instant::now();
         let fresh = ToolHold {
-            action: vidcut_project::shortcuts::Action::TrimTool,
+            action: vidcut_settings::shortcuts::Action::TrimTool,
             was: EditTool::Selection,
             pressed: now,
             acted: false,

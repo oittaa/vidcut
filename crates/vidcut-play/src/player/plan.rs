@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use vidcut_base::lru::Lru;
 use vidcut_plan::render::{Image, Placed, RenderPlan, Run, Sound, VideoPiece, block_of};
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{ClipId, Grade, Picture, Retime};
 use vidcut_project::time::Rational;
 
@@ -107,7 +107,7 @@ impl Id {
 pub(crate) type Stamps = BTreeMap<PathBuf, String>;
 
 pub trait Timeline: Send + Sync {
-    fn pictures(&self, frame: i64) -> vidcut_project::error::Result<RenderPlan>;
+    fn pictures(&self, frame: i64) -> vidcut_base::error::Result<RenderPlan>;
     fn sound(&self) -> Arc<Sound>;
 }
 

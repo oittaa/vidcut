@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use vidcut_project::model::SheetId;
 
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::masks::{self, MOST_CLICKS, MOST_STROKES, Point};
 use vidcut_project::model::{
     GradeTool, MagicMask, MaskClick, MaskFinesse, MorphMode, MorphShape, Project,

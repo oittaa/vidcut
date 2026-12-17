@@ -1,5 +1,5 @@
+use vidcut_base::error::{Error, Result};
 use vidcut_project::analysis::Loudness;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::GAIN;
 use vidcut_project::lookup::normalize::{PEAKS, rule, targets, unit};
 use vidcut_project::model::{ClipId, NormalizeMode};

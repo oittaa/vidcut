@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use vidcut_project::preferences::GuidesPatch;
+use vidcut_settings::preferences::GuidesPatch;
 
 use crate::protocol::method_params;
 use crate::*;
@@ -167,7 +167,7 @@ fn viewer_guides_round_trips() {
     assert_eq!(
         request,
         Request::Window(WindowCommand::ViewerGuides(GuidesPatch {
-            framing: Some(vidcut_project::preferences::Framing::Social9_16),
+            framing: Some(vidcut_settings::preferences::Framing::Social9_16),
             center: Some(true),
             ..GuidesPatch::default()
         }))

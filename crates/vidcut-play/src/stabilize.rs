@@ -72,7 +72,7 @@ impl Measuring {
                         .name("vidcut-pyramid".into())
                         .spawn_scoped(scope, || {
                             if job {
-                                vidcut_project::threads::Work::Job.begin();
+                                vidcut_system::threads::Work::Job.begin();
                             }
                             pyramid(Gray::of(frame))
                         })?;

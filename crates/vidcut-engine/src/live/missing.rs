@@ -16,7 +16,7 @@ pub(super) struct MissingWatch {
 }
 
 fn gone(path: &Path) -> bool {
-    vidcut_project::dirs::from_another_system(path) || !path.is_file()
+    vidcut_system::dirs::from_another_system(path) || !path.is_file()
 }
 
 impl MissingWatch {
@@ -24,9 +24,9 @@ impl MissingWatch {
         let files: Arc<Mutex<(Files, Files)>> = Arc::default();
         let (wake, woken) = channel();
         let list = files.clone();
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-missing-media",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let mut last = (HashSet::new(), HashMap::new());
                 loop {

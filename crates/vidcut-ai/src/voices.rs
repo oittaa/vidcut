@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use tract_onnx::prelude::*;
+use vidcut_base::lru::Lru;
 use vidcut_plan::render::RenderPlan;
-use vidcut_project::lru::Lru;
 use vidcut_project::transcript::{RATE, Speech};
 use vidcut_project::voices::{MODEL, Signature, centroid, normalize, speaker_spans};
 

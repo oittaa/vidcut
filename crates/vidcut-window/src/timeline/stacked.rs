@@ -2533,7 +2533,7 @@ mod tests {
             from: Some(t1),
             want: t2,
             answer: Some(crate::bridge::Answer::settled(Err(
-                vidcut_project::Error::invalid("track V1 is locked"),
+                vidcut_base::Error::invalid("track V1 is locked"),
             ))),
         });
 

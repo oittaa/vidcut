@@ -54,7 +54,7 @@ pub enum WindowCommand {
     FrameScope {
         at: TimeSpec,
         out: PathBuf,
-        scope: vidcut_project::preferences::Scope,
+        scope: vidcut_settings::preferences::Scope,
         /// Width of the scope, 16 to 4096. Default: 1024, or 512 for the
         /// vectorscope.
         #[serde(default)]
@@ -161,7 +161,7 @@ pub enum WindowCommand {
     /// preferences, not the project. A field that is left out stays as it is.
     /// With no fields, toggles framing guides on or off.
     #[serde(rename = "viewer.guides")]
-    ViewerGuides(vidcut_project::preferences::GuidesPatch),
+    ViewerGuides(vidcut_settings::preferences::GuidesPatch),
     /// The scopes of the viewer: a waveform, a parade, a vectorscope, a
     /// histogram and a CIE chromaticity scope of its picture, in the
     /// timeline color space, and the scale of the waveform, the parade and
@@ -169,7 +169,7 @@ pub enum WindowCommand {
     /// field that is left out stays as it is. With no fields, tells which
     /// scopes are on.
     #[serde(rename = "viewer.scopes")]
-    ViewerScopes(vidcut_project::preferences::ScopesPatch),
+    ViewerScopes(vidcut_settings::preferences::ScopesPatch),
     /// Full screen or the enhanced viewer.
     /// `full_screen` fills the display with the viewer (Shift+F).
     /// `enhanced` fills the page with the viewer (Alt+F).

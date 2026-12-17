@@ -8,7 +8,7 @@ use super::{DAMAGED_IN_A_ROW, Decoder, Input, Reading, VideoDecoder, VideoReader
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, codec, ffi, format, frame};
 use crate::pool::tasks::Ordered;
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 
 const IDLE: Duration = Duration::from_secs(10);
 
@@ -474,7 +474,7 @@ mod tests {
     use std::hash::{Hash, Hasher};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
-    use vidcut_project::lru::Lru;
+    use vidcut_base::lru::Lru;
 
     fn hash_of(k: &Key) -> u64 {
         let mut h = DefaultHasher::new();

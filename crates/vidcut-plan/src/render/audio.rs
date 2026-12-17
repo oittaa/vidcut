@@ -6,8 +6,8 @@ use vidcut_project::model::SheetId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use vidcut_base::error::{Error, Result};
 use vidcut_project::duck::Dip;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::fades::Curve;
 use vidcut_project::model::{
     BusOrTrack, BusSend, Clip, ClipAudio, ClipId, Clips, CompoundTarget, DuckDetect, Keyframe,

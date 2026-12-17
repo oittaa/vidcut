@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::editor::{Chain, Editor};
-use vidcut_project::error::Result;
-use vidcut_project::lru::Lru;
+use vidcut_base::error::Result;
+use vidcut_base::lru::Lru;
 use vidcut_project::model::Project;
 
 const KEPT: usize = 32;

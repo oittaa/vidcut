@@ -1,6 +1,6 @@
 use std::sync::PoisonError;
 
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 use vidcut_project::place::Level;
 
 use super::super::Gpu;

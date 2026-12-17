@@ -4,12 +4,12 @@ use vidcut_project::model::{MediaId, SheetId, TrackId};
 
 use serde_json::{Value, json};
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, NewTrack, OneOrMany, ProjectCommand,
     Request, SourceParams, SubtitlesCommand, TimelineCommand, TrackAt,
 };
 use vidcut_edit::ops::{self, Source};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     ClipId, Compound, Copied, CueId, Generator, KeyHolder, Marks, Media, Played, Project,
     TimelineId, TrackKind,

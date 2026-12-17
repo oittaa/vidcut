@@ -1,8 +1,8 @@
 use vidcut_plan::render::{Placed, RenderPlan, Shape};
 use vidcut_plan::render_cache::{Look, Setup};
 use vidcut_project::model::{MediaId, RenderCache, Upscale};
-use vidcut_project::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
 use vidcut_project::time::Rational;
+use vidcut_settings::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
 
 #[test]
 fn setup_stem_invalidates_when_project_fonts_change() {

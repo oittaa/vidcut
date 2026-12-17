@@ -11,8 +11,8 @@ use vidcut_project::model::{
     AngleStep, AngleTracks, Clip, ClipId, FindModel, MulticamGrid, Project, Subject, Timed,
     TrackKind,
 };
-use vidcut_project::shortcuts::Action;
 use vidcut_project::time::format_timecode;
+use vidcut_settings::shortcuts::Action;
 
 use crate::bridge::PlayerId;
 use crate::number::Number;

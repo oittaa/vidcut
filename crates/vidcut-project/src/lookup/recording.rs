@@ -1,7 +1,7 @@
 use crate::automation::{Move, OnStop, Param, Point, Ramp, RecordMode, Touch, line_at};
-use crate::error::{Error, Result};
 use crate::fader::fader_px;
 use crate::model::Project;
+use vidcut_base::error::{Error, Result};
 
 use super::automation::Strip;
 

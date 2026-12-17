@@ -4,17 +4,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use vidcut_project::model::SheetId;
-use vidcut_project::threads::Work;
+use vidcut_system::threads::Work;
 
 use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Pos2, Rect, Response,
     RichText, Sense, Stroke, TextureOptions, pos2, vec2,
 };
 use serde_json::{Value, json};
+use vidcut_base::lru::Lru;
 use vidcut_commands::{ClipRef, ColorCommand, OneOrMany, Page, Request};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::image::Image;
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     Album, AlbumId, AlbumKind, AlbumSort, ApplyKeys, ClipId, Copied, Grade, GradeLink, PowerGrades,
     Project, Settings, SortOrder, SplitScreenMode, Still, StillFormat, StillId, WipeParams,
@@ -194,7 +194,7 @@ impl Gallery {
         }
         self.loading = Some(key.clone());
         let (path, sender, ctx) = (path.to_path_buf(), self.sender.clone(), ctx.clone());
-        let started = vidcut_project::threads::spawn("vidcut-still", Work::Job, move || {
+        let started = vidcut_system::threads::spawn("vidcut-still", Work::Job, move || {
             let image = bridge::ask().still_picture(&path, bucket);
             let _ = sender.send(((path, bucket), image));
             ctx.request_repaint();
@@ -1830,7 +1830,7 @@ impl Workspace {
         let key = (self
             .snap
             .bindings
-            .first(vidcut_project::shortcuts::Action::SplitScreen))
+            .first(vidcut_settings::shortcuts::Action::SplitScreen))
         .unwrap_or_default();
         if ui
             .add(

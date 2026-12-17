@@ -1,12 +1,12 @@
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     AutomationClear, EditCommand, NewTrack, PictureCommand, Request, SoundCommand,
     SubtitlesCommand, TimelineCommand,
 };
 use vidcut_edit::ops::{self};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Copied, Project, SubtitleTrack, Title, TrackKind};
 
 use super::import::*;
@@ -271,7 +271,13 @@ pub(super) fn try_edit(
                 let style = match (style, look) {
                     (Some(_), Some(_)) => return Err(Error::usage("give style or look, not both")),
                     (Some(s), None) => Some(lookup::subtitles::checked_style(s)?),
-                    (None, Some(l)) => Some(vidcut_edit::ops::looks::subtitle_look(env, l)?.style),
+                    (None, Some(l)) => Some(
+                        vidcut_edit::ops::looks::subtitle_look(
+                            env.looks(vidcut_settings::looks::LookKind::Subtitles),
+                            l,
+                        )?
+                        .style,
+                    ),
                     (None, None) => None,
                 };
                 let props = ops::subtitles::TrackProps {
@@ -845,7 +851,12 @@ pub(super) fn try_edit(
                 };
                 let look = look
                     .as_deref()
-                    .map(|l| vidcut_edit::ops::looks::title_look(env, l))
+                    .map(|l| {
+                        vidcut_edit::ops::looks::title_look(
+                            env.looks(vidcut_settings::looks::LookKind::Titles),
+                            l,
+                        )
+                    })
                     .transpose()?;
                 let base = match &look {
                     Some(l) => l.on(text),
@@ -907,7 +918,12 @@ pub(super) fn try_edit(
                     look: change
                         .look
                         .as_deref()
-                        .map(|l| vidcut_edit::ops::looks::title_look(env, l))
+                        .map(|l| {
+                            vidcut_edit::ops::looks::title_look(
+                                env.looks(vidcut_settings::looks::LookKind::Titles),
+                                l,
+                            )
+                        })
                         .transpose()?,
                     line: change.line,
                 };

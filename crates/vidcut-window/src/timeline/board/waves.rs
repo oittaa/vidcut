@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::sync::{Arc, Weak};
 
 use bytemuck::{Pod, Zeroable};
-use vidcut_project::lru::Uncapped;
+use vidcut_base::lru::Uncapped;
 use vidcut_project::waveform::Waveform;
 
 use super::gpu::{Gpu, Store};

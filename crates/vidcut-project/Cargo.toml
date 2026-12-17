@@ -7,7 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-vidcut-log.workspace = true
+vidcut-base.workspace = true
+vidcut-system.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
@@ -16,15 +17,12 @@ hashbrown.workspace = true
 libc.workspace = true
 sha2.workspace = true
 roxmltree.workspace = true
-toml.workspace = true
 unicode-segmentation.workspace = true
 unicode-general-category.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

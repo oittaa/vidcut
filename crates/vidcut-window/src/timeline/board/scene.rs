@@ -6,8 +6,8 @@ use std::sync::Arc;
 use vidcut_project::model::{SheetId, Timed, TimelineId};
 
 use bytemuck::{Pod, Zeroable};
+use vidcut_base::lru::Lru;
 use vidcut_project::keyframes::is_repeated;
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     Changed, Clip, ClipAudio, ClipId, ClipNo, Compound, Media, MediaId, MediaPool, OnRow, Order,
     Project, RowNo, TrackKind, TrackView, Tracks,

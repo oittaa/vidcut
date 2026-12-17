@@ -1,6 +1,6 @@
-use crate::error::{Error, Result};
 use crate::model::SheetId;
 use crate::model::{Clip, Project};
+use vidcut_base::error::{Error, Result};
 
 fn pictured(p: &Project, sheet_id: &SheetId, c: &Clip) -> bool {
     !c.video

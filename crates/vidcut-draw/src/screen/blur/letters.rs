@@ -1,5 +1,5 @@
+use vidcut_base::lru::ByBytes;
 use vidcut_plan::place::Inking;
-use vidcut_project::lru::ByBytes;
 use vidcut_project::model::{ImageEdges, ImageSampling};
 
 use super::super::{Gpu, begin};

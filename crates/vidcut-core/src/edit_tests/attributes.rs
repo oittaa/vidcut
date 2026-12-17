@@ -503,7 +503,7 @@ fn empty_register_flags_clear_target_without_fallback_and_reject_invalid_flag() 
         Some(&["Blue".into()]),
     )
     .unwrap_err();
-    assert_eq!(err.code, vidcut_project::error::ErrorCode::InvalidEdit);
+    assert_eq!(err.code, vidcut_base::error::ErrorCode::InvalidEdit);
     assert_eq!(p.media(MediaId::new(1)).unwrap().flags, vec!["blue"]);
 
     let p_sheet = &p.open_sheet();

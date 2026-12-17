@@ -7,9 +7,9 @@ use rusqlite::Connection;
 use crate::editor::{Editor, Moved};
 use crate::history::{self, Added, HistoryMeta};
 use crate::store::{FileId, Store, Unsaved, open_conn, query_data_version, settle, sqlite_err};
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::model::Project;
-use vidcut_project::threads::{Work, spawn};
+use vidcut_system::threads::{Work, spawn};
 
 struct Edits {
     no: u64,

@@ -116,7 +116,7 @@ fn pool() -> &'static Pool {
                 .name(format!("{name}-{i}"))
                 .spawn(move || {
                     if job {
-                        vidcut_project::threads::lowest_priority();
+                        vidcut_system::threads::lowest_priority();
                     }
                     work(pool)
                 });
@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn a_thread_that_yields_to_players_works_for_a_job() {
         let job = std::thread::spawn(|| {
-            vidcut_project::threads::Work::Job.begin();
+            vidcut_system::threads::Work::Job.begin();
             threads_for(Reading::Stream)
         });
         assert_eq!(

@@ -110,7 +110,7 @@ impl super::Network for Engine {
 fn with_engine<T>(run: impl FnOnce(&Gpu, &model::Model) -> Result<T>) -> Result<T> {
     ENGINE.with(|e| {
         if e.model.is_none() {
-            let dir = vidcut_project::dirs::models();
+            let dir = vidcut_system::dirs::models();
             get_ready(&dir, false)?;
             let path = |i: usize| dir.join(FILES[i].name);
             let (dit, lq, decoder, prompt) = (path(0), path(1), path(2), path(3));

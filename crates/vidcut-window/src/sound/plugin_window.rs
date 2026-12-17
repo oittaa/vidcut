@@ -9,7 +9,7 @@ use eframe::egui::{self, RichText};
 use serde_json::json;
 use vidcut_project::model::{AudioPlugin, ClipId, Insert, PluginFormat, Project};
 use vidcut_project::plugins::{CATEGORIES, PluginCatalog, PluginInfo, PluginParamInfo};
-use vidcut_project::preferences::AudioPluginPrefs;
+use vidcut_settings::preferences::AudioPluginPrefs;
 
 use super::inserts::CopiedEffect;
 use crate::bridge::Answer;

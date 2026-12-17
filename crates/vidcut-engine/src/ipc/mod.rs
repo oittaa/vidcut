@@ -7,8 +7,8 @@ use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{Envelope, ProjectCommand, RegisterScope, Request};
-use vidcut_project::{Error, ErrorCode, Result};
 
 pub use registry::Instance;
 
@@ -64,7 +64,7 @@ pub fn run(
             result
         }
         Route::Instance(instance) => {
-            let project = project.and_then(|p| vidcut_project::dirs::canonical(p).ok());
+            let project = project.and_then(|p| vidcut_system::dirs::canonical(p).ok());
             client::call(
                 &instance.socket,
                 &envelope,
@@ -103,7 +103,7 @@ pub fn route(project: Option<&Path>, options: &RouteOptions, request: &Request) 
     let live = request.is_live();
     let instances = registry::list();
     if let Some(project) = project {
-        let want = vidcut_project::dirs::canonical(project).ok();
+        let want = vidcut_system::dirs::canonical(project).ok();
         if let Some(i) = instances
             .iter()
             .find(|i| i.project.is_some() && i.project.as_deref() == want.as_deref())
@@ -152,7 +152,7 @@ fn registers_route(
     }
     let instances = registry::list();
     if let Some(project) = project {
-        let want = vidcut_project::dirs::canonical(project).ok();
+        let want = vidcut_system::dirs::canonical(project).ok();
         return match instances
             .iter()
             .find(|i| i.project.is_some() && i.project.as_deref() == want.as_deref())

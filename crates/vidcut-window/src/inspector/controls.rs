@@ -15,7 +15,6 @@ use std::ops::RangeInclusive;
 use std::time::Instant;
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
-use vidcut_project::looks::LookKind;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease,
     EbuLevel, Effect, EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture,
@@ -24,6 +23,7 @@ use vidcut_project::model::{
 use vidcut_project::model::{CueId, SheetId};
 use vidcut_project::place::{crop_unit, mapped};
 use vidcut_project::time::TimeSpec;
+use vidcut_settings::looks::LookKind;
 
 use super::fields::{Direction, FIELD_WIDTH, Field, Key, Part, Shape};
 use vidcut_project::lookup;
@@ -282,7 +282,7 @@ impl Inspector {
         self.adding_title = None;
     }
 
-    pub(crate) fn looks(&mut self, kind: LookKind) -> &[vidcut_project::looks::Look] {
+    pub(crate) fn looks(&mut self, kind: LookKind) -> &[vidcut_settings::looks::Look] {
         self.looks.of(kind)
     }
 

@@ -5,7 +5,92 @@ use crate::lookup::clip_markers;
 use crate::model::{
     Clip, ClipId, Marker, MarkerId, MediaId, Project, Timed, TrackKind, TransitionId,
 };
-use crate::preferences::IndexColumn;
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// A column of the Edit Index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexColumn {
+    /// `#`: the number of the event.
+    Number,
+    /// `V`: the track.
+    Track,
+    /// `C`: C for a clip, D for a transition.
+    Kind,
+    /// `Dur`: the frames of a transition.
+    Frames,
+    SourceIn,
+    SourceOut,
+    RecordDuration,
+    RecordIn,
+    RecordOut,
+    Name,
+    /// The first frame of the media of the clip.
+    SourceStart,
+    /// The end of the media of the clip.
+    SourceEnd,
+    /// The length of the media of the clip.
+    SourceDuration,
+    Codec,
+    SourceFps,
+    Resolution,
+    /// The colors of the flags of the clip, then those of the markers in it.
+    Color,
+    /// The notes of the markers in the clip: those of its media, then
+    /// those of the timeline.
+    Notes,
+    /// The keywords of the markers in the clip.
+    MarkerKeywords,
+}
+
+impl IndexColumn {
+    pub const ALL: [IndexColumn; 19] = [
+        IndexColumn::Number,
+        IndexColumn::Track,
+        IndexColumn::Kind,
+        IndexColumn::Frames,
+        IndexColumn::SourceIn,
+        IndexColumn::SourceOut,
+        IndexColumn::RecordDuration,
+        IndexColumn::RecordIn,
+        IndexColumn::RecordOut,
+        IndexColumn::Name,
+        IndexColumn::SourceStart,
+        IndexColumn::SourceEnd,
+        IndexColumn::SourceDuration,
+        IndexColumn::Codec,
+        IndexColumn::SourceFps,
+        IndexColumn::Resolution,
+        IndexColumn::Color,
+        IndexColumn::Notes,
+        IndexColumn::MarkerKeywords,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            IndexColumn::Number => "#",
+            IndexColumn::Track => "V",
+            IndexColumn::Kind => "C",
+            IndexColumn::Frames => "Dur",
+            IndexColumn::SourceIn => "Source In",
+            IndexColumn::SourceOut => "Source Out",
+            IndexColumn::RecordDuration => "Record Duration",
+            IndexColumn::RecordIn => "Record In",
+            IndexColumn::RecordOut => "Record Out",
+            IndexColumn::Name => "Name",
+            IndexColumn::SourceStart => "Source Start",
+            IndexColumn::SourceEnd => "Source End",
+            IndexColumn::SourceDuration => "Source Duration",
+            IndexColumn::Codec => "Codec",
+            IndexColumn::SourceFps => "Source FPS",
+            IndexColumn::Resolution => "Resolution",
+            IndexColumn::Color => "Color",
+            IndexColumn::Notes => "Notes",
+            IndexColumn::MarkerKeywords => "Marker Keywords",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct IndexRow {

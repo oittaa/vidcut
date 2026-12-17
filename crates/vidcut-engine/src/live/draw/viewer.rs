@@ -7,11 +7,13 @@ use vidcut_bridge::{
     Capture, Card, Drawn, Opened, PlayerStats, Shots, Target, ViewerStats, Wake, Wanted, WipeSource,
 };
 use vidcut_project::image::Image;
-use vidcut_project::threads::Work;
+use vidcut_system::threads::Work;
 
 use super::{Cells, SyncSound};
 use crate::live::Presented;
 use crate::live::stats;
+use vidcut_base::lru::{ByBytes, Lru};
+use vidcut_base::{Error, ErrorCode};
 use vidcut_commands::ViewerBackground;
 use vidcut_draw::screen::{
     self, Gpu, Lut, Screen, ShotsShown, WipeOverlay, WipeStill, wipe_still_from_floats,
@@ -21,10 +23,9 @@ use vidcut_media::hw::GpuPictures;
 use vidcut_plan::render::{Placed, VideoPiece};
 use vidcut_play::export::renderer::Finish;
 use vidcut_play::player::Player;
-use vidcut_project::lru::{ByBytes, Lru};
 use vidcut_project::model::{GroupRow, MediaId, Project, TimelineSpace};
-use vidcut_project::preferences::Scope;
-use vidcut_project::{Error, ErrorCode, playback};
+use vidcut_project::playback;
+use vidcut_settings::preferences::Scope;
 
 type Engine = Arc<Player>;
 
@@ -130,13 +131,12 @@ impl Viewer {
         let gpu = Arc::new(OnceLock::new());
         let (s, made, passes) = (shared.clone(), gpu.clone(), gate.clone());
         let (device, queue) = (card.device.clone(), card.queue.clone());
-        let thread =
-            vidcut_project::threads::spawn("vidcut-viewer", Work::Interactive, move || {
-                let gpu = made.get_or_init(|| Gpu::new(&device, &queue).behind(passes));
-                wake();
-                run(&s, gpu, &*wake)
-            })
-            .ok();
+        let thread = vidcut_system::threads::spawn("vidcut-viewer", Work::Interactive, move || {
+            let gpu = made.get_or_init(|| Gpu::new(&device, &queue).behind(passes));
+            wake();
+            run(&s, gpu, &*wake)
+        })
+        .ok();
         Self {
             handle: ViewerHandle {
                 shared,
@@ -239,9 +239,9 @@ impl Drop for Viewer {
             started.elapsed().as_secs_f64() * 1000.0
         );
         if let Some(engine) = engine {
-            let _ = vidcut_project::threads::closing(
+            let _ = vidcut_system::threads::closing(
                 "vidcut-viewer-close",
-                vidcut_project::threads::Work::Interactive,
+                vidcut_system::threads::Work::Interactive,
                 move || {
                     let started = Instant::now();
                     drop(engine);
@@ -364,7 +364,7 @@ impl WipeStills {
                 }
                 self.loading = Some(key.clone());
                 let (path, sender, wake) = (path.clone(), self.sender.clone(), Arc::clone(shared));
-                let started = vidcut_project::threads::spawn("vidcut-wipe", Work::Job, move || {
+                let started = vidcut_system::threads::spawn("vidcut-wipe", Work::Job, move || {
                     let decoded = vidcut_media::decode::exr_floats(&path).ok();
                     let _ = sender.send((key, decoded));
                     wake.change(|_| {});
@@ -398,7 +398,7 @@ impl WipeStills {
                     self.loading = Some(key.clone());
                     let (f, sender, wake) = (f.clone(), self.sender.clone(), Arc::clone(shared));
                     let started =
-                        vidcut_project::threads::spawn("vidcut-wipe", Work::Job, move || {
+                        vidcut_system::threads::spawn("vidcut-wipe", Work::Job, move || {
                             let decoder = crate::preferences::gpu_decoding().own_decoder();
                             let finish = Finish {
                                 colors: f.colors,

@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::json;
 use vidcut_commands::{Page, PoolMode, PoolSort, ViewerMode};
 use vidcut_project::model::{Compound, CompoundTarget, Media, MediaId, Project, TimelineId};
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use super::workspace::{Workspace, dim, fit};
 use super::{theme, tiles};
@@ -445,7 +445,7 @@ fn boxed(selected: &[MediaId], inside: Vec<MediaId>, toggle: bool) -> Vec<MediaI
 }
 
 fn strip_path() -> std::path::PathBuf {
-    vidcut_project::dirs::config().join("pool.json")
+    vidcut_system::dirs::config().join("pool.json")
 }
 
 fn strip_kept() -> bool {
@@ -3213,7 +3213,7 @@ impl crate::pool::PoolUi {
             && std::fs::create_dir_all(dir).is_ok()
         {
             let text = json!({ "metadata": on }).to_string();
-            let _ = vidcut_project::temp::write(&strip_path(), text.as_bytes());
+            let _ = vidcut_system::temp::write(&strip_path(), text.as_bytes());
         }
     }
 

@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use vidcut_base::{Error, Result};
 use vidcut_commands::{Client, ClientKind, Envelope, Request};
 use vidcut_core::store::Store;
+use vidcut_project::Project;
 use vidcut_project::model::Settings;
-use vidcut_project::{Error, Project, Result};
 
 use vidcut_engine::ipc::{self, RouteOptions};
 
@@ -151,9 +152,9 @@ pub fn serve(project: Option<PathBuf>, options: RouteOptions) -> Result<()> {
                 let params = message["params"].clone();
                 let cancel = Arc::new(AtomicBool::new(false));
                 state.lock_running().insert(id.to_string(), cancel.clone());
-                let call = vidcut_project::threads::spawn(
+                let call = vidcut_system::threads::spawn(
                     "vidcut-mcp-call",
-                    vidcut_project::threads::Work::Interactive,
+                    vidcut_system::threads::Work::Interactive,
                     move || {
                         let call = || state.call(&params, &cancel, &out);
                         let result = catch_unwind(AssertUnwindSafe(call)).unwrap_or_else(|_| {

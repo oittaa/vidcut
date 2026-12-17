@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
-use vidcut_project::threads::Work;
+use vidcut_system::threads::Work;
 
 use vidcut_media::error::{Error, Result};
 

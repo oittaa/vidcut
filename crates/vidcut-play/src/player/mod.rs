@@ -72,7 +72,7 @@ pub struct Config {
     pub on_picture: Option<Arc<dyn Fn() + Send + Sync>>,
     pub hardware: bool,
     pub gpu_pictures: vidcut_media::hw::GpuPictures,
-    pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
+    pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
 }
 
 impl Default for Config {
@@ -83,7 +83,7 @@ impl Default for Config {
             on_picture: None,
             hardware: false,
             gpu_pictures: Vec::new(),
-            shuttle_audio: vidcut_project::preferences::ShuttleAudio::default(),
+            shuttle_audio: vidcut_project::playback::ShuttleAudio::default(),
         }
     }
 }
@@ -150,7 +150,7 @@ pub(crate) struct Control {
     pub previews: Previews,
     pub(crate) trims_gen: u64,
     pub muted: bool,
-    pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
+    pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
     scrubbing: bool,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
@@ -247,7 +247,7 @@ pub(crate) struct AudioSnap {
     pub previews: Previews,
     pub(crate) trims_gen: u64,
     pub muted: bool,
-    pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
+    pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
     pub bounds: Option<(i64, i64)>,
@@ -1003,7 +1003,7 @@ impl Player {
         });
     }
 
-    pub fn set_shuttle_audio(&self, mode: vidcut_project::preferences::ShuttleAudio) {
+    pub fn set_shuttle_audio(&self, mode: vidcut_project::playback::ShuttleAudio) {
         if self.shared.control().shuttle_audio == mode {
             return;
         }
@@ -1442,7 +1442,7 @@ impl Drop for Player {
             }
         }
         if let Some(windows) = lock(&self.shared.windows).take() {
-            vidcut_project::threads::leave(windows);
+            vidcut_system::threads::leave(windows);
         }
         let at = Instant::now();
         lock(&self.output).take();

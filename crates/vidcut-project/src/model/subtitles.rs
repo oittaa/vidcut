@@ -711,12 +711,12 @@ impl Subtitles {
         SubtitleTrack::all_named(&self.tracks)
     }
 
-    pub fn read(named: Vec<NamedSubtitleTrack>) -> crate::error::Result<Self> {
+    pub fn read(named: Vec<NamedSubtitleTrack>) -> vidcut_base::error::Result<Self> {
         let mut out = Self::default();
         for (at, t) in named.into_iter().enumerate() {
             let want = SubtitleTrack::place(at);
             if t.id != want {
-                return Err(crate::error::Error::invalid(format!(
+                return Err(vidcut_base::error::Error::invalid(format!(
                     "track {} should be {want}",
                     t.id
                 )));

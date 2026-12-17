@@ -63,7 +63,7 @@ pub(crate) struct Player {
     scrubbing: bool,
     decoding: crate::preferences::GpuDecoding,
     audio_device: Option<String>,
-    shuttle_audio: vidcut_project::preferences::ShuttleAudio,
+    shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     plays_on: PlaysOn,
     pub(crate) audio_error: Option<String>,
     subtitles: [Option<vidcut_project::playback::SubtitleView>; 2],
@@ -684,7 +684,7 @@ impl Player {
 
     pub(crate) fn follow_shuttle_audio(
         &mut self,
-        mode: vidcut_project::preferences::ShuttleAudio,
+        mode: vidcut_settings::preferences::ShuttleAudio,
     ) -> bool {
         if self.shuttle_audio == mode {
             return false;

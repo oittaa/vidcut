@@ -56,15 +56,15 @@ impl bridge::Renderer for Port {
     fn quit(&self) {
         self.push(UiTask::Quit);
         if let Some(session) = self.session.get().cloned() {
-            let _ = vidcut_project::threads::spawn(
+            let _ = vidcut_system::threads::spawn(
                 "vidcut-quit",
-                vidcut_project::threads::Work::Interactive,
+                vidcut_system::threads::Work::Interactive,
                 move || {
                     std::thread::sleep(QUIT_PATIENCE);
                     vidcut_log::warn!("the window didn't close; quitting without it");
                     session.shutdown_and_wait(Duration::from_secs(5));
-                    vidcut_project::threads::join_closing();
-                    vidcut_project::threads::exit_now(0);
+                    vidcut_system::threads::join_closing();
+                    vidcut_system::threads::exit_now(0);
                 },
             );
         }
@@ -315,8 +315,8 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.window.flush();
         self.ws.flush();
-        vidcut_project::threads::end_within(EXIT_PATIENCE);
-        vidcut_project::threads::ending("the session");
+        vidcut_system::threads::end_within(EXIT_PATIENCE);
+        vidcut_system::threads::ending("the session");
         self.viewer.engine.gate(true);
         let started = std::time::Instant::now();
         self.ws.live.shutdown();
@@ -327,6 +327,6 @@ impl eframe::App for App {
             "the session ended in {:.0} ms",
             started.elapsed().as_secs_f64() * 1000.0
         );
-        vidcut_project::threads::ending("the window and its app");
+        vidcut_system::threads::ending("the window and its app");
     }
 }

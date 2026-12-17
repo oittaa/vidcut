@@ -84,7 +84,7 @@ comments=$(
       if (!is_lead && !is_trail) next
       f = FILENAME; n = FNR
       if (t ~ /^[ \t]*\/\/ SAFETY: [^ \t]/) next
-      if (f ~ /^crates\/vidcut-(project|plan)\/src\/(analysis|automation|camera_raw|composition|duck|error|export|fades|grade|looks|nesting|pace|sound_sets|speech|tape|model(\/[a-z_]+)?|preferences|render(\/[a-z_]+)?)[.]rs$|^crates\/vidcut-commands\/src\/(protocol|(area|types)\/[a-z_]+)[.]rs$/ && f !~ /test/ && t ~ /^[ \t]*\/\/\/( |$)/) next
+      if (f ~ /^crates\/vidcut-base\/src\/error[.]rs$|^crates\/vidcut-settings\/src\/(dynamics|layouts|looks|preferences|presets)[.]rs$|^crates\/vidcut-project\/src\/(analysis|automation|camera_raw|composition|duck|export|fades|grade|lookup\/index|nesting|pace|playback|render_cache|scopes|sound_sets|speech|tape|model(\/[a-z_]+)?)[.]rs$|^crates\/vidcut-plan\/src\/render(\/[a-z_]+)?[.]rs$|^crates\/vidcut-commands\/src\/(protocol|(area|types)\/[a-z_]+)[.]rs$/ && f !~ /test/ && t ~ /^[ \t]*\/\/\/( |$)/) next
       if (t ~ /^[ \t]*\/\/\/ # Safety$/) { sf = f; sn = n; next }
       if (f == sf && n == sn + 1 && t ~ /^[ \t]*\/\/\/ /) next
       printf "%s:%d:%s\n", f, n, t
@@ -104,7 +104,7 @@ resolve_refs=$(
   LC_ALL=C xargs awk '
     {
       f = FILENAME; n = FNR; line = $0
-      if (f ~ /^crates\/vidcut-(project|edit|core)\/src\/(otio(\/.*)?|otio_json|clip_effects|key_file)\.rs$/) next
+      if (f ~ /^crates\/vidcut-(project|edit|core)\/src\/(otio(\/.*)?|otio_json|clip_effects)\.rs$/ || f == "crates/vidcut-settings/src/key_file.rs") next
       low = tolower(line)
       if (line ~ /(^|[^A-Za-z0-9_])Resolve([^A-Za-z0-9_]|$)/) {
         printf "%s:%d: forbidden editor name: %s\n", f, n, line
@@ -200,18 +200,25 @@ dep_err=$(
   LC_ALL=C awk '
     BEGIN {
       may["vidcut-log"] = ""
-      may["vidcut-project"] = "log"
-      may["vidcut-plan"] = may["vidcut-commands"] = "project"
-      may["vidcut-edit"] = may["vidcut-bridge"] = "project|commands"
-      may["vidcut-core"] = "project|plan|commands|edit"
-      may["vidcut-media"] = "log|project|plan"
-      may["vidcut-ai"] = may["vidcut-draw"] = "log|project|plan|media"
-      may["vidcut-play"] = "log|project|plan|media|ai|draw"
-      may["vidcut-window"] = "log|project|commands|bridge"
-      may["vidcut-engine"] = "log|project|plan|commands|edit|bridge|core|media|ai|draw|play"
-      no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap"
-      no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal"
-      no["vidcut-window"] = "clap|ffmpeg-next|cpal"
+      may["vidcut-base"] = ""
+      may["vidcut-system"] = "base|log"
+      may["vidcut-project"] = "base|log|system" # system: steps 14, 18, 19
+      may["vidcut-settings"] = "base|log|project|system" # system: step 18
+      may["vidcut-plan"] = "base|log|project|system" # system: step 19
+      may["vidcut-commands"] = "base|log|project|settings"
+      may["vidcut-edit"] = "base|log|project|settings|commands|system" # system: steps 14, 18
+      may["vidcut-bridge"] = "base|log|project|settings|commands"
+      may["vidcut-core"] = "base|log|system|project|settings|plan|commands|edit" # crate goes in step 15
+      may["vidcut-media"] = "base|log|system|project|plan" # plan: step 24
+      may["vidcut-ai"] = "base|log|system|project|plan|media" # plan: step 25
+      may["vidcut-draw"] = "base|log|system|project|plan|media"
+      may["vidcut-play"] = "base|log|system|project|plan|media|ai|draw" # ai, draw: steps 24, 25
+      may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: steps 18, 26
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|core|media|ai|draw|play" # core: step 15
+      no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
+      no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal|toml"
+      no["vidcut-window"] = "clap|ffmpeg-next|cpal|toml"
+      no["vidcut-settings"] = "ffmpeg-next|wgpu|eframe|egui|cpal"
     }
     FNR == 1 { split(FILENAME, path, "/"); part = path[2]; dev = 0 }
     /^\[/ { dev = ($0 ~ /dev-dependencies/) }
@@ -219,7 +226,7 @@ dep_err=$(
     {
       uses = $0
       sub(/[ \t.=].*/, "", uses)
-      others = (part in no) ? no[part] : "ffmpeg-next|wgpu|eframe|egui|cpal"
+      others = (part in no) ? no[part] : "ffmpeg-next|wgpu|eframe|egui|cpal|toml"
       if (uses ~ /^vidcut(-|$)/ ? uses !~ ("^vidcut-(" may[part] ")$") : uses ~ ("^(" others ")$"))
         printf "%s:%d: %s must not depend on %s\n", FILENAME, FNR, part, uses
     }' crates/*/Cargo.toml
@@ -414,7 +421,7 @@ thread_err=$(
     /^#\[cfg\(test\)\]/ { tests = 1 }
     tests { next }
     FILENAME ~ /\/examples\// { next }
-    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|commands)\// && FILENAME != "crates/vidcut-project/src/threads.rs" {
+    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|commands)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
       if ($0 ~ /thread::(spawn|Builder::new)([^A-Za-z0-9_]|$)/) {
         printf "%s:%d: must spawn threads via threads::spawn or threads::scoped: %s\n", FILENAME, FNR, $0
       }
@@ -455,7 +462,7 @@ static_cache_err=$(
     }
     function check_buf() {
       if (buf ~ /(Mutex|RwLock)/ && buf ~ /(HashMap|BTreeMap)</) {
-        printf "%s:%d: static mutable map forbidden (use vidcut_project::lru::Lru or ByBytes): %s\n", FILENAME, start, buf
+        printf "%s:%d: static mutable map forbidden (use vidcut_base::lru::Lru or ByBytes): %s\n", FILENAME, start, buf
       }
       buf = ""
     }' < "$tmp_check/rs_files"

@@ -31,7 +31,7 @@ mod window;
 mod workspace;
 
 use eframe::egui;
-use vidcut_project::{Error, ErrorCode, Result};
+use vidcut_base::{Error, ErrorCode, Result};
 
 pub type Wrap =
     Box<dyn FnOnce(Box<dyn eframe::App>, bridge::Bridge) -> Box<dyn eframe::App> + 'static>;
@@ -92,11 +92,11 @@ pub fn run(start: bridge::Start, wrap: Wrap) -> Result<()> {
                 .map_err(Into::into)
         }),
     );
-    vidcut_project::threads::ending("the closing threads");
-    vidcut_project::threads::join_closing();
-    vidcut_project::threads::ending("the process's exit");
+    vidcut_system::threads::ending("the closing threads");
+    vidcut_system::threads::join_closing();
+    vidcut_system::threads::ending("the process's exit");
     if ran.is_ok() {
-        vidcut_project::threads::exit_now(0);
+        vidcut_system::threads::exit_now(0);
     }
     ran.map_err(|e| {
         #[cfg(all(unix, not(target_os = "macos")))]

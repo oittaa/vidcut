@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::error::{Error, Result};
 use crate::model::ImageSequence;
+use vidcut_base::error::{Error, Result};
 
 pub const MEDIA_TYPES: &[&str] = &[
     "mp4", "mov", "mkv", "webm", "avi", "mxf", "m4v", "ts", "mts", "m2ts", "mpg", "mpeg", "vob",
@@ -100,8 +100,8 @@ impl Folder {
 }
 
 pub fn read(dir: &Path) -> Result<Folder> {
-    let path =
-        crate::dirs::canonical(dir).map_err(|e| Error::media(format!("{}: {e}", dir.display())))?;
+    let path = vidcut_system::dirs::canonical(dir)
+        .map_err(|e| Error::media(format!("{}: {e}", dir.display())))?;
     if !path.is_dir() {
         return Err(Error::usage(format!(
             "{} is not a folder; add files with media.add",
@@ -131,7 +131,7 @@ fn dir_id(path: &Path) -> Option<DirId> {
 
 #[cfg(not(unix))]
 fn dir_id(path: &Path) -> Option<DirId> {
-    crate::dirs::canonical(path).ok()
+    vidcut_system::dirs::canonical(path).ok()
 }
 
 fn read_in(path: PathBuf, above: &mut Vec<DirId>) -> Folder {

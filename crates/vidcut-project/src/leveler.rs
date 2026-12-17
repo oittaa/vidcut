@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 
-use crate::error::{Error, Result};
 use crate::model::{DialogueLeveler, LevelerPreset, TrackFormat};
 use crate::sound_sets::DialogueLevelerSet;
+use vidcut_base::error::{Error, Result};
 
 mod track;
 

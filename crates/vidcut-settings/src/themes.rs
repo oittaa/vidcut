@@ -1,11 +1,11 @@
 pub mod omarchy;
 
-use crate::dirs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use vidcut_system::dirs;
 
-use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
+use vidcut_base::{Error, Result};
 
 pub const DEFAULT: &str = "classic";
 
@@ -450,7 +450,7 @@ pub fn import(path: &Path, look: &Look, dry_run: bool) -> Result<String> {
     let to = user_path(&name);
     if !dry_run && std::fs::canonicalize(path).ok() != std::fs::canonicalize(&to).ok() {
         std::fs::create_dir_all(dir())
-            .and_then(|()| crate::temp::write(&to, text.as_bytes()))
+            .and_then(|()| vidcut_system::temp::write(&to, text.as_bytes()))
             .map_err(|e| Error::internal(format!("{}: {e}", to.display())))?;
     }
     Ok(name)

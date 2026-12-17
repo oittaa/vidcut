@@ -4,8 +4,8 @@ use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::TimelineId;
 
+use vidcut_base::error::Result;
 use vidcut_project::conform::{self, Rates};
-use vidcut_project::error::Result;
 use vidcut_project::model::TrackView;
 use vidcut_project::model::Tracks;
 use vidcut_project::model::{

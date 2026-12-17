@@ -6,8 +6,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::area::{ExportCommand, ProjectCommand, Request};
+use vidcut_base::{Error, ErrorCode};
 use vidcut_project::model::ChangedId;
-use vidcut_project::{Error, ErrorCode};
 
 /// One value or a list (`"c1"` or `["c1", "c2"]`).
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -56,7 +56,7 @@ pub mod or_blank {
     use std::str::FromStr;
 
     use serde::{Deserialize, Deserializer, Serializer, de};
-    use vidcut_project::Error;
+    use vidcut_base::Error;
 
     pub fn serialize<T: Display, S: Serializer>(
         value: &Option<Option<T>>,
@@ -206,7 +206,7 @@ fn unreadable(method: &str, e: &serde_json::Error) -> Error {
     }
 }
 
-fn batch(params: serde_json::Value) -> vidcut_project::Result<Request> {
+fn batch(params: serde_json::Value) -> vidcut_base::Result<Request> {
     let Batch { commands, label } =
         serde_json::from_value(params).map_err(|e| unreadable("apply", &e))?;
     let commands = commands
@@ -226,7 +226,7 @@ fn batch(params: serde_json::Value) -> vidcut_project::Result<Request> {
     Ok(Request::Project(ProjectCommand::Apply { commands, label }))
 }
 
-fn batched(command: serde_json::Value) -> vidcut_project::Result<Request> {
+fn batched(command: serde_json::Value) -> vidcut_base::Result<Request> {
     let envelope = Envelope::from_json(command)?;
     if envelope.if_rev.is_some() || envelope.dry_run {
         return Err(Error::usage(
@@ -251,7 +251,7 @@ impl Request {
     pub fn from_parts(
         method: &str,
         params: Option<serde_json::Value>,
-    ) -> vidcut_project::Result<Self> {
+    ) -> vidcut_base::Result<Self> {
         let Some(known) = method_params().get(method) else {
             return Err(Error::usage(format!(
                 "unknown method {method:?}; see `vidcut schema`"
@@ -380,10 +380,10 @@ impl Envelope {
         self
     }
 
-    pub fn check_rev(&self, rev: u64) -> vidcut_project::Result<()> {
+    pub fn check_rev(&self, rev: u64) -> vidcut_base::Result<()> {
         match self.if_rev {
             Some(want) if want != rev && !self.request.is_projectless() => {
-                Err(vidcut_project::Error::conflict(format!(
+                Err(vidcut_base::Error::conflict(format!(
                     "project is at revision {rev}, not {want}; re-read it and retry"
                 )))
             }
@@ -391,7 +391,7 @@ impl Envelope {
         }
     }
 
-    pub fn from_json(value: serde_json::Value) -> vidcut_project::Result<Self> {
+    pub fn from_json(value: serde_json::Value) -> vidcut_base::Result<Self> {
         let serde_json::Value::Object(mut obj) = value else {
             return Err(Error::usage(
                 "a request must be a JSON object with \"method\"",

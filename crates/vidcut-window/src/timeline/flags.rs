@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use vidcut_commands::ViewerMode;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, Project};
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use crate::shortcuts::Fired;
 use crate::theme;

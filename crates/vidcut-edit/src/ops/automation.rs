@@ -3,8 +3,8 @@ use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
+use vidcut_base::error::{Error, Result};
 use vidcut_project::automation::{Automation, CopiedControl, CopiedLine, Param, Point};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::automation::{
     Lift, Strip, keep_point, moving, nudged, shift_range, span, trimmed, with_drawn,
 };

@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 
 use crate::cuda::CudaDevice;
 use crate::hw::Kind;

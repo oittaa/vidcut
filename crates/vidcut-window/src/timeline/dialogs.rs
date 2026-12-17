@@ -10,7 +10,7 @@ use std::time::Duration;
 use vidcut_commands::{EditTool, Page, ViewerMode};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, ClipRetime, MarkerId, Project, TrackKind, TrackView};
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{
     BORING_SECS, EditSel, JUMP_FRAMES, Side, ZOOM, audio_points, closest_cut, linked_edits,

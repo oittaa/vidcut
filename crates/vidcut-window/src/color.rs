@@ -17,7 +17,7 @@ mod window_tracker;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ScopePictures {
-    pub(crate) textures: Vec<(vidcut_project::preferences::Scope, eframe::egui::TextureId)>,
+    pub(crate) textures: Vec<(vidcut_settings::preferences::Scope, eframe::egui::TextureId)>,
     pub(crate) colors: vidcut_project::model::TimelineSpace,
 }
 

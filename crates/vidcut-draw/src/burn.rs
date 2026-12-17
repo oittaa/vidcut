@@ -11,7 +11,7 @@ use cosmic_text::{
 };
 use unicode_properties::{EmojiStatus, UnicodeEmoji};
 use unicode_script::{Script, UnicodeScript};
-use vidcut_project::lru::{ByBytes, Lru};
+use vidcut_base::lru::{ByBytes, Lru};
 use vidcut_project::model::{
     Place, ProjectFont, SubtitleAlign, SubtitleStyle, TextStroke, Title, TitleAlign, TitleBlock,
     TitleCase, TitleKind, TitlePart, TitleShadow, TitleStyle,

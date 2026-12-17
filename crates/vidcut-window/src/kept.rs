@@ -12,7 +12,7 @@ use eframe::egui::{
     self, Context, Event, Id, LayerId, Mesh, Pos2, Rect, Sense, Shape, TextureId, ViewportId,
     WidgetRect,
 };
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 
 use super::workspace::Workspace;
 use crate::bridge::Snapshot;

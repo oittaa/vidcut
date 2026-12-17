@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 use vidcut_project::model::{AudioPlugin, PluginFormat};
 use vidcut_project::plugins::{
     FailedPlugin, PluginCatalog, PluginInfo, PluginParamInfo, ScannedFile, default_paths,
@@ -167,7 +167,7 @@ fn walk_plugins(
     seen: &mut HashSet<PathBuf>,
     out: &mut Vec<(PluginFormat, PathBuf)>,
 ) {
-    let Ok(real) = vidcut_project::dirs::canonical(dir) else {
+    let Ok(real) = vidcut_system::dirs::canonical(dir) else {
         return;
     };
     if !seen.insert(real) {

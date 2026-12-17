@@ -229,9 +229,9 @@ impl vidcut_bridge::Cells for Cells {
         if cells.is_empty() {
             return;
         }
-        let _ = vidcut_project::threads::closing(
+        let _ = vidcut_system::threads::closing(
             "vidcut-two-up-close",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let started = Instant::now();
                 drop(cells);

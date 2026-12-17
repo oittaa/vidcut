@@ -11,8 +11,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde_json::Value;
+use vidcut_base::Result;
 use vidcut_commands::{Envelope, Response};
-use vidcut_project::Result;
 
 pub use ask::*;
 pub use jobs::*;

@@ -13,9 +13,9 @@ impl Workers {
         let rx = Arc::new(Mutex::new(rx));
         for i in 0..threads.max(1) {
             let rx = rx.clone();
-            let _ = vidcut_project::threads::spawn(
+            let _ = vidcut_system::threads::spawn(
                 format!("vidcut-worker-{i}"),
-                vidcut_project::threads::Work::Job,
+                vidcut_system::threads::Work::Job,
                 move || {
                     loop {
                         let job = match rx.lock() {

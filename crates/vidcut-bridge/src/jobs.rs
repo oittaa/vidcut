@@ -3,7 +3,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 use serde_json::{Value, json};
-use vidcut_project::Error;
+use vidcut_base::Error;
 use vidcut_project::export::color::ColorChoice;
 use vidcut_project::export::metadata::MetadataChoice;
 use vidcut_project::export::notes::{
@@ -345,10 +345,7 @@ impl JobInfo {
         }
     }
 
-    pub fn ended(
-        &mut self,
-        result: &vidcut_project::Result<vidcut_commands::Response>,
-    ) -> Duration {
+    pub fn ended(&mut self, result: &vidcut_base::Result<vidcut_commands::Response>) -> Duration {
         let active = match self.state {
             JobState::Queued => Duration::ZERO,
             _ => self.active_time_at(Instant::now()),
@@ -367,7 +364,7 @@ impl JobInfo {
                 self.result = Some(r.result.clone());
             }
             Err(e) => {
-                self.state = if e.code == vidcut_project::ErrorCode::Cancelled {
+                self.state = if e.code == vidcut_base::ErrorCode::Cancelled {
                     JobState::Cancelled
                 } else {
                     JobState::Failed

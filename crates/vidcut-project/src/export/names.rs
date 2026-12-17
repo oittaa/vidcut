@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use super::LevelsFrom;
-use crate::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 
 pub const DEFAULT_REEL: &str = "DefaultReelNum";
 

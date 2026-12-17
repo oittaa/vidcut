@@ -1,7 +1,34 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::model::{Cue, SubtitleStyle};
+
+/// How sound plays when shuttling or previewing away from `1x` speed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShuttleAudio {
+    /// Time-domain speech stretching that keeps pitch and clarity for dialogue.
+    #[default]
+    Speech,
+    /// Frequency-domain phase-vocoder stretching suited to music and mixes.
+    Spectral,
+    /// Resampled tape-style playback whose pitch rises and falls with speed.
+    Varispeed,
+}
+
+impl ShuttleAudio {
+    pub const ALL: [Self; 3] = [Self::Speech, Self::Spectral, Self::Varispeed];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Speech => "Speech",
+            Self::Spectral => "Spectral",
+            Self::Varispeed => "Varispeed",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glide {

@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use vidcut_project::disk_cache::{self, Kind};
 use vidcut_project::fingerprint::Origin;
 use vidcut_project::image::Image;
 use vidcut_project::model::Media;
+use vidcut_system::disk_cache::{self, Kind};
 
 pub(crate) const THUMBS: usize = 24;
 
@@ -21,7 +21,10 @@ pub(crate) fn thumbs_file(media: &Media, origin: &Origin, look: &str) -> PathBuf
         .map(|s| format!("-{}", s.count))
         .unwrap_or_default();
     let (w, h) = THUMB_SIZE;
-    Kind::Thumbs.file(origin, &format!("s{THUMBS}-{w}x{h}{pictures}{look}.thumbs"))
+    Kind::Thumbs.file(
+        &origin.name,
+        &format!("s{THUMBS}-{w}x{h}{pictures}{look}.thumbs"),
+    )
 }
 
 pub(crate) fn load_thumbs(path: &Path, origin: &Origin) -> Option<(Vec<Image>, Vec<f64>)> {
@@ -44,7 +47,7 @@ pub(crate) fn store_thumbs(path: &Path, origin: &Origin, images: &[Image], times
 pub(crate) const TILE_BLOCK: i64 = 64;
 
 pub(crate) fn tile_block(origin: &Origin, height: u32, block: i64, look: &str) -> PathBuf {
-    Kind::Thumbs.file(origin, &format!("t{height}-b{block}{look}.thumbs"))
+    Kind::Thumbs.file(&origin.name, &format!("t{height}-b{block}{look}.thumbs"))
 }
 
 pub(crate) fn load_tiles(path: &Path, origin: &Origin) -> Option<Vec<(i64, Image)>> {

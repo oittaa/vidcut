@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
 use crate::model::{MediaId, Speakers};
 use crate::speakers;
 use crate::transcript::Said;
+use vidcut_base::error::{Error, Result};
 
 pub const MODEL: &str = "wespeaker";
 pub const MATCH_THRESHOLD: f32 = 0.65;
@@ -72,7 +72,7 @@ pub struct Library {
 }
 
 pub fn path() -> PathBuf {
-    crate::dirs::config().join("voices.json")
+    vidcut_system::dirs::config().join("voices.json")
 }
 
 pub fn read(path: &Path) -> Result<Library> {
@@ -93,11 +93,11 @@ pub fn change<T>(
         return edit(&mut read(path)?);
     }
     let failed = |e: std::io::Error| Error::internal(format!("{}: {e}", path.display()));
-    let _held = crate::temp::lock(path).map_err(failed)?;
+    let _held = vidcut_system::temp::lock(path).map_err(failed)?;
     let mut lib = read(path)?;
     let done = edit(&mut lib)?;
     let text = serde_json::to_string_pretty(&lib).map_err(|e| Error::internal(e.to_string()))?;
-    crate::temp::write(path, text.as_bytes()).map_err(failed)?;
+    vidcut_system::temp::write(path, text.as_bytes()).map_err(failed)?;
     Ok(done)
 }
 

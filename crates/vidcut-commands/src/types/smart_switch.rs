@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 
 use super::{
     SMART_SWITCH_DELAY, SMART_SWITCH_MIN_DURATION, SmartSwitchFrequency, SmartSwitchQuality,

@@ -1,8 +1,8 @@
 use std::num::NonZeroU64;
 use std::sync::{Mutex, PoisonError};
 
+use vidcut_base::lru::Lru;
 use vidcut_plan::place::Sharpening;
-use vidcut_project::lru::Lru;
 
 use super::{Gpu, pipes};
 use vidcut_media::compute::{self, buffer};

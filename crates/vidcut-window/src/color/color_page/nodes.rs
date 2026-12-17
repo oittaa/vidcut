@@ -13,7 +13,7 @@ use vidcut_project::model::{
     ClipId, Grade, GradeNode, Project, QualifierMode, QualifierPickOp, WindowKind,
 };
 use vidcut_project::scopes::{ShotsOf, ShotsWanted};
-use vidcut_project::shortcuts::{Action, Panel};
+use vidcut_settings::shortcuts::{Action, Panel};
 
 use super::graph::{connect, field_menu, grade_links, grade_pick, leads, node_menu, tiles, wires};
 use super::model::{

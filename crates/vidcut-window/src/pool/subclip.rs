@@ -2,8 +2,8 @@ use eframe::egui::{self, Key};
 use serde_json::json;
 use vidcut_commands::ViewerMode;
 use vidcut_project::model::{Marks, MediaId};
-use vidcut_project::shortcuts::Action;
 use vidcut_project::time::{Rational, format_timecode, parse_counter};
+use vidcut_settings::shortcuts::Action;
 
 use crate::viewer::timecode_input;
 use crate::workspace::Workspace;

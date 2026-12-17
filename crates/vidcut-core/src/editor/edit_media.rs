@@ -4,10 +4,10 @@ use vidcut_project::model::{MediaId, SheetId};
 use serde_json::{Value, json};
 
 use crate::transcripts;
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{EditCommand, MediaCommand, ProjectCommand, Request, TimelineCommand};
 use vidcut_edit::ops::{self};
 use vidcut_project::conform::Retimed;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{ClipId, Media, Project, TrackView, WordsChange};
 use vidcut_project::time::{Rational, TimeContext};
 use vidcut_project::transcript::{self};

@@ -9,12 +9,12 @@ use eframe::egui::{
     TextStyle, TextureHandle, TextureId, TextureOptions, vec2,
 };
 use serde_json::json;
+use vidcut_base::lru::Uncapped;
 use vidcut_commands::Page;
 use vidcut_project::letters::Sprite;
-use vidcut_project::looks::{Look, LookKind, Styled};
-use vidcut_project::lru::Uncapped;
 use vidcut_project::model::{Clip, ClipId, Project, SheetKey, Title, TitleAlign, TitleKind};
-use vidcut_project::threads::{self, Work};
+use vidcut_settings::looks::{Look, LookKind, Styled};
+use vidcut_system::threads::{self, Work};
 
 use super::look_tiles::{Tiles, Took};
 use crate::export::Ask;

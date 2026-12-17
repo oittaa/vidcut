@@ -1,20 +1,20 @@
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     EffectChange, GradeAdd, GradeChange, GradeMixer, GradeNodeChange, GradePalette,
 };
 use vidcut_project::auto_color::AutoResult;
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     AlphaOutput, AutoColor, COMBINER_INPUTS, ClipId, Copied, CopiedNode, Corrector,
     DynamicsProfile, Ease, Effect, EffectType, Grade, GradeLink, GradeNode, GradeTool, GradeWindow,
     KeyInput, KeyMix, KeyOutput, MatteNode, MatteTiming, MatteTransform, Picture, Project,
     Qualifier, SPLIT_OUTPUTS, TimelineSpace, Tracks, WindowKind,
 };
-use vidcut_project::preferences::ColorPrefs;
 use vidcut_project::renumber::Moved;
+use vidcut_settings::preferences::{ColorPrefs, printed};
 
 use vidcut_project::time::Rational;
 
@@ -22,7 +22,7 @@ use super::picture::effect_checked;
 use vidcut_project::lookup;
 use vidcut_project::lookup::grade::{
     GradeOf, NODE_STACK_LAYERS, corrector_checked, finite, layer_checked, locked, no_node,
-    no_timeline, printed, start_of, stored, values, whole, within,
+    no_timeline, start_of, stored, values, whole, within,
 };
 use vidcut_project::lookup::locate;
 use vidcut_project::model::PrinterColor;

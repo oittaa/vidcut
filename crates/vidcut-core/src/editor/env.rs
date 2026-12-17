@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_edit::ops::{self};
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::analysis::{Detections, Look, Loudness, PictureStats};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::folder::Folder;
 use vidcut_project::model::{
     ImageSequence, Media, MediaInfo, PowerGrades, PowerGradesDelta, Project,
@@ -165,13 +165,13 @@ pub trait Env: Sources {
         let path = dir.join("library.json");
         let bytes = serde_json::to_vec_pretty(pg)
             .map_err(|e| Error::internal(format!("saving PowerGrades: {e}")))?;
-        vidcut_project::temp::write(&path, &bytes)
+        vidcut_system::temp::write(&path, &bytes)
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
 
     fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
         let path = self.powergrades_dir().join("library.json");
-        vidcut_project::temp::lock(&path)
+        vidcut_system::temp::lock(&path)
             .map(Some)
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
@@ -186,7 +186,7 @@ pub trait Env: Sources {
             .map_err(|e| Error::usage(format!("{}: {e}", to_dir.display())))?;
         let bytes =
             std::fs::read(&src).map_err(|e| Error::usage(format!("{}: {e}", src.display())))?;
-        vidcut_project::temp::write(&dst, &bytes)
+        vidcut_system::temp::write(&dst, &bytes)
             .map_err(|e| Error::usage(format!("{}: {e}", dst.display())))
     }
 
@@ -301,7 +301,7 @@ pub trait Env: Sources {
         vidcut_project::plugins::PluginCatalog::default()
     }
 
-    fn index_layout(&self, name: &str) -> Option<vidcut_project::preferences::IndexColumnLayout> {
+    fn index_layout(&self, name: &str) -> Option<vidcut_settings::preferences::IndexColumnLayout> {
         let _ = name;
         None
     }
@@ -402,32 +402,37 @@ pub trait Env: Sources {
         dry_run: bool,
     ) -> Result<GeneratedProxy>;
 
-    fn proxy_rules(&self) -> vidcut_project::preferences::Proxies {
-        vidcut_project::preferences::Proxies::default()
+    fn proxy_rules(&self) -> vidcut_settings::preferences::Proxies {
+        vidcut_settings::preferences::Proxies::default()
     }
 
     fn still_duration(&self) -> vidcut_project::time::TimeSpec {
-        vidcut_project::preferences::Editing::default().still_duration
+        vidcut_settings::preferences::Editing::default().still_duration
     }
 
     fn decompose_on_edit(&self) -> bool {
-        vidcut_project::preferences::Editing::default().decompose_on_edit
+        vidcut_settings::preferences::Editing::default().decompose_on_edit
     }
 
     fn create_tracks_on_edit(&self) -> bool {
-        vidcut_project::preferences::Editing::default().create_tracks_on_edit
+        vidcut_settings::preferences::Editing::default().create_tracks_on_edit
     }
 
     fn automation_glide_ms(&self) -> u32 {
-        vidcut_project::preferences::Editing::default().automation_glide_ms
+        vidcut_settings::preferences::Editing::default().automation_glide_ms
     }
 
     fn follows_edits(&self) -> bool {
         false
     }
 
-    fn printer_lights(&self) -> vidcut_project::preferences::ColorPrefs {
-        vidcut_project::preferences::ColorPrefs::default()
+    fn printer_lights(&self) -> vidcut_settings::preferences::ColorPrefs {
+        vidcut_settings::preferences::ColorPrefs::default()
+    }
+
+    fn looks(&self, kind: vidcut_settings::looks::LookKind) -> vidcut_settings::looks::Listing {
+        let _ = kind;
+        vidcut_settings::looks::Listing::default()
     }
 
     fn fillers(&self, language: &str) -> Option<Vec<String>> {

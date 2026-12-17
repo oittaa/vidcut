@@ -34,7 +34,6 @@ pub mod titles;
 pub mod tracks;
 pub mod transition;
 
-use crate::error::{Error, Result};
 use crate::model::SheetId;
 use crate::model::{
     Clip, ClipId, Edge, MAIN, Media, MediaId, MediaUpscaler, Project, Sharpness, Timed, TrackClip,
@@ -42,6 +41,7 @@ use crate::model::{
 };
 use crate::pace::{ClipPlay, Fit, TIME_EPS};
 use crate::time::Rational;
+use vidcut_base::error::{Error, Result};
 
 pub fn main_index(p: &Project, sheet_id: &SheetId) -> usize {
     p.track_index(sheet_id, MAIN).expect("every project has V1")

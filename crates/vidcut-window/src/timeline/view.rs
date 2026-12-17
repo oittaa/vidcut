@@ -8,7 +8,7 @@ use vidcut_commands::{
     ClipView, Page, ScrollbarMode, TimelineOptions, ViewerBackground, WaveformStyle,
 };
 use vidcut_project::model::{Project, TimelineId, TrackKind, TrackView};
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use super::paint::Wave;
 use super::{LEAST_ROW, LOWER_ROWS, LOWER_SUBTITLE, LOWER_SUBTITLE_MINIMIZED, Layout, Rows};

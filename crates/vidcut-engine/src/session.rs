@@ -1,11 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use vidcut_project::dirs;
 use vidcut_project::model::SheetId;
-use vidcut_project::threads::Work;
+use vidcut_system::dirs;
+use vidcut_system::threads::Work;
 
 use serde_json::{Value, json};
+use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
     ColorCommand, EditCommand, Envelope, ExportCommand, MediaCommand, PictureCommand,
     ProjectCommand, RegisterScope, Request, Response, SoundCommand, SubtitlesCommand,
@@ -15,10 +16,11 @@ use vidcut_core::Editor;
 use vidcut_core::store::Store;
 use vidcut_media::control::RenderControl;
 use vidcut_play::export::Ran;
+use vidcut_project::Project;
 use vidcut_project::export::notes::{Note, Progress};
 use vidcut_project::model::{ClipId, Format, RenderJobId};
 use vidcut_project::sources::Sources;
-use vidcut_project::{Error, ErrorCode, Project, Result, looks};
+use vidcut_settings::looks;
 
 use crate::env::AvEnv;
 use vidcut_bridge::{JobDetails, JobOutput, JobPlan};
@@ -28,7 +30,7 @@ use vidcut_project::lookup;
 
 fn models_list() -> Value {
     use vidcut_project::catalog;
-    let dir = vidcut_project::dirs::models();
+    let dir = vidcut_system::dirs::models();
     json!({
         "folder": dir,
         "models": catalog::ALL.iter().map(|m| m.json(&dir)).collect::<Vec<_>>(),
@@ -50,7 +52,7 @@ fn models_check(id: &str, download: bool) -> Result<Value> {
             model.title
         )));
     }
-    let dir = vidcut_project::dirs::models();
+    let dir = vidcut_system::dirs::models();
     let gpu = crate::preferences::gpu_acceleration();
     let inspected = vidcut_ai::models::inspect(model, &dir, download, gpu)
         .map_err(|e| export::av_error(&e, ErrorCode::Media, String::new()))?;
@@ -78,9 +80,10 @@ fn models_check(id: &str, download: bool) -> Result<Value> {
 }
 
 fn list_looks(kind: Option<looks::LookKind>) -> Value {
+    use vidcut_core::Env;
     let (mut found, mut refused) = (Vec::new(), Vec::new());
     for k in kind.map_or(looks::LookKind::ALL.to_vec(), |k| vec![k]) {
-        let listing = vidcut_edit::ops::looks::all(&AvEnv::new(), k);
+        let listing = vidcut_edit::ops::looks::all(AvEnv::new().looks(k), k);
         found.extend(listing.looks.iter().map(looks::Look::json));
         refused.extend(
             listing
@@ -329,10 +332,10 @@ pub(crate) fn run_with(
             answer(json!({ "deleted": name.trim(), "kind": kind, "path": path }))
         }
         Request::Sound(SoundCommand::DynamicsPresetsList {}) => {
-            let dir = vidcut_project::dynamics::presets_dir();
+            let dir = vidcut_settings::dynamics::presets_dir();
             answer(json!({
                 "path": dir,
-                "presets": vidcut_project::dynamics::list_all_presets(&dir),
+                "presets": vidcut_settings::dynamics::list_all_presets(&dir),
             }))
         }
         Request::Sound(SoundCommand::DynamicsPresetsSave {
@@ -346,9 +349,9 @@ pub(crate) fn run_with(
                     "dynamics.presets.save needs `track` or `dynamics`",
                 ));
             };
-            let d = vidcut_project::dynamics::patched_named(set)?;
-            let dir = vidcut_project::dynamics::presets_dir();
-            let (preset, path) = vidcut_project::dynamics::save_user_preset(
+            let d = vidcut_settings::dynamics::patched_named(set)?;
+            let dir = vidcut_settings::dynamics::presets_dir();
+            let (preset, path) = vidcut_settings::dynamics::save_user_preset(
                 &dir,
                 name,
                 &d,
@@ -358,8 +361,8 @@ pub(crate) fn run_with(
             answer(json!({ "preset": preset, "path": path }))
         }
         Request::Sound(SoundCommand::DynamicsPresetsDelete { name }) => {
-            let dir = vidcut_project::dynamics::presets_dir();
-            let path = vidcut_project::dynamics::delete_user_preset(&dir, name, envelope.dry_run)?;
+            let dir = vidcut_settings::dynamics::presets_dir();
+            let path = vidcut_settings::dynamics::delete_user_preset(&dir, name, envelope.dry_run)?;
             answer(json!({ "deleted": name.trim(), "path": path }))
         }
         Request::Media(MediaCommand::VoicesList {}) => {
@@ -407,7 +410,7 @@ pub(crate) fn run_with(
             answer(crate::registers::list(
                 store.as_ref(),
                 *scope,
-                &vidcut_project::dirs::config(),
+                &vidcut_system::dirs::config(),
             )?)
         }
         Request::Project(ProjectCommand::RegistersSave {
@@ -433,7 +436,7 @@ pub(crate) fn run_with(
                 Some(&store),
                 editor.project(),
                 &editor.project().open_sheet(),
-                &vidcut_project::dirs::config(),
+                &vidcut_system::dirs::config(),
                 *slot,
                 *scope,
                 clip_id,
@@ -459,7 +462,7 @@ pub(crate) fn run_with(
             let env = AvEnv::for_project(store.path());
             let (next, meta) = crate::registers::paste_envelope(
                 Some(&store),
-                &vidcut_project::dirs::config(),
+                &vidcut_system::dirs::config(),
                 (envelope.if_rev, envelope.dry_run, envelope.client),
                 *slot,
                 *scope,
@@ -479,7 +482,7 @@ pub(crate) fn run_with(
             };
             let (reply, _) = crate::registers::clear(
                 store.as_ref(),
-                &vidcut_project::dirs::config(),
+                &vidcut_system::dirs::config(),
                 *slot,
                 *scope,
                 envelope.dry_run,
@@ -497,7 +500,7 @@ pub(crate) fn run_with(
             answer(answer_json)
         }
         Request::Project(ProjectCommand::DecodersList {}) => {
-            let clips = vidcut_project::disk_cache::Kind::DecoderTests.dir();
+            let clips = vidcut_system::disk_cache::Kind::DecoderTests.dir();
             answer(json!({ "decoders": vidcut_media::hw::decoders(&clips) }))
         }
         Request::Project(ProjectCommand::ModelsList {}) => answer(models_list()),
@@ -907,7 +910,7 @@ fn work_first(
     let (tx, rx) = std::sync::mpsc::channel::<(std::path::PathBuf, Progress)>();
     let cancel = hooks.cancel.clone();
     std::thread::scope(|scope| {
-        let work = vidcut_project::threads::scoped(scope, thread, Work::current(), move || {
+        let work = vidcut_system::threads::scoped(scope, thread, Work::current(), move || {
             let _cancel = vidcut_media::cancel::Guard::set(cancel);
             let _report = vidcut_media::progress::Guard::set(Box::new(move |out: &Path, p| {
                 let _ = tx.send((out.to_path_buf(), p));
@@ -1253,7 +1256,7 @@ impl Ready {
         let mut prepared = export::prepare(&p, sheet_id, params, None, &env.proxy_dir())?;
         let subtitles = export::subtitles_beside(&p, sheet_id, &prepared, params)?;
         export::refuse_existing(&subtitles, params.overwrite)?;
-        let models = vidcut_project::dirs::models();
+        let models = vidcut_system::dirs::models();
         if prepared.settings.audio.is_some()
             && (prepared.outputs.iter()).any(|o| vidcut_ai::isolate::wanted(&o.plan))
         {
@@ -1413,7 +1416,7 @@ fn answer(result: Value) -> Response {
 
 fn describe_plugins(
     cat: &vidcut_project::plugins::PluginCatalog,
-    prefs: &vidcut_project::preferences::AudioPluginPrefs,
+    prefs: &vidcut_settings::preferences::AudioPluginPrefs,
     format: Option<vidcut_project::model::PluginFormat>,
     all: bool,
 ) -> Value {

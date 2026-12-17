@@ -384,7 +384,7 @@ impl Drop for Ahead {
 
 fn burn_worker(shared: Arc<AheadShared>, job: bool) {
     if job {
-        vidcut_project::threads::Work::Job.begin();
+        vidcut_system::threads::Work::Job.begin();
     }
     loop {
         let (id, key) = {

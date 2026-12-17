@@ -5360,6 +5360,7 @@ dependencies = [
  "shlex",
  "tempfile",
  "tracing",
+ "vidcut-base",
  "vidcut-bridge",
  "vidcut-commands",
  "vidcut-core",
@@ -5371,6 +5372,8 @@ dependencies = [
  "vidcut-plan",
  "vidcut-play",
  "vidcut-project",
+ "vidcut-settings",
+ "vidcut-system",
  "vidcut-window",
  "windows-sys 0.101.0",
 ]
@@ -5401,13 +5404,24 @@ dependencies = [
  "transcribe-cpp",
  "transcribe-cpp-sys",
  "ureq",
+ "vidcut-base",
  "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
  "vidcut-project",
+ "vidcut-system",
  "wgpu",
  "windows",
  "zip",
+]
+
+[[package]]
+name = "vidcut-base"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -5416,8 +5430,10 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "vidcut-base",
  "vidcut-commands",
  "vidcut-project",
+ "vidcut-settings",
  "wgpu",
 ]
 
@@ -5428,7 +5444,9 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "vidcut-base",
  "vidcut-project",
+ "vidcut-settings",
 ]
 
 [[package]]
@@ -5440,10 +5458,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "vidcut-base",
  "vidcut-commands",
  "vidcut-edit",
  "vidcut-plan",
  "vidcut-project",
+ "vidcut-settings",
+ "vidcut-system",
 ]
 
 [[package]]
@@ -5461,10 +5482,12 @@ dependencies = [
  "tempfile",
  "unicode-properties",
  "unicode-script",
+ "vidcut-base",
  "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
  "vidcut-project",
+ "vidcut-system",
  "wgpu",
  "zeno",
 ]
@@ -5478,9 +5501,11 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml",
+ "vidcut-base",
  "vidcut-commands",
  "vidcut-project",
+ "vidcut-settings",
+ "vidcut-system",
 ]
 
 [[package]]
@@ -5498,8 +5523,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml",
  "vidcut-ai",
+ "vidcut-base",
  "vidcut-bridge",
  "vidcut-commands",
  "vidcut-core",
@@ -5510,6 +5535,8 @@ dependencies = [
  "vidcut-plan",
  "vidcut-play",
  "vidcut-project",
+ "vidcut-settings",
+ "vidcut-system",
  "wgpu",
  "windows",
  "windows-sys 0.101.0",
@@ -5549,9 +5576,11 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "vidcut-base",
  "vidcut-log",
  "vidcut-plan",
  "vidcut-project",
+ "vidcut-system",
  "wgpu",
  "windows",
  "windows-sys 0.101.0",
@@ -5566,7 +5595,9 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "vidcut-base",
  "vidcut-project",
+ "vidcut-system",
 ]
 
 [[package]]
@@ -5583,11 +5614,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "vidcut-ai",
+ "vidcut-base",
  "vidcut-draw",
  "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
  "vidcut-project",
+ "vidcut-settings",
+ "vidcut-system",
  "wgpu",
  "windows-sys 0.101.0",
 ]
@@ -5608,6 +5642,30 @@ dependencies = [
  "toml",
  "unicode-general-category",
  "unicode-segmentation",
+ "vidcut-base",
+ "vidcut-system",
+]
+
+[[package]]
+name = "vidcut-settings"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "vidcut-base",
+ "vidcut-project",
+ "vidcut-system",
+]
+
+[[package]]
+name = "vidcut-system"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "vidcut-base",
  "vidcut-log",
  "windows-sys 0.101.0",
 ]
@@ -5634,11 +5692,14 @@ dependencies = [
  "shadcn-egui-font-space-grotesk",
  "skrifa 0.50.0",
  "tempfile",
+ "vidcut-base",
  "vidcut-bridge",
  "vidcut-commands",
  "vidcut-engine",
  "vidcut-log",
  "vidcut-project",
+ "vidcut-settings",
+ "vidcut-system",
  "wgpu",
  "windows-sys 0.101.0",
  "winit",

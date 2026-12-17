@@ -2,7 +2,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::subtitles::{
     checked_style, clamped, find_in, paint, places, store_times,

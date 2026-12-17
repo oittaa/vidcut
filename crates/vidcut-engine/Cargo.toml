@@ -7,8 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+vidcut-base.workspace = true
+vidcut-system.workspace = true
 vidcut-log.workspace = true
 vidcut-project.workspace = true
+vidcut-settings.workspace = true
 vidcut-plan.workspace = true
 vidcut-commands.workspace = true
 vidcut-bridge.workspace = true
@@ -20,7 +23,6 @@ vidcut-draw.workspace = true
 vidcut-play.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-toml.workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 profiling.workspace = true

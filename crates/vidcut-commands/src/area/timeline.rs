@@ -6,11 +6,11 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{ClipId, MarkPart, MarkerId, StillId, SubtitleStyle, SyncGroupId};
 use vidcut_project::patch::given;
-use vidcut_project::preferences::IndexColumn;
 use vidcut_project::sound_sets::{
     DialogueLevelerSet, DuckSet, TrackDynamicsSet, TrackEqualizerSet,
 };
 use vidcut_project::time::{DurationSpec, RangeSpec, TimeSpec};
+use vidcut_settings::preferences::IndexColumn;
 
 use crate::OneOrMany;
 use crate::area::Area;

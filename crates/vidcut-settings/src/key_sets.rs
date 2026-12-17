@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
 use crate::key_file;
 use crate::looks::checked_name;
 use crate::shortcuts::{Action, Bindings, Combo, Custom};
+use vidcut_base::error::{Error, Result};
 
 pub const OWN: &str = "vidcut";
 
@@ -72,7 +72,7 @@ impl<'de> Deserialize<'de> for Written {
 }
 
 pub fn dir() -> PathBuf {
-    crate::dirs::config().join("keys")
+    vidcut_system::dirs::config().join("keys")
 }
 
 pub fn same(a: &str, b: &str) -> bool {
@@ -243,7 +243,7 @@ pub fn save(
     if let Some(old) = old.filter(|o| *o != path) {
         std::fs::rename(&old, &path).map_err(failed)?;
     }
-    crate::temp::write(&path, text(base, keys)?.as_bytes()).map_err(failed)?;
+    vidcut_system::temp::write(&path, text(base, keys)?.as_bytes()).map_err(failed)?;
     Ok((set, path))
 }
 
@@ -271,7 +271,7 @@ pub fn export(dir: &Path, name: &str, to: &Path, dry_run: bool) -> Result<KeySet
     let set = find(dir, name)?;
     let base = find(dir, &set.base)?;
     if !dry_run {
-        crate::temp::write(to, key_file::text(&set.keys, &base)?.as_bytes())
+        vidcut_system::temp::write(to, key_file::text(&set.keys, &base)?.as_bytes())
             .map_err(|e| Error::usage(format!("{}: {e}", to.display())))?;
     }
     Ok(set)

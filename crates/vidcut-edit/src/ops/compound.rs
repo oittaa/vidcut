@@ -4,8 +4,8 @@ use vidcut_project::model::SheetId;
 use serde_json::{Value, json};
 
 use super::{Source, clear_range, linked, split_at, tracks};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::edited::{self, Of};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::compound::{
     any_holds, holds_compound, nestable, open_ids, open_sequence_ids,

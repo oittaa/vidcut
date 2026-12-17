@@ -4,9 +4,9 @@ use roxmltree::{Document, Node, ParsingOptions};
 
 use super::{Read, Timed, clock};
 use crate::cue_text::{self as text, Tag, Token, escape_xml};
-use crate::error::{Error, Result};
 use crate::model::hex;
 use crate::model::{Place, SubtitleAlign, SubtitleStyle, Title, TitleAnchor};
+use vidcut_base::error::{Error, Result};
 
 const TTP: &str = "http://www.w3.org/ns/ttml#parameter";
 const TTS: &str = "http://www.w3.org/ns/ttml#styling";

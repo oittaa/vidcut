@@ -276,9 +276,9 @@ impl Serialize for Project {
 }
 
 impl TryFrom<ProjectFile> for Project {
-    type Error = crate::error::Error;
+    type Error = vidcut_base::error::Error;
 
-    fn try_from(f: ProjectFile) -> crate::error::Result<Self> {
+    fn try_from(f: ProjectFile) -> vidcut_base::error::Result<Self> {
         let timelines = f.timelines.into_iter().map(Timeline::read);
         Ok(Self {
             rev: f.rev,
@@ -289,7 +289,7 @@ impl TryFrom<ProjectFile> for Project {
             compounds: f.compounds.into(),
             compound_path: f.compound_path,
             tape_marks: f.tape_marks,
-            timelines: timelines.collect::<crate::error::Result<SharedVec<_>>>()?,
+            timelines: timelines.collect::<vidcut_base::error::Result<SharedVec<_>>>()?,
             recent: f.recent,
             next_id: f.next_id,
             bins: f.bins,
@@ -727,15 +727,16 @@ pub(crate) fn subtitles_end(subtitles: &[SubtitleTrack]) -> i64 {
 }
 
 impl Timeline<String> {
-    pub fn read(mut self) -> crate::error::Result<Timeline> {
+    pub fn read(mut self) -> vidcut_base::error::Result<Timeline> {
         let tracks = &self.sheet.tracks;
         let buses = (self.buses.take())
             .map(|b| b.into_iter().map(|b| tracks.read_bus(b)).collect())
             .transpose()?;
         let monitor = (self.monitor.as_deref())
             .map(|m| {
-                (tracks.read_strip(m))
-                    .ok_or_else(|| crate::error::Error::not_found(format!("no track or bus {m}")))
+                (tracks.read_strip(m)).ok_or_else(|| {
+                    vidcut_base::error::Error::not_found(format!("no track or bus {m}"))
+                })
             })
             .transpose()?;
         Ok(self.with_strips(buses, monitor))
@@ -1154,7 +1155,7 @@ impl Format {
         *self == Self::default()
     }
 
-    pub fn settings(&self) -> crate::error::Result<Settings> {
+    pub fn settings(&self) -> vidcut_base::error::Result<Settings> {
         let mut s = Settings::with_format(self.fps.as_deref(), self.size)?;
         if let Some(d) = self.drop_frame {
             s.set_drop_frame(d)?;
@@ -1201,14 +1202,15 @@ impl Settings {
         self.scopes_lut.file(self.video_monitor_lut.as_deref())
     }
 
-    pub fn with_format(fps: Option<&str>, size: Option<(u32, u32)>) -> crate::error::Result<Self> {
+    pub fn with_format(
+        fps: Option<&str>,
+        size: Option<(u32, u32)>,
+    ) -> vidcut_base::error::Result<Self> {
         let mut s = Self::default();
         if let Some(f) = fps {
-            s.set_fps(
-                f.parse().map_err(|e: crate::time::TimeError| {
-                    crate::error::Error::usage(e.to_string())
-                })?,
-            );
+            s.set_fps(f.parse().map_err(|e: crate::time::TimeError| {
+                vidcut_base::error::Error::usage(e.to_string())
+            })?);
             s.auto_format = false;
         }
         if let Some((w, h)) = size {
@@ -1222,9 +1224,9 @@ impl Settings {
         self.auto_format = false;
     }
 
-    pub fn set_drop_frame(&mut self, on: bool) -> crate::error::Result<()> {
+    pub fn set_drop_frame(&mut self, on: bool) -> vidcut_base::error::Result<()> {
         if on && !self.fps.has_drop_frame() {
-            return Err(crate::error::Error::invalid(format!(
+            return Err(vidcut_base::error::Error::invalid(format!(
                 "drop-frame timecode is for 29.97, 59.94 and 119.88 fps, not {}",
                 self.fps.decimal()
             )));
@@ -1250,10 +1252,10 @@ impl Settings {
         }
     }
 
-    pub fn start_frames(&self, tc: &TimeSpec) -> crate::error::Result<i64> {
+    pub fn start_frames(&self, tc: &TimeSpec) -> vidcut_base::error::Result<i64> {
         let frames = self.start_context().resolve(tc)?;
         if frames < 0 {
-            return Err(crate::error::Error::invalid(
+            return Err(vidcut_base::error::Error::invalid(
                 "a start timecode is 00:00:00:00 or later",
             ));
         }
@@ -1308,7 +1310,7 @@ pub fn timeline_size_for(video: (u32, u32)) -> (u32, u32) {
     (scaled(video.0), scaled(video.1))
 }
 
-pub(crate) const PROXY_LONGEST: u32 = 960;
+pub const PROXY_LONGEST: u32 = 960;
 
 pub fn proxy_size(width: u32, height: u32, longest: u32) -> (u32, u32) {
     let longest = longest.max(2) & !1;
@@ -1502,10 +1504,13 @@ impl Project {
         }
     }
 
-    pub fn subtitles_mut(&mut self, sheet_id: &SheetId) -> crate::error::Result<&mut Subtitles> {
+    pub fn subtitles_mut(
+        &mut self,
+        sheet_id: &SheetId,
+    ) -> vidcut_base::error::Result<&mut Subtitles> {
         match (sheet_id, self.place(sheet_id)) {
             (SheetId::Compound(_), _) | (_, Place::Compound(_)) => Err(
-                crate::error::Error::invalid("compound clips do not hold subtitles"),
+                vidcut_base::error::Error::invalid("compound clips do not hold subtitles"),
             ),
             (_, Place::Timeline(i)) => Ok(&mut self.timelines[i].subtitles),
             (_, Place::Draft) => Ok(&mut self.draft.subtitles),
@@ -1787,9 +1792,11 @@ impl Project {
         }
     }
 
-    pub fn open_timeline(&mut self, id: TimelineId) -> crate::error::Result<()> {
+    pub fn open_timeline(&mut self, id: TimelineId) -> vidcut_base::error::Result<()> {
         if self.find_timeline(id).is_none() {
-            return Err(crate::error::Error::not_found(format!("no timeline {id}")));
+            return Err(vidcut_base::error::Error::not_found(format!(
+                "no timeline {id}"
+            )));
         }
         if self.place_timeline() == Some(id) {
             return Ok(());
@@ -1975,14 +1982,16 @@ impl Project {
         p
     }
 
-    pub fn buses_mut(&mut self) -> crate::error::Result<&mut Vec<Bus>> {
+    pub fn buses_mut(&mut self) -> vidcut_base::error::Result<&mut Vec<Bus>> {
         if !self.compound_path.is_empty() {
-            return Err(crate::error::Error::invalid(
+            return Err(vidcut_base::error::Error::invalid(
                 "close the open compound clip first: the buses are the timeline's",
             ));
         }
         let t = self.timeline_mut().ok_or_else(|| {
-            crate::error::Error::invalid("the project has no timeline: make one with timeline.new")
+            vidcut_base::error::Error::invalid(
+                "the project has no timeline: make one with timeline.new",
+            )
         })?;
         Ok(t.buses.get_or_insert_with(|| vec![Bus::first()]))
     }
@@ -2065,14 +2074,16 @@ impl Project {
         }
     }
 
-    pub fn vcas_mut(&mut self) -> crate::error::Result<&mut Vec<Vca>> {
+    pub fn vcas_mut(&mut self) -> vidcut_base::error::Result<&mut Vec<Vca>> {
         if !self.compound_path.is_empty() {
-            return Err(crate::error::Error::invalid(
+            return Err(vidcut_base::error::Error::invalid(
                 "close the open compound clip first: the VCAs are the timeline's",
             ));
         }
         let t = self.timeline_mut().ok_or_else(|| {
-            crate::error::Error::invalid("the project has no timeline: make one with timeline.new")
+            vidcut_base::error::Error::invalid(
+                "the project has no timeline: make one with timeline.new",
+            )
         })?;
         Ok(&mut t.vcas)
     }

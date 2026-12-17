@@ -1,6 +1,6 @@
-use crate::error::{Error, Result};
 use crate::key_sets::{self, KeySet, same};
 use crate::shortcuts::{Action, Bindings, Combo, Conflict, Custom, Held, key_named};
+use vidcut_base::error::{Error, Result};
 
 const BASE: &str = "DaVinci Resolve";
 

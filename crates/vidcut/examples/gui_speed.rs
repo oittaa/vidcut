@@ -10,10 +10,10 @@ use serde_json::{Value, json};
 use vidcut_bridge::{Bridge, Capture, Engine, Origin, Renderer, WindowChange};
 use vidcut_commands::{Envelope, LayoutPreset, Page};
 use vidcut_core::Store;
-use vidcut_edit::layouts;
 use vidcut_engine::live;
 use vidcut_engine::system;
 use vidcut_project::model::{Clip, ClipAudio, MediaId, Project, Track, TrackId, TrackKind};
+use vidcut_settings::layouts;
 
 #[path = "gui_speed/edits.rs"]
 mod edits;
@@ -183,7 +183,7 @@ struct NoWindow;
 
 impl Renderer for NoWindow {
     fn capture_window(&self, done: Capture) {
-        done(Err(vidcut_project::Error::internal("no window")));
+        done(Err(vidcut_base::Error::internal("no window")));
     }
     fn window(&self, _: WindowChange) {}
     fn quit(&self) {}

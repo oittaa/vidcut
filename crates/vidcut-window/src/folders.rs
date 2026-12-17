@@ -34,7 +34,7 @@ impl Saved {
 pub(crate) struct Folders(Arc<Mutex<Saved>>);
 
 fn path() -> PathBuf {
-    vidcut_project::dirs::state().join("folders.json")
+    vidcut_system::dirs::state().join("folders.json")
 }
 
 impl Folders {
@@ -80,7 +80,7 @@ impl Folders {
             .map_err(std::io::Error::other)
             .and_then(|text| {
                 std::fs::create_dir_all(file.parent().expect("in the state dir"))?;
-                vidcut_project::temp::write(&file, text.as_bytes())
+                vidcut_system::temp::write(&file, text.as_bytes())
             });
         if let Err(e) = written {
             vidcut_log::warn!("{}: {e}", file.display());

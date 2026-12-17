@@ -11,7 +11,7 @@ use vidcut_project::model::{
     PictureTool, Project, Timed, TrackKind, ZoomBox,
 };
 use vidcut_project::place::{Level, anchored, apply};
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use crate::bridge::{self, Place};
 use crate::color::window_overlay::Framing;

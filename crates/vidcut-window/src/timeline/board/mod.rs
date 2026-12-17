@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use vidcut_project::model::SheetId;
-use vidcut_project::themes::Theme;
+use vidcut_settings::themes::Theme;
 
 use bytemuck::{Pod, Zeroable};
 use eframe::egui::layers::ShapeIdx;

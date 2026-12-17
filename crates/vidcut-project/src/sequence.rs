@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::error::{Error, Result};
 use crate::model::ImageSequence;
+use vidcut_base::error::{Error, Result};
 
 fn split(name: &str) -> Option<(&str, &str, &str)> {
     let stem_end = name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len());

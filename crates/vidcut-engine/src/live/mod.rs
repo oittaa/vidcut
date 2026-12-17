@@ -39,7 +39,7 @@ use vidcut_commands::{
 };
 use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
 use vidcut_project::sources::Sources;
-use vidcut_project::threads::Work;
+use vidcut_system::threads::Work;
 pub use window::for_window;
 use workers::Workers;
 
@@ -53,12 +53,14 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use vidcut_base::lru::Lru;
+use vidcut_base::{Error, Result};
 use vidcut_plan::render::TapeEntry;
 use vidcut_plan::render::ducking::Unmeasured;
+use vidcut_project::Project;
 use vidcut_project::lookup::ClipSpans;
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{ClipId, Title};
-use vidcut_project::{Error, Project, Result, disk_cache};
+use vidcut_system::disk_cache;
 
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
 
@@ -73,7 +75,7 @@ struct Live {
     _themes: Option<notify::RecommendedWatcher>,
     omarchy: Option<(notify::RecommendedWatcher, Option<PathBuf>)>,
     omarchy_due: Option<Instant>,
-    theme: Arc<vidcut_project::themes::Theme>,
+    theme: Arc<vidcut_settings::themes::Theme>,
     theme_error: Option<String>,
     published_ready: (bool, bool),
     notify: Arc<dyn Fn() + Send + Sync>,
@@ -143,7 +145,7 @@ struct Live {
     hearing: usize,
     audio_scrubbing: bool,
     playback_post_roll: bool,
-    shuttle_audio: vidcut_project::preferences::ShuttleAudio,
+    shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     shuttle_ramp: bool,
     shuttle_step: f64,
     loudness_absolute: bool,
@@ -162,8 +164,8 @@ struct Live {
     stats: bool,
     timecode_display: TimecodeDisplay,
     timer1_origin: Timer1Origin,
-    guides: vidcut_project::preferences::Guides,
-    scopes: vidcut_project::preferences::Scopes,
+    guides: vidcut_settings::preferences::Guides,
+    scopes: vidcut_settings::preferences::Scopes,
     favorite_effects: Arc<Vec<String>>,
     lut_folders: Arc<Vec<PathBuf>>,
     luts: Arc<vidcut_project::luts::LutList>,
@@ -180,13 +182,13 @@ struct Live {
     post_playhead_shadow_frames: u32,
     trim_editor_single_viewer: bool,
     prioritize_in_out_paste: bool,
-    switching_clips: vidcut_project::preferences::SwitchingClips,
+    switching_clips: vidcut_settings::preferences::SwitchingClips,
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
-    bindings: Arc<vidcut_project::shortcuts::Bindings>,
+    bindings: Arc<vidcut_settings::shortcuts::Bindings>,
     index_layout: Option<String>,
     index_layouts:
-        Arc<std::collections::BTreeMap<String, vidcut_project::preferences::IndexColumnLayout>>,
+        Arc<std::collections::BTreeMap<String, vidcut_settings::preferences::IndexColumnLayout>>,
     masks_making: bool,
     after_tracks: Vec<(String, Envelope, Job)>,
     masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
@@ -210,7 +212,7 @@ struct Live {
     duck_kept: timeline::DuckKept,
     coloring: Option<Arc<Project>>,
     uncolored: Option<Arc<Project>>,
-    playheads: vidcut_project::lru::Lru<SheetKey, i64, PLAYHEADS_KEPT>,
+    playheads: vidcut_base::lru::Lru<SheetKey, i64, PLAYHEADS_KEPT>,
     open_timeline: Option<(PathBuf, SheetKey)>,
     heard: Option<Arc<timeline::Heard>>,
     source_cache: Option<SourceCache>,
@@ -1142,14 +1144,14 @@ impl Live {
     }
 
     pub(super) fn watch_omarchy(&mut self, name: &str) {
-        let wanted = vidcut_project::themes::colors_from(name, &crate::look::current());
-        if wanted != Some(vidcut_project::themes::ColorsFrom::Omarchy) {
+        let wanted = vidcut_settings::themes::colors_from(name, &crate::look::current());
+        if wanted != Some(vidcut_settings::themes::ColorsFrom::Omarchy) {
             self.omarchy = None;
             return;
         }
         if self.omarchy.is_none() {
             self.omarchy = project::watcher(
-                vidcut_project::themes::omarchy::relevant,
+                vidcut_settings::themes::omarchy::relevant,
                 self.tx.clone(),
                 || Msg::OmarchyChanged,
             )
@@ -1161,7 +1163,7 @@ impl Live {
         if let Some(dir) = armed.take() {
             let _ = watcher.unwatch(&dir);
         }
-        let (dir, whole) = vidcut_project::themes::omarchy::watched();
+        let (dir, whole) = vidcut_settings::themes::omarchy::watched();
         let mode = match whole {
             true => notify::RecursiveMode::Recursive,
             false => notify::RecursiveMode::NonRecursive,
@@ -1204,7 +1206,7 @@ impl Live {
     ) -> Step {
         let worker = self.layout_work.get_or_insert_with(|| {
             let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
-            let _ = vidcut_project::threads::spawn("vidcut-layout", Work::Interactive, move || {
+            let _ = vidcut_system::threads::spawn("vidcut-layout", Work::Interactive, move || {
                 while let Ok(job) = rx.recv() {
                     job();
                 }
@@ -1274,7 +1276,7 @@ impl Live {
         };
         if let Some(expected) = expected {
             let open = self.project.as_ref().map(|p| p.store.path());
-            let want = vidcut_project::dirs::canonical(&expected).unwrap_or(expected.clone());
+            let want = vidcut_system::dirs::canonical(&expected).unwrap_or(expected.clone());
             if open != Some(want.as_path()) {
                 return self.finish(
                     job,
@@ -1351,7 +1353,7 @@ impl Live {
                 let tx = self.tx.clone();
                 let job = Job { rev: None, ..job };
                 let _ =
-                    vidcut_project::threads::spawn("vidcut-make", Work::Interactive, move || {
+                    vidcut_system::threads::spawn("vidcut-make", Work::Interactive, move || {
                         let _ = tx.send(Msg::Made {
                             job,
                             result: make(),
@@ -1366,7 +1368,7 @@ impl Live {
                     .as_ref()
                     .map(|r| r.cancel.clone())
                     .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-                let _ = vidcut_project::threads::spawn("vidcut-measure", Work::Job, move || {
+                let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Job, move || {
                     let _guard = vidcut_media::cancel::Guard::set(cancel);
                     let result = measure();
                     let _ = tx.send(Msg::Measured {
@@ -1402,8 +1404,7 @@ mod shutdown_tests {
     #[test]
     fn clean_shutdown_keeps_unrelated_temp_files() {
         let dir = tempfile::tempdir().unwrap();
-        let (temp, mut file) =
-            vidcut_project::temp::file(&dir.path().join("probe.vidcut")).unwrap();
+        let (temp, mut file) = vidcut_system::temp::file(&dir.path().join("probe.vidcut")).unwrap();
         let (handle, thread) = start(Config {
             project: None,
             create: false,

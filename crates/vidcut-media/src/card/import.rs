@@ -27,7 +27,7 @@ pub(crate) struct D3d11Shared {
 }
 
 #[cfg(windows)]
-pub(crate) type D3d11Pool = vidcut_project::lru::Uncapped<ash::vk::Image, D3d11Shared>;
+pub(crate) type D3d11Pool = vidcut_base::lru::Uncapped<ash::vk::Image, D3d11Shared>;
 
 #[cfg(windows)]
 pub(crate) type D3d11Formats = (

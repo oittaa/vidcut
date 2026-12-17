@@ -48,7 +48,7 @@ pub fn use_proxies(
         };
         let file = proxy.path_in(proxies);
         if exists(&file) {
-            vidcut_project::disk_cache::used(&file);
+            vidcut_system::disk_cache::used(&file);
             *path = file.into();
             *image = None;
             *color_space = ColorSpace::Tagged;

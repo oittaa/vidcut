@@ -79,7 +79,7 @@ const HEVC_HDR10PLUS_KEPT: usize = 256;
 
 struct HevcHdr10PlusState {
     nal_length_size: Option<usize>,
-    packets: vidcut_project::lru::Lru<(u8, i64), bool, HEVC_HDR10PLUS_KEPT>,
+    packets: vidcut_base::lru::Lru<(u8, i64), bool, HEVC_HDR10PLUS_KEPT>,
 }
 
 pub struct VideoDecoder {
@@ -121,7 +121,7 @@ impl VideoDecoder {
             };
             HevcHdr10PlusState {
                 nal_length_size: crate::hdr::hevc_nal_length_size(extra),
-                packets: vidcut_project::lru::Lru::new(),
+                packets: vidcut_base::lru::Lru::new(),
             }
         });
         let decoder = match codec {
@@ -164,7 +164,7 @@ impl VideoDecoder {
             dng.cached = None;
         }
         if let Some(state) = &mut self.hevc_hdr10plus {
-            state.packets = vidcut_project::lru::Lru::new();
+            state.packets = vidcut_base::lru::Lru::new();
         }
     }
 
@@ -615,7 +615,7 @@ pub fn open_file(path: &Path) -> Result<format::context::Input> {
 }
 
 fn open_file_header(path: &Path) -> Result<format::context::Input> {
-    if vidcut_project::dirs::from_another_system(path) {
+    if vidcut_system::dirs::from_another_system(path) {
         return Err(Error::Invalid(format!(
             "{} is a path on another kind of system: relink the media",
             path.display()
@@ -983,7 +983,7 @@ pub fn h264_open_gop(source: &Input) -> bool {
 
 fn remembered(source: &Input, scan: impl FnOnce(&Input) -> Option<bool>) -> bool {
     use std::sync::Mutex;
-    use vidcut_project::lru::Lru;
+    use vidcut_base::lru::Lru;
     const KEPT: usize = 256;
     static KNOWN: Mutex<Lru<String, bool, KEPT>> = Mutex::new(Lru::new());
     let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());

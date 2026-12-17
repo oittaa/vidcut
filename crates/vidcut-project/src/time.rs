@@ -15,6 +15,12 @@ pub enum TimeError {
     Far(i64),
 }
 
+impl From<TimeError> for vidcut_base::Error {
+    fn from(e: TimeError) -> Self {
+        Self::usage(e.to_string())
+    }
+}
+
 pub const MOST_FRAMES: i64 = 1_000_000_000;
 
 pub fn near(frames: i64) -> Result<i64, TimeError> {

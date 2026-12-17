@@ -2,6 +2,7 @@ use std::path::Path;
 use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
+use vidcut_base::{Error, Result};
 use vidcut_commands::{
     ClipAttribute, ClipRef, EditCommand, Envelope, OneOrMany, PasteKeyTiming, RegisterScope,
     RegisterSummary, Request,
@@ -10,8 +11,8 @@ use vidcut_core::Store;
 use vidcut_edit::registers::{
     Slots, check_slot, list_json, load_global, save_global, summaries, unreadable_slots,
 };
+use vidcut_project::Project;
 use vidcut_project::model::ClipId;
-use vidcut_project::{Error, Project, Result};
 
 fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path) -> Result<Slots> {
     match scope {

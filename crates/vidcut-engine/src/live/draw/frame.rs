@@ -4,14 +4,15 @@ use std::time::{Duration, Instant};
 use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
+use vidcut_base::{Error, Result};
 use vidcut_draw::screen::scope::{LARGEST, SMALLEST, marks};
 use vidcut_draw::screen::{Screen, Shown, drawing};
 use vidcut_media::card::Offscreen;
 use vidcut_play::player::{Config, ManualOutput, Player};
 use vidcut_project::playback::SubtitleView;
-use vidcut_project::preferences::Scope;
 use vidcut_project::time::TimeSpec;
-use vidcut_project::{Error, Project, Result, lookup};
+use vidcut_project::{Project, lookup};
+use vidcut_settings::preferences::Scope;
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -113,7 +114,7 @@ impl Frame {
 fn write_png(out: &Path, image: &vidcut_project::image::Image) -> Result<()> {
     let png = vidcut_media::buffers::png_rgba(image.width, image.height, &image.rgba)
         .map_err(|e| failed(&e.to_string()))?;
-    vidcut_project::temp::write(out, &png).map_err(|e| failed(&e.to_string()))
+    vidcut_system::temp::write(out, &png).map_err(|e| failed(&e.to_string()))
 }
 
 pub(crate) fn render(

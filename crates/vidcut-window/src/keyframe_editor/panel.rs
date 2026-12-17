@@ -36,8 +36,8 @@ use vidcut_project::model::KeyHolder;
 use vidcut_project::model::KeyParam;
 use vidcut_project::model::Project;
 use vidcut_project::model::{ClipId, Timed};
-use vidcut_project::shortcuts::Action;
-use vidcut_project::shortcuts::Panel;
+use vidcut_settings::shortcuts::Action;
+use vidcut_settings::shortcuts::Panel;
 
 use super::curves::{
     CurveActs, curve_buttons, curve_menu, curve_state, filter_menu, height_zoom, hue, lead, listed,

@@ -416,7 +416,7 @@ pub fn track(
             let reader = scope.spawn(|| {
                 let _guard = cancel.map(vidcut_media::cancel::Guard::set);
                 if yields {
-                    vidcut_project::threads::Work::Job.begin();
+                    vidcut_system::threads::Work::Job.begin();
                 }
                 let mut pictures =
                     match Pictures::read_held(run.plan, (run.at + 1, frames), run.decoder) {

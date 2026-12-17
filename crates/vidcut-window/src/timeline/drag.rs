@@ -16,7 +16,7 @@ use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ClipId, Ease, MAIN, Project, Timed, TrackKind, USUAL_X_LEVEL, USUAL_X_POINT,
 };
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{
     WHEEL_ZOOM_POINTS, ZOOM, audio_edge, blade_at, gap_grab, hit_edit, repaint_in,

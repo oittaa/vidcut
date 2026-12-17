@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::path::Path;
 use vidcut_project::model::SheetId;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_project::composition::composition_size;
 use vidcut_project::conform::{self, Rates};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     Canvas, Clip, ClipId, Generator, Media, Node, Picture, Project, Retime, Timed, TimelineSpace,

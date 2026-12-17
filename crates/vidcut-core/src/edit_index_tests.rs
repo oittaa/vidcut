@@ -10,8 +10,8 @@ use vidcut_project::lookup::tracks::{denoise_latency_samples, track_latency_samp
 use vidcut_project::model::{
     AudioInfo, ClipId, Insert, MarkerId, MediaInfo, NoiseReduction, TrackId, TrackKind,
 };
-use vidcut_project::preferences::{IndexColumn, IndexColumnLayout, Preferences};
 use vidcut_project::time::Rational;
+use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout, Preferences};
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
