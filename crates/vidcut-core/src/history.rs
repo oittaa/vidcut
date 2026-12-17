@@ -10,9 +10,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 use crate::editor::{Chain, Entries, Entry, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History, Moved};
+use vidcut_base::error::{Error, Result};
+use vidcut_base::lru::ByBytes;
 use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
-use vidcut_project::error::{Error, Result};
-use vidcut_project::lru::ByBytes;
 use vidcut_project::model::Project;
 use vidcut_project::shared::Shared;
 

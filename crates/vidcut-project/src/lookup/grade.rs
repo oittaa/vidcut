@@ -2,16 +2,15 @@ use crate::model::SheetId;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
-use crate::error::{Error, Result};
 use crate::grade::GroupGrade;
 use crate::lookup::locate;
 use crate::lookup::picture::takes;
 use crate::model::{
     Clip, ClipId, Copied, CopiedNode, Corrector, FULL_INTENSITY, Grade, GradeNode, GradeTool,
-    HslCurve, MOST_CURVE_POINTS, PrinterColor, Project, SoftClip,
+    HslCurve, MOST_CURVE_POINTS, Project, SoftClip,
 };
-use crate::preferences::ColorPrefs;
 use crate::renumber::Moved;
+use vidcut_base::error::{Error, Result};
 
 pub fn within(v: f64, (low, high): (f64, f64), what: &str) -> Result<()> {
     match v.is_finite() && (low..=high).contains(&v) {
@@ -175,17 +174,6 @@ pub fn corrector_checked(g: &Corrector) -> Result<()> {
         }
     }
     Ok(())
-}
-
-pub fn printed(
-    offset: [f64; 3],
-    (color, points): (PrinterColor, f64),
-    lights: &ColorPrefs,
-) -> [f64; 3] {
-    let on = color.channels();
-    std::array::from_fn(|i| {
-        offset[i] + points * on[i] * lights.printer_step[i] * lights.printer_density[i]
-    })
 }
 
 pub const NODE_STACK_LAYERS: usize = 8;

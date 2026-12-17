@@ -1,8 +1,8 @@
 use std::ops::RangeInclusive;
 
-use crate::error::{Error, Result};
 use crate::model::NoiseReduction;
 use crate::sound_sets::NoiseReductionSet;
+use vidcut_base::error::{Error, Result};
 
 pub const THRESHOLD_DB: RangeInclusive<f64> = 0.0..=40.0;
 pub const ATTACK_MS: RangeInclusive<f64> = 10.0..=1000.0;

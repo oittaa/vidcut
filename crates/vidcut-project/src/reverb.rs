@@ -3,9 +3,9 @@ use std::ops::RangeInclusive;
 
 use crate::equalizer::graphic::{Graphic, graphic};
 use crate::equalizer::{Biquad, Curve, warped};
-use crate::error::{Error, Result};
 use crate::model::Reverb;
 use crate::sound_sets::ReverbSet;
+use vidcut_base::error::{Error, Result};
 
 pub const ROOM_HEIGHT_M: RangeInclusive<f64> = 2.0..=10.0;
 pub const ROOM_LENGTH_M: RangeInclusive<f64> = 3.0..=30.0;

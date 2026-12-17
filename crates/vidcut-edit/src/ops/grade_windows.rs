@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::grade_keys::corners;
 use vidcut_project::model::{
     CurvePoint, DynamicsProfile, Grade, GradeKeyKind, GradeNode, GradeWindow, Project, WindowKey,

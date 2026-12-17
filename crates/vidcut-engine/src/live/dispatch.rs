@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
+use vidcut_base::{Error, Result};
 use vidcut_commands::{
     ClipRef, ColorCommand, EditCommand, Envelope, ExportCommand, GuiPanel, MediaCommand, OneOrMany,
     PictureCommand, PoolMode, ProjectCommand, RegisterScope, Request, Response, ScreenshotTarget,
@@ -13,9 +14,9 @@ use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
     AngleChoice, AngleStep, ApplyKeys, ClipId, Copied, Format, Marks, TrackClip,
 };
-use vidcut_project::threads::Work;
 use vidcut_project::time::{Keyword, TimeSpec};
-use vidcut_project::{Error, Result, dirs};
+use vidcut_system::dirs;
+use vidcut_system::threads::Work;
 
 use super::clipboard::Held;
 use super::helpers::*;
@@ -49,7 +50,7 @@ impl Live {
                     Ok(v) => {
                         if !envelope.dry_run
                             && let Ok(guides) = serde_json::from_value::<
-                                vidcut_project::preferences::Guides,
+                                vidcut_settings::preferences::Guides,
                             >(v["guides"].clone())
                         {
                             self.guides = guides;
@@ -64,7 +65,7 @@ impl Live {
                     Ok(v) => {
                         if !envelope.dry_run
                             && let Ok(scopes) = serde_json::from_value::<
-                                vidcut_project::preferences::Scopes,
+                                vidcut_settings::preferences::Scopes,
                             >(v["scopes"].clone())
                         {
                             self.scopes = scopes;
@@ -1199,7 +1200,7 @@ impl Live {
                 })
             }
             Request::Window(WindowCommand::GuiLayoutList {}) => {
-                let layouts = vidcut_edit::layouts::list();
+                let layouts = vidcut_settings::layouts::list();
                 let (locked, active, modified) = match self.renderer.gui_state() {
                     Some(s) => (s.layout_locked, s.active_layout, s.layout_modified),
                     None => (self.layout_locked, self.active_layout.clone(), false),
@@ -1212,12 +1213,12 @@ impl Live {
                 }))))
             }
             Request::Window(WindowCommand::GuiLayoutSave { name, overwrite }) => {
-                let name = match vidcut_project::looks::checked_name("layout", &name) {
+                let name = match vidcut_settings::looks::checked_name("layout", &name) {
                     Ok(n) => n,
                     Err(e) => return Step::Now(Err(e)),
                 };
                 if envelope.dry_run {
-                    if !overwrite && vidcut_edit::layouts::find_existing(&name).is_some() {
+                    if !overwrite && vidcut_settings::layouts::find_existing(&name).is_some() {
                         return Step::Now(Err(Error::conflict(format!(
                             "layout {name:?} already exists"
                         ))));
@@ -1225,7 +1226,7 @@ impl Live {
                     let mut r = answer(json!({
                         "name": name,
                         "active": name,
-                        "layouts": vidcut_edit::layouts::list(),
+                        "layouts": vidcut_settings::layouts::list(),
                     }));
                     r.dry_run = true;
                     return Step::Now(Ok(r));
@@ -1233,11 +1234,11 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    if !overwrite && vidcut_edit::layouts::find_existing(&name).is_some() {
+                    if !overwrite && vidcut_settings::layouts::find_existing(&name).is_some() {
                         return Err(Error::conflict(format!("layout {name:?} already exists")));
                     }
                     let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
-                    vidcut_edit::layouts::save(&name, &snap.layout_snapshot, overwrite)?;
+                    vidcut_settings::layouts::save(&name, &snap.layout_snapshot, overwrite)?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutSaved {
@@ -1253,12 +1254,12 @@ impl Live {
                     Ok(answer(json!({
                         "name": name,
                         "active": s.active_layout,
-                        "layouts": vidcut_edit::layouts::list(),
+                        "layouts": vidcut_settings::layouts::list(),
                     })))
                 })
             }
             Request::Window(WindowCommand::GuiLayoutLoad { name }) => {
-                let name = match vidcut_project::looks::checked_name("layout", &name) {
+                let name = match vidcut_settings::looks::checked_name("layout", &name) {
                     Ok(n) => n,
                     Err(e) => return Step::Now(Err(e)),
                 };
@@ -1267,7 +1268,7 @@ impl Live {
                     .gui_state()
                     .map_or(self.layout_locked, |s| s.layout_locked);
                 if envelope.dry_run {
-                    let preset = match vidcut_edit::layouts::load(&name) {
+                    let preset = match vidcut_settings::layouts::load(&name) {
                         Ok(p) => p,
                         Err(e) => return Step::Now(Err(e)),
                     };
@@ -1283,7 +1284,7 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    let preset = vidcut_edit::layouts::load(&name)?;
+                    let preset = vidcut_settings::layouts::load(&name)?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutLoad {
@@ -1305,12 +1306,12 @@ impl Live {
                 })
             }
             Request::Window(WindowCommand::GuiLayoutDelete { name }) => {
-                let name = match vidcut_project::looks::checked_name("layout", &name) {
+                let name = match vidcut_settings::looks::checked_name("layout", &name) {
                     Ok(n) => n,
                     Err(e) => return Step::Now(Err(e)),
                 };
                 if envelope.dry_run {
-                    if vidcut_edit::layouts::find_existing(&name).is_none() {
+                    if vidcut_settings::layouts::find_existing(&name).is_none() {
                         return Step::Now(Err(Error::not_found(format!(
                             "no saved layout {name:?}"
                         ))));
@@ -1323,7 +1324,7 @@ impl Live {
                     let mut r = answer(json!({
                         "deleted": name,
                         "active": if was_active { "" } else { cur_active.as_str() },
-                        "layouts": vidcut_edit::layouts::list(),
+                        "layouts": vidcut_settings::layouts::list(),
                     }));
                     r.dry_run = true;
                     return Step::Now(Ok(r));
@@ -1331,12 +1332,12 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    if vidcut_edit::layouts::find_existing(&name).is_none() {
+                    if vidcut_settings::layouts::find_existing(&name).is_none() {
                         return Err(Error::not_found(format!("no saved layout {name:?}")));
                     }
                     let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
                     let was_active = snap.active_layout.to_lowercase() == name.to_lowercase();
-                    vidcut_edit::layouts::delete(&name)?;
+                    vidcut_settings::layouts::delete(&name)?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutDeleted(name.clone())],
@@ -1351,7 +1352,7 @@ impl Live {
                     Ok(answer(json!({
                         "deleted": name,
                         "active": s.active_layout,
-                        "layouts": vidcut_edit::layouts::list(),
+                        "layouts": vidcut_settings::layouts::list(),
                     })))
                 })
             }
@@ -1721,7 +1722,7 @@ impl Live {
                         vidcut_ai::upscale::get_ready(&dirs::models(), u, true).map_err(|e| {
                             crate::export::av_error(
                                 &e,
-                                vidcut_project::ErrorCode::Media,
+                                vidcut_base::ErrorCode::Media,
                                 String::new(),
                             )
                         })?;
@@ -1738,7 +1739,7 @@ impl Live {
                 let fetch = move || {
                     let dir = dirs::models();
                     let failed = |e: vidcut_media::Error| {
-                        crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
+                        crate::export::av_error(&e, vidcut_base::ErrorCode::Media, String::new())
                     };
                     for r in retimes {
                         vidcut_ai::interpolate::get_ready(&dir, r, true).map_err(failed)?;
@@ -1783,7 +1784,7 @@ impl Live {
             {
                 let fetch = || {
                     vidcut_ai::isolate::get_ready(&dirs::models(), true).map_err(|e| {
-                        crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
+                        crate::export::av_error(&e, vidcut_base::ErrorCode::Media, String::new())
                     })
                 };
                 Step::Measure(plain(fetch), Box::new(envelope), None)

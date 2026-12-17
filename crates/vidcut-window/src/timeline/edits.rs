@@ -164,10 +164,10 @@ impl Plan {
         edits: &[EditSel],
         lead: EditSel,
         alone: bool,
-    ) -> vidcut_project::Result<Self> {
+    ) -> vidcut_base::Result<Self> {
         let resolved = |e: &EditSel| {
             Cut::of(p, sheet_id, e)
-                .ok_or_else(|| vidcut_project::Error::not_found("no clip at the edit"))
+                .ok_or_else(|| vidcut_base::Error::not_found("no clip at the edit"))
         };
         let first = resolved(&lead)?;
         let mut cuts = Vec::new();
@@ -175,7 +175,7 @@ impl Plan {
         for e in edits {
             let c = resolved(e)?;
             if c.rolls() != first.rolls() && !c.by_gap() && !first.by_gap() {
-                return Err(vidcut_project::Error::usage(
+                return Err(vidcut_base::Error::usage(
                     "a roll and a trim cannot move together",
                 ));
             }
@@ -270,7 +270,7 @@ pub(super) fn applied(
     trims: &[Trim],
     alone: bool,
     ripple: Ripple,
-) -> vidcut_project::Result<Project> {
+) -> vidcut_base::Result<Project> {
     let mut q = p.clone();
     apply_all(&mut q, trims, alone, ripple)?;
     Ok(q)
@@ -304,7 +304,7 @@ pub(super) fn apply_all(
     trims: &[Trim],
     alone: bool,
     ripple: Ripple,
-) -> vidcut_project::Result<()> {
+) -> vidcut_base::Result<()> {
     let command = |mut c: Value| {
         let method = c["method"].as_str().unwrap_or_default().to_string();
         if alone {

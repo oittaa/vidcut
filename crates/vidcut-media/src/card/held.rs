@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 use vidcut_project::model::TimelineSpace;
 
 use super::shared::HeldMemory;

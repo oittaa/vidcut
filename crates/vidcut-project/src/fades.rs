@@ -3,9 +3,9 @@ use std::ops::RangeInclusive;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
 use crate::model::{ClipAudio, ClipId, SoundFade, USUAL_X_LEVEL, USUAL_X_POINT};
 use crate::sound_sets::SoundFadeSet;
+use vidcut_base::error::{Error, Result};
 
 pub const X_LEVEL: RangeInclusive<f64> = -120.0..=-10.0;
 

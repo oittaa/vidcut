@@ -13,7 +13,7 @@ use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ClipCache, ClipId, ElasticWave, MediaId, PictureTool, Project, TimelineId,
 };
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{EditSel, Side, gap_at};
 use super::{ActiveDrag, TrackRef, geometry};

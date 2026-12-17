@@ -24,8 +24,8 @@ use vidcut_project::model::PictureTransition;
 use vidcut_project::model::Project;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::TimelineId;
-use vidcut_project::shortcuts::Action;
-use vidcut_project::shortcuts::Bindings;
+use vidcut_settings::shortcuts::Action;
+use vidcut_settings::shortcuts::Bindings;
 
 impl Workspace {
     pub(crate) fn dissolve_target(&self) -> Value {

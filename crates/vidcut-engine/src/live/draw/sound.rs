@@ -1,10 +1,10 @@
 use std::time::Duration;
 use vidcut_bridge::{Opened, SoundState};
 
+use vidcut_base::{Error, Result};
 use vidcut_plan::render::{RenderPlan, places_sound};
 use vidcut_play::player::{AudioOutput, Config, PacedOutput, Player};
 use vidcut_project::model::{GroupRow, Project};
-use vidcut_project::{Error, Result};
 
 use super::ViewerHandle;
 

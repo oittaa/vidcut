@@ -5,6 +5,7 @@ use vidcut_project::model::{MediaId, SheetId, Timed, TrackId};
 use serde_json::{Value, json};
 
 use crate::transcripts;
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ClipPart, ClipRef, OneOrMany};
 use vidcut_edit::ops::{self};
 use vidcut_plan::render::ducking::Measured;
@@ -13,7 +14,6 @@ use vidcut_plan::render::{
     with_prepared,
 };
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, ClipId, CueId, Media, Project, SubtitleTrack};
 use vidcut_project::retime;
 use vidcut_project::speech::{Detect, FindSpeech, HearFrom};
@@ -148,7 +148,7 @@ pub(super) fn upload_check(
     let secs = sent.iter().map(|&(s, _)| s).sum();
     let mb: f64 = sent.iter().map(|&(s, c)| transcript::upload_mb(s, c)).sum();
     Err(Error::new(
-        vidcut_project::error::ErrorCode::Dependency,
+        vidcut_base::error::ErrorCode::Dependency,
         format!(
             "{what} would be sent to {}: {} of audio, about {:.0} MB, {} at ${:.2} an hour. \
              Pass send (--send) to upload it",

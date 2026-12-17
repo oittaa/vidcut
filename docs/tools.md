@@ -393,7 +393,7 @@ cargo run --release -p vidcut --features profile --example gui_speed
   - On macOS, a debug line of `vidcut_media::frame_processor` names the pixel formats that each processor of macOS takes, as four-character codes (`format_in`). A 10-bit or half-float format can carry HDR.
 - On macOS, `vidcut doctor` also lists these formats for a 1920×1080 frame rate conversion and a 960×540 super-resolution scale (`macos_frame_processors`).
 - A GUI that has not ended 10 s after its window closed (`EXIT_PATIENCE`) tells the stage and the wait state of each thread.
-  - Then it aborts when the log has the debug lines of `vidcut_project`. Otherwise, it exits with 1.
+  - Then it aborts when the log has the debug lines of `vidcut_system`. Otherwise, it exits with 1.
   - First build with `CARGO_PROFILE_DEV_DEBUG=2 cargo build`. Other debug builds have no debug info.
   - `VIDCUT_LOG=debug,ffmpeg=info gdb -q -batch -ex run -ex "thread apply all bt 15" --args target/debug/vidcut -p PROJECT` shows the stack of each thread at the hang.
 - `VIDCUT_LOG=info,ffmpeg=debug` also writes the detailed messages of FFmpeg.

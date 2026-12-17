@@ -1,6 +1,6 @@
 use super::speed::has_keys;
 use super::{Later, Refit, Tail, by_end, linked, tails_across, trim_tails};
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::speed::{anchor, paced, speed_lead, speed_leads};
 use vidcut_project::lookup::{check_trimmed, locate};
 use vidcut_project::model::SheetId;

@@ -6,11 +6,11 @@ use vidcut_project::model::{MediaId, SheetId, Timed, TimelineId};
 use serde::Serialize;
 
 use crate::ops;
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     SmartSwitchFrequency, SmartSwitchQuality, SmartSwitchSettings, SmartSwitchTracks,
 };
 use vidcut_project::analysis::{Detections, Look, SoundEnvelope};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::multicam::{angle_count, angle_names, multicam_at};
 use vidcut_project::model::{

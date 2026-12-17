@@ -1,4 +1,4 @@
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::buses::{order, send_count};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
@@ -72,7 +72,7 @@ pub fn set(p: &mut Project, sheet_id: &SheetId, id: &str, props: &BusProps) -> R
     let mut source = None;
     if let Some(Some(set)) = &props.dynamics {
         let old = (buses[i].dynamics.as_ref()).map(|d| p.tracks(sheet_id).write_dynamics(d));
-        vidcut_project::dynamics::check_bus(old.as_ref(), set)?;
+        vidcut_settings::dynamics::check_bus(old.as_ref(), set)?;
         let named = set.sidechain.as_ref().and_then(|c| c.source.as_ref());
         source = named
             .map(|s| {
@@ -123,7 +123,7 @@ pub fn set(p: &mut Project, sheet_id: &SheetId, id: &str, props: &BusProps) -> R
         b.dynamics = change
             .as_ref()
             .map(|set| {
-                vidcut_project::dynamics::patched_bus(b.dynamics.as_ref(), set, source.clone())
+                vidcut_settings::dynamics::patched_bus(b.dynamics.as_ref(), set, source.clone())
             })
             .transpose()?;
     }

@@ -4,11 +4,11 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
+use vidcut_base::lru::Uncapped;
 use vidcut_commands::{ClipRef, Envelope, Request, WindowCommand};
 use vidcut_plan::render;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
-use vidcut_project::lru::Uncapped;
 use vidcut_project::model::TransitionId;
 use vidcut_project::time::TimeContext;
 
@@ -26,7 +26,7 @@ fn a_measured_edit_stops_when_another_project_opened() {
         Some(PathBuf::from("a.vidcut")),
         Some(PathBuf::from("b.vidcut")),
     );
-    assert_eq!(got.unwrap_err().code, vidcut_project::ErrorCode::Conflict);
+    assert_eq!(got.unwrap_err().code, vidcut_base::ErrorCode::Conflict);
 }
 
 #[test]
@@ -418,7 +418,7 @@ struct NoRenderer;
 
 impl Renderer for NoRenderer {
     fn capture_window(&self, done: Capture) {
-        done(Err(vidcut_project::Error::internal("headless")));
+        done(Err(vidcut_base::Error::internal("headless")));
     }
     fn window(&self, _: WindowChange) {}
     fn quit(&self) {}
@@ -569,7 +569,7 @@ fn layout_list_and_invalid_preset_name_work() {
     let err = handle
         .call(Envelope::new(bad), Origin::Ipc, None, &mut |_| true)
         .unwrap_err();
-    assert_eq!(err.code, vidcut_project::ErrorCode::Usage);
+    assert_eq!(err.code, vidcut_base::ErrorCode::Usage);
     handle.shutdown();
     thread.join().unwrap();
 }
@@ -580,7 +580,7 @@ fn gui_changes_preserve_fifo_enqueue_order() {
     struct OrderRenderer(Arc<std::sync::Mutex<Vec<String>>>);
     impl Renderer for OrderRenderer {
         fn capture_window(&self, done: Capture) {
-            done(Err(vidcut_project::Error::internal("headless")));
+            done(Err(vidcut_base::Error::internal("headless")));
         }
         fn window(&self, _: WindowChange) {}
         fn gui(&self, changes: Vec<GuiChange>, done: GuiDone) {
@@ -630,7 +630,7 @@ fn gui_layout_dry_run_toggles_and_missing_delete_fail_cleanly() {
     let err = handle
         .call(Envelope::new(missing), Origin::Ipc, None, &mut |_| true)
         .unwrap_err();
-    assert_eq!(err.code, vidcut_project::ErrorCode::NotFound);
+    assert_eq!(err.code, vidcut_base::ErrorCode::NotFound);
     handle.shutdown();
     thread.join().unwrap();
 }

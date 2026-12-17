@@ -1,10 +1,10 @@
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{NodeChange, PatternTrim};
 use vidcut_project::composition::{Corner, Frames, NodeInput, cleaned, gradient_stops_at};
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Background, BackgroundFill, CharacterShading, CharacterStyle, CharacterStyleKey, ClipId,
     Composition, Connect, DaySky, Ease, EffectValue, FastNoise, GradientKey, GradientStop,

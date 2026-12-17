@@ -6,18 +6,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
+use vidcut_base::{Error, Result};
 use vidcut_commands::{
     ClipRef, ColorCommand, EditCommand, Envelope, ExportCommand, PictureCommand, Request, Response,
     TimelineCommand,
 };
 use vidcut_core::editor::{Env, resolve_clip};
+use vidcut_project::Project;
 use vidcut_project::export::ExportParams;
 use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId, RenderStatus};
 use vidcut_project::sources::Sources;
 use vidcut_project::speech::Detect;
-use vidcut_project::threads::Work;
 use vidcut_project::time::TimeSpec;
-use vidcut_project::{Error, Project, Result, dirs};
+use vidcut_system::dirs;
+use vidcut_system::threads::Work;
 
 use super::helpers::*;
 use super::*;
@@ -110,7 +112,7 @@ impl Live {
         Some(plain(move || {
             if isolate {
                 vidcut_ai::isolate::get_ready(&dirs::models(), true).map_err(|e| {
-                    crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
+                    crate::export::av_error(&e, vidcut_base::ErrorCode::Media, String::new())
                 })?;
             }
             let kept = needed
@@ -768,7 +770,7 @@ impl Live {
         gate: Receiver<()>,
     ) {
         let tx = self.tx.clone();
-        let _ = vidcut_project::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
+        let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
             let _noting = job_notes(&tx, &id);
             let mut last = Instant::now() - Duration::from_secs(1);
             let mut report =
@@ -887,7 +889,7 @@ impl Live {
         let tx = self.tx.clone();
         let project = self.open_path();
         let started = id.clone();
-        let _ = vidcut_project::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
+        let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
             let _ = gate.recv();
             let stopped = cancel.load(Ordering::Relaxed);
             let _guard = vidcut_media::cancel::Guard::set(cancel);
@@ -1182,7 +1184,7 @@ impl Live {
                     self.notice(format!("{kind} {id}: {w}"), false);
                 }
             }
-            Err(e) if e.code == vidcut_project::ErrorCode::Cancelled => {
+            Err(e) if e.code == vidcut_base::ErrorCode::Cancelled => {
                 self.notice(format!("{kind} {id} cancelled"), false)
             }
             Err(e) => self.notice(format!("{kind} {id} failed: {}", e.message), true),
@@ -1283,7 +1285,7 @@ impl Live {
         }
         if let (Err(e), Origin::Gui { .. }) = (&result, job.origin)
             && job.reply.as_ref().is_none_or(|r| r.notice)
-            && e.code != vidcut_project::ErrorCode::Conflict
+            && e.code != vidcut_base::ErrorCode::Conflict
         {
             self.notice(format!("{}: {}", job.method, e.message), true);
         }
@@ -1621,7 +1623,7 @@ impl Live {
         let reply = job.reply.take();
         let progress = reply.as_ref().map(|r| (r.tx.clone(), r.cancel.clone()));
         let rev = self.open_rev();
-        let _ = vidcut_project::threads::spawn("vidcut-task", work, move || {
+        let _ = vidcut_system::threads::spawn("vidcut-task", work, move || {
             let result = task(progress).map(|r| Response { rev, ..r });
             job.reply = reply;
             let _ = tx.send(Msg::TaskDone { job, result });

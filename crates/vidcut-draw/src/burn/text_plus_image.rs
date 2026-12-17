@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
-use vidcut_project::lru::{ByBytes, Lru};
+use vidcut_base::lru::{ByBytes, Lru};
 use vidcut_project::model::{
     BrushImage, ClipExtend, Hdr, ImageEdges, ImageSampling, TimelineSpace,
 };

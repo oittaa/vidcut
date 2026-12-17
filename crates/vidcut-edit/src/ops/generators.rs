@@ -1,5 +1,5 @@
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::GeneratorSettings;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::generators::{Axis, checked_center, name};
 use vidcut_project::keyframes::put_value;
 use vidcut_project::model::SheetId;

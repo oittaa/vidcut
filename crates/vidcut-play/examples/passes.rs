@@ -9,8 +9,9 @@ use vidcut_play::export::{
     self,
     video::{Sizes, VideoFrames},
 };
-use vidcut_project::export::{ExportSettings, apply_overrides, builtin_presets};
+use vidcut_project::export::{ExportSettings, apply_overrides};
 use vidcut_project::time::Rational;
+use vidcut_settings::presets::builtin_presets;
 
 fn psnr_y(a: &frame::Video, b: &frame::Video) -> f64 {
     let (w, h) = (a.width() as usize, a.height() as usize);

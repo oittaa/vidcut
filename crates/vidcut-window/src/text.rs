@@ -6,7 +6,7 @@ mod voices;
 
 use eframe::egui;
 use vidcut_commands::GuiPanel;
-use vidcut_project::shortcuts::Bindings;
+use vidcut_settings::shortcuts::Bindings;
 
 #[derive(Default)]
 pub(crate) struct TextUi {

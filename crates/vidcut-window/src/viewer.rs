@@ -24,8 +24,8 @@ use vidcut_commands::{
     Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
 };
 use vidcut_project::model::{ApplyKeys, MarkPart, Marks, Media, MediaId, Project, TrackKind};
-use vidcut_project::shortcuts::{Action, Bindings};
 use vidcut_project::time::{Rational, parse_frame_number};
+use vidcut_settings::shortcuts::{Action, Bindings};
 
 use super::pool::elide;
 use super::row::Row;
@@ -127,7 +127,7 @@ impl ViewerUi {
 }
 
 fn viewer_background_path() -> std::path::PathBuf {
-    vidcut_project::dirs::config().join("viewer_background.json")
+    vidcut_system::dirs::config().join("viewer_background.json")
 }
 
 pub(crate) fn load_viewer_background() -> vidcut_commands::ViewerBackground {
@@ -143,7 +143,7 @@ fn save_viewer_background(bg: vidcut_commands::ViewerBackground) {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(text) = serde_json::to_string_pretty(&bg) {
-        let _ = vidcut_project::temp::write(&path, text.as_bytes());
+        let _ = vidcut_system::temp::write(&path, text.as_bytes());
     }
 }
 
@@ -2522,7 +2522,7 @@ impl Workspace {
     }
 
     pub(crate) fn safe_area_menu(&mut self, ui: &mut egui::Ui) {
-        use vidcut_project::preferences::Framing;
+        use vidcut_settings::preferences::Framing;
         let g = &self.snap.guides;
         ui.label(RichText::new("Social Media").weak());
         for (label, framing) in [
@@ -2987,16 +2987,16 @@ fn tape_mark(pointer: i64, end: i64, is_in: bool) -> i64 {
 fn paint_guides(
     painter: &egui::Painter,
     picture: Rect,
-    guides: &vidcut_project::preferences::Guides,
+    guides: &vidcut_settings::preferences::Guides,
 ) {
-    let Some(o) = guides.overlay(vidcut_project::preferences::GuideBox::from_size(
+    let Some(o) = guides.overlay(vidcut_settings::preferences::GuideBox::from_size(
         picture.width(),
         picture.height(),
     )) else {
         return;
     };
     let stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 180));
-    let to_rect = |b: vidcut_project::preferences::GuideBox| {
+    let to_rect = |b: vidcut_settings::preferences::GuideBox| {
         Rect::from_min_size(
             pos2(picture.min.x + b.x, picture.min.y + b.y),
             vec2(b.w, b.h),

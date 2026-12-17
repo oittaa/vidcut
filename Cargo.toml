@@ -11,7 +11,10 @@ rust-version = "1.100"
 license = "MIT"
 
 [workspace.dependencies]
+vidcut-base = { path = "crates/vidcut-base" }
+vidcut-system = { path = "crates/vidcut-system" }
 vidcut-project = { path = "crates/vidcut-project" }
+vidcut-settings = { path = "crates/vidcut-settings" }
 vidcut-bridge = { path = "crates/vidcut-bridge" }
 vidcut-plan = { path = "crates/vidcut-plan" }
 vidcut-commands = { path = "crates/vidcut-commands" }

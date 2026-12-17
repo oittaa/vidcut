@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use vidcut_base::lru::Lru;
 use vidcut_plan::place::{Placing, Program, Work, Working};
-use vidcut_project::lru::Lru;
 use vidcut_project::place::Level;
 
 use super::{Gpu, MIXING, PRE_RESAMPLED, PictureBind, begin, pipes, sharpen, vignette};

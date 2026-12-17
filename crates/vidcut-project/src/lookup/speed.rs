@@ -1,7 +1,7 @@
-use crate::error::{Error, Result};
 use crate::lookup::{linked, main_index};
 use crate::model::SheetId;
 use crate::model::{Clip, ClipId, Ease, Edge, Media, Project, Timed};
+use vidcut_base::error::{Error, Result};
 
 pub fn paced(p: &Project, c: &Clip) -> bool {
     c.takes_speed() && !p.clip_media(c).is_some_and(Media::is_still)

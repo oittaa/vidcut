@@ -9,9 +9,9 @@ use vidcut_commands::{ClipRef, EditCommand, OneOrMany, Page, Request};
 use vidcut_project::analysis;
 use vidcut_project::model::{ClipId, Project, Timed, TrackKind};
 use vidcut_project::shared::SharedVec;
-use vidcut_project::shortcuts::Action;
 use vidcut_project::speech::Detect;
 use vidcut_project::time::TimeSpec;
+use vidcut_settings::shortcuts::Action;
 
 use super::board::{Item, Of, Spot, Stage};
 use super::{EditSel, Side, TrackRef};
@@ -604,12 +604,12 @@ pub(crate) fn dynamic_preview(
     target: &DynamicTarget,
     (mode, alone, ripple): (DynamicMode, bool, super::edits::Ripple),
     by: i64,
-) -> vidcut_project::Result<i64> {
+) -> vidcut_base::Result<i64> {
     match target {
         DynamicTarget::Edits(all) => {
             let lead = *all
                 .last()
-                .ok_or_else(|| vidcut_project::Error::not_found("no edit"))?;
+                .ok_or_else(|| vidcut_base::Error::not_found("no edit"))?;
             let trims = super::edits::Plan::new(p, sheet_id, all, lead, alone)?.each(by);
             super::edits::apply_all(p, &trims, alone, ripple)?;
             Ok(trims
@@ -638,7 +638,7 @@ pub(crate) fn dynamic_preview(
             bridge::ask().preview(p, &commands)?;
             first_clip(p, sheet_id, ids)
                 .map(|c| c.start)
-                .ok_or_else(|| vidcut_project::Error::usage("no clip"))
+                .ok_or_else(|| vidcut_base::Error::usage("no clip"))
         }
     }
 }

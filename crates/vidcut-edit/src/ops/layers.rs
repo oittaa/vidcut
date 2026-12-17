@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{EditCommand, ProjectCommand, Request, TimelineCommand};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::layers::{flatten_track, overlaps, row};
 use vidcut_project::lookup;
 use vidcut_project::model::{

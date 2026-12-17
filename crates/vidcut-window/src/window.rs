@@ -21,7 +21,7 @@ pub(super) struct Kept {
 }
 
 fn path(file: &str) -> PathBuf {
-    vidcut_project::dirs::state().join(file)
+    vidcut_system::dirs::state().join(file)
 }
 
 fn read(file: &str) -> Option<Kept> {
@@ -42,7 +42,7 @@ fn write(file: &str, kept: &Kept) {
         .map_err(std::io::Error::other)
         .and_then(|text| {
             std::fs::create_dir_all(file.parent().expect("in the state dir"))?;
-            vidcut_project::temp::write(&file, text.as_bytes())
+            vidcut_system::temp::write(&file, text.as_bytes())
         });
     if let Err(e) = written {
         vidcut_log::warn!("{}: {e}", file.display());

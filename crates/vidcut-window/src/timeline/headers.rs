@@ -13,7 +13,7 @@ use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ADAPTIVE_MOST, Clip, MAIN, Project, SubtitleTrack, TrackFormat, TrackKind, TrackView,
 };
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::ZOOM;
 use super::widgets::{

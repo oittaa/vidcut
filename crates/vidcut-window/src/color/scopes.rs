@@ -7,7 +7,7 @@ use eframe::emath::GuiRounding;
 use egui_phosphor::regular as icon;
 use serde::Serialize;
 use serde_json::json;
-use vidcut_project::preferences::{
+use vidcut_settings::preferences::{
     ChromaticityGamut, ChromaticityMode, HistogramMode, ParadeMode, Scope, ScopeScale, Scopes,
     VectorscopeTone, WaveformMode,
 };

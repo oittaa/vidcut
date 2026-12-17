@@ -1,13 +1,13 @@
+use vidcut_base::error::{Error, Result};
 use vidcut_project::effect_keys::Keyed;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::keyframes::{PictureValue, plain_channel, title_keys_problem};
-use vidcut_project::looks::TitleLook;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ClipId, ClipSource, EffectKeys, KeyHolder, Keyframe, LowerThirdLine, Picture, PositionHandles,
     Project, SubtitleBackground, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleShadow,
     TitleShape, TitleStyle, TrackKind, TrackView, block_clip,
 };
+use vidcut_settings::looks::TitleLook;
 
 use super::{clear_range, is_main, place, tracks};
 use vidcut_project::lookup;

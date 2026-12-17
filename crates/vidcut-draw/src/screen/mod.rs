@@ -16,7 +16,7 @@ use vidcut_project::model::{ClipId, Grade, TimelineSpace};
 #[cfg(test)]
 use vidcut_project::place::Level;
 use vidcut_project::place::{Extent, frame_back};
-use vidcut_project::preferences::{Scope, Scopes};
+use vidcut_project::scopes::{Scope, Scopes};
 
 mod blur;
 mod gpu;

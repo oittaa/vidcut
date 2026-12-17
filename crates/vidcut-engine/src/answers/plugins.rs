@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use vidcut_bridge::{NATIVE_POLL, NativeAsk, PluginAsk, PluginNews, Plugins, Wake};
-use vidcut_project::threads;
-use vidcut_project::threads::Work;
+use vidcut_system::threads;
+use vidcut_system::threads::Work;
 
 use super::Answers;
 use vidcut_play::plugins::{EditorPoll, HostedPlugin, ScanConfig, refresh_catalog};
 use vidcut_project::model::AudioPlugin;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo, PluginParamInfo};
-use vidcut_project::preferences::AudioPluginPrefs;
+use vidcut_settings::preferences::AudioPluginPrefs;
 
 const UI_BLOCK: usize = 512;
 

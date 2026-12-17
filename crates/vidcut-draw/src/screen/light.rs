@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 
 use super::Gpu;
 use vidcut_media::card::{Layout, Pixels, Upload, checked};

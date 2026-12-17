@@ -262,7 +262,7 @@ pub enum ProjectCommand {
     /// thumbnails' disk cache off empties it, and a lower `cache` limit
     /// evicts at once.
     #[serde(rename = "preferences.set")]
-    PreferencesSet(vidcut_project::preferences::PreferencesPatch),
+    PreferencesSet(vidcut_settings::preferences::PreferencesPatch),
     /// Put the preferences back to the defaults. The file is written anew,
     /// and the old one is kept next to it as `preferences.toml.bak`, or
     /// `preferences.toml.bak.2` and on when that is taken: a backup is never
@@ -280,7 +280,7 @@ pub enum ProjectCommand {
         /// Only the actions of this key, like `Ctrl+B`, at each level.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Option<String>")]
-        key: Option<vidcut_project::shortcuts::Combo>,
+        key: Option<vidcut_settings::shortcuts::Combo>,
     },
     /// Give an action other keys in place of the ones it has (spec §11). A
     /// key belongs to one action: a key that another action has is refused,
@@ -288,13 +288,13 @@ pub enum ProjectCommand {
     #[serde(rename = "keys.set")]
     KeysSet {
         /// The action, as `keys.list` names it.
-        action: vidcut_project::shortcuts::Action,
+        action: vidcut_settings::shortcuts::Action,
         /// Its keys, like `Ctrl+Shift+Z`, `F5` or `+`. Cmd and Option are
         /// other names for Ctrl and Alt. On macOS, Control and Meta are the
         /// Control key. With no keys, the action has no key.
         #[serde(default)]
         #[schemars(with = "Vec<String>")]
-        keys: Vec<vidcut_project::shortcuts::Combo>,
+        keys: Vec<vidcut_settings::shortcuts::Combo>,
     },
     /// Put the keys of the key set in force back (`keys.sets`). A key that
     /// another action has now is refused, and the refusal names that action.
@@ -302,7 +302,7 @@ pub enum ProjectCommand {
     KeysReset {
         /// The action, as `keys.list` names it. Without it, every action.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        action: Option<vidcut_project::shortcuts::Action>,
+        action: Option<vidcut_settings::shortcuts::Action>,
     },
     /// The key sets (spec §11): vidcut's own keys, and the sets you saved
     /// or imported (`~/.config/vidcut/keys/NAME.toml`, on Windows in
@@ -335,7 +335,7 @@ pub enum ProjectCommand {
         /// `{"play_forward": ["Ctrl+F12"]}`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(with = "Option<std::collections::BTreeMap<String, Vec<String>>>")]
-        keys: Option<vidcut_project::shortcuts::Custom>,
+        keys: Option<vidcut_settings::shortcuts::Custom>,
         /// The set that the keys come from, as `keys.sets` names it. Without
         /// it, the set in force. The new set keeps that set's `base`.
         #[serde(default, skip_serializing_if = "Option::is_none")]

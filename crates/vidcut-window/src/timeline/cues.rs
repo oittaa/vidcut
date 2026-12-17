@@ -2,11 +2,11 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Painter, Pos2, Rangef, Rect, RichText, Stroke, pos2, vec2,
 };
 use serde_json::{Value, json};
-use vidcut_project::looks::{LookKind, Styled};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, Cue, CueId, Place, Project, SubtitleTrack};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speakers::Speakers;
+use vidcut_settings::looks::{LookKind, Styled};
 
 use super::board::{Font, Item, Lane, Of, Spot, Stage};
 use super::geometry::{Row, Rows, Scale, TrackRect, header_parts, is_subtitle};
@@ -19,7 +19,7 @@ use crate::text::subtitles::new_cue;
 use crate::theme;
 use crate::workspace::Workspace;
 use vidcut_project::model::Edge;
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 const DESTINATION: f32 = 26.0;
 const EDGE: f32 = 8.0;

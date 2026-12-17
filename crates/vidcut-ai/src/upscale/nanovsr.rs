@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 use vidcut_project::model::Upscaler;
 
 use crate::models::{self, Fetch, Need};
@@ -1728,7 +1728,7 @@ impl Engine {
         if self.net.is_some() {
             return Ok(());
         }
-        let dir = vidcut_project::dirs::models();
+        let dir = vidcut_system::dirs::models();
         get_ready(&dir, false)?;
         let net = read(&dir.join(WEIGHTS.name))?;
         self.load_net(&net);

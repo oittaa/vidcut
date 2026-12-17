@@ -5,13 +5,13 @@ use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
+use vidcut_base::lru::Lru;
 use vidcut_commands::IndexFilter;
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     Clip, ClipId, MarkerId, Project, SubtitleTrack, Timed, TrackFormat, TrackKind, TrackView,
     TransitionId,
 };
-use vidcut_project::preferences::{IndexColumn, IndexColumnLayout};
+use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout};
 
 use crate::bridge;
 use crate::bridge::PlayerId;

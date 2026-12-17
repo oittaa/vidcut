@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use vidcut_project::dirs;
 use vidcut_project::export::names::{
     DEFAULT_REEL, kept_levels, sanitize, sanitize_reel, sanitize_suffix,
 };
 use vidcut_project::model::{MediaId, SheetId, TimelineId};
+use vidcut_system::dirs;
 
 use serde_json::{Value, json};
+use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_core::editor::{media_context, source_context};
 use vidcut_core::otio::{self, Locations};
 use vidcut_draw::burn::FontSet;
@@ -19,22 +20,23 @@ use vidcut_play::export::encode::Availability;
 use vidcut_play::export::renderer::Finish;
 use vidcut_play::export::video::Sizes;
 use vidcut_play::export::{self as engine, Report};
+use vidcut_project::Project;
 use vidcut_project::conform::Rates;
 use vidcut_project::export::color::{self, ColorChoice, PictureKind, PictureShare};
 use vidcut_project::export::metadata::{Measured, PieceMeta};
 use vidcut_project::export::notes::Progress;
 use vidcut_project::export::{
     Container, EncoderChoice, ExportParams, ExportSettings, FILENAME_DIGITS, FlatPass, HdrMetadata,
-    HdrMode, LevelsFrom, MoreRefused, Numbering, Preset, SubtitlesAs, UniqueAs, VideoSettings,
-    apply_overrides, builtin_presets, is_otio, usual_preset, validate,
+    HdrMode, LevelsFrom, MoreRefused, Numbering, SubtitlesAs, UniqueAs, VideoSettings,
+    apply_overrides, is_otio, validate,
 };
 use vidcut_project::fingerprint::short_digest;
-use vidcut_project::looks::checked_name;
 use vidcut_project::model::{
     Clip, ClipId, Cue, Generator, SubtitleTrack, Timed, TrackView, padded_frame,
 };
 use vidcut_project::time::{TimeContext, TimeSpec};
-use vidcut_project::{Error, ErrorCode, Project, Result};
+use vidcut_settings::looks::checked_name;
+use vidcut_settings::presets::{Preset, builtin_presets, format_toml, parse_toml, usual_preset};
 
 use crate::bundle;
 use vidcut_project::lookup;
@@ -43,58 +45,7 @@ use vidcut_project::lookup::titles::default_length;
 fn read_preset_file_as(path: &Path, name_override: Option<&str>) -> Result<Preset> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-    let mut value: toml::Table =
-        toml::from_str(&text).map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-    let stem = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let resolved_name = match name_override {
-        Some(n) => {
-            let trimmed = n.trim();
-            if trimmed.is_empty() {
-                return Err(Error::usage("a preset needs a name"));
-            }
-            trimmed.to_string()
-        }
-        None => match value.get("name") {
-            Some(toml::Value::String(s)) => {
-                let trimmed = s.trim();
-                if trimmed.is_empty() {
-                    return Err(Error::usage("a preset needs a name"));
-                }
-                trimmed.to_string()
-            }
-            Some(_) => {
-                return Err(Error::usage(format!(
-                    "{}: name must be a string",
-                    path.display()
-                )));
-            }
-            None => {
-                let trimmed = stem.trim();
-                if trimmed.is_empty() {
-                    return Err(Error::usage("a preset needs a name"));
-                }
-                trimmed.to_string()
-            }
-        },
-    };
-    value.insert("name".into(), toml::Value::String(resolved_name.clone()));
-    let title_blank = match value.get("title") {
-        None => true,
-        Some(toml::Value::String(s)) => s.trim().is_empty(),
-        Some(_) => false,
-    };
-    if title_blank {
-        value.insert("title".into(), toml::Value::String(resolved_name));
-    }
-    let preset: Preset = toml::Value::Table(value)
-        .try_into()
-        .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-    validate(&preset.settings)
-        .map_err(|e| Error::usage(format!("{}: {}", path.display(), e.message)))?;
-    Ok(preset)
+    parse_toml(&text, path, name_override)
 }
 
 fn read_preset_file(path: &Path) -> Result<Preset> {
@@ -194,10 +145,10 @@ pub(crate) fn save_preset(s: &PresetSave<'_>) -> Result<Value> {
     if s.dry_run {
         return Ok(json!({ "preset": preset, "path": path }));
     }
-    let text = toml::to_string(&preset).map_err(|e| Error::internal(e.to_string()))?;
+    let text = format_toml(&preset)?;
     let dir = path.parent().expect("has a parent");
     std::fs::create_dir_all(dir).map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-    vidcut_project::temp::write(&path, text.as_bytes())
+    vidcut_system::temp::write(&path, text.as_bytes())
         .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     Ok(json!({ "preset": preset, "path": path }))
 }
@@ -225,13 +176,13 @@ fn export_preset_from(p: &Preset, path: &Path, overwrite: bool, dry_run: bool) -
             path.display()
         )));
     }
-    let text = toml::to_string(p).map_err(|e| Error::internal(e.to_string()))?;
+    let text = format_toml(p)?;
     if !dry_run {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir)
                 .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
         }
-        vidcut_project::temp::write(path, text.as_bytes())
+        vidcut_system::temp::write(path, text.as_bytes())
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     }
     Ok(json!({ "preset": p, "path": path }))
@@ -267,9 +218,9 @@ fn import_preset_into(
     if dry_run {
         return Ok(json!({ "preset": p, "path": dest }));
     }
-    let text = toml::to_string(&p).map_err(|e| Error::internal(e.to_string()))?;
+    let text = format_toml(&p)?;
     std::fs::create_dir_all(dir).map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-    vidcut_project::temp::write(&dest, text.as_bytes())
+    vidcut_system::temp::write(&dest, text.as_bytes())
         .map_err(|e| Error::usage(format!("{}: {e}", dest.display())))?;
     Ok(json!({ "preset": p, "path": dest }))
 }
@@ -471,7 +422,7 @@ pub(crate) fn timeline(
         serde_json::to_string_pretty(&doc).map_err(|e| Error::internal(e.to_string()))? + "\n";
     match format {
         TimelineFormat::Otio => {
-            vidcut_project::temp::write(&params.output, text.as_bytes())
+            vidcut_system::temp::write(&params.output, text.as_bytes())
                 .map_err(|e| Error::usage(format!("{}: {e}", params.output.display())))?;
         }
         TimelineFormat::Bundle(kind) => bundle::write(
@@ -533,7 +484,7 @@ pub(crate) fn subtitle_notes(files: &[vidcut_project::subtitles::Beside]) -> Vec
 
 pub(crate) fn write_subtitles(files: &[vidcut_project::subtitles::Beside]) -> Result<()> {
     for f in files {
-        vidcut_project::temp::write(&f.path, f.text.as_bytes())
+        vidcut_system::temp::write(&f.path, f.text.as_bytes())
             .map_err(|e| Error::usage(format!("{}: {e}", f.path.display())))?;
     }
     Ok(())
@@ -2715,12 +2666,12 @@ pub(crate) fn detected(refresh: bool) -> Availability {
         .is_some_and(|pid| !crate::ipc::registry::alive(pid));
     let dir = std::fs::create_dir_all(dirs::cache()).is_ok();
     if dir {
-        let _ = vidcut_project::temp::write(&testing, std::process::id().to_string().as_bytes());
+        let _ = vidcut_system::temp::write(&testing, std::process::id().to_string().as_bytes());
     }
     let a = vidcut_play::export::encode::detect(!crashed);
     if dir {
         let text = json!({ "key": key, "availability": a }).to_string();
-        let _ = vidcut_project::temp::write(&path, text.as_bytes());
+        let _ = vidcut_system::temp::write(&path, text.as_bytes());
         let _ = std::fs::remove_file(&testing);
     }
     a
@@ -2750,7 +2701,7 @@ pub(crate) fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
         return found;
     }
     let found = vidcut_media::hw::GpuDecoder::best().map(|d| {
-        let clips = vidcut_project::disk_cache::Kind::DecoderTests.dir();
+        let clips = vidcut_system::disk_cache::Kind::DecoderTests.dir();
         vidcut_media::hw::plays(&d, &clips)
             .into_iter()
             .map(|(codec, kind)| (codec.to_string(), kind.label().to_string()))
@@ -2759,7 +2710,7 @@ pub(crate) fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
     cached.retain(|k, _| k.starts_with(&tested));
     cached.insert(key, json!({ "found": found, "codecs": codecs }));
     if std::fs::create_dir_all(dirs::cache()).is_ok() {
-        let _ = vidcut_project::temp::write(&path, Value::Object(cached).to_string().as_bytes());
+        let _ = vidcut_system::temp::write(&path, Value::Object(cached).to_string().as_bytes());
     }
     found
 }

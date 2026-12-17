@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::model::{AudioPlugin, ClipId, PluginFormat, Project};
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::sound_sets::AudioPluginSet;

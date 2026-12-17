@@ -4,7 +4,7 @@ use vidcut_project::model::SheetId;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::model::{
     Align, AudioTransition, Clip, ClipId, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,

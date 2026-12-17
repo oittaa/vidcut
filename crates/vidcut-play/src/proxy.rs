@@ -3,7 +3,7 @@ use std::path::Path;
 
 use vidcut_project::export::EncoderChoice;
 use vidcut_project::model::{ColorSpace, Hdr};
-use vidcut_project::preferences::{CacheCodec, ProxyCodec};
+use vidcut_project::render_cache::{CacheCodec, ProxyCodec};
 
 use crate::export::encode::{self, Availability, Pass, Passes, Upload, VideoEncoder};
 use crate::export::video::{Drawer, Handoff, Sizes, VideoFrames};
@@ -562,7 +562,7 @@ pub fn write(
         std::fs::create_dir_all(parent)
             .map_err(|e| Error::Invalid(format!("creating {}: {e}", parent.display())))?;
     }
-    let (part, file) = vidcut_project::temp::file(dest)
+    let (part, file) = vidcut_system::temp::file(dest)
         .map_err(|e| Error::Invalid(format!("creating {}: {e}", dest.display())))?;
     drop(file);
     let shown = Shown {
@@ -570,7 +570,7 @@ pub fn write(
         total: total.map_or(0, |t| t as i64),
         started: std::time::Instant::now(),
     };
-    let done = |part: vidcut_project::temp::Temp,
+    let done = |part: vidcut_system::temp::Temp,
                 frames,
                 enc: &ProxyEncoder,
                 went,

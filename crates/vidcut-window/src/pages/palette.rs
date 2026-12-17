@@ -9,8 +9,8 @@ use vidcut_commands::{
     ClipView, OfflineCompare, Page, Request, ScrollbarMode, TimecodeDisplay, ViewerBackground,
     WaveformStyle,
 };
-use vidcut_project::preferences::ShuttleAudio;
-use vidcut_project::shortcuts::{Action, Keys, Panel, SHORTCUTS};
+use vidcut_settings::preferences::ShuttleAudio;
+use vidcut_settings::shortcuts::{Action, Keys, Panel, SHORTCUTS};
 
 use crate::bridge;
 use crate::export::Ask;

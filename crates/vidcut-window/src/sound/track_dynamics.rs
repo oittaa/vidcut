@@ -13,9 +13,8 @@ use vidcut_project::dynamics::{
     self, EXPANDER_ATTACK_MS, EXPANDER_RATIO, EXPANDER_THRESHOLD_DB, LIMITER_ATTACK_MS,
     LIMITER_THRESHOLD_DB, MAKEUP_DB, RANGE_DB, steady_db_kind,
 };
-use vidcut_project::model::{
-    Bus, DynamicsUserPreset, Project, Sidechain, TrackDynamics, TrackFormat, TrackView,
-};
+use vidcut_project::model::{Bus, Project, Sidechain, TrackDynamics, TrackFormat, TrackView};
+use vidcut_settings::dynamics::{self as dynamics_presets, DynamicsUserPreset};
 
 use super::compressor::{compressor_rows, value_row, value_row_if};
 use super::equalizer::Draft;
@@ -392,7 +391,7 @@ fn preset_row(
     };
     let builtin = dynamics::preset_of_kind(d, bus);
     let user = if builtin.is_none() {
-        dynamics::user_preset_of(users, d, bus)
+        dynamics_presets::user_preset_of(users, d, bus)
     } else {
         None
     };
@@ -421,7 +420,7 @@ fn preset_row(
                     for u in users {
                         let picked = user == Some(u.name.as_str());
                         if ui.selectable_label(picked, &u.name).clicked() {
-                            *d = dynamics::user_to_dynamics(u, d.sidechain.clone(), bus);
+                            *d = dynamics_presets::user_to_dynamics(u, d.sidechain.clone(), bus);
                         }
                     }
                 }
@@ -531,7 +530,7 @@ impl Workspace {
                 return Err(format!("{id} has no sound"));
             }
         }
-        let users = dynamics::list_user_presets(&dynamics::presets_dir());
+        let users = dynamics_presets::list_user_presets(&dynamics_presets::presets_dir());
         self.sound.track_dynamics = TrackDynamicsUi {
             open: Some(id.to_string()),
             users,
@@ -671,10 +670,14 @@ impl Workspace {
                 self.sound.track_dynamics.save_prompt = Some((String::new(), true));
             }
             PresetAction::Delete(preset_name) => {
-                match dynamics::delete_user_preset(&dynamics::presets_dir(), &preset_name, false) {
+                match dynamics_presets::delete_user_preset(
+                    &dynamics_presets::presets_dir(),
+                    &preset_name,
+                    false,
+                ) {
                     Ok(_) => {
                         self.sound.track_dynamics.users =
-                            dynamics::list_user_presets(&dynamics::presets_dir());
+                            dynamics_presets::list_user_presets(&dynamics_presets::presets_dir());
                     }
                     Err(e) => self.say(e.to_string()),
                 }
@@ -689,14 +692,21 @@ impl Workspace {
             };
             match dialog::name_window(ctx, prompt, &mut preset_name, &mut focus, |_, _| {}) {
                 Some(true) => {
-                    let dir = dynamics::presets_dir();
-                    if dynamics::user_preset_exists(&dir, &preset_name) {
+                    let dir = dynamics_presets::presets_dir();
+                    if dynamics_presets::user_preset_exists(&dir, &preset_name) {
                         self.sound.track_dynamics.confirm_replace =
                             Some((preset_name.trim().to_string(), d.clone()));
                     } else {
-                        match dynamics::save_user_preset(&dir, &preset_name, &d, false, false) {
+                        match dynamics_presets::save_user_preset(
+                            &dir,
+                            &preset_name,
+                            &d,
+                            false,
+                            false,
+                        ) {
                             Ok(_) => {
-                                self.sound.track_dynamics.users = dynamics::list_user_presets(&dir);
+                                self.sound.track_dynamics.users =
+                                    dynamics_presets::list_user_presets(&dir);
                             }
                             Err(e) => self.say(e.to_string()),
                         }
@@ -717,10 +727,10 @@ impl Workspace {
                 });
             });
             if replace {
-                let dir = dynamics::presets_dir();
-                match dynamics::save_user_preset(&dir, &replace_name, &snap, true, false) {
+                let dir = dynamics_presets::presets_dir();
+                match dynamics_presets::save_user_preset(&dir, &replace_name, &snap, true, false) {
                     Ok(_) => {
-                        self.sound.track_dynamics.users = dynamics::list_user_presets(&dir);
+                        self.sound.track_dynamics.users = dynamics_presets::list_user_presets(&dir);
                     }
                     Err(e) => self.say(e.to_string()),
                 }

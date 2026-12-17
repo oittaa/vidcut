@@ -1,8 +1,8 @@
 use crate::automation::{Automation, Param, Point};
-use crate::error::{Error, Result};
 use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
 use crate::model::SheetId;
 use crate::model::{Clip, Project, Timed, TrackView, Vca};
+use vidcut_base::error::{Error, Result};
 
 const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
 

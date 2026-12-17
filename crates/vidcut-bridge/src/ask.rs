@@ -7,16 +7,15 @@ use std::time::Duration;
 use vidcut_project::model::SheetId;
 
 use serde_json::Value;
+use vidcut_base::Result;
 use vidcut_commands::{
     FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request,
 };
-use vidcut_project::Result;
 use vidcut_project::catalog::{File, Need};
 use vidcut_project::export::{ExportParams, ExportSettings, MoreRefused};
 use vidcut_project::generators::Pattern;
 use vidcut_project::image::Image;
 use vidcut_project::letters::{Letters, Sprite};
-use vidcut_project::looks::{Look, LookKind};
 use vidcut_project::lookup::index::IndexRow;
 use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
 use vidcut_project::lookup::transition::Shape;
@@ -29,13 +28,14 @@ use vidcut_project::model::{
 use vidcut_project::place::{Level, OnFrame};
 use vidcut_project::playback::OutputDevice;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo, PluginParamInfo};
-use vidcut_project::preferences::{AudioPluginPrefs, Preferences, Scope, Scopes, Thumbnails};
 use vidcut_project::scopes::Mark;
 use vidcut_project::speech::SpeechService;
 use vidcut_project::subtitles::Shown;
-use vidcut_project::themes::Listed;
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
+use vidcut_settings::looks::{Look, LookKind};
+use vidcut_settings::preferences::{AudioPluginPrefs, Preferences, Scope, Scopes, Thumbnails};
+use vidcut_settings::themes::Listed;
 
 use crate::{Strips, Wake};
 

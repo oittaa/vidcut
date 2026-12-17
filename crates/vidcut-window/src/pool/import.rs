@@ -200,9 +200,9 @@ impl Workspace {
             self.pool.import.picks.clone(),
             self.pool.import.ctx.clone(),
         );
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-import-dialog",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let Some(path) = dialogs.pick_folder("Import Media Folder", &folder) else {
                     return;
@@ -223,9 +223,9 @@ impl Workspace {
             self.pool.import.picks.clone(),
             self.pool.import.ctx.clone(),
         );
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-import-dialog",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let filters = filters();
                 let filters: Vec<(&str, &[&str])> = filters
@@ -259,9 +259,9 @@ impl Workspace {
             self.pool.import.picks.clone(),
             self.pool.import.ctx.clone(),
         );
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-import-dialog",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let types = [MEDIA_TYPES, IMAGE_TYPES].concat();
                 let filters: [(&str, &[&str]); 1] = [("video and images", &types)];
@@ -279,9 +279,9 @@ impl Workspace {
         }
         let (bin, _) = self.import_from();
         let (picks, ctx) = (self.pool.import.picks.clone(), self.pool.import.ctx.clone());
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-import-drop",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) =
                     paths.into_iter().partition(|p| p.is_dir());

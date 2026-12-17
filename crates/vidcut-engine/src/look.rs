@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use vidcut_project::themes::Look;
+use vidcut_settings::themes::Look;
 
 pub(crate) fn current() -> Look {
     let mut look = Look::USUAL;
@@ -31,7 +31,7 @@ mod os {
         RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
     };
 
-    use vidcut_project::themes::{Accent, Rgba};
+    use vidcut_settings::themes::{Accent, Rgba};
 
     const PERSONALIZE: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     const ACCENT: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent";
@@ -81,9 +81,9 @@ mod os {
     pub(crate) fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
         for key in [PERSONALIZE, ACCENT] {
             let changed = changed.clone();
-            let _ = vidcut_project::threads::spawn(
+            let _ = vidcut_system::threads::spawn(
                 "vidcut-look",
-                vidcut_project::threads::Work::Interactive,
+                vidcut_system::threads::Work::Interactive,
                 move || {
                     let name = wide(key);
                     let mut hkey: HKEY = std::ptr::null_mut();
@@ -123,7 +123,7 @@ mod os {
     use objc2_app_kit::{NSColor, NSColorSpace};
     use objc2_foundation::{NSUserDefaults, ns_string};
 
-    use vidcut_project::themes::{Accent, Rgba};
+    use vidcut_settings::themes::{Accent, Rgba};
 
     pub(crate) fn light() -> Option<bool> {
         let style =
@@ -143,9 +143,9 @@ mod os {
     }
 
     pub(crate) fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-look",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let mut last = super::current();
                 loop {
@@ -168,7 +168,7 @@ mod os {
     use zbus::blocking::{Connection, Proxy};
     use zbus::zvariant::{OwnedValue, Value};
 
-    use vidcut_project::themes::{Accent, Rgba};
+    use vidcut_settings::themes::{Accent, Rgba};
 
     const APPEARANCE: &str = "org.freedesktop.appearance";
 
@@ -214,9 +214,9 @@ mod os {
     }
 
     pub(crate) fn watch(changed: Arc<dyn Fn() + Send + Sync>) {
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-look",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let Some(settings) = settings() else {
                     return;

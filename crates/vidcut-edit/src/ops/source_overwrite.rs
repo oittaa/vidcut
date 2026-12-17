@@ -2,7 +2,7 @@ use std::ops::Range;
 use vidcut_project::model;
 use vidcut_project::model::SheetId;
 
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::model::{
     Clip, ClipId, Media, Played, Project, SyncGroup, TrackKind, TrackView, uncovered,
 };

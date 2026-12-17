@@ -11,12 +11,12 @@ use vidcut_project::generators::Pattern;
 
 use serde_json::Value;
 
+use vidcut_base::{Error, Result};
 use vidcut_commands::{
     ColorCommand, FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request,
 };
 use vidcut_core::editor;
-use vidcut_edit::{layouts, multicam, ops};
-use vidcut_project::looks::{Look, LookKind};
+use vidcut_edit::{multicam, ops};
 use vidcut_project::lookup::index::IndexRow;
 use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
 use vidcut_project::lookup::transition::Shape;
@@ -26,7 +26,8 @@ use vidcut_project::model::{
     TrackClip,
 };
 use vidcut_project::transcript::{Asked, Speech};
-use vidcut_project::{Error, Result};
+use vidcut_settings::layouts;
+use vidcut_settings::looks::{Look, LookKind};
 
 use vidcut_bridge::{Edits, Models, OtioFile};
 
@@ -121,7 +122,8 @@ impl Edits for Answers {
     }
 
     fn looks(&self, kind: LookKind) -> Vec<Look> {
-        ops::looks::all(&AvEnv::new(), kind).looks
+        use vidcut_core::Env;
+        ops::looks::all(AvEnv::new().looks(kind), kind).looks
     }
 
     fn sync_rows(

@@ -2,8 +2,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::analysis::{AudioLevels, Detections, Look, VoiceActivity};
-use crate::error::{Error, ErrorCode, Result};
 use crate::model::{Media, Subject};
+use vidcut_base::error::{Error, ErrorCode, Result};
+
+pub const STILLS_FOLDER: &str = "stills";
 
 pub trait Sources {
     fn read_file(&self, path: &Path) -> Result<Vec<u8>> {
@@ -18,7 +20,7 @@ pub trait Sources {
             std::fs::create_dir_all(parent)
                 .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", parent.display())))?;
         }
-        crate::temp::write(path, bytes)
+        vidcut_system::temp::write(path, bytes)
             .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", path.display())))
     }
 
@@ -27,7 +29,7 @@ pub trait Sources {
     }
 
     fn present(&self, m: &Media) -> bool {
-        !crate::dirs::from_another_system(&m.path) && m.path.is_file()
+        !vidcut_system::dirs::from_another_system(&m.path) && m.path.is_file()
     }
 
     fn audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>>;
@@ -81,16 +83,10 @@ pub trait Sources {
         ))
     }
 
-    fn looks(&self, kind: crate::looks::LookKind) -> crate::looks::Listing {
-        let _ = kind;
-        crate::looks::Listing::default()
-    }
-
     fn proxy_dir(&self) -> PathBuf;
 
     fn stills_dir(&self) -> PathBuf {
-        self.proxy_dir()
-            .with_file_name(crate::preferences::STILLS_FOLDER)
+        self.proxy_dir().with_file_name(STILLS_FOLDER)
     }
 
     fn powergrades_dir(&self) -> PathBuf {

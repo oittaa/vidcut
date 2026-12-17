@@ -28,8 +28,8 @@ use vidcut_project::export::{
     HdrMode, Numbering, Rounded, VideoSettings, validate,
 };
 use vidcut_project::model::{Grade, Hdr, MediaFile, SubtitleStyle};
-use vidcut_project::temp::Temp;
 use vidcut_project::time::Rational;
+use vidcut_system::temp::Temp;
 
 use audio::AudioMix;
 use encode::{AudioEncoder, Availability, Upload};
@@ -773,11 +773,11 @@ pub fn run_controlled(
     let copies = Arc::new(vidcut_media::copies::Copies::default());
     let _counting = vidcut_media::copies::Guard::set(copies.clone());
     control.wait_if_paused()?;
-    let (part, file) = vidcut_project::temp::file(output)?;
+    let (part, file) = vidcut_system::temp::file(output)?;
     drop(file);
     let mut parts = Vec::new();
     for m in more {
-        let (part, file) = vidcut_project::temp::file(&m.output)?;
+        let (part, file) = vidcut_system::temp::file(&m.output)?;
         drop(file);
         parts.push(part);
     }
@@ -850,7 +850,7 @@ pub fn run_controlled(
 }
 
 struct FrameFiles {
-    dir: vidcut_project::temp::Temp,
+    dir: vidcut_system::temp::Temp,
     settings: ExportSettings,
     output: PathBuf,
     numbering: Numbering,
@@ -904,7 +904,7 @@ impl FrameFiles {
             _ => None,
         };
         Ok(Self {
-            dir: vidcut_project::temp::dir(output)?,
+            dir: vidcut_system::temp::dir(output)?,
             settings: settings.clone(),
             output: output.to_path_buf(),
             numbering,
@@ -969,13 +969,13 @@ impl FrameFiles {
 }
 
 struct PassFiles {
-    dir: vidcut_project::temp::Temp,
+    dir: vidcut_system::temp::Temp,
 }
 
 impl PassFiles {
     fn new(output: &Path) -> Result<Self> {
         Ok(Self {
-            dir: vidcut_project::temp::dir(output)?,
+            dir: vidcut_system::temp::dir(output)?,
         })
     }
 

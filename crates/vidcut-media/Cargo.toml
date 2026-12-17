@@ -14,6 +14,8 @@ name = "kernel_check"
 required-features = ["dev-tools"]
 
 [dependencies]
+vidcut-base.workspace = true
+vidcut-system.workspace = true
 vidcut-log.workspace = true
 vidcut-project.workspace = true
 vidcut-plan.workspace = true

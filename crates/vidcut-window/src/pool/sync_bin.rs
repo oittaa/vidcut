@@ -69,7 +69,7 @@ impl Workspace {
         p: &Project,
         sheet_id: &SheetId,
         at: i64,
-    ) -> vidcut_project::Result<Vec<SyncRow>> {
+    ) -> vidcut_base::Result<Vec<SyncRow>> {
         ask().sync_rows(p, sheet_id, &self.snap.pool.bin, at)
     }
 

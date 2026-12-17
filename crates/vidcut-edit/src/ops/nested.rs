@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::json;
 
 use std::collections::HashSet;
-use vidcut_project::error::Result;
+use vidcut_base::error::Result;
 use vidcut_project::lookup;
 use vidcut_project::lookup::nested::shown_subtitles_in;
 use vidcut_project::model::{

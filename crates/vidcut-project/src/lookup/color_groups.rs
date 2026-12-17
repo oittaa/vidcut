@@ -1,10 +1,10 @@
 use crate::model::SheetId;
 use std::borrow::Cow;
 
-use crate::error::{Error, Result};
 use crate::grade::GroupGrade;
 use crate::lookup::locate;
 use crate::model::{ClipId, ColorGroup, Grade, Project, TrackView};
+use vidcut_base::error::{Error, Result};
 
 pub fn of_clip<'a>(p: &'a Project, sheet_id: &SheetId, clip: ClipId) -> Result<&'a ColorGroup> {
     let (ti, ci) = locate(p, sheet_id, clip)?;

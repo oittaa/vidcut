@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
-use vidcut_project::threads::Work;
+use vidcut_system::threads::Work;
 
 use vidcut_media::error::Result;
 
@@ -166,7 +166,7 @@ impl<T, K> Drop for Ahead<T, K> {
         drop(queued);
         shared.changed.notify_all();
         if let Some(helper) = self.helper.take() {
-            vidcut_project::threads::leave(helper);
+            vidcut_system::threads::leave(helper);
         }
     }
 }

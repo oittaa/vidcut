@@ -4,11 +4,11 @@ use vidcut_project::model::{ChangedId, MediaId, SheetId, Timed};
 use serde::Deserialize;
 use serde_json::Value;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     Changes, EditCommand, ProjectCommand, Request, SubtitlesCommand, TimelineCommand,
 };
 use vidcut_project::change::{Change, ItemList};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Clip, ClipId, Clips, Compound, Duck, Edited, Marker, Media, MediaPool, NamedSubtitleTrack,
     NamedTrack, Project, RowMut, Spot, SubtitleTrack, SubtitleTrackId, Subtitles, Timeline,

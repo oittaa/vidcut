@@ -312,7 +312,7 @@ impl Engine {
 
     fn net(&mut self, r: Retime) -> Result<&Net> {
         if self.loaded(r).is_none() {
-            let dir = vidcut_project::dirs::models();
+            let dir = vidcut_system::dirs::models();
             get_ready(&dir, r, false)?;
             let m =
                 model(r).ok_or_else(|| Error::Invalid(format!("{} has no model", r.title())))?;

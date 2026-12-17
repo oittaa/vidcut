@@ -9,10 +9,10 @@ use eframe::egui::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use vidcut_base::lru::Lru;
 use vidcut_commands::{Page, ViewerMode};
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{ClipId, MediaId, Project};
-use vidcut_project::shortcuts::{Action, Bindings, Panel};
+use vidcut_settings::shortcuts::{Action, Bindings, Panel};
 
 use super::fillers::{FillerEditor, Lists, Scope};
 use crate::bridge::PlayerId;

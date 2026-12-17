@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use vidcut_project::error::{Error, Result};
-use vidcut_project::looks::{
-    Listing, Look, LookKind, Refused, Styled, SubtitleLook, TitleLook, built_in, checked_name,
-};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup;
-use vidcut_project::sources::Sources;
+use vidcut_settings::looks::{
+    Listing, Look, LookKind, Refused, Styled, SubtitleLook, TitleLook, built_in, checked_name,
+    format_toml, parse_toml,
+};
 
 pub(crate) fn checked(styled: &Styled) -> Result<Styled> {
     match styled {
@@ -36,14 +36,7 @@ pub(crate) fn checked(styled: &Styled) -> Result<Styled> {
 }
 
 fn parse(text: &str, kind: LookKind) -> std::result::Result<Styled, String> {
-    let styled = match kind {
-        LookKind::Subtitles => {
-            Styled::Subtitles(toml::from_str(text).map_err(|e| e.message().to_string())?)
-        }
-        LookKind::Titles => {
-            Styled::Titles(toml::from_str(text).map_err(|e| e.message().to_string())?)
-        }
-    };
+    let styled = parse_toml(text, kind)?;
     checked(&styled).map_err(|e| e.message)
 }
 
@@ -86,8 +79,7 @@ pub fn read(dir: &Path, kind: LookKind) -> Listing {
     listing
 }
 
-pub fn all(env: &dyn Sources, kind: LookKind) -> Listing {
-    let mine = env.looks(kind);
+pub fn all(mine: Listing, kind: LookKind) -> Listing {
     Listing {
         looks: built_in(kind).into_iter().chain(mine.looks).collect(),
         refused: mine.refused,
@@ -108,19 +100,19 @@ pub(crate) fn find_in(listing: &Listing, kind: LookKind, name: &str) -> Result<L
     )))
 }
 
-pub fn find(env: &dyn Sources, kind: LookKind, name: &str) -> Result<Styled> {
-    Ok(find_in(&all(env, kind), kind, name)?.styled)
+pub fn find(mine: Listing, kind: LookKind, name: &str) -> Result<Styled> {
+    Ok(find_in(&all(mine, kind), kind, name)?.styled)
 }
 
-pub fn subtitle_look(env: &dyn Sources, name: &str) -> Result<SubtitleLook> {
-    match find(env, LookKind::Subtitles, name)? {
+pub fn subtitle_look(mine: Listing, name: &str) -> Result<SubtitleLook> {
+    match find(mine, LookKind::Subtitles, name)? {
         Styled::Subtitles(l) => Ok(l),
         Styled::Titles(_) => Err(Error::internal("a title look among the subtitle looks")),
     }
 }
 
-pub fn title_look(env: &dyn Sources, name: &str) -> Result<TitleLook> {
-    match find(env, LookKind::Titles, name)? {
+pub fn title_look(mine: Listing, name: &str) -> Result<TitleLook> {
+    match find(mine, LookKind::Titles, name)? {
         Styled::Titles(l) => Ok(l),
         Styled::Subtitles(_) => Err(Error::internal("a subtitle look among the title looks")),
     }
@@ -177,18 +169,14 @@ pub fn save(
     if dry_run {
         return Ok((look, path));
     }
-    let text = match &look.styled {
-        Styled::Subtitles(l) => toml::to_string(l),
-        Styled::Titles(l) => toml::to_string(l),
-    }
-    .map_err(|e| Error::internal(e.to_string()))?;
+    let text = format_toml(&look.styled)?;
     let folder = path.parent().expect("has a parent");
     let failed = |e: std::io::Error| Error::usage(format!("{}: {e}", path.display()));
     std::fs::create_dir_all(folder).map_err(failed)?;
     if let Some(old) = old.filter(|o| *o != path) {
         std::fs::rename(&old, &path).map_err(failed)?;
     }
-    vidcut_project::temp::write(&path, text.as_bytes()).map_err(failed)?;
+    vidcut_system::temp::write(&path, text.as_bytes()).map_err(failed)?;
     Ok((look, path))
 }
 

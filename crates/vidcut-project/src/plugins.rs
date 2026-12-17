@@ -99,7 +99,7 @@ pub struct PluginCatalog {
 
 impl PluginCatalog {
     fn cache_path() -> PathBuf {
-        crate::dirs::cache().join("audio-plugins.json")
+        vidcut_system::dirs::cache().join("audio-plugins.json")
     }
 
     pub fn load() -> Self {
@@ -116,7 +116,7 @@ impl PluginCatalog {
             std::fs::create_dir_all(parent)?;
         }
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::temp::write(&path, text.as_bytes())
+        vidcut_system::temp::write(&path, text.as_bytes())
     }
 
     pub fn find(&self, format: PluginFormat, id: &str) -> Option<&PluginInfo> {
@@ -179,7 +179,7 @@ fn default_vst3_paths() -> Vec<PathBuf> {
     {
         vec![
             PathBuf::from("/Library/Audio/Plug-Ins/VST3"),
-            crate::dirs::home()
+            vidcut_system::dirs::home()
                 .join("Library")
                 .join("Audio")
                 .join("Plug-Ins")
@@ -191,7 +191,7 @@ fn default_vst3_paths() -> Vec<PathBuf> {
         vec![
             PathBuf::from("/usr/lib/vst3"),
             PathBuf::from("/usr/local/lib/vst3"),
-            crate::dirs::home().join(".vst3"),
+            vidcut_system::dirs::home().join(".vst3"),
         ]
     }
 }
@@ -218,7 +218,7 @@ fn default_clap_paths() -> Vec<PathBuf> {
     {
         vec![
             PathBuf::from("/Library/Audio/Plug-Ins/CLAP"),
-            crate::dirs::home()
+            vidcut_system::dirs::home()
                 .join("Library")
                 .join("Audio")
                 .join("Plug-Ins")
@@ -230,7 +230,7 @@ fn default_clap_paths() -> Vec<PathBuf> {
         vec![
             PathBuf::from("/usr/lib/clap"),
             PathBuf::from("/usr/local/lib/clap"),
-            crate::dirs::home().join(".clap"),
+            vidcut_system::dirs::home().join(".clap"),
         ]
     }
 }

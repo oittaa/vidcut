@@ -11,15 +11,15 @@ use std::time::{Duration, Instant};
 use vidcut_bridge::{Card, ColorStrip, Picture, Sheets, Spot, TileKey, Tiled, Wake};
 use vidcut_project::fingerprint;
 
+use vidcut_base::lru::Lru;
 use vidcut_plan::render::VideoPiece;
 use vidcut_play::export::renderer::{Finish, FrameReader};
 use vidcut_play::export::video::Sizes;
 use vidcut_project::fingerprint::Origin;
 use vidcut_project::image::Image;
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{ClipId, Media, MediaId, Project};
-use vidcut_project::preferences::Thumbnails;
 use vidcut_project::time::Rational;
+use vidcut_settings::preferences::Thumbnails;
 
 use crate::preferences::GpuDecoding;
 use crate::thumbcache::{self, TILE_BLOCK};
@@ -355,9 +355,9 @@ impl vidcut_bridge::Strips for Strips {
         self.card = Some(card);
         for n in 0..WORKERS {
             let (queue, done, wake) = (self.queue.clone(), self.sender.clone(), wake.clone());
-            let worker = vidcut_project::threads::spawn(
+            let worker = vidcut_system::threads::spawn(
                 format!("vidcut-tiles-{n}"),
-                vidcut_project::threads::Work::Job,
+                vidcut_system::threads::Work::Job,
                 move || work(n, &queue, &done, &*wake),
             );
             self.workers.extend(worker);
@@ -680,12 +680,12 @@ impl Drop for Strips {
             self.queue.ready.notify_all();
         }
         if !self.workers.is_empty() {
-            vidcut_project::threads::ending("the filmstrip's workers");
+            vidcut_system::threads::ending("the filmstrip's workers");
         }
         for worker in self.workers.drain(..) {
             let _ = worker.join();
         }
-        vidcut_project::threads::ending("the window's teardown");
+        vidcut_system::threads::ending("the window's teardown");
     }
 }
 

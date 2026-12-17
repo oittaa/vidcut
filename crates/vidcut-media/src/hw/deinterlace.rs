@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 
 use super::*;
 

@@ -5,12 +5,13 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
 use serde_json::Value;
+use vidcut_base::Result;
 use vidcut_bridge::{JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
 use vidcut_commands::{Envelope, Response};
 use vidcut_plan::render::ducking::Unmeasured;
+use vidcut_project::Project;
 use vidcut_project::image::Image;
 use vidcut_project::model::{ClipId, TimelineSpace};
-use vidcut_project::{Project, Result};
 
 use super::draw::ViewerHandle;
 use super::render_cache;

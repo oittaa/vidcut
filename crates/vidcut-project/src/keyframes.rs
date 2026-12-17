@@ -450,42 +450,44 @@ pub fn scaled(keys: &[Keyframe], frame: impl Fn(i64) -> i64, ratio: f64) -> Vec<
     out
 }
 
-pub fn checked(value: f64) -> crate::error::Result<f64> {
+pub fn checked(value: f64) -> vidcut_base::error::Result<f64> {
     if GAIN.contains(&value) {
         Ok(value)
     } else {
-        Err(crate::error::Error::invalid(format!(
+        Err(vidcut_base::error::Error::invalid(format!(
             "gain {value} dB outside -100..30 dB"
         )))
     }
 }
 
-pub fn clamped_pan(value: f64) -> crate::error::Result<f64> {
+pub fn clamped_pan(value: f64) -> vidcut_base::error::Result<f64> {
     if value.is_finite() {
         Ok(value.clamp(*PAN.start(), *PAN.end()))
     } else {
-        Err(crate::error::Error::invalid("a pan is a finite number"))
+        Err(vidcut_base::error::Error::invalid(
+            "a pan is a finite number",
+        ))
     }
 }
 
-fn checked_pan(value: f64) -> crate::error::Result<f64> {
+fn checked_pan(value: f64) -> vidcut_base::error::Result<f64> {
     if PAN.contains(&value) {
         Ok(value)
     } else {
-        Err(crate::error::Error::invalid(format!(
+        Err(vidcut_base::error::Error::invalid(format!(
             "pan {value} is outside -100..100"
         )))
     }
 }
 
-pub fn checked_handle(h: Handle, before: bool) -> crate::error::Result<Handle> {
+pub fn checked_handle(h: Handle, before: bool) -> vidcut_base::error::Result<Handle> {
     let side = if before {
         h.frames <= 0.0
     } else {
         h.frames >= 0.0
     };
     if !h.frames.is_finite() || !h.value.is_finite() || !side {
-        return Err(crate::error::Error::invalid(format!(
+        return Err(vidcut_base::error::Error::invalid(format!(
             "an {} handle needs finite numbers and frames {} 0",
             if before { "In" } else { "Out" },
             if before { "at most" } else { "at least" }
@@ -497,7 +499,7 @@ pub fn checked_handle(h: Handle, before: bool) -> crate::error::Result<Handle> {
 fn keys_problem(
     keys: &[Keyframe],
     kind: &str,
-    check: impl Fn(f64) -> crate::error::Result<f64>,
+    check: impl Fn(f64) -> vidcut_base::error::Result<f64>,
 ) -> Option<String> {
     if keys.windows(2).any(|w| w[0].frame >= w[1].frame) {
         return Some(format!("{kind} keyframes out of order or on one frame"));

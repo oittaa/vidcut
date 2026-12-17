@@ -7,9 +7,9 @@ mod vtt;
 use crate::model::SheetId;
 use std::path::Path;
 
-use crate::error::{Error, Result};
 use crate::model::{Place, SubtitleFileFormat, SubtitleStyle, SubtitleTrack};
 use crate::speech::SubtitleFormat;
+use vidcut_base::error::{Error, Result};
 
 use crate::cue_text as text;
 pub use crate::cue_text::{Encoding, Tag, Token, color, plain, rgb, tokens};

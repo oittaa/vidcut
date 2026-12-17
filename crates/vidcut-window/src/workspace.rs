@@ -10,8 +10,8 @@ use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
     ClipId, FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject,
 };
-use vidcut_project::shortcuts::{Action, Panel};
 use vidcut_project::time::{Rational, format_timecode};
+use vidcut_settings::shortcuts::{Action, Panel};
 
 use super::shortcuts::Fired;
 use super::theme::{self, Deco};

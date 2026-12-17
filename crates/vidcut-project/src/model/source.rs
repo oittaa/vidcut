@@ -109,7 +109,7 @@ impl<'de> Deserialize<'de> for ClipSource {
             Fields { media, .. } => Self::Media(
                 media
                     .parse()
-                    .map_err(|e: crate::error::Error| serde::de::Error::custom(e.message))?,
+                    .map_err(|e: vidcut_base::error::Error| serde::de::Error::custom(e.message))?,
             ),
         })
     }

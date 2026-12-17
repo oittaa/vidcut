@@ -94,7 +94,7 @@ fn one_speed(k: usize, form: usize) {
     let clip = &clips()[0];
     let model = models()[k];
     let pipe = coding_name(FORMS[form]);
-    let dir = vidcut_project::dirs::models();
+    let dir = vidcut_system::dirs::models();
     let mb = |b: Option<u64>| b.map_or("n/a".into(), |b| format!("{:.0}", b as f64 / 1048576.0));
     match speed(clip, 30, (model, FORMS[form]), &dir) {
         Ok(s) => {
@@ -161,7 +161,7 @@ fn main() {
         let out = std::path::Path::new(&args[2]);
         std::fs::create_dir_all(out).expect("a folder for the pictures");
         for clip in &clips()[..2] {
-            let made = pictures(clip, 30, 15, &upscalers(), &vidcut_project::dirs::models())
+            let made = pictures(clip, 30, 15, &upscalers(), &vidcut_system::dirs::models())
                 .expect("pictures");
             for (name, rgb) in made {
                 let file = format!(
@@ -183,7 +183,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "macos") {
-        let dir = vidcut_project::dirs::models();
+        let dir = vidcut_system::dirs::models();
         if let Err(e) =
             vidcut_play::hdr_check::check_macos(&mut std::io::stdout(), &dir, &clips()[0])
         {
@@ -193,11 +193,8 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "float") {
-        vidcut_play::hdr_check::check_float(
-            &mut std::io::stdout(),
-            &vidcut_project::dirs::models(),
-        )
-        .expect("float check");
+        vidcut_play::hdr_check::check_float(&mut std::io::stdout(), &vidcut_system::dirs::models())
+            .expect("float check");
         return;
     }
     let only = args.get(1).map(String::as_str);
@@ -218,7 +215,7 @@ fn main() {
         Some("scale") => Vec::new(),
         _ => retimes(),
     };
-    let dir = vidcut_project::dirs::models();
+    let dir = vidcut_system::dirs::models();
     println!("pipes: PQ or HLG and SDR, in 32-bit float; references drawn at 1920x1080");
     println!(
         "dE: mean dE ITP (BT.2124), lower is better; PSNR in dB on code values, higher is better"

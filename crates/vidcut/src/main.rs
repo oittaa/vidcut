@@ -4,15 +4,15 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
-use vidcut_project::threads::Work;
+use vidcut_system::threads::Work;
 
 use serde_json::{Value, json};
 use vidcut::cli::{Action, Cli};
 use vidcut::output;
+use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, Response};
 use vidcut_engine::ipc::{self, Route, RouteOptions};
-use vidcut_project::disk_cache::{self, Kind};
-use vidcut_project::{Error, Result};
+use vidcut_system::disk_cache::{self, Kind};
 
 fn main() -> ExitCode {
     if std::env::var_os("SVT_LOG").is_none() {
@@ -46,12 +46,12 @@ fn main() -> ExitCode {
             }
         };
     }
-    vidcut_log::init(vidcut_project::dirs::logs());
+    vidcut_log::init(vidcut_system::dirs::logs());
     vidcut::ready();
     let cli = Cli::parse();
     vidcut_draw::light::cache_in(Kind::Analysis.dir());
     let ran = run(&cli);
-    vidcut_project::threads::join_closing();
+    vidcut_system::threads::join_closing();
     match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -75,10 +75,10 @@ fn run(cli: &Cli) -> Result<()> {
     match action {
         Action::Gui { project } => {
             leave_own_console();
-            let _ = vidcut_project::threads::spawn("vidcut-cache", Work::Job, || {
+            let _ = vidcut_system::threads::spawn("vidcut-cache", Work::Job, || {
                 disk_cache::start(
                     vidcut_engine::preferences::cache_policy(),
-                    vidcut_project::disk_cache::Disk::of,
+                    vidcut_system::disk_cache::Disk::of,
                 );
                 loop {
                     std::thread::sleep(disk_cache::REBUILD_EVERY);
@@ -158,7 +158,7 @@ fn execute(cli: &Cli, envelope: Envelope) -> Result<Response> {
         &mut |v: &Value| bar.show(v),
     )
     .map_err(|e| {
-        if live && e.code == vidcut_project::ErrorCode::NoInstance && !cli.json {
+        if live && e.code == vidcut_base::ErrorCode::NoInstance && !cli.json {
             Error::new(
                 e.code,
                 format!("{} (use --headless to run without the GUI)", e.message),

@@ -6,10 +6,10 @@ use vidcut_project::model::SheetId;
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use vidcut_base::lru::Lru;
 use vidcut_commands::{Page, ViewerMode};
 use vidcut_project::automation::Param;
 pub(crate) use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     Bus, BusSend, EffectsOrder, MediaId, Project, SENDS_MOST, StripStage, TrackFormat, TrackView,
     VCAS_MOST, Vca, VcaLevel,
@@ -38,7 +38,7 @@ impl Default for MixerOptions {
 }
 
 fn mixer_options_path() -> std::path::PathBuf {
-    vidcut_project::dirs::config().join("mixer.json")
+    vidcut_system::dirs::config().join("mixer.json")
 }
 
 impl MixerOptions {
@@ -53,7 +53,7 @@ impl MixerOptions {
         if let Some(dir) = mixer_options_path().parent()
             && std::fs::create_dir_all(dir).is_ok()
         {
-            let _ = vidcut_project::temp::write(
+            let _ = vidcut_system::temp::write(
                 &mixer_options_path(),
                 json!(self).to_string().as_bytes(),
             );

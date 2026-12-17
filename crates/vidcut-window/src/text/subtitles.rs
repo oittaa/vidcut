@@ -5,12 +5,12 @@ use crate::bridge::{self, FontNames, Fonts};
 use eframe::egui::{self, Key, RichText};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vidcut_project::looks::{LookKind, Styled, SubtitleLook};
 use vidcut_project::model::{
     Cue, CueId, LetterCase, MediaId, Place, Project, Settings, SpeakerPaint, Speakers,
     SubtitleAlign, SubtitleStyle, SubtitleTrack, SubtitleWords, Title, TitleAnchor, WordsShow,
 };
 use vidcut_project::time::{Rational, TimeSpec};
+use vidcut_settings::looks::{LookKind, Styled, SubtitleLook};
 
 use crate::bridge::{Answer, PlayerId};
 use crate::export::{Ask, Picked};

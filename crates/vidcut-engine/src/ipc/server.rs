@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
+use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, Response};
-use vidcut_project::{Error, Result};
 
 use super::transport::{Listener, Stream};
 
@@ -38,9 +38,9 @@ fn start_limited(path: &Path, handler: Arc<Handler>, limits: Limits) -> std::io:
     }
     let listener = Listener::bind(path)?;
     let open = Arc::new(AtomicUsize::new(0));
-    vidcut_project::threads::spawn(
+    vidcut_system::threads::spawn(
         "vidcut-ipc",
-        vidcut_project::threads::Work::Interactive,
+        vidcut_system::threads::Work::Interactive,
         move || {
             loop {
                 let Ok(mut stream) = listener.accept() else {
@@ -57,9 +57,9 @@ fn start_limited(path: &Path, handler: Arc<Handler>, limits: Limits) -> std::io:
                 }
                 let slot = Slot::take(&open);
                 let handler = handler.clone();
-                let _ = vidcut_project::threads::spawn(
+                let _ = vidcut_system::threads::spawn(
                     "vidcut-ipc-conn",
-                    vidcut_project::threads::Work::Interactive,
+                    vidcut_system::threads::Work::Interactive,
                     move || {
                         let _slot = slot;
                         serve(stream, &*handler, limits.line);

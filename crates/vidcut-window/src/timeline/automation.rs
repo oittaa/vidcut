@@ -6,7 +6,7 @@ use serde_json::json;
 use vidcut_commands::{AutomationRow, Page};
 use vidcut_project::automation::{Param, Point, line_at};
 use vidcut_project::model::{Project, Vca};
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use super::Layout;
 use super::board::{Item, Of, Spot, Stage};

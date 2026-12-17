@@ -78,10 +78,4 @@ impl Error {
     }
 }
 
-impl From<crate::time::TimeError> for Error {
-    fn from(e: crate::time::TimeError) -> Self {
-        Self::usage(e.to_string())
-    }
-}
-
 pub type Result<T> = std::result::Result<T, Error>;

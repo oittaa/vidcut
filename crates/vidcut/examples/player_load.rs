@@ -243,7 +243,7 @@ fn as_a_job() {
         let param = libc::sched_param { sched_priority: 0 };
         libc::sched_setscheduler(libc::gettid(), libc::SCHED_IDLE, &param);
     }
-    vidcut_project::threads::Work::Job.set();
+    vidcut_system::threads::Work::Job.set();
 }
 
 fn threads_now() -> usize {

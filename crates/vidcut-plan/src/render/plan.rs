@@ -6,7 +6,7 @@ use vidcut_project::model::SheetId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use vidcut_project::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     ClipId, Grade, Hdr, MediaFile, Project, ProjectFont, ResizeFilter, TimelineColors,

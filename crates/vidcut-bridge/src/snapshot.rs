@@ -7,8 +7,10 @@ use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
 
 use serde::Serialize;
 use serde_json::{Value, json};
+use vidcut_base::Error;
 use vidcut_commands::steps::{Span, Steps};
 use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
+use vidcut_project::Project;
 use vidcut_project::lookup::multicam::camera_order;
 use vidcut_project::model::{
     Clip, ClipId, Compound, CueId, Generator, GeneratorKind, KeyHolder, Marks, StillId, Timed,
@@ -16,7 +18,6 @@ use vidcut_project::model::{
 use vidcut_project::pace::FileClock;
 use vidcut_project::tape::TapeEntry;
 use vidcut_project::time::{Rational, format_timecode, parse_counter, parse_frame_number};
-use vidcut_project::{Error, Project};
 
 pub const WAVEFORM_RATE: u32 = 100;
 
@@ -459,7 +460,7 @@ pub struct Snapshot {
     pub jobs: Arc<Vec<crate::JobInfo>>,
     pub audio_scrubbing: bool,
     pub playback_post_roll: bool,
-    pub shuttle_audio: vidcut_project::preferences::ShuttleAudio,
+    pub shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     pub shuttle_ramp: bool,
     pub shuttle_step: f64,
     pub loudness: vidcut_project::playback::LoudnessMeter,
@@ -474,8 +475,8 @@ pub struct Snapshot {
     pub stats: bool,
     pub timecode_display: TimecodeDisplay,
     pub timer1_origin: Timer1Origin,
-    pub guides: vidcut_project::preferences::Guides,
-    pub scopes: vidcut_project::preferences::Scopes,
+    pub guides: vidcut_settings::preferences::Guides,
+    pub scopes: vidcut_settings::preferences::Scopes,
     pub favorite_effects: Arc<Vec<String>>,
     pub lut_folders: Arc<Vec<PathBuf>>,
     pub luts: Arc<vidcut_project::luts::LutList>,
@@ -492,15 +493,15 @@ pub struct Snapshot {
     pub post_playhead_shadow_frames: u32,
     pub trim_editor_single_viewer: bool,
     pub prioritize_in_out_paste: bool,
-    pub switching_clips: vidcut_project::preferences::SwitchingClips,
+    pub switching_clips: vidcut_settings::preferences::SwitchingClips,
     pub show_thumbnails: bool,
     pub disable_thumbnail_refresh: bool,
-    pub bindings: Arc<vidcut_project::shortcuts::Bindings>,
+    pub bindings: Arc<vidcut_settings::shortcuts::Bindings>,
     pub index_layout: Option<String>,
     pub index_layouts:
-        Arc<std::collections::BTreeMap<String, vidcut_project::preferences::IndexColumnLayout>>,
+        Arc<std::collections::BTreeMap<String, vidcut_settings::preferences::IndexColumnLayout>>,
     pub preview_error: Option<String>,
-    pub theme: Arc<vidcut_project::themes::Theme>,
+    pub theme: Arc<vidcut_settings::themes::Theme>,
     pub layout_locked: bool,
     pub active_layout: String,
     pub layout_prefs_rev: u64,

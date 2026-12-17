@@ -5,11 +5,11 @@ use vidcut_project::model::{MediaId, SheetId};
 
 use serde_json::{Value, json};
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ClipRef, OneOrMany, ProjectSet};
 use vidcut_edit::ops::{self};
 use vidcut_edit::validate;
 use vidcut_project::conform::Retimed;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::folder::Folder;
 use vidcut_project::model::{
     Clip, ClipId, ImageSequence, Media, MediaInfo, MediaNo, Project, Proxy, VideoInfo,
@@ -720,7 +720,7 @@ pub(super) fn project_set(
         p.settings.target_loudness = target;
     }
     if let Some(fillers) = &set.fillers {
-        vidcut_project::preferences::set_fillers(&mut p.settings.fillers, fillers)?;
+        vidcut_settings::preferences::set_fillers(&mut p.settings.fillers, fillers)?;
     }
     if let Some(raw) = &set.camera_raw {
         p.settings.camera_raw.change(raw)?;

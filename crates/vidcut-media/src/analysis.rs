@@ -359,7 +359,7 @@ fn stats_on(
             .name("vidcut-scenes".into())
             .spawn_scoped(scope, move || -> Result<PictureStats> {
                 if job {
-                    vidcut_project::threads::Work::Job.begin();
+                    vidcut_system::threads::Work::Job.begin();
                 }
                 let mut m = Measuring::new(tick, rate);
                 for f in inbox {

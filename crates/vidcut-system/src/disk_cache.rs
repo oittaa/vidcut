@@ -2,9 +2,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use crate::fingerprint::Origin;
-use crate::lru::Uncapped;
-use crate::preferences::{Cache, CacheLimit};
+use vidcut_base::lru::Uncapped;
+
+pub const RENDER_CACHE_FOLDER: &str = "render-cache";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -32,7 +32,7 @@ impl Kind {
             Kind::Waveforms => "waveforms",
             Kind::Analysis => "analysis",
             Kind::DecoderTests => "decoder-tests",
-            Kind::Render => crate::preferences::RENDER_CACHE_FOLDER,
+            Kind::Render => RENDER_CACHE_FOLDER,
             Kind::Masks => "masks",
         }
     }
@@ -41,8 +41,8 @@ impl Kind {
         crate::dirs::cache().join(self.folder())
     }
 
-    pub fn file(self, origin: &Origin, ext: &str) -> PathBuf {
-        self.dir().join(format!("{}.{ext}", origin.name))
+    pub fn file(self, name: &str, ext: &str) -> PathBuf {
+        self.dir().join(format!("{name}.{ext}"))
     }
 
     fn keeps(self, name: &str) -> bool {
@@ -106,9 +106,15 @@ impl Disk {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    Percent(u32),
+    Gb(Option<u64>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
-    pub cache: Cache,
+    pub limit: Limit,
     pub proxies: PathBuf,
     pub render: PathBuf,
 }
@@ -117,9 +123,9 @@ pub const KEEP_FREE_PERCENT: u64 = 10;
 
 impl Policy {
     pub(crate) fn chosen(&self, disk: Option<Disk>) -> Option<u64> {
-        match self.cache.limit {
-            CacheLimit::Percent => disk.map(|d| d.size / 100 * u64::from(self.cache.percent)),
-            CacheLimit::Gb => self.cache.gb.map(|gb| gb.saturating_mul(1 << 30)),
+        match self.limit {
+            Limit::Percent(percent) => disk.map(|d| d.size / 100 * u64::from(percent)),
+            Limit::Gb(gb) => gb.map(|gb| gb.saturating_mul(1 << 30)),
         }
     }
 

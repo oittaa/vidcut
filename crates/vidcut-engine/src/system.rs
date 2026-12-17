@@ -75,7 +75,7 @@ pub(crate) fn gpus() -> Vec<Value> {
 }
 
 pub(crate) fn network(path: &std::path::Path) -> bool {
-    vidcut_project::dirs::on_network(path)
+    vidcut_system::dirs::on_network(path)
 }
 
 #[cfg(windows)]

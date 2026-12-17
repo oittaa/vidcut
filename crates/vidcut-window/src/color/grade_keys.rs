@@ -6,7 +6,7 @@ use vidcut_project::grade::GradeLevel;
 use vidcut_project::grade_keys::{Dissolve, LAST_PROFILE};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, GradeKeyKind, GradeNode, InputSizing, Project, Timed};
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use crate::bridge::PlayerId;
 use crate::keyframe_editor::{KeyCmd, diamond, dot};

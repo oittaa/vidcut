@@ -4,11 +4,11 @@ use std::sync::OnceLock;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use serde_json::{Map, Value, json};
+use vidcut_base::{Error, Result};
 use vidcut_commands::{
     Client, ClientKind, Envelope, ProjectCommand, Request, method_names, protocol_schema,
     resolve_ref,
 };
-use vidcut_project::{Error, Result};
 
 const POSITIONAL: &[(&str, &[&str])] = &[
     ("keys.list", &["key"]),
@@ -1656,7 +1656,7 @@ impl Cli {
                     .flatten()
                     .cloned()
                     .collect();
-                let patch = vidcut_project::preferences::PreferencesPatch::from_pairs(&values)?;
+                let patch = vidcut_settings::preferences::PreferencesPatch::from_pairs(&values)?;
                 Request::from_parts("preferences.set", Some(json!(patch)))?
             }
             _ => {

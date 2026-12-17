@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ColorCommand, MediaCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Copied, Project};
 
 use super::looks::*;

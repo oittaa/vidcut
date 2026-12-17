@@ -3,8 +3,8 @@ use vidcut_ai::{interpolate, isolate, salience, subjects, transcribe, upscale, v
 use vidcut_bridge::{AiModels, Model};
 use vidcut_play::mask;
 use vidcut_project::catalog::{File, Need, WESPEAKER_ONNX, needs};
-use vidcut_project::dirs;
 use vidcut_project::model::{FindModel, Media, Subject, TimelineSpace, Upscaler};
+use vidcut_system::dirs;
 
 impl AiModels for Answers {
     fn missing(&self, model: Model) -> Vec<Need> {

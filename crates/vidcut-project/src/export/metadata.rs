@@ -2,8 +2,8 @@ use serde::Serialize;
 
 use super::{HdrMetadata, HdrValues, ManualHdr, MasteringPrimaries, VideoCodec, VideoSettings};
 use crate::color_spaces::{BT709, BT2020, D65, P3};
-use crate::error::{Error, Result};
 use crate::model::{DolbyVision, Hdr, LightLevel, MasteringDisplay};
+use vidcut_base::error::{Error, Result};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct PieceMeta {
@@ -684,16 +684,12 @@ pub fn shown(m: &serde_json::Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::export::{HdrMode, builtin_presets};
+    use crate::export::{EncoderChoice, HdrMode, VideoCodec};
 
     fn settings(hdr: HdrMode, asked: HdrMetadata) -> VideoSettings {
-        let mut v = builtin_presets()
-            .into_iter()
-            .find(|p| p.name == "h265-master")
-            .unwrap()
-            .settings
-            .video
-            .unwrap();
+        let mut v = VideoSettings::new(VideoCodec::Hevc, EncoderChoice::Auto);
+        v.bit_depth = Some(10);
+        v.quality = Some(18);
         v.hdr = hdr;
         v.hdr_metadata = asked;
         v

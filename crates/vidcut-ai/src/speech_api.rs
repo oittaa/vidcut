@@ -894,11 +894,11 @@ fn google_words(text: &str) -> Result<Got> {
 }
 
 fn upload_folder() -> PathBuf {
-    vidcut_project::dirs::cache().join("uploads")
+    vidcut_system::dirs::cache().join("uploads")
 }
 
 pub fn replies_folder() -> PathBuf {
-    vidcut_project::dirs::cache().join("speech-replies")
+    vidcut_system::dirs::cache().join("speech-replies")
 }
 
 fn sorted(v: &Value) -> Value {
@@ -935,7 +935,7 @@ fn kept_reply(key: &str) -> Option<String> {
 fn keep_reply(key: &str, text: &str) {
     let dir = replies_folder();
     let _ = std::fs::create_dir_all(&dir).and_then(|()| {
-        vidcut_project::temp::write(&dir.join(format!("{key}.json")), text.as_bytes())
+        vidcut_system::temp::write(&dir.join(format!("{key}.json")), text.as_bytes())
     });
 }
 

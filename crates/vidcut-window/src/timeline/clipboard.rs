@@ -2,7 +2,7 @@ use eframe::egui;
 use serde_json::json;
 use vidcut_commands::Page;
 use vidcut_project::model::SheetId;
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use crate::bridge;
 use crate::workspace::Workspace;

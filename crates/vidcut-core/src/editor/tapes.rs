@@ -1,5 +1,5 @@
+use vidcut_base::error::{Error, Result};
 use vidcut_plan::render::{RenderPlan, flatten};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Project, TimelineId};
 
 pub fn compound_tape(p: &Project, id: TimelineId) -> Result<RenderPlan> {

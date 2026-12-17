@@ -3,11 +3,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::Duration;
-use vidcut_project::threads::Work;
+use vidcut_system::threads::Work;
 
 use serde_json::Value;
+use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{Envelope, Response};
-use vidcut_project::{Error, ErrorCode, Result};
 
 use super::transport::Stream;
 
@@ -47,7 +47,7 @@ pub(crate) fn call(
     let (answered, waiting) = channel::<()>();
     std::thread::scope(|scope| {
         if let Some((cancel, s)) = &watched {
-            vidcut_project::threads::scoped(scope, "vidcut-cancel", Work::Interactive, move || {
+            vidcut_system::threads::scoped(scope, "vidcut-cancel", Work::Interactive, move || {
                 loop {
                     if cancel.load(Ordering::Relaxed) {
                         let _ = s.shutdown();

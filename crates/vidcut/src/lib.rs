@@ -6,8 +6,8 @@ pub mod output;
 
 use std::path::PathBuf;
 
+use vidcut_base::Result;
 use vidcut_engine::system::{self, Program};
-use vidcut_project::Result;
 
 #[global_allocator]
 static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;

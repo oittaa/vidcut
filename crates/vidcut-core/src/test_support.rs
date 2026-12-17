@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 
 use crate::editor::GeneratedProxy;
 use crate::editor::{Editor, Env, History, ProbedMedia};
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{Envelope, Response};
 use vidcut_plan::render::{AudioPiece, RenderPlan};
 use vidcut_project::analysis::{AudioLevels, Loudness, PictureStats};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::folder::Folder;
 use vidcut_project::model::{
     AudioInfo, ClipId, ImageSequence, Media, MediaInfo, Project, Settings, VideoInfo, proxy_size,
@@ -80,7 +80,7 @@ pub(crate) struct FakeEnv {
     pub levels: HashMap<PathBuf, AudioLevels>,
     pub pictures: HashMap<PathBuf, PictureStats>,
     pub subjects: HashMap<PathBuf, Arc<vidcut_project::analysis::Detections>>,
-    pub proxy_rules: vidcut_project::preferences::Proxies,
+    pub proxy_rules: vidcut_settings::preferences::Proxies,
     pub sizes: HashMap<PathBuf, u64>,
     pub(crate) fingerprints: HashMap<PathBuf, String>,
     pub lost_proxies: HashSet<PathBuf>,
@@ -91,7 +91,7 @@ pub(crate) struct FakeEnv {
     pub powergrades: std::sync::Mutex<vidcut_project::model::PowerGrades>,
     pub known_voices: std::sync::Mutex<vidcut_project::voices::Library>,
     pub tags: HashMap<PathBuf, vidcut_project::model::MediaTags>,
-    pub index_layouts: HashMap<String, vidcut_project::preferences::IndexColumnLayout>,
+    pub index_layouts: HashMap<String, vidcut_settings::preferences::IndexColumnLayout>,
 }
 
 pub(crate) fn levels(secs: f64, loud: &[(f64, f64)]) -> AudioLevels {
@@ -210,13 +210,6 @@ impl Sources for FakeEnv {
         Ok(self.subjects.get(&media.path).cloned().unwrap_or_default())
     }
 
-    fn looks(&self, kind: vidcut_project::looks::LookKind) -> vidcut_project::looks::Listing {
-        self.looks
-            .as_deref()
-            .map(|dir| vidcut_edit::ops::looks::read(dir, kind))
-            .unwrap_or_default()
-    }
-
     fn proxy_dir(&self) -> PathBuf {
         PathBuf::from("/proxies")
     }
@@ -279,8 +272,15 @@ impl Env for FakeEnv {
             .clone())
     }
 
-    fn index_layout(&self, name: &str) -> Option<vidcut_project::preferences::IndexColumnLayout> {
+    fn index_layout(&self, name: &str) -> Option<vidcut_settings::preferences::IndexColumnLayout> {
         self.index_layouts.get(name).cloned()
+    }
+
+    fn looks(&self, kind: vidcut_settings::looks::LookKind) -> vidcut_settings::looks::Listing {
+        self.looks
+            .as_deref()
+            .map(|dir| vidcut_edit::ops::looks::read(dir, kind))
+            .unwrap_or_default()
     }
 
     fn save_known_voice(
@@ -435,7 +435,7 @@ impl Env for FakeEnv {
         "2026-01-01-00:00:00".into()
     }
 
-    fn proxy_rules(&self) -> vidcut_project::preferences::Proxies {
+    fn proxy_rules(&self) -> vidcut_settings::preferences::Proxies {
         self.proxy_rules.clone()
     }
 

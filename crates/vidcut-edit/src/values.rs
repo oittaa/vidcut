@@ -1,7 +1,7 @@
 use crate::ops;
 use crate::validate::sound_problems;
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{EditCommand, Request};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::fader::{FADER, PAN, TRIM_DB};
 use vidcut_project::lookup;
 use vidcut_project::model::SheetId;

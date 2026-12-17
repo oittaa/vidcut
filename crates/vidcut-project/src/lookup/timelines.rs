@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use crate::error::{Error, Result};
 use crate::model::{Project, TimelineId};
+use vidcut_base::error::{Error, Result};
 
 pub const RECENT_SHOWN: usize = 10;
 

@@ -1,5 +1,5 @@
 use eframe::egui::{self, RichText};
-use vidcut_project::shortcuts::{
+use vidcut_settings::shortcuts::{
     Bindings, Combo, Held, Keys, Panel, SHORTCUTS, key_name, key_named,
 };
 

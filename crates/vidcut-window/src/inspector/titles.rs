@@ -4,12 +4,12 @@ use serde_json::{Value, json};
 use vidcut_commands::Page;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::keyframes::{PictureValue, ease_of, eases};
-use vidcut_project::looks::{LookKind, Styled, TitleLook};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, Ease, EffectValue, KeyParam, Keyframe, LowerThirdLine, Timed, Title, TitleAlign,
     TitleAnchor, TitleCase, TitleKind, TitleLine, TitlePart,
 };
+use vidcut_settings::looks::{LookKind, Styled, TitleLook};
 
 use super::looks::{Parts, Picker, ShapeFields, TextFields, Usual, kept_plain, plain};
 use crate::bridge;

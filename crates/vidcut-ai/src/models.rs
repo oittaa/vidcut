@@ -254,7 +254,7 @@ impl Fetch {
 pub fn fetch(f: &Fetch, dir: &Path) -> Result<PathBuf> {
     let target = dir.join(&f.name);
     let had = target.is_file();
-    let _held = vidcut_project::temp::lock(&target)?;
+    let _held = vidcut_system::temp::lock(&target)?;
     if !had && target.is_file() {
         return Ok(target);
     }

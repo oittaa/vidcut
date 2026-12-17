@@ -659,7 +659,7 @@ impl Workspace {
         let opened = p.open_id() == Some(job.timeline);
         let source = lookup::render::source(p, &job).map_err(|e| e.message)?;
         let name = (job.export.preset.as_deref())
-            .unwrap_or(vidcut_project::export::usual_preset(&job.export))
+            .unwrap_or(vidcut_settings::presets::usual_preset(&job.export))
             .to_string();
         let Some(preset) = self.export.presets.iter().find(|p| p.name == name) else {
             return Err(format!("no preset {name}"));
@@ -956,7 +956,7 @@ impl Workspace {
                     .export
                     .preset
                     .as_deref()
-                    .unwrap_or(vidcut_project::export::usual_preset(&qj.export));
+                    .unwrap_or(vidcut_settings::presets::usual_preset(&qj.export));
                 let preset = self
                     .export
                     .presets
@@ -1449,8 +1449,8 @@ impl Workspace {
             || vidcut_project::model::TimelineSettings::of(&p.settings),
             |t| t.format(&p.settings),
         );
-        let name =
-            (j.export.preset.as_deref()).unwrap_or(vidcut_project::export::usual_preset(&j.export));
+        let name = (j.export.preset.as_deref())
+            .unwrap_or(vidcut_settings::presets::usual_preset(&j.export));
         let preset = (self.export.presets.iter())
             .find(|p| p.name == name)
             .map(|p| p.on((f.width, f.height)).settings);

@@ -6,10 +6,9 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use vidcut_base::error::{Error, Result};
 use vidcut_edit::ops::NewMarker;
 use vidcut_edit::values;
-use vidcut_project::dirs::{absolute_elsewhere, is_drive, windows_absolute};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{
     Clip, ClipFilter, ClipId, Compound, Draft, Files, ImageSequence, Kept, Keyframe, Marker, Media,
     MediaPool, NamedTrack, Played, Project, Section, Settings, Sheet, Speed, Strips, Timeline,
@@ -21,6 +20,7 @@ use vidcut_project::otio_json::{
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::time::{MOST_FRAMES, Rational, near};
+use vidcut_system::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 
 mod clip;
 pub(crate) mod generators;

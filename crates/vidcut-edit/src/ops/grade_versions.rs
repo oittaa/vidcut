@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_project::edited::{self, EditedClip};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::export::FlatPass;
 use vidcut_project::model::{
     Clip, ClipId, Copied, Grade, GradeVersion, GradeVersions, Media, MediaId, MediaNo, Project,

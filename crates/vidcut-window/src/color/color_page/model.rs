@@ -11,8 +11,8 @@ use vidcut_project::model::{
     Qualifier, Qualifier3dMode, Qualifier3dSpace, QualifierMode, QualifierStroke, SoftClip,
     WindowKind, custom_handles_empty,
 };
-use vidcut_project::preferences::SwitchingClips;
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::preferences::SwitchingClips;
+use vidcut_settings::shortcuts::Action;
 
 pub(super) const WHEEL: f32 = 132.0;
 

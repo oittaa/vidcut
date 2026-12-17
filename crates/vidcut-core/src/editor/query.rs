@@ -6,13 +6,13 @@ use vidcut_project::model::{MediaId, SheetId, Timed};
 use serde_json::{Value, json};
 
 use crate::{otio, transcripts};
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     ColorCommand, EditCommand, ExportCommand, MediaCommand, PictureCommand, ProjectCommand,
     Request, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
 };
 use vidcut_edit::ops::{self};
 use vidcut_project::analysis::{self, SilenceSettings};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, Clips, Marks, Media, Project, SubtitleTrack, TrackKind};
 use vidcut_project::speech::Detect;
 use vidcut_project::time::{RangeSpec, TimeSpec, format_timecode, now_ms};
@@ -715,7 +715,7 @@ pub(crate) fn query(
                 }
                 let columns = match (layout_cols, columns.is_empty()) {
                     (Some(cols), _) => cols,
-                    (None, true) => vidcut_project::preferences::IndexColumn::ALL.to_vec(),
+                    (None, true) => vidcut_settings::preferences::IndexColumn::ALL.to_vec(),
                     (None, false) => columns.clone(),
                 };
                 if !dry_run {
@@ -1134,8 +1134,8 @@ pub(crate) fn query(
                     .clone()
                     .unwrap_or_else(vidcut_project::dynamics::first)
             };
-            let (preset, path) = vidcut_project::dynamics::save_user_preset(
-                &vidcut_project::dynamics::presets_dir(),
+            let (preset, path) = vidcut_settings::dynamics::save_user_preset(
+                &vidcut_settings::dynamics::presets_dir(),
                 name,
                 &current,
                 *overwrite,

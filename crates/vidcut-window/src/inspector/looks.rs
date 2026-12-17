@@ -3,11 +3,11 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, RichText};
 use serde_json::json;
-use vidcut_project::looks::{Look, LookKind, Styled, SubtitleLook};
 use vidcut_project::model::{
     EffectValue, Picture, SubtitleBackground, SubtitleOutline, SubtitleStyle, Title, TitleShadow,
     TitleShape, TitleStyle,
 };
+use vidcut_settings::looks::{Look, LookKind, Styled, SubtitleLook};
 
 use crate::bridge;
 use crate::export::Ask;

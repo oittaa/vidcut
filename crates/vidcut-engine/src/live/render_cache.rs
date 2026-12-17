@@ -5,14 +5,14 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use vidcut_project::model::{MediaId, SheetId};
-use vidcut_project::threads::Work;
+use vidcut_system::threads::Work;
 
 use serde_json::{Value, json};
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render_cache::{Cache, Index, Key, Look, Setup};
 use vidcut_project::model::{Project, RenderCache as Mode};
-use vidcut_project::preferences::{Gpu, PlaybackFiles, Preferences, Proxies, RenderCachePrefs};
 use vidcut_project::render_cache::Part;
+use vidcut_settings::preferences::{Gpu, PlaybackFiles, Preferences, Proxies, RenderCachePrefs};
 
 use super::Msg;
 
@@ -99,11 +99,7 @@ impl Kept {
 
 type Planned = (Arc<RenderPlan>, BTreeMap<PathBuf, String>);
 
-fn planned(
-    project: &Project,
-    sheet_id: &SheetId,
-    upscale: bool,
-) -> vidcut_project::Result<Planned> {
+fn planned(project: &Project, sheet_id: &SheetId, upscale: bool) -> vidcut_base::Result<Planned> {
     let plan = vidcut_plan::render::flatten_video(project, sheet_id, 0, project.end(sheet_id))?;
     let plan = super::shown(plan, upscale);
     let luts = plan.lut_stamps();
@@ -221,7 +217,7 @@ impl Background {
         let base = self
             .project_dir
             .clone()
-            .unwrap_or_else(vidcut_project::dirs::cache);
+            .unwrap_or_else(vidcut_system::dirs::cache);
         self.files.render_cache_in(&base)
     }
 
@@ -367,8 +363,7 @@ impl Background {
             });
             let _ = tx.send(Msg::RenderCache(Event::Planned(edits, whole)));
         };
-        self.planning =
-            vidcut_project::threads::spawn("vidcut-render-plan", Work::Job, job).is_ok();
+        self.planning = vidcut_system::threads::spawn("vidcut-render-plan", Work::Job, job).is_ok();
     }
 
     fn take(&mut self, whole: Option<Whole>) -> bool {
@@ -407,7 +402,7 @@ impl Background {
         self.index = Scan::Running;
         let tx = self.tx.clone();
         let dir = self.dir();
-        let _ = vidcut_project::threads::spawn("vidcut-render-index", Work::Job, move || {
+        let _ = vidcut_system::threads::spawn("vidcut-render-index", Work::Job, move || {
             let index = Index::scan(&dir);
             let _ = tx.send(Msg::RenderCache(Event::Scanned(index)));
         });
@@ -509,7 +504,7 @@ impl Background {
     fn start(&mut self, project: &Project, base: Arc<RenderPlan>, from: i64) {
         let work = self.work(project, base, from);
         let cancel = work.cancel.clone();
-        if vidcut_project::threads::spawn("vidcut-render-cache", Work::Job, move || work.run())
+        if vidcut_system::threads::spawn("vidcut-render-cache", Work::Job, move || work.run())
             .is_ok()
         {
             self.running = Some(cancel);
@@ -666,7 +661,7 @@ pub(crate) fn render_all(
     show_upscale: bool,
     cancel: Arc<AtomicBool>,
     dry_run: bool,
-) -> vidcut_project::Result<Value> {
+) -> vidcut_base::Result<Value> {
     let prefs = crate::preferences::load().unwrap_or_default();
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut background = Background::new(tx, &prefs);
@@ -694,10 +689,7 @@ pub(crate) fn render_all(
                 Ok(true) => {}
                 Ok(false) => return Err(super::cancelled()),
                 Err(e) => {
-                    return Err(vidcut_project::Error::new(
-                        vidcut_project::ErrorCode::Media,
-                        e,
-                    ));
+                    return Err(vidcut_base::Error::new(vidcut_base::ErrorCode::Media, e));
                 }
             }
         }
@@ -864,11 +856,11 @@ impl Render {
 }
 
 fn full(dir: &Path) -> Result<(), String> {
-    let keep = vidcut_project::disk_cache::KEEP_FREE_PERCENT;
-    if dir.starts_with(vidcut_project::dirs::cache()) {
+    let keep = vidcut_system::disk_cache::KEEP_FREE_PERCENT;
+    if dir.starts_with(vidcut_system::dirs::cache()) {
         return Ok(());
     }
-    match vidcut_project::disk_cache::Disk::of(dir) {
+    match vidcut_system::disk_cache::Disk::of(dir) {
         Some(d) if d.free < d.size / 100 * keep => Err(format!(
             "{}: the disk has less than {keep}% free; free some space, or set \
              playback_files.render_cache to another disk",
@@ -884,8 +876,8 @@ mod tests {
     use std::sync::{Arc, mpsc};
 
     use vidcut_plan::render::{RenderPlan, VideoPiece};
-    use vidcut_project::preferences::Preferences;
     use vidcut_project::time::Rational;
+    use vidcut_settings::preferences::Preferences;
 
     use super::{Background, Event, Scan, Whole};
 

@@ -351,7 +351,7 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - The threads of the job pool set their own priority (`first::lowest_priority`).
 - **`canonicalize` on Windows gives verbatim paths** (`\\?\C:\…`).
   - A verbatim path is not equal to the same path as people write it.
-  - `vidcut_project::dirs::canonical` keeps the usual form where it names the same file.
+  - `vidcut_system::dirs::canonical` keeps the usual form where it names the same file.
 - **Windows separates paths with `/` and `\` both.**
   - Project files keep relative paths with `/` (`portable` in `store.rs`), and read them with the separator of the system.
   - vidcut compares paths as `Path`s, not as strings.

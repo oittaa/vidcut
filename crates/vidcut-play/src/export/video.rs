@@ -4,13 +4,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use vidcut_base::lru::Lru;
 use vidcut_plan::place::Placing;
 use vidcut_plan::render::{
     Clock, Generated, Image, Pace, Placed, Shape, ShownTitle, Smooth, VideoPiece, WHOLE,
 };
 use vidcut_project::export::AlphaOut;
 use vidcut_project::generators::Pattern;
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     AlphaMode, ColorSpace, Grade, Hdr, Retime, SubtitleStyle, TimelineSpace, Upscale, Upscaler,
 };
@@ -1714,7 +1714,7 @@ pub struct VideoFrames {
     resize_filter: vidcut_project::model::ResizeFilter,
     fonts: FontSet,
     whole: Option<(u32, u32)>,
-    input_luts: vidcut_project::lru::Lru<String, vidcut_draw::screen::Lut, INPUT_LUTS_KEPT>,
+    input_luts: vidcut_base::lru::Lru<String, vidcut_draw::screen::Lut, INPUT_LUTS_KEPT>,
     kept: vidcut_media::hdr::Dynamic,
     more: Vec<MoreOut>,
     more_kept: Vec<vidcut_media::hdr::Dynamic>,

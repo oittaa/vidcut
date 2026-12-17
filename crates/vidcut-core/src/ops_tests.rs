@@ -3,7 +3,7 @@ use serde_json::json;
 use vidcut_project::model::{ChangedId, MediaId};
 
 use crate::test_support::{Fixture, row};
-use vidcut_project::error::ErrorCode;
+use vidcut_base::error::ErrorCode;
 use vidcut_project::lookup;
 use vidcut_project::model::{ClipId, FilterMethod, WindowMethod};
 

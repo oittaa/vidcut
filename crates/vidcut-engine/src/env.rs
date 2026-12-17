@@ -4,6 +4,8 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use vidcut_project::model::{MediaId, SheetId};
 
+use vidcut_base::lru::Lru;
+use vidcut_base::{Error, Result};
 use vidcut_core::editor::GeneratedProxy;
 use vidcut_core::transcripts::Kept;
 use vidcut_core::{Env, ProbedMedia};
@@ -18,9 +20,8 @@ use vidcut_project::analysis::{
     SoundMatch, Tracked, VoiceActivity, WindowFlow, WindowLook,
 };
 use vidcut_project::auto_color::AutoResult;
-use vidcut_project::disk_cache::{self, Kind};
+use vidcut_project::fingerprint;
 use vidcut_project::fingerprint::Origin;
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     AudioInfo, DuckDetect, FieldOrder, Hdr, Media, MediaInfo, StartTimecode, Subject, VideoInfo,
     proxy_size,
@@ -28,7 +29,8 @@ use vidcut_project::model::{
 use vidcut_project::sources::Sources;
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
-use vidcut_project::{Error, Result, dirs, fingerprint};
+use vidcut_system::dirs;
+use vidcut_system::disk_cache::{self, Kind};
 
 use vidcut_project::lookup;
 
@@ -375,7 +377,7 @@ pub(crate) fn measure_duck(
 }
 
 fn transcript_file(origin: &Origin, stream: u32, key: &str) -> PathBuf {
-    Kind::Analysis.file(origin, &format!("words{stream}-{key}"))
+    Kind::Analysis.file(&origin.name, &format!("words{stream}-{key}"))
 }
 
 fn kept_transcripts(origin: &Origin, stream: u32) -> Vec<Kept> {
@@ -420,7 +422,7 @@ pub(crate) fn transcribed<'a>(media: impl Iterator<Item = &'a Media>) -> HashSet
 
 fn analysis_file(media: &Media, what: &str) -> (PathBuf, Origin) {
     let origin = fingerprint::media_origin(media);
-    (Kind::Analysis.file(&origin, what), origin)
+    (Kind::Analysis.file(&origin.name, what), origin)
 }
 
 fn analysis_of(media: &[Media], what: &str) -> (PathBuf, Origin) {
@@ -439,7 +441,7 @@ fn analysis_of(media: &[Media], what: &str) -> (PathBuf, Origin) {
         name: vidcut_project::fingerprint::short_digest(text.as_bytes()).into(),
         text: text.into(),
     };
-    (Kind::Analysis.file(&origin, what), origin)
+    (Kind::Analysis.file(&origin.name, what), origin)
 }
 
 fn looked(name: String, look: &Look) -> String {
@@ -568,10 +570,6 @@ impl Sources for AvEnv {
         )
     }
 
-    fn looks(&self, kind: vidcut_project::looks::LookKind) -> vidcut_project::looks::Listing {
-        vidcut_edit::ops::looks::read(&vidcut_project::looks::dir(), kind)
-    }
-
     fn proxy_dir(&self) -> PathBuf {
         let dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
         crate::preferences::load()
@@ -644,7 +642,7 @@ fn ungraded_picture(plan: &RenderPlan) -> Result<(u32, u32, Vec<[f32; 3]>)> {
 
 impl Env for AvEnv {
     fn probe(&self, path: &Path) -> Result<ProbedMedia> {
-        let canonical = vidcut_project::dirs::canonical(path)
+        let canonical = vidcut_system::dirs::canonical(path)
             .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
         let meta = std::fs::metadata(&canonical)
             .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
@@ -714,7 +712,7 @@ impl Env for AvEnv {
     }
 
     fn probe_sequence(&self, path: &Path, rate: Rational) -> Result<ProbedMedia> {
-        let canonical = vidcut_project::dirs::canonical(path)
+        let canonical = vidcut_system::dirs::canonical(path)
             .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
         let sequence = vidcut_project::sequence::find(&canonical)?;
         let dir = canonical.parent().unwrap_or(Path::new("/"));
@@ -1131,7 +1129,7 @@ impl Env for AvEnv {
         vidcut_play::plugins::catalog()
     }
 
-    fn index_layout(&self, name: &str) -> Option<vidcut_project::preferences::IndexColumnLayout> {
+    fn index_layout(&self, name: &str) -> Option<vidcut_settings::preferences::IndexColumnLayout> {
         crate::preferences::index_layout(name)
     }
 
@@ -1340,7 +1338,7 @@ impl Env for AvEnv {
         crate::preferences::fillers(language)
     }
 
-    fn proxy_rules(&self) -> vidcut_project::preferences::Proxies {
+    fn proxy_rules(&self) -> vidcut_settings::preferences::Proxies {
         crate::preferences::load()
             .map(|p| p.proxies)
             .unwrap_or_default()
@@ -1375,10 +1373,14 @@ impl Env for AvEnv {
         self.follows
     }
 
-    fn printer_lights(&self) -> vidcut_project::preferences::ColorPrefs {
+    fn printer_lights(&self) -> vidcut_settings::preferences::ColorPrefs {
         crate::preferences::load()
             .map(|p| p.color)
             .unwrap_or_default()
+    }
+
+    fn looks(&self, kind: vidcut_settings::looks::LookKind) -> vidcut_settings::looks::Listing {
+        vidcut_edit::ops::looks::read(&vidcut_settings::looks::dir(), kind)
     }
 
     fn local_stamp(&self) -> String {
@@ -1504,14 +1506,14 @@ pub(crate) fn mask_size(size: vidcut_project::masks::Size) -> vidcut_play::mask:
     }
 }
 
-fn proxy_codec(codec: &str) -> Option<vidcut_project::preferences::ProxyCodec> {
+fn proxy_codec(codec: &str) -> Option<vidcut_settings::preferences::ProxyCodec> {
     serde_json::from_value(serde_json::Value::String(codec.into()))
         .ok()
-        .filter(|c| *c != vidcut_project::preferences::ProxyCodec::Auto)
+        .filter(|c| *c != vidcut_settings::preferences::ProxyCodec::Auto)
 }
 
 pub(crate) fn proxy_encoders(
-    codec: vidcut_project::preferences::ProxyCodec,
+    codec: vidcut_settings::preferences::ProxyCodec,
     gpu: bool,
     decoding: bool,
 ) -> Vec<vidcut_play::proxy::ProxyEncoder> {
@@ -1521,7 +1523,7 @@ pub(crate) fn proxy_encoders(
         Default::default()
     };
     let plays = match codec {
-        vidcut_project::preferences::ProxyCodec::Auto => crate::export::plays(decoding),
+        vidcut_settings::preferences::ProxyCodec::Auto => crate::export::plays(decoding),
         _ => None,
     };
     let plays: Vec<(&str, vidcut_media::hw::Kind)> = plays
@@ -1536,13 +1538,13 @@ pub(crate) fn proxy_encoders(
 
 type CacheEncoders = Vec<(
     vidcut_play::proxy::ProxyEncoder,
-    Option<vidcut_project::preferences::CacheCodec>,
+    Option<vidcut_settings::preferences::CacheCodec>,
 )>;
 
 pub(crate) fn cache_encoders(
     codecs: &[(
-        vidcut_project::preferences::CacheCodec,
-        Option<vidcut_project::preferences::ProxyCodec>,
+        vidcut_settings::preferences::CacheCodec,
+        Option<vidcut_settings::preferences::ProxyCodec>,
     )],
     gpu: bool,
     decoding: bool,
@@ -1568,9 +1570,9 @@ pub(crate) fn cache_encoders(
 
 fn av_error(e: vidcut_media::error::Error) -> Error {
     if vidcut_media::cancel::is_cancelled(&e) {
-        Error::new(vidcut_project::ErrorCode::Cancelled, "cancelled")
+        Error::new(vidcut_base::ErrorCode::Cancelled, "cancelled")
     } else {
-        crate::export::av_error(&e, vidcut_project::ErrorCode::Media, String::new())
+        crate::export::av_error(&e, vidcut_base::ErrorCode::Media, String::new())
     }
 }
 
@@ -1763,8 +1765,8 @@ fn keep_transcript(
 mod tests {
     use super::{frame_rate, proxy_codec, start_timecode};
     use vidcut_project::model::{StartTimecode, VideoInfo};
-    use vidcut_project::preferences::ProxyCodec;
     use vidcut_project::time::Rational;
+    use vidcut_settings::preferences::ProxyCodec;
 
     #[test]
     fn a_proxy_names_its_codec_as_the_preference_does() {

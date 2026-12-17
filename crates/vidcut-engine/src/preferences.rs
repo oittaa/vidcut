@@ -4,13 +4,15 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
-use vidcut_project::disk_cache::{self, Policy};
-use vidcut_project::key_sets::{self, OWN};
-use vidcut_project::preferences::{IndexColumn, IndexColumnLayout, Preferences, PreferencesPatch};
-use vidcut_project::shortcuts::{
+use vidcut_base::{Error, Result};
+use vidcut_settings::key_sets::{self, OWN};
+use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout, Preferences, PreferencesPatch};
+use vidcut_settings::shortcuts::{
     Action, Bindings, Combo, Custom, Keys, SHORTCUTS, Shortcut, key_name,
 };
-use vidcut_project::{Error, Result, dirs, themes};
+use vidcut_settings::themes;
+use vidcut_system::dirs;
+use vidcut_system::disk_cache::{self, Policy};
 
 use crate::thumbcache;
 
@@ -34,9 +36,9 @@ fn last_write() -> MutexGuard<'static, Option<OwnLayoutWrite>> {
 
 fn setting(dry_run: bool) -> Result<Setting> {
     let last = last_write();
-    let path = vidcut_project::preferences::path();
+    let path = vidcut_settings::preferences::path();
     let file = (!dry_run)
-        .then(|| vidcut_project::temp::lock(&path))
+        .then(|| vidcut_system::temp::lock(&path))
         .transpose()
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
     Ok(Setting { last, _file: file })
@@ -88,7 +90,7 @@ fn load_with_own_layout_check_in(
 pub(crate) fn load_with_own_layout_check() -> Result<(Preferences, bool)> {
     let (p, own) = {
         let mut last = last_write();
-        load_with_own_layout_check_in(&vidcut_project::preferences::path(), &mut last)?
+        load_with_own_layout_check_in(&vidcut_settings::preferences::path(), &mut last)?
     };
     apply_runtime(&p);
     Ok((p, own))
@@ -112,7 +114,7 @@ fn read_noting() -> Result<(Preferences, Vec<String>)> {
 }
 
 fn read_raw() -> Result<(Preferences, Vec<String>, Option<String>)> {
-    read_raw_from(&vidcut_project::preferences::path())
+    read_raw_from(&vidcut_settings::preferences::path())
 }
 
 fn read_raw_from(path: &std::path::Path) -> Result<(Preferences, Vec<String>, Option<String>)> {
@@ -130,64 +132,10 @@ fn read_raw_from(path: &std::path::Path) -> Result<(Preferences, Vec<String>, Op
             path.display()
         ))
     };
-    let (p, ignored) = match toml::from_str::<Preferences>(&text) {
-        Ok(p) => (p, Vec::new()),
-        Err(strict) => {
-            let mut table: toml::Table = toml::from_str(&text).map_err(|e| bad(&e))?;
-            let ignored = prune(&mut table, &known(), "");
-            if ignored.is_empty() {
-                return Err(bad(&strict));
-            }
-            let p = toml::Value::Table(table)
-                .try_into()
-                .map_err(|e: toml::de::Error| bad(&e))?;
-            (p, ignored)
-        }
-    };
+    let (p, ignored) = vidcut_settings::preferences::parse_toml(&text).map_err(|e| bad(&e))?;
     p.check()
         .map_err(|e| Error::usage(format!("{}: {}", path.display(), e.message)))?;
     Ok((p, ignored, Some(text)))
-}
-
-fn known() -> toml::Table {
-    let mut every = Preferences::default();
-    every.cache.gb = Some(1);
-    every.key_set = Some(OWN.to_string());
-    every.keys = Action::ALL.iter().map(|a| (*a, Vec::new())).collect();
-    every.index_layout = Some(String::new());
-    every.favorite_effects = vec![String::new()];
-    match toml::Value::try_from(every) {
-        Ok(toml::Value::Table(mut t)) => {
-            t.insert(
-                "index_layouts".into(),
-                toml::Value::Table(toml::Table::new()),
-            );
-            t
-        }
-        _ => toml::Table::new(),
-    }
-}
-
-fn prune(table: &mut toml::Table, known: &toml::Table, at: &str) -> Vec<String> {
-    let mut ignored = Vec::new();
-    table.retain(|key, value| {
-        let name = match at {
-            "" => key.to_string(),
-            _ => format!("{at}.{key}"),
-        };
-        match (known.get(key), value) {
-            (None, _) => {
-                ignored.push(name);
-                false
-            }
-            (Some(toml::Value::Table(k)), toml::Value::Table(t)) if !k.is_empty() => {
-                ignored.extend(prune(t, k, &name));
-                true
-            }
-            _ => true,
-        }
-    });
-    ignored
 }
 
 pub fn cache_policy() -> Policy {
@@ -195,8 +143,14 @@ pub fn cache_policy() -> Policy {
 }
 
 fn policy_of(p: &Preferences) -> Policy {
+    let limit = match p.cache.limit {
+        vidcut_settings::preferences::CacheLimit::Percent => {
+            disk_cache::Limit::Percent(p.cache.percent)
+        }
+        vidcut_settings::preferences::CacheLimit::Gb => disk_cache::Limit::Gb(p.cache.gb),
+    };
     Policy {
-        cache: p.cache.clone(),
+        limit,
         proxies: p.playback_files.proxies_in(&dirs::cache()),
         render: p.playback_files.render_cache_in(&dirs::cache()),
     }
@@ -279,7 +233,7 @@ pub(crate) fn get() -> Result<Value> {
 
 pub(crate) fn reset(dry_run: bool) -> Result<Value> {
     let mut held = setting(dry_run)?;
-    let path = vidcut_project::preferences::path();
+    let path = vidcut_settings::preferences::path();
     let backup = path.exists().then(|| free_backup(&path));
     let p = Preferences::default();
     if !dry_run {
@@ -326,7 +280,7 @@ pub(crate) fn set(patch: &PreferencesPatch, dry_run: bool) -> Result<Value> {
 }
 
 pub(crate) fn set_guides(
-    patch: &vidcut_project::preferences::GuidesPatch,
+    patch: &vidcut_settings::preferences::GuidesPatch,
     dry_run: bool,
 ) -> Result<Value> {
     let mut held = setting(dry_run)?;
@@ -341,7 +295,7 @@ pub(crate) fn set_guides(
 }
 
 pub(crate) fn set_scopes(
-    patch: &vidcut_project::preferences::ScopesPatch,
+    patch: &vidcut_settings::preferences::ScopesPatch,
     dry_run: bool,
 ) -> Result<Value> {
     let mut held = setting(dry_run)?;
@@ -717,19 +671,12 @@ pub(crate) fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
     Ok(json!({ "deleted": name, "was_active": was_active }))
 }
 
-fn format_toml(p: &Preferences) -> Result<String> {
-    Ok(format!(
-        "# vidcut preferences: `vidcut preferences set --help`, or File > Preferences.\n\n{}",
-        toml::to_string(p).map_err(|e| Error::internal(e.to_string()))?
-    ))
-}
-
 fn write_toml_to(path: &std::path::Path, text: &str) -> Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)
             .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
     }
-    vidcut_project::temp::write(path, text.as_bytes())
+    vidcut_system::temp::write(path, text.as_bytes())
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))
 }
 
@@ -747,7 +694,7 @@ fn set_layout_in(
         p.appearance.active_layout = v;
     }
     p.check()?;
-    let text = format_toml(&p)?;
+    let text = vidcut_settings::preferences::format_toml(&p)?;
     write_toml_to(path, &text)?;
     *last = Some(OwnLayoutWrite {
         toml: text,
@@ -760,7 +707,7 @@ fn set_layout_in(
 pub(crate) fn set_layout(locked: Option<bool>, active: Option<String>) -> Result<()> {
     let mut held = setting(false)?;
     set_layout_in(
-        &vidcut_project::preferences::path(),
+        &vidcut_settings::preferences::path(),
         &mut held.last,
         locked,
         active,
@@ -772,7 +719,7 @@ fn write_in(
     last: &mut Option<OwnLayoutWrite>,
     p: &Preferences,
 ) -> Result<()> {
-    let text = format_toml(p)?;
+    let text = vidcut_settings::preferences::format_toml(p)?;
     write_toml_to(path, &text)?;
     match last {
         Some(prev)
@@ -787,7 +734,7 @@ fn write_in(
 }
 
 fn write(p: &Preferences, last: &mut Option<OwnLayoutWrite>) -> Result<()> {
-    write_in(&vidcut_project::preferences::path(), last, p)?;
+    write_in(&vidcut_settings::preferences::path(), last, p)?;
     vidcut_media::gpus::choose(&p.gpu.device);
     vidcut_media::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
     vidcut_play::plugins::set_config(audio_plugin_scan_config(p));
@@ -835,7 +782,7 @@ fn mb(bytes: u64) -> f64 {
 fn cache_usage(p: &Preferences) -> Value {
     let usage = disk_cache::usage(
         &policy_of(p),
-        vidcut_project::disk_cache::Disk::of(&dirs::cache()),
+        vidcut_system::disk_cache::Disk::of(&dirs::cache()),
     );
     let mut v = json!({
         "path": dirs::cache(),
@@ -882,7 +829,7 @@ fn folder_usage(dir: &std::path::Path) -> Value {
 }
 
 fn describe(p: &Preferences) -> Value {
-    use vidcut_project::preferences::{CacheCodec, ProxyCodec};
+    use vidcut_settings::preferences::{CacheCodec, ProxyCodec};
     let decoding = p.gpu.acceleration && p.gpu.decoding;
     let played = crate::export::plays(decoding);
     let codecs: Vec<Value> = std::iter::once(ProxyCodec::Auto)
@@ -921,7 +868,7 @@ fn describe(p: &Preferences) -> Value {
         })
         .collect();
     json!({
-        "path": vidcut_project::preferences::path(),
+        "path": vidcut_settings::preferences::path(),
         "preferences": p,
         "themes": themes::list(&crate::look::current()),
         "themes_folder": themes::dir(),
@@ -947,27 +894,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prune_keeps_user_named_index_layouts_when_dropping_unknown_keys() {
-        let raw = r#"
-bogus_key = 1
-index_layout = "compact"
-
-[index_layouts.compact]
-columns = ["number", "track", "name"]
-widths = [38.0, 34.0, 160.0]
-"#;
-        let mut table: toml::Table = toml::from_str(raw).unwrap();
-        let ignored = prune(&mut table, &known(), "");
-        assert_eq!(ignored, vec!["bogus_key".to_string()]);
-        let parsed: Preferences = toml::Value::Table(table).try_into().unwrap();
-        assert_eq!(parsed.index_layout.as_deref(), Some("compact"));
-        assert_eq!(
-            parsed.index_layouts["compact"].columns,
-            vec![IndexColumn::Number, IndexColumn::Track, IndexColumn::Name]
-        );
-    }
-
-    #[test]
     fn own_layout_write_marker_tracks_writes_and_clears_on_external_changes() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("preferences.toml");
@@ -987,13 +913,21 @@ widths = [38.0, 34.0, 160.0]
 
         let mut p_ext = p_unrelated.clone();
         p_ext.appearance.layout_locked = false;
-        std::fs::write(&file, format_toml(&p_ext).unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            vidcut_settings::preferences::format_toml(&p_ext).unwrap(),
+        )
+        .unwrap();
         let (p3, own3) = load_with_own_layout_check_in(&file, &mut last).unwrap();
         assert!(!own3);
         assert!(!p3.appearance.layout_locked);
         assert!(last.is_none());
 
-        std::fs::write(&file, format_toml(&p_unrelated).unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            vidcut_settings::preferences::format_toml(&p_unrelated).unwrap(),
+        )
+        .unwrap();
         let (p4, own4) = load_with_own_layout_check_in(&file, &mut last).unwrap();
         assert!(!own4);
         assert!(p4.appearance.layout_locked);

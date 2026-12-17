@@ -1,7 +1,7 @@
 use crate::bridge::{self, Fonts};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, Project, Timed, Title, TitleKind, TitlePart, TrackKind};
 use vidcut_project::nesting::Run;

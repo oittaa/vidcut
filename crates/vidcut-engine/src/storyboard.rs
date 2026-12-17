@@ -1,14 +1,14 @@
 use std::path::Path;
 use vidcut_project::model::SheetId;
-use vidcut_project::threads::Work;
+use vidcut_system::threads::Work;
 
 use serde_json::{Value, json};
+use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_plan::render::{self, VideoPiece};
 use vidcut_play::export::renderer::{Finish, FrameReader};
 use vidcut_play::export::video::Sizes;
 use vidcut_project::model::{ClipId, Project, TrackKind};
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
-use vidcut_project::{Error, ErrorCode, Result};
 
 const MAX_CELLS: usize = 200;
 const PAD: usize = 8;
@@ -145,7 +145,7 @@ pub(crate) fn render(
     }
     let png = vidcut_media::buffers::png_rgba(cw as u32, ch as u32, &canvas)
         .map_err(|e| crate::export::av_error(&e, ErrorCode::Export, String::new()))?;
-    vidcut_project::temp::write(out, &png)
+    vidcut_system::temp::write(out, &png)
         .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", out.display())))?;
     Ok(json!({
         "path": out, "width": cw, "height": ch, "columns": columns,
@@ -171,7 +171,7 @@ fn pictures(
                 let cancel = cancel.clone();
                 let decoding = &decoding;
                 let name = format!("vidcut-story-{i}");
-                vidcut_project::threads::scoped(s, name, Work::current(), move || {
+                vidcut_system::threads::scoped(s, name, Work::current(), move || {
                     let _guard = cancel.map(vidcut_media::cancel::Guard::set);
                     let mut reader = match decoding.own_decoder() {
                         Some(gpu) => FrameReader::decoding_on(gpu),

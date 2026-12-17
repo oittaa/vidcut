@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use vidcut_project::themes::{self, Buttons, Fonts, Rgba, Style, Theme};
+use vidcut_settings::themes::{self, Buttons, Fonts, Rgba, Style, Theme};
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Shape, Stroke, TextStyle, Visuals,

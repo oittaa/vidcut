@@ -1,8 +1,8 @@
 use serde_json::Value;
 
+use vidcut_base::error::Result;
 use vidcut_commands::{ColorCommand, Request};
 use vidcut_edit::ops;
-use vidcut_project::error::Result;
 use vidcut_project::model::{PowerGrades, Project};
 
 use super::Env;

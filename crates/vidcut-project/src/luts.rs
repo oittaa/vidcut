@@ -18,7 +18,7 @@ pub struct Lut {
 }
 
 pub fn dir() -> PathBuf {
-    crate::dirs::config().join("LUT")
+    vidcut_system::dirs::config().join("LUT")
 }
 
 impl LutList {
@@ -48,7 +48,7 @@ fn walk(
     seen: &mut HashSet<PathBuf>,
     found: &mut Vec<(String, Lut)>,
 ) {
-    let Ok(real) = crate::dirs::canonical(dir) else {
+    let Ok(real) = vidcut_system::dirs::canonical(dir) else {
         return;
     };
     if !seen.insert(real) {

@@ -58,7 +58,7 @@ use std::time::Instant;
 use vidcut_commands::{ClipView, EditTool};
 use vidcut_project::lookup;
 use vidcut_project::model::{ClipId, ClipRetime, PictureTransition, Project, Speed};
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct TrackRef {
@@ -621,7 +621,7 @@ const BADGE: f32 = 24.0;
 const EDGE_GLOW: f32 = 0.68;
 
 fn options_path() -> std::path::PathBuf {
-    vidcut_project::dirs::config().join("timeline.json")
+    vidcut_system::dirs::config().join("timeline.json")
 }
 
 impl Options {
@@ -642,8 +642,7 @@ impl Options {
         if let Some(dir) = options_path().parent()
             && std::fs::create_dir_all(dir).is_ok()
         {
-            let _ =
-                vidcut_project::temp::write(&options_path(), json!(self).to_string().as_bytes());
+            let _ = vidcut_system::temp::write(&options_path(), json!(self).to_string().as_bytes());
         }
     }
 }

@@ -327,10 +327,10 @@ impl KeyCmd {
         }
     }
 
-    pub(crate) fn action(self) -> Option<vidcut_project::shortcuts::Action> {
+    pub(crate) fn action(self) -> Option<vidcut_settings::shortcuts::Action> {
         match self {
-            KeyCmd::Add => Some(vidcut_project::shortcuts::Action::AddKeyframe),
-            KeyCmd::Delete => Some(vidcut_project::shortcuts::Action::DeleteKeyframe),
+            KeyCmd::Add => Some(vidcut_settings::shortcuts::Action::AddKeyframe),
+            KeyCmd::Delete => Some(vidcut_settings::shortcuts::Action::DeleteKeyframe),
             KeyCmd::DeleteAll => None,
         }
     }

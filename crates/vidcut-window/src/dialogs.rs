@@ -27,7 +27,7 @@ impl DialogsUi {
 }
 
 pub(crate) fn recent_projects() -> Vec<std::path::PathBuf> {
-    std::fs::read_to_string(vidcut_project::dirs::state().join("recent.json"))
+    std::fs::read_to_string(vidcut_system::dirs::state().join("recent.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<std::path::PathBuf>>(&t).ok())
         .unwrap_or_default()

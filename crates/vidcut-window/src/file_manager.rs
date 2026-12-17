@@ -4,18 +4,18 @@ use std::path::PathBuf;
 
 pub(crate) fn show(path: &Path) {
     let path = path.to_path_buf();
-    let _ = vidcut_project::threads::spawn(
+    let _ = vidcut_system::threads::spawn(
         "vidcut-show-in-folder",
-        vidcut_project::threads::Work::Interactive,
+        vidcut_system::threads::Work::Interactive,
         move || show_now(&path),
     );
 }
 
 pub(crate) fn open(path: &Path) {
     let path = path.to_path_buf();
-    let _ = vidcut_project::threads::spawn(
+    let _ = vidcut_system::threads::spawn(
         "vidcut-open-file",
-        vidcut_project::threads::Work::Interactive,
+        vidcut_system::threads::Work::Interactive,
         move || open_now(&path),
     );
 }

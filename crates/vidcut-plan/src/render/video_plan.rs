@@ -1,4 +1,4 @@
-use vidcut_project::error::Result;
+use vidcut_base::error::Result;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipRetime, ClipScaling, Media, Picture, Project, Retime, SmoothMode, Timed, TrackKind,

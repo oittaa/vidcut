@@ -4,7 +4,7 @@ use std::sync::{Arc, LazyLock};
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 use vidcut_project::model::ElasticWave;
-use vidcut_project::preferences::ShuttleAudio;
+use vidcut_project::playback::ShuttleAudio;
 
 pub(crate) struct Block {
     pub samples: Vec<f32>,

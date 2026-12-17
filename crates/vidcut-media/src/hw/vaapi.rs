@@ -1,5 +1,5 @@
 use super::*;
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 
 pub(super) fn intel_download(src: &frame::Video) -> Option<Result<frame::Video>> {
     // SAFETY: a valid frame.

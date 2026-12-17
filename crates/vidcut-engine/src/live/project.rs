@@ -3,12 +3,13 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use notify::Watcher;
+use vidcut_base::Result;
 use vidcut_commands::steps::Steps;
 use vidcut_commands::{Envelope, ProjectCommand, Request, Response};
 use vidcut_core::live_file::{LiveFile, Saved, Saving};
 use vidcut_core::{Editor, Env, Store};
+use vidcut_project::Project;
 use vidcut_project::model::Settings;
-use vidcut_project::{Project, Result};
 
 use super::Msg;
 
@@ -116,9 +117,9 @@ impl OpenProject {
 
     pub(crate) fn compact(&self) {
         let store = (*self.store).clone();
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-history",
-            vidcut_project::threads::Work::Job,
+            vidcut_system::threads::Work::Job,
             move || store.compact(),
         );
     }
@@ -128,7 +129,7 @@ impl OpenProject {
     }
 }
 
-pub(super) fn unsaved_warning(e: &vidcut_project::Error) -> String {
+pub(super) fn unsaved_warning(e: &vidcut_base::Error) -> String {
     format!(
         "the edit isn't saved ({}); the next edit tries again",
         e.message
@@ -213,7 +214,7 @@ fn watch_project(
 
 #[cfg(test)]
 mod tests {
-    use vidcut_project::Error;
+    use vidcut_base::Error;
 
     use super::*;
 

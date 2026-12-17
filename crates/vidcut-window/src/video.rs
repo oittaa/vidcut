@@ -3,8 +3,8 @@ use std::sync::Arc;
 use eframe::egui::{self, TextureId};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu::FilterMode::{self, Linear, Nearest};
-use vidcut_project::preferences::Scope;
 use vidcut_project::scopes::CurveHistogramBins;
+use vidcut_settings::preferences::Scope;
 
 use super::workspace::wake;
 use crate::bridge::{self, Card, CellFrame, Shots, Target, Wanted};

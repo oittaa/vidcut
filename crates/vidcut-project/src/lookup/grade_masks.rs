@@ -1,8 +1,8 @@
-use crate::error::{Error, Result};
 use crate::lookup::grade::GradeOf;
 use crate::lookup::locate;
 use crate::model::Project;
 use crate::model::SheetId;
+use vidcut_base::error::{Error, Result};
 
 pub const MOST_RADIUS: u32 = 5;
 

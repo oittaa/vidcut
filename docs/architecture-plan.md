@@ -269,7 +269,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 7 | A clip's start is kept once | no | done |
 | 7b | The frame rate can change at any time | no | done |
 | 7c | One way to work out frames | yes | done |
-| 8 | Settings, helpers and system leave the data model | no | open |
+| 8 | Settings, helpers and system leave the data model | no | done |
 | | **Commands and editing** | | |
 | 9 | The engine reads and keeps commands without JSON | yes | open |
 | 10 | The window sends commands without JSON | no | open |
@@ -483,12 +483,12 @@ Checked by:
 
 ## Step 8: Settings, helpers and system leave the data model
 
-- [ ] The types, usual values and text formats of preferences, shortcuts, presets, themes, looks and layouts move to the settings crate.
-- [ ] The few types that both need, such as the columns of the Index, stay in the data model.
-- [ ] Limited caches and errors move to `vidcut-base`.
-- [ ] Threads and safe writing move to `vidcut-system`. The helpers for folders and the cache go there too, until steps 18 and 19 move them to storage.
-- [ ] Rule 9 of `AGENTS.md` names the new place of `Lru`.
-- [ ] This step only moves code.
+- [x] The types, usual values and text formats of preferences, shortcuts, presets, themes, looks and layouts move to the settings crate.
+- [x] The few types that both need, such as the columns of the Index, stay in the data model.
+- [x] Limited caches and errors move to `vidcut-base`.
+- [x] Threads and safe writing move to `vidcut-system`. The helpers for folders and the cache go there too, until steps 18 and 19 move them to storage.
+- [x] Rule 9 of `AGENTS.md` names the new place of `Lru`.
+- [x] This step only moves code.
 
 Checked by:
 

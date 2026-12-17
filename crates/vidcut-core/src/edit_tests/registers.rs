@@ -108,6 +108,6 @@ fn capture_includes_speed_when_retimed_and_rejects_remove_only_attributes() {
             Some(3),
         )
         .unwrap_err();
-        assert_eq!(err.code, vidcut_project::error::ErrorCode::Usage);
+        assert_eq!(err.code, vidcut_base::error::ErrorCode::Usage);
     }
 }

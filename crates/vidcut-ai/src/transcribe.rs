@@ -275,11 +275,11 @@ pub(crate) fn inspect(dir: &Path, file: &File, download: bool) -> Result<catalog
 
 fn unpack(archive: &Path, runtime: &Runtime, dir: &Path) -> Result<()> {
     let home = runtime.home(dir);
-    let _held = vidcut_project::temp::lock(&home)?;
+    let _held = vidcut_system::temp::lock(&home)?;
     if runtime.present(dir) {
         return Ok(());
     }
-    let part = vidcut_project::temp::dir(&home)?;
+    let part = vidcut_system::temp::dir(&home)?;
     let gz = flate2::read::GzDecoder::new(std::fs::File::open(archive)?);
     tar::Archive::new(gz).unpack(part.path())?;
     let inner = std::iter::once(part.path().to_path_buf())

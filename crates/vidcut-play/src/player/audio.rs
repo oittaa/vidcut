@@ -13,7 +13,7 @@ use vidcut_media::error::Result;
 use vidcut_media::sound::{DECLICK_MS, loudness_weights};
 use vidcut_plan::render::{RenderPlan, Sound};
 use vidcut_project::playback::StripMeter;
-use vidcut_project::threads::{self, Work};
+use vidcut_system::threads::{self, Work};
 
 const SILENT_WAIT: Duration = Duration::from_secs(1);
 
@@ -94,7 +94,7 @@ struct Producer {
     run: Option<Run>,
     trims_gen: Option<u64>,
     muted: bool,
-    shuttle_audio: vidcut_project::preferences::ShuttleAudio,
+    shuttle_audio: vidcut_project::playback::ShuttleAudio,
     looping: Option<(i64, i64)>,
     bounds: Option<(i64, i64)>,
     waiting: Waiting,
@@ -670,7 +670,7 @@ fn push_blocks(run: &mut Run, blocks: Vec<crate::stretch::Block>, channels: usiz
 fn set_same_epoch_speed(
     run: &mut Run,
     speed: f64,
-    shuttle_audio: vidcut_project::preferences::ShuttleAudio,
+    shuttle_audio: vidcut_project::playback::ShuttleAudio,
     rate: u32,
     channels: usize,
 ) {

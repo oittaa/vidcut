@@ -11,10 +11,9 @@ use serde_json::{Value, json};
 
 use crate::editor::{Editor, Moved};
 use crate::history::{self, Added, HistoryDb, HistoryMeta, compress_bytes, decompress_bytes};
+use vidcut_base::error::{Error, Result};
+use vidcut_base::lru::Lru;
 use vidcut_project::change::Change;
-use vidcut_project::dirs::windows_absolute;
-use vidcut_project::error::{Error, Result};
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     Album, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue, CueId, Draft, Grade, Kept,
     Marker, Marks, Media, MediaId, MediaPool, Memory, NextIds, OpenCompound, PathSample, Project,
@@ -23,6 +22,7 @@ use vidcut_project::model::{
     Tool, Track, TrackDynamics, TrackId, TrackKind, Tracks, Transition, VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
+use vidcut_system::dirs::windows_absolute;
 
 const APP_ID: i32 = 0x5643_5554;
 const SCHEMA_VERSION: i32 = 1;
@@ -586,7 +586,7 @@ pub(crate) fn settle(conn: &Connection) {
 }
 
 fn configure_conn(conn: &Connection, path: &Path, writable: bool) -> rusqlite::Result<()> {
-    configure_journal(conn, vidcut_project::dirs::on_network(path), writable)
+    configure_journal(conn, vidcut_system::dirs::on_network(path), writable)
 }
 
 fn verify_db(conn: &Connection, path: &Path) -> Result<()> {
@@ -686,8 +686,8 @@ impl Store {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         std::fs::create_dir_all(parent).map_err(|e| io(path, e))?;
-        let dir = vidcut_project::dirs::canonical(parent).map_err(|e| io(path, e))?;
-        let (temp, handle) = vidcut_project::temp::file(path).map_err(|e| io(path, e))?;
+        let dir = vidcut_system::dirs::canonical(parent).map_err(|e| io(path, e))?;
+        let (temp, handle) = vidcut_system::temp::file(path).map_err(|e| io(path, e))?;
         drop(handle);
         {
             let mut conn = Connection::open_with_flags(
@@ -709,7 +709,7 @@ impl Store {
             HistoryDb::init_meta_in(&tx, &rel)?;
             clear_dirty(&tx, temp.path())?;
             tx.commit().map_err(|e| sqlite_err(temp.path(), e))?;
-            if !vidcut_project::dirs::on_network(temp.path()) {
+            if !vidcut_system::dirs::on_network(temp.path()) {
                 conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
                     .map_err(|e| sqlite_err(temp.path(), e))?;
             }
@@ -723,7 +723,7 @@ impl Store {
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        let path = vidcut_project::dirs::canonical(path).map_err(|e| {
+        let path = vidcut_system::dirs::canonical(path).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 Error::not_found(format!("no project file {}", path.display()))
             } else {
@@ -2646,7 +2646,7 @@ mod tests {
     #[test]
     fn a_saved_project_keeps_its_paths_absolute() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = vidcut_project::dirs::canonical(tmp.path()).unwrap();
+        let dir = vidcut_system::dirs::canonical(tmp.path()).unwrap();
         let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
         let mut project = fixture.editor.project().clone();
         project.media.get_mut(MediaId::new(1)).unwrap().path = dir.join("1.mp4");
@@ -2707,7 +2707,7 @@ mod tests {
         let path = dir.path().join("p.vidcut");
         std::fs::write(&path, "{}").unwrap();
         let err = Store::open(&path).unwrap().load().err().unwrap();
-        assert_eq!(err.code, vidcut_project::error::ErrorCode::InvalidEdit);
+        assert_eq!(err.code, vidcut_base::error::ErrorCode::InvalidEdit);
     }
 
     #[test]
@@ -2792,10 +2792,10 @@ mod tests {
     #[test]
     fn moving_a_project_file_keeps_its_history_and_relative_paths() {
         let dir = tempfile::tempdir().unwrap();
-        let a = vidcut_project::dirs::canonical(dir.path())
+        let a = vidcut_system::dirs::canonical(dir.path())
             .unwrap()
             .join("a");
-        let b = vidcut_project::dirs::canonical(dir.path())
+        let b = vidcut_system::dirs::canonical(dir.path())
             .unwrap()
             .join("b");
         std::fs::create_dir_all(&a).unwrap();
@@ -2951,7 +2951,7 @@ mod tests {
     #[test]
     fn external_edit_after_moving_folder_has_no_spurious_path_diff() {
         let dir = tempfile::tempdir().unwrap();
-        let root = vidcut_project::dirs::canonical(dir.path()).unwrap();
+        let root = vidcut_system::dirs::canonical(dir.path()).unwrap();
         let a = root.join("a");
         let b = root.join("b");
         std::fs::create_dir_all(&a).unwrap();
@@ -2981,7 +2981,7 @@ mod tests {
     #[test]
     fn undoing_media_relink_after_moving_folder_uses_new_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let root = vidcut_project::dirs::canonical(dir.path()).unwrap();
+        let root = vidcut_system::dirs::canonical(dir.path()).unwrap();
         let a = root.join("a");
         let b = root.join("b");
         std::fs::create_dir_all(&a).unwrap();
@@ -3024,7 +3024,7 @@ mod tests {
     #[test]
     fn lut_paths_in_change_relativize_and_resolve_across_folders() {
         let dir = tempfile::tempdir().unwrap();
-        let root = vidcut_project::dirs::canonical(dir.path()).unwrap();
+        let root = vidcut_system::dirs::canonical(dir.path()).unwrap();
         let a = root.join("a");
         let b = root.join("b");
         let mut c: Change = serde_json::from_value(json!({

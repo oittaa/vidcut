@@ -9,18 +9,18 @@ use eframe::egui::{
     Stroke, StrokeKind, Vec2, pos2, vec2,
 };
 use serde_json::{Value, json};
+use vidcut_base::lru::Lru;
 use vidcut_commands::{GradePalette, Page, PathTool, PrimariesView, Viewers};
 use vidcut_project::composition::{Frames, NodeInput};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::grade::GradeLevel;
-use vidcut_project::lru::Lru;
 use vidcut_project::model::{
     Background, BackgroundFill, Clip, ClipId, Composition, Copied, CopiedNode, EffectValue, Mask,
     Merge, Node, Pattern, PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
 };
 use vidcut_project::motion::Area;
 use vidcut_project::place::{Figure, MaskBase, Outline, Shaping, turned};
-use vidcut_project::shortcuts::{Action, Panel};
+use vidcut_settings::shortcuts::{Action, Panel};
 
 use super::color_page::Port;
 use super::node_editor::{
@@ -148,7 +148,7 @@ fn found_tools(text: &str) -> Vec<ToolType> {
 }
 
 type Wants = (
-    Vec<(vidcut_project::preferences::Scope, [i32; 2])>,
+    Vec<(vidcut_settings::preferences::Scope, [i32; 2])>,
     Option<vidcut_project::scopes::ShotsWanted>,
     Option<vidcut_project::scopes::CurveHistWanted>,
 );
@@ -218,7 +218,7 @@ pub(crate) struct EffectsPage {
     zooming: Option<Zoom>,
     bounds: Option<((i64, i64), (bool, bool))>,
     pub(super) scope_pictures: ScopePictures,
-    pub(super) scope_want: Vec<(vidcut_project::preferences::Scope, [i32; 2])>,
+    pub(super) scope_want: Vec<(vidcut_settings::preferences::Scope, [i32; 2])>,
     pub(super) node_shots: NodeShots,
     pub(super) shots_want: Option<vidcut_project::scopes::ShotsWanted>,
     pub(super) curve_hist: Option<vidcut_project::scopes::CurveHistogramBins>,
@@ -680,7 +680,7 @@ fn tile(n: &Node, viewed: &[Option<String>; 2]) -> Tile<String> {
     }
 }
 
-pub(crate) fn view_keys(b: &vidcut_project::shortcuts::Bindings) -> [String; 3] {
+pub(crate) fn view_keys(b: &vidcut_settings::shortcuts::Bindings) -> [String; 3] {
     [Action::ClearViewers, Action::ViewLeft, Action::ViewRight]
         .map(|a| b.first(a).unwrap_or_default())
 }

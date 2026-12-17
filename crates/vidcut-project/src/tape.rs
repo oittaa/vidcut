@@ -1,9 +1,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
 use crate::model::{GroupClip, MediaId, Project};
 use crate::time::Rational;
+use vidcut_base::error::{Error, Result};
 
 /// A media item's place on a source tape.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

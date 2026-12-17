@@ -1,6 +1,6 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_project::shortcuts::{Action, Bindings};
+use vidcut_settings::shortcuts::{Action, Bindings};
 
 use crate::shortcuts::{Fired, held};
 

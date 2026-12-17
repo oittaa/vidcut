@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::ops;
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ClipAttribute, PasteKeyTiming, RegisterScope};
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{ClipId, Project, TrackClip};
 use vidcut_project::time::Rational;
 
@@ -127,7 +127,7 @@ pub fn save_global(config_dir: &Path, slot: u8, reg: Option<&Register>) -> Resul
     let idx = check_slot(slot)?;
     let path = global_path(config_dir);
     let failed = |e: &dyn std::fmt::Display| Error::internal(format!("{}: {e}", path.display()));
-    let _held = vidcut_project::temp::lock(&path).map_err(|e| failed(&e))?;
+    let _held = vidcut_system::temp::lock(&path).map_err(|e| failed(&e))?;
     let mut raw = read_raw(&path)?.unwrap_or_default();
     raw[idx] = match reg {
         Some(r) => serde_json::to_value(r).map_err(|e| Error::internal(e.to_string()))?,
@@ -135,7 +135,7 @@ pub fn save_global(config_dir: &Path, slot: u8, reg: Option<&Register>) -> Resul
     };
     let json = serde_json::to_vec_pretty(&json!({ "slots": raw }))
         .map_err(|e| Error::internal(e.to_string()))?;
-    let (temp, mut file) = vidcut_project::temp::file(&path).map_err(|e| failed(&e))?;
+    let (temp, mut file) = vidcut_system::temp::file(&path).map_err(|e| failed(&e))?;
     file.write_all(&json).map_err(|e| failed(&e))?;
     file.sync_all().map_err(|e| failed(&e))?;
     drop(file);

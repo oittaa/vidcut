@@ -1,17 +1,17 @@
 use std::sync::mpsc::{self, Receiver};
 use vidcut_project::model::SheetId;
-use vidcut_project::threads;
-use vidcut_project::threads::Work;
+use vidcut_system::threads;
+use vidcut_system::threads::Work;
 
 use vidcut_project::playback::OutputDevice;
 
+use vidcut_base::Result;
 use vidcut_bridge::{Strips, System, Wake};
-use vidcut_project::Result;
 use vidcut_project::model::{Project, TimelineSpace};
-use vidcut_project::preferences::{Preferences, Scope, Scopes, Thumbnails};
 use vidcut_project::scopes::Mark;
 use vidcut_project::speech::SpeechService;
-use vidcut_project::themes::Listed;
+use vidcut_settings::preferences::{Preferences, Scope, Scopes, Thumbnails};
+use vidcut_settings::themes::Listed;
 
 use super::Answers;
 
@@ -82,6 +82,6 @@ impl System for Answers {
     }
 
     fn themes(&self) -> Vec<Listed> {
-        vidcut_project::themes::list(&crate::look::current())
+        vidcut_settings::themes::list(&crate::look::current())
     }
 }

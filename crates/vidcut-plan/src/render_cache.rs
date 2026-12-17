@@ -1,19 +1,18 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use vidcut_project::render_cache::{Part, Reason};
+use vidcut_project::render_cache::{CacheCodec, Part, ProxyCodec, Reason, RenderCachePrefs};
 
 use sha2::{Digest, Sha256};
 
 use crate::render::{CacheFrames, Image, MatteFile, Placed, RenderPlan, Shape, VideoPiece};
-use vidcut_project::disk_cache::{KEYS, MADE, MARKS};
-use vidcut_project::lru::ByBytes;
+use vidcut_base::lru::ByBytes;
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     AlphaMode, ClipCache, CompositeMode, Effect, Grade, Media, MediaFile, Project, RenderCache,
     Upscale, Upscaler,
 };
-use vidcut_project::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
+use vidcut_system::disk_cache::{KEYS, MADE, MARKS};
 
 pub type Key = [u8; 16];
 
@@ -1017,7 +1016,7 @@ pub struct Job {
 }
 
 fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
-    vidcut_project::disk_cache::used(file);
+    vidcut_system::disk_cache::used(file);
     VideoPiece::Source {
         media: None,
         path: file.into(),
@@ -1043,7 +1042,7 @@ fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
 }
 
 fn from_file(layer: &mut VideoPiece, file: &Path, at: u32, shape: Option<Shape>) {
-    vidcut_project::disk_cache::used(file);
+    vidcut_system::disk_cache::used(file);
     let placing = placing(layer);
     let retimed = retimed(layer);
     if let VideoPiece::Source {
@@ -1275,7 +1274,7 @@ impl Index {
         if let Some(dir) = &self.dir {
             let all: Vec<u8> = self.marks.iter().flatten().copied().collect();
             let _ = std::fs::create_dir_all(dir)
-                .and_then(|()| vidcut_project::temp::write(&marks_file(dir), &all));
+                .and_then(|()| vidcut_system::temp::write(&marks_file(dir), &all));
         }
         true
     }
@@ -1352,7 +1351,7 @@ fn marks_file(dir: &Path) -> PathBuf {
 
 pub fn write_keys(file: &Path, keys: &[Key]) -> std::io::Result<()> {
     let all: Vec<u8> = keys.iter().flatten().copied().collect();
-    vidcut_project::temp::write(&file.with_extension(KEYS), &all)
+    vidcut_system::temp::write(&file.with_extension(KEYS), &all)
 }
 
 fn read_keys(path: &Path) -> Option<Vec<Key>> {
@@ -1409,8 +1408,8 @@ mod tests {
     use super::{Cache, Index, Look, Setup, is_cache_file, is_cache_video, reasons};
     use crate::render::{Placed, RenderPlan, Shape, VideoPiece};
     use vidcut_project::model::{MediaId, Project, RenderCache, Settings, Upscale};
-    use vidcut_project::preferences::{CacheCodec, ProxyCodec, RenderCachePrefs};
     use vidcut_project::render_cache::Reason;
+    use vidcut_project::render_cache::{CacheCodec, ProxyCodec, RenderCachePrefs};
     use vidcut_project::time::Rational;
 
     #[test]

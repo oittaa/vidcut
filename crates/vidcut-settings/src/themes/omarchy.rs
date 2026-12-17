@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::{Error, Result};
+use vidcut_base::{Error, Result};
 
 use super::{Colors, Rgba, Theme};
 
@@ -11,7 +11,7 @@ pub(super) struct Palette {
 }
 
 fn current() -> PathBuf {
-    crate::dirs::home().join(".local/state/omarchy/current")
+    vidcut_system::dirs::home().join(".local/state/omarchy/current")
 }
 
 pub(super) fn apply(theme: &mut Theme) -> Result<()> {

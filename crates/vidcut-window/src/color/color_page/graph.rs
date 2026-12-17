@@ -9,7 +9,7 @@ use vidcut_commands::{GradeAdd, GradeMixer, NodeZoom};
 use vidcut_project::model::{
     BlendMode, Grade, GradeLink, GradeNode, GradeTool, MediaId, SharedNode,
 };
-use vidcut_project::shortcuts::{Action, Bindings};
+use vidcut_settings::shortcuts::{Action, Bindings};
 
 use super::model::{
     ADD_MENU, ADDS, FieldAct, KEY_PORT, MATTE_NAMES, MATTE_SLOT, MIXER_ADD_MENU, NodeAct, Port,

@@ -4,10 +4,12 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use vidcut_base::{Error, Result};
 use vidcut_commands::{
     DynamicTrimMode, GradePalette, GuiPanel, Page, PrimariesView, Response, TimelineOptions,
     TrimSide,
 };
+use vidcut_project::Project;
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::image::Image;
 use vidcut_project::lookup::ClipSpans;
@@ -17,7 +19,6 @@ use vidcut_project::model::{
 };
 use vidcut_project::playback::SubtitleView;
 use vidcut_project::shared::SharedVec;
-use vidcut_project::{Error, Project, Result};
 
 use crate::{PreviewAt, TwoUpStats};
 

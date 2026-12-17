@@ -3,12 +3,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
+use vidcut_base::Result;
 use vidcut_commands::ViewerBackground;
-use vidcut_project::Result;
 use vidcut_project::model::{ClipId, GroupRow, Media, Project, TimelineSpace, WipeParams};
 use vidcut_project::playback::Levels;
-use vidcut_project::preferences::{Scope, Scopes, Thumbnails};
 use vidcut_project::scopes::{CurveHistWanted, CurveHistogramBins, ShotsWanted};
+use vidcut_settings::preferences::{Scope, Scopes, Thumbnails};
 
 use crate::PlayerStats;
 

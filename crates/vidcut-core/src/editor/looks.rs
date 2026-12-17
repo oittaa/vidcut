@@ -3,11 +3,11 @@ use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ColorCommand, EditCommand, PictureCommand, Request, TimelineCommand};
 use vidcut_edit::ops::{self};
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::analysis::Look;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::model::{Clip, ClipId, Media, Project, Subject, Timed};
 use vidcut_project::time::TimeSpec;
 

@@ -1,12 +1,12 @@
 use crate::model::SheetId;
 use serde_json::{Value, json};
 
-use crate::error::{Error, Result};
 use crate::lookup::locate;
 use crate::model::{
     Clip, ClipId, DynamicZoom, Effect, EffectKind, GaussianBlur, Project, Stabilization, TrackKind,
     ZoomBox,
 };
+use vidcut_base::error::{Error, Result};
 
 pub fn steadies(
     p: &Project,

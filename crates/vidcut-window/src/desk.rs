@@ -6,7 +6,7 @@ pub(crate) struct Desk {
     pub(crate) notice_shown: Option<(u64, f64)>,
     pub(crate) notices_done: u64,
     pub(crate) title: String,
-    pub(crate) theme: Option<std::sync::Arc<vidcut_project::themes::Theme>>,
+    pub(crate) theme: Option<std::sync::Arc<vidcut_settings::themes::Theme>>,
     pub(crate) kept: crate::kept::Kept,
     pub(crate) cells: Option<crate::video::Cells>,
     pub(crate) drawer: Option<crate::video::Drawer>,

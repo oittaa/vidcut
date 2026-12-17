@@ -1,10 +1,11 @@
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::editor::Env;
 use crate::test_support::{FakeEnv, Fixture};
 use vidcut_edit::ops::looks::{delete, find, read, save};
-use vidcut_project::looks::{LookKind, Styled, SubtitleLook, TitleLook, checked_name};
 use vidcut_project::model::{ClipId, SubtitleStyle, TitleKind, TitleStyle};
+use vidcut_settings::looks::{LookKind, Styled, SubtitleLook, TitleLook, checked_name};
 
 fn yellow() -> Styled {
     Styled::Subtitles(SubtitleLook {
@@ -114,7 +115,12 @@ fn a_look_name_with_a_slash_is_refused() {
 
 #[test]
 fn look_names_match_whatever_their_case() {
-    let found = find(&FakeEnv::default(), LookKind::Subtitles, "HIGHLIGHT").unwrap();
+    let found = find(
+        FakeEnv::default().looks(LookKind::Subtitles),
+        LookKind::Subtitles,
+        "HIGHLIGHT",
+    )
+    .unwrap();
     let Styled::Subtitles(l) = found else {
         panic!("a subtitle look");
     };

@@ -2,14 +2,14 @@ use std::path::Path;
 use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
 
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::IndexFilter;
-use vidcut_project::error::{Error, Result};
 use vidcut_project::lookup::clip_markers;
 use vidcut_project::lookup::index::{IndexRow, keywords, media_timecode, notes};
 use vidcut_project::model::{
     Clip, ClipFilter, ClipId, Media, PictureTool, Project, Timed, TrackKind, TrackView, Transition,
 };
-use vidcut_project::preferences::IndexColumn;
+use vidcut_settings::preferences::IndexColumn;
 
 pub fn check(p: &Project, sheet_id: &SheetId, f: &IndexFilter, tracks: &[String]) -> Result<()> {
     if let Some(id) = tracks.iter().find(|id| p.track(sheet_id, id).is_none()) {

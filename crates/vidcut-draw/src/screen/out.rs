@@ -1,7 +1,7 @@
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use vidcut_project::lru::Lru;
+use vidcut_base::lru::Lru;
 use vidcut_project::model::TimelineSpace;
 
 use super::{Gpu, Screen, Wide, begin, pipes, transfer_of};

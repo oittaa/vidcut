@@ -10,8 +10,8 @@ use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
+use vidcut_base::Error;
 use vidcut_commands::{Envelope, ImportMode, Response};
-use vidcut_project::Error;
 use vidcut_project::export::notes::SpeechNote;
 use vidcut_project::export::{
     AAC_BITRATE, AAC_BITRATES, AudioCodec, AudioSettings, Container, DataBurnIn, EncoderChoice,
@@ -31,7 +31,7 @@ use crate::number::Number;
 
 #[derive(Debug)]
 pub(super) struct Ask {
-    slot: Arc<Mutex<Option<vidcut_project::Result<Response>>>>,
+    slot: Arc<Mutex<Option<vidcut_base::Result<Response>>>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -55,9 +55,9 @@ impl Ask {
         let slot = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
         let (out, halt, live, ctx) = (slot.clone(), stop.clone(), live.clone(), ctx.clone());
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-ask",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let mut going = |_| !halt.load(Ordering::Relaxed);
                 let result = envelope
@@ -73,7 +73,7 @@ impl Ask {
         self.stop.store(true, Ordering::Relaxed);
     }
 
-    pub(crate) fn take(&self) -> Option<vidcut_project::Result<Response>> {
+    pub(crate) fn take(&self) -> Option<vidcut_base::Result<Response>> {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
@@ -155,9 +155,9 @@ impl Picked {
     ) -> Self {
         let slot = Arc::new(Mutex::new(None));
         let (out, ctx) = (slot.clone(), ctx.clone());
-        let _ = vidcut_project::threads::spawn(
+        let _ = vidcut_system::threads::spawn(
             "vidcut-file-dialog",
-            vidcut_project::threads::Work::Interactive,
+            vidcut_system::threads::Work::Interactive,
             move || {
                 let path = f();
                 *out.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
@@ -193,7 +193,7 @@ pub(super) struct PresetInfo {
 impl PresetInfo {
     fn on(&self, timeline: (u32, u32)) -> Self {
         Self {
-            settings: vidcut_project::export::turned(self.settings.clone(), self.turns, timeline),
+            settings: vidcut_settings::presets::turned(self.settings.clone(), self.turns, timeline),
             ..self.clone()
         }
     }
@@ -248,8 +248,7 @@ pub(crate) struct ExportUi {
     confirm_quit: bool,
     quit_confirmed: bool,
     jobs_window: super::window::Tool,
-    disk_cache:
-        vidcut_project::lru::Lru<PathBuf, (std::time::Instant, Option<u64>), DISK_CACHE_CAP>,
+    disk_cache: vidcut_base::lru::Lru<PathBuf, (std::time::Instant, Option<u64>), DISK_CACHE_CAP>,
 }
 
 const JOBS: super::window::Separate = super::window::Separate {
@@ -267,7 +266,7 @@ impl ExportUi {
             return *free;
         }
         let target = dir.ancestors().find(|p| p.exists()).unwrap_or(dir);
-        let free = vidcut_project::disk_cache::Disk::of(target).map(|d| d.free);
+        let free = vidcut_system::disk_cache::Disk::of(target).map(|d| d.free);
         self.disk_cache.insert(dir.to_path_buf(), (now, free));
         free
     }
@@ -375,9 +374,9 @@ impl MediaStorage {
     fn listed(&self, path: &Path) -> Option<&StorageEntry> {
         let same = self.entries.iter().find(|e| e.path == path);
         same.or_else(|| {
-            let file = vidcut_project::dirs::canonical(path).ok()?;
+            let file = vidcut_system::dirs::canonical(path).ok()?;
             (self.entries.iter())
-                .find(|e| vidcut_project::dirs::canonical(&e.path).is_ok_and(|p| p == file))
+                .find(|e| vidcut_system::dirs::canonical(&e.path).is_ok_and(|p| p == file))
         })
     }
 
@@ -1308,7 +1307,7 @@ impl Workspace {
             }) {
                 Ok(list) => {
                     let current = self.snap.project.as_ref().map(|p| {
-                        vidcut_project::dirs::canonical(&p.path).unwrap_or_else(|_| p.path.clone())
+                        vidcut_system::dirs::canonical(&p.path).unwrap_or_else(|_| p.path.clone())
                     });
                     self.export.other_queues = list
                         .into_iter()
@@ -2073,7 +2072,7 @@ impl Workspace {
                     self.refresh_presets(ctx);
                     None
                 }
-                Some(Err(e)) if e.code == vidcut_project::ErrorCode::InvalidEdit => {
+                Some(Err(e)) if e.code == vidcut_base::ErrorCode::InvalidEdit => {
                     Some(PresetTransfer::ConfirmOverwrite {
                         path,
                         message: e.message,
@@ -2506,7 +2505,7 @@ impl Workspace {
                     }
                     None
                 }
-                Some(Err(e)) if e.code == vidcut_project::ErrorCode::Media => Some(Otio::Missing {
+                Some(Err(e)) if e.code == vidcut_base::ErrorCode::Media => Some(Otio::Missing {
                     path,
                     mode,
                     message: e.message,
@@ -5084,7 +5083,7 @@ mod tests {
             family: None,
             turns: false,
             user: false,
-            settings: vidcut_project::export::builtin_presets()
+            settings: vidcut_settings::presets::builtin_presets()
                 .into_iter()
                 .find(|p| p.name == "h264-master")
                 .unwrap()
@@ -5140,7 +5139,7 @@ mod tests {
             family: None,
             turns: false,
             user: false,
-            settings: vidcut_project::export::builtin_presets()
+            settings: vidcut_settings::presets::builtin_presets()
                 .into_iter()
                 .find(|p| p.name == "h264-master")
                 .unwrap()

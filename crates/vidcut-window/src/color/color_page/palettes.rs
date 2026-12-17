@@ -16,7 +16,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::model::{ColorGroupId, SheetId};
 use vidcut_project::scopes::{CurveHistWanted, ShotsOf, ShotsWanted};
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 use super::graph::{ShotPlace, place_at, shot_of};
 use super::model::{
@@ -33,8 +33,9 @@ use super::qualifiers::{
 use super::wheels::{GradeChoice, grade_switch, layer_menu, palette_bar, slider};
 use vidcut_project::lookup;
 use vidcut_project::lookup::color_groups;
-use vidcut_project::lookup::grade::{GradeOf, printed};
+use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::model::PrinterColor;
+use vidcut_settings::preferences::printed;
 
 pub(super) fn graded_is_stale(
     h: &Graded,

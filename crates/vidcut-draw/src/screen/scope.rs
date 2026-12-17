@@ -3,11 +3,10 @@ use vidcut_project::color_spaces::{
 };
 use vidcut_project::generators::pq_code;
 use vidcut_project::model::TimelineSpace;
-use vidcut_project::preferences::{
-    ChromaticityGamut, ChromaticityMode, HistogramMode, ParadeMode, Scope, ScopeScale, Scopes,
-    VectorscopeTone, WaveformMode,
+use vidcut_project::scopes::{
+    ChromaticityGamut, ChromaticityMode, HistogramMode, Mark, ParadeMode, Scope, ScopeScale,
+    Scopes, VectorscopeTone, WaveformMode,
 };
-use vidcut_project::scopes::Mark;
 
 use super::{Gpu, TARGET, Target, begin, make_target, pipes};
 use vidcut_media::color::{timeline_from_xyz, timeline_shader, timeline_to_xyz};

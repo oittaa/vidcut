@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
+use vidcut_base::lru::Uncapped;
+use vidcut_base::{Error, Result};
 use vidcut_commands::{
     ColorCommand, CueRef, EditCommand, Envelope, MediaCommand, PictureCommand, ProjectCommand,
     Request, Response, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
@@ -12,11 +14,10 @@ use vidcut_commands::{
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
-use vidcut_project::lru::Uncapped;
+use vidcut_project::Project;
 use vidcut_project::model::{Format, Title};
-use vidcut_project::threads::Work;
 use vidcut_project::time::{Keyword, TimeContext, TimeSpec};
-use vidcut_project::{Error, Project, Result};
+use vidcut_system::threads::Work;
 
 use super::project;
 use super::*;
@@ -303,7 +304,7 @@ pub(crate) fn render_cache(
 }
 
 pub(super) fn cancelled() -> Error {
-    Error::new(vidcut_project::ErrorCode::Cancelled, "cancelled")
+    Error::new(vidcut_base::ErrorCode::Cancelled, "cancelled")
 }
 
 pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> Envelope {

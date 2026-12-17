@@ -7,7 +7,7 @@ use vidcut_project::model::{Grade, WindowFind, WindowShape};
 use super::tracker_graph::{Boxed, COLORS};
 use crate::workspace::Workspace;
 use vidcut_project::lookup::grade::GradeOf;
-use vidcut_project::shortcuts::Action;
+use vidcut_settings::shortcuts::Action;
 
 const WINDOW_TRACK: &str = "window_track";
 const FINDS: [&str; 5] = ["Pan", "Tilt", "Zoom", "Rotate", "Perspective 3D"];

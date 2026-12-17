@@ -1287,18 +1287,6 @@ impl EffectsOrder {
     }
 }
 
-/// A saved user preset of the Dynamics processor. It stores every value
-/// except the Sidechain.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct DynamicsUserPreset {
-    pub name: String,
-    pub on: bool,
-    pub expander: Expander,
-    pub compressor: Compressor,
-    pub limiter: Limiter,
-    pub makeup_db: f64,
-}
-
 /// A named preset of the Dynamics of a track. It sets every value but the
 /// Sidechain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

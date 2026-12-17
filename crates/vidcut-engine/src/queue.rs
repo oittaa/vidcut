@@ -2,12 +2,13 @@ use std::path::{Path, PathBuf};
 use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
+use vidcut_base::{Error, Result};
 use vidcut_bridge::ProjectQueue;
 use vidcut_commands::{ExportCommand, Request};
 use vidcut_edit::ops::render;
 use vidcut_project::export::ExportParams;
+use vidcut_project::lookup;
 use vidcut_project::model::{Project, RenderJobId, RenderStatus, TimelineId};
-use vidcut_project::{Error, Result, lookup};
 
 pub(crate) struct Picked {
     pub job: RenderJobId,
@@ -156,7 +157,7 @@ fn taken(
 pub(crate) fn status(result: &Result<vidcut_commands::Response>, seconds: f64) -> RenderStatus {
     match result {
         Ok(_) => RenderStatus::Completed { seconds },
-        Err(e) if e.code == vidcut_project::ErrorCode::Cancelled => RenderStatus::Cancelled,
+        Err(e) if e.code == vidcut_base::ErrorCode::Cancelled => RenderStatus::Cancelled,
         Err(e) => RenderStatus::Failed {
             error: e.message.clone(),
         },
@@ -173,12 +174,12 @@ fn timeline_names(p: &Project) -> std::collections::HashMap<TimelineId, String> 
 }
 
 fn canonical(path: &Path) -> PathBuf {
-    vidcut_project::dirs::canonical(path).unwrap_or_else(|_| path.to_path_buf())
+    vidcut_system::dirs::canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn candidate_projects(current: &Path) -> Vec<PathBuf> {
     let mut out = crate::render_caches::known_projects();
-    if let Ok(text) = std::fs::read_to_string(vidcut_project::dirs::state().join("recent.json"))
+    if let Ok(text) = std::fs::read_to_string(vidcut_system::dirs::state().join("recent.json"))
         && let Ok(recent) = serde_json::from_str::<Vec<PathBuf>>(&text)
     {
         out.extend(recent);

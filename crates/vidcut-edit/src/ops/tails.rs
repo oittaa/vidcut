@@ -7,7 +7,7 @@ use super::{
     clear_range, edit_near, follow, gap_after, layers, linked, place, ripples, split_at, subtitles,
     trim_group_from,
 };
-use vidcut_project::error::Result;
+use vidcut_base::error::Result;
 use vidcut_project::lookup;
 use vidcut_project::lookup::{check_trimmed, locate, main_index};
 use vidcut_project::model::{Clip, ClipId, Edge, Project, Timed};
