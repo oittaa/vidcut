@@ -532,7 +532,7 @@ Today every transition is stored as OTIO JSON, and its kind is read from that JS
 
 - [ ] Dissolves, wipes, dips to color, pushes, slides, smooth cuts and audio crossfades are stored as typed data.
 - [ ] OTIO data that vidcut does not know is kept as closed data. Only the interop edge opens it, so OTIO files still round-trip.
-- [ ] What an edit does to that data is kept as typed values beside it, as today. Examples are a shift and a cut at one end. The interop edge applies it when it writes the file. Nothing more is built for effects that vidcut can't show.
+- [ ] Edits still move and cut the keyframes in that data, as today. What they do is kept as typed values beside it, and the interop edge applies it when it writes the file. Nothing more is built for effects that vidcut can't show.
 - [ ] Names that the window shows are read once at import and kept beside the data.
 - [ ] The Sequence IDs of a new compound clip, a new multicam clip and a nested timeline are made without OTIO JSON.
 - [ ] No other part than the interop edge reads or writes OTIO, OTIO bundles or subtitle files.
