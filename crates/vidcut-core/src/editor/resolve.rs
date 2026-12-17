@@ -1219,7 +1219,9 @@ pub(super) fn source_rows(
     };
     s.lead_sound = k;
     if k > 0 || s.sound_rows.contains_key(&k) {
-        s.track = TrackSlot::new(TrackKind::Audio, row);
+        s.track = Some(TrackSlot::new(TrackKind::Audio, row).ok_or_else(|| {
+            Error::usage(format!("{:?} is not a track (V1, A2…)", format!("A{row}")))
+        })?);
         for j in (0..sounds).filter(|&j| j != k) {
             s.sound_rows.entry(j).or_insert_with(|| Some(base + j));
         }

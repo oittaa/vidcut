@@ -93,10 +93,12 @@ impl Workspace {
                 }),
             ),
             Isolate::Track(track) => {
-                let place = self
+                let Some(place) = self
                     .project()
                     .and_then(|p| p.tracks(&p.open_sheet()).place_of(*track))
-                    .unwrap_or_else(|| track.to_string());
+                else {
+                    return;
+                };
                 self.send(
                     "track.set",
                     json!({

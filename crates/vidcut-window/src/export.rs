@@ -1823,6 +1823,8 @@ impl Workspace {
                     From::Page => {
                         if let Some(text) = r.result["id"].as_str()
                             && let Some(id) = self
+                                .live
+                                .snapshot()
                                 .project()
                                 .and_then(|p| p.queue.iter().find(|j| j.id.to_string() == text))
                                 .map(|j| j.id)

@@ -975,7 +975,7 @@ pub(crate) fn render(
             };
             export::choose_colors(&mut prepared, project, sheet_id, &available, None)?;
             let subtitles = export::subtitles_beside(project, sheet_id, &prepared, params)?;
-            let mut plan = export::describe(&prepared, &available);
+            let mut plan = export::describe(&prepared, project, sheet_id, &available);
             plan["auto"] = export::auto_picks(&prepared, project, &available, gpu);
             if !subtitles.is_empty() {
                 plan["subtitles"] = export::subtitle_files(&subtitles);

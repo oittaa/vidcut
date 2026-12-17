@@ -1596,7 +1596,7 @@ pub(super) fn try_edit(
                     None => clips,
                 };
                 if !*exact_tracks && (!*insert || *across) {
-                    ops::auto_select_tracks(p, sheet_id, &mut clips);
+                    ops::auto_select_tracks(p, sheet_id, &mut clips)?;
                 }
                 let from_main = clips
                     .iter()

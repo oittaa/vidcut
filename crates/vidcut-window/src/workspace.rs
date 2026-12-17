@@ -681,7 +681,7 @@ impl Workspace {
             hidden_overlay: self.viewer.hidden_tool(),
             automation_rows: self
                 .project()
-                .map(|p| self.timeline.automation_rows_state(p.tracks(sheet_id)))
+                .map(|p| self.timeline.automation_rows_state(p, sheet_id))
                 .unwrap_or_default(),
             elastic_view: (self.project()).and_then(|p| self.timeline.elastic_clip(p)),
             inspected_track: (self.inspector.audio_track())

@@ -5,7 +5,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 use vidcut_commands::{AutomationRow, Page};
 use vidcut_project::automation::{Param, Point, line_at};
-use vidcut_project::model::{Project, TrackId, TrackOrVca, Tracks};
+use vidcut_project::model::{Project, TrackId, TrackOrVca};
 use vidcut_settings::shortcuts::Action;
 
 use super::Layout;
@@ -655,7 +655,7 @@ impl Workspace {
             let at = format!("{}f", self.landed_playhead());
             if let Some(place) = self
                 .project()
-                .map(|p| track.place(p.tracks(&p.open_sheet())))
+                .and_then(|p| Strip::of(p, &p.open_sheet(), track).map(Strip::label))
             {
                 self.send(
                     "automation.clear",
@@ -1132,7 +1132,7 @@ impl Workspace {
         }
         let Some(place) = self
             .project()
-            .map(|p| track.place(p.tracks(&p.open_sheet())))
+            .and_then(|p| Strip::of(p, &p.open_sheet(), track).map(Strip::label))
         else {
             return false;
         };
@@ -1236,7 +1236,10 @@ impl Workspace {
         }
         if let Some(s) = self.timeline.automation.range.take() {
             self.timeline.automation.picked.clear();
-            let Some(place) = self.project().map(|p| s.track.place(p.tracks(sheet_id))) else {
+            let Some(place) = self
+                .project()
+                .and_then(|p| Strip::of(p, sheet_id, s.track).map(Strip::label))
+            else {
                 return false;
             };
             let mut params = json!({ "track": place, "param": s.param, "range": s.text() });
@@ -1350,11 +1353,15 @@ fn stepped(line: &[Pos2]) -> Vec<Pos2> {
 }
 
 impl crate::timeline::TimelineView {
-    pub(crate) fn automation_rows_state(&self, tracks: &Tracks) -> BTreeMap<String, Param> {
+    pub(crate) fn automation_rows_state(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> BTreeMap<String, Param> {
         self.automation
             .rows
             .iter()
-            .map(|(id, &param)| (id.place(tracks), param))
+            .filter_map(|(&id, &param)| Some((Strip::of(p, sheet_id, id)?.label(), param)))
             .collect()
     }
 }

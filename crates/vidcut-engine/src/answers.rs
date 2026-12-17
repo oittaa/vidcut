@@ -176,6 +176,9 @@ impl Edits for Answers {
             .iter()
             .filter_map(|t| p.tracks(sheet_id).id_at_place(t))
             .collect();
+        if !tracks.is_empty() && ids.is_empty() {
+            return Vec::new();
+        }
         ops::index::rows(p, sheet_id, filter, &ids, present)
     }
 

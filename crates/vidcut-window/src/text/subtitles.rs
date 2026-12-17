@@ -1267,7 +1267,7 @@ impl Workspace {
             match result {
                 Ok(r) => {
                     if let Some(text) = r.result["results"][0]["cue"].as_str()
-                        && let Some(id) = self.project().and_then(|p| {
+                        && let Some(id) = self.live.snapshot().project().and_then(|p| {
                             p.subtitles(sheet_id)
                                 .iter()
                                 .flat_map(|t| t.cues.iter())

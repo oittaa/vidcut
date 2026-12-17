@@ -485,15 +485,18 @@ impl Workspace {
             self.color.gallery.pending_album = None;
             if let Ok(r) = done
                 && let Some(text) = r.result["album"].as_str()
-                && let Some(id) = self
+            {
+                let snap = self.live.snapshot();
+                if let Some(id) = snap
                     .project()
                     .into_iter()
                     .flat_map(|p| p.albums.iter())
-                    .chain(self.snap.powergrades.albums.iter())
+                    .chain(snap.powergrades.albums.iter())
                     .find(|a| a.id.to_string() == text)
                     .map(|a| a.id)
-            {
-                self.color.gallery.album = Some(id);
+                {
+                    self.color.gallery.album = Some(id);
+                }
             }
         }
         if let Some(done) = self
@@ -507,7 +510,7 @@ impl Workspace {
             if let Ok(r) = done
                 && let Some(map) = r.result["moved"].as_object()
             {
-                let snap = &self.snap;
+                let snap = self.live.snapshot();
                 let moved = |id: StillId| {
                     let next = map.get(&id.to_string()).and_then(Value::as_str)?;
                     snap.project()

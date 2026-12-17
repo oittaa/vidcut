@@ -560,7 +560,10 @@ pub(crate) fn ensure_sound_number(
     format: TrackFormat,
 ) -> Result<usize> {
     if !(1..=AUDIO_TRACKS as usize).contains(&n) {
-        return Err(Error::usage(format!("A{n:?} is not a track (V1, A2…)")));
+        return Err(Error::usage(format!(
+            "{:?} is not a track (V1, A2…)",
+            format!("A{n}")
+        )));
     }
     let had = p.tracks_of(sheet_id, TrackKind::Audio).len();
     let ti = tracks::nth(p, sheet_id, TrackKind::Audio, n - 1);
@@ -4611,7 +4614,7 @@ pub fn paste_open_all(
     paste(p, sheet_id, clips, at)
 }
 
-pub fn auto_select_tracks(p: &Project, sheet_id: &SheetId, clips: &mut [TrackClip]) {
+pub fn auto_select_tracks(p: &Project, sheet_id: &SheetId, clips: &mut [TrackClip]) -> Result<()> {
     for kind in [TrackKind::Video, TrackKind::Audio] {
         let all = p.tracks_of(sheet_id, kind);
         if all.iter().all(|&ti| p.tracks(sheet_id).at(ti).auto_select) {
@@ -4631,13 +4634,18 @@ pub fn auto_select_tracks(p: &Project, sheet_id: &SheetId, clips: &mut [TrackCli
             .min()
             .unwrap_or(all.len() + 1);
         for c in clips.iter_mut() {
-            if c.track.kind == kind
-                && let Some(slot) = TrackSlot::new(kind, base + c.track.number - low)
-            {
-                c.track = slot;
+            if c.track.kind == kind {
+                let n = base + c.track.number - low;
+                c.track = TrackSlot::new(kind, n).ok_or_else(|| {
+                    Error::usage(format!(
+                        "{:?} is not a track (V1, A2…)",
+                        format!("{}{n}", kind.letter())
+                    ))
+                })?;
             }
         }
     }
+    Ok(())
 }
 
 pub fn paste_across(
