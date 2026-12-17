@@ -1396,9 +1396,6 @@ impl Live {
         }
         let said = |key: &str| r.result[key].as_str().unwrap_or_default().to_string();
         match job.method.as_str() {
-            "history.revert" => {
-                return self.notice(format!("Reverted: {}", said("label")), false);
-            }
             "history.mark" => {
                 return self.notice(
                     format!(

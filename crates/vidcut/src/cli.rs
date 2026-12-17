@@ -349,7 +349,6 @@ const POSITIONAL: &[(&str, &[&str])] = &[
     ("history.mark", &["name"]),
     ("history.unmark", &["step"]),
     ("history.restore", &["branch"]),
-    ("history.revert", &["step"]),
     ("viewer.set", &["mode"]),
     ("viewer.load", &["media"]),
     ("viewer.match_frame", &["clip"]),

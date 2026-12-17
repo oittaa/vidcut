@@ -18,7 +18,7 @@ use vidcut_project::shared::Shared;
 use vidcut_project::time::now_ms;
 
 use super::delta::Delta;
-use super::diff::{changed, climb_with_pg, diff, label_of, shift, what};
+use super::diff::{changed, climb_with_pg, diff, label_of, shift};
 use super::edit::{Pass, powergrades_for, run};
 use super::env::HeldPowerGrades;
 use super::query::query;
@@ -471,9 +471,6 @@ impl Editor {
             Request::Project(ProjectCommand::HistoryRestore { branch }) => {
                 return self.restore(branch, dry_run, env);
             }
-            Request::Project(ProjectCommand::HistoryRevert { step }) => {
-                return self.revert(step, client, dry_run, env);
-            }
             Request::Export(ExportCommand::RenderEnded { .. }) => {
                 return self.recorded(&request, dry_run);
             }
@@ -797,142 +794,6 @@ impl Editor {
             return Err(missing());
         };
         db.chain(id, &self.moved)?.ok_or_else(missing)
-    }
-
-    fn revert(
-        &mut self,
-        step: usize,
-        client: Option<Client>,
-        dry_run: bool,
-        env: &dyn Env,
-    ) -> Result<Response> {
-        let (u, _) = self.history_counts();
-        if u == 0 {
-            return Err(Error::invalid("there are no steps to revert"));
-        }
-        if step == 0 || step > u {
-            return Err(Error::invalid(format!(
-                "step {step} isn't done: only steps 1 to {u} can be reverted"
-            )));
-        }
-        let (done, _) = self.history_view(u - step + 1)?;
-        let (target, later) = done
-            .split_first()
-            .ok_or_else(|| Error::internal("the undo history is shorter than it says"))?;
-        let ours = |c: &Change| -> Vec<Vec<String>> {
-            c.touched()
-                .into_iter()
-                .filter(|p| {
-                    !matches!(
-                        p.first().map(String::as_str),
-                        Some("next_id" | "edited" | "rev")
-                    )
-                })
-                .collect()
-        };
-        let mine = ours(&target.change.json());
-        let rated = |paths: &[Vec<String>]| {
-            paths.iter().any(|x| {
-                matches!(
-                    x.first().map(String::as_str),
-                    Some("settings" | "timelines" | "compounds")
-                ) && x.last().is_some_and(|k| k == "fps")
-            })
-        };
-        if rated(&mine)
-            && let Some(e) = later.first()
-        {
-            return Err(Error::conflict(format!(
-                "can't revert step {step}: it changed the frame rate, and step {} (\u{201c}{}\u{201d}) came after it",
-                step + 1,
-                e.step.label,
-            )));
-        }
-        for (j, e) in later.iter().enumerate() {
-            let theirs = ours(&e.change.json());
-            if rated(&theirs) {
-                return Err(Error::conflict(format!(
-                    "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed the frame rate since",
-                    step + 1 + j,
-                    e.step.label,
-                )));
-            }
-            if target.powergrades.is_some() && e.powergrades.is_some() {
-                return Err(Error::conflict(format!(
-                    "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed PowerGrades since",
-                    step + 1 + j,
-                    e.step.label,
-                )));
-            }
-            if let Some(path) = vidcut_project::change::overlap(&mine, &theirs) {
-                return Err(Error::conflict(format!(
-                    "can't revert step {step}: step {} (\u{201c}{}\u{201d}) changed {} since",
-                    step + 1 + j,
-                    e.step.label,
-                    what(&self.project, &self.project.open_sheet(), path)
-                )));
-            }
-        }
-        let mut working = self.project.clone();
-        if let Err(e) = target.change.step(&mut working, false) {
-            let why = match self.in_the_way(&target.change, later) {
-                Some(j) => format!(
-                    "step {} (\u{201c}{}\u{201d}) changed what is around it since",
-                    step + 1 + j,
-                    later[j].step.label
-                ),
-                None => e,
-            };
-            return Err(Error::conflict(format!("can't revert step {step}: {why}")));
-        }
-        working.next_id = self.project.next_id.clone();
-        let sheet_id = &working.open_sheet();
-        let mut warnings = Vec::new();
-        let dropped = vidcut_project::transitions::prune(&mut working, sheet_id);
-        if dropped > 0 {
-            warnings.push(vidcut_project::transitions::dropped(dropped));
-        }
-        drop_unused_removed(&mut working);
-        let problems = validate::violations(&working, sheet_id);
-        if !problems.is_empty() {
-            return Err(Error::conflict(format!(
-                "can't revert step {step}: the project would be broken: {}",
-                problems.join("; ")
-            )));
-        }
-        let pg_change = match &target.powergrades {
-            Some(pg) if !dry_run => Some((HeldPowerGrades::take(env)?, pg.inverted())),
-            _ => None,
-        };
-        let label = format!("Revert \u{201c}{}\u{201d}", target.step.label);
-        let result = json!({ "reverted": step, "label": target.step.label });
-        self.commit_with_pg(
-            working,
-            Step {
-                label,
-                kind: Some("history.revert".into()),
-                by: client,
-                request: vidcut_commands::steps::Call::of(&Request::Project(
-                    ProjectCommand::HistoryRevert { step },
-                )),
-                ..Step::default()
-            },
-            result,
-            warnings,
-            dry_run,
-            pg_change,
-        )
-    }
-
-    fn in_the_way(&self, change: &Delta, later: &[Shared<Entry>]) -> Option<usize> {
-        let mut then = self.project.clone();
-        for (j, e) in later.iter().enumerate().rev() {
-            e.change.step(&mut then, false).ok()?;
-            if change.step(&mut then.clone(), false).is_ok() {
-                return Some(j);
-            }
-        }
-        None
     }
 
     pub(crate) fn record_external(&mut self, project: Project) {

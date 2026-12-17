@@ -3,9 +3,9 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::store::Store;
-use crate::test_support::{FakeEnv, Fixture, row};
+use crate::test_support::{FakeEnv, Fixture};
 use vidcut_commands::Envelope;
-use vidcut_project::model::{ClipId, Project, Settings};
+use vidcut_project::model::{Project, Settings};
 
 fn store(dir: &Path) -> Store {
     let path = dir.join("p.vidcut");
@@ -112,38 +112,6 @@ fn a_name_is_not_a_project_change() {
 }
 
 #[test]
-fn reverting_a_step_undoes_it_alone() {
-    let mut f = Fixture::new(&[(10.0, true)]);
-    f.append("m1", 0, 50);
-    f.append("m1", 100, 150);
-    f.ok(json!({ "method": "edit.trim", "params": { "clip": "c1", "edge": "tail", "by": -10 } }));
-    f.ok(json!({ "method": "markers.add", "params": { "at": 5 } }));
-    f.ok(json!({ "method": "history.revert", "params": { "step": 4 } }));
-    assert_eq!(
-        (f.v1(), f.editor.project().markers(&f.sheet()).len()),
-        (
-            vec![
-                row(ClipId::new(1), 0, 50, 0),
-                row(ClipId::new(3), 50, 50, 100)
-            ],
-            1
-        )
-    );
-}
-
-#[test]
-fn reverting_a_step_a_later_one_changed_is_refused() {
-    let mut f = Fixture::new(&[]);
-    f.ok(json!({ "method": "bins.add", "params": { "path": "a" } }));
-    f.ok(json!({ "method": "bins.rename", "params": { "path": "a", "to": "x" } }));
-    let e = f.err(json!({ "method": "history.revert", "params": { "step": 1 } }));
-    assert_eq!(
-        e.message,
-        "can't revert step 1: step 2 (\u{201c}Rename bin a to x\u{201d}) changed bins since"
-    );
-}
-
-#[test]
 fn since_a_step_says_what_changed() {
     let mut f = Fixture::new(&[(10.0, true)]);
     f.append("m1", 0, 50);
@@ -151,55 +119,6 @@ fn since_a_step_says_what_changed() {
     f.ok(json!({ "method": "edit.delete", "params": { "clips": "c1" } }));
     let r = f.ok(json!({ "method": "history.get", "params": { "since": 3 } }));
     assert_eq!(r.result["since"]["text"], "2 clips deleted, 2 moved");
-}
-
-#[test]
-fn reverting_a_move_keeps_a_clip_added_after_it() {
-    let mut f = Fixture::new(&[(10.0, true)]);
-    f.append("m1", 0, 100);
-    f.append("m1", 100, 200);
-    f.ok(json!({ "method": "edit.move", "params": { "clips": "c1", "to": "200f" } }));
-    f.append("m1", 0, 50);
-    f.ok(json!({ "method": "history.revert", "params": { "step": 4 } }));
-    let ids: Vec<ClipId> = f.v1().into_iter().map(|r| r.0).collect();
-    assert_eq!(ids, [ClipId::new(1), ClipId::new(3), ClipId::new(5)]);
-}
-
-#[test]
-fn reverting_a_ripple_a_later_move_changed_is_refused() {
-    let mut f = Fixture::new(&[(10.0, true)]);
-    f.append("m1", 0, 50);
-    f.append("m1", 50, 100);
-    f.append("m1", 100, 150);
-    f.ok(json!({ "method": "edit.delete", "params": { "clips": "c1" } }));
-    f.ok(json!({ "method": "project.set", "params": { "ripple_on": false } }));
-    f.ok(json!({ "method": "edit.move", "params": { "clips": "c3", "to": "300f", "mode": "overwrite" } }));
-    let e = f.err(json!({ "method": "history.revert", "params": { "step": 5 } }));
-    assert_eq!(e.code, vidcut_project::error::ErrorCode::Conflict);
-}
-
-#[test]
-fn a_revert_that_no_longer_fits_names_the_step_in_its_way() {
-    let mut f = Fixture::new(&[(10.0, true)]);
-    f.append("m1", 0, 50);
-    f.append("m1", 50, 100);
-    f.append("m1", 100, 150);
-    f.ok(json!({ "method": "edit.delete", "params": { "clips": "c5", "lift": true } }));
-    f.ok(json!({ "method": "edit.delete", "params": { "clips": "c1", "lift": true } }));
-    f.ok(json!({ "method": "edit.delete", "params": { "clips": "c3", "lift": true } }));
-    let e = f.err(json!({ "method": "history.revert", "params": { "step": 5 } }));
-    assert_eq!(
-        e.message,
-        "can't revert step 5: step 6 (\u{201c}Delete 1.mp4 at 00:00:00:00 on V1, leaving a gap\u{201d}) \
-         changed what is around it since"
-    );
-}
-
-#[test]
-fn reverting_with_no_steps_says_so() {
-    let mut f = Fixture::new(&[]);
-    let e = f.err(json!({ "method": "history.revert", "params": { "step": 1 } }));
-    assert_eq!(e.message, "there are no steps to revert");
 }
 
 #[test]

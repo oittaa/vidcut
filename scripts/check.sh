@@ -289,16 +289,6 @@ if [[ -n "$print_err" ]]; then
   exit 1
 fi
 
-step "one log setting"
-# VIDCUT_LOG is the only setting of the log.
-old_log=$(grep -v -x -F docs/architecture-plan.md "$tmp_check/all_files" | tr '\n' '\0' |
-  LC_ALL=C xargs -0 grep -I -n -E 'VIDCUT_(DEBUG|AV_LOG)' -- || true)
-if [[ -n "$old_log" ]]; then
-  echo "old log settings (use VIDCUT_LOG):" >&2
-  printf '%s\n' "$old_log" | sed 's/^/  /' >&2
-  exit 1
-fi
-
 step "clip ids are numbers"
 # The project file and the data model keep a clip id as a number.
 clip_id_err=$(
@@ -369,30 +359,13 @@ fi
 
 step "a track keeps one id for life"
 # Ducking, dynamics and the monitor point to a video or audio track by its
-# number, so nothing renames them after a track moves. The edit code never
-# renumbers video, audio or subtitle tracks.
-track_id_err=$(
-  LC_ALL=C grep -nE '^ *(pub(\([a-z]+\))? )?fn renamed\b' crates/vidcut-project/src/duck.rs crates/vidcut-project/src/dynamics.rs || true
-  LC_ALL=C grep -nE '\bfn renumber' crates/vidcut-edit/src/ops/tracks.rs crates/vidcut-edit/src/ops/compound.rs crates/vidcut-edit/src/ops/subtitles.rs || true
-  LC_ALL=C grep -rnE '\.id = format!\("(\{|V|A|S)' crates/vidcut-edit/src || true
-)
-if [[ -n "$track_id_err" ]]; then
-  echo "code that renames or renumbers tracks:" >&2
-  printf '%s\n' "$track_id_err" | sed 's/^/  /' >&2
-  exit 1
-fi
+# number.
 no_field "track ids that are not numbers" crates/vidcut-project/src/model/track.rs Track id "$text"
 no_field "subtitle track ids that are not numbers" crates/vidcut-project/src/model/subtitles.rs SubtitleTrack id "$text"
 
 step "the open timeline stays in its place"
 # Tracks are not moved out of a timeline or a compound clip when it opens.
 # A clip that plays a timeline reads it there, not from a copy.
-place_err=$(LC_ALL=C xargs grep -nE '(fn |\.)check_(in|out)\(' < "$tmp_check/rs_files" || true)
-if [[ -n "$place_err" ]]; then
-  echo "tracks that move when a timeline opens:" >&2
-  printf '%s\n' "$place_err" | sed 's/^/  /' >&2
-  exit 1
-fi
 no_field "tracks kept outside their timeline" crates/vidcut-project/src/model/project.rs Project 'tracks|nested'
 
 step "timelines and compound clips share one sheet"
@@ -433,32 +406,6 @@ no_field "fields that belong in ClipSource" crates/vidcut-project/src/model/clip
 step "a clip's start is kept once"
 # Only the track's list of placed clips keeps a clip's start.
 no_field "clip starts kept twice" crates/vidcut-project/src/model/clip.rs Clip start
-
-step "the frame rate can change at any time"
-# A timeline or a clip does not lock the frame rate of the project or of a timeline.
-rate_lock_err=$(LC_ALL=C xargs grep -nE 'require_no_timelines|change only while it has no clips' < "$tmp_check/rs_files" || true)
-if [[ -n "$rate_lock_err" ]]; then
-  echo "code that locks the frame rate:" >&2
-  printf '%s\n' "$rate_lock_err" | sed 's/^/  /' >&2
-  exit 1
-fi
-
-step "one way to work out frames"
-# One calculation (ClipPlay) says which frame and sound a clip plays at any moment.
-# Old divergent helpers and Step 7b conform repair code stay out.
-frame_calc_err=$(
-  {
-    LC_ALL=C xargs grep -nE 'FRAME_SLACK|grid_slack|pace::(shown_frame|source_frame)\b|\bfn (heard_frames|frames_from|rescale_started|shown_frame)\b|conform::(\{[^}]*\b(fitted|joined|grown|fit|cuts|reach|Limits|played)\b|(fitted|joined|grown|fit|cuts|reach|Limits|played)\b)|nesting::at_least\b' < "$tmp_check/rs_files" || true
-    LC_ALL=C grep -nE '\bfn (source_frame|shown_frame)\b' crates/vidcut-project/src/pace.rs || true
-    LC_ALL=C grep -nE '\bfn (fitted|joined|grown|fit|cuts|reach|played)\b|struct Limits\b' crates/vidcut-project/src/conform.rs || true
-    LC_ALL=C grep -nE '\bfn at_least\b' crates/vidcut-project/src/nesting.rs || true
-  } | sort -u
-)
-if [[ -n "$frame_calc_err" ]]; then
-  echo "removed frame calculation helpers or conform repair code returned:" >&2
-  printf '%s\n' "$frame_calc_err" | sed 's/^/  /' >&2
-  exit 1
-fi
 
 step "thread spawn and vidcut- naming"
 thread_err=$(

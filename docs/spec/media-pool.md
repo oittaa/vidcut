@@ -115,7 +115,6 @@
     - A take that is not in use keeps its source time. A take with no frame left is removed.
     - An end moved past a file's or nested timeline's frames by rounding repeats its edge frame. A freeze frame there holds that edge frame. Sound outside a file's range plays silence.
     - A dissolve that lacks spare media at the new rate gets shorter on that side.
-    - Revert This Step refuses a step made before a frame rate change. It also refuses a frame rate change that later steps came after.
     - A timeline used inside another timeline keeps its place and length there.
     - The start timecode stays the same. The playhead stays at the same time, also in timelines that are not open.
     - Changing only drop-frame changes how timecode is written. No clip moves.

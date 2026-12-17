@@ -259,7 +259,7 @@ impl Steps {
     }
 }
 
-pub const KINDS: [&str; 14] = [
+pub const KINDS: [&str; 13] = [
     "Edits in",
     "Splits",
     "Trims",
@@ -270,7 +270,6 @@ pub const KINDS: [&str; 14] = [
     "Media and bins",
     "Tracks and clips",
     "Settings",
-    "Reverts",
     "Batches",
     "Outside changes",
     "Other",
@@ -335,7 +334,6 @@ pub fn category(kind: &str) -> &'static str {
             "Tracks and clips"
         }
         "project.set" => "Settings",
-        "history.revert" => "Reverts",
         "apply" => "Batches",
         "file" => "Outside changes",
         _ => "Other",
