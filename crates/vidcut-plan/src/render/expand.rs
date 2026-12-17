@@ -931,7 +931,7 @@ pub(super) fn nested_flat_pieces(
     clip.audio = None;
     clip.picture = None;
     let mut tracks = vidcut_project::model::Tracks::default();
-    let mut track = Track::new(tracks.new_id(), TrackKind::Video);
+    let mut track = Track::new(vidcut_project::model::TrackId::new(1), TrackKind::Video);
     track.clips = vec![clip.clone()].into();
     tracks.push(track);
     let mut alone = p.clone();

@@ -1049,9 +1049,13 @@ impl Workspace {
         if self.timeline.stacked.active_pane != prev {
             self.timeline.load_active_view();
         }
+        let named: Vec<_> = compounds
+            .iter()
+            .map(vidcut_project::model::Compound::named)
+            .collect();
         let paste = json!({
             "clips": copied,
-            "compounds": compounds,
+            "compounds": named,
             "fps": src_fps,
             "at": dst_at,
             "insert": false,

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use vidcut_project::automation::CopiedLine;
-use vidcut_project::model::{Compound, Copied, Grade, GradeWindow, TrackClip, TrackCue};
+use vidcut_project::model::{Copied, Grade, GradeWindow, NamedCompound, TrackClip, TrackCue};
 use vidcut_project::model::{CopiedKey, CopiedNode};
 
 use vidcut_bridge::CopiedClip;
@@ -12,7 +12,7 @@ pub(super) enum Held {
     Nothing,
     Clips {
         clips: Copied<Vec<TrackClip>>,
-        compounds: Vec<Compound>,
+        compounds: Vec<NamedCompound>,
         shown: Option<Arc<CopiedClip>>,
     },
     Cues(Copied<Vec<TrackCue>>),

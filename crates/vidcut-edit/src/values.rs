@@ -5,7 +5,9 @@ use vidcut_commands::{EditCommand, Request};
 use vidcut_project::fader::{FADER, PAN, TRIM_DB};
 use vidcut_project::lookup;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, Compound, Cue, Generator, Project, Timed, TrackClip, TrackView};
+use vidcut_project::model::{
+    Clip, Compound, Cue, Generator, NamedCompound, Project, Timed, TrackClip, TrackId, TrackView,
+};
 use vidcut_project::shared::Shared;
 use vidcut_project::time::{MOST_FRAMES, near};
 
@@ -140,10 +142,18 @@ fn copied(t: &TrackClip) -> Option<String> {
     alone(t.clip.view()).or_else(|| own().map(|why| format!("{}: {why}", t.clip.id)))
 }
 
-fn within(k: &Compound) -> Option<String> {
+fn within(k: &NamedCompound) -> Option<String> {
+    let mut n = 0;
+    let k = match k.clone().read(|| {
+        n += 1;
+        TrackId::new(n)
+    }) {
+        Ok(k) => k,
+        Err(e) => return Some(format!("compound {}: {}", k.id, e.message)),
+    };
     let named = |why: String| format!("compound {}: {why}", k.id);
     let mut clips = k.sheet.tracks.iter().flat_map(TrackView::every_clip);
-    (compound(k).into_iter().next())
+    (compound(&k).into_iter().next())
         .or_else(|| k.sheet.tracks.iter().flat_map(track).next().map(named))
         .or_else(|| clips.find_map(alone))
 }

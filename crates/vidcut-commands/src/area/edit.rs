@@ -1173,7 +1173,7 @@ pub enum EditCommand {
         /// Compound definitions used by `clips`, as `edit.copy` and `edit.cut`
         /// give them. Missing definitions are restored as removed from the Media tab.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        compounds: Vec<vidcut_project::model::Compound>,
+        compounds: Vec<vidcut_project::model::NamedCompound>,
         #[serde(default)]
         cues: Option<Vec<vidcut_project::model::TrackCue>>,
         #[serde(default)]

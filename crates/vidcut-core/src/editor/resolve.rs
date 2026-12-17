@@ -1135,7 +1135,8 @@ pub(super) fn copied_json(
 ) -> Value {
     let mut out = Copied::new(clips, p.fps()).reply("clips");
     if !compounds.is_empty() {
-        out["compounds"] = json!(compounds);
+        let named: Vec<_> = compounds.iter().map(Compound::named).collect();
+        out["compounds"] = json!(named);
     }
     out
 }

@@ -376,11 +376,11 @@ pub fn duplicate(p: &mut Project, timeline: Option<&str>) -> Result<TimelineId> 
     let id = chosen(p, timeline)?;
     super::compound::close_all(p)?;
     let source = p.whole_timeline(id).expect("found");
-    let fresh = p.new_timeline(copy_name(p, &source.name), source.bin.clone());
-    let new_id = fresh.id;
+    let new_id = p.alloc_compound_id();
+    let name = copy_name(p, &source.name);
     let mut copy = vidcut_project::model::Timeline {
-        id: fresh.id,
-        name: fresh.name,
+        id: new_id,
+        name,
         ..source
     };
     copy.sheet.marks = Marks::default();
@@ -390,6 +390,26 @@ pub fn duplicate(p: &mut Project, timeline: Option<&str>) -> Result<TimelineId> 
 }
 
 fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
+    let track_ids = t.sheet.tracks.reallocate(|| p.alloc_track_id());
+    let remap = |s: &mut BusOrTrack| {
+        if let BusOrTrack::Track(id) = s
+            && let Some(&new) = track_ids.get(id)
+        {
+            *id = new;
+        }
+    };
+    for b in t.buses.iter_mut().flatten() {
+        if let Some(s) = b
+            .dynamics
+            .as_mut()
+            .and_then(|d| d.sidechain.source.as_mut())
+        {
+            remap(s);
+        }
+    }
+    if let Some(m) = t.monitor.as_mut() {
+        remap(m);
+    }
     let mut clips = std::collections::HashMap::new();
     let mut tracks = std::mem::take(&mut t.sheet.tracks).into_vec();
     for c in tracks.iter_mut().flat_map(Track::every_clip_mut) {
@@ -421,8 +441,11 @@ fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
     for m in &mut t.sheet.markers {
         m.id = p.alloc_marker_id();
     }
-    for q in t.subtitles.iter_mut().flat_map(|s| &mut s.cues) {
-        q.id = p.alloc_cue_id();
+    for s in t.subtitles.iter_mut() {
+        s.id = p.alloc_subtitle_track_id();
+        for q in &mut s.cues {
+            q.id = p.alloc_cue_id();
+        }
     }
 }
 

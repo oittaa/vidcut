@@ -2927,7 +2927,7 @@ mod tests {
         p.media.push(media(1, 500));
         p.media.push(media(2, 300));
         p.tracks_mut(&p.open_sheet()).remove(0);
-        let id = p.tracks_mut(&p.open_sheet()).new_id();
+        let id = p.alloc_track_id();
         p.tracks_mut(&p.open_sheet()).insert(
             0,
             Track {
@@ -2995,7 +2995,7 @@ mod tests {
 
         fn with_v2(clips: Vec<Timed>) -> Self {
             let mut p = project();
-            let id = p.tracks_mut(&p.open_sheet()).new_id();
+            let id = p.alloc_track_id();
             p.tracks_mut(&p.open_sheet()).insert(
                 1,
                 Track {
@@ -3384,7 +3384,7 @@ mod tests {
         a1.audio = Some(vidcut_project::model::ClipAudio::of(0));
         a2.video = false;
         a2.audio = Some(vidcut_project::model::ClipAudio::of(0));
-        let id = w.p.tracks_mut(&w.p.open_sheet()).new_id();
+        let id = w.p.alloc_track_id();
         w.p.tracks_mut(&w.p.open_sheet()).push(Track {
             clips: vec![a1, a2].into(),
             ..Track::new(id, TrackKind::Audio)

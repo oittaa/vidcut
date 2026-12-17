@@ -58,7 +58,7 @@ fn offsets_picks_first_out_of_sync_audio_partner_in_track_order() {
     let mut a2 = p.tracks(&p.open_sheet()).at(1).clips.at(0).cloned();
     a2.id = ClipId::new(3);
     a2.start += 7;
-    let id = p.tracks_mut(&p.open_sheet()).new_id();
+    let id = p.alloc_track_id();
     p.tracks_mut(&p.open_sheet())
         .push(vidcut_project::model::Track {
             clips: vec![a2].into(),

@@ -275,7 +275,7 @@ mod tests {
     fn inspected_of(selected: &[ClipId], at: i64) -> Option<ClipId> {
         let mut p = Project::new(Settings::default());
         p.tracks_mut(&p.open_sheet()).remove(0);
-        let id = p.tracks_mut(&p.open_sheet()).new_id();
+        let id = p.alloc_track_id();
         p.tracks_mut(&p.open_sheet()).insert(
             0,
             Track {

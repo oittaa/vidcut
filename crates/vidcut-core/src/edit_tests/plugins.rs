@@ -229,8 +229,9 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
         &cat,
     )
     .unwrap();
-    let tracks = p.tracks_mut(&p.open_sheet());
-    tracks.add(tracks.len(), TrackKind::Audio);
+    let id = p.alloc_track_id();
+    p.tracks_mut(&p.open_sheet())
+        .push(vidcut_project::model::Track::new(id, TrackKind::Audio));
     let p_sheet = &p.open_sheet();
     inserts::moved(&mut p, p_sheet, "A1", 1, (Some("A2"), None), true).unwrap();
     assert!(matches!(

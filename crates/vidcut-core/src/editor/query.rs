@@ -95,7 +95,7 @@ pub(crate) fn query(
     let tc = |f: i64| p.timecode(f);
     Ok(match request {
         Request::Project(ProjectCommand::ProjectGet {}) => {
-            serde_json::to_value(p).map_err(|e| Error::internal(e.to_string()))?
+            serde_json::to_value(p.named()).map_err(|e| Error::internal(e.to_string()))?
         }
         Request::Project(ProjectCommand::ProjectSummary {}) => json!({
             "rev": p.rev,

@@ -9,7 +9,9 @@ use super::*;
 
 /// What timelines, compound clips and multicam clips all hold.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
-pub struct Sheet {
+#[serde(bound(deserialize = "T: Default + Deserialize<'de>"))]
+#[schemars(rename = "Sheet")]
+pub struct Sheet<T: Default = Tracks> {
     /// The frame rate that its tracks count at.
     pub fps: Rational,
     /// Record timecode counts drop-frame (`01:00:00;00`), at 29.97, 59.94
@@ -22,7 +24,7 @@ pub struct Sheet {
     /// Video tracks `V1…` first, then audio tracks `A1…`, in frames from 0
     /// at `fps`.
     #[serde(default)]
-    pub tracks: Tracks,
+    pub tracks: T,
     /// In/Out marks. Left out when there are none.
     #[serde(default)]
     pub marks: Marks,

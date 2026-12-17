@@ -4021,7 +4021,7 @@ mod tests {
         title.source = vidcut_project::model::ClipSource::Title(Box::new(
             vidcut_project::model::Title::new("Hi"),
         ));
-        let id = p.tracks_mut(&p.open_sheet()).new_id();
+        let id = p.alloc_track_id();
         let mut v2 = vidcut_project::model::Track::new(id, vidcut_project::model::TrackKind::Video);
         v2.clips.push(title);
         p.tracks_mut(&p.open_sheet()).push(v2);
