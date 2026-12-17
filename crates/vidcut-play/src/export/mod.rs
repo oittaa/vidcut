@@ -65,6 +65,8 @@ pub struct Report {
     pub seconds: f64,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub loudness: Vec<Option<Normalized>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub widened: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1708,6 +1710,8 @@ impl VideoOut {
 struct AudioOut {
     encoder: encoder::Audio,
     spec: AudioEncoder,
+    track: u64,
+    layout: u64,
     stream: usize,
     stream_tb: ffmpeg::Rational,
     frame_size: usize,
@@ -1715,13 +1719,48 @@ struct AudioOut {
     sent: i64,
 }
 
+fn widen(samples: &[f32], from: u64, to: u64) -> Vec<f32> {
+    let (ins, outs) = (from.count_ones() as usize, to.count_ones() as usize);
+    let slots: Vec<usize> = ((0..64).map(|b| 1u64 << b))
+        .filter(|s| from & s != 0)
+        .map(|s| (to & (s - 1)).count_ones() as usize)
+        .collect();
+    let mut out = vec![0.0; samples.len() / ins * outs];
+    for (frame, into) in samples.chunks_exact(ins).zip(out.chunks_exact_mut(outs)) {
+        for (s, &k) in frame.iter().zip(&slots) {
+            into[k] = *s;
+        }
+    }
+    out
+}
+
 impl AudioOut {
+    fn widened(&self) -> Option<String> {
+        use vidcut_media::sound::{layout_name, speaker_names};
+        (self.layout != self.track).then(|| {
+            format!(
+                "{} takes no {}: writes {} with {} silent",
+                self.spec.name,
+                layout_name(self.track),
+                layout_name(self.layout),
+                speaker_names(self.layout & !self.track),
+            )
+        })
+    }
+
     fn frame(&self, samples: &[f32]) -> frame::Audio {
         use format::Sample;
         use format::sample::Type::{Packed, Planar};
-        let ch = usize::from(self.spec.channels);
+        let widened;
+        let (samples, ch) = match self.layout == self.track {
+            true => (samples, usize::from(self.spec.channels)),
+            false => {
+                widened = widen(samples, self.track, self.layout);
+                (&widened[..], self.layout.count_ones() as usize)
+            }
+        };
         let n = samples.len() / ch;
-        let layout = vidcut_media::sound::channel_layout(self.spec.channels);
+        let layout = vidcut_media::sound::layout_of(self.layout);
         let mut f = frame::Audio::new(self.spec.sample, n, layout);
         f.set_rate(self.spec.rate);
         match self.spec.sample {
@@ -2210,7 +2249,7 @@ fn encode(
             let tracks = output_tracks(plan, a)?;
             let first = usize::from(video.is_some());
             let mut outs = Vec::new();
-            for (k, &(_, channels, _)) in tracks.iter().enumerate() {
+            for (k, &(bus, channels, _)) in tracks.iter().enumerate() {
                 let spec = encode::resolve_audio(a, plan.sample_rate, channels)?;
                 if spec.rate != plan.sample_rate {
                     return Err(Error::Invalid(format!(
@@ -2219,7 +2258,8 @@ fn encode(
                     )));
                 }
                 let rate = plan.sample_rate;
-                outs.push(open_audio(spec, &mut octx, global_header, first + k, rate)?);
+                let out = open_audio(spec, plan, bus, &mut octx, global_header, first + k, rate)?;
+                outs.push(out);
             }
             let heard: Vec<(usize, u16)> = (tracks.iter().zip(&outs))
                 .map(|(t, o)| (t.0, o.spec.channels))
@@ -2250,9 +2290,10 @@ fn encode(
                         .map_or_else(String::new, |b| b.id.clone()),
                     encoder: o.spec.name.clone(),
                     rate: o.spec.rate,
-                    channels: o.spec.channels,
+                    channels: o.layout.count_ones() as u16,
                     bitrate: o.spec.bitrate,
                     loudness,
+                    widened: o.widened(),
                 }));
             }
             (Some(mix), outs)
@@ -2295,6 +2336,7 @@ fn encode(
         s.opened(&octx);
     }
     let audio_encoder = audio_out.first().map(|a| a.spec.name.clone());
+    let widened: Vec<String> = audio_out.iter().filter_map(AudioOut::widened).collect();
 
     let out_stream_tb = video_out.as_ref().map(|v| v.stream_tb);
     let holds = worker::AHEAD * (usize::from(video.is_some()) + usize::from(mix.is_some())).max(1);
@@ -2532,6 +2574,7 @@ fn encode(
         audio_encoder,
         seconds,
         loudness: normalized.clone(),
+        widened,
         color: None,
         metadata: None,
         copies: Default::default(),
@@ -2567,6 +2610,7 @@ fn encode(
             } else {
                 Vec::new()
             },
+            widened: f.widened,
             color: None,
             metadata: None,
             copies: Default::default(),
@@ -2628,6 +2672,8 @@ fn output_tracks(plan: &RenderPlan, a: &AudioSettings) -> Result<Vec<(usize, u16
 
 fn open_audio(
     spec: AudioEncoder,
+    plan: &RenderPlan,
+    bus: usize,
     octx: &mut format::context::Output,
     global_header: bool,
     stream: usize,
@@ -2639,8 +2685,11 @@ fn open_audio(
         .encoder()
         .audio()
         .ctx(|| format!("creating {}", spec.name))?;
+    let format = plan.buses.get(bus).map(|b| b.format);
+    let track = vidcut_media::sound::track_mask(format, spec.channels);
+    let layout = encode::written_layout(&spec.name, track);
     ctx.set_rate(spec.rate as i32);
-    ctx.set_channel_layout(vidcut_media::sound::channel_layout(spec.channels));
+    ctx.set_channel_layout(vidcut_media::sound::layout_of(layout));
     ctx.set_format(spec.sample);
     ctx.set_time_base(ffmpeg::Rational(1, spec.rate as i32));
     if let Some(b) = spec.bitrate {
@@ -2657,9 +2706,13 @@ fn open_audio(
     if global_header {
         ctx.set_flags(ffmpeg::codec::Flags::GLOBAL_HEADER);
     }
-    let encoder = ctx
-        .open_as(codec)
-        .ctx(|| format!("opening {} with {} channels", spec.name, spec.channels))?;
+    let encoder = ctx.open_as(codec).ctx(|| {
+        format!(
+            "opening {} with {} channels",
+            spec.name,
+            layout.count_ones()
+        )
+    })?;
     let mut ost = octx
         .add_stream(codec)
         .ctx(|| "adding audio stream".into())?;
@@ -2672,6 +2725,8 @@ fn open_audio(
     Ok(AudioOut {
         encoder,
         spec,
+        track,
+        layout,
         stream,
         stream_tb: ffmpeg::Rational(1, rate as i32),
         frame_size,
@@ -2754,6 +2809,7 @@ struct MoreFacts {
     tried: Vec<Tried>,
     subtitle_streams: Vec<StreamNote>,
     audio_encoder: Option<String>,
+    widened: Vec<String>,
 }
 
 fn open_more(
@@ -2890,10 +2946,11 @@ fn open_more(
     };
     let mut audio = Vec::new();
     if let Some(a) = &t.settings.audio {
-        for (k, &(_, channels, _)) in output_tracks(plan, a)?.iter().enumerate() {
+        for (k, &(bus, channels, _)) in output_tracks(plan, a)?.iter().enumerate() {
             let spec = encode::resolve_audio(a, plan.sample_rate, channels)?;
             let rate = plan.sample_rate;
-            audio.push(open_audio(spec, &mut octx, global_header, 1 + k, rate)?);
+            let out = open_audio(spec, plan, bus, &mut octx, global_header, 1 + k, rate)?;
+            audio.push(out);
         }
     }
     let mut subtitles = Vec::new();
@@ -2918,6 +2975,7 @@ fn open_more(
         tried: tried_encoders,
         subtitle_streams,
         audio_encoder: audio.first().map(|a| a.spec.name.clone()),
+        widened: audio.iter().filter_map(AudioOut::widened).collect(),
     };
     let writer = Writer {
         octx,

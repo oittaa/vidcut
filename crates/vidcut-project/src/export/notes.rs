@@ -128,6 +128,8 @@ pub struct AudioNote {
     pub bitrate: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loudness: Option<Normalized>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub widened: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

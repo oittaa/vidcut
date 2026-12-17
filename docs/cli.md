@@ -151,6 +151,7 @@ The schema describes the parameters, not the results. This list gives the result
     - `copies`: the GPU frames copied `down` and `up`.
     - `through_memory`: why the frames went to a GPU encoder through memory, when they did.
     - `rounded`: the size asked for (`asked`), the size of the file (`written`) and a `message`, when the two sizes are different.
+    - `widened`: for each Output Track that the audio encoder writes in a larger layout, what it writes and which channels are silent.
     - `color` and `metadata`: what was chosen, and `why`.
     - `tried`: the video encoders that did not open, and why.
     - `sources`: each file, and how it was decoded.

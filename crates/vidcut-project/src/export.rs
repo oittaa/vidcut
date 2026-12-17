@@ -251,6 +251,26 @@ impl AudioCodec {
             Self::Flac | Self::PcmS16 | Self::PcmS24 => None,
         }
     }
+
+    /// The sample rates an export with this codec takes, in Hz. None: any.
+    pub const fn rates(self) -> Option<&'static [u32]> {
+        match self {
+            Self::Aac | Self::Mp3 => Some(&[44_100, 48_000]),
+            Self::Opus => Some(&[48_000]),
+            Self::Flac | Self::PcmS16 | Self::PcmS24 => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Aac => "aac",
+            Self::Opus => "opus",
+            Self::Mp3 => "mp3",
+            Self::Flac => "flac",
+            Self::PcmS16 => "pcm_s16",
+            Self::PcmS24 => "pcm_s24",
+        }
+    }
 }
 
 /// The output's dynamic range (`video.hdr`, decision D44).
@@ -1012,7 +1032,8 @@ pub struct AudioSettings {
     /// Bits per second (lossy codecs). AAC takes 96000 to 320000.
     #[serde(default)]
     pub bitrate: Option<u64>,
-    /// In Hz. Left out, the project's. AAC takes 44100 or 48000.
+    /// In Hz. Left out, the project's. AAC and MP3 take 44100 or 48000.
+    /// Opus always exports at 48000.
     #[serde(default)]
     pub sample_rate: Option<u32>,
     /// The Output Tracks: each is a bus of the open timeline as an audio
@@ -1028,7 +1049,25 @@ pub struct AudioSettings {
     pub loudness: Option<f64>,
 }
 
+fn rate_list(ok: &[u32]) -> String {
+    match ok {
+        [only] => format!("must be {only}"),
+        _ => {
+            let ok: Vec<String> = ok.iter().map(u32::to_string).collect();
+            format!("is not one of {}", ok.join(", "))
+        }
+    }
+}
+
 impl AudioSettings {
+    /// The sample rate the export writes, in Hz, for a project at `project`.
+    pub fn rate(&self, project: u32) -> u32 {
+        match self.codec.rates() {
+            Some(&[only]) => only,
+            _ => self.sample_rate.unwrap_or(project),
+        }
+    }
+
     pub fn tracks(&self) -> std::borrow::Cow<'_, [OutputTrack]> {
         match self.tracks.is_empty() {
             true => std::borrow::Cow::Owned(vec![OutputTrack::first()]),
@@ -1458,7 +1497,7 @@ fn estimated_audio_bytes(
     } else {
         audio_channels
     };
-    let sr = f64::from(a.sample_rate.unwrap_or(sample_rate).max(1));
+    let sr = f64::from(a.rate(sample_rate).max(1));
     tracks
         .iter()
         .map(|&ch| {
@@ -1578,7 +1617,6 @@ pub const AAC_BITRATE: u64 = 320_000;
 pub const OPUS_BITRATE: u64 = 160_000;
 pub const MP3_BITRATE: u64 = 320_000;
 pub const AAC_BITRATES: std::ops::RangeInclusive<u64> = 96_000..=320_000;
-pub const AAC_RATES: [u32; 2] = [44_100, 48_000];
 
 fn audio(codec: AudioCodec, kbps: Option<u64>) -> AudioSettings {
     AudioSettings {
@@ -1878,20 +1916,24 @@ pub fn validate(s: &ExportSettings) -> Result<()> {
             LOUDNESS.end()
         )));
     }
-    if let Some(a) = s.audio.as_ref().filter(|a| a.codec == A::Aac) {
-        if let Some(b) = a.bitrate.filter(|b| !AAC_BITRATES.contains(b)) {
-            return Err(Error::usage(format!(
-                "audio.bitrate {b} is outside {}..{} for AAC",
-                AAC_BITRATES.start(),
-                AAC_BITRATES.end()
-            )));
-        }
-        if let Some(r) = a.sample_rate.filter(|r| !AAC_RATES.contains(r)) {
-            return Err(Error::usage(format!(
-                "audio.sample_rate {r} for AAC is neither {} nor {}",
-                AAC_RATES[0], AAC_RATES[1]
-            )));
-        }
+    if let Some(a) = s.audio.as_ref().filter(|a| a.codec == A::Aac)
+        && let Some(b) = a.bitrate.filter(|b| !AAC_BITRATES.contains(b))
+    {
+        return Err(Error::usage(format!(
+            "audio.bitrate {b} is outside {}..{} for AAC",
+            AAC_BITRATES.start(),
+            AAC_BITRATES.end()
+        )));
+    }
+    if let Some(a) = s.audio.as_ref()
+        && let Some(ok) = a.codec.rates()
+        && let Some(r) = a.sample_rate.filter(|r| !ok.contains(r))
+    {
+        return Err(Error::usage(format!(
+            "audio.sample_rate {r} for {} {}",
+            a.codec.name(),
+            rate_list(ok)
+        )));
     }
     if s.video.is_none() && s.audio.is_none() {
         return Err(Error::usage("export needs video or audio"));
