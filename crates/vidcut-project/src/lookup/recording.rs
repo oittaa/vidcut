@@ -1,6 +1,6 @@
 use crate::automation::{Move, OnStop, Param, Point, Ramp, RecordMode, Touch, line_at};
 use crate::fader::fader_px;
-use crate::model::Project;
+use crate::model::{Project, TrackOrVca};
 use vidcut_base::error::{Error, Result};
 
 use super::automation::Strip;
@@ -72,10 +72,10 @@ struct Run {
     release: Option<i64>,
 }
 
-pub fn written(
+pub fn written<T>(
     strip: Strip<'_>,
     param: Param,
-    moves: &[&Move],
+    moves: &[&Move<T>],
     pass: &Pass,
     latch: bool,
     stop: i64,
@@ -84,11 +84,11 @@ pub fn written(
     lines(&strip.id(), line, param, moves, pass, latch, stop)
 }
 
-pub fn lines(
-    track: &str,
+pub fn lines<T>(
+    track: &TrackOrVca,
     (old, own): (&[Point], f64),
     param: Param,
-    moves: &[&Move],
+    moves: &[&Move<T>],
     pass: &Pass,
     latch: bool,
     stop: i64,
@@ -108,7 +108,13 @@ pub fn lines(
     Ok((points, span))
 }
 
-fn runs(track: &str, param: Param, moves: &[&Move], latch: bool, stop: i64) -> Result<Vec<Run>> {
+fn runs<T>(
+    track: &TrackOrVca,
+    param: Param,
+    moves: &[&Move<T>],
+    latch: bool,
+    stop: i64,
+) -> Result<Vec<Run>> {
     let name = param.title().to_lowercase();
     let mut runs = Vec::new();
     for m in moves {

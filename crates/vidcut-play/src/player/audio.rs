@@ -258,8 +258,8 @@ impl Producer {
                 let _ = self.mix.set_lane_db(lane, db.unwrap_or(0.0));
             }
             for (bus, of) in self.sound.plan.buses.iter().enumerate() {
-                match asked.buses.get(&of.id) {
-                    Some(&db) => {
+                match of.id.bus().and_then(|id| asked.buses.get(&id).copied()) {
+                    Some(db) => {
                         let _ = self.mix.set_bus_db(bus, db);
                     }
                     None => self.mix.clear_bus_db(bus),

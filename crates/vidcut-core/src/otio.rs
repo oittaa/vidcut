@@ -839,7 +839,7 @@ fn open_timeline(project: &mut Value) -> Option<&mut Value> {
     list.iter_mut().find(|t| t["id"] == open)
 }
 
-fn named_strips(project: &mut Value, (buses, monitor): Strips<String>) {
+fn named_strips(project: &mut Value, (buses, monitor): Strips<vidcut_project::model::TrackOrBus>) {
     let Some(t) = open_timeline(project).and_then(Value::as_object_mut) else {
         return;
     };
@@ -851,7 +851,9 @@ fn named_strips(project: &mut Value, (buses, monitor): Strips<String>) {
     }
 }
 
-fn taken_strips(project: &mut Value) -> serde_json::Result<Strips<String>> {
+fn taken_strips(
+    project: &mut Value,
+) -> serde_json::Result<Strips<vidcut_project::model::TrackOrBus>> {
     let Some(t) = open_timeline(project).and_then(Value::as_object_mut) else {
         return Ok((None, None));
     };
@@ -935,7 +937,7 @@ fn part(
         render: open.map(|t| t.render).unwrap_or_default(),
         clip_filter: open.map(|t| t.clip_filter.clone()).unwrap_or_default(),
         buses: open.and_then(|t| t.buses.clone()),
-        monitor: open.and_then(|t| t.monitor.clone()),
+        monitor: open.and_then(|t| t.monitor),
         vcas: (p.vcas().iter())
             .map(|v| Vca {
                 automation: v.automation.cut((a, b)),
@@ -1429,7 +1431,7 @@ pub struct Imported {
     pub own: bool,
     pub(crate) has_audio_tracks: bool,
     pub project: Option<Project>,
-    pub strips: Strips<String>,
+    pub strips: Strips<vidcut_project::model::TrackOrBus>,
     pub warnings: Vec<String>,
 }
 
@@ -2134,7 +2136,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             markers.push(k);
         }
     }
-    let read = |mut v: Value| -> Result<(Project, Strips<String>)> {
+    let read = |mut v: Value| -> Result<(Project, Strips<vidcut_project::model::TrackOrBus>)> {
         let strips = taken_strips(&mut v).map_err(|e| Error::invalid(e.to_string()))?;
         let named = NamedProject::deserialize(v).map_err(|e| Error::invalid(e.to_string()))?;
         Ok((named.into_project()?, strips))
@@ -2296,7 +2298,7 @@ pub fn unheard(
     if has_audio {
         for bus in p.buses().iter() {
             if bus.dynamics.as_ref().is_some_and(|d| d.bus_heard()) {
-                dyn_named.push(bus.id());
+                dyn_named.push(bus.id.to_string());
             }
         }
     }
@@ -2325,7 +2327,7 @@ pub fn unheard(
             if (bus.effects_in && bus.inserts.iter().any(Insert::heard))
                 || !bus.effects_order.is_default()
             {
-                fx_named.push(bus.id());
+                fx_named.push(bus.id.to_string());
             }
         }
     }
@@ -2369,7 +2371,7 @@ pub fn unheard(
     if has_audio {
         for v in p.vcas() {
             if !p.followed_vca(v).is_empty() {
-                auto_named.push(v.id());
+                auto_named.push(v.id.to_string());
             }
         }
     }
@@ -2417,7 +2419,7 @@ pub fn unheard(
     if has_audio {
         for bus in p.buses().iter() {
             if !bus.sends.is_empty() {
-                send_named.push(bus.id());
+                send_named.push(bus.id.to_string());
             }
         }
     }

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
-use vidcut_project::model::TrackFormat;
+use vidcut_project::model::{BusId, TrackFormat, TrackOrBus};
 
 fn req(method: &str, params: Value) -> Value {
     json!({ "method": method, "params": params })
@@ -20,7 +20,7 @@ fn names(f: &mut Fixture) -> Vec<String> {
         .collect()
 }
 
-fn outputs(f: &Fixture, track: &str) -> Vec<String> {
+fn outputs(f: &Fixture, track: &str) -> Vec<BusId> {
     f.editor
         .project()
         .track(&f.sheet(), track)
@@ -138,7 +138,8 @@ fn removing_a_bus_keeps_the_numbers_of_the_others() {
         json!({"track": "A1", "outputs": ["B1", "B3"]}),
     ));
     f.ok(req("bus.remove", json!({"bus": "B2"})));
-    assert_eq!(outputs(&f, "A1"), ["B1", "B3"]);
+    let buses = f.editor.project().buses();
+    assert_eq!(outputs(&f, "A1"), [buses[0].id, buses[1].id]);
     assert_eq!(
         names(&mut f),
         ["\"B1\" \"Bus 1\" \"stereo\"", "\"B3\" \"Dialog\" \"mono\""]
@@ -152,21 +153,24 @@ fn a_track_goes_to_its_bus_by_number_after_a_remove() {
     f.ok(req("bus.add", json!({"format": "mono"})));
     f.ok(req("track.set", json!({"track": "A1", "outputs": ["B3"]})));
     f.ok(req("bus.remove", json!({"bus": "B2"})));
+    let buses = f.editor.project().buses();
     let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 50).unwrap();
-    let ids: Vec<&str> = plan.buses.iter().map(|b| b.id.as_str()).collect();
+    let ids: Vec<TrackOrBus> = plan.buses.iter().map(|b| b.id.clone()).collect();
     assert_eq!(
         (ids, plan.strips[0].outputs.clone()),
-        (vec!["B1", "B3"], vec![1])
+        (
+            vec![TrackOrBus::Bus(buses[0].id), TrackOrBus::Bus(buses[1].id)],
+            vec![1]
+        )
     );
 }
 
 #[test]
 fn two_buses_of_one_number_are_refused() {
-    let buses = [
-        vidcut_project::model::Bus::first(),
-        vidcut_project::model::Bus::new(2, TrackFormat::Stereo),
-        vidcut_project::model::Bus::new(2, TrackFormat::Mono),
-    ];
+    let b1 = vidcut_project::model::Bus::first();
+    let b2 = vidcut_project::model::Bus::next(std::slice::from_ref(&b1), TrackFormat::Stereo);
+    let dup = vidcut_project::model::Bus::new(b2.id, TrackFormat::Mono);
+    let buses = [b1, b2, dup];
     let why = vidcut_edit::ops::buses::problem(&buses);
     assert_eq!(why.as_deref(), Some("two buses are B2"));
 }
@@ -177,7 +181,7 @@ fn removing_a_bus_takes_it_out_of_the_outputs() {
     f.ok(req("bus.add", json!({"format": "stereo"})));
     f.ok(req("track.set", json!({"track": "A1", "outputs": ["B2"]})));
     f.ok(req("bus.remove", json!({"bus": "B2"})));
-    assert_eq!(outputs(&f, "A1"), Vec::<String>::new());
+    assert_eq!(outputs(&f, "A1"), Vec::<BusId>::new());
 }
 
 #[test]
@@ -305,11 +309,11 @@ fn a_saved_project_keeps_its_buses_and_outputs() {
     let p = back.project();
     assert_eq!(
         (p.buses()[1].name.as_str(), outputs_of(p)),
-        ("Dialog", vec!["B2".into()])
+        ("Dialog", vec![p.buses()[1].id])
     );
 }
 
-fn outputs_of(p: &vidcut_project::Project) -> Vec<String> {
+fn outputs_of(p: &vidcut_project::Project) -> Vec<BusId> {
     p.track(&p.open_sheet(), "A1").unwrap().outputs.clone()
 }
 
@@ -331,7 +335,8 @@ fn an_otio_file_brings_back_the_buses_and_outputs() {
     .unwrap();
     let mut other = Fixture::new(&[(4.0, true)]);
     other.ok(req("timeline.import", json!({"otio": doc})));
-    assert_eq!(outputs(&other, "A1"), ["B1", "B2"]);
+    let b = other.editor.project().buses();
+    assert_eq!(outputs(&other, "A1"), [b[0].id, b[1].id]);
     assert_eq!(names(&mut other)[1], "\"B2\" \"Dialog\" \"mono\"");
 }
 
@@ -347,8 +352,9 @@ fn shared_bus_send_shares_level_detaches_on_bus_remove_and_removes_all_in_one_un
     ));
     let p = f.editor.project();
     let buses = p.buses();
+    let (b3, b4) = (buses[2].id, buses[3].id);
     let s = &p.track(&p.open_sheet(), "A1").unwrap().sends[0];
-    assert_eq!(s.buses, ["B3", "B4"]);
+    assert_eq!(s.buses, [b3, b4]);
     assert_eq!(s.label(&buses), "Bus 3 + Bus 4");
     assert_eq!(s.strip_label(&buses), "+ Bus 3");
     let plan = vidcut_plan::render::flatten(p, &p.open_sheet(), 0, 50).unwrap();
@@ -374,12 +380,12 @@ fn shared_bus_send_shares_level_detaches_on_bus_remove_and_removes_all_in_one_un
     ));
     assert_eq!(
         f.editor.project().track(&f.sheet(), "A1").unwrap().sends[0].buses,
-        ["B4"]
+        [b4]
     );
     f.ok(req("history.undo", json!({})));
     assert_eq!(
         f.editor.project().track(&f.sheet(), "A1").unwrap().sends[0].buses,
-        ["B3", "B4"]
+        [b3, b4]
     );
 
     f.ok(req("send.remove", json!({"track": "A1", "bus": "B3"})));
@@ -394,13 +400,13 @@ fn shared_bus_send_shares_level_detaches_on_bus_remove_and_removes_all_in_one_un
     f.ok(req("history.undo", json!({})));
     assert_eq!(
         f.editor.project().track(&f.sheet(), "A1").unwrap().sends[0].buses,
-        ["B3", "B4"]
+        [b3, b4]
     );
 
     f.ok(req("bus.remove", json!({"bus": "B3"})));
     assert_eq!(
         f.editor.project().track(&f.sheet(), "A1").unwrap().sends[0].buses,
-        ["B4"]
+        [b4]
     );
     f.ok(req("bus.remove", json!({"bus": "B4"})));
     assert!(
@@ -475,6 +481,7 @@ fn bus_sends_of_a_bus_route_refuse_cycles_and_roundtrip_in_otio() {
     assert!(notes.iter().any(|(k, _)| *k == "bus_sends_kept"));
     let mut other = Fixture::new(&[(4.0, true)]);
     other.ok(req("timeline.import", json!({"otio": doc})));
+    let b3 = other.editor.project().buses()[2].id;
     let back = &other.editor.project().buses()[1].sends;
     assert_eq!(back.len(), 1);
     assert_eq!(
@@ -484,7 +491,7 @@ fn bus_sends_of_a_bus_route_refuse_cycles_and_roundtrip_in_otio() {
             back[0].pan,
             back[0].pre
         ),
-        (&["B3".to_string()][..], -6.0, -50.0, true)
+        (&[b3][..], -6.0, -50.0, true)
     );
 }
 
@@ -547,7 +554,11 @@ fn vca_automation_edits_plans_and_roundtrips_in_otio() {
     assert!(notes.iter().any(|(k, _)| *k == "track_automation_kept"));
     let mut other = Fixture::new(&[(4.0, true)]);
     other.ok(req("timeline.import", json!({"otio": doc})));
-    let vca1 = other.editor.project().vca("VCA1").unwrap();
+    let vca1 = other
+        .editor
+        .project()
+        .vca(vidcut_project::model::FIRST_VCA)
+        .unwrap();
     assert_eq!(vca1.automation.fader.len(), 2);
     assert_eq!(vca1.automation.mute.len(), 1);
 }

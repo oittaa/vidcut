@@ -534,7 +534,7 @@ pub fn copy_clips(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Result<Vec
         .map(|id| {
             p.find_clip(sheet_id, id)
                 .map(|(ti, ci)| TrackClip {
-                    track: p.tracks(sheet_id).at(ti).place(),
+                    track: crate::model::TrackSlot::of(p.tracks(sheet_id).at(ti)),
                     clip: p.tracks(sheet_id).at(ti).clips.at(ci).cloned(),
                     automation: automation::of_clip(
                         p.tracks(sheet_id).at(ti),

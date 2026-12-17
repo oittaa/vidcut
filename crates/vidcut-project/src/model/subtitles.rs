@@ -510,7 +510,7 @@ impl CueWord {
 /// cues and `edit.paste` takes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TrackCue {
-    pub track: String,
+    pub track: super::SubtitleSlot,
     #[serde(flatten)]
     pub cue: Cue,
 }

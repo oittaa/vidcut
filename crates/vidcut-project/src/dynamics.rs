@@ -3,8 +3,8 @@ use std::ops::RangeInclusive;
 
 use crate::compressor;
 use crate::model::{
-    Bus, BusOrTrack, ClipCompressor, Compressor, DynamicsPreset, Expander, Limiter, Project,
-    Sidechain, TrackDynamics, TrackId, Tracks,
+    Bus, BusId, BusOrTrack, ClipCompressor, Compressor, DynamicsPreset, Expander, Limiter, Project,
+    Sidechain, TrackDynamics, TrackId, TrackOrBus, Tracks,
 };
 use crate::sound_sets::{ExpanderSet, LimiterSet, SidechainSet, TrackDynamicsSet};
 use vidcut_base::error::{Error, Result};
@@ -322,22 +322,27 @@ pub fn checked_source(
     p: &Project,
     sheet_id: &SheetId,
     target: &str,
-    source: Option<&str>,
+    source: Option<&TrackOrBus>,
 ) -> Result<Option<BusOrTrack>> {
     let Some(source) = source else {
         return Ok(None);
     };
-    if source == target {
+    let TrackOrBus::Track(name) = source else {
+        return Err(Error::not_found(format!(
+            "no track {source} for the sidechain of {target}"
+        )));
+    };
+    if name == target {
         return Err(Error::invalid(format!(
             "{target} can't be the sidechain source of itself"
         )));
     }
-    match p.track(sheet_id, source) {
+    match p.track(sheet_id, name) {
         None => Err(Error::not_found(format!(
-            "no track {source} for the sidechain of {target}"
+            "no track {name} for the sidechain of {target}"
         ))),
         Some(t) if !t.has_sound() => Err(Error::invalid(format!(
-            "{source} is not an audio track: it can't be the sidechain source of {target}"
+            "{name} is not an audio track: it can't be the sidechain source of {target}"
         ))),
         Some(t) => Ok(Some(BusOrTrack::Track(t.id))),
     }
@@ -347,28 +352,31 @@ pub fn checked_bus_source(
     p: &Project,
     sheet_id: &SheetId,
     buses: &[Bus],
-    target: &str,
-    source: Option<&str>,
+    target: BusId,
+    source: Option<&TrackOrBus>,
 ) -> Result<Option<BusOrTrack>> {
     let Some(source) = source else {
         return Ok(None);
     };
-    if source == target {
-        return Err(Error::invalid(format!(
+    match source {
+        TrackOrBus::Bus(id) if *id == target => Err(Error::invalid(format!(
             "{target} can't be the sidechain source of itself"
-        )));
-    }
-    if Bus::position(buses, source).is_some() {
-        return Ok(Some(BusOrTrack::Bus(source.to_string())));
-    }
-    match p.track(sheet_id, source) {
-        Some(t) if t.has_sound() => Ok(Some(BusOrTrack::Track(t.id))),
-        Some(_) => Err(Error::invalid(format!(
-            "{source} is not an audio track: it can't be the sidechain source of {target}"
         ))),
-        None => Err(Error::not_found(format!(
-            "no track or bus {source} for the sidechain of {target}"
+        TrackOrBus::Bus(id) if Bus::position(buses, *id).is_some() => {
+            Ok(Some(BusOrTrack::Bus(*id)))
+        }
+        TrackOrBus::Bus(id) => Err(Error::not_found(format!(
+            "no track or bus {id} for the sidechain of {target}"
         ))),
+        TrackOrBus::Track(name) => match p.track(sheet_id, name) {
+            Some(t) if t.has_sound() => Ok(Some(BusOrTrack::Track(t.id))),
+            Some(_) => Err(Error::invalid(format!(
+                "{name} is not an audio track: it can't be the sidechain source of {target}"
+            ))),
+            None => Err(Error::not_found(format!(
+                "no track or bus {name} for the sidechain of {target}"
+            ))),
+        },
     }
 }
 
@@ -406,19 +414,19 @@ pub fn checked_track_source(
 pub fn checked_bus_strip(
     tracks: &Tracks,
     buses: &[Bus],
-    target: &str,
+    target: BusId,
     source: Option<&BusOrTrack>,
 ) -> Result<()> {
     match source {
         None => Ok(()),
-        Some(BusOrTrack::Bus(b)) if b == target => Err(Error::invalid(format!(
+        Some(BusOrTrack::Bus(b)) if *b == target => Err(Error::invalid(format!(
             "{target} can't be the sidechain source of itself"
         ))),
-        Some(BusOrTrack::Bus(b)) if Bus::position(buses, b).is_some() => Ok(()),
+        Some(BusOrTrack::Bus(b)) if Bus::position(buses, *b).is_some() => Ok(()),
         Some(BusOrTrack::Bus(b)) => Err(Error::not_found(format!(
             "no track or bus {b} for the sidechain of {target}"
         ))),
-        Some(BusOrTrack::Track(s)) => track_source_problem(tracks, target, *s),
+        Some(BusOrTrack::Track(s)) => track_source_problem(tracks, &target.to_string(), *s),
     }
 }
 
@@ -438,22 +446,21 @@ pub fn tidy(p: &mut Project, sheet_id: &SheetId) {
         let id = BusOrTrack::Track(t.id);
         if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
             && c.source
-                .as_ref()
-                .is_some_and(|s| *s == id || !s.track().is_some_and(|s| sounds.contains(&s)))
+                .is_some_and(|s| s == id || !s.track().is_some_and(|s| sounds.contains(&s)))
         {
             dropped(c);
         }
     }
     if let Some(buses) = p.timeline_of_mut(sheet_id).and_then(|t| t.buses.as_mut()) {
-        let bus_ids: Vec<String> = buses.iter().map(Bus::id).collect();
+        let bus_ids: Vec<BusId> = buses.iter().map(|b| b.id).collect();
         for b in buses.iter_mut() {
-            let id = b.id();
-            let kept = |s: &BusOrTrack| match s {
-                BusOrTrack::Bus(s) => *s != id && bus_ids.contains(s),
-                BusOrTrack::Track(s) => sounds.contains(s),
+            let id = b.id;
+            let kept = |s: BusOrTrack| match s {
+                BusOrTrack::Bus(s) => s != id && bus_ids.contains(&s),
+                BusOrTrack::Track(s) => sounds.contains(&s),
             };
             if let Some(c) = b.dynamics.as_mut().map(|d| &mut d.sidechain)
-                && c.source.as_ref().is_some_and(|s| !kept(s))
+                && c.source.is_some_and(|s| !kept(s))
             {
                 dropped(c);
             }

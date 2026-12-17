@@ -136,7 +136,7 @@ pub struct Status {
 pub(crate) struct Previews {
     pub(crate) lanes: BTreeMap<usize, f64>,
     pub(crate) tracks: BTreeMap<String, f64>,
-    pub(crate) buses: BTreeMap<String, f64>,
+    pub(crate) buses: BTreeMap<vidcut_project::model::BusId, f64>,
 }
 
 pub(crate) struct Control {
@@ -1034,12 +1034,12 @@ impl Player {
         self.preview(|p| p.tracks.insert(track.into(), volume_db));
     }
 
-    pub fn set_bus_fader(&self, bus: &str, volume_db: f64) {
-        self.preview(|p| p.buses.insert(bus.into(), volume_db));
+    pub fn set_bus_fader(&self, bus: vidcut_project::model::BusId, volume_db: f64) {
+        self.preview(|p| p.buses.insert(bus, volume_db));
     }
 
-    pub fn clear_bus_fader(&self, bus: &str) {
-        self.preview(|p| p.buses.remove(bus));
+    pub fn clear_bus_fader(&self, bus: vidcut_project::model::BusId) {
+        self.preview(|p| p.buses.remove(&bus));
     }
 
     pub fn clear_previews(&self) {

@@ -158,9 +158,8 @@ impl TrackFormat {
 #[serde(bound(deserialize = "S: Deserialize<'de>"))]
 #[schemars(rename = "Bus")]
 pub struct Bus<S = BusOrTrack> {
-    /// Its number, from 1. The id of bus 3 is `B3`. A bus keeps its number
-    /// when another bus is removed.
-    pub number: usize,
+    /// Its id, from `B1`. A bus keeps its id when another bus is removed.
+    pub id: BusId,
     /// The name in the Mixer and in the menus of the outputs.
     pub name: String,
     /// Its channels, as the type of an audio track.
@@ -175,7 +174,7 @@ pub struct Bus<S = BusOrTrack> {
     /// The buses that it outputs to (`B2`), never itself. A bus may not
     /// reach itself through other buses. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub outputs: Vec<String>,
+    pub outputs: Vec<BusId>,
     /// The Bus Sends of this bus: its sound to more buses, each at a level
     /// and a pan of its own. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -189,7 +188,7 @@ pub struct Bus<S = BusOrTrack> {
     pub pan: f64,
     /// The VCA that it is on (`VCA1`). Left out when it is on none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vca: Option<String>,
+    pub vca: Option<VcaId>,
     /// The effects on the inserts of this bus, in the order that they run:
     /// at most 6. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -219,13 +218,24 @@ pub const BUS_CHANNELS_MOST: usize = 2048;
 
 impl Bus {
     pub fn first() -> Self {
-        Self::new(1, TrackFormat::Stereo)
+        Self::new(FIRST_BUS, TrackFormat::Stereo)
     }
 
-    pub fn new(number: usize, format: TrackFormat) -> Self {
+    pub fn next_id(buses: &[Bus]) -> BusId {
+        (1u64..)
+            .map(BusId::new)
+            .find(|&id| Self::position(buses, id).is_none())
+            .unwrap_or(FIRST_BUS)
+    }
+
+    pub fn next(buses: &[Bus], format: TrackFormat) -> Self {
+        Self::new(Self::next_id(buses), format)
+    }
+
+    pub fn new(id: BusId, format: TrackFormat) -> Self {
         Self {
-            number,
-            name: format!("Bus {number}"),
+            id,
+            name: format!("Bus {}", id.number()),
             format,
             volume_db: 0.0,
             muted: false,
@@ -241,29 +251,15 @@ impl Bus {
         }
     }
 
-    fn id_of(number: usize) -> String {
-        format!("B{number}")
-    }
-
-    pub fn number_of(id: &str) -> Option<usize> {
-        let n: usize = id.strip_prefix('B')?.parse().ok()?;
-        (n >= 1 && id == Self::id_of(n)).then_some(n)
-    }
-
-    pub fn position(buses: &[Bus], id: &str) -> Option<usize> {
-        let n = Self::number_of(id)?;
-        buses.iter().position(|b| b.number == n)
+    pub fn position(buses: &[Bus], id: BusId) -> Option<usize> {
+        buses.iter().position(|b| b.id == id)
     }
 }
 
 impl<S> Bus<S> {
-    pub fn id(&self) -> String {
-        Bus::id_of(self.number)
-    }
-
     pub fn with_dynamics<T>(self, dynamics: Option<TrackDynamics<T>>) -> Bus<T> {
         Bus {
-            number: self.number,
+            id: self.id,
             name: self.name,
             format: self.format,
             volume_db: self.volume_db,
@@ -281,88 +277,59 @@ impl<S> Bus<S> {
     }
 }
 
-pub const FIRST_BUS: &str = "B1";
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum BusOrTrack {
-    Bus(String),
+    Bus(BusId),
     Track(TrackId),
 }
 
 impl BusOrTrack {
-    pub fn bus(&self) -> Option<&str> {
+    pub fn is_bus(self) -> bool {
+        matches!(self, Self::Bus(_))
+    }
+
+    pub fn bus(self) -> Option<BusId> {
         match self {
             Self::Bus(id) => Some(id),
             Self::Track(_) => None,
         }
     }
 
-    pub fn track(&self) -> Option<TrackId> {
+    pub fn track(self) -> Option<TrackId> {
         match self {
-            Self::Track(id) => Some(*id),
+            Self::Track(id) => Some(id),
             Self::Bus(_) => None,
         }
     }
-}
 
-impl std::fmt::Display for BusOrTrack {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    pub fn shown(self, tracks: &super::Tracks) -> TrackOrBus {
         match self {
-            Self::Bus(id) => f.write_str(id),
-            Self::Track(id) => id.fmt(f),
+            Self::Bus(id) => TrackOrBus::Bus(id),
+            Self::Track(id) => TrackOrBus::Track(tracks.place_of(id).unwrap_or_default()),
         }
     }
 }
 
-impl std::str::FromStr for BusOrTrack {
-    type Err = vidcut_base::error::Error;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        if Bus::number_of(text).is_some() {
-            return Ok(Self::Bus(text.to_string()));
-        }
-        text.parse()
-            .map(Self::Track)
-            .map_err(|_| vidcut_base::error::Error::not_found(format!("no track or bus {text}")))
+impl From<BusId> for BusOrTrack {
+    fn from(id: BusId) -> Self {
+        Self::Bus(id)
     }
 }
 
-impl Serialize for BusOrTrack {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for BusOrTrack {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = Cow::<str>::deserialize(deserializer)?;
-        text.parse()
-            .map_err(|e: vidcut_base::error::Error| serde::de::Error::custom(e.message))
-    }
-}
-
-impl JsonSchema for BusOrTrack {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "BusOrTrack".into()
-    }
-
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({ "type": "string", "pattern": "^(B|tr)[0-9]+$" })
+impl From<TrackId> for BusOrTrack {
+    fn from(id: TrackId) -> Self {
+        Self::Track(id)
     }
 }
 
 /// A VCA of a timeline: one fader, mute and solo for its members, the
 /// audio tracks, buses and VCAs that are on it. A member keeps a fader of
 /// its own, and the fader of its VCA adds to it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Vca {
-    /// Its number, from 1 to 128. The id of VCA 3 is `VCA3`, and its name
-    /// is VCA 3.
-    pub number: usize,
+    /// Its id, from `VCA1` to `VCA128`. Its name is `VCA 3` for `VCA3`.
+    pub id: VcaId,
     /// The fader, in dB, from -100 to 10. It adds to the fader of each
     /// member, and -100 adds as -100. A member is silent where the sum is
     /// -100 or less. Left out at 0.
@@ -377,7 +344,7 @@ pub struct Vca {
     /// The VCA that it is on (`VCA2`), never itself. A VCA may not reach
     /// itself through other VCAs. Left out when it is on none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vca: Option<String>,
+    pub vca: Option<VcaId>,
     /// The automation of this VCA: its fader and its mute over time.
     /// Left out when it has none.
     #[serde(
@@ -392,45 +359,33 @@ pub struct Vca {
     pub automation_armed: bool,
 }
 
-pub const VCAS_MOST: usize = 128;
-
 impl Vca {
-    pub fn new(number: usize) -> Self {
+    pub fn new(id: VcaId) -> Self {
         Self {
-            number,
+            id,
+            volume_db: 0.0,
+            muted: false,
+            solo: false,
+            vca: None,
             automation: crate::automation::Automation::default(),
-            ..Self::default()
+            automation_armed: false,
         }
     }
 
-    pub fn id(&self) -> String {
-        Self::id_of(self.number)
-    }
-
-    pub fn id_of(number: usize) -> String {
-        format!("VCA{number}")
-    }
-
     pub fn name(&self) -> String {
-        format!("VCA {}", self.number)
+        self.id.name()
     }
 
-    pub fn number_of(id: &str) -> Option<usize> {
-        let n: usize = id.strip_prefix("VCA")?.parse().ok()?;
-        ((1..=VCAS_MOST).contains(&n) && id == Self::id_of(n)).then_some(n)
+    pub fn position(vcas: &[Vca], id: VcaId) -> Option<usize> {
+        vcas.iter().position(|v| v.id == id)
     }
 
-    pub fn position(vcas: &[Vca], id: &str) -> Option<usize> {
-        let n = Self::number_of(id)?;
-        vcas.iter().position(|v| v.number == n)
-    }
-
-    pub fn under(vcas: &[Vca], on: Option<&str>, id: &str) -> bool {
+    pub fn under(vcas: &[Vca], on: Option<VcaId>, id: VcaId) -> bool {
         let mut next = on;
         for _ in 0..VCAS_MOST {
             match next {
                 Some(n) if n == id => return true,
-                Some(n) => next = Self::position(vcas, n).and_then(|i| vcas[i].vca.as_deref()),
+                Some(n) => next = Self::position(vcas, n).and_then(|i| vcas[i].vca),
                 None => return false,
             }
         }
@@ -446,7 +401,7 @@ pub struct VcaLevel {
 }
 
 impl VcaLevel {
-    pub fn of(vcas: &[Vca], on: Option<&str>) -> Self {
+    pub fn of(vcas: &[Vca], on: Option<VcaId>) -> Self {
         let mut level = Self::default();
         let mut next = on;
         for _ in 0..VCAS_MOST {
@@ -459,12 +414,12 @@ impl VcaLevel {
             level.volume_db += v.volume_db;
             level.muted |= v.muted;
             level.solo |= v.solo;
-            next = v.vca.as_deref();
+            next = v.vca;
         }
         level
     }
 
-    pub(crate) fn of_at(vcas: &[Vca], on: Option<&str>, automation_on: bool, frame: f64) -> Self {
+    pub(crate) fn of_at(vcas: &[Vca], on: Option<VcaId>, automation_on: bool, frame: f64) -> Self {
         let mut level = Self::default();
         let mut next = on;
         for _ in 0..VCAS_MOST {
@@ -491,14 +446,14 @@ impl VcaLevel {
             level.volume_db += db;
             level.muted |= muted;
             level.solo |= v.solo;
-            next = v.vca.as_deref();
+            next = v.vca;
         }
         level
     }
 
     pub(crate) fn static_of(
         vcas: &[Vca],
-        on: Option<&str>,
+        on: Option<VcaId>,
         automation_on: bool,
     ) -> (Self, bool, bool) {
         let mut level = Self::default();
@@ -523,7 +478,7 @@ impl VcaLevel {
                 level.muted |= v.muted;
             }
             level.solo |= v.solo;
-            next = v.vca.as_deref();
+            next = v.vca;
         }
         (level, has_fader, has_mute)
     }
@@ -535,7 +490,7 @@ impl VcaLevel {
 pub struct BusSend {
     /// The buses that it goes to (`B2`), in order, at least one. None is a
     /// bus that the strip outputs to.
-    pub buses: Vec<String>,
+    pub buses: Vec<BusId>,
     /// The level, in dB, from -100 to 10. -100 is -inf: the send is silent.
     pub level_db: f64,
     /// The pan of the send, from -100 (all the way left) to 100 (all the
@@ -557,11 +512,11 @@ pub struct BusSend {
 pub const SENDS_MOST: usize = 10;
 
 impl BusSend {
-    pub fn new(bus: &str) -> Self {
-        Self::shared(vec![bus.to_string()])
+    pub fn new(bus: BusId) -> Self {
+        Self::shared(vec![bus])
     }
 
-    pub fn shared(buses: Vec<String>) -> Self {
+    pub fn shared(buses: Vec<BusId>) -> Self {
         Self {
             buses,
             level_db: *crate::fader::FADER.start(),
@@ -569,12 +524,12 @@ impl BusSend {
         }
     }
 
-    pub fn targets(&self, bus: &str) -> bool {
-        self.buses.iter().any(|b| b == bus)
+    pub fn targets(&self, bus: BusId) -> bool {
+        self.buses.contains(&bus)
     }
 
-    pub fn primary(&self) -> &str {
-        self.buses.first().map_or("", String::as_str)
+    pub fn primary(&self) -> Option<BusId> {
+        self.buses.first().copied()
     }
 
     pub fn is_shared(&self) -> bool {
@@ -584,24 +539,26 @@ impl BusSend {
     pub fn label(&self, buses: &[Bus]) -> String {
         self.buses
             .iter()
-            .map(|id| match Bus::position(buses, id) {
-                Some(k) => buses[k].name.as_str(),
-                None => id.as_str(),
+            .map(|&id| match Bus::position(buses, id) {
+                Some(k) => buses[k].name.clone(),
+                None => id.to_string(),
             })
             .collect::<Vec<_>>()
             .join(" + ")
     }
 
     pub fn strip_label(&self, buses: &[Bus]) -> String {
-        let first = self.primary();
-        let name = match Bus::position(buses, first) {
-            Some(k) => buses[k].name.as_str(),
-            None => first,
+        let name = match self.primary() {
+            Some(first) => match Bus::position(buses, first) {
+                Some(k) => buses[k].name.clone(),
+                None => first.to_string(),
+            },
+            None => String::new(),
         };
         if self.is_shared() {
             format!("+ {name}")
         } else {
-            name.to_string()
+            name
         }
     }
 
@@ -610,11 +567,11 @@ impl BusSend {
     }
 }
 
-pub(super) fn first_bus() -> Vec<String> {
-    vec![FIRST_BUS.to_string()]
+pub(super) fn first_bus() -> Vec<BusId> {
+    vec![FIRST_BUS]
 }
 
-pub(super) fn is_first_bus(outputs: &[String]) -> bool {
+pub(super) fn is_first_bus(outputs: &[BusId]) -> bool {
     outputs == [FIRST_BUS]
 }
 

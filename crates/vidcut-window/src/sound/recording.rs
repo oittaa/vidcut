@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32};
 use serde_json::json;
 use vidcut_project::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{OpenCompound, Project, TimelineId};
+use vidcut_project::model::{OpenCompound, Project, TimelineId, TrackOrVca};
 
 use crate::theme;
 use crate::workspace::Workspace;
@@ -15,9 +15,9 @@ type Owner = (std::path::PathBuf, Option<TimelineId>, Vec<OpenCompound>);
 #[derive(Debug, Default)]
 pub(crate) struct Recorder {
     moves: Vec<Move>,
-    holding: Vec<(String, Param, egui::Id)>,
+    holding: Vec<(TrackOrVca, Param, egui::Id)>,
     last: Option<i64>,
-    heard: Vec<(String, f64)>,
+    heard: Vec<(TrackOrVca, f64)>,
     owner: Option<Owner>,
 }
 
@@ -38,24 +38,24 @@ impl Recorded {
 }
 
 impl Recorder {
-    fn of(&self, track: &str, param: Param) -> Vec<&Move> {
+    fn of(&self, track: &TrackOrVca, param: Param) -> Vec<&Move> {
         (self.moves.iter())
-            .filter(|m| m.track == track && m.param == param)
+            .filter(|m| &m.track == track && m.param == param)
             .collect()
     }
 
     pub(super) fn hold(
         &mut self,
         source: egui::Id,
-        track: &str,
+        track: &TrackOrVca,
         param: Param,
         now: i64,
         value: Option<f64>,
     ) {
-        let key = (track.to_string(), param, source);
+        let key = (track.clone(), param, source);
         let held_by_source = self.holding.contains(&key);
         let held_any = (self.holding.iter()).any(|(t, p, _)| t == track && *p == param);
-        let last = (self.moves.iter_mut().rev()).find(|m| m.track == track && m.param == param);
+        let last = (self.moves.iter_mut().rev()).find(|m| &m.track == track && m.param == param);
         match (value, last) {
             (Some(v), Some(m)) if held_any || m.release.is_some_and(|r| r >= now) => {
                 m.release = None;
@@ -72,7 +72,7 @@ impl Recorder {
             }
             (Some(v), _) => {
                 self.moves.push(Move {
-                    track: track.to_string(),
+                    track: track.clone(),
                     param,
                     points: vec![Point {
                         frame: now,
@@ -94,7 +94,7 @@ impl Recorder {
         }
     }
 
-    pub(super) fn click(&mut self, track: &str, param: Param, now: i64, value: f64) {
+    pub(super) fn click(&mut self, track: &TrackOrVca, param: Param, now: i64, value: f64) {
         self.hold(egui::Id::NULL, track, param, now, Some(value));
         self.hold(egui::Id::NULL, track, param, now, None);
     }
@@ -163,23 +163,30 @@ impl Workspace {
             return;
         }
         for (track, _) in heard {
-            if let Some(t) = p.track(sheet_id, &track) {
-                let level = p.fader_db(t);
-                self.send(
-                    "mixer.preview",
-                    json!({ "strip": track, "volume_db": level }),
-                );
-            } else if let Some(v) = p.vca(&track) {
-                let at = self.snap.timeline.position as f64;
-                let own = p
-                    .followed_vca(v)
-                    .at(Param::Fader, at)
-                    .unwrap_or(v.volume_db);
-                let above = p.vca_level_at(v.vca.as_deref(), at).volume_db;
-                self.send(
-                    "mixer.preview",
-                    json!({ "strip": track, "volume_db": own + above }),
-                );
+            match &track {
+                TrackOrVca::Track(name) => {
+                    if let Some(t) = p.track(sheet_id, name) {
+                        let level = p.fader_db(t);
+                        self.send(
+                            "mixer.preview",
+                            json!({ "strip": track, "volume_db": level }),
+                        );
+                    }
+                }
+                TrackOrVca::Vca(id) => {
+                    if let Some(v) = p.vca(*id) {
+                        let at = self.snap.timeline.position as f64;
+                        let own = p
+                            .followed_vca(v)
+                            .at(Param::Fader, at)
+                            .unwrap_or(v.volume_db);
+                        let above = p.vca_level_at(v.vca, at).volume_db;
+                        self.send(
+                            "mixer.preview",
+                            json!({ "strip": track, "volume_db": own + above }),
+                        );
+                    }
+                }
             }
         }
     }
@@ -206,7 +213,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let mut tracks: Vec<String> = self
+        let mut tracks: Vec<TrackOrVca> = self
             .sound
             .recording
             .moves
@@ -230,7 +237,7 @@ impl Workspace {
                 }
                 Strip::Vca(v) => {
                     let fader = p.followed_vca(v).at(Param::Fader, at);
-                    let above = p.vca_level_at(v.vca.as_deref(), at).volume_db;
+                    let above = p.vca_level_at(v.vca, at).volume_db;
                     (fader.unwrap_or(v.volume_db), above)
                 }
             };
@@ -365,9 +372,10 @@ mod tests {
         let mut rec = Recorder::default();
         let mixer = egui::Id::unique("mixer-vca");
         let header = egui::Id::unique("header-vca");
-        rec.hold(mixer, "VCA1", Param::Fader, 10, Some(-3.0));
-        rec.hold(header, "VCA1", Param::Fader, 10, None);
-        rec.hold(mixer, "VCA1", Param::Fader, 11, Some(-6.0));
+        let vca1 = TrackOrVca::Vca(vidcut_project::model::FIRST_VCA);
+        rec.hold(mixer, &vca1, Param::Fader, 10, Some(-3.0));
+        rec.hold(header, &vca1, Param::Fader, 10, None);
+        rec.hold(mixer, &vca1, Param::Fader, 11, Some(-6.0));
         assert_eq!(rec.moves.len(), 1);
         assert_eq!(rec.moves[0].release, None);
         assert_eq!(
@@ -383,7 +391,7 @@ mod tests {
                 },
             ]
         );
-        rec.hold(mixer, "VCA1", Param::Fader, 12, None);
+        rec.hold(mixer, &vca1, Param::Fader, 12, None);
         assert_eq!(rec.moves[0].release, Some(12));
     }
 }

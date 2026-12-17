@@ -8,6 +8,7 @@ use vidcut_project::dynamics::{Dynamics, first};
 use vidcut_project::equalizer::{self, track};
 use vidcut_project::model::{
     BusOrTrack, Compressor, EqKind, EqType, Expander, TrackDynamics, TrackEqualizer, TrackId,
+    TrackOrBus,
 };
 
 const RATE: u32 = 48_000;
@@ -29,7 +30,7 @@ fn set_dynamics(f: &mut Fixture, track: &str, dynamics: Value) {
     ));
 }
 
-fn dynamics_of(f: &Fixture, track: &str) -> TrackDynamics<String> {
+fn dynamics_of(f: &Fixture, track: &str) -> TrackDynamics<TrackOrBus> {
     let p = f.editor.project();
     let t = p.track(&f.sheet(), track).unwrap();
     p.tracks(&f.sheet())
@@ -80,8 +81,8 @@ fn a_preset_sets_its_values_and_keeps_the_sidechain() {
     assert_eq!((d.limiter.on, d.limiter.threshold_db), (false, -11.1));
     assert_eq!(d.makeup_db, 1.7);
     assert_eq!(
-        (d.sidechain.on, d.sidechain.source.as_deref()),
-        (true, Some("A2"))
+        (d.sidechain.on, d.sidechain.source),
+        (true, Some(TrackOrBus::track("A2")))
     );
 }
 
@@ -115,8 +116,8 @@ fn the_sidechain_source_follows_its_track_when_tracks_renumber() {
     );
     f.ok(req("track.remove", json!({ "track": "A2" })));
     assert_eq!(
-        dynamics_of(&f, "A1").sidechain.source.as_deref(),
-        Some("A2")
+        dynamics_of(&f, "A1").sidechain.source,
+        Some(TrackOrBus::track("A2"))
     );
 }
 
@@ -180,7 +181,7 @@ fn the_sidechain_turns_on_with_the_source_that_it_has() {
     set_dynamics(&mut f, "A1", json!({ "sidechain": { "source": "A2" } }));
     set_dynamics(&mut f, "A1", json!({ "sidechain": { "on": true } }));
     let c = dynamics_of(&f, "A1").sidechain;
-    assert_eq!((c.on, c.source.as_deref()), (true, Some("A2")));
+    assert_eq!((c.on, c.source), (true, Some(TrackOrBus::track("A2"))));
 }
 
 #[test]

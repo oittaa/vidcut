@@ -502,7 +502,7 @@ fn heard(p: &Project, sheet_id: &SheetId, plan: &mut RenderPlan) -> Result<Vec<L
     if let Some(t) = (p.monitor_track(sheet_id)).and_then(|id| p.tracks(sheet_id).by_id(id)) {
         plan.bus = plan.buses.len();
         plan.buses.push(BusMix {
-            id: t.place(),
+            id: vidcut_project::model::TrackOrBus::Track(t.place()),
             format: t.format,
             ..BusMix::default()
         });

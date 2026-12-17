@@ -1,18 +1,19 @@
 use crate::otio;
 use vidcut_edit::ops::{TrackProps, set_track};
 use vidcut_edit::ops::{buses, inserts};
-use vidcut_project::model::{EffectsOrder, InsertEffect};
+use vidcut_project::model::{BusOrTrack, EffectsOrder, FIRST_BUS, InsertEffect};
 
 #[test]
 fn effects_order_trim_polarity_and_bus_inserts_round_trip_otio() {
     let mut f = crate::test_support::Fixture::new(&[(4.0, true)]);
     f.append("m1", 0, 50);
     let mut p = f.editor.project().clone();
+    let a1_id = p.tracks(&p.open_sheet()).id_at_place("A1").unwrap();
     let p_sheet = &p.open_sheet();
     set_track(
         &mut p,
         p_sheet,
-        "A1",
+        a1_id,
         &TrackProps {
             effects_order: Some(EffectsOrder::EqDyFx),
             trim_db: Some(-6.0),
@@ -22,12 +23,20 @@ fn effects_order_trim_polarity_and_bus_inserts_round_trip_otio() {
     )
     .unwrap();
     let p_sheet = &p.open_sheet();
-    inserts::add(&mut p, p_sheet, "B1", InsertEffect::Reverb, None).unwrap();
+    let b1_id = FIRST_BUS;
+    inserts::add(
+        &mut p,
+        p_sheet,
+        BusOrTrack::Bus(b1_id),
+        InsertEffect::Reverb,
+        None,
+    )
+    .unwrap();
     let p_sheet = &p.open_sheet();
     buses::set(
         &mut p,
         p_sheet,
-        "B1",
+        b1_id,
         &buses::BusProps {
             effects_order: Some(EffectsOrder::DyFxEq),
             effects_in: Some(false),

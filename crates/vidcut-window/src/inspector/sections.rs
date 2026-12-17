@@ -32,22 +32,26 @@ use super::fields::{Direction, Key};
 
 pub(super) fn next_audio_track(
     picked: Option<String>,
-    selected: &[String],
-    mixer_seen: &mut Vec<String>,
+    selected: &[vidcut_project::model::Strip],
+    mixer_seen: &mut Vec<vidcut_project::model::Strip>,
     is_audio: impl Fn(&str) -> bool,
 ) -> Option<String> {
     if picked.is_none() && *mixer_seen == selected {
         return None;
     }
+    let track_name = |strip: &vidcut_project::model::Strip| match strip {
+        vidcut_project::model::Strip::Track(name) => Some(name.clone()),
+        _ => None,
+    };
     let added = picked
         .or_else(|| {
             selected
                 .iter()
                 .rev()
                 .find(|id| !mixer_seen.contains(id))
-                .cloned()
+                .and_then(track_name)
         })
-        .or_else(|| selected.last().cloned());
+        .or_else(|| selected.last().and_then(track_name));
     *mixer_seen = selected.to_vec();
     added.filter(|id| is_audio(id))
 }

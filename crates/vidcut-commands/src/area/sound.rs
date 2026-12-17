@@ -1,6 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use vidcut_project::model::{BusId, Strip, TrackOrBus, TrackOrVca, VcaId};
 use vidcut_project::patch::given;
 use vidcut_project::sound_sets::TrackDynamicsSet;
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
@@ -127,7 +128,7 @@ pub enum SoundCommand {
     #[serde(rename = "bus.set")]
     BusSet {
         /// The id of the bus (`B1`).
-        bus: String,
+        bus: BusId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         /// Its channels, as the type of an audio track.
@@ -144,7 +145,7 @@ pub enum SoundCommand {
         /// may not reach itself through other buses. An empty list outputs
         /// to none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        outputs: Option<Vec<String>>,
+        outputs: Option<Vec<BusId>>,
         /// The pan of what it gives to its outputs, from -100 (all the way
         /// left) to 100 (all the way right), as the pan of a track of its
         /// format. It does not act on its own sound or on a Mono bus.
@@ -182,7 +183,7 @@ pub enum SoundCommand {
     #[serde(rename = "bus.remove")]
     BusRemove {
         /// The id of the bus (`B1`).
-        bus: String,
+        bus: BusId,
     },
     /// Add a Bus Send to an audio track (`A1`) or bus (`B1`) of the open
     /// timeline: its sound to one or more buses, at one level and one pan. A
@@ -192,10 +193,10 @@ pub enum SoundCommand {
     #[serde(rename = "send.add")]
     SendAdd {
         /// The audio track (`A1`) or bus (`B1`).
-        track: String,
+        track: TrackOrBus,
         /// The bus (`B2`) or buses (`["B3", "B4"]`) that one shared send goes
         /// to.
-        bus: OneOrMany<String>,
+        bus: OneOrMany<BusId>,
         /// The level, in dB, from -100 to 10. -100 is -inf: the send is
         /// silent. Left out, -100.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -215,10 +216,10 @@ pub enum SoundCommand {
     #[serde(rename = "send.set")]
     SendSet {
         /// The audio track (`A1`) or bus (`B1`).
-        track: String,
+        track: TrackOrBus,
         /// A bus targeted by the send (`B2`). For a shared send, the change
         /// applies to all of its buses.
-        bus: String,
+        bus: BusId,
         /// The level, in dB, from -100 to 10. -100 is -inf: the send is
         /// silent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -239,9 +240,9 @@ pub enum SoundCommand {
     #[serde(rename = "send.remove")]
     SendRemove {
         /// The audio track (`A1`) or bus (`B1`).
-        track: String,
+        track: TrackOrBus,
         /// A bus targeted by the send (`B2`).
-        bus: String,
+        bus: BusId,
         /// True removes only `bus` from a shared send, keeping its other
         /// buses. Left out or false removes the whole send.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -255,7 +256,7 @@ pub enum SoundCommand {
         /// The audio track (`A1`) or VCA (`VCA1`). Left out, each audio track
         /// and each VCA.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        track: Option<String>,
+        track: Option<TrackOrVca>,
     },
     /// The Automation button of the open timeline (F4). On, playback and
     /// the export follow the points of the automation, and the points
@@ -279,7 +280,7 @@ pub enum SoundCommand {
     #[serde(rename = "automation.add")]
     AutomationAdd {
         /// The audio track (`A1`) or VCA (`VCA1`).
-        track: String,
+        track: TrackOrVca,
         /// The control.
         param: vidcut_project::automation::Param,
         /// The time of the point. Left out, the playhead.
@@ -298,7 +299,7 @@ pub enum SoundCommand {
     #[serde(rename = "automation.set")]
     AutomationSet {
         /// The audio track (`A1`) or VCA (`VCA1`).
-        track: String,
+        track: TrackOrVca,
         /// The control.
         param: vidcut_project::automation::Param,
         /// The times of the points.
@@ -330,7 +331,7 @@ pub enum SoundCommand {
     #[serde(rename = "automation.remove")]
     AutomationRemove {
         /// The audio track (`A1`) or VCA (`VCA1`).
-        track: String,
+        track: TrackOrVca,
         /// The control.
         param: vidcut_project::automation::Param,
         /// The times of the points.
@@ -353,7 +354,7 @@ pub enum SoundCommand {
     #[serde(rename = "automation.nudge")]
     AutomationNudge {
         /// The audio track (`A1`) or VCA (`VCA1`).
-        track: String,
+        track: TrackOrVca,
         /// The control.
         param: vidcut_project::automation::Param,
         /// The range.
@@ -369,7 +370,7 @@ pub enum SoundCommand {
     #[serde(rename = "automation.trim")]
     AutomationTrim {
         /// The audio track (`A1`) or VCA (`VCA1`).
-        track: String,
+        track: TrackOrVca,
         /// The control: `fader` or `pan`.
         param: vidcut_project::automation::Param,
         /// The range. Left out, the In and Out marks.
@@ -391,7 +392,7 @@ pub enum SoundCommand {
     #[serde(rename = "automation.draw")]
     AutomationDraw {
         /// The audio track (`A1`) or VCA (`VCA1`).
-        track: String,
+        track: TrackOrVca,
         /// The control.
         param: vidcut_project::automation::Param,
         /// The drawn points, in any order. Of two points on one frame, the
@@ -407,7 +408,7 @@ pub enum SoundCommand {
     #[serde(rename = "automation.copy")]
     AutomationCopy {
         /// The audio track (`A1`) or VCA (`VCA1`).
-        track: String,
+        track: TrackOrVca,
         /// The control that the row shows.
         param: vidcut_project::automation::Param,
         /// The times of the points.
@@ -423,7 +424,7 @@ pub enum SoundCommand {
     #[serde(rename = "automation.cut")]
     AutomationCut {
         /// The audio track (`A1`) or VCA (`VCA1`).
-        track: String,
+        track: TrackOrVca,
         /// The control.
         param: vidcut_project::automation::Param,
         /// The times of the points.
@@ -442,7 +443,7 @@ pub enum SoundCommand {
     #[serde(rename = "automation.paste")]
     AutomationPaste {
         /// The audio track (`A1`) or VCA (`VCA1`).
-        track: String,
+        track: TrackOrVca,
         /// The time of the start of the copy. Left out, the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
@@ -477,7 +478,7 @@ pub enum SoundCommand {
     #[serde(rename = "automation.clear")]
     AutomationClear {
         /// The audio track (`A1`) or VCA (`VCA1`).
-        track: String,
+        track: TrackOrVca,
         /// What the controls with points get.
         mode: AutomationClear,
         /// With `hold` and the Automation button on, the time of the
@@ -500,18 +501,18 @@ pub enum SoundCommand {
     VcaAssign {
         /// The strip: an audio track (`A1`), a bus (`B2`) or a VCA
         /// (`VCA1`).
-        strip: String,
+        strip: Strip,
         /// The VCA (`VCA1` to `VCA128`). Left out or null, the strip goes
         /// off its VCA. A VCA may not reach itself through other VCAs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        vca: Option<String>,
+        vca: Option<VcaId>,
     },
     /// Change a VCA of the open timeline: its fader, its mute, its solo and
     /// its automation arm button.
     #[serde(rename = "vca.set")]
     VcaSet {
         /// The id of the VCA (`VCA1`).
-        vca: String,
+        vca: VcaId,
         /// The fader, in dB, from -100 to 10. It adds to the fader of each
         /// member, and -100 adds as -100. A member is silent where the sum
         /// is -100 or less.
@@ -541,7 +542,7 @@ pub enum SoundCommand {
         /// The audio track (`A1`) or bus (`B1`) to copy Dynamics from. Give
         /// `track` or `dynamics`, not both.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        track: Option<String>,
+        track: Option<TrackOrBus>,
         /// The Dynamics settings to save. Give `track` or `dynamics`, not
         /// both.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -565,7 +566,7 @@ pub enum SoundCommand {
     MixerPreview {
         /// The strip: an audio track (`A1`), a bus (`B2`) or a VCA (`VCA1`).
         /// The members of a VCA move with it.
-        strip: String,
+        strip: Strip,
         /// The value that the fader shows: the fader of the strip with the
         /// faders of its VCAs added.
         volume_db: f64,

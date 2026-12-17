@@ -300,7 +300,7 @@ impl From<ProjectFile> for Project {
     }
 }
 
-type NamedTimeline = Timeline<String, Vec<NamedTrack>, Vec<NamedSubtitleTrack>>;
+type NamedTimeline = Timeline<TrackOrBus, Vec<NamedTrack>, Vec<NamedSubtitleTrack>>;
 
 #[derive(Deserialize)]
 pub struct NamedProject(ProjectFile<NamedTimeline, NamedCompound>);
@@ -741,7 +741,7 @@ impl<'a> TimelineOut<'a, BusOrTrack, &'a Tracks, SubtitleTrackId> {
     }
 }
 
-impl<'a> TimelineOut<'a, String, NamedTracks<'a>, String> {
+impl<'a> TimelineOut<'a, TrackOrBus, NamedTracks<'a>, String> {
     fn named(t: &'a Timeline, s: Contents<'a>) -> Self {
         let (buses, monitor) = t.write_strips(&t.sheet.tracks);
         Self::of(
@@ -795,7 +795,7 @@ impl NamedTimeline {
         let buses = (self.buses)
             .map(|b| b.into_iter().map(|b| tracks.read_bus(b)).collect())
             .transpose()?;
-        let monitor = (self.monitor.as_deref())
+        let monitor = (self.monitor.as_ref())
             .map(|m| {
                 (tracks.read_strip(m)).ok_or_else(|| {
                     vidcut_base::error::Error::not_found(format!("no track or bus {m}"))
@@ -830,13 +830,13 @@ impl NamedTimeline {
 }
 
 impl Timeline {
-    pub fn write_strips(&self, tracks: &Tracks) -> Strips<String> {
+    pub fn write_strips(&self, tracks: &Tracks) -> Strips<TrackOrBus> {
         let buses = (self.buses.as_ref()).map(|b| b.iter().map(|b| tracks.write_bus(b)).collect());
         let monitor = self.monitor.as_ref().and_then(|m| tracks.write_strip(m));
         (buses, monitor)
     }
 
-    pub fn keep_strips(&mut self, (buses, monitor): Strips<String>) {
+    pub fn keep_strips(&mut self, (buses, monitor): Strips<TrackOrBus>) {
         let tracks = &self.sheet.tracks;
         self.buses = buses.map(|b| b.into_iter().map(|b| tracks.kept_bus(b)).collect());
         self.monitor = monitor.and_then(|m| tracks.read_strip(&m));
@@ -2022,12 +2022,12 @@ impl Project {
         }
     }
 
-    pub fn bus(&self, id: &str) -> Option<Bus> {
+    pub fn bus(&self, id: BusId) -> Option<Bus> {
         let buses = self.buses();
         Bus::position(&buses, id).map(|i| buses[i].clone())
     }
 
-    pub fn stored_bus(&self, id: &str) -> Option<&Bus> {
+    pub fn stored_bus(&self, id: BusId) -> Option<&Bus> {
         if !self.compound_path.is_empty() {
             return None;
         }
@@ -2037,7 +2037,7 @@ impl Project {
 
     pub fn monitor(&self) -> usize {
         let id = match self.compound_path.is_empty() {
-            true => self.timeline().and_then(|t| t.monitor.as_ref()?.bus()),
+            true => self.timeline().and_then(|t| t.monitor?.bus()),
             false => None,
         };
         id.and_then(|id| Bus::position(&self.buses(), id))
@@ -2045,7 +2045,7 @@ impl Project {
     }
 
     pub fn monitor_track(&self, sheet_id: &SheetId) -> Option<TrackId> {
-        let id = self.timeline_of(sheet_id)?.monitor.as_ref()?.track()?;
+        let id = self.timeline_of(sheet_id)?.monitor?.track()?;
         let t = self.tracks(sheet_id).by_id(id)?;
         (t.kind == TrackKind::Audio && t.monitor).then_some(id)
     }
@@ -2132,7 +2132,7 @@ impl Project {
     }
 
     pub fn any_solo(&self, sheet_id: &SheetId) -> bool {
-        (self.tracks(sheet_id).iter()).any(|t| t.solo || self.vca_level(t.vca.as_deref()).solo)
+        (self.tracks(sheet_id).iter()).any(|t| t.solo || self.vca_level(t.vca).solo)
     }
 
     pub fn vcas(&self) -> &[Vca] {
@@ -2156,28 +2156,28 @@ impl Project {
         Ok(&mut t.vcas)
     }
 
-    pub fn vca(&self, id: &str) -> Option<&Vca> {
+    pub fn vca(&self, id: VcaId) -> Option<&Vca> {
         Vca::position(self.vcas(), id).map(|i| &self.vcas()[i])
     }
 
-    pub fn vca_level(&self, on: Option<&str>) -> VcaLevel {
+    pub fn vca_level(&self, on: Option<VcaId>) -> VcaLevel {
         VcaLevel::of(self.vcas(), on)
     }
 
-    pub fn vca_level_at(&self, on: Option<&str>, frame: f64) -> VcaLevel {
+    pub fn vca_level_at(&self, on: Option<VcaId>, frame: f64) -> VcaLevel {
         VcaLevel::of_at(self.vcas(), on, self.automation_on(), frame)
     }
 
-    pub fn vca_static_level(&self, on: Option<&str>) -> (VcaLevel, bool, bool) {
+    pub fn vca_static_level(&self, on: Option<VcaId>) -> (VcaLevel, bool, bool) {
         VcaLevel::static_of(self.vcas(), on, self.automation_on())
     }
 
     pub fn fader_db(&self, t: TrackView<'_>) -> f64 {
-        t.volume_db + self.vca_level(t.vca.as_deref()).volume_db
+        t.volume_db + self.vca_level(t.vca).volume_db
     }
 
     pub fn in_mix(&self, t: TrackView<'_>, any_solo: bool) -> bool {
-        let (vca, _, _) = self.vca_static_level(t.vca.as_deref());
+        let (vca, _, _) = self.vca_static_level(t.vca);
         t.in_mix(self.held_muted(t), vca, any_solo)
     }
 
@@ -2211,12 +2211,12 @@ impl Project {
 
     pub fn fader_db_at(&self, t: TrackView<'_>, frame: f64) -> f64 {
         let own = self.followed(t).at(crate::automation::Param::Fader, frame);
-        own.unwrap_or(t.volume_db) + self.vca_level_at(t.vca.as_deref(), frame).volume_db
+        own.unwrap_or(t.volume_db) + self.vca_level_at(t.vca, frame).volume_db
     }
 
     pub fn audible_at(&self, t: TrackView<'_>, any_solo: bool, frame: f64) -> bool {
         let muted = self.followed(t).at(crate::automation::Param::Mute, frame) == Some(1.0);
-        let vca = self.vca_level_at(t.vca.as_deref(), frame);
+        let vca = self.vca_level_at(t.vca, frame);
         self.in_mix(t, any_solo)
             && !muted
             && !vca.muted
@@ -2224,7 +2224,7 @@ impl Project {
     }
 
     pub fn fader_silent(&self, t: TrackView<'_>) -> bool {
-        let (vca, has_fader, _) = self.vca_static_level(t.vca.as_deref());
+        let (vca, has_fader, _) = self.vca_static_level(t.vca);
         if has_fader {
             return false;
         }
@@ -2235,11 +2235,11 @@ impl Project {
     }
 
     pub fn bus_db_at(&self, b: &Bus, frame: f64) -> f64 {
-        b.volume_db + self.vca_level_at(b.vca.as_deref(), frame).volume_db
+        b.volume_db + self.vca_level_at(b.vca, frame).volume_db
     }
 
     pub fn bus_heard(&self, b: &Bus) -> bool {
-        let (vca, has_fader, _) = self.vca_static_level(b.vca.as_deref());
+        let (vca, has_fader, _) = self.vca_static_level(b.vca);
         if b.muted || vca.muted {
             return false;
         }

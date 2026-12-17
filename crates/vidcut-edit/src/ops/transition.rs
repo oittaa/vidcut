@@ -8,7 +8,7 @@ use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::model::{
     Align, AudioTransition, Clip, ClipId, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
-    MotionEase, PictureTransition, Project, Timed, TrackKind, Transition, TransitionId,
+    MotionEase, PictureTransition, Project, Timed, TrackId, TrackKind, Transition, TransitionId,
 };
 use vidcut_project::transitions::{self, place};
 
@@ -260,8 +260,8 @@ fn room(
     (before.max(0), after.max(0))
 }
 
-pub fn room_at(p: &Project, sheet_id: &SheetId, track: &str, at: i64) -> Option<(i64, i64)> {
-    let ti = p.track_index(sheet_id, track)?;
+pub fn room_at(p: &Project, sheet_id: &SheetId, track: TrackId, at: i64) -> Option<(i64, i64)> {
+    let ti = p.tracks(sheet_id).index_of(track)?;
     Some(room(
         p,
         sheet_id,
@@ -305,11 +305,11 @@ fn plan(
 pub fn planned(
     p: &Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackId,
     e: i64,
     shape: Shape,
 ) -> Option<(i64, i64)> {
-    let ti = p.track_index(sheet_id, track)?;
+    let ti = p.tracks(sheet_id).index_of(track)?;
     let planned = plan(p, sheet_id, ti, e, shape, &Replaced::default());
     planned.map(|(_, _, before, after)| (before, after))
 }
@@ -389,7 +389,7 @@ fn resized(old: &Transition, kind: &PictureTransition, frames: i64) -> PictureTr
 pub fn dissolve(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackId,
     at: i64,
     shape: Shape,
     picture: bool,
@@ -400,10 +400,12 @@ pub fn dissolve(
 ) -> Result<Vec<Made>> {
     checked(kind)?;
     let ti = p
-        .track_index(sheet_id, track)
+        .tracks(sheet_id)
+        .index_of(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+    let name = p.tracks(sheet_id).at(ti).place();
     if p.tracks(sheet_id).at(ti).locked {
-        return Err(Error::invalid(format!("track {track} is locked")));
+        return Err(Error::invalid(format!("track {name} is locked")));
     }
     let mut made = Vec::new();
     let mut replaced = Replaced::default();
@@ -429,7 +431,7 @@ pub fn dissolve(
         return Ok(made);
     }
     let e = nearest(p, sheet_id, ti, at)
-        .ok_or_else(|| Error::invalid(format!("{track} has no edit to dissolve")))?;
+        .ok_or_else(|| Error::invalid(format!("{name} has no edit to dissolve")))?;
     let made = at_edit(p, e);
     replaced.clear(p, sheet_id);
     if made.is_empty() {
@@ -639,22 +641,24 @@ pub fn sound_paired(
 pub fn set_transition(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackId,
     at: i64,
     kind: &PictureTransition,
 ) -> Result<Made> {
     checked(kind)?;
     let ti = p
-        .track_index(sheet_id, track)
+        .tracks(sheet_id)
+        .index_of(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+    let name = p.tracks(sheet_id).at(ti).place();
     if p.tracks(sheet_id).at(ti).locked {
-        return Err(Error::invalid(format!("track {track} is locked")));
+        return Err(Error::invalid(format!("track {name} is locked")));
     }
     if is_sound(p, sheet_id, ti) {
-        return Err(Error::invalid(format!("{track} has no picture transition")));
+        return Err(Error::invalid(format!("{name} has no picture transition")));
     }
     let e = nearest(p, sheet_id, ti, at)
-        .ok_or_else(|| Error::invalid(format!("{track} has no edit")))?;
+        .ok_or_else(|| Error::invalid(format!("{name} has no edit")))?;
     let slot = p
         .tracks(sheet_id)
         .at(ti)
@@ -672,7 +676,7 @@ pub fn set_transition(
             *t.otio.make_mut() = otio(false, t.before + t.after, kind, None);
             Made {
                 id: t.id,
-                track: track.to_string(),
+                track: name.clone(),
                 sound: false,
                 cut: e,
                 before: t.before,
@@ -684,21 +688,23 @@ pub fn set_transition(
 pub fn set_audio_transition(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackId,
     at: i64,
     kind: AudioTransition,
 ) -> Result<Made> {
     let ti = p
-        .track_index(sheet_id, track)
+        .tracks(sheet_id)
+        .index_of(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+    let name = p.tracks(sheet_id).at(ti).place();
     if p.tracks(sheet_id).at(ti).locked {
-        return Err(Error::invalid(format!("track {track} is locked")));
+        return Err(Error::invalid(format!("track {name} is locked")));
     }
     if !is_sound(p, sheet_id, ti) {
-        return Err(Error::invalid(format!("{track} has no audio transition")));
+        return Err(Error::invalid(format!("{name} has no audio transition")));
     }
     let e = nearest(p, sheet_id, ti, at)
-        .ok_or_else(|| Error::invalid(format!("{track} has no edit")))?;
+        .ok_or_else(|| Error::invalid(format!("{name} has no edit")))?;
     let slot = p
         .tracks(sheet_id)
         .at(ti)
@@ -716,7 +722,7 @@ pub fn set_audio_transition(
             *t.otio.make_mut() = transitions::cross_fade_otio(kind);
             Made {
                 id: t.id,
-                track: track.to_string(),
+                track: name.clone(),
                 sound: true,
                 cut: e,
                 before: t.before,
@@ -728,17 +734,19 @@ pub fn set_audio_transition(
 pub fn to_cut(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackId,
     at: i64,
     picture: bool,
     sound: bool,
     all: bool,
 ) -> Result<Vec<TransitionId>> {
     let ti = p
-        .track_index(sheet_id, track)
+        .tracks(sheet_id)
+        .index_of(track)
         .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+    let name = p.tracks(sheet_id).at(ti).place();
     if p.tracks(sheet_id).at(ti).locked {
-        return Err(Error::invalid(format!("track {track} is locked")));
+        return Err(Error::invalid(format!("track {name} is locked")));
     }
     let own = if is_sound(p, sheet_id, ti) {
         sound
@@ -750,7 +758,7 @@ pub fn to_cut(
         false => {
             vec![
                 nearest(p, sheet_id, ti, at)
-                    .ok_or_else(|| Error::invalid(format!("{track} has no edit")))?,
+                    .ok_or_else(|| Error::invalid(format!("{name} has no edit")))?,
             ]
         }
     };

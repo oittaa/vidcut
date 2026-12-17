@@ -2,7 +2,8 @@ use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::inserts::INSERTS_MOST;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    AudioPlugin, Bus, Insert, InsertEffect, Project, TrackFormat, TrackKind, TrackView,
+    AudioPlugin, Bus, BusOrTrack, Insert, InsertEffect, Project, TrackFormat, TrackKind,
+    TrackOrBus, TrackView,
 };
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::sound_sets::{AudioPluginSet, NoiseReductionSet, ReverbSet};
@@ -16,50 +17,50 @@ pub struct InsertChange {
     pub plugin: Option<AudioPluginSet>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StripKind {
-    Track,
-    Bus,
-}
-
-fn strip_kind(id: &str) -> StripKind {
-    match Bus::number_of(id) {
-        Some(_) => StripKind::Bus,
-        None => StripKind::Track,
-    }
-}
-
 fn strip_mut<'a>(
     p: &'a mut Project,
     sheet_id: &SheetId,
-    id: &str,
-) -> Result<(&'a mut Vec<Insert>, TrackFormat, StripKind)> {
-    if Bus::number_of(id).is_some() {
-        let buses = p.buses_mut()?;
-        let i = Bus::position(buses, id).ok_or_else(|| Error::not_found(format!("no bus {id}")))?;
-        let format = buses[i].format;
-        return Ok((&mut buses[i].inserts, format, StripKind::Bus));
+    id: BusOrTrack,
+) -> Result<(&'a mut Vec<Insert>, TrackFormat, bool)> {
+    match id {
+        BusOrTrack::Bus(bus) => {
+            let buses = p.buses_mut()?;
+            let i = Bus::position(buses, bus)
+                .ok_or_else(|| Error::not_found(format!("no bus {bus}")))?;
+            let format = buses[i].format;
+            Ok((&mut buses[i].inserts, format, true))
+        }
+        BusOrTrack::Track(track_id) => {
+            let (ti, kind, place, format) = {
+                let tracks = p.tracks(sheet_id);
+                let ti = tracks
+                    .index_of(track_id)
+                    .ok_or_else(|| Error::not_found(format!("no track {track_id}")))?;
+                let t = tracks.at(ti);
+                (ti, t.kind, t.place(), t.format)
+            };
+            if kind != TrackKind::Audio {
+                return Err(Error::invalid(format!(
+                    "{place} is a video track: it has no sound"
+                )));
+            }
+            Ok((
+                &mut p.tracks_mut(sheet_id).head_mut(ti).inserts,
+                format,
+                false,
+            ))
+        }
     }
-    let t = p
-        .track_mut(sheet_id, id)
-        .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
-    if t.kind != TrackKind::Audio {
-        return Err(Error::invalid(format!(
-            "{id} is a video track: it has no sound"
-        )));
-    }
-    let format = t.format;
-    Ok((&mut t.inserts, format, StripKind::Track))
 }
 
-fn place(id: &str, inserts: &[Insert], n: usize) -> Result<usize> {
+fn place(id: &TrackOrBus, inserts: &[Insert], n: usize) -> Result<usize> {
     match (1..=inserts.len()).contains(&n) {
         true => Ok(n - 1),
         false => Err(Error::not_found(format!("{id} has no insert {n}"))),
     }
 }
 
-fn slot(id: &str, inserts: &[Insert], at: Option<usize>) -> Result<usize> {
+fn slot(id: &TrackOrBus, inserts: &[Insert], at: Option<usize>) -> Result<usize> {
     let len = inserts.len();
     match at {
         None => Ok(len),
@@ -71,11 +72,8 @@ fn slot(id: &str, inserts: &[Insert], at: Option<usize>) -> Result<usize> {
     }
 }
 
-fn room(id: &str, inserts: &[Insert], kind: StripKind) -> Result<()> {
-    let what = match kind {
-        StripKind::Track => "track",
-        StripKind::Bus => "bus",
-    };
+fn room(id: &TrackOrBus, inserts: &[Insert], bus: bool) -> Result<()> {
+    let what = if bus { "bus" } else { "track" };
     match inserts.len() < INSERTS_MOST {
         true => Ok(()),
         false => Err(Error::invalid(format!(
@@ -84,7 +82,7 @@ fn room(id: &str, inserts: &[Insert], kind: StripKind) -> Result<()> {
     }
 }
 
-fn fits(id: &str, format: TrackFormat, i: &Insert) -> Result<()> {
+fn fits(id: impl std::fmt::Display, format: TrackFormat, i: &Insert) -> Result<()> {
     let channels = format.channels();
     if matches!(i, Insert::Reverb(r) if r.on) && channels > vidcut_project::reverb::MOST_CHANNELS {
         return Err(Error::invalid(format!(
@@ -94,7 +92,11 @@ fn fits(id: &str, format: TrackFormat, i: &Insert) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn checked_strip(id: &str, format: TrackFormat, inserts: &[Insert]) -> Result<()> {
+pub(crate) fn checked_strip(
+    id: impl std::fmt::Display + Copy,
+    format: TrackFormat,
+    inserts: &[Insert],
+) -> Result<()> {
     if inserts.len() > INSERTS_MOST {
         return Err(Error::invalid(format!(
             "{} inserts: {id} has {INSERTS_MOST} at most",
@@ -111,7 +113,8 @@ pub(crate) fn checked_strip(id: &str, format: TrackFormat, inserts: &[Insert]) -
 }
 
 pub(crate) fn checked(t: TrackView<'_>, format: TrackFormat, inserts: &[Insert]) -> Result<()> {
-    checked_strip(&t.place(), format, inserts)
+    let place = t.place();
+    checked_strip(place.as_str(), format, inserts)
 }
 
 pub(crate) fn strip_problem(inserts: &[Insert]) -> Option<String> {
@@ -131,18 +134,19 @@ pub(crate) fn problem(t: TrackView<'_>) -> Option<String> {
 pub fn add(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: BusOrTrack,
     effect: InsertEffect,
     at: Option<usize>,
 ) -> Result<()> {
     if effect == InsertEffect::Plugin {
         return Err(Error::usage("give `plugin` with `effect: plugin`"));
     }
-    let (inserts, format, kind) = strip_mut(p, sheet_id, track)?;
-    room(track, inserts, kind)?;
-    let k = slot(track, inserts, at)?;
+    let name = track.shown(p.tracks(sheet_id));
+    let (inserts, format, bus) = strip_mut(p, sheet_id, track)?;
+    room(&name, inserts, bus)?;
+    let k = slot(&name, inserts, at)?;
     let insert = Insert::first(effect);
-    fits(track, format, &insert)?;
+    fits(&name, format, &insert)?;
     inserts.insert(k, insert);
     Ok(())
 }
@@ -150,18 +154,19 @@ pub fn add(
 pub fn add_plugin(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: BusOrTrack,
     plugin: AudioPlugin,
     at: Option<usize>,
 ) -> Result<()> {
     if let Some(why) = vidcut_project::plugins::problem(&plugin) {
         return Err(Error::invalid(why));
     }
-    let (inserts, format, kind) = strip_mut(p, sheet_id, track)?;
-    room(track, inserts, kind)?;
-    let k = slot(track, inserts, at)?;
+    let name = track.shown(p.tracks(sheet_id));
+    let (inserts, format, bus) = strip_mut(p, sheet_id, track)?;
+    room(&name, inserts, bus)?;
+    let k = slot(&name, inserts, at)?;
     let insert = Insert::Plugin(plugin);
-    fits(track, format, &insert)?;
+    fits(&name, format, &insert)?;
     inserts.insert(k, insert);
     Ok(())
 }
@@ -169,7 +174,7 @@ pub fn add_plugin(
 pub fn set(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: BusOrTrack,
     n: usize,
     change: &InsertChange,
     catalog: &PluginCatalog,
@@ -182,8 +187,9 @@ pub fn set(
             "give only one of noise_reduction, reverb or plugin",
         ));
     }
+    let name = track.shown(p.tracks(sheet_id));
     let (inserts, format, _) = strip_mut(p, sheet_id, track)?;
-    let k = place(track, inserts, n)?;
+    let k = place(&name, inserts, n)?;
     let mut next = match change.effect {
         Some(InsertEffect::Plugin) => {
             let ps = change
@@ -200,9 +206,9 @@ pub fn set(
         }
         Some(e) => {
             let start = Insert::first(e);
-            apply_settings(start, track, n, change)?
+            apply_settings(start, &name, n, change)?
         }
-        None => apply_settings(inserts[k].clone(), track, n, change)?,
+        None => apply_settings(inserts[k].clone(), &name, n, change)?,
     };
     if let Some(on) = change.on {
         next = next.switched(on);
@@ -210,12 +216,17 @@ pub fn set(
     if let Some(why) = next.problem() {
         return Err(Error::invalid(why));
     }
-    fits(track, format, &next)?;
+    fits(&name, format, &next)?;
     inserts[k] = next;
     Ok(())
 }
 
-fn apply_settings(start: Insert, track: &str, n: usize, change: &InsertChange) -> Result<Insert> {
+fn apply_settings(
+    start: Insert,
+    track: &TrackOrBus,
+    n: usize,
+    change: &InsertChange,
+) -> Result<Insert> {
     match (
         start,
         &change.noise_reduction,
@@ -257,9 +268,10 @@ fn apply_settings(start: Insert, track: &str, n: usize, change: &InsertChange) -
     }
 }
 
-pub fn remove(p: &mut Project, sheet_id: &SheetId, track: &str, n: usize) -> Result<()> {
+pub fn remove(p: &mut Project, sheet_id: &SheetId, track: BusOrTrack, n: usize) -> Result<()> {
+    let name = track.shown(p.tracks(sheet_id));
     let (inserts, _, _) = strip_mut(p, sheet_id, track)?;
-    let k = place(track, inserts, n)?;
+    let k = place(&name, inserts, n)?;
     inserts.remove(k);
     Ok(())
 }
@@ -267,38 +279,40 @@ pub fn remove(p: &mut Project, sheet_id: &SheetId, track: &str, n: usize) -> Res
 pub fn moved(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: BusOrTrack,
     n: usize,
-    (to_track, to): (Option<&str>, Option<usize>),
+    (to_track, to): (Option<BusOrTrack>, Option<usize>),
     copy: bool,
 ) -> Result<()> {
     let dest = to_track.unwrap_or(track);
-    if strip_kind(track) != strip_kind(dest) {
+    if track.is_bus() != dest.is_bus() {
         return Err(Error::invalid(
             "cannot move an insert between a track and a bus",
         ));
     }
-    let (inserts, format, kind) = strip_mut(p, sheet_id, track)?;
-    let k = place(track, inserts, n)?;
+    let name = track.shown(p.tracks(sheet_id));
+    let (inserts, format, bus) = strip_mut(p, sheet_id, track)?;
+    let k = place(&name, inserts, n)?;
     let insert = inserts[k].clone();
     if dest == track {
         match copy {
             true => {
-                room(track, inserts, kind)?;
-                fits(track, format, &insert)?;
+                room(&name, inserts, bus)?;
+                fits(&name, format, &insert)?;
             }
             false => {
                 inserts.remove(k);
             }
         }
-        let at = slot(track, inserts, to)?;
+        let at = slot(&name, inserts, to)?;
         inserts.insert(at, insert);
         return Ok(());
     }
-    let (dst_inserts, dst_format, dst_kind) = strip_mut(p, sheet_id, dest)?;
-    room(dest, dst_inserts, dst_kind)?;
-    let at = slot(dest, dst_inserts, to)?;
-    fits(dest, dst_format, &insert)?;
+    let dest_name = dest.shown(p.tracks(sheet_id));
+    let (dst_inserts, dst_format, dst_bus) = strip_mut(p, sheet_id, dest)?;
+    room(&dest_name, dst_inserts, dst_bus)?;
+    let at = slot(&dest_name, dst_inserts, to)?;
+    fits(&dest_name, dst_format, &insert)?;
     dst_inserts.insert(at, insert);
     if !copy {
         strip_mut(p, sheet_id, track)?.0.remove(k);
@@ -367,11 +381,13 @@ mod tests {
 
     #[test]
     fn bus_inserts_support_add_set_and_remove() {
+        use vidcut_project::model::{BusOrTrack, FIRST_BUS};
+        let b1 = BusOrTrack::Bus(FIRST_BUS);
         let mut p = project();
         let p_sheet = &p.open_sheet();
-        add(&mut p, p_sheet, "B1", InsertEffect::NoiseReduction, None).unwrap();
+        add(&mut p, p_sheet, b1, InsertEffect::NoiseReduction, None).unwrap();
         let p_sheet = &p.open_sheet();
-        add(&mut p, p_sheet, "B1", InsertEffect::Reverb, None).unwrap();
+        add(&mut p, p_sheet, b1, InsertEffect::Reverb, None).unwrap();
         let change = InsertChange {
             on: Some(false),
             effect: None,
@@ -380,34 +396,47 @@ mod tests {
             plugin: None,
         };
         let p_sheet = &p.open_sheet();
-        set(&mut p, p_sheet, "B1", 2, &change, &Default::default()).unwrap();
-        assert!(!p.bus("B1").unwrap().inserts[1].on());
+        set(&mut p, p_sheet, b1, 2, &change, &Default::default()).unwrap();
+        assert!(!p.bus(FIRST_BUS).unwrap().inserts[1].on());
         let p_sheet = &p.open_sheet();
-        remove(&mut p, p_sheet, "B1", 1).unwrap();
-        let inserts = p.bus("B1").unwrap().inserts;
+        remove(&mut p, p_sheet, b1, 1).unwrap();
+        let inserts = p.bus(FIRST_BUS).unwrap().inserts;
         assert_eq!(inserts.len(), 1);
         assert_eq!(inserts[0].effect(), InsertEffect::Reverb);
     }
 
     #[test]
     fn moving_insert_between_track_and_bus_is_refused() {
+        use vidcut_project::model::{BusOrTrack, FIRST_BUS};
+        let b1 = BusOrTrack::Bus(FIRST_BUS);
         let mut p = project();
+        let a1 = BusOrTrack::Track(p.tracks(&p.open_sheet()).id_at_place("A1").unwrap());
         let p_sheet = &p.open_sheet();
-        add(&mut p, p_sheet, "A1", InsertEffect::Reverb, None).unwrap();
+        add(&mut p, p_sheet, a1, InsertEffect::Reverb, None).unwrap();
         let p_sheet = &p.open_sheet();
-        add(&mut p, p_sheet, "B1", InsertEffect::NoiseReduction, None).unwrap();
+        add(&mut p, p_sheet, b1, InsertEffect::NoiseReduction, None).unwrap();
         let p_sheet = &p.open_sheet();
-        assert!(moved(&mut p, p_sheet, "A1", 1, (Some("B1"), None), false).is_err());
+        assert!(moved(&mut p, p_sheet, a1, 1, (Some(b1), None), false).is_err());
         let p_sheet = &p.open_sheet();
-        assert!(moved(&mut p, p_sheet, "B1", 1, (Some("A1"), None), false).is_err());
+        assert!(moved(&mut p, p_sheet, b1, 1, (Some(a1), None), false).is_err());
     }
 
     #[test]
     fn wide_bus_refuses_reverb_insert() {
+        use vidcut_project::model::BusOrTrack;
         let mut p = project();
         let id = crate::ops::buses::add(&mut p, Some(TrackFormat::FiveOne), Some("Surround"), None)
             .unwrap();
         let p_sheet = &p.open_sheet();
-        assert!(add(&mut p, p_sheet, &id, InsertEffect::Reverb, None).is_err());
+        assert!(
+            add(
+                &mut p,
+                p_sheet,
+                BusOrTrack::Bus(id),
+                InsertEffect::Reverb,
+                None
+            )
+            .is_err()
+        );
     }
 }

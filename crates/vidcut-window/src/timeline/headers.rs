@@ -1390,7 +1390,7 @@ impl Workspace {
         p: &Project,
         tip: &str,
     ) {
-        let vca = p.vca_level(t.vca.as_deref());
+        let vca = p.vca_level(t.vca);
         let solo = ui.put(
             at,
             crate::sound::mixer::solo_look(t, vca, RichText::new("S").size(13.0)),
@@ -1466,7 +1466,7 @@ impl Workspace {
             };
             let [lock_at, solo_at, mute_at] = parts.buttons;
             let now = self.snap.player(PlayerId::Timeline).position as f64;
-            let vca = p.vca_level_at(t.vca.as_deref(), now);
+            let vca = p.vca_level_at(t.vca, now);
             let auto = |param: Param| {
                 (!p.followed(t).points(param).is_empty())
                     .then(|| lookup::automation::Strip::from(t).value_at(param, now))

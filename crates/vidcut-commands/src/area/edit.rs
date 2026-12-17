@@ -1221,7 +1221,7 @@ pub enum EditCommand {
     #[serde(rename = "insert.add")]
     InsertAdd {
         /// The audio track (`A1`) or bus (`B1`).
-        track: String,
+        track: vidcut_project::model::TrackOrBus,
         /// The effect.
         effect: vidcut_project::model::InsertEffect,
         /// The catalog id or name of an audio plugin when `effect` is
@@ -1245,7 +1245,7 @@ pub enum EditCommand {
     #[serde(rename = "insert.set")]
     InsertSet {
         /// The audio track (`A1`) or bus (`B1`).
-        track: String,
+        track: vidcut_project::model::TrackOrBus,
         /// The number of the insert, from 1.
         insert: usize,
         /// The switch. Off keeps the settings, and the sound passes as it
@@ -1273,7 +1273,7 @@ pub enum EditCommand {
     #[serde(rename = "insert.remove")]
     InsertRemove {
         /// The audio track (`A1`) or bus (`B1`).
-        track: String,
+        track: vidcut_project::model::TrackOrBus,
         /// The number of the insert, from 1.
         insert: usize,
     },
@@ -1282,13 +1282,13 @@ pub enum EditCommand {
     #[serde(rename = "insert.move")]
     InsertMove {
         /// The audio track (`A1`) or bus (`B1`).
-        track: String,
+        track: vidcut_project::model::TrackOrBus,
         /// The number of the insert, from 1.
         insert: usize,
         /// The track (`A2`) or bus (`B2`) that it goes to. Must match the
         /// kind of `track`. Left out, its own strip.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        to_track: Option<String>,
+        to_track: Option<vidcut_project::model::TrackOrBus>,
         /// The number that it takes there, from 1. Left out, after the
         /// last.
         #[serde(default, skip_serializing_if = "Option::is_none")]

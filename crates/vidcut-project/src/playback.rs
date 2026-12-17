@@ -46,9 +46,9 @@ pub struct Levels {
     pub strips: Vec<StripMeter>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StripMeter {
-    pub id: String,
+    pub id: crate::model::TrackOrBus,
     pub input: f32,
     pub output: f32,
     pub gr_db: [f32; 3],

@@ -248,7 +248,7 @@ pub(crate) struct Inspector {
     pub(super) watched: Option<(std::sync::Weak<Project>, Picked<ClipId>)>,
     pub(super) timeline: vidcut_project::model::TimelineSpace,
     pub(super) audio_track: Option<String>,
-    pub(super) mixer_seen: Vec<String>,
+    pub(super) mixer_seen: Vec<vidcut_project::model::Strip>,
     pub(super) pinned: Option<ClipId>,
     pub(super) looks: crate::inspector::looks::Looks,
     pub(super) isolation: crate::inspector::isolation::IsolationUi,

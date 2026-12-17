@@ -14,7 +14,7 @@ use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
     Clip, ClipAudio, ClipId, ClipSource, Clips, Compound, CompoundTarget, ElasticWave, MarkPart,
     Marker, MarkerId, Marks, NamedCompound, OpenCompound, Played, Project, Settings, Sheet, Timed,
-    TimelineId, Track, TrackClip, TrackKind, TrackView, Tracks, TransitionId, block_clip,
+    TimelineId, Track, TrackClip, TrackId, TrackKind, TrackView, Tracks, TransitionId, block_clip,
 };
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
 use vidcut_project::shared::SharedVec;
@@ -103,38 +103,38 @@ pub fn sound_tracks(whole: &Tracks) -> Tracks {
     kept(whole, TrackKind::Audio)
 }
 
-fn picture_target(p: &mut Project, sheet_id: &SheetId, lowest: usize, span: (i64, i64)) -> String {
+fn picture_target(p: &mut Project, sheet_id: &SheetId, lowest: usize, span: (i64, i64)) -> usize {
     if free(p.tracks(sheet_id).at(lowest), span) {
-        return p.tracks(sheet_id).at(lowest).place();
+        return lowest;
     }
-    tracks::insert_at(p, sheet_id, TrackKind::Video, lowest + 1)
+    tracks::insert_index(p, sheet_id, TrackKind::Video, lowest + 1)
 }
 
 fn sound_target(
     p: &mut Project,
     sheet_id: &SheetId,
-    lowest: Option<String>,
+    lowest: Option<TrackId>,
     span: (i64, i64),
-) -> String {
+) -> usize {
     let order = p.tracks_of(sheet_id, TrackKind::Audio);
     let from = lowest
         .and_then(|id| {
             order
                 .iter()
-                .position(|&i| p.tracks(sheet_id).at(i).place() == id)
+                .position(|&i| p.tracks(sheet_id).at(i).id == id)
         })
         .unwrap_or(0);
     if let Some(&i) = order.get(from)
         && free_below(p.tracks(sheet_id).at(i), span)
     {
-        return p.tracks(sheet_id).at(i).place();
+        return i;
     }
     match order[from..]
         .iter()
         .find(|&&i| free(p.tracks(sheet_id).at(i), span))
     {
-        Some(&i) => p.tracks(sheet_id).at(i).place(),
-        None => tracks::add_track(p, sheet_id, TrackKind::Audio),
+        Some(&i) => i,
+        None => tracks::add_index(p, sheet_id, TrackKind::Audio),
     }
 }
 
@@ -228,7 +228,7 @@ pub(crate) fn landed(
     for &id in &ids {
         let (ti, ci) = locate(p, sheet_id, id)?;
         blocks.push((
-            p.tracks(sheet_id).at(ti).place(),
+            p.tracks(sheet_id).at(ti).number() - 1,
             p.tracks_mut(sheet_id).clips_mut(ti).remove(ci),
         ));
     }
@@ -238,24 +238,22 @@ pub(crate) fn landed(
 pub(crate) fn spread_blocks(
     p: &mut Project,
     sheet_id: &SheetId,
-    blocks: Vec<(String, Timed)>,
+    blocks: Vec<(usize, Timed)>,
     src: &Source,
 ) -> Result<Vec<ClipId>> {
     let audio = p.tracks_of(sheet_id, TrackKind::Audio).len();
     let mut made = Vec::new();
-    for (track, block) in blocks {
+    for (slot_n, block) in blocks {
         let sound = match (block.video, src.video_only) {
             (true, true) => None,
-            (true, false) => Some(format!("A{}", &track[1..])),
-            (false, _) => Some(track.clone()),
+            _ => Some(slot_n),
         };
-        let picture = block.video.then_some(track);
-        let hosts = (picture.as_deref(), sound.as_deref());
+        let picture = block.video.then_some(slot_n);
         made.extend(spread(
             p,
             sheet_id,
             (block.view(), block.view()),
-            hosts,
+            (picture, sound),
             &[],
             Lay::OnEdit,
             &src.inner_tracks,
@@ -399,7 +397,7 @@ fn build(
         .tracks_of(sheet_id, TrackKind::Audio)
         .into_iter()
         .find(|&i| holds(p.tracks(sheet_id).at(i), ids))
-        .map(|i| p.tracks(sheet_id).at(i).place());
+        .map(|i| p.tracks(sheet_id).at(i).id);
     let mut whole = lift(p, sheet_id, ids, TrackKind::Video, span.0);
     whole.append(lift(p, sheet_id, ids, TrackKind::Audio, span.0));
     let (picture, sound) = (picture_tracks(&whole), sound_tracks(&whole));
@@ -412,7 +410,7 @@ fn build(
     }));
     let mut clips = Vec::new();
     let link = (!picture.is_empty() && !sound.is_empty()).then(|| p.free_link(sheet_id));
-    let mut put = |p: &mut Project, track: String, video: bool| {
+    let mut put = |p: &mut Project, ti: usize, video: bool| {
         let played = ClipSource::Timeline {
             id: cid,
             angle: None,
@@ -422,20 +420,18 @@ fn build(
         host.audio = (!video).then(|| ClipAudio::of(0));
         host.link = link;
         clips.push(host.id);
-        let mut t = p
-            .rows_mut(sheet_id, &track)
-            .expect("a track of the project");
-        t.clips().push(host);
-        t.clips().sort();
+        let mut row = p.tracks_mut(sheet_id).clips_mut(ti);
+        row.push(host);
+        row.sort();
     };
     if !picture.is_empty() {
         let lowest = lowest_picture.expect("a picture comes from a video track");
-        let track = picture_target(p, sheet_id, lowest, span);
-        put(p, track, true);
+        let ti = picture_target(p, sheet_id, lowest, span);
+        put(p, ti, true);
     }
     if !sound.is_empty() {
-        let track = sound_target(p, sheet_id, lowest_sound, span);
-        put(p, track, false);
+        let ti = sound_target(p, sheet_id, lowest_sound, span);
+        put(p, ti, false);
     }
     let fps = p.fps();
     let drop_frame = p.counts_drop_frame();
@@ -510,10 +506,6 @@ pub enum Lay {
     OnEdit,
 }
 
-fn slot(id: &str) -> usize {
-    id[1..].parse::<usize>().map_or(0, |n| n.saturating_sub(1))
-}
-
 fn target(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -533,7 +525,7 @@ fn target(
             let t = p.tracks(sheet_id).at(ti);
             let fits = free(t, span) || (host == Some(n) && free_below(t, span));
             if !fits {
-                tracks::insert_at(p, sheet_id, inner.kind, ti);
+                tracks::insert_index(p, sheet_id, inner.kind, ti);
             }
             !fits
         }
@@ -682,17 +674,17 @@ pub fn unnest(
     for &x in &parts {
         let (ti, ci) = locate(p, sheet_id, x)?;
         hosts.push((
-            p.tracks(sheet_id).at(ti).place(),
+            p.tracks(sheet_id).at(ti).number() - 1,
             p.tracks_mut(sheet_id).clips_mut(ti).remove(ci),
         ));
     }
     let lead = hosts.iter().find(|(_, c)| c.video).unwrap_or(&hosts[0]);
     let block = lead.1.clone();
-    let picture = hosts.iter().find(|(_, c)| c.video).map(|(t, _)| t.as_str());
-    let audio_hosts: Vec<(&str, Timed<&Clip>)> = hosts
+    let picture = hosts.iter().find(|(_, c)| c.video).map(|&(t, _)| t);
+    let audio_hosts: Vec<(usize, Timed<&Clip>)> = hosts
         .iter()
         .filter(|(_, c)| !c.video)
-        .map(|(t, c)| (t.as_str(), c.view()))
+        .map(|(t, c)| (*t, c.view()))
         .collect();
     let heard = audio_hosts
         .first()
@@ -701,7 +693,7 @@ pub fn unnest(
         p,
         sheet_id,
         (block.view(), heard.view()),
-        (picture, audio_hosts.first().map(|(t, _)| *t)),
+        (picture, audio_hosts.first().map(|&(t, _)| t)),
         &audio_hosts,
         lay,
         &BTreeMap::new(),
@@ -764,10 +756,10 @@ fn spread(
     p: &mut Project,
     sheet_id: &SheetId,
     (block, heard): (Timed<&Clip>, Timed<&Clip>),
-    (picture, sound): (Option<&str>, Option<&str>),
-    audio_hosts: &[(&str, Timed<&Clip>)],
+    (picture, sound): (Option<usize>, Option<usize>),
+    audio_hosts: &[(usize, Timed<&Clip>)],
     lay: Lay,
-    inner_tracks: &BTreeMap<String, Option<String>>,
+    inner_tracks: &BTreeMap<(TrackKind, usize), Option<usize>>,
 ) -> Result<Vec<ClipId>> {
     let cid = block.compound().expect("a compound clip");
     let mut k = p.played(cid).expect("compound exists").owned(p);
@@ -791,12 +783,11 @@ fn spread(
                 if !shows(inner, &shown, inner_frames) {
                     continue;
                 }
-                let n = slot(base);
                 let ti = target(
                     p,
                     sheet_id,
                     inner,
-                    (n, Some(n)),
+                    (base, Some(base)),
                     (block.start, block.end()),
                     lay,
                 )?;
@@ -811,9 +802,8 @@ fn spread(
                 );
             }
         }
-        for &(base, host) in audio_hosts {
+        for &(own, host) in audio_hosts {
             let played = pieces(host.heard().view());
-            let own = slot(base);
             let mut next_slot = own;
             for inner in k
                 .sheet
@@ -864,14 +854,14 @@ fn spread(
             if !shows(inner, parts, inner_frames) {
                 continue;
             }
-            let (number, place) = match k.multicam {
-                true => (1, format!("{}1", inner.kind.letter())),
-                false => (inner.number(), inner.place()),
+            let number = match k.multicam {
+                true => 1,
+                false => inner.number(),
             };
-            let n = match (inner_tracks.get(&place), base) {
+            let n = match (inner_tracks.get(&(inner.kind, number)), base) {
                 (Some(None), _) | (None, None) => continue,
-                (Some(Some(to)), _) => slot(to),
-                (None, Some(base)) => slot(base) + number - 1,
+                (Some(Some(to)), _) => *to,
+                (None, Some(base)) => base + number - 1,
             };
             if !taken.insert((inner.kind == TrackKind::Video, n)) {
                 return Err(Error::invalid(format!(
@@ -881,7 +871,7 @@ fn spread(
                     n + 1
                 )));
             }
-            let at = (n, base.map(slot));
+            let at = (n, base);
             let ti = target(p, sheet_id, inner, at, (host.start, host.end()), lay)?;
             put_back(
                 p,
@@ -959,7 +949,7 @@ fn spread_subtitles(
         let mut fresh_track = false;
         let si = if next_slot >= p.subtitles(sheet_id).len() {
             while p.subtitles(sheet_id).len() <= next_slot {
-                super::subtitles::add_track(p, sheet_id, None)?;
+                super::subtitles::add_index(p, sheet_id, None)?;
                 p.subtitles_mut(sheet_id)?.last_mut().expect("added").shown = false;
             }
             let t = &mut p.subtitles_mut(sheet_id)?[next_slot];

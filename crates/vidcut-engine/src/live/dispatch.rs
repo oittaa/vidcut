@@ -24,8 +24,10 @@ use super::player;
 use super::*;
 use vidcut_project::lookup;
 
-pub(super) fn inspector_track_target(track: Option<String>) -> Option<String> {
-    track.filter(|t| !t.is_empty())
+pub(super) fn inspector_track_target(
+    track: Option<vidcut_project::model::TrackOrBus>,
+) -> Option<String> {
+    track.map(|t| t.to_string()).filter(|t| !t.is_empty())
 }
 
 fn set_layout_prefs(locked: Option<bool>, active: Option<String>) -> Result<()> {
@@ -409,25 +411,26 @@ impl Live {
             }
             Request::Window(WindowCommand::PlayerState {}) => Step::Now(Ok(self.state_response())),
             Request::Sound(SoundCommand::MixerPreview { strip, volume_db }) => {
-                let bus = vidcut_project::model::Bus::number_of(&strip).is_some();
-                let vca = vidcut_project::model::Vca::number_of(&strip).is_some();
-                let heard = match (bus, vca) {
-                    (true, _) => self.player.preview_bus(&strip, volume_db),
-                    (_, true) => self.preview_vca(&strip, volume_db),
-                    _ => self.player.preview_fader(&strip, volume_db),
+                use vidcut_project::model::Strip;
+                let heard = match &strip {
+                    Strip::Bus(id) => self.player.preview_bus(*id, volume_db),
+                    Strip::Vca(id) => self.preview_vca(*id, volume_db),
+                    Strip::Track(name) => self.player.preview_fader(name, volume_db),
                 };
                 match heard {
                     None => Step::Now(Ok(answer(json!({ "live": false })))),
                     Some(true) => Step::Now(Ok(answer(json!({ "live": true })))),
-                    Some(false) if bus => Step::Now(Err(Error::not_found(format!(
-                        "the timeline has no bus {strip}"
-                    )))),
-                    Some(false) if vca => Step::Now(Err(Error::not_found(format!(
-                        "the timeline has no {strip}"
-                    )))),
-                    Some(false) => Step::Now(Err(Error::media(format!(
-                        "{strip} has no sound in the timeline's mix"
-                    )))),
+                    Some(false) => match &strip {
+                        Strip::Bus(id) => Step::Now(Err(Error::not_found(format!(
+                            "the timeline has no bus {id}"
+                        )))),
+                        Strip::Vca(id) => {
+                            Step::Now(Err(Error::not_found(format!("the timeline has no {id}"))))
+                        }
+                        Strip::Track(name) => Step::Now(Err(Error::media(format!(
+                            "{name} has no sound in the timeline's mix"
+                        )))),
+                    },
                 }
             }
             Request::Sound(SoundCommand::LoudnessGet {}) => Step::Now(Ok(self.loudness_response())),
@@ -772,7 +775,7 @@ impl Live {
                 track,
                 ..
             }) => match track {
-                Some(t) => self.gui_change(vec![GuiChange::Equalizer(t)], |s| json!(s)),
+                Some(t) => self.gui_change(vec![GuiChange::Equalizer(t.to_string())], |s| json!(s)),
                 None => Step::Now(Err(Error::usage("give the track of the equalizer"))),
             },
             Request::Window(WindowCommand::GuiShow {
@@ -790,7 +793,9 @@ impl Live {
                 track,
                 ..
             }) => match track {
-                Some(t) => self.gui_change(vec![GuiChange::PathSettings(t)], |s| json!(s)),
+                Some(t) => {
+                    self.gui_change(vec![GuiChange::PathSettings(t.to_string())], |s| json!(s))
+                }
                 None => Step::Now(Err(Error::usage("give the track of Path Settings"))),
             },
             Request::Window(WindowCommand::GuiShow {
@@ -814,7 +819,7 @@ impl Live {
                 track,
                 ..
             }) => match track {
-                Some(t) => self.gui_change(vec![GuiChange::Leveler(t)], |s| json!(s)),
+                Some(t) => self.gui_change(vec![GuiChange::Leveler(t.to_string())], |s| json!(s)),
                 None => Step::Now(Err(Error::usage("give the track of the Dialogue Leveler"))),
             },
             Request::Window(WindowCommand::GuiShow {

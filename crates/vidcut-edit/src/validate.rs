@@ -730,11 +730,11 @@ fn heads(p: &Project, sheet_id: &SheetId, v: &mut Vec<String>) {
             && let Err(e) = vidcut_project::dynamics::checked_bus_strip(
                 tracks,
                 &buses,
-                &b.id(),
+                b.id,
                 d.sidechain.source.as_ref(),
             )
         {
-            v.push(format!("bus {}: {}", b.id(), e.message));
+            v.push(format!("bus {}: {}", b.id, e.message));
         }
     }
     for (i, t) in tracks.iter().enumerate() {
@@ -758,7 +758,7 @@ fn heads(p: &Project, sheet_id: &SheetId, v: &mut Vec<String>) {
         {
             v.push(format!("track {id}: {why}"));
         }
-        if let Some(vca) = &t.vca
+        if let Some(vca) = t.vca
             && vidcut_project::model::Vca::position(p.vcas(), vca).is_none()
         {
             v.push(format!(
@@ -784,7 +784,12 @@ fn heads(p: &Project, sheet_id: &SheetId, v: &mut Vec<String>) {
             v.push(format!("video track {id} has layers"));
         }
     }
-    if p.compound_path.is_empty() && p.track(sheet_id, "V1").is_none() {
+    if p.compound_path.is_empty()
+        && !p
+            .tracks(sheet_id)
+            .iter()
+            .any(|t| t.kind == TrackKind::Video)
+    {
         v.push("no track V1".into());
     }
     if let (Some(i), Some(o)) = (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out)

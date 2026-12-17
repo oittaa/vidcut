@@ -13,7 +13,9 @@ use vidcut_project::dynamics::{
     self, EXPANDER_ATTACK_MS, EXPANDER_RATIO, EXPANDER_THRESHOLD_DB, LIMITER_ATTACK_MS,
     LIMITER_THRESHOLD_DB, MAKEUP_DB, RANGE_DB, steady_db_kind,
 };
-use vidcut_project::model::{Bus, Project, Sidechain, TrackDynamics, TrackFormat, TrackView};
+use vidcut_project::model::{
+    Bus, Project, Sidechain, TrackDynamics, TrackFormat, TrackOrBus, TrackView,
+};
 use vidcut_settings::dynamics::{self as dynamics_presets, DynamicsUserPreset};
 
 use super::compressor::{compressor_rows, value_row, value_row_if};
@@ -31,11 +33,11 @@ const METER_FLOOR_DB: f32 = -50.0;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct TrackDynamicsUi {
-    open: Option<String>,
-    draft: Option<Draft<TrackDynamics<String>, String>>,
+    open: Option<TrackOrBus>,
+    draft: Option<Draft<TrackDynamics<TrackOrBus>, TrackOrBus>>,
     users: Vec<DynamicsUserPreset>,
     save_prompt: Option<(String, bool)>,
-    confirm_replace: Option<(String, TrackDynamics<String>)>,
+    confirm_replace: Option<(String, TrackDynamics<TrackOrBus>)>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -57,7 +59,11 @@ fn fields(from: &impl Serialize, to: &impl Serialize) -> Option<Value> {
     (!set.is_empty()).then_some(Value::Object(set))
 }
 
-fn change(from: &TrackDynamics<String>, to: &TrackDynamics<String>, bus: bool) -> Option<Value> {
+fn change(
+    from: &TrackDynamics<TrackOrBus>,
+    to: &TrackDynamics<TrackOrBus>,
+    bus: bool,
+) -> Option<Value> {
     let mut set = json!({ "on": to.on });
     if !bus && let Some(changed) = fields(&from.expander, &to.expander) {
         set["expander"] = changed;
@@ -253,7 +259,7 @@ fn module_switch(ui: &mut egui::Ui, on: &mut bool) {
     });
 }
 
-fn expander_column(ui: &mut egui::Ui, d: &mut TrackDynamics<String>, enabled: bool) -> bool {
+fn expander_column(ui: &mut egui::Ui, d: &mut TrackDynamics<TrackOrBus>, enabled: bool) -> bool {
     let e = &mut d.expander;
     let mut held = false;
     ui.add_enabled_ui(enabled, |ui| {
@@ -312,24 +318,24 @@ fn expander_column(ui: &mut egui::Ui, d: &mut TrackDynamics<String>, enabled: bo
 }
 
 struct SidechainSources {
-    tracks: Vec<(String, String)>,
-    buses: Vec<(String, String)>,
+    tracks: Vec<(TrackOrBus, String)>,
+    buses: Vec<(TrackOrBus, String)>,
 }
 
 impl SidechainSources {
-    fn name(&self, id: Option<&str>) -> &str {
+    fn name(&self, id: Option<&TrackOrBus>) -> &str {
         self.tracks
             .iter()
             .chain(&self.buses)
-            .find(|(s, _)| Some(s.as_str()) == id)
+            .find(|(s, _)| Some(s) == id)
             .map_or("--", |(_, name)| name.as_str())
     }
 }
 
-fn sidechain_rows(ui: &mut egui::Ui, c: &mut Sidechain<String>, sources: &SidechainSources) {
+fn sidechain_rows(ui: &mut egui::Ui, c: &mut Sidechain<TrackOrBus>, sources: &SidechainSources) {
     dialog::row(ui, "Source", |ui| {
         egui::ComboBox::from_id_salt("track-dynamics-source")
-            .selected_text(sources.name(c.source.as_deref()))
+            .selected_text(sources.name(c.source.as_ref()))
             .show_ui(ui, |ui| {
                 if ui.selectable_label(c.source.is_none(), "--").clicked() {
                     (c.source, c.on) = (None, false);
@@ -358,7 +364,7 @@ fn sidechain_rows(ui: &mut egui::Ui, c: &mut Sidechain<String>, sources: &Sidech
 
 fn compressor_column(
     ui: &mut egui::Ui,
-    d: &mut TrackDynamics<String>,
+    d: &mut TrackDynamics<TrackOrBus>,
     sources: &SidechainSources,
 ) -> bool {
     let c = &mut d.compressor;
@@ -381,7 +387,7 @@ enum PresetAction {
 
 fn preset_row(
     ui: &mut egui::Ui,
-    d: &mut TrackDynamics<String>,
+    d: &mut TrackDynamics<TrackOrBus>,
     users: &[DynamicsUserPreset],
     bus: bool,
 ) -> PresetAction {
@@ -437,7 +443,7 @@ fn preset_row(
     action
 }
 
-fn limiter_column(ui: &mut egui::Ui, d: &mut TrackDynamics<String>) -> bool {
+fn limiter_column(ui: &mut egui::Ui, d: &mut TrackDynamics<TrackOrBus>) -> bool {
     let l = &mut d.limiter;
     let mut held = false;
     ui.label(dim("Limiter"));
@@ -471,26 +477,29 @@ fn limiter_column(ui: &mut egui::Ui, d: &mut TrackDynamics<String>) -> bool {
 fn stored(
     p: &Project,
     sheet_id: &SheetId,
-    id: &str,
-) -> Option<(TrackDynamics<String>, String, bool)> {
+    id: &TrackOrBus,
+) -> Option<(TrackDynamics<TrackOrBus>, String, bool)> {
     let tracks = p.tracks(sheet_id);
     let named =
         |d: Option<&TrackDynamics>| d.map_or_else(dynamics::first, |d| tracks.write_dynamics(d));
-    if let Some(b) = p.bus(id) {
-        let mut d = named(b.dynamics.as_ref());
-        d.expander.on = false;
-        return Some((d, b.name.clone(), true));
+    match id {
+        TrackOrBus::Bus(bus) => {
+            let b = p.bus(*bus)?;
+            let mut d = named(b.dynamics.as_ref());
+            d.expander.on = false;
+            Some((d, b.name, true))
+        }
+        TrackOrBus::Track(name) => p.track(sheet_id, name).filter(|t| t.has_sound()).map(|t| {
+            (
+                named(t.dynamics.as_ref()),
+                t.name.clone().unwrap_or_else(|| t.place()),
+                false,
+            )
+        }),
     }
-    p.track(sheet_id, id).filter(|t| t.has_sound()).map(|t| {
-        (
-            named(t.dynamics.as_ref()),
-            t.name.clone().unwrap_or_else(|| t.place()),
-            false,
-        )
-    })
 }
 
-fn reset(stored: &TrackDynamics<String>) -> TrackDynamics<String> {
+fn reset(stored: &TrackDynamics<TrackOrBus>) -> TrackDynamics<TrackOrBus> {
     TrackDynamics {
         sidechain: Sidechain {
             on: false,
@@ -500,18 +509,24 @@ fn reset(stored: &TrackDynamics<String>) -> TrackDynamics<String> {
     }
 }
 
-fn sources(p: &Project, sheet_id: &SheetId, id: &str, bus: bool) -> SidechainSources {
+fn sources(p: &Project, sheet_id: &SheetId, id: &TrackOrBus) -> SidechainSources {
+    let own_bus = id.bus();
     let tracks = p
         .tracks(sheet_id)
         .iter()
-        .filter(|t| t.has_sound() && (bus || t.place() != id))
-        .map(|t| (t.place(), t.name.clone().unwrap_or_else(|| t.place())))
+        .filter(|t| t.has_sound() && &TrackOrBus::Track(t.place()) != id)
+        .map(|t| {
+            (
+                TrackOrBus::Track(t.place()),
+                t.name.clone().unwrap_or_else(|| t.place()),
+            )
+        })
         .collect();
-    let buses = if bus {
+    let buses = if own_bus.is_some() {
         p.buses()
             .iter()
-            .filter(|b| b.id() != id)
-            .map(|b| (b.id(), b.name.clone()))
+            .filter(|b| Some(b.id) != own_bus)
+            .map(|b| (TrackOrBus::Bus(b.id), b.name.clone()))
             .collect()
     } else {
         Vec::new()
@@ -520,19 +535,26 @@ fn sources(p: &Project, sheet_id: &SheetId, id: &str, bus: bool) -> SidechainSou
 }
 
 impl Workspace {
-    pub(crate) fn open_track_dynamics(&mut self, id: &str) -> Result<(), String> {
+    pub(crate) fn open_track_dynamics(&mut self, id: &TrackOrBus) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
-        if p.bus(id).is_none() {
-            let t = p
-                .track(&p.open_sheet(), id)
-                .ok_or_else(|| format!("no track or bus {id}"))?;
-            if !t.has_sound() {
-                return Err(format!("{id} has no sound"));
+        match id {
+            TrackOrBus::Bus(bus) => {
+                if p.bus(*bus).is_none() {
+                    return Err(format!("no track or bus {bus}"));
+                }
+            }
+            TrackOrBus::Track(name) => {
+                let t = p
+                    .track(&p.open_sheet(), name)
+                    .ok_or_else(|| format!("no track or bus {name}"))?;
+                if !t.has_sound() {
+                    return Err(format!("{name} has no sound"));
+                }
             }
         }
         let users = dynamics_presets::list_user_presets(&dynamics_presets::presets_dir());
         self.sound.track_dynamics = TrackDynamicsUi {
-            open: Some(id.to_string()),
+            open: Some(id.clone()),
             users,
             ..TrackDynamicsUi::default()
         };
@@ -548,7 +570,7 @@ impl Workspace {
             plot(ui, rect, &d, false);
             let r = r.on_hover_text("Dynamics: Click To Bypass, Double-Click To Open");
             if r.double_clicked() {
-                let _ = self.open_track_dynamics(&t.place());
+                let _ = self.open_track_dynamics(&TrackOrBus::Track(t.place()));
             } else if r.clicked() {
                 self.send(
                     "track.set",
@@ -559,7 +581,6 @@ impl Workspace {
     }
 
     pub(super) fn bus_dynamics_controls(&mut self, ui: &mut egui::Ui, b: &Bus) {
-        let id = b.id();
         let d = b.dynamics.clone().unwrap_or_else(dynamics::first);
         ui.horizontal(|ui| {
             ui.label("DY");
@@ -568,14 +589,22 @@ impl Workspace {
             plot(ui, rect, &d, true);
             let r = r.on_hover_text("Dynamics: Click To Bypass, Double-Click To Open");
             if r.double_clicked() {
-                let _ = self.open_track_dynamics(&id);
+                let _ = self.open_track_dynamics(&TrackOrBus::Bus(b.id));
             } else if r.clicked() {
-                self.send("bus.set", json!({ "bus": id, "dynamics": { "on": !d.on } }));
+                self.send(
+                    "bus.set",
+                    json!({ "bus": b.id, "dynamics": { "on": !d.on } }),
+                );
             }
         });
     }
 
-    fn live_dynamics_meters(&self, p: &Project, id: &str, source: Option<&str>) -> MeterView {
+    fn live_dynamics_meters(
+        &self,
+        p: &Project,
+        id: &TrackOrBus,
+        source: Option<&TrackOrBus>,
+    ) -> MeterView {
         let Some(levels) = self
             .sound
             .levels
@@ -584,7 +613,7 @@ impl Workspace {
         else {
             return MeterView::default();
         };
-        let own = levels.strips.iter().find(|s| s.id == id);
+        let own = levels.strips.iter().find(|s| &s.id == id);
         let mut out = MeterView {
             input: own.map_or(0.0, |s| s.input),
             output: own.map_or(0.0, |s| s.output),
@@ -593,9 +622,12 @@ impl Workspace {
         };
         if out.sidechain == 0.0
             && let Some(src) = source
-            && let Some(m) = levels.strips.iter().find(|s| s.id == src)
+            && let Some(m) = levels.strips.iter().find(|s| &s.id == src)
         {
-            let stereo_bus = p.bus(src).is_some_and(|b| b.format == TrackFormat::Stereo);
+            let stereo_bus = src
+                .bus()
+                .and_then(|b| p.bus(b))
+                .is_some_and(|b| b.format == TrackFormat::Stereo);
             out.sidechain = if stereo_bus {
                 m.post_fader_left
             } else {
@@ -625,9 +657,9 @@ impl Workspace {
             .as_ref()
             .map_or_else(|| stored.clone(), |d| d.to.clone());
         let mut d = shown.clone();
-        let sources = sources(&p, sheet_id, &id, bus);
+        let sources = sources(&p, sheet_id, &id);
         let users = self.sound.track_dynamics.users.clone();
-        let meters = self.live_dynamics_meters(&p, &id, d.sidechain.source.as_deref());
+        let meters = self.live_dynamics_meters(&p, &id, d.sidechain.source.as_ref());
         let mut open = true;
         let (mut held, mut reset_clicked, mut close) = (false, false, false);
         let mut preset_action = PresetAction::None;
@@ -746,12 +778,13 @@ impl Workspace {
             }
         };
         let now = Some(Instant::now());
-        let draft_of = |from: TrackDynamics<String>, to: TrackDynamics<String>, since| Draft {
-            owners: vec![id.clone()],
-            from,
-            to,
-            since,
-        };
+        let draft_of =
+            |from: TrackDynamics<TrackOrBus>, to: TrackDynamics<TrackOrBus>, since| Draft {
+                owners: vec![id.clone()],
+                from,
+                to,
+                since,
+            };
         self.sound.track_dynamics.draft = if reset_clicked {
             let to = reset(&stored);
             let set = match to.sidechain.source {

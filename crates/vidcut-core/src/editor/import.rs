@@ -361,7 +361,7 @@ pub(super) struct Joined<'a> {
     groups: HashMap<ColorGroupId, ColorGroupId>,
     compounds: HashMap<String, TimelineId>,
     nested: HashMap<TimelineId, &'a Timeline>,
-    strips: Strips<String>,
+    strips: Strips<vidcut_project::model::TrackOrBus>,
     clips: HashMap<ClipId, ClipId>,
     unshared: bool,
     lost: BTreeSet<&'static str>,
@@ -586,7 +586,7 @@ impl<'a> Joined<'a> {
     fn dress(
         &mut self,
         p: &mut Project,
-        (id, named): (TimelineId, Strips<String>),
+        (id, named): (TimelineId, Strips<vidcut_project::model::TrackOrBus>),
         source: &Timeline,
         (from, to): (Rational, Rational),
     ) {
@@ -1691,7 +1691,8 @@ impl Routes {
 
 fn ensure_tracks(p: &mut Project, sheet_id: &SheetId, t: &otio::Imported) -> Result<()> {
     for s in &t.tracks {
-        ops::ensure_track(p, sheet_id, &s.id)?;
+        let slot = super::resolve::parse_track_slot(&s.id)?;
+        ops::ensure_track(p, sheet_id, slot);
     }
     Ok(())
 }
@@ -1712,11 +1713,12 @@ pub(super) fn add_tracks(
             let mut head = s.clone();
             let duck = head.duck.take().map(|d| tracks.kept_duck(d));
             let dynamics = head.dynamics.take().map(|d| tracks.kept_dynamics(d));
-            let mut head = head.with_refs(tracks.at(at).id, duck, dynamics);
-            let mut track = p.tracks_mut(sheet_id).track_mut(at);
-            head.vca = head.vca.filter(|v| Vca::position(&vcas, v).is_some());
-            head.outputs.retain(|o| Bus::position(&buses, o).is_some());
+            head.outputs
+                .retain(|&id| Bus::position(&buses, id).is_some());
             let sends = std::mem::take(&mut head.sends);
+            head.vca = head.vca.filter(|&id| Vca::position(&vcas, id).is_some());
+            let head = head.with_refs(tracks.at(at).id, duck, dynamics);
+            let mut track = p.tracks_mut(sheet_id).track_mut(at);
             track.set_head(head);
             for send in sends {
                 track.sends.push(send);

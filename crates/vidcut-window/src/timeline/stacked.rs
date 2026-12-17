@@ -10,7 +10,9 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use serde_json::json;
 use vidcut_commands::{GuiPanel, Page, Request, StackedTimelineAction, TimelineCommand};
-use vidcut_project::model::{ClipId, Project, SheetKey, TimelineId, TrackClip, TrackView};
+use vidcut_project::model::{
+    ClipId, Project, SheetKey, TimelineId, TrackClip, TrackKind, TrackSlot, TrackView,
+};
 
 use super::board::Shown;
 use super::geometry::{Heights, Hit, NEW_TRACK_STRIP, Rows, SNAP_PX, Scale, Snap, hit_rows};
@@ -573,12 +575,16 @@ pub(super) fn shift_track_clips(clips: &mut [TrackClip], from_lead: TrackRef, to
     if delta == 0 {
         return;
     }
+    let kind = match to_lead.audio {
+        true => TrackKind::Audio,
+        false => TrackKind::Video,
+    };
     for tc in clips.iter_mut() {
-        if let Some(mut tr) = TrackRef::of(&tc.track)
-            && tr.audio == to_lead.audio
+        if tc.track.kind == kind
+            && let Some(slot) =
+                TrackSlot::new(kind, (tc.track.number as i32 + delta).max(1) as usize)
         {
-            tr.n = (i32::from(tr.n) + delta).max(1) as u16;
-            tc.track = tr.id();
+            tc.track = slot;
         }
     }
 }
@@ -2448,12 +2454,12 @@ mod tests {
         .expect("clip json");
         let mut clips = vec![
             TrackClip {
-                track: "V1".into(),
+                track: TrackSlot::MAIN,
                 clip: clip.clone(),
                 automation: Default::default(),
             },
             TrackClip {
-                track: "A1".into(),
+                track: TrackSlot::new(TrackKind::Audio, 1).unwrap(),
                 clip,
                 automation: Default::default(),
             },
@@ -2463,8 +2469,8 @@ mod tests {
             TrackRef { audio: false, n: 1 },
             TrackRef { audio: false, n: 3 },
         );
-        assert_eq!(clips[0].track, "V3");
-        assert_eq!(clips[1].track, "A1");
+        assert_eq!(clips[0].track, TrackSlot::new(TrackKind::Video, 3).unwrap());
+        assert_eq!(clips[1].track, TrackSlot::new(TrackKind::Audio, 1).unwrap());
     }
 
     #[test]

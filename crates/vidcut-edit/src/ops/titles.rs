@@ -5,7 +5,7 @@ use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ClipId, ClipSource, EffectKeys, KeyHolder, Keyframe, LowerThirdLine, Picture, PositionHandles,
     Project, SubtitleBackground, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleShadow,
-    TitleShape, TitleStyle, TrackKind, TrackView, block_clip,
+    TitleShape, TitleStyle, TrackKind, TrackSlot, TrackView, block_clip,
 };
 use vidcut_settings::looks::TitleLook;
 
@@ -311,7 +311,7 @@ pub(crate) fn faded(
 pub fn add(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: Option<&str>,
+    track: Option<TrackSlot>,
     start: i64,
     duration: i64,
     title: &Title,
@@ -336,7 +336,7 @@ pub fn add(
 pub fn add_adjustment(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: Option<&str>,
+    track: Option<TrackSlot>,
     start: i64,
     duration: i64,
     gap: bool,
@@ -355,7 +355,7 @@ pub(super) fn add_block(
     p: &mut Project,
     sheet_id: &SheetId,
     what: &str,
-    track: Option<&str>,
+    track: Option<TrackSlot>,
     (start, duration, gap): (i64, i64, bool),
     source: ClipSource,
 ) -> Result<(ClipId, String)> {
@@ -367,11 +367,11 @@ pub(super) fn add_block(
     }
     let end = start + duration;
     let ti = match track {
-        Some(id) => {
-            let ti = tracks::resolve(p, sheet_id, id)?;
+        Some(slot) => {
+            let ti = tracks::resolve(p, sheet_id, slot)?;
             if p.tracks(sheet_id).at(ti).kind != TrackKind::Video {
                 return Err(Error::invalid(format!(
-                    "{what} goes on a video track, not {id}"
+                    "{what} goes on a video track, not {slot}"
                 )));
             }
             ti

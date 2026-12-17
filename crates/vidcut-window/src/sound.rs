@@ -19,6 +19,7 @@ use crate::bridge::{GuiChange, GuiState};
 use eframe::egui;
 use vidcut_commands::GuiPanel;
 use vidcut_project::automation::Param;
+use vidcut_project::model::{Strip, TrackOrVca};
 use vidcut_project::playback::Levels;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo};
 
@@ -135,14 +136,14 @@ impl SoundUi {
 
     pub(crate) fn record(
         &mut self,
-        (source, track, param): (egui::Id, &str, Param),
+        (source, track, param): (egui::Id, &TrackOrVca, Param),
         now: i64,
         value: Option<f64>,
     ) {
         self.recording.hold(source, track, param, now, value);
     }
 
-    pub(crate) fn record_click(&mut self, track: &str, param: Param, now: i64, value: f64) {
+    pub(crate) fn record_click(&mut self, track: &TrackOrVca, param: Param, now: i64, value: f64) {
         self.recording.click(track, param, now, value);
     }
 
@@ -154,7 +155,7 @@ impl SoundUi {
         self.mixer.copied_effect = Some(effect);
     }
 
-    pub(crate) fn selected_tracks(&self) -> &[String] {
+    pub(crate) fn selected_tracks(&self) -> &[Strip] {
         &self.mixer.selected
     }
 

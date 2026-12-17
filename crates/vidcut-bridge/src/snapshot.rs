@@ -438,7 +438,7 @@ pub struct Snapshot {
     pub copied_clip: Option<Arc<CopiedClip>>,
     pub key_clipboard: usize,
     pub automation_clipboard: Option<(
-        String,
+        vidcut_project::model::TrackOrVca,
         vidcut_project::automation::Param,
         Vec<vidcut_project::automation::Param>,
     )>,

@@ -7,7 +7,7 @@ use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
-use vidcut_project::model::{AudioPlugin, ClipId, Insert, PluginFormat, Project};
+use vidcut_project::model::{AudioPlugin, ClipId, Insert, PluginFormat, Project, TrackOrBus};
 use vidcut_project::plugins::{CATEGORIES, PluginCatalog, PluginInfo, PluginParamInfo};
 use vidcut_settings::preferences::AudioPluginPrefs;
 
@@ -128,7 +128,7 @@ impl PluginsUi {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PluginTarget {
     Clip { clip: ClipId, index: usize },
-    Insert { track: String, n: usize },
+    Insert { track: TrackOrBus, n: usize },
 }
 
 pub(super) struct PluginDialog {
@@ -388,15 +388,15 @@ impl PluginDialog {
                 .clip(sheet_id, *clip)
                 .and_then(|c| c.clip.audio.as_ref())
                 .and_then(|a| a.plugins.get(*index)),
-            PluginTarget::Insert { track, n } => p
-                .track(sheet_id, track)
-                .map(|t| t.head.inserts.as_slice())
-                .or_else(|| p.stored_bus(track).map(|b| b.inserts.as_slice()))
-                .and_then(|list| n.checked_sub(1).and_then(|k| list.get(k)))
-                .and_then(|i| match i {
-                    Insert::Plugin(plug) => Some(plug),
-                    _ => None,
-                }),
+            PluginTarget::Insert { track, n } => match track {
+                TrackOrBus::Track(id) => p.track(sheet_id, id).map(|t| t.head.inserts.as_slice()),
+                TrackOrBus::Bus(id) => p.stored_bus(*id).map(|b| b.inserts.as_slice()),
+            }
+            .and_then(|list| n.checked_sub(1).and_then(|k| list.get(k)))
+            .and_then(|i| match i {
+                Insert::Plugin(plug) => Some(plug),
+                _ => None,
+            }),
         }
     }
 
@@ -864,17 +864,14 @@ impl crate::sound::SoundUi {
 
     pub(super) fn open_insert_plugin(
         &mut self,
-        track: &str,
+        track: TrackOrBus,
         n: usize,
         spec: AudioPlugin,
         sample_rate: u32,
         channels: u16,
         native: Option<bool>,
     ) {
-        let target = PluginTarget::Insert {
-            track: track.to_string(),
-            n,
-        };
+        let target = PluginTarget::Insert { track, n };
         if let Some(d) = self.plugin.as_mut()
             && d.target == target
             && d.same_plugin(&spec)
@@ -934,7 +931,7 @@ mod tests {
     fn plugin_paste_settings_replaces_same_plugin_and_rejects_mismatch() {
         let mut dst = dialog_for(
             PluginTarget::Insert {
-                track: "A2".into(),
+                track: TrackOrBus::Track("A2".into()),
                 n: 1,
             },
             "com.example.eq",

@@ -4437,15 +4437,15 @@ fn bus_text(b: &Bus) -> String {
 }
 
 fn output_track(ui: &mut egui::Ui, i: usize, t: &mut OutputTrack, buses: &[Bus]) {
-    let bus = Bus::position(buses, &t.bus).map(|k| &buses[k]);
+    let bus = Bus::position(buses, t.bus).map(|k| &buses[k]);
     egui::ComboBox::from_id_salt(("export-output-track", i))
-        .selected_text(bus.map_or_else(|| t.bus.clone(), bus_text))
+        .selected_text(bus.map_or_else(|| t.bus.to_string(), bus_text))
         .show_ui(ui, |ui| {
             for b in buses {
-                ui.selectable_value(&mut t.bus, b.id(), bus_text(b));
+                ui.selectable_value(&mut t.bus, b.id, bus_text(b));
             }
         });
-    let bus = Bus::position(buses, &t.bus).map(|k| &buses[k]);
+    let bus = Bus::position(buses, t.bus).map(|k| &buses[k]);
     let all = bus.map_or(0, |b| b.format.channels());
     let all = u16::try_from(all).unwrap_or(u16::MAX);
     egui::ComboBox::from_id_salt(("export-output-channels", i))
@@ -4944,7 +4944,7 @@ mod tests {
         super::fit_codecs(&mut s);
         let tracks = s.audio.unwrap().tracks;
         assert_eq!(
-            tracks.iter().map(|t| t.bus.as_str()).collect::<Vec<_>>(),
+            tracks.iter().map(|t| t.bus.to_string()).collect::<Vec<_>>(),
             ["B2"]
         );
     }

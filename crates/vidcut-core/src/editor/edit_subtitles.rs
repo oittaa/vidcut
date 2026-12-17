@@ -93,7 +93,11 @@ pub(super) fn try_edit(
                     .as_ref()
                     .map(|t| resolve(p, sheet_id, t, playhead))
                     .transpose()?;
-                ops::subtitles::move_cues(p, sheet_id, &ids, by, to, track.as_deref())?;
+                let dest = track
+                    .as_deref()
+                    .map(|t| resolve_subtitle_track(p, sheet_id, t))
+                    .transpose()?;
+                ops::subtitles::move_cues(p, sheet_id, &ids, by, to, dest)?;
                 Value::Null
             }
             Request::Subtitles(SubtitlesCommand::SubtitlesRemove { cues }) => {
@@ -139,15 +143,12 @@ pub(super) fn try_edit(
                     .map(|t| resolve(p, sheet_id, t, playhead))
                     .transpose()?;
                 let mut warnings = read.warnings.clone();
-                let placed = ops::subtitles::import(
-                    p,
-                    sheet_id,
-                    read,
-                    track.as_deref(),
-                    at,
-                    *timecode,
-                    *time_base,
-                )?;
+                let slot = track
+                    .as_deref()
+                    .map(|t| resolve_subtitle_slot(p, sheet_id, t))
+                    .transpose()?;
+                let placed =
+                    ops::subtitles::import(p, sheet_id, read, slot, at, *timecode, *time_base)?;
                 if placed.before_start > 0 {
                     warnings.push(format!(
                         "{} cue(s) start before the timeline starts, left out",
@@ -323,7 +324,10 @@ pub(super) fn try_edit(
                     warnings.push("no speech found".into());
                 } else {
                     let ti = match track {
-                        Some(t) => ops::subtitles::target(p, sheet_id, Some(t))?,
+                        Some(t) => {
+                            let slot = resolve_subtitle_slot(p, sheet_id, t)?;
+                            ops::subtitles::target(p, sheet_id, Some(slot))?
+                        }
                         None if look.is_some() || p.subtitles(sheet_id).is_empty() => {
                             ops::subtitles::add_shown_track(p, sheet_id, None)?
                         }

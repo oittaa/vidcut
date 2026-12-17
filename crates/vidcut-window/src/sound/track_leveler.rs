@@ -242,22 +242,23 @@ fn audio_track_controls(
         {
             buttons.rects.vol_reset = Some(reset.response.rect);
         }
+        let rec_id = vidcut_project::model::TrackOrVca::Track(id.clone());
         let src = egui::Id::unique(("track-inspector-vol", id));
         if reset.inner {
             state.volume = None;
-            recording.click(id, Param::Fader, pass_now, 0.0);
+            recording.click(&rec_id, Param::Fader, pass_now, 0.0);
         } else if vr.dragged() {
             state.volume = Some((id.clone(), rounded, true));
-            recording.hold(src, id, Param::Fader, pass_now, Some(rounded));
+            recording.hold(src, &rec_id, Param::Fader, pass_now, Some(rounded));
         } else if vr.drag_stopped() {
             state.volume = None;
-            recording.hold(src, id, Param::Fader, pass_now, None);
+            recording.hold(src, &rec_id, Param::Fader, pass_now, None);
         } else if (vr.changed() || vr.lost_focus()) && rounded != base_vol {
             state.volume = None;
-            recording.click(id, Param::Fader, pass_now, rounded);
+            recording.click(&rec_id, Param::Fader, pass_now, rounded);
         } else if state.volume.as_ref().is_some_and(|(o, _, _)| o == id) {
             state.volume = None;
-            recording.hold(src, id, Param::Fader, pass_now, None);
+            recording.hold(src, &rec_id, Param::Fader, pass_now, None);
         }
     } else if vol_held {
         if state.volume.as_ref().is_some_and(|(o, _, _)| o == id) {
@@ -304,7 +305,8 @@ fn audio_track_controls(
             let mut on = mute_on;
             let r = ui.checkbox(&mut on, "");
             if r.clicked() {
-                recording.click(id, Param::Mute, pass_now, if on { 1.0 } else { 0.0 });
+                let rec_id = vidcut_project::model::TrackOrVca::Track(id.clone());
+                recording.click(&rec_id, Param::Mute, pass_now, if on { 1.0 } else { 0.0 });
             }
             r
         }
@@ -377,22 +379,23 @@ fn audio_track_controls(
         {
             buttons.rects.pan_reset = Some(reset.response.rect);
         }
+        let rec_id = vidcut_project::model::TrackOrVca::Track(id.clone());
         let src = egui::Id::unique(("track-inspector-pan", id));
         if reset.inner {
             state.pan = None;
-            recording.click(id, Param::Pan, pass_now, 0.0);
+            recording.click(&rec_id, Param::Pan, pass_now, 0.0);
         } else if t.pan_on && pr.dragged() {
             state.pan = Some((id.clone(), rounded_pan, true));
-            recording.hold(src, id, Param::Pan, pass_now, Some(rounded_pan));
+            recording.hold(src, &rec_id, Param::Pan, pass_now, Some(rounded_pan));
         } else if pr.drag_stopped() {
             state.pan = None;
-            recording.hold(src, id, Param::Pan, pass_now, None);
+            recording.hold(src, &rec_id, Param::Pan, pass_now, None);
         } else if t.pan_on && (pr.changed() || pr.lost_focus()) && rounded_pan != base_pan {
             state.pan = None;
-            recording.click(id, Param::Pan, pass_now, rounded_pan);
+            recording.click(&rec_id, Param::Pan, pass_now, rounded_pan);
         } else if state.pan.as_ref().is_some_and(|(o, _, _)| o == id) {
             state.pan = None;
-            recording.hold(src, id, Param::Pan, pass_now, None);
+            recording.hold(src, &rec_id, Param::Pan, pass_now, None);
         }
     } else if pan_held {
         if state.pan.as_ref().is_some_and(|(o, _, _)| o == id) {
@@ -597,10 +600,10 @@ impl Workspace {
             let _ = self.open_track_equalizer(&id);
         }
         if buttons.open_dy {
-            let _ = self.open_track_dynamics(&id);
+            let _ = self.open_track_dynamics(&vidcut_project::model::TrackOrBus::Track(id.clone()));
         }
         if buttons.open_pan {
-            let _ = self.open_track_pan(&id);
+            let _ = self.open_track_pan(&vidcut_project::model::TrackOrBus::Track(id));
         }
     }
 

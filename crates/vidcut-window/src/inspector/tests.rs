@@ -102,33 +102,47 @@ mod suite {
     #[test]
     fn mixer_reclick_reopens_track_mode_after_clip_switch() {
         use super::super::sections::next_audio_track;
+        use vidcut_project::model::{FIRST_BUS, Strip};
 
+        let a1 = Strip::track("A1");
+        let a2 = Strip::track("A2");
+        let b1 = Strip::Bus(FIRST_BUS);
         let is_audio = |id: &str| id.starts_with('A');
         let mut seen = Vec::new();
         assert_eq!(
-            next_audio_track(Some("A1".into()), &["A1".into()], &mut seen, is_audio),
+            next_audio_track(
+                Some("A1".into()),
+                std::slice::from_ref(&a1),
+                &mut seen,
+                is_audio
+            ),
             Some("A1".into())
         );
-        assert_eq!(seen, vec!["A1"]);
+        assert_eq!(seen, vec![a1.clone()]);
         assert_eq!(
-            next_audio_track(None, &["A1".into()], &mut seen, is_audio),
+            next_audio_track(None, std::slice::from_ref(&a1), &mut seen, is_audio),
             None
         );
         assert_eq!(
-            next_audio_track(Some("A1".into()), &["A1".into()], &mut seen, is_audio),
+            next_audio_track(
+                Some("A1".into()),
+                std::slice::from_ref(&a1),
+                &mut seen,
+                is_audio
+            ),
             Some("A1".into())
         );
         assert_eq!(
-            next_audio_track(None, &["B1".into()], &mut seen, is_audio),
+            next_audio_track(None, std::slice::from_ref(&b1), &mut seen, is_audio),
             None
         );
-        assert_eq!(seen, vec!["B1"]);
+        assert_eq!(seen, vec![b1]);
         assert_eq!(
-            next_audio_track(None, &["A1".into(), "A2".into()], &mut seen, is_audio),
+            next_audio_track(None, &[a1.clone(), a2], &mut seen, is_audio),
             Some("A2".into())
         );
         assert_eq!(
-            next_audio_track(None, &["A1".into()], &mut seen, is_audio),
+            next_audio_track(None, &[a1], &mut seen, is_audio),
             Some("A1".into())
         );
     }

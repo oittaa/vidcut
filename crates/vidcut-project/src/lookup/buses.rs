@@ -1,13 +1,13 @@
 use crate::model::SheetId;
 use serde_json::{Value, json};
 
-use crate::model::{Bus, BusSend, Project, TrackKind, TrackView};
+use crate::model::{Bus, BusSend, Project, TrackKind, TrackOrBus, TrackView};
 
 pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
     let buses = p.buses();
     let rows: Vec<Value> = (buses.iter())
         .map(|b| {
-            let id = b.id();
+            let id = b.id;
             let audio = |of: &dyn Fn(TrackView<'_>) -> bool| -> Vec<String> {
                 match p.compound_path.is_empty() {
                     true => (p.tracks(sheet_id).iter())
@@ -18,12 +18,15 @@ pub fn list(p: &Project, sheet_id: &SheetId) -> Value {
                 }
             };
             let tracks = audio(&|t| t.outputs.contains(&id));
-            let mut sends = audio(&|t| t.sends.iter().any(|s| s.targets(&id)));
+            let mut sends: Vec<TrackOrBus> = audio(&|t| t.sends.iter().any(|s| s.targets(id)))
+                .into_iter()
+                .map(TrackOrBus::Track)
+                .collect();
             sends.extend(
                 buses
                     .iter()
-                    .filter(|other| other.sends.iter().any(|s| s.targets(&id)))
-                    .map(Bus::id),
+                    .filter(|other| other.sends.iter().any(|s| s.targets(id)))
+                    .map(|other| TrackOrBus::Bus(other.id)),
             );
             let mut v = json!({
                 "id": id, "name": b.name, "format": b.format,
@@ -53,7 +56,7 @@ pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
                 .outputs
                 .iter()
                 .chain(b.sends.iter().flat_map(|s| s.buses.iter()))
-                .filter_map(|o| Bus::position(buses, o))
+                .filter_map(|&o| Bus::position(buses, o))
                 .collect();
             list.sort_unstable();
             list.dedup();
@@ -64,7 +67,7 @@ pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
         if let Some(src) = b
             .dynamics
             .as_ref()
-            .and_then(|d| d.sidechain.source.as_ref()?.bus())
+            .and_then(|d| d.sidechain.source?.bus())
             .and_then(|s| Bus::position(buses, s))
             && src != k
             && !targets[src].contains(&k)

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::ops;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ClipAttribute, PasteKeyTiming, RegisterScope};
-use vidcut_project::model::{ClipId, Project, TrackClip};
+use vidcut_project::model::{ClipId, Project, TrackClip, TrackSlot};
 use vidcut_project::time::Rational;
 
 const SLOTS: usize = 5;
@@ -160,7 +160,7 @@ pub fn capture(
         .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
     let mut clips = Vec::new();
     let push_one =
-        |clips: &mut Vec<TrackClip>, track: String, clip: vidcut_project::model::Timed| {
+        |clips: &mut Vec<TrackClip>, track: TrackSlot, clip: vidcut_project::model::Timed| {
             clips.push(TrackClip {
                 track,
                 clip,
@@ -169,14 +169,14 @@ pub fn capture(
         };
     push_one(
         &mut clips,
-        p.tracks(sheet_id).at(ti).place(),
+        TrackSlot::of(p.tracks(sheet_id).at(ti)),
         p.tracks(sheet_id).at(ti).clips.at(ci).cloned(),
     );
     for tied in p.tied(sheet_id, clip_id) {
         if let Some((tti, tci)) = p.find_clip(sheet_id, tied) {
             push_one(
                 &mut clips,
-                p.tracks(sheet_id).at(tti).place(),
+                TrackSlot::of(p.tracks(sheet_id).at(tti)),
                 p.tracks(sheet_id).at(tti).clips.at(tci).cloned(),
             );
         }

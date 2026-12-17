@@ -917,8 +917,8 @@ impl Words<'_> {
     pub(super) fn bus_set(&self) -> String {
         let id = self.text("bus");
         let old = self.project.and_then(|pr| {
-            let buses = pr.buses();
-            let b = &buses[vidcut_project::model::Bus::position(&buses, &id)?];
+            let bus = serde::Deserialize::deserialize(&self.params["bus"]).ok()?;
+            let b = pr.bus(bus)?;
             Some(json!({
                 "name": b.name,
                 "format": b.format,
@@ -955,8 +955,8 @@ impl Words<'_> {
     pub(super) fn vca_set(&self) -> String {
         let id = self.text("vca");
         let old = self.project.and_then(|pr| {
-            let vcas = pr.vcas();
-            let v = &vcas[vidcut_project::model::Vca::position(vcas, &id)?];
+            let vca = serde::Deserialize::deserialize(&self.params["vca"]).ok()?;
+            let v = pr.vca(vca)?;
             Some(json!({
                 "volume_db": v.volume_db,
                 "muted": v.muted,

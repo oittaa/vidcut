@@ -37,17 +37,21 @@ fn own_pictures(
         Some(r) => ctx(p, sheet_id, playhead).range(r)?,
         None => (0, i64::MAX),
     };
-    if let Some(id) = track
-        && p.track(sheet_id, id)
-            .is_none_or(|t| t.kind != TrackKind::Video)
-    {
-        return Err(Error::not_found(format!("no video track {id}")));
-    }
+    let wanted = match track {
+        Some(id) => {
+            let t = p
+                .track(sheet_id, id)
+                .filter(|t| t.kind == TrackKind::Video)
+                .ok_or_else(|| Error::not_found(format!("no video track {id}")))?;
+            Some(t.id)
+        }
+        None => None,
+    };
     let mut rows = Vec::new();
     for t in p
         .tracks(sheet_id)
         .iter()
-        .filter(|t| track.is_none_or(|id| *id == t.place()))
+        .filter(|t| wanted.is_none_or(|id| id == t.id))
     {
         for c in t.every_clip().filter(|c| c.start < b && c.end() > a) {
             let Some((name, value)) = shown(&c) else {
@@ -231,7 +235,8 @@ pub(crate) fn query(
             range,
         }) => {
             let pick = automation_pick(p, sheet_id, playhead, at.as_ref(), range.as_ref())?;
-            let copied = ops::automation::copy(p, sheet_id, track, *param, &pick)?;
+            let id = resolve_shown_automation(p, sheet_id, track)?;
+            let copied = ops::automation::copy(p, sheet_id, id, *param, &pick)?;
             let mut out = copied.reply("automation");
             out["track"] = json!(track);
             out
@@ -318,7 +323,11 @@ pub(crate) fn query(
         Request::Sound(SoundCommand::BusList {}) => lookup::buses::list(p, sheet_id),
         Request::Sound(SoundCommand::VcaList {}) => ops::vcas::list(p, sheet_id),
         Request::Sound(SoundCommand::AutomationList { track }) => {
-            ops::automation::list(p, sheet_id, track.as_deref())?
+            let id = track
+                .as_ref()
+                .map(|t| resolve_track_or_vca(p, sheet_id, t))
+                .transpose()?;
+            ops::automation::list(p, sheet_id, id)?
         }
         Request::Media(MediaCommand::BinsList {}) => json!(p.bins),
         Request::Timeline(TimelineCommand::TimelineList {}) => ops::timelines::list(p),
@@ -692,7 +701,11 @@ pub(crate) fn query(
             layout,
             overwrite,
         }) => {
-            ops::index::check(p, sheet_id, filter, tracks)?;
+            let track_ids: Vec<vidcut_project::model::TrackId> = tracks
+                .iter()
+                .map(|t| resolve_track(p, sheet_id, t))
+                .collect::<Result<_>>()?;
+            ops::index::check(p, sheet_id, filter, &track_ids)?;
             if layout.is_some() && !columns.is_empty() {
                 return Err(Error::usage("give columns or layout, not both"));
             }
@@ -704,7 +717,7 @@ pub(crate) fn query(
                 ),
                 None => None,
             };
-            let rows = ops::index::rows(p, sheet_id, filter, tracks, &|m| env.present(m));
+            let rows = ops::index::rows(p, sheet_id, filter, &track_ids, &|m| env.present(m));
             if let Some(out) = out {
                 let sep = ops::index::separator(out)?;
                 if !overwrite && env.exists(out) {
@@ -1047,13 +1060,14 @@ pub(crate) fn query(
         }
         Request::Media(MediaCommand::AnalyzeDucking { track, range, duck }) => {
             let (a, b) = measured_range(p, sheet_id, playhead, range.as_ref())?;
+            let id = resolve_track(p, sheet_id, track)?;
             let d = vidcut_project::duck::patched(
                 p,
                 sheet_id,
                 track,
                 &duck.clone().unwrap_or_default(),
             )?;
-            let g = vidcut_plan::render::ducking::graph(p, sheet_id, track, &d, (a, b), env)?;
+            let g = vidcut_plan::render::ducking::graph(p, sheet_id, id, &d, (a, b), env)?;
             json!({
                 "track": track, "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
                 "per_second": vidcut_plan::render::ducking::GRAPH_POINTS_PER_SECOND,
@@ -1117,22 +1131,25 @@ pub(crate) fn query(
                     "dynamics.presets.save takes `track` or `dynamics`, not both",
                 ));
             }
-            let current = if let Some(b) = p.bus(target) {
-                b.dynamics
-                    .clone()
-                    .unwrap_or_else(vidcut_project::dynamics::first)
-            } else {
-                let t = p
-                    .track(sheet_id, target)
-                    .ok_or_else(|| Error::not_found(format!("no track or bus {target}")))?;
-                if !t.has_sound() {
-                    return Err(Error::invalid(format!(
-                        "{target} is a video track: it has no Dynamics"
-                    )));
+            let current = match target {
+                vidcut_project::model::TrackOrBus::Bus(id) => p
+                    .bus(*id)
+                    .ok_or_else(|| Error::not_found(format!("no track or bus {id}")))?
+                    .dynamics
+                    .unwrap_or_else(vidcut_project::dynamics::first),
+                vidcut_project::model::TrackOrBus::Track(name) => {
+                    let t = p
+                        .track(sheet_id, name)
+                        .ok_or_else(|| Error::not_found(format!("no track or bus {name}")))?;
+                    if !t.has_sound() {
+                        return Err(Error::invalid(format!(
+                            "{name} is a video track: it has no Dynamics"
+                        )));
+                    }
+                    t.dynamics
+                        .clone()
+                        .unwrap_or_else(vidcut_project::dynamics::first)
                 }
-                t.dynamics
-                    .clone()
-                    .unwrap_or_else(vidcut_project::dynamics::first)
             };
             let (preset, path) = vidcut_settings::dynamics::save_user_preset(
                 &vidcut_settings::dynamics::presets_dir(),

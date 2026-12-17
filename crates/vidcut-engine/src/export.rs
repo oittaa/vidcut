@@ -1575,7 +1575,7 @@ pub(crate) fn prepare(
         let tracks = audio.tracks();
         let mut first = None;
         for t in tracks.iter() {
-            let k = vidcut_project::model::Bus::position(&buses, &t.bus)
+            let k = vidcut_project::model::Bus::position(&buses, t.bus)
                 .ok_or_else(|| Error::not_found(format!("no bus {}", t.bus)))?;
             let all = u16::try_from(buses[k].format.channels()).unwrap_or(u16::MAX);
             let channels = t.channels.unwrap_or(all);
@@ -2507,7 +2507,7 @@ fn output_audio_channels(o: &Output, settings: &ExportSettings) -> Vec<u16> {
                 o.plan
                     .buses
                     .iter()
-                    .find(|b| b.id == t.bus)
+                    .find(|b| b.id.bus() == Some(t.bus))
                     .and_then(|b| u16::try_from(b.format.channels()).ok())
                     .unwrap_or(o.plan.channels)
             })

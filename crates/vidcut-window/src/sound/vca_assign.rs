@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, vec2};
 use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Bus, Project, TrackView, VCAS_MOST, Vca};
+use vidcut_project::model::{Bus, FIRST_VCA, Project, Strip, TrackView, VCAS_MOST, VcaId};
 
 use crate::workspace::Workspace;
 use crate::{dialog, theme};
@@ -22,63 +22,60 @@ enum AssignView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct VcaAssign {
-    vca: String,
+    vca: VcaId,
     view: AssignView,
 }
 
 impl Default for VcaAssign {
     fn default() -> Self {
         Self {
-            vca: Vca::id_of(1),
+            vca: FIRST_VCA,
             view: AssignView::List,
         }
     }
 }
 
-pub(super) fn can_assign_vca_strip(p: &Project, strip: &str, target: Option<&str>) -> bool {
-    let Some(target) = target else {
+pub(super) fn can_assign_vca_strip(p: &Project, strip: &Strip, target: Option<VcaId>) -> bool {
+    let Some(target_id) = target else {
         return true;
     };
-    if Vca::number_of(target).is_none() {
-        return false;
-    }
-    if strip == target {
-        return false;
-    }
-    if Vca::number_of(strip).is_none() {
+    let Some(strip_id) = strip.vca() else {
         return true;
+    };
+    if strip_id == target_id {
+        return false;
     }
-    let mut cur = p.vca(target).and_then(|v| v.vca.as_deref());
+    let mut cur = p.vca(target_id).and_then(|v| v.vca);
     for _ in 0..=VCAS_MOST {
         let Some(id) = cur else {
             return true;
         };
-        if id == strip {
+        if id == strip_id {
             return false;
         }
-        cur = p.vca(id).and_then(|v| v.vca.as_deref());
+        cur = p.vca(id).and_then(|v| v.vca);
     }
     false
 }
 
-fn current_vca(p: &Project, sheet_id: &SheetId, strip: &str) -> Option<String> {
-    if let Some(t) = p.track(sheet_id, strip) {
-        return t.vca.clone();
+fn current_vca(p: &Project, sheet_id: &SheetId, strip: &Strip) -> Option<VcaId> {
+    match strip {
+        Strip::Track(name) => p.track(sheet_id, name).and_then(|t| t.vca),
+        Strip::Bus(id) => {
+            let buses = p.buses();
+            Bus::position(&buses, *id).and_then(|i| buses[i].vca)
+        }
+        Strip::Vca(id) => p.vca(*id).and_then(|v| v.vca),
     }
-    let buses = p.buses();
-    if let Some(i) = Bus::position(&buses, strip) {
-        return buses[i].vca.clone();
-    }
-    p.vca(strip).and_then(|v| v.vca.clone())
 }
 
 pub(super) fn toggle_vca_command(
     p: &Project,
     sheet_id: &SheetId,
-    strip: &str,
-    vca: &str,
+    strip: &Strip,
+    vca: VcaId,
 ) -> Option<(&'static str, Value)> {
-    let on = current_vca(p, sheet_id, strip).as_deref() == Some(vca);
+    let on = current_vca(p, sheet_id, strip) == Some(vca);
     let next = (!on).then_some(vca);
     if !can_assign_vca_strip(p, strip, next) {
         return None;
@@ -86,10 +83,10 @@ pub(super) fn toggle_vca_command(
     Some(("vca.assign", json!({ "strip": strip, "vca": next })))
 }
 
-pub(super) fn unassign_all_vca_commands(p: &Project, sheet_id: &SheetId, vca: &str) -> Vec<Value> {
+pub(super) fn unassign_all_vca_commands(p: &Project, sheet_id: &SheetId, id: VcaId) -> Vec<Value> {
     let mut commands = Vec::new();
     for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
-        if t.vca.as_deref() == Some(vca) {
+        if t.vca == Some(id) {
             commands.push(json!({
                 "method": "vca.assign",
                 "params": { "strip": t.place(), "vca": Value::Null },
@@ -97,36 +94,36 @@ pub(super) fn unassign_all_vca_commands(p: &Project, sheet_id: &SheetId, vca: &s
         }
     }
     for b in p.buses().iter() {
-        if b.vca.as_deref() == Some(vca) {
+        if b.vca == Some(id) {
             commands.push(json!({
                 "method": "vca.assign",
-                "params": { "strip": b.id(), "vca": Value::Null },
+                "params": { "strip": b.id, "vca": Value::Null },
             }));
         }
     }
     for v in p.vcas() {
-        if v.vca.as_deref() == Some(vca) {
+        if v.vca == Some(id) {
             commands.push(json!({
                 "method": "vca.assign",
-                "params": { "strip": v.id(), "vca": Value::Null },
+                "params": { "strip": v.id, "vca": Value::Null },
             }));
         }
     }
     commands
 }
 
-pub(super) fn vca_badge(vca: Option<&str>) -> String {
-    match vca.and_then(Vca::number_of) {
-        Some(n) => Vca::new(n).name(),
+pub(super) fn vca_badge(vca: Option<VcaId>) -> String {
+    match vca {
+        Some(id) => id.name(),
         None => "—".into(),
     }
 }
 
 struct StripRow {
-    id: String,
+    id: Strip,
     name: String,
     kind: &'static str,
-    vca: Option<String>,
+    vca: Option<VcaId>,
     accent: Option<egui::Color32>,
 }
 
@@ -134,29 +131,29 @@ fn available_strips(p: &Project, sheet_id: &SheetId) -> Vec<StripRow> {
     let mut rows = Vec::new();
     for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
         rows.push(StripRow {
-            id: t.place(),
+            id: Strip::Track(t.place()),
             name: track_label(t),
             kind: "Track",
-            vca: t.vca.clone(),
+            vca: t.vca,
             accent: None,
         });
     }
     for b in p.buses().iter() {
         let accent = theme::clip_color(lookup::bus_color(b)).unwrap_or(theme::colors().accent);
         rows.push(StripRow {
-            id: b.id(),
-            name: format!("{} {}", b.id(), b.name),
+            id: Strip::Bus(b.id),
+            name: format!("{} {}", b.id, b.name),
             kind: "Bus",
-            vca: b.vca.clone(),
+            vca: b.vca,
             accent: Some(accent),
         });
     }
     for v in p.vcas() {
         rows.push(StripRow {
-            id: v.id(),
+            id: Strip::Vca(v.id),
             name: v.name(),
             kind: "VCA",
-            vca: v.vca.clone(),
+            vca: v.vca,
             accent: Some(theme::colors().ok),
         });
     }
@@ -171,7 +168,7 @@ fn track_label(t: TrackView<'_>) -> String {
 }
 
 fn strip_tile(ui: &mut egui::Ui, row: &StripRow, on: bool, can: bool) -> egui::Response {
-    let badge = vca_badge(row.vca.as_deref());
+    let badge = vca_badge(row.vca);
     let content = format!("{}\n{badge}", row.name);
     let label = if on {
         RichText::new(content).color(theme::colors().ok)
@@ -197,7 +194,7 @@ impl Workspace {
             return Err("Close the compound clip first".into());
         }
         if self.sound.mixer.vca_assign.is_none() {
-            let first = p.vcas().first().map_or_else(|| Vca::id_of(1), Vca::id);
+            let first = p.vcas().first().map_or(FIRST_VCA, |v| v.id);
             self.sound.mixer.vca_assign = Some(VcaAssign {
                 vca: first,
                 view: AssignView::List,
@@ -215,9 +212,6 @@ impl Workspace {
         };
         if !p.compound_path.is_empty() {
             return;
-        }
-        if Vca::number_of(&d.vca).is_none() {
-            d.vca = Vca::id_of(1);
         }
         let mut asked: Option<(&'static str, Value)> = None;
         let mut batch: Option<(Vec<Value>, &'static str)> = None;
@@ -241,11 +235,10 @@ impl Workspace {
                         .num_columns(VCA_COLUMNS)
                         .spacing(vec2(4.0, 4.0))
                         .show(ui, |ui| {
-                            for n in 1..=VCAS_MOST {
-                                let id = Vca::id_of(n);
+                            for (i, id) in VcaId::all().enumerate() {
                                 let selected = d.vca == id;
-                                let used = p.vca(&id).is_some();
-                                let label = Vca::new(n).name();
+                                let used = p.vca(id).is_some();
+                                let label = id.name();
                                 let text = match (selected, used) {
                                     (true, _) => RichText::new(label).strong(),
                                     (false, true) => RichText::new(label).color(theme::colors().ok),
@@ -256,7 +249,7 @@ impl Workspace {
                                 if ui.add(btn).clicked() {
                                     d.vca = id;
                                 }
-                                if n % VCA_COLUMNS == 0 {
+                                if (i + 1) % VCA_COLUMNS == 0 {
                                     ui.end_row();
                                 }
                             }
@@ -279,14 +272,14 @@ impl Workspace {
                                 ui.strong("VCA");
                                 ui.end_row();
                                 for row in &strips {
-                                    let on = row.vca.as_deref() == Some(d.vca.as_str());
-                                    let can = on || can_assign_vca_strip(&p, &row.id, Some(&d.vca));
+                                    let on = row.vca == Some(d.vca);
+                                    let can = on || can_assign_vca_strip(&p, &row.id, Some(d.vca));
                                     let btn = egui::Button::selectable(on, &row.name);
                                     if ui.add_enabled(can, btn).clicked() {
-                                        asked = toggle_vca_command(&p, sheet_id, &row.id, &d.vca);
+                                        asked = toggle_vca_command(&p, sheet_id, &row.id, d.vca);
                                     }
                                     ui.label(row.kind);
-                                    ui.label(vca_badge(row.vca.as_deref()));
+                                    ui.label(vca_badge(row.vca));
                                     ui.end_row();
                                 }
                             });
@@ -294,17 +287,17 @@ impl Workspace {
                     AssignView::Icon => {
                         ui.horizontal_wrapped(|ui| {
                             for row in &strips {
-                                let on = row.vca.as_deref() == Some(d.vca.as_str());
-                                let can = on || can_assign_vca_strip(&p, &row.id, Some(&d.vca));
+                                let on = row.vca == Some(d.vca);
+                                let can = on || can_assign_vca_strip(&p, &row.id, Some(d.vca));
                                 if strip_tile(ui, row, on, can).clicked() {
-                                    asked = toggle_vca_command(&p, sheet_id, &row.id, &d.vca);
+                                    asked = toggle_vca_command(&p, sheet_id, &row.id, d.vca);
                                 }
                             }
                         });
                     }
                 });
             ui.separator();
-            let to_unassign = unassign_all_vca_commands(&p, sheet_id, &d.vca);
+            let to_unassign = unassign_all_vca_commands(&p, sheet_id, d.vca);
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!to_unassign.is_empty(), egui::Button::new("Unassign All"))
@@ -371,38 +364,48 @@ mod tests {
     #[test]
     fn can_assign_blocks_self_and_nested_cycles() {
         let p = project();
-        assert!(can_assign_vca_strip(&p, "A1", Some("VCA2")));
-        assert!(can_assign_vca_strip(&p, "B2", Some("VCA1")));
-        assert!(!can_assign_vca_strip(&p, "VCA1", Some("VCA1")));
-        assert!(!can_assign_vca_strip(&p, "VCA2", Some("VCA1")));
-        assert!(can_assign_vca_strip(&p, "VCA2", Some("VCA3")));
-        assert!(can_assign_vca_strip(&p, "VCA2", None));
+        let b2 = p.buses()[1].id;
+        let mut vcas = VcaId::all();
+        let (v1, v2, v3) = (
+            vcas.next().unwrap(),
+            vcas.next().unwrap(),
+            vcas.next().unwrap(),
+        );
+        assert!(can_assign_vca_strip(&p, &Strip::track("A1"), Some(v2)));
+        assert!(can_assign_vca_strip(&p, &Strip::Bus(b2), Some(v1)));
+        assert!(!can_assign_vca_strip(&p, &Strip::Vca(v1), Some(v1)));
+        assert!(!can_assign_vca_strip(&p, &Strip::Vca(v2), Some(v1)));
+        assert!(can_assign_vca_strip(&p, &Strip::Vca(v2), Some(v3)));
+        assert!(can_assign_vca_strip(&p, &Strip::Vca(v2), None));
     }
 
     #[test]
     fn toggle_and_unassign_all_build_expected_commands() {
         let p = project();
+        let b2 = p.buses()[1].id;
+        let mut vcas = VcaId::all();
+        let (v1, v2) = (vcas.next().unwrap(), vcas.next().unwrap());
         assert_eq!(
-            toggle_vca_command(&p, &p.open_sheet(), "A1", "VCA1"),
+            toggle_vca_command(&p, &p.open_sheet(), &Strip::track("A1"), v1),
             Some(("vca.assign", json!({ "strip": "A1", "vca": Value::Null })))
         );
         assert_eq!(
-            toggle_vca_command(&p, &p.open_sheet(), "B2", "VCA1"),
+            toggle_vca_command(&p, &p.open_sheet(), &Strip::Bus(b2), v1),
             Some(("vca.assign", json!({ "strip": "B2", "vca": "VCA1" })))
         );
         assert_eq!(
-            toggle_vca_command(&p, &p.open_sheet(), "VCA2", "VCA1"),
+            toggle_vca_command(&p, &p.open_sheet(), &Strip::Vca(v2), v1),
             None
         );
         assert_eq!(
-            unassign_all_vca_commands(&p, &p.open_sheet(), "VCA1"),
+            unassign_all_vca_commands(&p, &p.open_sheet(), v1),
             vec![
                 json!({ "method": "vca.assign", "params": { "strip": "A1", "vca": Value::Null } }),
                 json!({ "method": "vca.assign", "params": { "strip": "B1", "vca": Value::Null } }),
             ]
         );
         assert_eq!(
-            unassign_all_vca_commands(&p, &p.open_sheet(), "VCA2"),
+            unassign_all_vca_commands(&p, &p.open_sheet(), v2),
             vec![
                 json!({ "method": "vca.assign", "params": { "strip": "VCA1", "vca": Value::Null } })
             ]
@@ -411,8 +414,8 @@ mod tests {
 
     #[test]
     fn vca_badge_formats_name_or_dash() {
-        assert_eq!(vca_badge(Some("VCA1")), "VCA 1");
-        assert_eq!(vca_badge(Some("VCA12")), "VCA 12");
+        assert_eq!(vca_badge(Some(FIRST_VCA)), "VCA 1");
+        assert_eq!(vca_badge(VcaId::all().nth(11)), "VCA 12");
         assert_eq!(vca_badge(None), "—");
     }
 }

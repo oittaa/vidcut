@@ -1,7 +1,7 @@
 use crate::automation::{Automation, Param, Point};
 use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
 use crate::model::SheetId;
-use crate::model::{Clip, Project, Timed, TrackView, Vca};
+use crate::model::{Clip, Project, Timed, TrackOrVca, TrackOrVcaId, TrackView, Vca};
 use vidcut_base::error::{Error, Result};
 
 const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
@@ -25,14 +25,24 @@ impl<'a> From<&'a Vca> for Strip<'a> {
 }
 
 impl<'a> Strip<'a> {
-    pub fn of(p: &'a Project, sheet_id: &SheetId, id: &str) -> Option<Self> {
-        (p.track(sheet_id, id).map(Self::from)).or_else(|| p.vca(id).map(Self::Vca))
+    pub fn of(p: &'a Project, sheet_id: &SheetId, id: &TrackOrVca) -> Option<Self> {
+        match id {
+            TrackOrVca::Track(name) => p.track(sheet_id, name).map(Self::from),
+            TrackOrVca::Vca(id) => p.vca(*id).map(Self::Vca),
+        }
     }
 
-    pub fn id(self) -> String {
+    pub fn of_id(p: &'a Project, sheet_id: &SheetId, id: TrackOrVcaId) -> Option<Self> {
+        match id {
+            TrackOrVcaId::Track(id) => p.tracks(sheet_id).by_id(id).map(Self::from),
+            TrackOrVcaId::Vca(id) => p.vca(id).map(Self::Vca),
+        }
+    }
+
+    pub fn id(self) -> TrackOrVca {
         match self {
-            Self::Track(t) => t.place(),
-            Self::Vca(v) => v.id(),
+            Self::Track(t) => TrackOrVca::Track(t.place()),
+            Self::Vca(v) => TrackOrVca::Vca(v.id),
         }
     }
 

@@ -355,7 +355,11 @@ fn monitor_track_gates_timeline_monitor_and_routes_plan_audio() {
     let monitor = (p.monitor_track(&f.sheet())).and_then(|m| p.tracks(&f.sheet()).place_of(m));
     assert_eq!(monitor.as_deref(), Some("A1"));
     let plan = vidcut_plan::render::flatten(f.editor.project(), &f.sheet(), 0, 25).unwrap();
-    assert!(plan.buses.iter().any(|b| b.id == "A1"));
+    assert!(
+        plan.buses
+            .iter()
+            .any(|b| b.id == vidcut_project::model::TrackOrBus::track("A1"))
+    );
     f.ok(req("track.set", json!({ "track": "A1", "monitor": false })));
     assert_eq!(f.editor.project().monitor_track(&f.sheet()), None);
 }
@@ -626,7 +630,7 @@ fn insert_at_remaps_timeline_monitor_without_violations() {
     assert_eq!(
         p.timeline()
             .and_then(|tl| tl.sheet.tracks.write_strip(tl.monitor.as_ref()?)),
-        Some("A3".to_string())
+        Some(vidcut_project::model::TrackOrBus::track("A3"))
     );
     assert!(vidcut_edit::validate::violations(&p, &p.open_sheet()).is_empty());
 }
@@ -854,7 +858,7 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
             .project()
             .timeline()
             .and_then(|tl| tl.sheet.tracks.write_strip(tl.monitor.as_ref()?)),
-        Some("A1".to_string())
+        Some(vidcut_project::model::TrackOrBus::track("A1"))
     );
     f.ok(req("track.remove", json!({ "track": "A1", "force": true })));
     assert_eq!(
@@ -862,7 +866,7 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
             .project()
             .timeline()
             .and_then(|tl| tl.sheet.tracks.write_strip(tl.monitor.as_ref()?)),
-        Some("A1".to_string())
+        Some(vidcut_project::model::TrackOrBus::track("A1"))
     );
     assert_eq!(
         f.err(req("track.set", json!({ "track": "A1", "monitor": false })))
@@ -882,7 +886,7 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
         cloned
             .timeline()
             .and_then(|tl| tl.sheet.tracks.write_strip(tl.monitor.as_ref()?)),
-        Some("A1".to_string())
+        Some(vidcut_project::model::TrackOrBus::track("A1"))
     );
     assert!(vidcut_edit::validate::violations(&cloned, &cloned.open_sheet()).is_empty());
     f.ok(req("compound.close", json!({})));
@@ -891,6 +895,6 @@ fn compound_track_edits_preserve_parent_timeline_monitor() {
             .project()
             .timeline()
             .and_then(|tl| tl.sheet.tracks.write_strip(tl.monitor.as_ref()?)),
-        Some("A1".to_string())
+        Some(vidcut_project::model::TrackOrBus::track("A1"))
     );
 }
