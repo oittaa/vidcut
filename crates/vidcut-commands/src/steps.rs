@@ -49,20 +49,23 @@ pub struct Step {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Call {
-    pub method: String,
-    pub params: Value,
-}
+#[serde(transparent)]
+pub struct Call(pub crate::Request);
 
 impl Call {
-    pub fn of(request: &crate::Request) -> Option<Self> {
-        let Ok(Value::Object(mut m)) = serde_json::to_value(request) else {
-            return None;
+    pub fn to_json_parts(&self) -> (String, Value) {
+        let Ok(Value::Object(mut m)) = serde_json::to_value(&self.0) else {
+            return (self.0.method(), Value::Null);
         };
-        Some(Self {
-            method: m.remove("method")?.as_str()?.to_string(),
-            params: m.remove("params").unwrap_or(Value::Null),
-        })
+        let method = m
+            .remove("method")
+            .and_then(|v| match v {
+                Value::String(s) => Some(s),
+                _ => None,
+            })
+            .unwrap_or_else(|| self.0.method());
+        let params = m.remove("params").unwrap_or(Value::Null);
+        (method, params)
     }
 }
 

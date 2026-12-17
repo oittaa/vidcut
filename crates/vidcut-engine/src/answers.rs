@@ -51,7 +51,10 @@ impl Edits for Answers {
     }
 
     fn label(&self, method: &str, params: &Value, p: &Project, sheet_id: &SheetId) -> String {
-        vidcut_core::describe::describe(sheet_id, method, params, Some(p))
+        let Ok(request) = Request::from_parts(method, Some(params.clone())) else {
+            return method.to_string();
+        };
+        vidcut_core::describe::describe(sheet_id, &request, Some(p))
     }
 
     fn models_used(&self, p: &Project, sheet_id: &SheetId) -> Models {

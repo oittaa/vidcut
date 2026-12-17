@@ -1088,11 +1088,7 @@ pub(super) fn label_of(
     sheet_id: &SheetId,
     playhead: Option<i64>,
 ) -> String {
-    let json = serde_json::to_value(request).unwrap_or_default();
-    let method = json["method"]
-        .as_str()
-        .map_or_else(|| request.method(), String::from);
-    crate::describe::describe_at(sheet_id, &method, &json["params"], Some(project), playhead)
+    crate::describe::describe_at(sheet_id, request, Some(project), playhead)
 }
 
 pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Changes {

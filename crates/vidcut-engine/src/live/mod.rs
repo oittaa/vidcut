@@ -46,7 +46,7 @@ use workers::Workers;
 use crate::env::AvEnv;
 use crate::ipc;
 use crate::ipc::Instance;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -397,6 +397,13 @@ impl Live {
             }
             Msg::Captured { id, result } => self.captured(id, result),
             Msg::TaskDone { job, result } => self.answered(job, result),
+            Msg::Rejected {
+                started,
+                method,
+                origin,
+                reply,
+                error,
+            } => self.rejected(started, &method, origin, reply, error),
             Msg::Made { job, result } => {
                 let result = result.and_then(|(path, warnings)| {
                     self.open_project(&path, None)?;
@@ -1249,24 +1256,14 @@ impl Live {
             };
             envelope.client = Some(Client::new(kind, None));
         }
-        let (method, params) = match serde_json::to_value(&envelope.request) {
-            Ok(Value::Object(mut m)) => (
-                m.remove("method")
-                    .and_then(|v| v.as_str().map(String::from))
-                    .unwrap_or_default(),
-                m.remove("params").unwrap_or(Value::Null),
-            ),
-            _ => (envelope.request.method(), Value::Null),
-        };
         let before = self.project.as_ref().map(|o| o.project());
         let said = envelope
             .request
             .is_mutation()
-            .then(|| vidcut_core::describe::describe(sheet_id, &method, &params, before));
+            .then(|| vidcut_core::describe::describe(sheet_id, &envelope.request, before));
         let job = Job {
             started: std::time::Instant::now(),
-            method,
-            params,
+            request: envelope.request.clone(),
             origin,
             reply,
             rev: before.map(|p| p.rev),
