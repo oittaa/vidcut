@@ -2441,36 +2441,19 @@ impl Project {
         let Some((_, limit)) = self.source_limit_at(c, fps) else {
             return;
         };
-        if c.unretimed() || self.clip_media(c).is_some_and(Media::is_still) {
+        if self.clip_media(c).is_some_and(Media::is_still) {
             return;
         }
-        let per_frame = self.clip_play_at(c, fps).per_frame;
-        let Some(speed) = c.speed.as_mut() else {
-            return;
-        };
-        let pace = crate::pace::Pace::mapped(speed.sections.clone(), speed.skip);
-        let anchor = c.source_in as f64 + c.phase - pace.position(speed.skip as f64);
-        let (first, last) = (speed.skip, speed.skip + c.duration);
-        let mut sections = speed.sections.to_vec();
-        let mut moved = false;
-        for i in 0..sections.len() {
-            let end = sections.get(i + 1).map_or(i64::MAX, |n| n.at);
-            let x = &mut sections[i];
-            let played = end > first && (i == 0 || x.at < last);
-            let held = anchor + x.from;
-            let inside = crate::pace::held_inside(held, per_frame, limit);
-            if x.speed == 0.0 && played && inside != held {
-                x.from = inside - anchor;
-                moved = true;
-            }
-        }
-        if !moved {
+        let play = self.clip_play_at(c, fps);
+        let (lo, hi) = play.span(c.duration);
+        if hi - lo > crate::pace::TIME_EPS {
             return;
         }
-        speed.sections = sections.into();
-        let at =
-            crate::pace::Pace::mapped(speed.sections.clone(), speed.skip).position(first as f64);
-        c.set_source_pos(anchor + at);
+        let held = c.source_pos();
+        let inside = crate::pace::held_inside(held, play.per_frame, limit);
+        if inside != held {
+            c.set_source_pos(inside);
+        }
     }
 
     pub fn clip_room(&self, c: &Clip, tail: bool, fps: Rational) -> Option<i64> {

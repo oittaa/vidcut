@@ -320,7 +320,7 @@ fn freeze_edit(c: Timed<&Clip>, t: i64, hold: i64, fit: Refit) -> Timed {
         at: u,
         from: s.from,
         speed: 0.0,
-        ease: s.ease,
+        ease: None,
     };
     map.insert(
         i + 1,

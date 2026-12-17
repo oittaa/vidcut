@@ -240,10 +240,10 @@ fn checked(p: &Project, c: &Clip, fps: Rational, fit: Fit) -> Result<()> {
         return Ok(());
     }
     let m = media_of(p, c.media())?;
+    let (_, limit) = p.media_limit_at(m, fps);
     if m.is_still() {
         let (lo, hi) = c.shown();
-        let limit = p.media_limit(m);
-        if hi - lo > limit {
+        if (hi - lo) as f64 > limit {
             return Err(Error::invalid(format!(
                 "{} would show {} frames of {}, but a still lasts at most {limit}",
                 c.id,
@@ -253,7 +253,6 @@ fn checked(p: &Project, c: &Clip, fps: Rational, fit: Fit) -> Result<()> {
         }
         return Ok(());
     }
-    let (_, limit) = p.media_limit_at(m, fps);
     if limit <= TIME_EPS {
         return Err(Error::invalid(format!("{} has no frames", m.id)));
     }

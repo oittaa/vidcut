@@ -478,7 +478,7 @@ Checked by:
 - **Sound samples:** `ClipPlay::sample_at` uses the exact same anchor and `Pace::walk` as picture. Sound outside `0..file_samples` emits `AudioPiece::Silence` with offset fades and keyframes.
 - **Rate changes (`conform.rs`):** A picture clip keeps its exact source In at its rounded start. Linked audio follows its picture's rounding (`conform::pictures`) to stay in sync. Ramps convert `at` and `skip` together.
 - **Unlinked sound:** sound that is not linked to its picture moves by its own rounding, as on master. When the two start on different frames, it can move by up to almost one frame against the picture.
-- **Freeze frames:** a freeze holds the frame shown where it starts. A freeze past the end of its file holds the file's edge frame (`Project::hold_inside`, called by every speed edit).
+- **Freeze frames:** a freeze holds the frame shown where it starts, with no ease. Past the end of its file it shows the edge frame, as every frame there does. A clip that is frozen in every frame moves onto that edge frame (`Project::hold_inside`, called by every speed edit).
 - **Fit checks (`pace::Fit`):** an edit that picks frames needs each frame inside the source (`Fit::Every`). A clip in a project needs some part inside it (`Fit::Part`). A trim may keep frames past the source that the clip already reached.
 - **Nested timelines (`nesting.rs`, `render/expand.rs`):** Compound lengths stay exact without `at_least` inflation. Cross-rate expansion maps directly without `conform::played`, holding edge frames on overhangs.
 - **Removed and banned symbols:** `FRAME_SLACK`, `grid_slack`, `shown_frame`, `source_frame`, `heard_frames`, `frames_from`, `rescale_started`, `nesting::at_least`, `conform::{fitted,joined,grown,fit,cuts,reach,Limits,played}`.
