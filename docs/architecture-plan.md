@@ -250,7 +250,8 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 - Before a step starts, its section is checked against the code as it is then. What is wrong is corrected in the plan first.
 - Moving code and changing what it does are separate PRs or separate commits.
 - The same commands give the same JSON answers before and after. Each difference is listed in the PR.
-- Each PR adds checks to `check.sh` that fail if the old way comes back.
+- A PR that sets a rule for later code adds a check for it to `check.sh`. Examples are which part may use which, and where JSON is allowed. No check only bans the name of old code.
+- When a PR changes what vidcut does, a review doesn't block it over a difference that a user couldn't see or hear. The exception is a fault that can break a project.
 - A step that no program can check says so, and says how it was checked.
 - Only the current project file format is read and written.
 
@@ -534,14 +535,14 @@ Today every transition is stored as OTIO JSON, and its kind is read from that JS
 
 - [ ] Dissolves, wipes, dips to color, pushes, slides, smooth cuts and audio crossfades are stored as typed data.
 - [ ] OTIO data that vidcut does not know is kept as closed data. Only the interop edge opens it, so OTIO files still round-trip.
-- [ ] What an edit does to that data, such as a shift or a cut at one end, is kept as typed values beside it. The interop edge applies it when it writes the file.
+- [ ] What an edit does to that data is kept as typed values beside it, as today. Examples are a shift and a cut at one end. The interop edge applies it when it writes the file. Nothing more is built for effects that vidcut can't show.
 - [ ] Names that the window shows are read once at import and kept beside the data.
 - [ ] The Sequence IDs of a new compound clip, a new multicam clip and a nested timeline are made without OTIO JSON.
 - [ ] No other part than the interop edge reads or writes OTIO, OTIO bundles or subtitle files.
 
 Checked by:
 
-- `check.sh` fails if `wipe_of`, `dip_of` or `otio_json` exists outside the interop crate.
+- That no other part opens OTIO data is checked by reading.
 
 ## Step 13: Each command has one home and a typed answer
 
@@ -588,7 +589,6 @@ For slow ones, the engine prepares the results before the real edit asks for the
 
 Checked by:
 
-- `check.sh` fails if `Env` exists.
 - `check.sh` fails if the editor or the data model uses `std::fs`, `std::thread`, the system clock or `vidcut-system`.
 - The crate rules: the editor uses only the data model, the settings and the commands, besides the helpers and the log.
 
@@ -603,7 +603,7 @@ Today the project database is used in three files: the project tables, the undo 
 - [ ] The code that works out what changed is outside the editor too.
 - [ ] Checking a loaded project stays with the editor.
 - [ ] The save transaction is opened and finished inside the interface.
-- [ ] The interface is its own crate, and no SQLite type shows outside it, so that another database can be used later. Support for a second one is not built now.
+- [ ] The interface is its own crate, and no SQLite type shows outside it.
 - [ ] What the file holds stays the same in this step.
 - [ ] `vidcut-core` is empty and goes.
 
@@ -614,11 +614,11 @@ Checked by:
 
 ## Step 16: Undo without JSON
 
-Today an undo step records each changed field, and a ripple is one entry that shifts many clips. Revert This Step compares the changed fields of later steps.
+Today an undo step records each changed field, and a ripple is one entry that shifts many clips. Revert This Step undoes one old step and keeps the later ones. To do that, it compares the changed fields of all later steps.
 
+- [ ] Revert This Step goes first, in a PR of its own: the command, the menu item, its tests and its lines in the spec. Undo and redo work as before, through the whole history.
 - [ ] An undo step holds what changed as typed data: the values before and after.
 - [ ] Clips that moved by the same amount are one entry, as today. A ripple edit does not save each clip it moved.
-- [ ] Revert This Step still compares field by field. A step that changed a clip's volume can be reverted after a later step moved that clip.
 - [ ] Undo and redo apply the changes directly.
 - [ ] Saved steps are read only when needed, into the same limited cache as today.
 - [ ] Media paths in saved steps stay relative to the project, as today.
@@ -628,7 +628,7 @@ Today an undo step records each changed field, and a ripple is one entry that sh
 
 Checked by:
 
-- `check.sh` fails if `Delta::Json`, the JSON `Change` type or the editor's `to_json` exists.
+- `check.sh` fails if the code for undo steps uses `serde_json`.
 - A check writes the data model of a sample project in the new format, reads it back and compares.
 
 ## Step 17: The project file without JSON
@@ -646,7 +646,7 @@ Checked by:
 Checked by:
 
 - `serde_json` is banned in the storage crate.
-- `check.sh` fails if a table has a `data TEXT` column, or if `external_dirty` exists.
+- `check.sh` fails if a table has a `data TEXT` column.
 
 ## Step 18: The app's own files in one place
 
@@ -720,7 +720,6 @@ Today the whole state of the running app is one struct, `Live`, with 151 fields.
 Checked by:
 
 - The compiler: the fields are private to their module.
-- `check.sh` fails if the struct `Live` exists.
 
 ## Step 21: One way to run a command
 
@@ -734,7 +733,6 @@ Today a command runs through one function of 2,059 lines when the window is open
 
 Checked by:
 
-- `check.sh` fails if `session::run_with` exists.
 - `check.sh` fails if a command is handled in more than one engine file.
 
 ## Step 22: One way to run slow work
@@ -842,6 +840,7 @@ Once each part has one job, code that is unused or exists twice is easier to fin
 
 - [ ] Code that nothing uses goes.
 - [ ] Code that does the same job in two places becomes one.
+- [ ] Checks in `check.sh` that only ban the name of old code go.
 - [ ] Every part is looked through. The window comes first, because it is the largest.
 - [ ] vidcut works the same as before.
 - [ ] Fewer lines are welcome, but they are not a goal.
