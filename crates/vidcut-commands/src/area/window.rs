@@ -844,7 +844,14 @@ pub enum WindowCommand {
     /// The timeline's zoom, Timeline Options and Exclusive Solo, kept
     /// between runs. Answers what `gui.state` does.
     #[serde(rename = "gui.timeline")]
-    GuiTimeline(TimelineOptions),
+    GuiTimeline {
+        #[serde(flatten)]
+        options: TimelineOptions,
+        /// Heights of single tracks of the open timeline on the Edit page, 22
+        /// to 300 points, by track id.
+        #[serde(default)]
+        track_heights: std::collections::BTreeMap<String, f32>,
+    },
     /// Manage stacked timeline panes, tabs and the read-only Source Timeline
     /// pane on the Edit page. Answers what `gui.state` does.
     #[serde(rename = "gui.stacked_timelines")]
@@ -1043,7 +1050,7 @@ impl Area for WindowCommand {
                 | Self::GuiElasticView { .. }
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
-                | Self::GuiTimeline(_)
+                | Self::GuiTimeline { .. }
                 | Self::GuiStackedTimelines { .. }
                 | Self::GuiAudioZoom { .. }
                 | Self::GuiOfflineRef { .. }

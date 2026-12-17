@@ -377,8 +377,8 @@ fn gui_timeline_viewer_background_round_trips_all_modes() {
         let params = serde_json::json!({ "viewer_background": wire });
         let request = Request::from_parts("gui.timeline", Some(params.clone())).unwrap();
         match &request {
-            Request::Window(WindowCommand::GuiTimeline(opts)) => {
-                assert_eq!(opts.viewer_background, Some(expected))
+            Request::Window(WindowCommand::GuiTimeline { options, .. }) => {
+                assert_eq!(options.viewer_background, Some(expected))
             }
             other => panic!("unexpected request: {other:?}"),
         }

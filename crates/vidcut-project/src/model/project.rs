@@ -2262,12 +2262,17 @@ impl Project {
         }
     }
 
-    pub fn vcas_mut(&mut self) -> vidcut_base::error::Result<&mut Vec<Vca>> {
+    pub fn check_vcas(&self) -> vidcut_base::error::Result<()> {
         if !self.compound_path.is_empty() {
             return Err(vidcut_base::error::Error::invalid(
                 "close the open compound clip first: the VCAs are the timeline's",
             ));
         }
+        Ok(())
+    }
+
+    pub fn vcas_mut(&mut self) -> vidcut_base::error::Result<&mut Vec<Vca>> {
+        self.check_vcas()?;
         let t = self.timeline_mut().ok_or_else(|| {
             vidcut_base::error::Error::invalid(
                 "the project has no timeline: make one with timeline.new",

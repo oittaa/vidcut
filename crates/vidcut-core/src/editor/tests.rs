@@ -657,9 +657,9 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     }))
     .unwrap();
     match tl.request {
-        Request::Window(WindowCommand::GuiTimeline(o)) => {
-            assert_eq!(o.scrollbar_mode, Some(ScrollbarMode::Filmstrip));
-            assert_eq!(o.offline_compare, Some(OfflineCompare::Difference));
+        Request::Window(WindowCommand::GuiTimeline { options, .. }) => {
+            assert_eq!(options.scrollbar_mode, Some(ScrollbarMode::Filmstrip));
+            assert_eq!(options.offline_compare, Some(OfflineCompare::Difference));
         }
         other => panic!("unexpected {other:?}"),
     }
@@ -670,9 +670,9 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     }))
     .unwrap();
     match wf.request {
-        Request::Window(WindowCommand::GuiTimeline(o)) => {
+        Request::Window(WindowCommand::GuiTimeline { options, .. }) => {
             assert_eq!(
-                o.waveform_style,
+                options.waveform_style,
                 Some(vidcut_commands::WaveformStyle::Tonal)
             );
         }
