@@ -630,7 +630,7 @@ fn source_timecode(p: &Project, c: &Clip) -> Result<i64> {
             .map(|m| m.timecode_at(fps)),
     };
     let first = first.ok_or_else(|| Error::invalid(format!("{} has no source timecode", c.id)))?;
-    Ok(first.round() as i64 + c.source_in)
+    Ok((first + c.source_pos()).round() as i64)
 }
 
 fn timecode_offset(p: &Project, c: Timed<&Clip>) -> Option<i64> {

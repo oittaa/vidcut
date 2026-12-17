@@ -235,7 +235,7 @@ fn paint_thumbnails(
                 || c.is_offline();
             if !offline && c.enabled && rect.width() >= 6.0 {
                 let pace = c.pace();
-                let frame = tiles::tile_frame(c.source_in, &pace, 0.0, c.duration);
+                let frame = tiles::tile_frame(c.source_in, c.phase, &pace, 0.0, c.duration);
                 if let Some(tex) = fetch_tile(painter, p, &c, assets, frame, 1, tile_h) {
                     let aspect = c
                         .media()
@@ -303,7 +303,7 @@ fn paint_filmstrip(
             if !offline {
                 let pace = c.pace();
                 let edge = (frame - c.start).max(0) as f64;
-                let tf = tiles::tile_frame(c.source_in, &pace, edge, c.duration);
+                let tf = tiles::tile_frame(c.source_in, c.phase, &pace, edge, c.duration);
                 if let Some(tex) = fetch_tile(painter, p, &c, assets, tf, span, tile_h) {
                     let full_tile = Rect::from_min_size(pos2(x, inner.top()), vec2(tile_w, tile_h));
                     let painter = painter.with_clip_rect(cell);

@@ -1,16 +1,16 @@
-use crate::model::SheetId;
 use std::collections::HashMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::conform;
 use crate::model::{
-    Clip, Compound, Played, Project, Sheet, Timed, Timeline, TimelineId, TrackKind, TrackView,
-    Tracks, Transition,
+    Clip, Compound, Played, Project, Sheet, SheetId, Timed, Timeline, TimelineId, TrackKind,
+    TrackView, Tracks, Transition,
 };
-use crate::pace::{paced, paced_keys, shown_between};
-use crate::time::{Rational, rescale};
+use crate::pace::{ClipPlay, TIME_EPS, at_rate, paced, paced_keys};
+use crate::time::Rational;
 
 pub const NESTED: usize = 8;
 
@@ -41,37 +41,16 @@ pub fn height(p: &Project, id: TimelineId) -> Option<u32> {
     p.find_timeline(id).map(|t| t.format(&p.settings).height)
 }
 
-fn at_least(hi: i64, from: Rational, to: Rational) -> i64 {
-    let mut f = rescale(hi, from, to);
-    while rescale(f, to, from) < hi {
-        f += 1;
-    }
-    f
-}
-
-pub fn reached(p: &Project) -> HashMap<TimelineId, Vec<(Rational, i64)>> {
-    let mut out: HashMap<TimelineId, Vec<(Rational, i64)>> = HashMap::new();
-    for (tracks, fps) in p.sets() {
-        for (id, end) in tracks.compound_ends() {
-            if is_nested(p, id) {
-                out.entry(id).or_default().push((fps, end));
-            }
-        }
-    }
-    out
-}
-
 pub fn lowered(p: &Project, sheet_id: &SheetId) -> Option<Project> {
     let unlowered = |id: TimelineId| is_nested(p, id) && p.compound(id).is_none();
     let uses = |tracks: &Tracks| tracks.compounds_held().any(unlowered);
     if !uses(p.tracks(sheet_id)) && !p.compounds.iter().any(|k| uses(&k.sheet.tracks)) {
         return None;
     }
-    let reach = reached(p);
     let mut out = p.clone();
     let mut all = out.compounds.to_vec();
     let missing = (p.timelines.iter()).filter(|t| p.compound(t.id).is_none());
-    all.extend(missing.map(|t| compound_of(t, length_of(t, reach.get(&t.id)))));
+    all.extend(missing.map(|t| compound_of(t, length_of(t))));
     out.compounds = all.into();
     Some(out)
 }
@@ -102,24 +81,18 @@ fn compound_of(t: &Timeline, frames: i64) -> Compound {
     }
 }
 
-pub fn frames(p: &Project, t: &Timeline) -> i64 {
-    length_of(t, reached(p).get(&t.id))
+pub fn frames(_: &Project, t: &Timeline) -> i64 {
+    length_of(t)
 }
 
 pub fn lengths(p: &Project) -> HashMap<TimelineId, (i64, Rational)> {
-    let reach = reached(p);
     (p.timelines.iter())
-        .map(|t| (t.id, (length_of(t, reach.get(&t.id)), t.sheet.fps)))
+        .map(|t| (t.id, (length_of(t), t.sheet.fps)))
         .collect()
 }
 
-fn length_of(t: &Timeline, reach: Option<&Vec<(Rational, i64)>>) -> i64 {
-    (reach.into_iter().flatten())
-        .map(|&(host, hi)| at_least(hi, host, t.sheet.fps))
-        .fold(
-            end_of(&t.sheet.tracks).max(t.nested_end.unwrap_or(0)),
-            i64::max,
-        )
+fn length_of(t: &Timeline) -> i64 {
+    end_of(&t.sheet.tracks).max(t.nested_end.unwrap_or(0))
 }
 
 pub fn plays_track<'a>(k: impl Into<Played<'a>>, c: &Clip, t: TrackView<'_>) -> bool {
@@ -200,52 +173,174 @@ pub fn stretches(c: Timed<&Clip>, kind: TrackKind) -> Vec<Timed> {
 }
 
 pub fn inside(x: Timed<&Clip>, c: Timed<&Clip>) -> Option<(Timed, Run)> {
-    seen(x, c, (x.start, x.end()))
+    let r = Rational::ONE;
+    inside_at(x, c, r, r, 0).into_iter().next()
+}
+
+pub fn inside_at(
+    x: Timed<&Clip>,
+    c: Timed<&Clip>,
+    host_fps: Rational,
+    inner_fps: Rational,
+    inner_frames: i64,
+) -> Vec<(Timed, Run)> {
+    seen_at(x, c, (x.start, x.end()), host_fps, inner_fps, inner_frames)
 }
 
 pub fn seen(x: Timed<&Clip>, c: Timed<&Clip>, (lo, hi): (i64, i64)) -> Option<(Timed, Run)> {
-    if c.speed.is_some() {
-        let speed = c.pace().rate(0);
-        let (k0, k1) = shown_between(&c, lo, hi)?;
+    let r = Rational::ONE;
+    seen_at(x, c, (lo, hi), r, r, 0).into_iter().next()
+}
+
+pub fn seen_at(
+    x: Timed<&Clip>,
+    c: Timed<&Clip>,
+    (lo, hi): (i64, i64),
+    host_fps: Rational,
+    inner_fps: Rational,
+    inner_frames: i64,
+) -> Vec<(Timed, Run)> {
+    if hi <= lo || c.duration <= 0 {
+        return Vec::new();
+    }
+    let per_frame = inner_fps.over(host_fps);
+    let play = ClipPlay::new(c.source_in, c.phase, c.pace(), per_frame);
+    let mut segs: Vec<(i64, i64, Option<i64>)> = Vec::new();
+    let mut cur: Option<(i64, i64, Option<i64>)> = None;
+    for k in 0..c.duration {
+        let raw = play.raw_media_frame(k);
+        let f = if inner_frames > 0 {
+            raw.clamp(0, inner_frames - 1)
+        } else {
+            raw
+        };
+        let state = (lo..hi).contains(&f).then_some((raw != f).then_some(f));
+        match (cur, state) {
+            (Some((a, b, tag)), Some(next)) if b == k && tag == next => {
+                cur = Some((a, k + 1, tag));
+            }
+            (Some(done), Some(next)) => {
+                segs.push(done);
+                cur = Some((k, k + 1, next));
+            }
+            (None, Some(next)) => {
+                cur = Some((k, k + 1, next));
+            }
+            (Some(done), None) => {
+                segs.push(done);
+                cur = None;
+            }
+            (None, None) => {}
+        }
+    }
+    if let Some(done) = cur {
+        segs.push(done);
+    }
+    let to_host = host_fps.over(inner_fps);
+    let x_dur_host = at_rate(x.duration as f64, to_host).round().max(1.0) as i64;
+    let rates = conform::Rates::new(inner_fps, host_fps);
+    let mut out = Vec::with_capacity(segs.len());
+    for (k0, k1, hold) in segs {
         let mut y = x.cloned();
-        let walked = c.source_at(c.start + k0) - x.start;
-        y.walk(walked);
-        let first_key = y.content_at(y.start);
-        (y.start, y.duration) = (c.start + k0, k1 - k0);
-        let own = y.speed.take();
-        y.speed = paced(&c, own.as_ref(), k0);
-        paced_keys(&mut y, &c, k0, first_key);
-        let run = if speed == 0.0 {
-            Run {
+        if let Some(r) = rates {
+            y.renumber(&r.on(None));
+            if let Some(a) = y.audio.as_mut() {
+                conform::fades([&mut a.fade_in, &mut a.fade_out], r);
+            }
+            if let Some(s) = y.speed.as_mut() {
+                conform::speed(s, x.start, r.frame(x.start), r);
+            }
+        }
+        let held = hold.is_some() || (k0..k1).all(|k| c.pace().rate(k) == 0.0);
+        if held {
+            let f_ref = hold.unwrap_or_else(|| play.raw_media_frame(k0));
+            let u_freeze = f_ref - x.start;
+            let walked = at_rate(u_freeze as f64, to_host).round() as i64;
+            let pos_inner = if x.unretimed() {
+                x.source_pos() + u_freeze as f64
+            } else {
+                x.play().frame_pos(u_freeze)
+            };
+            let first_key = match rates {
+                Some(r) => r.frame(x.content_from(u_freeze)),
+                None => x.content_from(u_freeze),
+            };
+            y.set_source_pos(at_rate(pos_inner, to_host));
+            if let Some(s) = y.speed.as_mut() {
+                s.skip += walked;
+            }
+            (y.start, y.duration) = (c.start + k0, k1 - k0);
+            let freeze_speed = crate::model::Speed {
+                sections: crate::model::Speed::constant(0.0).sections,
+                skip: 0,
+                effect: None,
+            };
+            y.speed = Some(freeze_speed);
+            let mut tmp = c.cloned();
+            tmp.speed = Some(crate::model::Speed::constant(0.0));
+            tmp.duration = c.duration;
+            paced_keys(&mut y, &tmp, k0, first_key);
+            let run = Run {
                 at: walked,
-                of: x.duration,
+                of: x_dur_host,
                 held: true,
+            };
+            out.push((y, run));
+            continue;
+        }
+        let u_inner = play.exact_media_pos(k0 as f64) - x.start as f64;
+        let walked = at_rate(u_inner, to_host).round() as i64;
+        let u_frame = play.raw_media_frame(k0) - x.start;
+        let first_key = match rates {
+            Some(r) => r.frame(x.content_from(u_frame)),
+            None => x.content_from(u_frame),
+        };
+        let pos_inner = x.source_pos()
+            + if x.unretimed() {
+                u_inner
+            } else {
+                x.pace().walk(u_inner)
+            };
+        y.set_source_pos(at_rate(pos_inner, to_host));
+        if let Some(s) = y.speed.as_mut() {
+            s.skip += walked;
+        }
+        (y.start, y.duration) = (c.start + k0, k1 - k0);
+        if c.speed.is_some() {
+            let own = y.speed.take();
+            y.speed = paced(&c, own.as_ref(), k0);
+            paced_keys(&mut y, &c, k0, first_key);
+        }
+        let run = if c.speed.is_some() {
+            let speed = (k0..k1)
+                .map(|k| c.pace().rate(k))
+                .find(|&v| v.abs() > TIME_EPS)
+                .unwrap_or(0.0);
+            if (speed).abs() <= TIME_EPS {
+                Run {
+                    at: walked,
+                    of: x_dur_host,
+                    held: true,
+                }
+            } else {
+                let walked_run = at_rate(play.frame_pos(k0) - x.start as f64, to_host);
+                let of = (x_dur_host as f64 / speed).round() as i64;
+                Run {
+                    at: (walked_run / speed).round() as i64 - y.start,
+                    of: if of == 0 { speed.signum() as i64 } else { of },
+                    held: false,
+                }
             }
         } else {
-            let of = (x.duration as f64 / speed).round() as i64;
             Run {
-                at: (walked as f64 / speed).round() as i64 - y.start,
-                of: if of == 0 { speed.signum() as i64 } else { of },
+                at: walked - y.start,
+                of: x_dur_host,
                 held: false,
             }
         };
-        return Some((y, run));
+        out.push((y, run));
     }
-    let (first, last) = (c.source_in, c.source_in + c.duration);
-    let (s, e) = (lo.max(first), hi.min(last));
-    if e <= s {
-        return None;
-    }
-    let mut y = x.cloned();
-    y.walk(s - x.start);
-    y.start = c.start + s - first;
-    y.duration = e - s;
-    let run = Run {
-        at: s - x.start - y.start,
-        of: x.duration,
-        held: false,
-    };
-    Some((y, run))
+    out
 }
 
 impl Run {
@@ -257,7 +352,11 @@ impl Run {
     }
 
     pub fn top(&self, k: i64, picture: f64, (lift, travel): (f64, f64)) -> f64 {
-        let t = ((self.at + k) as f64 + 1.0) / self.of.max(1) as f64;
+        let (at, of) = match self.of < 0 {
+            true => (-(self.at + k), -self.of),
+            false => (self.at + k, self.of.max(1)),
+        };
+        let t = (at as f64 + 1.0) / of as f64;
         picture + lift - t * travel
     }
 

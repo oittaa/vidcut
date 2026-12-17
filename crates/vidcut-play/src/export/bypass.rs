@@ -536,7 +536,7 @@ struct Span {
 
 impl Span {
     fn target(&self, j: i64) -> f64 {
-        self.clock.target(self.piece.position(j - self.first))
+        self.clock.target(self.piece.raw_position(j - self.first))
     }
 
     fn at(&self, t: f64) -> i64 {
@@ -1034,6 +1034,8 @@ fn copyable(
         path,
         origin,
         per_frame,
+        frames,
+        media_frames,
         image,
         pace,
         color_space,
@@ -1049,7 +1051,10 @@ fn copyable(
     else {
         return None;
     };
-    let plain = image.is_none()
+    let in_bounds = piece.raw_position(0) >= 0
+        && media_frames.is_none_or(|n| *frames <= 0 || piece.raw_position(*frames - 1) < n);
+    let plain = in_bounds
+        && image.is_none()
         && pace.is_normal()
         && color_space.is_tagged()
         && upscale.is_off()

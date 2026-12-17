@@ -232,19 +232,6 @@ impl schemars::JsonSchema for Rational {
     }
 }
 
-pub fn started(frames: f64) -> i64 {
-    (frames - crate::pace::FRAME_SLACK).ceil().max(0.0) as i64
-}
-
-pub fn rescale_started(f: i64, from: Rational, to: Rational) -> i64 {
-    if from == to {
-        return f;
-    }
-    let n = i128::from(f) * i128::from(from.den()) * i128::from(to.num());
-    let d = i128::from(from.num()) * i128::from(to.den());
-    started(n as f64 / d as f64)
-}
-
 pub fn rescale(f: i64, from: Rational, to: Rational) -> i64 {
     if from == to {
         return f;

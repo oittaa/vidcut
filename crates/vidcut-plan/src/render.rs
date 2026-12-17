@@ -42,8 +42,7 @@ pub use vidcut_project::fades::Curve;
 pub use vidcut_project::model::upscale_of;
 pub use vidcut_project::nesting::{NESTED, Run};
 pub use vidcut_project::pace::{
-    FRAME_SLACK, FileClock, Pace, grid_slack, per_frame, retime_at, retime_of, shown_frame,
-    source_frame,
+    ClipPlay, FileClock, Pace, TIME_EPS, at_rate, per_frame, retime_at, retime_of, split_source_pos,
 };
 pub use vidcut_project::tape::{SpanPiece, TapeEntry, active_span, crossing_span, span_pieces};
 pub use video::{

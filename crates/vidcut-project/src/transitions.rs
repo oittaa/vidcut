@@ -1,6 +1,5 @@
 use crate::model::SheetId;
 use std::collections::{BTreeSet, HashMap};
-use std::ops::Range;
 
 use serde_json::{Value, json};
 
@@ -759,8 +758,17 @@ pub fn playing<'a>(
     track: TrackView<'a>,
     plays: impl Fn(&Transition) -> bool,
 ) -> Vec<Playing<'a>> {
+    playing_on_fps(p, track, p.fps(), plays)
+}
+
+pub fn playing_on_fps<'a>(
+    p: &'a Project,
+    track: TrackView<'a>,
+    fps: Rational,
+    plays: impl Fn(&Transition) -> bool,
+) -> Vec<Playing<'a>> {
     let all = track.head.transitions.iter().filter(|t| plays(t));
-    first_come(&fitting(p, track, all))
+    first_come(&fitting_on_fps(p, fps, track, all))
 }
 
 type Side<'f, 'a> = Option<&'f Playing<'a>>;
@@ -824,10 +832,19 @@ fn fitting<'a>(
     track: TrackView<'a>,
     list: impl Iterator<Item = &'a Transition>,
 ) -> Vec<Playing<'a>> {
+    fitting_on_fps(p, p.fps(), track, list)
+}
+
+fn fitting_on_fps<'a>(
+    p: &'a Project,
+    fps: Rational,
+    track: TrackView<'a>,
+    list: impl Iterator<Item = &'a Transition>,
+) -> Vec<Playing<'a>> {
     let find = |id: Option<ClipId>| track.clip(id?);
     let mut found: Vec<Playing<'a>> = Vec::new();
     for t in list {
-        let Some(cut) = place(p, track, t) else {
+        let Some(cut) = place_on_fps(p, fps, track, t) else {
             continue;
         };
         let (a, b) = (cut - t.before, cut + t.after);
@@ -933,15 +950,17 @@ pub fn heard_at(fades: &[Playing], c: Timed<&Clip>, at: i64) -> Option<f64> {
     })
 }
 
-fn source_range(p: &Project, c: &Clip, fps: Rational) -> Option<Range<i64>> {
-    if c.is_block() {
-        return p.source_range_at(c, fps);
-    }
-    p.clip_media(c).map(|m| p.media_range_at(m, c, fps))
-}
-
 pub fn place(p: &Project, track: TrackView<'_>, t: &Transition) -> Option<i64> {
     place_at(p, p.fps(), track, t)
+}
+
+pub fn place_on_fps(
+    p: &Project,
+    fps: Rational,
+    track: TrackView<'_>,
+    t: &Transition,
+) -> Option<i64> {
+    place_at(p, fps, track, t)
 }
 
 fn place_at(p: &Project, fps: Rational, track: TrackView<'_>, t: &Transition) -> Option<i64> {
@@ -982,23 +1001,37 @@ fn span_at(
     }
     if let Some(g) = to.filter(|g| !g.is_generator())
         && before > 0
-        && !shows_media(g, source_range(p, &g, fps)?, cut - before, cut)
+        && !shows_media(p, fps, g, cut - before, cut)
     {
         return None;
     }
     if let Some(f) = from.filter(|f| !f.is_generator())
         && after > 0
-        && !shows_media(f, source_range(p, &f, fps)?, cut, cut + after)
+        && !shows_media(p, fps, f, cut, cut + after)
     {
         return None;
     }
     Some(cut)
 }
 
-fn shows_media(c: Timed<&Clip>, have: Range<i64>, a: i64, b: i64) -> bool {
-    [a, b - 1]
-        .into_iter()
-        .all(|t| have.contains(&c.source_at(t)))
+fn shows_media(p: &Project, fps: Rational, c: Timed<&Clip>, a: i64, b: i64) -> bool {
+    if a >= b {
+        return true;
+    }
+    let h = c.heard();
+    let Some((_, limit)) = p.source_limit_at(&h, fps) else {
+        return false;
+    };
+    if p.clip_media(&h).is_some_and(crate::model::Media::is_still) {
+        return (b - a) as f64 <= limit;
+    }
+    let play = p.clip_play_at(&h, fps);
+    if play.pace.map.len() == 1 {
+        return [a, b - 1]
+            .into_iter()
+            .all(|t| play.frame_overlaps(t - h.start, limit));
+    }
+    (a..b).all(|t| play.frame_overlaps(t - h.start, limit))
 }
 
 pub fn shorten(p: &mut Project, sheet_id: &SheetId) {

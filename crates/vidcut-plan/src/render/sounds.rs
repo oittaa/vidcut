@@ -137,7 +137,7 @@ impl FileSound<'_> {
             start,
             end: frame(self.to).max(start),
             source_in: 0,
-            origin: self.time((start - first) as f64 * per_frame) - pace.sound(0.0) / fps.as_f64(),
+            origin: self.time((start - first) as f64 * per_frame),
             fps,
             pace,
         }

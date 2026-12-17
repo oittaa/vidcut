@@ -94,9 +94,13 @@ pub(super) fn close_up_look(p: &Project, clip: Timed<&Clip>) -> Option<(Media, L
     let frame = (p.width(), p.height());
     let fit =
         vidcut_project::place::mapped(p.scaling(), (v.width, v.height), sar, v.rotation, frame);
-    let clock = vidcut_project::pace::FileClock::of(p, &clip);
-    let first = clock.file(clip.source_at(clip.start));
-    let look = subject_look(&media, clock.rate(p.fps().as_f64()), (first, first + 1));
+    let play = vidcut_project::pace::ClipPlay::of(p, &clip);
+    let first = match media.is_still() {
+        true => play.raw_media_frame(0),
+        false => play.media_frame(0, p.clip_frames(&media).max(1)),
+    };
+    let rate = media.rate(p.settings.fps).as_f64();
+    let look = subject_look(&media, rate, (first, first + 1));
     Some((media, look, fit))
 }
 
@@ -967,7 +971,7 @@ pub(super) fn reframe_frames(
         size: 1.0,
     };
     let file = |t: i64| f.file(f.at(t)) as f64;
-    let source = |t: i64| (c.source_in as f64 + c.phase + pace.exact(t - c.start)) / fps;
+    let source = |t: i64| (c.source_pos() + pace.walk((t - c.start) as f64)) / fps;
     let (first, last) = (c.start, c.end() - 1);
     let (file_from, file_to) = (file(first), file(last));
     let (source_from, source_to) = (source(first), source(last));

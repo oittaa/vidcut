@@ -714,7 +714,7 @@ mod suite {
         let held: Holder = rev.clone().into();
         assert_eq!(retime_frame_at(&held, rev.key_at(10.0)), 100.0);
         assert_eq!(retime_frame_at(&held, rev.key_at(15.0)), 90.0);
-        assert_eq!(rev.source_at(10), 100);
-        assert_eq!(rev.source_at(15), 90);
+        assert_eq!(rev.source_at(10), 98);
+        assert_eq!(rev.source_at(15), 88);
     }
 }

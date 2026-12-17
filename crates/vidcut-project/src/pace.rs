@@ -37,18 +37,36 @@ impl Default for Pace {
     }
 }
 
-pub const FRAME_SLACK: f64 = 0.002;
+pub const TIME_EPS: f64 = 1e-7;
 
-pub fn source_frame(x: f64) -> i64 {
-    (x + FRAME_SLACK).floor() as i64
+pub fn split_source_pos(exact: f64) -> (i64, f64) {
+    if !exact.is_finite() {
+        return (0, 0.0);
+    }
+    let whole = (exact + TIME_EPS).floor() as i64;
+    let rem = exact - whole as f64;
+    let phase = if rem.abs() <= TIME_EPS {
+        0.0
+    } else {
+        rem.clamp(0.0, 1.0 - TIME_EPS)
+    };
+    (whole, phase)
 }
 
-pub fn shown_frame(per_frame: Rational, x: f64) -> i64 {
-    (x * per_frame.num() as f64 / per_frame.den() as f64 + grid_slack(per_frame)).floor() as i64
+pub fn add_to_pos(source_in: i64, phase: f64, delta: f64) -> (i64, f64) {
+    split_source_pos(source_in as f64 + phase + delta)
 }
 
-pub fn grid_slack(per: Rational) -> f64 {
-    FRAME_SLACK.min(0.5 / per.den() as f64)
+pub fn at_rate(x: f64, rate: Rational) -> f64 {
+    if rate.num() == rate.den() {
+        x
+    } else {
+        x * rate.num() as f64 / rate.den() as f64
+    }
+}
+
+pub fn started_frames(frames: f64) -> i64 {
+    (frames - TIME_EPS).ceil().max(0.0) as i64
 }
 
 pub fn per_frame(m: &Media, project: Rational, fps: Rational) -> Rational {
@@ -186,24 +204,8 @@ impl Pace {
         })
     }
 
-    pub(crate) fn top(&self, u: i64) -> f64 {
-        let s = self.section(u);
-        if s.speed < 0.0 && self.map.len() == 1 {
-            return s.from + (u + 1 - s.at) as f64 * s.speed;
-        }
-        self.position(u as f64)
-    }
-
-    pub fn frame(&self, u: i64) -> i64 {
-        source_frame(self.top(u))
-    }
-
     pub fn speed(&self) -> f64 {
         self.section(self.skip).speed
-    }
-
-    pub fn shown(&self) -> i64 {
-        self.frame(self.skip)
     }
 
     pub fn speed_at(&self, k: i64) -> f64 {
@@ -235,49 +237,227 @@ impl Pace {
         Some(lo.max(u + 1) - u)
     }
 
-    pub fn offset(&self, k: i64) -> i64 {
+    pub fn walk(&self, u: f64) -> f64 {
         if self.is_normal() {
-            return k;
+            return u;
         }
-        self.frame(self.skip + k) - self.frame(self.skip)
-    }
-
-    pub fn exact(&self, k: i64) -> f64 {
-        if self.is_normal() {
-            return k as f64;
-        }
-        self.top(self.skip + k) - self.frame(self.skip) as f64
+        self.position(self.skip as f64 + u) - self.position(self.skip as f64)
     }
 
     pub fn after(&self, k: i64) -> Self {
         Self::mapped(self.map.clone(), self.skip + k)
     }
+}
 
-    pub fn phase(&self) -> f64 {
-        let s = self.section(self.skip);
-        if self.is_normal() || s.speed == 0.0 {
-            return 0.0;
+/// One calculation telling which frame and sound sample a clip plays at any moment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClipPlay {
+    pub start: f64,
+    pub pace: Pace,
+    pub per_frame: Rational,
+}
+
+impl ClipPlay {
+    pub fn new(source_in: i64, phase: f64, pace: Pace, per_frame: Rational) -> Self {
+        Self {
+            start: source_in as f64 + phase,
+            pace,
+            per_frame,
         }
-        (self.top(self.skip) - self.frame(self.skip) as f64).max(0.0)
     }
 
-    pub fn sound(&self, x: f64) -> f64 {
-        if let [s] = &*self.map {
-            let top = if s.speed < 0.0 { -s.speed } else { 0.0 };
-            return self.phase() + top + x * s.speed;
-        }
-        self.position(self.skip as f64 + x) - self.frame(self.skip) as f64
+    pub fn of(p: &Project, c: &Clip) -> Self {
+        p.clip_play_at(c, p.fps())
     }
 
-    pub fn sound_in(&self, k: i64, x: f64) -> f64 {
-        let u = self.skip + k;
-        if self.bends(u) {
-            let at = self.position(u as f64) + (self.skip as f64 + x - u as f64) * self.rate(k);
-            return at - self.frame(self.skip) as f64;
-        }
-        let s = self.section(u);
-        s.from + (self.skip as f64 + x - s.at as f64) * s.speed - self.frame(self.skip) as f64
+    pub fn heard_of(p: &Project, c: &Clip) -> Self {
+        let h = c.heard();
+        Self::of(p, &h)
     }
+
+    pub fn at_offset(&self, k: i64, per_frame: Rational) -> Self {
+        let start = self.exact_pos(k as f64);
+        Self {
+            start,
+            pace: self.pace.after(k),
+            per_frame,
+        }
+    }
+
+    pub fn exact_pos(&self, k: f64) -> f64 {
+        self.start + self.pace.walk(k)
+    }
+
+    pub fn exact_media_pos(&self, k: f64) -> f64 {
+        at_rate(self.exact_pos(k), self.per_frame)
+    }
+
+    pub fn frame_span(&self, k: i64) -> (f64, f64) {
+        let a = self.exact_media_pos(k as f64);
+        let b = self.exact_media_pos((k + 1) as f64);
+        (a.min(b), a.max(b))
+    }
+
+    pub fn frame_pos(&self, k: i64) -> f64 {
+        self.frame_span(k).0
+    }
+
+    pub fn raw_media_frame(&self, k: i64) -> i64 {
+        (self.frame_pos(k) + TIME_EPS).floor() as i64
+    }
+
+    pub fn media_frame(&self, k: i64, media_frames: i64) -> i64 {
+        if media_frames <= 0 {
+            return 0;
+        }
+        self.raw_media_frame(k).clamp(0, media_frames - 1)
+    }
+
+    pub fn sample_at(&self, k: f64, fps: Rational, sample_rate: u32) -> f64 {
+        self.exact_pos(k) / fps.as_f64() * sample_rate as f64
+    }
+
+    pub(crate) fn far_frames(&self, duration: i64) -> Vec<i64> {
+        match self.pace.map.len() {
+            1 => vec![0, duration - 1],
+            _ => (0..duration).collect(),
+        }
+    }
+
+    pub fn frame_overlaps(&self, k: i64, limit: f64) -> bool {
+        let (lo, hi) = self.frame_span(k);
+        overlaps(lo, hi, limit)
+    }
+
+    pub fn span(&self, duration: i64) -> (f64, f64) {
+        if duration <= 0 {
+            let at = self.exact_media_pos(0.0);
+            return (at, at);
+        }
+        let ends = self
+            .far_frames(duration)
+            .into_iter()
+            .map(|k| self.frame_span(k));
+        ends.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, b)| {
+            (lo.min(a), hi.max(b))
+        })
+    }
+
+    pub fn fits(&self, duration: i64, limit: f64, fit: Fit) -> bool {
+        if duration <= 0 {
+            return true;
+        }
+        match fit {
+            Fit::Every => {
+                (self.far_frames(duration).into_iter()).all(|k| self.frame_overlaps(k, limit))
+            }
+            Fit::Part => {
+                let (lo, hi) = self.span(duration);
+                overlaps(lo, hi, limit)
+            }
+        }
+    }
+
+    pub fn room(&self, duration: i64, tail: bool, limit: f64, max_step: i64) -> i64 {
+        if limit <= TIME_EPS || max_step <= 0 {
+            return 0;
+        }
+        let step_at = |n: i64| if tail { duration + n } else { -n - 1 };
+        let (reach, edge) = if self.pace.map.len() == 1 {
+            (0, self.pace.speed())
+        } else if tail {
+            let last_idx = self.pace.map.len() - 1;
+            let last = &self.pace.map[last_idx];
+            let bend_after = self
+                .pace
+                .bend(last_idx)
+                .map_or(0, |[_, c]| c.ceil().max(0.0) as i64);
+            (
+                (last.at + bend_after - self.pace.skip - duration).clamp(0, max_step),
+                last.speed,
+            )
+        } else {
+            let bend_before = self
+                .pace
+                .bend(1)
+                .map_or(0, |[a, _]| (-a).ceil().max(0.0) as i64);
+            let r = self.pace.map.get(1).map_or(0, |s| {
+                (self.pace.skip - (s.at - bend_before)).clamp(0, max_step)
+            });
+            (r, self.pace.map[0].speed)
+        };
+        let mut count = 0;
+        while count < reach && self.frame_overlaps(step_at(count), limit) {
+            count += 1;
+        }
+        if count < reach || count >= max_step {
+            return count;
+        }
+        let eff = edge * self.per_frame.as_f64();
+        if !self.frame_overlaps(step_at(count), limit) {
+            return count;
+        }
+        if eff == 0.0 {
+            return max_step;
+        }
+        let anchor = if tail { duration + count } else { -count };
+        let pos0 = self.exact_media_pos(anchor as f64);
+        let dir = if tail { eff } else { -eff };
+        let approx = if dir > 0.0 {
+            ((limit - TIME_EPS - pos0) / dir).ceil() as i64
+        } else {
+            ((pos0 - TIME_EPS) / (-dir)).ceil() as i64
+        };
+        let mut total = (count + approx.max(0)).clamp(count, max_step);
+        while total > count && !self.frame_overlaps(step_at(total - 1), limit) {
+            total -= 1;
+        }
+        while total < max_step && self.frame_overlaps(step_at(total), limit) {
+            total += 1;
+        }
+        total
+    }
+
+    pub fn shown_range(&self, duration: i64, media_frames: Option<i64>) -> (i64, i64) {
+        if duration <= 0 {
+            return (0, 0);
+        }
+        let map_k = |k: i64| match media_frames {
+            Some(n) => self.media_frame(k, n),
+            None => self.raw_media_frame(k),
+        };
+        let shown = self.far_frames(duration).into_iter().map(map_k);
+        let (lo, hi) = shown.fold((i64::MAX, i64::MIN), |(lo, hi), f| (lo.min(f), hi.max(f)));
+        (lo, hi + 1)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    Every,
+    Part,
+}
+
+fn overlaps(lo: f64, hi: f64, limit: f64) -> bool {
+    if limit <= TIME_EPS {
+        return false;
+    }
+    match hi - lo <= TIME_EPS {
+        true => lo >= -TIME_EPS && lo < limit - TIME_EPS,
+        false => hi > TIME_EPS && lo < limit - TIME_EPS,
+    }
+}
+
+pub fn held_inside(pos: f64, per_frame: Rational, limit: f64) -> f64 {
+    let media = at_rate(pos, per_frame);
+    if limit <= TIME_EPS || overlaps(media, media, limit) {
+        return pos;
+    }
+    let frame = match media < 0.0 {
+        true => 0.0,
+        false => (limit - TIME_EPS).floor().max(0.0),
+    };
+    at_rate(frame, Rational::ONE.over(per_frame))
 }
 
 #[derive(Clone, Copy)]
@@ -331,7 +511,7 @@ impl Renumber for Paced<'_> {
     }
 
     fn seen(&self, frame: i64) -> f64 {
-        (self.host.source_from(frame - self.to) - self.from) as f64
+        (self.host.play().raw_media_frame(frame - self.to) - self.from) as f64
     }
 
     fn time(&self, t: i64) -> i64 {
@@ -377,13 +557,14 @@ fn each_list(
 
 pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
     let pace = c.pace();
+    let play = c.play();
     let steps: Vec<PaceStep> = c
         .runs_from(0, c.duration)
         .into_iter()
         .map(|(a, b)| PaceStep {
             at: a,
             end: b,
-            source: c.source_from(a),
+            source: play.raw_media_frame(a),
             rate: pace.rate(a),
         })
         .collect();
@@ -399,7 +580,7 @@ pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
     let by = Paced {
         host: c,
         moving,
-        from: c.source_from(k0) - first_key,
+        from: play.raw_media_frame(k0) - first_key,
         to: y.content_from(0) - k0,
         steps,
     };
@@ -429,7 +610,8 @@ pub(crate) fn paced_keys(y: &mut Clip, c: &Clip, k0: i64, first_key: i64) {
 }
 
 pub(crate) fn shown_between(c: &Clip, a: i64, b: i64) -> Option<(i64, i64)> {
-    let shows = |k: i64| (a..b).contains(&c.source_from(k));
+    let play = c.play();
+    let shows = |k: i64| (a..b).contains(&play.raw_media_frame(k));
     let k0 = (0..c.duration).find(|&k| shows(k))?;
     let k1 = (k0..c.duration).find(|&k| !shows(k)).unwrap_or(c.duration);
     Some((k0, k1))
@@ -476,7 +658,7 @@ fn composed(own: &crate::model::Speed, v: f64) -> crate::model::Speed {
 
 pub fn composed_over(own: &crate::model::Speed, c: &Clip, k: i64) -> crate::model::Speed {
     let pace = c.pace();
-    let on = |at: i64| own.skip as f64 + pace.exact(at) - pace.exact(k);
+    let on = |at: i64| own.skip as f64 + pace.walk(at as f64) - pace.walk(k as f64);
     let origin = position_in(&own.sections, on(k));
     let mut sections = Vec::new();
     for (at, b) in c.runs_from(k, c.duration) {
@@ -526,7 +708,7 @@ fn composed_from(own: &crate::model::Speed, u0: f64, v: f64) -> Vec<Section> {
         }
     } else {
         for i in (1..=i0).rev() {
-            let at = ((u0 - map[i].at as f64) / -v + 1e-9).floor() as i64 + 1;
+            let at = ((u0 - map[i].at as f64) / -v - 1e-9).ceil() as i64;
             bounds.push((at, i - 1));
         }
     }
@@ -576,6 +758,7 @@ impl FileClock {
         let file = p
             .clip_media(c)
             .map(|m| m.rate(p.settings.fps))
+            .or_else(|| p.clip_played(c).map(|k| k.sheet().fps))
             .or_else(|| c.picture.as_ref()?.rate)
             .filter(|f| f.num() > 0 && *f != fps);
         Self {
@@ -608,26 +791,31 @@ impl FileClock {
         self.rates.map_or(fps, |[_, file]| file.as_f64())
     }
 
+    pub(crate) fn per_frame(&self) -> Rational {
+        match self.rates {
+            None => Rational::ONE,
+            Some([fps, file]) => file.over(fps),
+        }
+    }
+
     pub fn file(&self, source: i64) -> i64 {
         self.shown(source as f64)
     }
 
     pub(crate) fn shown(&self, source: f64) -> i64 {
-        match self.rates {
-            None => source_frame(source),
-            Some([fps, file]) => shown_frame(file.over(fps), source),
-        }
+        (at_rate(source, self.per_frame()) + TIME_EPS).floor() as i64
     }
 
     pub(crate) fn file_end(&self, end: i64) -> i64 {
         match self.rates {
             None => end,
-            Some([fps, file]) => (end as f64 * file.over(fps).as_f64() - 1e-6).ceil() as i64,
+            Some([fps, file]) => (at_rate(end as f64, file.over(fps)) - TIME_EPS).ceil() as i64,
         }
     }
 
     pub fn frame(&self, key: i64) -> i64 {
-        self.shown(self.from as f64 + self.phase + self.pace.exact(key - self.key))
+        ClipPlay::new(self.from, self.phase, self.pace.clone(), self.per_frame())
+            .raw_media_frame(key - self.key)
     }
 }
 

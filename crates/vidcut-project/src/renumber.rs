@@ -9,7 +9,7 @@ use crate::model::{
     MaskStroke, PathFollow, Picture, PositionHandles, Timed, Title, TitleLine, WindowTrack,
 };
 use crate::model::{CopiedKey, CopiedNode};
-use crate::pace::source_frame;
+use crate::pace::TIME_EPS;
 
 pub trait Renumber {
     fn key(&self, frame: i64) -> i64;
@@ -23,7 +23,7 @@ pub trait Renumber {
     fn tracked(&self) -> &dyn Renumber;
 
     fn reach(&self, first: i64, last: i64) -> (i64, i64) {
-        let shows = |n: i64| source_frame(self.seen(n));
+        let shows = |n: i64| (self.seen(n) + TIME_EPS).floor() as i64;
         let mut lo = self.key(first);
         while shows(lo - 1) >= first {
             lo -= 1;
@@ -646,7 +646,9 @@ impl Shown {
         let (lo, hi) = by.reach(first, last);
         let mut out: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
         for n in lo..=hi {
-            out.entry(source_frame(by.seen(n))).or_default().push(n);
+            out.entry((by.seen(n) + TIME_EPS).floor() as i64)
+                .or_default()
+                .push(n);
         }
         Self(out)
     }

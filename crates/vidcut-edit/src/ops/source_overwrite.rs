@@ -74,14 +74,19 @@ enum Timed<'a> {
 
 fn shown(l: Lining<'_>, c: model::Timed<&Clip>) -> Option<Range<i64>> {
     let o = l.start(&c)?.floor() as i64;
-    let (a, b) = (c.source_at(c.start), c.source_at(c.end() - 1));
-    Some(o + a.min(b)..o + a.max(b) + 1)
+    let a = c.sound_at(c.start as f64);
+    let b = c.sound_at(c.end() as f64);
+    let lo = (a.min(b) + vidcut_project::pace::TIME_EPS).floor() as i64;
+    let hi = (a.max(b) - vidcut_project::pace::TIME_EPS)
+        .ceil()
+        .max(lo as f64 + 1.0) as i64;
+    Some(o + lo..o + hi)
 }
 
 fn exact_start(l: Lining<'_>, c: model::Timed<&Clip>) -> Option<f64> {
     let o = l.start(&c)?;
-    let a = c.source_at(c.start).min(c.source_at(c.end() - 1));
-    Some(o + a as f64 + c.phase)
+    let a = c.sound_at(c.start as f64).min(c.sound_at(c.end() as f64));
+    Some(o + a)
 }
 
 fn meets(l: Lining<'_>, c: model::Timed<&Clip>, file: &Range<i64>) -> bool {
@@ -92,7 +97,7 @@ fn lag(l: Lining<'_>, c: model::Timed<&Clip>) -> f64 {
     c.start as f64 - exact_start(l, c).unwrap_or(0.0)
 }
 
-const SLACK: f64 = 1e-6;
+const SLACK: f64 = vidcut_project::pace::TIME_EPS;
 
 fn place(l: Lining<'_>, m: &Media) -> Option<f64> {
     match l.group {
@@ -110,9 +115,9 @@ struct Grid {
 impl Grid {
     fn of(l: Lining<'_>, reference: model::Timed<&Clip>) -> Self {
         let step = l.p.settings.fps.over(l.p.fps()).as_f64();
-        let first = (reference.source_at(reference.start))
-            .min(reference.source_at(reference.end() - 1)) as f64
-            + reference.phase;
+        let first = reference
+            .sound_at(reference.start as f64)
+            .min(reference.sound_at(reference.end() as f64));
         let start = l.placed(&reference).map_or(0.0, |x| x + first * step);
         Self {
             zero: start - reference.start as f64 * step,

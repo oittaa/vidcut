@@ -229,10 +229,12 @@ fn room(
     let free_before = e - ended.map_or(0, |i| clips.at(i).end());
     let later = clips.get(clips.partition_point(|c| c.start < e));
     let free_after = later.map_or(i64::MAX / 4, |c| c.start - e);
-    let media = |c: Timed<&Clip>, tail: bool| match p.source_range(&c) {
-        _ if c.is_generator() => i64::MAX / 4,
-        Some(have) => c.room(tail, have),
-        None => 0,
+    let media = |c: Timed<&Clip>, tail: bool| {
+        if c.is_generator() {
+            i64::MAX / 4
+        } else {
+            p.clip_room(&c, tail, p.fps()).unwrap_or(0)
+        }
     };
     let before = f
         .map_or(free_before, |f| e - f.start)

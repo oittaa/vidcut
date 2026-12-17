@@ -40,6 +40,8 @@ use crate::model::{
     Clip, ClipId, Edge, MAIN, Media, MediaId, MediaUpscaler, Project, Sharpness, Timed, TrackClip,
     TrackKind, TrackView, Tracks, Upscaler,
 };
+use crate::pace::{ClipPlay, Fit, TIME_EPS};
+use crate::time::Rational;
 
 pub fn main_index(p: &Project, sheet_id: &SheetId) -> usize {
     p.track_index(sheet_id, MAIN).expect("every project has V1")
@@ -83,7 +85,7 @@ pub fn edit_has_handles(p: &Project, sheet_id: &SheetId, e: i64) -> bool {
     };
     let stuck = |c: Option<Timed<&Clip>>, tail| {
         c.filter(|c| !c.is_generator())
-            .and_then(|c| Some(c.room(tail, p.source_range(&c)?) == 0))
+            .and_then(|c| Some(p.clip_room(&c, tail, p.fps())? == 0))
             .unwrap_or(false)
     };
     !stuck(t.clips.ending(e), true) && !stuck(t.clips.starting(e), false)
@@ -196,6 +198,18 @@ pub fn move_room(p: &Project, sheet_id: &SheetId, ids: &[ClipId], stays: bool, g
 }
 
 pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
+    checked(p, c, p.fps(), Fit::Every)
+}
+
+pub fn check_pasted(p: &Project, c: &Clip) -> Result<()> {
+    checked(p, c, p.fps(), Fit::Part)
+}
+
+pub fn check_pasted_at(p: &Project, c: &Clip, fps: Rational) -> Result<()> {
+    checked(p, c, fps, Fit::Part)
+}
+
+fn checked(p: &Project, c: &Clip, fps: Rational, fit: Fit) -> Result<()> {
     let heard = c.heard();
     let c: &Clip = &heard;
     if c.duration < 1 {
@@ -207,13 +221,17 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
     if c.is_generator() {
         return Ok(());
     }
-    let (lo, hi) = c.shown();
+    let play = p.clip_play_at(c, fps);
     if let Some(cid) = c.compound() {
         let k = p
             .played(cid)
             .ok_or_else(|| Error::not_found(format!("no compound clip {cid}")))?;
-        let frames = p.compound_frames(k);
-        if lo < 0 || hi > frames {
+        let frames = k.frames(p);
+        if frames <= 0 {
+            return Err(Error::invalid(format!("{} has no frames", k.name())));
+        }
+        if !play.fits(c.duration, frames as f64, fit) {
+            let (lo, hi) = play.shown_range(c.duration, None);
             return Err(Error::invalid(format!(
                 "{} would need frames {lo}..{hi} of its compound, which has 0..{frames}",
                 c.id
@@ -222,32 +240,56 @@ pub fn check_source(p: &Project, c: &Clip) -> Result<()> {
         return Ok(());
     }
     let m = media_of(p, c.media())?;
-    let have = p.media_range(m, c);
-    if lo < have.start || hi > have.end {
-        return Err(Error::invalid(if m.is_still() {
-            format!(
-                "{} would show {} frames of {}, but a still lasts at most {}",
+    let (_, limit) = p.media_limit_at(m, fps);
+    if m.is_still() {
+        let (lo, hi) = c.shown();
+        if (hi - lo) as f64 > limit {
+            return Err(Error::invalid(format!(
+                "{} would show {} frames of {}, but a still lasts at most {limit}",
                 c.id,
                 hi - lo,
-                m.id,
-                p.media_limit(m)
-            )
-        } else {
-            format!(
-                "{} would need source frames {lo}..{hi}, but {} has 0..{}",
-                c.id, m.id, have.end
-            )
-        }));
+                m.id
+            )));
+        }
+        return Ok(());
     }
-    if let Some((s, e)) = c.audio.as_ref().and(c.heard_frames())
-        && (s < have.start || e > have.end)
-    {
+    if limit <= TIME_EPS {
+        return Err(Error::invalid(format!("{} has no frames", m.id)));
+    }
+    if !play.fits(c.duration, limit, fit) {
+        let (lo, hi) = play.shown_range(c.duration, None);
         return Err(Error::invalid(format!(
-            "{}'s audio would need source frames {s}..{e}, but {} has 0..{}",
-            c.id, m.id, have.end
+            "{} would need source frames {lo}..{hi}, but {} has 0..{}",
+            c.id,
+            m.id,
+            limit.ceil() as i64
         )));
     }
     Ok(())
+}
+
+pub fn check_trimmed(p: &Project, old: &Clip, new: &Clip) -> Result<()> {
+    let Err(err) = check_source(p, new) else {
+        return Ok(());
+    };
+    if old.source != new.source || p.clip_media(new).is_some_and(Media::is_still) {
+        return Err(err);
+    }
+    check_pasted(p, new)?;
+    let (old, new) = (old.heard(), new.heard());
+    let Some((_, limit)) = p.source_limit_at(&new, p.fps()) else {
+        return Err(err);
+    };
+    let (old_play, new_play) = (ClipPlay::of(p, &old), ClipPlay::of(p, &new));
+    let (lo, hi) = old_play.span(old.duration);
+    let reached = |k: i64| {
+        let (a, b) = new_play.frame_span(k);
+        new_play.frame_overlaps(k, limit) || (a >= lo - TIME_EPS && b <= hi + TIME_EPS)
+    };
+    match new_play.far_frames(new.duration).into_iter().all(reached) {
+        true => Ok(()),
+        false => Err(err),
+    }
 }
 
 pub fn edit_pair(t: TrackView<'_>, ci: usize, edge: Edge) -> Option<(usize, usize)> {
@@ -327,12 +369,13 @@ pub fn audio_moved(
             continue;
         };
         let mut c = p.tracks(sheet_id).at(e.ti).clips.at(i).cloned();
+        let was = c.clone();
         if tail {
             c.duration += by;
         } else {
             c.move_head(by);
         }
-        check_source(p, &c)?;
+        check_trimmed(p, &was, &c)?;
         moved.push((i, c));
     }
     Ok(moved)

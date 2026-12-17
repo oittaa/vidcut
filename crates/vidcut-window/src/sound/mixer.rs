@@ -220,13 +220,21 @@ fn track_channels(p: &Project, t: TrackView<'_>, at: i64, waveforms: &Waves) -> 
         let (Some(m), Some(src)) = (p.clip_media(&c), w.sources.get(audio.stream as usize)) else {
             continue;
         };
-        let s = (c.source_at(at) as f64 + c.phase) / fps + m.origin();
+        let play = vidcut_project::pace::ClipPlay::heard_of(p, &c);
+        let k = at - c.start;
+        let a = play.exact_pos(k as f64) / fps + m.origin();
+        let b = play.exact_pos((k + 1) as f64) / fps + m.origin();
+        let (lo, hi) = (a.min(b), a.max(b));
         let mut played = m.info.heard(audio);
         played.truncate(t.format.channels());
-        let peaks: Vec<f32> = played
-            .iter()
-            .map(|&ch| src.channel_peak(ch as usize, s, s + 1.0 / fps))
-            .collect();
+        let peaks: Vec<f32> = if hi - lo <= vidcut_project::pace::TIME_EPS / fps {
+            vec![0.0; played.len()]
+        } else {
+            played
+                .iter()
+                .map(|&ch| src.channel_peak(ch as usize, lo, hi))
+                .collect()
+        };
         let gained = match (t.format.spreads_mono(), &peaks[..]) {
             (false, [one]) => map_channels(&[*one, 0.0], n),
             _ => map_channels(&peaks, n),

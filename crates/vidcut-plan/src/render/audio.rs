@@ -774,14 +774,13 @@ fn mix_inside(
     t: TrackView<'_>,
     c: Timed<&Clip>,
     (from, to): (i64, i64),
-) -> Result<Option<(SoundSource, i64)>> {
+) -> Result<Option<(SoundSource, i64, i64)>> {
     let s = p.flat_settings();
-    let sample = |f: i64| s.fps.frame_to_sample(f, s.sample_rate);
     let reach = (c.runs(from, to).into_iter())
         .filter_map(|(x, y)| {
             let speed = c.pace().rate(x - c.start);
             let first = source_sample(p, c, x);
-            let last = first + ((sample(y) - sample(x)) as f64 * speed).round() as i64;
+            let last = source_sample(p, c, y);
             (speed != 0.0).then_some((first.min(last), first.max(last)))
         })
         .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
@@ -805,7 +804,82 @@ fn mix_inside(
         }
     }
     let zero = fps.frame_to_sample(a - lead, s.sample_rate);
-    Ok(Some((SoundSource::Mix(Arc::new(mix)), zero)))
+    let mix_samples = mix
+        .audio
+        .iter()
+        .map(|l| l.iter().map(AudioPiece::samples).sum::<i64>())
+        .max()
+        .unwrap_or(0);
+    Ok(Some((SoundSource::Mix(Arc::new(mix)), zero, mix_samples)))
+}
+
+fn push_clipped(lane: &mut Vec<AudioPiece>, mut piece: AudioPiece, file_samples: i64) {
+    let mut tail = 0i64;
+    if let AudioPiece::Source {
+        source_sample,
+        samples,
+        speed,
+        keyed,
+        pan_keyed,
+        fade,
+        edges,
+        ..
+    } = &mut piece
+    {
+        let lead = if *speed > 0.0 && *source_sample < 0 {
+            (((-*source_sample) as f64 / *speed).ceil() as i64).clamp(0, *samples)
+        } else if *speed < 0.0 && file_samples > 0 && *source_sample > file_samples {
+            (((*source_sample - file_samples) as f64 / (-*speed)).ceil() as i64).clamp(0, *samples)
+        } else {
+            0
+        };
+        if lead > 0 {
+            push_audio(lane, AudioPiece::Silence { samples: lead });
+            *source_sample += (lead as f64 * *speed).round() as i64;
+            if *speed > 0.0 {
+                *source_sample = (*source_sample).max(0);
+            } else {
+                *source_sample = (*source_sample).min(file_samples);
+            }
+            *samples -= lead;
+            if let Some(k) = keyed.as_mut() {
+                k.at += lead as f64;
+            }
+            if let Some(k) = pan_keyed.as_mut() {
+                k.at += lead as f64;
+            }
+            if let Some(f) = fade.as_mut() {
+                f.at += lead;
+            }
+            for e in edges.iter_mut() {
+                e.at += lead;
+            }
+        }
+        if *samples > 0 {
+            if *speed > 0.0 && file_samples > 0 {
+                let end_sample = *source_sample + (*samples as f64 * *speed).round() as i64;
+                if end_sample > file_samples {
+                    let keep =
+                        (((file_samples - *source_sample).max(0) as f64) / *speed).floor() as i64;
+                    let keep = keep.clamp(0, *samples);
+                    tail = *samples - keep;
+                    *samples = keep;
+                }
+            } else if *speed < 0.0 {
+                let end_sample = *source_sample + (*samples as f64 * *speed).round() as i64;
+                if end_sample < 0 {
+                    let keep = (((*source_sample).max(0) as f64) / (-*speed)).floor() as i64;
+                    let keep = keep.clamp(0, *samples);
+                    tail = *samples - keep;
+                    *samples = keep;
+                }
+            }
+        }
+    }
+    push_audio(lane, piece);
+    if tail > 0 {
+        push_audio(lane, AudioPiece::Silence { samples: tail });
+    }
 }
 
 pub(super) fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
@@ -971,6 +1045,7 @@ struct ClipSound<'a> {
     clip: Timed<Cow<'a, Clip>>,
     from: SoundSource,
     zero: i64,
+    file_samples: i64,
     keys_from: i64,
     end: i64,
 }
@@ -998,12 +1073,17 @@ fn clip_sound<'a>(
         }
     };
     let source = match file {
-        Some(m) => Some((file_of(m, &clip, audio, t.format), 0)),
+        Some(m) => {
+            let (r, lim) = p.media_limit_at(m, p.fps());
+            let samples = (lim / r.as_f64() * f64::from(p.settings.sample_rate)).round() as i64;
+            Some((file_of(m, &clip, audio, t.format), 0, samples))
+        }
         None => mix_inside(p, t, clip.view(), (from, to.min(end)))?,
     };
-    Ok(source.map(|(from, zero)| ClipSound {
+    Ok(source.map(|(from, zero, file_samples)| ClipSound {
         from,
         zero,
+        file_samples,
         keys_from: c.content_at(c.start),
         end,
         clip,
@@ -1026,12 +1106,15 @@ pub fn sound_of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Soun
             continue;
         };
         let runs = sound.clip.runs(c.start, c.end().min(sound.end));
-        let pieces = runs.into_iter();
-        lanes.push(
-            pieces
-                .map(|(x, y)| sound.piece(p, x, sample(y) - sample(x)))
-                .collect(),
-        );
+        let mut lane = Vec::new();
+        for (x, y) in runs {
+            push_clipped(
+                &mut lane,
+                sound.piece(p, x, sample(y) - sample(x)),
+                sound.file_samples,
+            );
+        }
+        lanes.push(lane);
     }
     Ok(SoundMix::of_lanes(lanes))
 }
@@ -1137,7 +1220,7 @@ fn row_lanes(
                         .and_then(|v| v.heard());
                 }
                 opening &= piece.samples() <= 0;
-                push_audio(lane, piece);
+                push_clipped(lane, piece, sound.file_samples);
             }
             *t = y;
         }
@@ -1568,18 +1651,9 @@ fn file_of(m: &Media, c: &Clip, audio: &ClipAudio, format: TrackFormat) -> Sound
 
 fn source_sample(p: &Project, c: Timed<&Clip>, x: i64) -> i64 {
     let (fps, rate) = (p.fps(), p.settings.sample_rate);
-    let per_frame = f64::from(rate) / fps.as_f64();
-    let since = fps.frame_to_sample(x, rate) - fps.frame_to_sample(c.start, rate);
-    if c.speed.is_none() {
-        return fps.frame_to_sample(c.source_at(x), rate) + (c.phase * per_frame).round() as i64;
-    }
-    let first = fps.frame_to_sample(c.source_in, rate);
-    if c.constant_speed().is_some() {
-        let at = (c.phase + c.pace().sound(0.0)) * per_frame;
-        return first + (at + since as f64 * c.speed_at(x)).round() as i64;
-    }
-    let at = c.phase + (c.pace()).sound_in(x - c.start, since as f64 / per_frame);
-    first + (at * per_frame).round() as i64
+    vidcut_project::pace::ClipPlay::heard_of(p, &c)
+        .sample_at((x - c.start) as f64, fps, rate)
+        .round() as i64
 }
 
 impl ClipSound<'_> {

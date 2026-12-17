@@ -6,8 +6,8 @@ use vidcut_project::model::Tracks;
 use vidcut_project::model::{
     Clip, ClipId, Marks, Media, Played, Project, Timed, TimelineId, TrackKind,
 };
-use vidcut_project::pace::{per_frame, shown_frame};
-use vidcut_project::time::{Rational, rescale};
+use vidcut_project::pace::ClipPlay;
+use vidcut_project::time::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Opens {
@@ -70,18 +70,24 @@ pub fn target(p: &Project, sheet_id: &SheetId, selected: &[ClipId], at: i64) -> 
     .map(|c| c.id)
 }
 
-fn media_frame(p: &Project, m: &Media, fps: Rational, source: i64) -> i64 {
-    shown_frame(per_frame(m, p.settings.fps, fps), source as f64)
-}
-
 fn file_source(p: &Project, c: Timed<&Clip>, m: &Media, fps: Rational, at: i64) -> Source {
+    let h = c.heard();
     let end = p.clip_frames(m).max(1);
-    let (lo, hi) = c.shown();
-    let mark_in = media_frame(p, m, fps, lo).clamp(0, end - 1);
-    let mark_out = (media_frame(p, m, fps, hi - 1) + 1).clamp(mark_in + 1, end);
+    let per = if m.is_still() {
+        Rational::ONE
+    } else {
+        m.rate(p.settings.fps).over(fps)
+    };
+    let play = ClipPlay::new(h.source_in, h.phase, h.pace(), per);
+    let (lo, hi) = play.shown_range(h.duration, (!m.is_still()).then_some(end));
+    let mark_in = lo.clamp(0, end - 1);
+    let mark_out = hi.clamp(mark_in + 1, end);
     Source {
         opens: Opens::Media(m.id),
-        frame: media_frame(p, m, fps, c.source_at(at)).clamp(0, end - 1),
+        frame: match m.is_still() {
+            true => play.raw_media_frame(at - h.start),
+            false => play.media_frame(at - h.start, end),
+        },
         marks: Marks {
             mark_in: Some(mark_in),
             mark_out: Some(mark_out),
@@ -91,18 +97,19 @@ fn file_source(p: &Project, c: Timed<&Clip>, m: &Media, fps: Rational, at: i64) 
 }
 
 fn compound_source(p: &Project, c: Timed<&Clip>, k: Played<'_>, at: i64) -> Source {
-    let to = |x: i64| rescale(x, p.fps(), k.sheet().fps);
     let end = k.frames(p).max(1);
-    let (lo, hi) = c.shown();
-    let mark_in = to(lo).clamp(0, end - 1);
-    let mark_out = to(hi).clamp(mark_in + 1, end);
+    let h = c.heard();
+    let play = ClipPlay::new(h.source_in, h.phase, h.pace(), k.sheet().fps.over(p.fps()));
+    let (lo, hi) = play.shown_range(c.duration, Some(end));
+    let mark_in = lo.clamp(0, end - 1);
+    let mark_out = hi.clamp(mark_in + 1, end);
     let opens = match vidcut_project::nesting::is_nested(p, k.id()) {
         true => Opens::Timeline(k.id()),
         false => Opens::Compound(k.id()),
     };
     Source {
         opens,
-        frame: to(c.source_at(at)).clamp(0, end - 1),
+        frame: play.media_frame(at - c.start, end),
         marks: Marks {
             mark_in: Some(mark_in),
             mark_out: Some(mark_out),
@@ -121,7 +128,9 @@ fn source_in(p: &Project, c: Timed<&Clip>, fps: Rational, at: i64, depth: usize)
     if depth > p.compounds.len() + p.timelines.len() {
         return Err(Error::invalid(format!("{} plays no file", c.id)));
     }
-    let inner = rescale(c.source_at(at), fps, k.sheet().fps);
+    let h = c.heard();
+    let play = ClipPlay::new(h.source_in, h.phase, h.pace(), k.sheet().fps.over(fps));
+    let inner = play.media_frame(at - c.start, k.frames(p).max(1));
     let tracks =
         (k.contents().tracks.iter()).filter(|t| vidcut_project::nesting::plays_track(k, &c, *t));
     let under = pick(p, tracks, inner)
@@ -157,13 +166,15 @@ pub fn inside<'a>(p: &Project, k: impl Into<Played<'a>>, at: i64) -> Result<Sour
     source_in(p, under, k.sheet().fps, at, 0)
 }
 
-fn first_at(c: Timed<&Clip>, hit: impl Fn(i64) -> bool) -> Option<i64> {
-    let pace = c.pace();
-    (c.start..c.end()).find(|&t| {
-        hit(match &c.speed {
-            None => c.source_in + t - c.start,
-            Some(_) => c.source_in + pace.offset(t - c.start),
-        })
+fn first_at(c: Timed<&Clip>, per_frame: Rational, end: Option<i64>, target: i64) -> Option<i64> {
+    let h = c.heard();
+    let play = ClipPlay::new(h.source_in, h.phase, h.pace(), per_frame);
+    (h.start..h.end()).find(|&t| {
+        let f = match end {
+            Some(n) => play.media_frame(t - h.start, n),
+            None => play.raw_media_frame(t - h.start),
+        };
+        f == target
     })
 }
 
@@ -174,21 +185,28 @@ fn showing(p: &Project, tracks: &Tracks, fps: Rational, s: &Source) -> Vec<i64> 
             let Some(k) = p.played(cid) else {
                 return Vec::new();
             };
-            let host = rescale(s.frame, k.sheet().fps, fps);
+            let per = k.sheet().fps.over(fps);
+            let end = k.frames(p).max(1);
             return (ranked(tracks).into_iter())
                 .flat_map(TrackView::every_clip)
                 .filter(|c| c.compound() == Some(cid))
-                .filter_map(|c| first_at(c, |x| x == host))
+                .filter_map(|c| first_at(c, per, Some(end), s.frame))
                 .collect();
         }
     };
     let Some(m) = p.media(media) else {
         return Vec::new();
     };
+    let per = if m.is_still() {
+        Rational::ONE
+    } else {
+        m.rate(p.settings.fps).over(fps)
+    };
+    let end = (!m.is_still()).then(|| p.clip_frames(m).max(1));
     (ranked(tracks).into_iter())
         .flat_map(TrackView::every_clip)
         .filter(|c| c.media() == Some(m.id) && c.compound().is_none() && !c.is_generator())
-        .filter_map(|c| first_at(c, |x| media_frame(p, m, fps, x) == s.frame))
+        .filter_map(|c| first_at(c, per, end, s.frame))
         .collect()
 }
 
@@ -216,11 +234,12 @@ pub fn compound_on_timeline<'a>(
     after: i64,
 ) -> Result<i64> {
     let k = k.into();
-    let host = rescale(at, k.sheet().fps, p.fps());
+    let per = k.sheet().fps.over(p.fps());
+    let end = k.frames(p).max(1);
     let nested: Vec<i64> = (ranked(p.tracks(sheet_id)).into_iter())
         .flat_map(TrackView::every_clip)
         .filter(|c| c.compound() == Some(k.id()))
-        .filter_map(|c| first_at(c, |x| x == host))
+        .filter_map(|c| first_at(c, per, Some(end), at))
         .collect();
     if let Some(t) = next(nested, after) {
         return Ok(t);

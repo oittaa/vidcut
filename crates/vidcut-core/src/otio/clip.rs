@@ -118,14 +118,12 @@ impl Items<'_> {
             Some(m) if !m.is_still() && m.sequence.is_none() => start_tc(m, fps),
             _ => 0.0,
         };
-        let source = match k {
-            Some(_) => c.source_at(s) as f64,
-            None => written_start(c, s, e - s),
-        };
+        let source = written_start(c, s, e - s);
         let at = match m.is_some_and(Media::is_still) {
             true => 0.0,
             false => skipped + source,
         };
+        let clamped_at = at.max(0.0);
         let mut it = match k {
             Some(k) => {
                 let mut it = stacked(p, k, self.drawn, stacks)?;
@@ -142,7 +140,7 @@ impl Items<'_> {
                         json!({}),
                         [(
                             "DEFAULT_MEDIA",
-                            self.reference(&c, m, source.round() as i64),
+                            self.reference(&c, m, source.max(0.0).round() as i64),
                         )],
                     ),
                 )],
@@ -153,7 +151,7 @@ impl Items<'_> {
         own.linked_at = own.linked_at.map(|x| x - self.from);
         own.markers.clear();
         own.link.take_if(|_| self.links.contains_key(&c.id));
-        let mut meta = with(json!({ "at": at }), [("clip", json!(own))]);
+        let mut meta = with(json!({ "at": clamped_at }), [("clip", json!(own))]);
         if skipped != 0.0 {
             meta["skipped"] = json!(skipped);
         }
@@ -169,7 +167,7 @@ impl Items<'_> {
             })
             .collect();
         it["name"] = json!(self.label(&c, m));
-        it["source_range"] = range(timecode + at, (e - s) as f64, rate);
+        it["source_range"] = range(timecode + clamped_at, (e - s) as f64, rate);
         it["effects"] = Value::Array(self.effects(c, m, (s, e)));
         it["markers"] = Value::Array(markers);
         it["enabled"] = json!(c.enabled && !c.audio.as_ref().is_some_and(|a| a.muted));
@@ -308,8 +306,13 @@ impl Reader<'_> {
             .map(|e| speed_of(e, item, self.fps, !block || stack, &mut self.unplayed));
         let pace = match block {
             true => Pace {
-                source: time(&item["source_range"]["start_time"])
-                    .map_or(0.0, |(v, r)| frames(v, r, self.fps) as f64),
+                source: time(&item["source_range"]["start_time"]).map_or(
+                    0.0,
+                    |(v, r)| match stack {
+                        true => exact_frames(v, r, self.fps),
+                        false => frames(v, r, self.fps) as f64,
+                    },
+                ),
                 media: MediaRef::default(),
                 counted: Counted::InItem,
                 speed,
@@ -354,7 +357,7 @@ impl Reader<'_> {
             }
             None => {
                 let mut clip = bare(item, place, self.new_clip()?);
-                paced(&mut clip, &pace, block);
+                paced(&mut clip, &pace, block && !stack);
                 (clip, pace.source)
             }
         };
@@ -524,17 +527,15 @@ fn bare(item: &Value, place: &Place, id: ClipId) -> Timed {
     }
 }
 
-fn paced(c: &mut Clip, pace: &Pace, block: bool) {
+fn paced(c: &mut Clip, pace: &Pace, plain_block: bool) {
     c.speed.clone_from(&pace.speed);
-    if block {
+    if plain_block {
         c.source_in = pace.source as i64;
         return;
     }
-    let (first, skip) = first_shown(pace.source.round() as i64, c.duration, c.speed.as_ref());
+    let (first, phase, skip) = first_shown(pace.source, c.duration, c.speed.as_ref());
     c.source_in = first;
-    if c.constant_speed().is_some_and(|x| x >= 0.0) {
-        c.phase = pace.source - first as f64;
-    }
+    c.phase = phase;
     if let Some(s) = c.speed.as_mut() {
         s.skip = skip;
     }
@@ -561,12 +562,17 @@ fn repaced(c: &mut Timed, (was, now): (f64, f64), len: i64, effect: Option<&Valu
         false => speed,
     };
     match plain {
-        Some(0.0) => c.source_in += moved.round() as i64,
+        Some(0.0) => {
+            let pos = c.source_pos() + moved;
+            c.set_source_pos(pos);
+        }
         Some(x) => {
             let frames = (moved / x).round();
             c.walk(frames as i64);
-            if x > 0.0 {
-                c.phase += moved - frames * x;
+            let rest = moved - frames * x;
+            if rest.abs() > vidcut_project::pace::TIME_EPS {
+                let pos = c.source_pos() + rest;
+                c.set_source_pos(pos);
             }
         }
         None => {
@@ -580,8 +586,8 @@ fn repaced(c: &mut Timed, (was, now): (f64, f64), len: i64, effect: Option<&Valu
 fn changed_speed(c: &mut Timed, pace: &Pace, len: i64) {
     let origin = c.content_at(c.start);
     c.duration = len;
-    let block = c.is_block();
-    paced(c, pace, block);
+    let plain_block = c.is_block() && c.compound().is_none();
+    paced(c, pace, plain_block);
     let by = c.content_at(c.start) - origin;
     c.renumber(&Moved(by));
 }

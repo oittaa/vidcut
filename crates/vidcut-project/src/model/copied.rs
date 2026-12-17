@@ -92,6 +92,7 @@ impl Copied<Vec<TrackClip>> {
         let mut clips = self.of;
         if let Some(r) = Rates::new(self.fps, p.fps()) {
             conform::clips(p, &mut clips, r);
+            clips.retain(|c| c.clip.duration > 0);
         }
         clips
     }

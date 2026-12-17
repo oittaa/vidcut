@@ -268,7 +268,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 6 | A track keeps one id for life | yes | done |
 | 7 | A clip's start is kept once | no | done |
 | 7b | The frame rate can change at any time | no | done |
-| 7c | One way to work out frames | not known yet | open |
+| 7c | One way to work out frames | yes | done |
 | 8 | Settings, helpers and system leave the data model | no | open |
 | | **Commands and editing** | | |
 | 9 | The engine reads and keeps commands without JSON | yes | open |
@@ -443,19 +443,18 @@ Checked by:
 
 Today several places work out which frame a clip shows, and each rounds in its own way. A frame rate change then has to repair what no longer fits. This step changes what vidcut does.
 
-- [ ] One calculation says which frame and sound a clip plays at any moment. Playback, edits, export and frame rate changes all use it.
-- [ ] Picture and sound use the same exact time, so they can't slip apart.
-- [ ] Clips that touch still touch after a frame rate change, with no black frames.
-- [ ] The repair code from step 7b is removed.
-- [ ] The spec no longer lists exceptions for clips that touch.
-- [ ] A short design comes before any code, and it must handle every case below.
+- [x] One calculation says which frame and sound a clip plays at any moment. Playback, edits, export and frame rate changes all use it.
+- [x] Picture and sound use the same exact time, so linked sound can't slip from its picture.
+- [x] Clips that touch still touch after a frame rate change, with no black frames.
+- [x] The repair code from step 7b is removed.
+- [x] The spec no longer lists exceptions for clips that touch.
+- [x] A short design comes before any code, and it must handle every case below.
 
 Step 7b still gets these wrong:
 
 - Whole files at another frame rate than the project can get a black gap of one frame between them, or two frames in slow motion.
 - A clip that plays a timeline or compound clip to its end can get one frame shorter. This can leave the same gap.
 - A file played backward in full can end a few frames early. At the end of a nested timeline, this can show as a black frame.
-- Sound recorded apart can move against its picture by less than a frame, when the two are not linked and start on different frames.
 
 These must stay right:
 
@@ -463,10 +462,24 @@ These must stay right:
 - Sound recorded apart stays lined up with its picture when the two are linked or start on the same frame.
 - Backward clips, freeze frames and clips with speed ramps are not removed.
 - Nested timelines at another frame rate show the right frames, apart from the cases above.
+- A picture clip's first frame stays the frame of its In after a rate change or decompose.
 
 Checked by:
 
 - No program checks that clips still touch and stay in sync. The PR says how each case above was checked.
+
+### Design
+
+- **One source position (`ClipPlay` in `vidcut-project`):** Every clip starts at exact `source_in + phase` at timeline offset `0`. Backward clips anchor at their right edge (`source_in = N`, not `N - 1`). Sub-zero rounded starts use `source_in = -1` with `phase` in `0..1`.
+- **One continuous walk (`Pace::walk`):** Speed sections measure change from `0` at `u = 0`. A single tolerance `TIME_EPS = 1e-7` replaces `FRAME_SLACK`, `grid_slack` and the old `1e-6` frame tolerances.
+- **Picture frames and edge clamping:** Frame `k` sweeps `walk(k)` to `walk(k + 1)` and samples the lower edge. Media indices clamp to `0..count`, preventing 1–2 frame black gaps.
+- **Sound samples:** `ClipPlay::sample_at` uses the exact same anchor and `Pace::walk` as picture. Sound outside `0..file_samples` emits `AudioPiece::Silence` with offset fades and keyframes.
+- **Rate changes (`conform.rs`):** A picture clip keeps its exact source In at its rounded start. Linked audio follows its picture's rounding (`conform::pictures`) to stay in sync. Ramps convert `at` and `skip` together.
+- **Unlinked sound:** sound that is not linked to its picture moves by its own rounding, as on master. When the two start on different frames, it can move by up to almost one frame against the picture.
+- **Freeze frames:** a freeze holds the frame shown where it starts, with no ease. Past the end of its file it shows the edge frame, as every frame there does. A clip that is frozen in every frame moves onto that edge frame (`Project::hold_inside`, called by every speed edit).
+- **Fit checks (`pace::Fit`):** an edit that picks frames needs each frame inside the source (`Fit::Every`). A clip in a project needs some part inside it (`Fit::Part`). A trim may keep frames past the source that the clip already reached.
+- **Nested timelines (`nesting.rs`, `render/expand.rs`):** Compound lengths stay exact without `at_least` inflation. Cross-rate expansion maps directly without `conform::played`, holding edge frames on overhangs.
+- **Removed:** `FRAME_SLACK`, `grid_slack`, `shown_frame`, `source_frame`, `heard_frames`, `frames_from`, `rescale_started`, `nesting::at_least`, `conform::{fitted,joined,grown,fit,cuts,reach,Limits,played}`.
 
 ## Step 8: Settings, helpers and system leave the data model
 

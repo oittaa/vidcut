@@ -89,8 +89,11 @@ fn angle_cells(p: &Project, c: Timed<&Clip>, at: i64) -> Vec<GridCell> {
     let Some(k) = p.clip_played(&c) else {
         return Vec::new();
     };
-    let inner = c.source_at(at);
+    let inner = p
+        .clip_play_at(&c, p.fps())
+        .media_frame(at - c.start, k.frames(p).max(1));
     let tracks = k.contents().tracks;
+    let inner_fps = k.sheet().fps;
     let track =
         |n: usize, kind: TrackKind| tracks.iter().find(|t| t.kind == kind && t.number() == n);
     angle_names(p, &c)
@@ -103,11 +106,30 @@ fn angle_cells(p: &Project, c: Timed<&Clip>, at: i64) -> Vec<GridCell> {
                 .or_else(|| {
                     track(n, TrackKind::Audio).and_then(|t| t.clip_at(inner).map(|j| t.clips.at(j)))
                 });
+            let frame = under.map(|x| {
+                let h = x.heard();
+                let play = p.clip_play_at(&h, inner_fps);
+                match p.clip_media(&h).filter(|m| !m.is_still()) {
+                    Some(m) => {
+                        let f = play.media_frame(inner - h.start, p.clip_frames(m).max(1));
+                        vidcut_project::pace::at_rate(
+                            f as f64,
+                            p.fps().over(m.rate(p.settings.fps)),
+                        )
+                    }
+                    None => match p.clip_played(&h) {
+                        Some(child) => {
+                            play.media_frame(inner - h.start, child.frames(p).max(1)) as f64
+                        }
+                        None => play.raw_media_frame(inner - h.start).max(0) as f64,
+                    },
+                }
+            });
             GridCell {
                 number: Some(n),
                 label: Some(name),
                 media: under.and_then(|x| x.media()),
-                frame: under.map(|x| x.source_at(inner) as f64),
+                frame,
                 active: c.angle().is_some_and(|a| a as usize == n),
                 outlined: false,
             }
@@ -214,7 +236,9 @@ impl Workspace {
                 .angle()
                 .and_then(|a| angle_names(p, &c).get(a as usize - 1).cloned()))
             .unwrap_or_default();
-            let inner = c.source_at(at);
+            let inner = p
+                .clip_play_at(&c, p.fps())
+                .media_frame(at - c.start, k.frames(p).max(1));
             Some((
                 format_timecode(k.frames(p), k.sheet().fps, 0, k.sheet().drop_frame),
                 format!("{} - {angle} - {}", k.name(), timeline_title(p)),

@@ -550,18 +550,26 @@ fn pieces(block: Timed<&Clip>) -> Vec<Timed> {
     }
 }
 
-fn shown(row: Clips<'_>, parts: &[Timed]) -> Vec<Timed> {
+fn shown(row: Clips<'_>, parts: &[Timed], inner_frames: i64) -> Vec<(Timed, bool)> {
     let inside = row.iter().flat_map(|x| {
-        let on = parts
-            .iter()
-            .map(move |part| vidcut_project::nesting::inside(x, part.view()));
-        on.flatten().map(|(y, _)| y)
+        let on = parts.iter().map(move |part| {
+            vidcut_project::nesting::inside_at(
+                x,
+                part.view(),
+                Rational::ONE,
+                Rational::ONE,
+                inner_frames,
+            )
+        });
+        on.flatten().map(|(y, run)| (y, run.held))
     });
     inside.collect()
 }
 
-fn shows(inner: TrackView<'_>, parts: &[Timed]) -> bool {
-    inner.rows().any(|row| !shown(row, parts).is_empty())
+fn shows(inner: TrackView<'_>, parts: &[Timed], inner_frames: i64) -> bool {
+    inner
+        .rows()
+        .any(|row| !shown(row, parts, inner_frames).is_empty())
 }
 
 fn row_over(
@@ -587,30 +595,47 @@ fn put_back(
     sheet_id: &SheetId,
     (ti, lay): (usize, Lay),
     inner: TrackView<'_>,
-    parts: &[Timed],
+    (parts, inner_frames): (&[Timed], i64),
     made: &mut Vec<ClipId>,
     all_renamed: &mut HashMap<ClipId, ClipId>,
 ) {
     let mut renamed = HashMap::new();
+    let mut renamed_held = HashMap::new();
     let fresh = (parts.first().and_then(|c| c.compound()))
         .is_some_and(|id| vidcut_project::nesting::is_nested(p, id));
-    let rows: Vec<Vec<Timed>> = inner.rows().map(|row| shown(row, parts)).collect();
+    let rows: Vec<Vec<(Timed, bool)>> = inner
+        .rows()
+        .map(|row| shown(row, parts, inner_frames))
+        .collect();
     if lay == Lay::OnEdit {
-        for y in rows.iter().flatten() {
+        for (y, _) in rows.iter().flatten() {
             clear_range(p, sheet_id, ti, y.start, y.end());
         }
     }
     let mut at = 0;
     for (layer, clips) in rows.into_iter().enumerate() {
         if layer > 0 && !clips.is_empty() {
-            at = row_over(p, sheet_id, ti, at, &clips);
+            at = row_over(
+                p,
+                sheet_id,
+                ti,
+                at,
+                &clips.iter().map(|(y, _)| y.clone()).collect::<Vec<_>>(),
+            );
         }
-        for mut y in clips {
+        for (mut y, held) in clips {
+            let orig = y.id;
             if fresh || p.any_clip(sheet_id, y.id).is_some() {
-                let id = p.alloc_clip_id();
-                renamed.insert(y.id, id);
-                all_renamed.insert(y.id, id);
-                y.id = id;
+                y.id = p.alloc_clip_id();
+            }
+            if !renamed.contains_key(&orig) || (renamed_held.get(&orig) == Some(&true) && !held) {
+                renamed.insert(orig, y.id);
+                renamed_held.insert(orig, held);
+                if y.id != orig {
+                    all_renamed.insert(orig, y.id);
+                } else {
+                    all_renamed.remove(&orig);
+                }
             }
             for k in &mut y.markers {
                 if fresh || p.marker(sheet_id, k.id).is_some() {
@@ -747,6 +772,7 @@ fn spread(
     if let Some(r) = vidcut_project::conform::Rates::new(k.sheet.fps, p.fps()) {
         vidcut_project::conform::content(p, &mut k.sheet.tracks, r);
     }
+    let inner_frames = k.sheet.tracks.iter().map(|t| t.end()).max().unwrap_or(0);
     let mut links = linked::Relink::new(p, sheet_id);
     let mut made = Vec::new();
     let mut all_renamed = HashMap::new();
@@ -760,7 +786,7 @@ fn spread(
                 .iter()
                 .filter(|t| t.kind == TrackKind::Video && plays_track(&k, &block, *t))
             {
-                if !shows(inner, &shown) {
+                if !shows(inner, &shown, inner_frames) {
                     continue;
                 }
                 let n = slot(base);
@@ -777,7 +803,7 @@ fn spread(
                     sheet_id,
                     (ti, lay),
                     inner,
-                    &shown,
+                    (&shown, inner_frames),
                     &mut made,
                     &mut all_renamed,
                 );
@@ -795,7 +821,7 @@ fn spread(
             {
                 let remapped = remap_multicam_audio(p, inner, &host.sound_channels);
                 for pass in &remapped {
-                    if !shows(pass, &played) {
+                    if !shows(pass, &played, inner_frames) {
                         continue;
                     }
                     while !taken.insert((false, next_slot)) {
@@ -808,7 +834,7 @@ fn spread(
                         sheet_id,
                         (ti, lay),
                         pass,
-                        &played,
+                        (&played, inner_frames),
                         &mut made,
                         &mut all_renamed,
                     );
@@ -833,7 +859,7 @@ fn spread(
                 TrackKind::Video => (picture, block, &shown),
                 TrackKind::Audio => (sound, heard, &played),
             };
-            if !shows(inner, parts) {
+            if !shows(inner, parts, inner_frames) {
                 continue;
             }
             let (number, place) = match k.multicam {
@@ -860,7 +886,7 @@ fn spread(
                 sheet_id,
                 (ti, lay),
                 inner,
-                parts,
+                (parts, inner_frames),
                 &mut made,
                 &mut all_renamed,
             );
@@ -1102,29 +1128,20 @@ pub fn restore_copied(
     }
     for &id in &added {
         let k = p.played(id).expect("added above");
+        let fps = k.sheet().fps;
         for c in k.sheet().tracks.every_clip() {
-            if let Some(cid) = c.compound() {
-                let child = p
-                    .played(cid)
-                    .ok_or_else(|| Error::invalid(format!("{}: unknown compound {cid}", c.id)))?;
-                let (lo, hi) = c.shown();
-                let frames = vidcut_project::time::rescale(
-                    child.frames(p),
-                    child.sheet().fps,
-                    k.sheet().fps,
-                );
-                if lo < 0 || hi > frames {
-                    return Err(Error::invalid(format!(
-                        "{}: source {lo}..{hi} outside its compound (0..{frames})",
-                        c.id
-                    )));
-                }
-            } else if !c.is_block() && p.clip_media(&c).is_none() {
+            if let Some(cid) = c.compound()
+                && p.played(cid).is_none()
+            {
+                return Err(Error::invalid(format!("{}: unknown compound {cid}", c.id)));
+            }
+            if !c.is_block() && p.clip_media(&c).is_none() {
                 return Err(Error::not_found(format!(
                     "no media {} in this project",
                     c.media().map(|m| m.to_string()).unwrap_or_default()
                 )));
             }
+            vidcut_project::lookup::check_pasted_at(p, &c, fps)?;
         }
     }
     let mut state = HashMap::new();

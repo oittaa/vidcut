@@ -196,7 +196,7 @@ fn paste_keyed_speed_forward_curve_onto_reversed_clip_uses_low_source_in() {
     }));
     assert_eq!(
         f.editor.project().clip(&f.sheet(), c2).unwrap().source_in,
-        99
+        100
     );
     f.ok(json!({
         "method": "clip.paste_attributes",

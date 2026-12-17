@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::edited::{self, Held};
 use crate::shared::SharedVec;
-use crate::time::{Rational, TimeContext, TimeSpec, format_timecode, rescale_started, started};
+use crate::time::{Rational, TimeContext, TimeSpec, format_timecode};
 
 use super::track::CompoundOut;
 use super::*;
@@ -1608,7 +1608,13 @@ impl Project {
 
     pub(crate) fn compound_frames_at<'a>(&self, k: impl Into<Played<'a>>, to: Rational) -> i64 {
         let k = k.into();
-        rescale_started(k.frames(self), k.sheet().fps, to)
+        let fps = k.sheet().fps;
+        let frames = k.frames(self);
+        if fps == to {
+            frames
+        } else {
+            crate::pace::started_frames(crate::pace::at_rate(frames as f64, to.over(fps)))
+        }
     }
 
     pub fn sheet_key(&self) -> Option<SheetKey> {
@@ -2279,29 +2285,23 @@ impl Project {
     }
 
     pub fn frames_of(&self, media: &Media, fps: Rational) -> i64 {
-        self.frames_from(media, fps, 0.0)
-    }
-
-    fn frames_from(&self, media: &Media, fps: Rational, phase: f64) -> i64 {
         let secs = clip_secs(media);
-        let rate = media.rate(self.settings.fps);
         if media.is_sound() {
-            return started(secs * fps.as_f64() - phase).max(frames_at(secs, fps));
+            return crate::pace::started_frames(secs * fps.as_f64());
         }
+        let rate = media.rate(self.settings.fps);
         if fps == rate {
             return self.clip_frames(media);
         }
-        let per = rate.over(fps);
         let count = self.clip_frames(media) as f64;
-        let shown = (count - crate::pace::grid_slack(per)) / per.as_f64() - phase;
-        (shown.ceil().max(0.0) as i64).max(frames_at(secs, fps))
+        crate::pace::started_frames(crate::pace::at_rate(count, fps.over(rate)))
     }
 
     pub fn whole_clip_frames(&self, media: &Media) -> i64 {
         let rate = media.rate(self.settings.fps);
         match media.info.video {
             Some(_) => frames_at(file_secs(media), rate),
-            None => started(file_secs(media) * rate.as_f64()),
+            None => crate::pace::started_frames(file_secs(media) * rate.as_f64()),
         }
     }
 
@@ -2315,13 +2315,9 @@ impl Project {
         let (num, den) = (per.num(), per.den());
         let start = a * num;
         let first = start.div_euclid(den);
-        let file = rate.over(fps);
-        let shown = ((b - a) as f64 - crate::pace::grid_slack(file)) / file.as_f64();
-        let frames = shown.ceil().max(0.0) as i64;
-        (
-            (first, first + frames),
-            start.rem_euclid(den) as f64 / den as f64,
-        )
+        let phase = start.rem_euclid(den) as f64 / den as f64;
+        let frames = crate::pace::started_frames(crate::pace::at_rate((b - a) as f64, per));
+        ((first, first + frames), phase)
     }
 
     pub fn clip_rate(&self, media: &Media) -> (Rational, bool) {
@@ -2350,8 +2346,7 @@ impl Project {
 
     pub fn left_out_frames(&self, media: &Media, phase: f64) -> Vec<(i64, i64)> {
         let per = self.fps().over(media.rate(self.settings.fps));
-        let slack = crate::pace::grid_slack(per);
-        let at = |x: i64| (x as f64 * per.as_f64() - phase - slack).ceil() as i64;
+        let at = |x: i64| crate::pace::started_frames(crate::pace::at_rate(x as f64, per) - phase);
         (media.left_out.iter())
             .map(|&(x, y)| (at(x), at(y)))
             .filter(|(a, b)| b > a)
@@ -2371,7 +2366,7 @@ impl Project {
 
     pub fn clip_frame_at(&self, media: &Media, source: f64) -> i64 {
         let per = media.rate(self.settings.fps).over(self.fps());
-        crate::pace::shown_frame(per, source)
+        (crate::pace::at_rate(source, per) + crate::pace::TIME_EPS).floor() as i64
     }
 
     pub fn marker(&self, sheet_id: &SheetId, id: MarkerId) -> Option<&Marker> {
@@ -2398,14 +2393,91 @@ impl Project {
         }
     }
 
+    pub fn source_limit_at(&self, c: &Clip, fps: Rational) -> Option<(Rational, f64)> {
+        if let Some(cid) = c.compound() {
+            return self
+                .played(cid)
+                .map(|k| (k.sheet().fps, k.frames(self) as f64));
+        }
+        if c.is_generator() {
+            return None;
+        }
+        self.clip_media(c).map(|m| self.media_limit_at(m, fps))
+    }
+
+    pub fn media_limit_at(&self, media: &Media, fps: Rational) -> (Rational, f64) {
+        if media.is_still() {
+            return (fps, frames_at(STILL_LIMIT_SECS, fps) as f64);
+        }
+        if media.is_sound() {
+            return (fps, clip_secs(media) * fps.as_f64());
+        }
+        (
+            media.rate(self.settings.fps),
+            self.clip_frames(media) as f64,
+        )
+    }
+
+    pub fn clip_play_at(&self, c: &Clip, fps: Rational) -> crate::pace::ClipPlay {
+        let rate = self
+            .clip_media(c)
+            .filter(|m| !m.is_still() && !m.is_sound())
+            .map(|m| m.rate(self.settings.fps))
+            .or_else(|| self.clip_played(c).map(|k| k.sheet().fps))
+            .or_else(|| c.picture.as_ref().and_then(|pic| pic.rate));
+        let per_frame = rate
+            .filter(|f| f.num() > 0 && *f != fps)
+            .map_or(Rational::ONE, |f| f.over(fps));
+        let pace = if c.unretimed() {
+            crate::pace::Pace::default()
+        } else {
+            c.pace()
+        };
+        crate::pace::ClipPlay::new(c.source_in, c.phase, pace, per_frame)
+    }
+
+    pub fn hold_inside(&self, c: &mut Clip) {
+        let fps = self.fps();
+        let Some((_, limit)) = self.source_limit_at(c, fps) else {
+            return;
+        };
+        if self.clip_media(c).is_some_and(Media::is_still) {
+            return;
+        }
+        let play = self.clip_play_at(c, fps);
+        let (lo, hi) = play.span(c.duration);
+        if hi - lo > crate::pace::TIME_EPS {
+            return;
+        }
+        let held = c.source_pos();
+        let inside = crate::pace::held_inside(held, play.per_frame, limit);
+        if inside != held {
+            c.set_source_pos(inside);
+        }
+    }
+
+    pub fn clip_room(&self, c: &Clip, tail: bool, fps: Rational) -> Option<i64> {
+        let (_, limit) = self.source_limit_at(c, fps)?;
+        if self.clip_media(c).is_some_and(Media::is_still) {
+            let (lo, hi) = c.shown();
+            return Some((frames_at(STILL_LIMIT_SECS, fps) - (hi - lo)).max(0));
+        }
+        Some(
+            self.clip_play_at(c, fps)
+                .room(c.duration, tail, limit, i64::MAX / 4),
+        )
+    }
+
     pub fn media_range(&self, media: &Media, c: &Clip) -> Range<i64> {
         self.media_range_at(media, c, self.fps())
     }
 
     pub fn media_range_at(&self, media: &Media, c: &Clip, fps: Rational) -> Range<i64> {
-        let frames = match media.is_still() {
-            true => frames_at(STILL_LIMIT_SECS, fps),
-            false => self.frames_from(media, fps, c.phase),
+        let (rate, limit) = self.media_limit_at(media, fps);
+        let frames = if media.is_still() {
+            frames_at(STILL_LIMIT_SECS, fps)
+        } else {
+            crate::pace::started_frames(crate::pace::at_rate(limit, fps.over(rate)) - c.phase)
         };
         if !media.is_still() {
             return 0..frames;
@@ -2430,13 +2502,14 @@ impl Project {
     }
 
     pub fn handles(&self, c: &Clip) -> (i64, i64) {
-        let Some(have) = self.source_range(c) else {
+        let Some((rate, limit)) = self.source_limit_at(c, self.fps()) else {
             return (0, 0);
         };
-        let most = have.end - have.start;
+        let most =
+            crate::pace::started_frames(crate::pace::at_rate(limit, self.fps().over(rate))).max(1);
         (
-            c.room(false, have.clone()).min(most),
-            c.room(true, have).min(most),
+            self.clip_room(c, false, self.fps()).unwrap_or(0).min(most),
+            self.clip_room(c, true, self.fps()).unwrap_or(0).min(most),
         )
     }
 

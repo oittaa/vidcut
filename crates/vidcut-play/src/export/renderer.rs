@@ -126,15 +126,21 @@ pub(crate) fn window(
     let VideoPiece::Source { origin, .. } = piece else {
         return Ok(pos);
     };
+    if pos <= 0 {
+        return Ok(0);
+    }
     let rate = fps.as_f64();
     let (mut probe, mut start) = (pos, pos);
     for i in 0..64 {
+        if probe < 0 {
+            break;
+        }
         let Some(key) = frames.keyframe_time(&at(piece, probe, 1))? else {
             start = pos - min + 1;
             break;
         };
         let first = ((key - origin) * rate + 0.5 + 1e-6).ceil() as i64;
-        let first = first.clamp(0, probe);
+        let first = first.clamp(0, probe.max(0));
         if whole_gops && i > 0 && pos - first.max(floor) + 1 > max {
             break;
         }

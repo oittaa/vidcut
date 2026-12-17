@@ -211,10 +211,11 @@ impl Setup<'_> {
 
     pub fn stem(&self, plan: &RenderPlan) -> String {
         let base = format!(
-            "{}x{}|{}|{:?}|{:?}|{}|{}",
+            "{}x{}|{}|{}|{:?}|{:?}|{}|{}",
             self.look.width,
             self.look.height,
             plan.fps,
+            plan.fields,
             plan.colors,
             plan.resize_filter,
             self.look.codec,
@@ -230,8 +231,9 @@ impl Setup<'_> {
 
     pub fn clip_stem(&self, plan: &RenderPlan, (w, h): (u32, u32)) -> String {
         let base = format!(
-            "clip|{w}x{h}|{}|{:?}|{:?}|{}|{}",
+            "clip|{w}x{h}|{}|{}|{:?}|{:?}|{}|{}",
             plan.fps,
+            plan.fields,
             plan.colors,
             plan.resize_filter,
             self.look.codec,
@@ -488,6 +490,7 @@ fn plain(piece: &mut VideoPiece, how: &mut Plain, one: bool) {
             placed,
             excluded,
             grade_from,
+            grade_phase,
             grade_pace,
             ..
         } => {
@@ -497,7 +500,14 @@ fn plain(piece: &mut VideoPiece, how: &mut Plain, one: bool) {
             if one {
                 inner = Vec::from_iter(frame_of(pieces, at));
                 *skip = 0;
-                *grade_from += grade_pace.offset(at);
+                *grade_from = vidcut_project::pace::ClipPlay::new(
+                    *grade_from,
+                    *grade_phase,
+                    grade_pace.clone(),
+                    vidcut_project::time::Rational::ONE,
+                )
+                .raw_media_frame(at);
+                *grade_phase = 0.0;
                 *grade_pace = Default::default();
             }
             inner.iter_mut().for_each(|p| plain(p, how, one));
@@ -679,14 +689,40 @@ impl Cache {
         let keys: Arc<[Key]> = (0..alone.frames())
             .map(|k| {
                 let mut one = alone.part(k, 1);
-                if let VideoPiece::Source { pace, .. } = &mut one {
+                let still = matches!(
+                    &alone,
+                    VideoPiece::Source {
+                        image: Some(crate::render::Image::Still),
+                        ..
+                    }
+                );
+                let backward = match &alone {
+                    VideoPiece::Source { pace, .. } if !still => pace.rate(k) < 0.0,
+                    _ => false,
+                };
+                if !retimed
+                    && !still
+                    && let VideoPiece::Source {
+                        source_frame,
+                        phase,
+                        per_frame,
+                        pace,
+                        ..
+                    } = &mut one
+                {
+                    *source_frame = alone.position(k);
+                    *phase = 0.0;
+                    *per_frame = vidcut_project::time::Rational::ONE;
+                    *pace = Default::default();
+                } else if let VideoPiece::Source { pace, .. } = &mut one {
                     *pace = Default::default();
                 }
                 let json = plained(one, &name, true);
+                let field = [u8::from(plan.fields && !backward && alone.late_half(k))];
                 let at = ((alone.exact(k) * 1e6).round() as i64).to_le_bytes();
                 match retimed {
                     true => digest(&[stem.as_bytes(), &json, &at]),
-                    false => digest(&[stem.as_bytes(), &json]),
+                    false => digest(&[stem.as_bytes(), &json, &field]),
                 }
             })
             .collect();
@@ -989,6 +1025,7 @@ fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
         source_frame: i64::from(at),
         phase: 0.0,
         per_frame: vidcut_project::time::Rational::ONE,
+        media_frames: None,
         frames,
         image: None,
         pace: Default::default(),
@@ -1016,6 +1053,7 @@ fn from_file(layer: &mut VideoPiece, file: &Path, at: u32, shape: Option<Shape>)
         source_frame,
         phase,
         per_frame,
+        media_frames,
         image,
         pace,
         color_space,
@@ -1034,6 +1072,7 @@ fn from_file(layer: &mut VideoPiece, file: &Path, at: u32, shape: Option<Shape>)
         *source_frame = i64::from(at);
         *phase = 0.0;
         *per_frame = vidcut_project::time::Rational::ONE;
+        *media_frames = None;
         *image = None;
         *pace = Default::default();
         *color_space = Default::default();

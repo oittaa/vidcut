@@ -64,6 +64,7 @@ mod tests {
             source_frame: 0,
             phase: 0.0,
             per_frame: vidcut_project::time::Rational::ONE,
+            media_frames: None,
             frames,
             image: None,
             color_space: Default::default(),

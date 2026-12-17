@@ -1856,7 +1856,7 @@ fn cut_and_paste_of_otio_imported_compound_restores_definition() {
 }
 
 #[test]
-fn cross_rate_paste_clamps_full_compound_rounding_overshoot() {
+fn cross_rate_paste_holds_edge_on_full_compound_rounding_overshoot() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 12);
     nest(&mut f, &[a]);
@@ -1886,7 +1886,17 @@ fn cross_rate_paste_clamps_full_compound_rounding_overshoot() {
     let pasted_id = ClipId::deserialize(&pasted.result["clips"][0]).unwrap();
     let p = f.editor.project();
     let c = p.clip(&p.open_sheet(), pasted_id).unwrap();
-    assert_eq!((c.duration, c.shown()), (12, (0, 12)));
+    let shown = vidcut_project::pace::ClipPlay::of(p, &c).shown_range(c.duration, Some(12));
+    assert_eq!((c.duration, shown), (13, (0, 12)));
+    let plan = vidcut_plan::render::flatten(p, &p.open_sheet(), 20, 33).unwrap();
+    assert!(
+        plan.video
+            .iter()
+            .all(|v| !matches!(v, vidcut_plan::render::VideoPiece::Black { .. }))
+    );
+    let last = plan.video.last().unwrap();
+    let top = last.layers().into_iter().last().unwrap().0;
+    assert_eq!((plan.frames, top.position(last.frames() - 1)), (13, 11));
     assert_eq!(
         vidcut_edit::validate::violations(p, &p.open_sheet()),
         Vec::<String>::new()
@@ -1941,7 +1951,7 @@ fn cross_rate_paste_clamps_trimmed_compound_rounding_overshoot() {
 }
 
 #[test]
-fn nested_cross_rate_decompose_clamps_inner_compound_rounding_overshoot() {
+fn nested_cross_rate_decompose_holds_edge_on_inner_compound_rounding_overshoot() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 12);
     nest(&mut f, &[a]);
@@ -1970,7 +1980,17 @@ fn nested_cross_rate_decompose_clamps_inner_compound_rounding_overshoot() {
     let p = f.editor.project();
     let c = p.clip(&p.open_sheet(), out_b).unwrap();
     assert_eq!(c.compound(), Some(kid_b));
-    assert_eq!((c.duration, c.shown()), (12, (0, 12)));
+    let shown = vidcut_project::pace::ClipPlay::of(p, &c).shown_range(c.duration, Some(12));
+    assert_eq!((c.duration, shown), (13, (0, 12)));
+    let plan = vidcut_plan::render::flatten(p, &p.open_sheet(), 20, 33).unwrap();
+    assert!(
+        plan.video
+            .iter()
+            .all(|v| !matches!(v, vidcut_plan::render::VideoPiece::Black { .. }))
+    );
+    let last = plan.video.last().unwrap();
+    let top = last.layers().into_iter().last().unwrap().0;
+    assert_eq!((plan.frames, top.position(last.frames() - 1)), (13, 11));
     assert_eq!(
         vidcut_edit::validate::violations(p, &p.open_sheet()),
         Vec::<String>::new()

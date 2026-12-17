@@ -18,7 +18,7 @@ use vidcut_project::time::Rational;
 use vidcut_project::transitions;
 
 use super::expand::mode_at;
-use vidcut_project::pace::{FileClock, Pace, grid_slack, shown_frame};
+use vidcut_project::pace::{ClipPlay, FileClock, Pace, TIME_EPS, split_source_pos};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -41,6 +41,9 @@ pub enum VideoPiece {
         /// exact position.
         #[serde(default = "Rational::one", skip_serializing_if = "Rational::is_one")]
         per_frame: Rational,
+        /// Number of frames in the media file, when known and finite.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        media_frames: Option<i64>,
         frames: i64,
         /// Pictures that aren't a video file's frames.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +135,9 @@ pub enum VideoPiece {
         /// `timeline_grade`.
         #[serde(default, skip_serializing_if = "zero_i64")]
         grade_from: i64,
+        /// Sub-frame offset of `grade_from`.
+        #[serde(default, skip_serializing_if = "vidcut_project::model::is_zero_f64")]
+        grade_phase: f64,
         /// How `timeline_grade` walks frames of the nested timeline from
         /// `grade_from`. Left out at 1x forward.
         #[serde(default, skip_serializing_if = "Pace::is_normal")]
@@ -490,6 +496,7 @@ impl MatteFile {
                 source_frame: 0,
                 phase: 0.0,
                 per_frame: Rational::one(),
+                media_frames: None,
                 frames,
                 image: image_of(m),
                 pace: Pace::default(),
@@ -1246,6 +1253,7 @@ impl VideoPiece {
                 source_frame,
                 phase,
                 per_frame,
+                media_frames,
                 image,
                 pace,
                 color_space,
@@ -1261,13 +1269,21 @@ impl VideoPiece {
                 ..
             } => {
                 let still = matches!(image, Some(Image::Still));
+                let (next_frame, next_phase) = if still {
+                    (*source_frame, *phase)
+                } else {
+                    let next = ClipPlay::new(*source_frame, *phase, pace.clone(), *per_frame)
+                        .at_offset(k, *per_frame);
+                    split_source_pos(next.start)
+                };
                 Self::Source {
                     media: *media,
                     path: path.clone(),
                     origin: *origin,
-                    source_frame: source_frame + if still { 0 } else { pace.offset(k) },
-                    phase: *phase,
+                    source_frame: next_frame,
+                    phase: next_phase,
                     per_frame: *per_frame,
+                    media_frames: *media_frames,
                     frames,
                     image: image.clone(),
                     pace: if still { pace.clone() } else { pace.after(k) },
@@ -1309,6 +1325,7 @@ impl VideoPiece {
                 excluded,
                 timeline_grade,
                 grade_from,
+                grade_phase,
                 grade_pace,
                 ..
             } => Self::Flat {
@@ -1319,6 +1336,7 @@ impl VideoPiece {
                 excluded: *excluded,
                 timeline_grade: timeline_grade.clone(),
                 grade_from: *grade_from,
+                grade_phase: *grade_phase,
                 grade_pace: grade_pace.clone(),
             },
             Self::Mix { under, over } => Self::Mix {
@@ -1379,6 +1397,7 @@ impl VideoPiece {
                     source_frame,
                     phase,
                     per_frame,
+                    media_frames,
                     frames,
                     cache,
                     pace,
@@ -1394,6 +1413,7 @@ impl VideoPiece {
                     source_frame: s2,
                     phase: h2,
                     per_frame: f2,
+                    media_frames: mf2,
                     cache: c2,
                     pace: p2,
                     retime: r2,
@@ -1407,6 +1427,7 @@ impl VideoPiece {
                 media == m2
                     && phase == h2
                     && per_frame == f2
+                    && media_frames == mf2
                     && excluded == e2
                     && retime == r2
                     && input_lut == i2
@@ -1456,7 +1477,7 @@ impl VideoPiece {
 }
 
 impl VideoPiece {
-    pub fn position(&self, k: i64) -> i64 {
+    pub fn raw_position(&self, k: i64) -> i64 {
         match self {
             VideoPiece::Source {
                 source_frame,
@@ -1464,7 +1485,28 @@ impl VideoPiece {
                 per_frame,
                 pace,
                 ..
-            } => shown_frame(*per_frame, *source_frame as f64 + phase + pace.exact(k)),
+            } => ClipPlay::new(*source_frame, *phase, pace.clone(), *per_frame).raw_media_frame(k),
+            VideoPiece::Mix { under, .. } => under.raw_position(k),
+            _ => self.position(k),
+        }
+    }
+
+    pub fn position(&self, k: i64) -> i64 {
+        match self {
+            VideoPiece::Source {
+                source_frame,
+                phase,
+                per_frame,
+                media_frames,
+                pace,
+                ..
+            } => {
+                let play = ClipPlay::new(*source_frame, *phase, pace.clone(), *per_frame);
+                match media_frames {
+                    Some(n) if *n > 0 => play.media_frame(k, *n),
+                    _ => play.raw_media_frame(k),
+                }
+            }
             VideoPiece::Black { .. }
             | VideoPiece::Generated { .. }
             | VideoPiece::Adjustment { .. } => 0,
@@ -1478,9 +1520,21 @@ impl VideoPiece {
 
     pub fn late_half(&self, k: i64) -> bool {
         match self {
-            VideoPiece::Source { per_frame, .. } => {
-                let at = self.exact(k) * per_frame.as_f64() + grid_slack(*per_frame);
-                at - at.floor() >= 0.5
+            VideoPiece::Source {
+                source_frame,
+                phase,
+                per_frame,
+                media_frames,
+                pace,
+                ..
+            } => {
+                let play = ClipPlay::new(*source_frame, *phase, pace.clone(), *per_frame);
+                let at = play.frame_pos(k) + TIME_EPS;
+                match media_frames {
+                    Some(n) if *n > 0 && at >= *n as f64 => true,
+                    _ if at < 0.0 => false,
+                    _ => at - at.floor() >= 0.5,
+                }
             }
             _ => false,
         }
@@ -1491,9 +1545,21 @@ impl VideoPiece {
             VideoPiece::Source {
                 source_frame,
                 phase,
+                per_frame,
+                media_frames,
                 pace,
                 ..
-            } => *source_frame as f64 + phase + pace.exact(k),
+            } => {
+                let play = ClipPlay::new(*source_frame, *phase, pace.clone(), *per_frame);
+                let pos = play.exact_pos(k as f64).min(play.exact_pos((k + 1) as f64));
+                match media_frames {
+                    Some(n) if *n > 0 => {
+                        let max_pos = (*n - 1) as f64 / per_frame.as_f64();
+                        pos.clamp(0.0, max_pos)
+                    }
+                    _ => pos,
+                }
+            }
             VideoPiece::Black { .. }
             | VideoPiece::Generated { .. }
             | VideoPiece::Adjustment { .. } => 0.0,

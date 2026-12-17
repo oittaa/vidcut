@@ -104,7 +104,7 @@
     - Media in the pool never change them. The first video of a project with a timeline sets only the picture size (D37).
     - A clip of a file at another frame rate shows each timeline frame that starts inside its source. So at a higher frame rate, a clip of a whole file ends with the file's last frame.
     - A new project frame rate converts each timeline that uses the project settings. A timeline with its own settings, a compound clip and a multicam clip keep their frame rate. Turning Use Project Settings on or off converts a timeline when the two frame rates differ.
-    - In a converted timeline, everything keeps its time, rounded to the nearest frame of the new rate. Clips that touch still touch, with the exceptions below.
+    - In a converted timeline, everything keeps its time, rounded to the nearest frame of the new rate. Clips that touch still touch.
       - This covers clips and their sources, transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
       - Sync groups, the In/Out marks of the source tape and the ranges of render jobs keep their time too.
       - So do the marks, markers and left-out parts of stills and sound files.
@@ -112,11 +112,8 @@
       - A clip of a sound file keeps the exact start of its sound, also inside a frame. So sound recorded apart stays lined up with its picture when the two are linked or start on the same frame.
     - A clip shorter than one frame at the new rate is removed. The command's answer and a message in the window say how many clips and transitions were removed.
     - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
-    - A take that is not in use moves back inside its source. A take with no frame left is removed.
-    - A clip gets shorter at an end where its source has no frame at the new rate. The cut moves with it: the clip on the other side gets longer when its source has frames there.
-    - When no shorter clip fits its source, as with a freeze frame, its source moves back inside its media instead.
-    - A change can leave a one-frame gap between two clips with no spare frames at their cut, since each keeps its In frame. Whole files at another frame rate than the project often have none.
-    - A clip that plays a timeline or compound clip to its end can get one frame shorter, since that timeline's own end was rounded too. The clip after it gets longer to meet it when it has a spare frame. Otherwise a one-frame gap stays.
+    - A take that is not in use keeps its source time. A take with no frame left is removed.
+    - An end moved past a file's or nested timeline's frames by rounding repeats its edge frame. A freeze frame there holds that edge frame. Sound outside a file's range plays silence.
     - A dissolve that lacks spare media at the new rate gets shorter on that side.
     - A timeline used inside another timeline keeps its place and length there.
     - The start timecode stays the same. The playhead stays at the same time, also in timelines that are not open.
@@ -532,7 +529,7 @@
     - Both are vidcut's own choice. The manual says nothing about the size of the first clip, and Resolve is not measured for it.
   - The size can change at any time.
   - The rate can change at any time too.
-  - A file at another frame rate than the timeline, and a sound file, has each timeline frame that starts inside it. The sound is silent after the file ends.
+  - A file at another frame rate than the timeline, and a sound file, has each timeline frame that starts inside it. Sound outside the file's range is silent.
 - **D38. Stills** (§3; pp. 114, 1194).
   - The manual gives two standard still durations: 5 s (p. 114) and 10 s (p. 1194).
   - vidcut takes 5 s by default. Preferences > Editing > Standard Still Duration sets it, in seconds or frames (p. 114).

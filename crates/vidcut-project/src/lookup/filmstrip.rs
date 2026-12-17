@@ -1,6 +1,7 @@
 use crate::lookup::linked;
 use crate::model::SheetId;
 use crate::model::{Clip, ClipId, Edge, Project, Timed, TrackView};
+use crate::pace::ClipPlay;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StripFrame {
@@ -15,19 +16,20 @@ pub fn strip(
     outgoing: bool,
     numbers: impl IntoIterator<Item = i64>,
 ) -> Vec<StripFrame> {
-    let have = p.source_range(&c);
+    let limit = p.source_limit_at(&c, p.fps());
+    let play = ClipPlay::of(p, &c);
+    let still = p.clip_media(&c).is_some_and(|m| m.is_still());
     let zero = if outgoing { c.end() - 1 } else { c.start };
     numbers
         .into_iter()
         .map(|number| {
             let t = zero + number;
+            let k = t - c.start;
             let source = c.source_at(t);
+            let fits = limit.is_some_and(|(_, lim)| still || play.frame_overlaps(k, lim));
             StripFrame {
                 number,
-                source: have
-                    .as_ref()
-                    .is_some_and(|h| h.contains(&source))
-                    .then_some(source),
+                source: fits.then_some(source),
                 inside: (c.start..c.end()).contains(&t),
             }
         })
@@ -35,8 +37,7 @@ pub fn strip(
 }
 
 fn room(p: &Project, c: &Clip, tail: bool) -> i64 {
-    p.source_range(c)
-        .map_or(i64::MAX / 4, |have| c.room(tail, have))
+    p.clip_room(c, tail, p.fps()).unwrap_or(i64::MAX / 4)
 }
 
 pub fn extends(p: &Project, t: TrackView<'_>, at: i64) -> (bool, bool) {

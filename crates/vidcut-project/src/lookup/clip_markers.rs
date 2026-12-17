@@ -1,15 +1,12 @@
 use std::ops::Range;
 
 use crate::model::{Clip, Marker, Project, Timed};
-use crate::pace::{Pace, per_frame, shown_frame};
-use crate::time::Rational;
+use crate::pace::ClipPlay;
 
 struct Sheet<'a> {
     clip: Timed<&'a Clip>,
     markers: &'a [Marker],
-    per: Rational,
-    phase: f64,
-    pace: Pace,
+    play: ClipPlay,
 }
 
 impl<'a> Sheet<'a> {
@@ -17,41 +14,27 @@ impl<'a> Sheet<'a> {
         Self {
             clip,
             markers: &clip.clip.markers,
-            per: Rational::ONE,
-            phase: 0.0,
-            pace: clip.pace(),
+            play: clip.play(),
         }
     }
 
     fn of_media(p: &'a Project, clip: Timed<&'a Clip>) -> Option<Self> {
         let m = p.clip_media(clip.clip)?;
+        let per_frame = crate::pace::per_frame(m, p.settings.fps, p.fps());
         Some(Self {
+            clip,
             markers: &m.markers,
-            per: per_frame(m, p.settings.fps, p.fps()),
-            phase: clip.phase,
-            ..Self::own(clip)
+            play: ClipPlay::new(clip.source_in, clip.phase, clip.pace(), per_frame),
         })
     }
 
-    fn source(&self, t: i64) -> f64 {
-        self.clip.source_in as f64 + self.pace.exact(t - self.clip.start) + self.phase
-    }
-
     fn at(&self, t: i64) -> i64 {
-        shown_frame(self.per, self.source(t))
+        self.play.raw_media_frame(t - self.clip.start)
     }
 
     fn covers(&self) -> Range<i64> {
-        let c = self.clip;
-        let ends = c.runs(c.start, c.end());
-        let ends = ends.into_iter().flat_map(|(a, b)| [a, b - 1]);
-        let each = ends.map(|t| {
-            let from = self.at(t);
-            let until = shown_frame(self.per, self.source(t) + c.speed_at(t).abs());
-            from..until.max(from + 1)
-        });
-        each.reduce(|a, b| a.start.min(b.start)..a.end.max(b.end))
-            .unwrap_or(0..0)
+        let (lo, hi) = self.play.shown_range(self.clip.duration, None);
+        lo..hi
     }
 
     fn shown(&self) -> impl Iterator<Item = &'a Marker> + use<'a> {
