@@ -702,12 +702,9 @@
   - The name shows on its step as a flag. Find finds it, and a click goes to it.
   - Names stay with the history across runs. They do not change the project.
   - `history.mark` and `history.unmark` do the same.
-- **vidcut's find, filter and revert:**
+- **vidcut's find and filter:**
   - The History window finds steps by their words or names.
   - It filters steps by kind (trims, deletes, dissolves…) and by who made them, also in the versions.
-  - The right-click menu of a step has Revert This Step (`history.revert`).
-  - Revert This Step undoes only the change of that step, as a new step. It keeps the steps after it.
-  - It refuses when a later step changed what the step changed. The refusal names the later step.
   - When the pointer is on a step, the window tells what changed since that step. An example: "Since this step: 5 clips moved, 2 deleted, 3 dissolves added".
   - For a step still to redo, it tells what a redo to that step brings ("Redoing to here: 1 clip added").
   - For a step of a version, it tells what a move there brings ("Restoring to here: …").
