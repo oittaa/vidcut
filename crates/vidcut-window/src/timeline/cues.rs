@@ -640,9 +640,7 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Synchronize Word Timings").clicked() {
-            if let Some(place) = &place {
-                self.time_words(place);
-            }
+            self.time_words(sheet_id, track);
             ui.close();
         }
         let style = self

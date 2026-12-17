@@ -1377,8 +1377,8 @@ impl Workspace {
                 d.pending.sent.extend(sent);
                 d.dirty = false;
                 before = d.state();
-                if let Some((t, _)) = at {
-                    self.update_word_timings(&SubtitleTrack::place(t), d.cue);
+                if let Some((t, _)) = found {
+                    self.update_word_timings(sheet_id, t.id, d.cue);
                 }
             }
         }
