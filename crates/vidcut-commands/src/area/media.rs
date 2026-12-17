@@ -5,16 +5,16 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::{ClipId, MarkPart, MediaId, TimelineId};
 use vidcut_project::sound_sets::DuckSet;
-use vidcut_project::speech::{Detect, SpeechParams, SpokenWord};
-use vidcut_project::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
+use vidcut_project::speech::{SpeechParams, SpokenWord};
+use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
 use crate::OneOrMany;
 use crate::area::{Area, push_clip_ref, push_clip_refs};
-use crate::defaults::{
-    black_min, black_share, min_speech, scene_threshold, silence_threshold, speech_threshold,
-    storyboard_columns, storyboard_width,
+use crate::types::{
+    AnalyzeBlack, AnalyzeScenes, AnalyzeSilence, AnalyzeWords, ClipRef, MediaAdd, MediaMarksSet,
+    MediaSet, MediaSubclip, MediaWordsSet, PoolSet, SidecarAction, StoryboardRender, TimelineRef,
+    TrackRef, VoicesSave,
 };
-use crate::types::{ClipRef, PoolMode, PoolSort, SidecarAction};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
@@ -26,24 +26,7 @@ pub enum MediaCommand {
     /// their ids, and their clips are online again. A file that changed so
     /// that those clips no longer fit it comes in as a new item.
     #[serde(rename = "media.add")]
-    MediaAdd {
-        paths: Vec<PathBuf>,
-        /// Into this bin (default: the top level).
-        #[serde(default)]
-        bin: Option<String>,
-        /// Each path is a file of a numbered image sequence, added as one clip:
-        /// the files numbered in a row around it.
-        #[serde(default)]
-        sequence: bool,
-        /// Frame rate of the image sequences (default: the project's).
-        #[serde(default)]
-        fps: Option<Rational>,
-        /// Add the files as mattes: with `of`, clip mattes of that pool
-        /// item, which take no `bin`; without, timeline mattes. A file that
-        /// is already a matte of the same kind gives that item.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        matte: Option<vidcut_project::model::Matte>,
-    },
+    MediaAdd(MediaAdd),
     /// Bring a folder in as a bin, with a bin inside it for each folder in it.
     /// Subtitle files come in too, as with `media.add`. Files that aren't
     /// media are skipped and listed; returns the bin, the media ids and the
@@ -103,21 +86,7 @@ pub enum MediaCommand {
     /// start of that part, and edits cannot reach past its ends. Returns
     /// its id.
     #[serde(rename = "media.subclip")]
-    MediaSubclip {
-        media: MediaId,
-        /// The source frames of `media` that it holds. Default: between its
-        /// marks, or the whole item.
-        #[serde(default)]
-        range: Option<RangeSpec>,
-        name: String,
-        /// The bin it goes in. Default: the bin of `media`.
-        #[serde(default)]
-        bin: Option<String>,
-        /// Use Full Clip Extents: it holds the whole file, in place of
-        /// `range` and the marks.
-        #[serde(default)]
-        full_extents: bool,
-    },
+    MediaSubclip(MediaSubclip),
     /// Edit Subclip: change the part of its file that a subclip holds.
     /// Its clips, marks and markers stay on the same frames of the file.
     /// A clip or a synced group that uses frames outside the new part
@@ -161,38 +130,7 @@ pub enum MediaCommand {
     /// by `person` (`speakers.list`), by `media` + `speaker`, or by `media` +
     /// `start` and `end` seconds.
     #[serde(rename = "voices.save")]
-    VoicesSave {
-        /// A person from `speakers.list` or by name.
-        #[serde(default)]
-        person: Option<String>,
-        /// Pool item id, when enrolling directly from one file instead of
-        /// `person`.
-        #[serde(default)]
-        media: Option<MediaId>,
-        #[serde(default)]
-        stream: u32,
-        /// Speaker number in `media`'s transcript.
-        #[serde(default)]
-        speaker: Option<u32>,
-        /// Start time in seconds of `media`'s sound, paired with `end`.
-        #[serde(default)]
-        start: Option<f64>,
-        /// End time in seconds of `media`'s sound, paired with `start`.
-        #[serde(default)]
-        end: Option<f64>,
-        /// Existing known voice id or name to add this sample to.
-        #[serde(default)]
-        voice: Option<String>,
-        /// Name for the known voice. Defaults to `person`'s name when named.
-        #[serde(default)]
-        name: Option<String>,
-        /// Default cue color (`#rrggbb`, `#rgb`, or color name).
-        #[serde(default)]
-        color: Option<String>,
-        /// Download the voice signature model if it isn't on this computer yet.
-        #[serde(default)]
-        download: bool,
-    },
+    VoicesSave(VoicesSave),
     /// Rename a known voice or change its default cue color (`""` clears it).
     #[serde(rename = "voices.rename")]
     VoicesRename {
@@ -257,95 +195,13 @@ pub enum MediaCommand {
     /// words do. `back`, or `from` the main transcript, removes each change
     /// that touches that time, so the main transcript's words come back.
     #[serde(rename = "media.words.set")]
-    MediaWordsSet {
-        media: MediaId,
-        #[serde(default)]
-        stream: u32,
-        start: f64,
-        end: f64,
-        #[serde(default)]
-        from: Option<String>,
-        #[serde(default)]
-        text: Option<String>,
-        #[serde(default)]
-        back: bool,
-    },
+    MediaWordsSet(MediaWordsSet),
     /// Set the Clip Color, the camera name, the reel name, Date Created, the
     /// scene, shot and take, the comment, the Input Color Space, the Input LUT
     /// and the Super Scale of media items. Their clips show the Clip Color
     /// unless they have their own.
     #[serde(rename = "media.set")]
-    MediaSet {
-        media: OneOrMany<MediaId>,
-        /// A color as `clip.set` takes it. Empty string clears it.
-        #[serde(default)]
-        color: Option<String>,
-        /// The name of the camera that recorded them, such as a letter or a
-        /// number. Empty string clears it.
-        #[serde(default)]
-        camera: Option<String>,
-        /// The reel name, such as a camera roll or tape name. Empty string
-        /// clears it.
-        #[serde(default)]
-        reel: Option<String>,
-        /// Date Created, as `YYYY-MM-DD`. Empty string clears it.
-        #[serde(default)]
-        created: Option<String>,
-        /// The scene, such as a number. Empty string clears it.
-        #[serde(default)]
-        scene: Option<String>,
-        /// The shot, such as a letter or a number. Empty string clears it.
-        #[serde(default)]
-        shot: Option<String>,
-        /// The take, such as a number. Empty string clears it.
-        #[serde(default)]
-        take: Option<String>,
-        /// A note on the clip. Empty string clears it.
-        #[serde(default)]
-        comment: Option<String>,
-        /// How its pictures' colors are read: `tagged`, as the file says, or
-        /// `bt709`, `bt601`, `pq` or `hlg` in place of the file's tags, for a
-        /// file whose tags are wrong. The viewer, thumbnails and exports
-        /// follow it.
-        #[serde(default)]
-        color_space: Option<vidcut_project::model::ColorSpace>,
-        /// Input LUT: a `.cube`, `.vlt`, `.clf` or `.xml` file that their
-        /// pictures go through just after their conversion into the timeline
-        /// color space. Each of their clips on the timeline gets it. A file
-        /// that can't be read is refused, with the reason. An empty path
-        /// clears it.
-        #[serde(default)]
-        input_lut: Option<PathBuf>,
-        /// How the alpha channel of its pictures is read: `none`,
-        /// `premultiplied`, `straight` or `invert`. Media with no alpha
-        /// channel refuse it.
-        #[serde(default)]
-        alpha_mode: Option<vidcut_project::model::AlphaMode>,
-        /// Upscale on or off. Where its pictures are enlarged, they get
-        /// the upscaler that `upscaler` names, as much as they need, up to 4
-        /// times their source.
-        #[serde(default)]
-        upscale: Option<bool>,
-        /// The detail of the classic upscaler: `low`, `medium` or `high`.
-        #[serde(default)]
-        sharpness: Option<vidcut_project::model::Sharpness>,
-        /// The upscaler: `project` (the default: the upscaler
-        /// of the project settings), `macos` (macOS 26 and later, called AI
-        /// there), `ai_slow`, `ai_fast` or `classic`. `ai_slow` and `ai_fast`
-        /// are off on macOS.
-        /// Where a picture needs enlarging, the viewer and an export refuse
-        /// `ai_slow` for HDR media in an HDR timeline, and `macos` for
-        /// pictures over 1920x1080 or without macOS 26.
-        #[serde(default)]
-        upscaler: Option<vidcut_project::model::MediaUpscaler>,
-        /// Download the weights of the AI upscaler that the media then use,
-        /// each checked against its SHA-256, or let macOS download its
-        /// super-resolution models, if this computer doesn't have them yet.
-        /// Without them, an export with that upscaler is an error that says
-        /// what would be downloaded.
-        #[serde(default)]
-        download: bool,
-    },
+    MediaSet(MediaSet),
     /// Set a media item's source In and/or Out (I/O in a source viewer or over
     /// a pool thumbnail). Source time, `out` exclusive. Edits without a `range`
     /// use these marks. With `compound`, the marks of a compound clip of the
@@ -353,30 +209,7 @@ pub enum MediaCommand {
     /// In and Out of that timeline. Without `part`, the mark is for the video
     /// and the audio.
     #[serde(rename = "media.marks.set")]
-    MediaMarksSet {
-        /// Media id (`m1`). Omitted when `compound` or `timeline` is set.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        media: Option<MediaId>,
-        /// A compound clip of the Media tab, by id or name.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        compound: Option<String>,
-        /// A timeline of the project, by id or name.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        timeline: Option<String>,
-        /// A split mark: the In or Out of the video or of the audio only
-        /// (Mark Split).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        part: Option<MarkPart>,
-        #[serde(rename = "in", default)]
-        mark_in: Option<TimeSpec>,
-        #[serde(default)]
-        out: Option<TimeSpec>,
-        /// The marked duration, as the viewer's Duration field takes it:
-        /// the Out moves to the In plus it; with no In, the first frame is
-        /// marked In (decision D60). Not with `out`.
-        #[serde(default)]
-        duration: Option<DurationSpec>,
-    },
+    MediaMarksSet(MediaMarksSet),
     /// Flag media, or the media of timeline clips. A flag marks the media
     /// and each of its clips. Media have one flag of each color at most.
     #[serde(rename = "media.flags.add")]
@@ -413,10 +246,10 @@ pub enum MediaCommand {
         media: Option<MediaId>,
         /// A compound clip of the Media tab, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        compound: Option<String>,
+        compound: Option<TimelineRef>,
         /// A timeline of the project, by id or name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        timeline: Option<String>,
+        timeline: Option<TimelineRef>,
         /// Clear only the video In and Out, or only the audio In and Out.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<MarkPart>,
@@ -476,62 +309,15 @@ pub enum MediaCommand {
     /// (source frames), in `clips` (timeline frames), or in every clip with
     /// sound. A picture clip gives the stretches of its linked sound clips.
     #[serde(rename = "analyze.silence")]
-    AnalyzeSilence {
-        #[serde(default)]
-        media: Option<MediaId>,
-        #[serde(default)]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// What counts as silence.
-        #[serde(default)]
-        detect: Detect,
-        /// Sound below this level (dBFS) is silence (`detect: level`).
-        #[serde(default = "silence_threshold")]
-        threshold_db: f64,
-        /// Speech probability (0..1) from which a moment is speech
-        /// (`detect: speech`).
-        #[serde(default = "speech_threshold")]
-        speech_threshold: f64,
-        /// Shorter speech doesn't count (`detect: speech`).
-        #[serde(default = "min_speech")]
-        min_speech: TimeSpec,
-        /// The shortest silence reported. Default: 30 frames with
-        /// `detect: level`, 0.5 s with `detect: speech`.
-        #[serde(default)]
-        min: Option<TimeSpec>,
-        /// `detect: speech` hears with transcribe.cpp's library and Silero VAD:
-        /// download them if this computer doesn't have them yet, each checked
-        /// against its SHA-256. Without it, a missing one is an error that
-        /// says what would be downloaded.
-        #[serde(default)]
-        download: bool,
-    },
+    AnalyzeSilence(AnalyzeSilence),
     /// Shot changes (as Detect Scene Cuts finds them) in `media`, in `clips`,
     /// or in every clip with video: the first frame of each new shot with its
     /// scene score.
     #[serde(rename = "analyze.scenes")]
-    AnalyzeScenes {
-        #[serde(default)]
-        media: Option<MediaId>,
-        #[serde(default)]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// Scene score (0..100) from which a frame starts a new shot.
-        #[serde(default = "scene_threshold")]
-        threshold: f64,
-    },
+    AnalyzeScenes(AnalyzeScenes),
     /// Black stretches in `media`, in `clips`, or in every clip with video.
     #[serde(rename = "analyze.black")]
-    AnalyzeBlack {
-        #[serde(default)]
-        media: Option<MediaId>,
-        #[serde(default)]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// Share of a frame's pixels that must be black (0..1).
-        #[serde(default = "black_share")]
-        share: f64,
-        /// The shortest stretch reported.
-        #[serde(default = "black_min")]
-        min: TimeSpec,
-    },
+    AnalyzeBlack(AnalyzeBlack),
     /// Loudness of the timeline's mix (ITU-R BS.1770-4, EBU R128), as the
     /// loudness meter measures it: integrated LUFS, range (LU), the highest
     /// momentary and short-term loudness (LUFS), true peak (dBTP) and sample
@@ -550,7 +336,7 @@ pub enum MediaCommand {
     #[serde(rename = "analyze.ducking")]
     AnalyzeDucking {
         /// The ducked track (`A1`).
-        track: String,
+        track: TrackRef,
         #[serde(default)]
         range: Option<RangeSpec>,
         /// Values to try in place of the track's, as `track.set` takes
@@ -569,28 +355,7 @@ pub enum MediaCommand {
     /// times, so their words are refused rather than have estimates cut as
     /// words.
     #[serde(rename = "analyze.words")]
-    AnalyzeWords {
-        /// A pool item: its words in source frames, from its transcript.
-        #[serde(default)]
-        media: Option<MediaId>,
-        /// With `media`: the sound stream whose transcript is read, counted
-        /// from 0. Default: the first one transcribed.
-        #[serde(default)]
-        stream: Option<u32>,
-        /// Clips: the words each one shows, in timeline frames, from its
-        /// media's transcript.
-        #[serde(default)]
-        clips: Option<OneOrMany<ClipRef>>,
-        #[serde(default)]
-        range: Option<RangeSpec>,
-        /// The tracks heard, such as `["A1"]`, muted or not; the others
-        /// aren't. Default: the tracks playback hears, those not muted, or
-        /// the soloed ones.
-        #[serde(default)]
-        tracks: Option<Vec<String>>,
-        #[serde(flatten)]
-        speech: Box<SpeechParams>,
-    },
+    AnalyzeWords(AnalyzeWords),
     /// Create Compound Clip: makes a compound clip of what is between the
     /// marks, only in the Media tab. The timeline does not change. `range`
     /// defaults to the timeline's marks. With one mark, the range runs from
@@ -648,44 +413,18 @@ pub enum MediaCommand {
     /// `every`), labeled with timecode and clip, to look at an edit at a
     /// glance. Over `range` (default: everything).
     #[serde(rename = "storyboard.render")]
-    StoryboardRender {
-        out: PathBuf,
-        /// Pictures per row.
-        #[serde(default = "storyboard_columns")]
-        columns: u32,
-        /// Width of each picture.
-        #[serde(default = "storyboard_width")]
-        width: u32,
-        /// A picture every this often instead of one per shot.
-        #[serde(default)]
-        every: Option<TimeSpec>,
-        #[serde(default)]
-        range: Option<RangeSpec>,
-    },
+    StoryboardRender(StoryboardRender),
     /// The Media tab: the bin shown, the sort order and how it shows
     /// its items. Source Tape strings together that bin's media, and its
     /// bins', in that order.
     #[serde(rename = "pool.set")]
-    PoolSet {
-        #[serde(default)]
-        bin: Option<String>,
-        #[serde(default)]
-        sort: Option<PoolSort>,
-        #[serde(default)]
-        descending: Option<bool>,
-        #[serde(default)]
-        view: Option<PoolMode>,
-        /// The search box: only media whose names hold it (any case), from
-        /// the bin and the bins inside it. Empty shows everything.
-        #[serde(default)]
-        search: Option<String>,
-    },
+    PoolSet(PoolSet),
 }
 
 impl Area for MediaCommand {
     fn method(&self) -> &'static str {
         match self {
-            Self::MediaAdd { .. } => "media.add",
+            Self::MediaAdd(_) => "media.add",
             Self::MediaAddFolder { .. } => "media.add_folder",
             Self::MediaList {} => "media.list",
             Self::MediaGet { .. } => "media.get",
@@ -693,20 +432,20 @@ impl Area for MediaCommand {
             Self::MediaRemove { .. } => "media.remove",
             Self::MediaRelink { .. } => "media.relink",
             Self::MediaRename { .. } => "media.rename",
-            Self::MediaSubclip { .. } => "media.subclip",
+            Self::MediaSubclip(_) => "media.subclip",
             Self::MediaSubclipSet { .. } => "media.subclip_set",
             Self::MediaTranscribe { .. } => "media.transcribe",
             Self::VoicesList {} => "voices.list",
-            Self::VoicesSave { .. } => "voices.save",
+            Self::VoicesSave(_) => "voices.save",
             Self::VoicesRename { .. } => "voices.rename",
             Self::VoicesRemove { .. } => "voices.remove",
             Self::MediaLeaveOut { .. } => "media.leave_out",
             Self::MediaTranscriptsList { .. } => "media.transcripts.list",
             Self::MediaTranscriptsMain { .. } => "media.transcripts.main",
             Self::MediaTranscriptsRemove { .. } => "media.transcripts.remove",
-            Self::MediaWordsSet { .. } => "media.words.set",
-            Self::MediaSet { .. } => "media.set",
-            Self::MediaMarksSet { .. } => "media.marks.set",
+            Self::MediaWordsSet(_) => "media.words.set",
+            Self::MediaSet(_) => "media.set",
+            Self::MediaMarksSet(_) => "media.marks.set",
             Self::MediaFlagsAdd { .. } => "media.flags.add",
             Self::MediaFlagsClear { .. } => "media.flags.clear",
             Self::MediaMarksClear { .. } => "media.marks.clear",
@@ -717,25 +456,25 @@ impl Area for MediaCommand {
             Self::BinsAdd { .. } => "bins.add",
             Self::BinsRemove { .. } => "bins.remove",
             Self::BinsRename { .. } => "bins.rename",
-            Self::AnalyzeSilence { .. } => "analyze.silence",
-            Self::AnalyzeScenes { .. } => "analyze.scenes",
-            Self::AnalyzeBlack { .. } => "analyze.black",
+            Self::AnalyzeSilence(_) => "analyze.silence",
+            Self::AnalyzeScenes(_) => "analyze.scenes",
+            Self::AnalyzeBlack(_) => "analyze.black",
             Self::AnalyzeLoudness { .. } => "analyze.loudness",
             Self::AnalyzeDucking { .. } => "analyze.ducking",
-            Self::AnalyzeWords { .. } => "analyze.words",
+            Self::AnalyzeWords(_) => "analyze.words",
             Self::MediaCompound { .. } => "media.compound",
             Self::MediaCompoundRemove { .. } => "media.compound_remove",
             Self::RawGet { .. } => "raw.get",
             Self::RawSet { .. } => "raw.set",
             Self::RawReset { .. } => "raw.reset",
             Self::RawSidecar { .. } => "raw.sidecar",
-            Self::StoryboardRender { .. } => "storyboard.render",
-            Self::PoolSet { .. } => "pool.set",
+            Self::StoryboardRender(_) => "storyboard.render",
+            Self::PoolSet(_) => "pool.set",
         }
     }
 
     fn is_live(&self) -> bool {
-        matches!(self, Self::PoolSet { .. })
+        matches!(self, Self::PoolSet(_))
     }
 
     fn is_projectless(&self) -> bool {
@@ -753,20 +492,20 @@ impl Area for MediaCommand {
             self,
             Self::BinsList {}
                 | Self::RawGet { .. }
-                | Self::AnalyzeWords { .. }
+                | Self::AnalyzeWords(_)
                 | Self::MediaTranscriptsList { .. }
                 | Self::MediaTranscriptsRemove { .. }
                 | Self::MediaList {}
                 | Self::MediaGet { .. }
                 | Self::MediaDetails { .. }
-                | Self::AnalyzeSilence { .. }
-                | Self::AnalyzeScenes { .. }
-                | Self::AnalyzeBlack { .. }
+                | Self::AnalyzeSilence(_)
+                | Self::AnalyzeScenes(_)
+                | Self::AnalyzeBlack(_)
                 | Self::AnalyzeLoudness { .. }
                 | Self::AnalyzeDucking { .. }
-                | Self::StoryboardRender { .. }
+                | Self::StoryboardRender(_)
                 | Self::VoicesList {}
-                | Self::VoicesSave { .. }
+                | Self::VoicesSave(_)
                 | Self::VoicesRename { .. }
                 | Self::VoicesRemove { .. }
         )
@@ -774,18 +513,25 @@ impl Area for MediaCommand {
 
     fn paths_mut(&mut self) -> Vec<&mut PathBuf> {
         match self {
-            Self::MediaAdd { paths, .. } => paths.iter_mut().collect(),
+            Self::MediaAdd(p) => p.paths.iter_mut().collect(),
             Self::MediaRelink { path, search, .. } => {
                 path.iter_mut().chain(search.iter_mut()).collect()
             }
             Self::MediaAddFolder { path, .. } => vec![path],
-            Self::AnalyzeWords { speech, .. } | Self::MediaTranscribe { speech, .. } => speech
+            Self::AnalyzeWords(p) => p
+                .speech
+                .model_file
+                .iter_mut()
+                .chain(p.speech.vad_file.iter_mut())
+                .collect(),
+            Self::MediaTranscribe { speech, .. } => speech
                 .model_file
                 .iter_mut()
                 .chain(speech.vad_file.iter_mut())
                 .collect(),
-            Self::StoryboardRender { out, .. } => vec![out],
-            Self::MediaSet { input_lut, .. } => input_lut
+            Self::StoryboardRender(p) => vec![&mut p.out],
+            Self::MediaSet(p) => p
+                .input_lut
                 .iter_mut()
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect(),
@@ -800,12 +546,28 @@ impl Area for MediaCommand {
                     push_clip_ref(clip, out);
                 }
             }
+            Self::AnalyzeSilence(p) => {
+                if let Some(clips) = &p.clips {
+                    push_clip_refs(clips.iter(), out);
+                }
+            }
+            Self::AnalyzeScenes(p) => {
+                if let Some(clips) = &p.clips {
+                    push_clip_refs(clips.iter(), out);
+                }
+            }
+            Self::AnalyzeBlack(p) => {
+                if let Some(clips) = &p.clips {
+                    push_clip_refs(clips.iter(), out);
+                }
+            }
+            Self::AnalyzeWords(p) => {
+                if let Some(clips) = &p.clips {
+                    push_clip_refs(clips.iter(), out);
+                }
+            }
             Self::MediaFlagsAdd { clips, .. }
             | Self::MediaFlagsClear { clips, .. }
-            | Self::AnalyzeSilence { clips, .. }
-            | Self::AnalyzeScenes { clips, .. }
-            | Self::AnalyzeBlack { clips, .. }
-            | Self::AnalyzeWords { clips, .. }
             | Self::RawSet { clips, .. }
             | Self::RawReset { clips } => {
                 if let Some(clips) = clips {

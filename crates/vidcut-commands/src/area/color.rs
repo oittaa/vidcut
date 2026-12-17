@@ -5,19 +5,21 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
-    AlbumId, ClipId, ColorGroupId, CopiedNode, Ease, EffectType, Grade, GradeKeyKind, GradeWindow,
-    StillId, TrackWay, VersionKind, WindowFind, WindowKind, WindowTrack,
+    AlbumId, ClipId, ColorGroupId, CopiedNode, Ease, EffectType, StillId, TrackWay, VersionKind,
+    WindowKind, WindowTrack,
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
 use crate::OneOrMany;
 use crate::area::{Area, push_clip_ref, push_clip_refs, push_follow};
 use crate::types::{
-    ClipRef, EffectChange, GradeAdd, GradeChange, GradeClipTarget, GradeGroupTarget,
-    GradeKeysTarget, GradeMaskChange, GradeMaskTarget, GradeNodeChange, GradePalette,
-    GradeSizingChange, GradeTarget, GradeTargets, GradeTimelineTarget, GradeWindowChange,
+    ClipRef, EffectChange, GalleryAppend, GalleryApply, GalleryExport, GalleryMemoryApply,
+    GradeApply, GradeClear, GradeClipTarget, GradeConnect, GradeGroupTarget, GradeKeysAdd,
+    GradeKeysMove, GradeKeysRemove, GradeKeysSet, GradeMaskClear, GradeMaskClick, GradeMaskPaint,
+    GradeMaskTarget, GradeNodeAdd, GradePrinter, GradeQualifierPick, GradeRipple, GradeSet,
+    GradeSizingChange, GradeTarget, GradeTargets, GradeTimelineTarget, GradeVersionSet,
+    GradeWindowPaste, GradeWindowSet, GradeWindowTrackRun,
 };
-use vidcut_project::model::PrinterColor;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
@@ -50,20 +52,7 @@ pub enum ColorCommand {
     /// `at`, or a playhead, that is an error. A group grade has no
     /// keyframes: its values are the same on each frame of each clip.
     #[serde(rename = "grade.set")]
-    GradeSet {
-        #[serde(flatten)]
-        target: GradeTargets,
-        /// The number of the node, from 1. Left out: node 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
-        /// The time whose keyframe changes. Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        #[serde(flatten)]
-        node_change: Box<GradeNodeChange>,
-        #[serde(flatten)]
-        change: Box<GradeChange>,
-    },
+    GradeSet(GradeSet),
     /// Put the grade of clips, or with `timeline` the timeline grade, back
     /// at its usual value: one corrector at its usual values, with no
     /// keyframes. With `node`, only that corrector goes back to its usual
@@ -74,53 +63,14 @@ pub enum ColorCommand {
     /// Color tool of the corrector. The palette `magic_mask` deletes the
     /// Magic Mask of the node. Each acts on one node stack layer.
     #[serde(rename = "grade.clear")]
-    GradeClear {
-        #[serde(flatten)]
-        target: GradeTargets,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        keep_nodes: bool,
-        /// Reset All Node Stack Layers: each layer of the clip grade goes
-        /// back to one corrector at its usual values, with no keyframes.
-        /// Not with `timeline`, `node`, `keep_nodes` or `layer`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        all_layers: bool,
-        /// With `node`: only the values of this palette go back. Left out:
-        /// all of them. `sizing` takes no `node`: the Input Sizing of the
-        /// clips goes back to its usual values, at the keyframe on or before
-        /// `at` when it has keyframes.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        palette: Option<GradePalette>,
-        /// With `node`, in place of `palette`: only the Auto Color tool of
-        /// the corrector goes.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        auto_color: bool,
-        /// The time whose keyframe goes back. Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-    },
+    GradeClear(GradeClear),
     /// Move the Offset of a corrector of clips, or with `timeline` of the
     /// timeline grade, by printer points. One point moves each channel by
     /// its Step Size times its Density Increment (the `color`
     /// preferences). On a corrector with keyframes, the Offset moves where
     /// `grade.set` changes the values.
     #[serde(rename = "grade.printer")]
-    GradePrinter {
-        #[serde(flatten)]
-        target: GradeTargets,
-        /// The number of the corrector, from 1. Left out: node 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
-        /// The time whose keyframe changes. Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// The channels that move.
-        color: PrinterColor,
-        /// The points: 1 or -1 for a full point, 0.5 for a half point, 0.25
-        /// for a quarter point.
-        points: f64,
-    },
+    GradePrinter(GradePrinter),
     /// Auto Color: balance the color and exposure of a clip from one
     /// frame. By default it uses the neural model on the frame entering the
     /// corrector and writes its result to the Auto Color tool, leaving
@@ -149,54 +99,12 @@ pub enum ColorCommand {
     /// that comes into the corrector. Works in `rgb`, `lum` and `3d`.
     /// Undo takes the change back.
     #[serde(rename = "grade.qualifier.pick")]
-    GradeQualifierPick {
-        #[serde(flatten)]
-        target: GradeGroupTarget,
-        /// The number of the corrector, from 1. Left out: node 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
-        /// The frame that the picker reads, and whose keyframe changes.
-        /// Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// One pixel, `[x, y]`, from 0 to 1 across and down the frame.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        place: Option<[f64; 2]>,
-        /// A drag stroke of `[x, y]` points, each from 0 to 1 across and
-        /// down the frame.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        places: Vec<[f64; 2]>,
-        /// How the picked pixels change the qualifier: `pick`, `add`,
-        /// `subtract`, `add_soft` or `subtract_soft`. Left out: `pick`.
-        #[serde(default)]
-        op: vidcut_project::model::QualifierPickOp,
-    },
+    GradeQualifierPick(GradeQualifierPick),
     /// Add a corrector to the grade of a clip, or with `timeline` to the
     /// timeline grade, as `add` says. Then the nodes get new numbers, as
     /// `made` of a link says. Returns the `node` number of the new node.
     #[serde(rename = "grade.add")]
-    GradeAdd {
-        #[serde(flatten)]
-        target: GradeTarget,
-        add: GradeAdd,
-        /// The node it goes beside: for `serial`, `before`, `parallel`,
-        /// `layer`, `outside`, `splitter_combiner` and `matte`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
-        /// Its place in the node editor, for `corrector`, `key_mixer`,
-        /// `splitter`, `combiner` and a `matte` with no `node`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        place: Option<[f64; 2]>,
-        /// The first window of this kind of the new corrector is on.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        window: Option<WindowKind>,
-        /// The pool item of the file of the new node, for `matte`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        matte: Option<vidcut_project::model::MediaId>,
-        /// An effect placed in the new corrector at its usual values.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        effect: Option<EffectType>,
-    },
+    GradeAdd(GradeNodeAdd),
     /// Put a video effect at its usual values into a corrector of a grade, in
     /// place of any effect that was there.
     #[serde(rename = "grade.effect.add")]
@@ -287,26 +195,7 @@ pub enum ColorCommand {
     /// link that makes a loop is an error. Input 1 of the output is the
     /// Alpha Output of a clip grade (`grade.alpha.add`).
     #[serde(rename = "grade.connect")]
-    GradeConnect {
-        #[serde(flatten)]
-        target: GradeTarget,
-        node: u32,
-        /// The input of `node`, from 0. Left out: input 0 of a corrector or
-        /// of the output, and a new input of a mixer.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        input: Option<u32>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<u32>,
-        /// The link leaves the key output of `from`, not its RGB output.
-        /// Needs `from`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        key: bool,
-        /// The RGB output of the splitter `from`: 0 red, 1 green, 2 blue.
-        /// With `key`, the key output of the matte node `from`: 0 alpha, 1
-        /// red, 2 green, 3 blue. Left out: 0.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        output: Option<u8>,
-    },
+    GradeConnect(GradeConnect),
     /// Remove one input with no link from a mixer of the grade of a clip,
     /// or with `timeline` of the timeline grade (Remove One Input). The
     /// last input with no link goes, and the inputs after it move up one.
@@ -353,35 +242,7 @@ pub enum ColorCommand {
     /// With none of them: the GUI's copied grade (Ctrl+V in the Thumbnail
     /// timeline).
     #[serde(rename = "grade.apply")]
-    GradeApply {
-        /// The clip that gives its grade.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<ClipRef>,
-        /// 1 or 2: the clip at the playhead takes the grade of the clip one
-        /// or two places before it in the Thumbnail timeline (Apply Grade
-        /// From One Clip Prior, Apply Grade From Two Clips Prior). Not with
-        /// `clips`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prior: Option<u32>,
-        /// A whole clip grade, as `grade.copy` without `node` gives it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        grade: Option<Grade>,
-        /// The frame rate that `grade` counts its frames at, as `grade.copy`
-        /// returns it. Default: the rate of the timeline.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fps: Option<Rational>,
-        /// The clips that take the grade. Left out: the clip of the
-        /// Thumbnail timeline at the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// The target grade level when restoring a grade directly. Left
-        /// out: `clip`.
-        #[serde(default)]
-        level: GradeLevel,
-        /// Replace the target grade without preserving nodes.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        exact: bool,
-    },
+    GradeApply(GradeApply),
     /// Give a corrector of the grade of clips, or with `timeline` of the
     /// timeline grade, copied settings in place of its own (Ctrl+V on the
     /// Color page). Each keyframe goes on its frame from the start of the
@@ -443,29 +304,7 @@ pub enum ColorCommand {
     /// of that number, or with a locked one, takes nothing. Returns the
     /// clips that took the changes, as `clips`: none when nothing changed.
     #[serde(rename = "grade.ripple")]
-    GradeRipple {
-        /// The clip whose corrector changed.
-        clip: ClipRef,
-        /// The node stack layer of the grades, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        node: u32,
-        /// The settings of the corrector before the changes, as
-        /// `grade.copy` gives them.
-        before: CopiedNode,
-        /// The frame rate that `before` counts its frames at, as `grade.copy`
-        /// returns it. Default: the rate of the timeline.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fps: Option<Rational>,
-        /// The clips that take the changes. Not with `group`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// Ripple to every other clip in the active clip's color group
-        /// (Ripple Node Changes to Current Group). Not with `clips`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        group: bool,
-    },
+    GradeRipple(GradeRipple),
     /// Append Node to Selected Clips: add a copy of a corrector of the
     /// grade of a clip to the grades of other clips. The copy takes the
     /// picture that each grade gave out, and gives the picture out. Its
@@ -537,52 +376,14 @@ pub enum ColorCommand {
     /// and the `nodes` that have the keyframe. With `edl`, returns the
     /// `frames` of the marks.
     #[serde(rename = "grade.keys.add")]
-    GradeKeysAdd {
-        #[serde(flatten)]
-        target: GradeKeysTarget,
-        /// The number of the corrector or the key mixer, from 1. Left out:
-        /// each corrector and each key mixer.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
-        /// Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// Usual: `dynamic`.
-        #[serde(default)]
-        kind: GradeKeyKind,
-        /// With `timeline`, in place of `at` and `kind`: Add EDL Marks on
-        /// Tracks. A Static keyframe goes on each frame where a clip starts
-        /// or ends on a video track, after the first frame and before the
-        /// end. A node that has a keyframe on that frame keeps it.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        edl: bool,
-    },
+    GradeKeysAdd(GradeKeysAdd),
     /// Change the kind, the `start` or the `end` of keyframes of the grade
     /// of a clip, or with `timeline` of the timeline grade: those on the
     /// `frames`, those at the timeline frames `at`, or, with neither, all
     /// of them. Without `node`, the keyframes of each corrector and each key
     /// mixer change.
     #[serde(rename = "grade.keys.set")]
-    GradeKeysSet {
-        #[serde(flatten)]
-        target: GradeKeysTarget,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
-        /// The frames of the keyframes: source frames on a clip, timeline
-        /// frames on the timeline grade.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        frames: Option<OneOrMany<i64>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<OneOrMany<TimeSpec>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        kind: Option<GradeKeyKind>,
-        /// From 0 to 10, as the `start` of a keyframe.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        start: Option<u8>,
-        /// From 0 to 10, as the `end` of a keyframe.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        end: Option<u8>,
-    },
+    GradeKeysSet(GradeKeysSet),
     /// Move keyframes of the grade of a clip, or with `timeline` of the
     /// timeline grade (those on the `frames`, those at the timeline frames
     /// `at`, or all of them) `by` timeline frames, or move the keyframes of
@@ -590,45 +391,14 @@ pub enum ColorCommand {
     /// corrector and each key mixer move. A node has one keyframe on a frame
     /// at most.
     #[serde(rename = "grade.keys.move")]
-    GradeKeysMove {
-        #[serde(flatten)]
-        target: GradeKeysTarget,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
-        /// The frames of the keyframes: source frames on a clip, timeline
-        /// frames on the timeline grade.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        frames: Option<OneOrMany<i64>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<OneOrMany<TimeSpec>>,
-        /// Timeline frames. Negative moves them earlier.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by: Option<i64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<TimeSpec>,
-    },
+    GradeKeysMove(GradeKeysMove),
     /// Remove keyframes of the grade of a clip, or with `timeline` of the
     /// timeline grade: those on the `frames`, those at the timeline frames
     /// `at`, or, with neither, all of them. Without `node`, the keyframes of
     /// each corrector and each key mixer go. Before its first keyframe, a
     /// node has its own values.
     #[serde(rename = "grade.keys.remove")]
-    GradeKeysRemove {
-        #[serde(flatten)]
-        target: GradeKeysTarget,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        node: Option<u32>,
-        /// The frames of the keyframes: source frames on a clip, timeline
-        /// frames on the timeline grade.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        frames: Option<OneOrMany<i64>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<OneOrMany<TimeSpec>>,
-        /// In place of `frames` and `at`: Delete EDL Marks on Tracks. Only
-        /// the marks of `grade.keys.add` with `edl` go.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        edl: bool,
-    },
+    GradeKeysRemove(GradeKeysRemove),
     /// Add a window at its usual values to a corrector of the grade of a
     /// clip, or with `timeline` of the timeline grade. It goes last in the
     /// window list. Returns its `window` number, from 0.
@@ -647,26 +417,7 @@ pub enum ColorCommand {
     /// next to it. A window with no Frame mode keyframe first gets one on
     /// the first frame of the clip.
     #[serde(rename = "grade.window.set")]
-    GradeWindowSet {
-        #[serde(flatten)]
-        target: GradeTarget,
-        /// The number of the corrector, from 1.
-        node: u32,
-        /// The number of the window in the window list, from 0.
-        window: usize,
-        /// The time whose keyframe changes. Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// Frame mode: change the window on `at` only. It takes the numbers
-        /// of a window: `size`, `aspect`, `pan`, `tilt`, `rotate`,
-        /// `opacity`, `soft`, `inside`, `outside` and `points`. A new number
-        /// of `points` acts as with Frame mode off. Off: the change acts on
-        /// all frames, as in Clip mode.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        frame_mode: bool,
-        #[serde(flatten)]
-        change: Box<GradeWindowChange>,
-    },
+    GradeWindowSet(GradeWindowSet),
     /// Turn a circle, a linear window or a polygon of a corrector into a
     /// curve of the same shape, with no softness. The curve goes last in
     /// the window list, on. An added window goes away, and one of the
@@ -705,24 +456,7 @@ pub enum ColorCommand {
     /// Returns the `window` number that took it. Default: the GUI's
     /// clipboard.
     #[serde(rename = "grade.window.paste")]
-    GradeWindowPaste {
-        #[serde(flatten)]
-        target: GradeTarget,
-        /// The number of the corrector, from 1.
-        node: u32,
-        /// The window that takes the copy, from 0. Needed without
-        /// `append`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        window: Option<usize>,
-        /// The time whose keyframe takes the copy. Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// Add the copy at the end of the window list.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        append: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        settings: Option<GradeWindow>,
-    },
+    GradeWindowPaste(GradeWindowPaste),
     /// Remove a window that `grade.window.add` added to a corrector of the
     /// grade of a clip, or with `timeline` of the timeline grade. The
     /// windows after it move up. The first windows of a corrector stay.
@@ -812,35 +546,7 @@ pub enum ColorCommand {
     /// `last` source frame that the run reached, and `whole`, which is
     /// false after a stop.
     #[serde(rename = "grade.window.track.run")]
-    GradeWindowTrackRun {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The number of the corrector, from 1.
-        node: u32,
-        /// The number of the window in the window list, from 0.
-        window: usize,
-        /// The frame where the run starts. Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// The ways the run goes from `at`. Usual: `both`.
-        #[serde(default)]
-        way: TrackWay,
-        /// The most frames that the run goes in each `way`. With 1, it
-        /// tracks one frame. Without it, the run goes to the end or to the
-        /// start of the clip.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        length: Option<u32>,
-        /// The moves that the run finds, at least one. A move that is not
-        /// in the list stays as it is on the frame where the run starts.
-        /// Left out: the boxes of the Tracker palette of the vidcut window,
-        /// or all five with no window.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        finds: Option<Vec<WindowFind>>,
-    },
+    GradeWindowTrackRun(GradeWindowTrackRun),
     /// Magic Mask: click on a person or a thing in the frame, to add it to
     /// the mask of a corrector of the grade of a clip. A negative click
     /// takes the part under it away. The model reads the picture that comes
@@ -851,29 +557,7 @@ pub enum ColorCommand {
     /// first click on a mask with no click gives its reference frame.
     /// Returns the `subject` and the number of the `click`.
     #[serde(rename = "grade.mask.click")]
-    GradeMaskClick {
-        #[serde(flatten)]
-        target: GradeMaskTarget,
-        /// The frame of the click. Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// The place of the click, `[x, y]`, from 0 to 1 across and down the
-        /// frame.
-        place: [f64; 2],
-        /// A negative click: it takes the part under it away from its
-        /// subject. Left out: a positive click, which adds the part.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        negative: bool,
-        /// The subject of the click, from 1, in place of the subject under
-        /// it. One more than the last subject starts a new subject.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        subject: Option<u32>,
-        /// Download the model of the Quality when it is not on this
-        /// computer, checked against its SHA-256. Without it, a missing
-        /// model is an error that tells its size.
-        #[serde(default)]
-        download: bool,
-    },
+    GradeMaskClick(GradeMaskClick),
     /// Magic Mask: paint on the mask of a corrector of the grade of a clip,
     /// on one frame. An add stroke makes the mask 1 under it, and a
     /// subtract stroke makes it 0. The strokes act in their order, after
@@ -881,24 +565,7 @@ pub enum ColorCommand {
     /// needs a click first, and takes 256 strokes at most. Returns the
     /// number of the `stroke`.
     #[serde(rename = "grade.mask.paint")]
-    GradeMaskPaint {
-        #[serde(flatten)]
-        target: GradeMaskTarget,
-        /// The frame of the stroke. Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// The points of the middle line of the stroke, each `[x, y]` from 0
-        /// to 1 across and down the frame. One point gives a dot, and 2048
-        /// points are the most.
-        points: Vec<[f64; 2]>,
-        /// The width of the stroke, from 0 to 1, as a part of the frame
-        /// width. A stroke is at least one pixel wide. The Brush Size of the
-        /// palette starts at 0.0278.
-        width: f64,
-        /// A Subtract Paint Stroke. Left out: an Add Paint Stroke.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        subtract: bool,
-    },
+    GradeMaskPaint(GradeMaskPaint),
     /// Change the Magic Mask of a corrector of the grade of a clip: Invert
     /// Mask, Quality, the Matte Finesse, or one click. The masks of the
     /// changed click's subject come again from its clicks. A change of
@@ -915,7 +582,7 @@ pub enum ColorCommand {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reset: bool,
         #[serde(flatten)]
-        change: Box<GradeMaskChange>,
+        change: Box<crate::types::GradeMaskChange>,
         /// Download the model of the Quality when it is not on this
         /// computer, checked against its SHA-256.
         #[serde(default)]
@@ -928,31 +595,7 @@ pub enum ColorCommand {
     /// again from the clicks that stay. With no click left, the track goes,
     /// and Invert Mask, Quality and the Matte Finesse stay.
     #[serde(rename = "grade.mask.clear")]
-    GradeMaskClear {
-        #[serde(flatten)]
-        target: GradeMaskTarget,
-        /// The number of the click to delete, from 1. Left out: all the
-        /// clicks.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        click: Option<usize>,
-        /// Delete the clicks and the paint strokes on this frame, in place
-        /// of one `click`. A frame with neither is an error.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// With `to`: delete the clicks on the frames of the timeline from
-        /// this time up to `to`, in place of `click` or `at`. A range with
-        /// no click is an error.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<TimeSpec>,
-        /// The end of the range of `from`. The click on the frame at `to`
-        /// stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<TimeSpec>,
-        /// Download the model of the Quality when it is not on this
-        /// computer, checked against its SHA-256.
-        #[serde(default)]
-        download: bool,
-    },
+    GradeMaskClear(GradeMaskClear),
     /// Magic Mask: carry the subjects of the clicks on the reference frame
     /// through the frames before and after it. The model remembers each
     /// subject on the frames that it has seen, and finds it again on the
@@ -1052,32 +695,7 @@ pub enum ColorCommand {
     /// stills. `with_display_lut` bakes the project's viewer or monitor LUT
     /// into the exported image pixels.
     #[serde(rename = "gallery.export")]
-    GalleryExport {
-        /// Still ids (`s1`, `pg1`). Left out, exports every still of `album`
-        /// (or of the open/first album).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        stills: Option<OneOrMany<StillId>>,
-        /// Album to export when `stills` is empty.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        album: Option<AlbumId>,
-        /// Destination file path (for one still) or folder.
-        path: PathBuf,
-        /// Output format: `dpx`, `cin`, `tiff`, `jpeg`, `png`, `ppm`, `bmp`,
-        /// `xpm`, `exr` or `drx` (grade only). Left out, taken from `path`'s
-        /// extension or `dpx`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        format: Option<vidcut_project::model::StillFormat>,
-        /// Optional filename prefix when exporting to a folder.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prefix: Option<String>,
-        /// Include each still's label in its filename. Left out, follows the
-        /// project's `use_labels_on_still_export` setting.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        use_labels: Option<bool>,
-        /// Bake the project's viewer or monitor LUT into the exported image.
-        #[serde(default)]
-        with_display_lut: bool,
-    },
+    GalleryExport(GalleryExport),
     /// Import Gallery stills from disk into `album` (default: open album in
     /// the GUI, else the first still album). Each path may be an image file, a
     /// `.drx` sidecar, or both: matching stems in the same folder pair into
@@ -1142,32 +760,7 @@ pub enum ColorCommand {
     /// With the `timeline` grade, the timeline grade of the still
     /// replaces the timeline grade of the open timeline, using `keyframes`.
     #[serde(rename = "gallery.apply")]
-    GalleryApply {
-        /// The id of the still (`s1`).
-        still: StillId,
-        /// The clips that get the clip grade. Left out: in a running GUI,
-        /// the clips selected in the Thumbnail timeline and the clip at the
-        /// playhead; else the topmost clip at the playhead that takes a
-        /// grade. With `current_frame`, the clip at `at`. Not with the
-        /// `timeline` grade.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// The grade that changes. Left out: `clip`.
-        #[serde(default)]
-        grade: GradeLevel,
-        /// Replace only this node stack layer from the still's matching
-        /// layer (Apply Active Layer). Only with the `clip` grade.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// How the keyframes of the grade go to each target. Left out:
-        /// the project's `apply_keys`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        keyframes: Option<vidcut_project::model::ApplyKeys>,
-        /// With `current_frame`: the frame of the timeline that the grabbed
-        /// frame goes on. Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-    },
+    GalleryApply(GalleryApply),
     /// Append Node Graph: add the nodes of a still after the output of
     /// grades, or insert them onto a picture link (`to_node`). With
     /// `compound`, wraps the still's nodes in one Compound Node. With the
@@ -1179,31 +772,7 @@ pub enum ColorCommand {
     /// the timeline grade of the open timeline. Keyframes keep their raw
     /// frames.
     #[serde(rename = "gallery.append")]
-    GalleryAppend {
-        /// The id of the still (`s1`).
-        still: StillId,
-        /// The clips that get the nodes. Left out: the topmost clip at the
-        /// playhead that takes a grade. Not with the `timeline` grade.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// The node stack layer, from 1 to the project's `node_stack_layers`
-        /// count. Only with the `clip` grade. Left out: layer 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The grade that changes. Left out: `clip`.
-        #[serde(default)]
-        grade: GradeLevel,
-        /// Insert on the picture link feeding this node (`0` for the graph
-        /// output) instead of appending after the output.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to_node: Option<u32>,
-        /// Input slot on `to_node` when inserting onto a link. Left out: 0.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to_input: Option<usize>,
-        /// Wrap the still's node graph into one Compound Node.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        compound: bool,
-    },
+    GalleryAppend(GalleryAppend),
     /// The color groups of the project, in the order they were made. Each
     /// has its id, its name and the clips of the open timeline in it.
     /// `pre_clip` and `post_clip` tell if it has that grade. `versions` has
@@ -1362,23 +931,7 @@ pub enum ColorCommand {
     /// Render Disabled and Enable Flat Pass of a version of the grade of
     /// each clip. A remote version has them for each clip of its media.
     #[serde(rename = "grade.version.set")]
-    GradeVersionSet {
-        clips: OneOrMany<ClipRef>,
-        /// The number of the version, from 1.
-        version: usize,
-        /// The kind of the version. Left out: the kind of the version in
-        /// use.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        kind: Option<VersionKind>,
-        /// Render Disabled: Commercial Workflow leaves the version out.
-        /// Left out: as it is.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        render_disabled: Option<bool>,
-        /// Enable Flat Pass: with `video.flat_pass` `clip`, the version
-        /// renders with no grade. Left out: as it is.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        flat_pass: Option<bool>,
-    },
+    GradeVersionSet(GradeVersionSet),
     /// Delete versions of the grade of each clip. The version in use stays,
     /// and so does a remote version that another clip uses.
     #[serde(rename = "grade.version.remove")]
@@ -1475,32 +1028,7 @@ pub enum ColorCommand {
     /// Apply Grade of a memory: as `gallery.apply`, with the grades of a
     /// memory.
     #[serde(rename = "gallery.memory.apply")]
-    GalleryMemoryApply {
-        /// The slot of the memory, from A to Z.
-        memory: char,
-        /// The clips that get the clip grade. Left out: in a running GUI,
-        /// the clips selected in the Thumbnail timeline and the clip at the
-        /// playhead; else the topmost clip at the playhead that takes a
-        /// grade. With `current_frame`, the clip at `at`. Not with the
-        /// `timeline` grade.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// The grade that changes. Left out: `clip`.
-        #[serde(default)]
-        grade: GradeLevel,
-        /// Replace only this node stack layer from the memory's matching
-        /// layer (Apply Active Layer). Only with the `clip` grade.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// How the keyframes of the grade go to each target. Left out:
-        /// the project's `apply_keys`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        keyframes: Option<vidcut_project::model::ApplyKeys>,
-        /// With `current_frame`: the frame of the timeline that the grabbed
-        /// frame goes on, in each clip. Left out: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-    },
+    GalleryMemoryApply(GalleryMemoryApply),
     /// Copy a still into a memory. It replaces what the memory held. The
     /// still stays in its album.
     #[serde(rename = "gallery.memory.copy")]
@@ -1533,67 +1061,67 @@ impl Area for ColorCommand {
     fn method(&self) -> &'static str {
         match self {
             Self::GradeGet { .. } => "grade.get",
-            Self::GradeSet { .. } => "grade.set",
-            Self::GradeClear { .. } => "grade.clear",
-            Self::GradePrinter { .. } => "grade.printer",
+            Self::GradeSet(_) => "grade.set",
+            Self::GradeClear(_) => "grade.clear",
+            Self::GradePrinter(_) => "grade.printer",
             Self::GradeAutoColor { .. } => "grade.auto_color",
-            Self::GradeQualifierPick { .. } => "grade.qualifier.pick",
-            Self::GradeAdd { .. } => "grade.add",
+            Self::GradeQualifierPick(_) => "grade.qualifier.pick",
+            Self::GradeAdd(_) => "grade.add",
             Self::GradeEffectAdd { .. } => "grade.effect.add",
             Self::GradeEffectSet { .. } => "grade.effect.set",
             Self::GradeEffectKey { .. } => "grade.effect.key",
             Self::GradeEffectReset { .. } => "grade.effect.reset",
             Self::GradeEffectRemove { .. } => "grade.effect.remove",
             Self::GradeRemove { .. } => "grade.remove",
-            Self::GradeConnect { .. } => "grade.connect",
+            Self::GradeConnect(_) => "grade.connect",
             Self::GradeInputRemove { .. } => "grade.input.remove",
             Self::GradeAlphaAdd { .. } => "grade.alpha.add",
             Self::GradeAlphaRemove { .. } => "grade.alpha.remove",
             Self::GradeCopy { .. } => "grade.copy",
-            Self::GradeApply { .. } => "grade.apply",
+            Self::GradeApply(_) => "grade.apply",
             Self::GradePaste { .. } => "grade.paste",
             Self::GradeShare { .. } => "grade.share",
             Self::GradeUnshare { .. } => "grade.unshare",
             Self::GradeSharedAdd { .. } => "grade.shared.add",
             Self::GradeSharedDelete { .. } => "grade.shared.delete",
-            Self::GradeRipple { .. } => "grade.ripple",
+            Self::GradeRipple(_) => "grade.ripple",
             Self::GradeAppendNode { .. } => "grade.append_node",
             Self::GradeCleanup { .. } => "grade.cleanup",
             Self::GradeSwap { .. } => "grade.swap",
             Self::GradeSizingSet { .. } => "grade.sizing.set",
-            Self::GradeKeysAdd { .. } => "grade.keys.add",
-            Self::GradeKeysSet { .. } => "grade.keys.set",
-            Self::GradeKeysMove { .. } => "grade.keys.move",
-            Self::GradeKeysRemove { .. } => "grade.keys.remove",
+            Self::GradeKeysAdd(_) => "grade.keys.add",
+            Self::GradeKeysSet(_) => "grade.keys.set",
+            Self::GradeKeysMove(_) => "grade.keys.move",
+            Self::GradeKeysRemove(_) => "grade.keys.remove",
             Self::GradeWindowAdd { .. } => "grade.window.add",
-            Self::GradeWindowSet { .. } => "grade.window.set",
+            Self::GradeWindowSet(_) => "grade.window.set",
             Self::GradeWindowConvert { .. } => "grade.window.convert",
             Self::GradeWindowCopy { .. } => "grade.window.copy",
-            Self::GradeWindowPaste { .. } => "grade.window.paste",
+            Self::GradeWindowPaste(_) => "grade.window.paste",
             Self::GradeWindowRemove { .. } => "grade.window.remove",
             Self::GradeWindowTrackSet { .. } => "grade.window.track.set",
             Self::GradeWindowMoveAdd { .. } => "grade.window.move.add",
             Self::GradeWindowMoveRemove { .. } => "grade.window.move.remove",
             Self::GradeWindowTrackClear { .. } => "grade.window.track.clear",
-            Self::GradeWindowTrackRun { .. } => "grade.window.track.run",
-            Self::GradeMaskClick { .. } => "grade.mask.click",
-            Self::GradeMaskPaint { .. } => "grade.mask.paint",
+            Self::GradeWindowTrackRun(_) => "grade.window.track.run",
+            Self::GradeMaskClick(_) => "grade.mask.click",
+            Self::GradeMaskPaint(_) => "grade.mask.paint",
             Self::GradeMaskSet { .. } => "grade.mask.set",
-            Self::GradeMaskClear { .. } => "grade.mask.clear",
+            Self::GradeMaskClear(_) => "grade.mask.clear",
             Self::GradeMaskTrack { .. } => "grade.mask.track",
             Self::GradeMaskRetrack { .. } => "grade.mask.retrack",
             Self::GalleryGet {} => "gallery.get",
             Self::GalleryGrab { .. } => "gallery.grab",
             Self::GalleryRemove { .. } => "gallery.remove",
             Self::GalleryMove { .. } => "gallery.move",
-            Self::GalleryExport { .. } => "gallery.export",
+            Self::GalleryExport(_) => "gallery.export",
             Self::GalleryImport { .. } => "gallery.import",
             Self::GalleryAlbumList {} => "gallery.album.list",
             Self::GalleryAlbumAdd { .. } => "gallery.album.add",
             Self::GalleryAlbumRename { .. } => "gallery.album.rename",
             Self::GalleryAlbumRemove { .. } => "gallery.album.remove",
-            Self::GalleryApply { .. } => "gallery.apply",
-            Self::GalleryAppend { .. } => "gallery.append",
+            Self::GalleryApply(_) => "gallery.apply",
+            Self::GalleryAppend(_) => "gallery.append",
             Self::ColorGroupGet {} => "color_group.get",
             Self::ColorGroupAdd { .. } => "color_group.add",
             Self::ColorGroupAssign { .. } => "color_group.assign",
@@ -1610,7 +1138,7 @@ impl Area for ColorCommand {
             Self::GradeVersionAdd { .. } => "grade.version.add",
             Self::GradeVersionLoad { .. } => "grade.version.load",
             Self::GradeVersionRename { .. } => "grade.version.rename",
-            Self::GradeVersionSet { .. } => "grade.version.set",
+            Self::GradeVersionSet(_) => "grade.version.set",
             Self::GradeVersionRemove { .. } => "grade.version.remove",
             Self::GradeVersionNext { .. } => "grade.version.next",
             Self::GradeVersionPrevious { .. } => "grade.version.previous",
@@ -1621,7 +1149,7 @@ impl Area for ColorCommand {
             Self::GalleryLabel { .. } => "gallery.label",
             Self::GalleryMemoryList {} => "gallery.memory.list",
             Self::GalleryMemoryLoad { .. } => "gallery.memory.load",
-            Self::GalleryMemoryApply { .. } => "gallery.memory.apply",
+            Self::GalleryMemoryApply(_) => "gallery.memory.apply",
             Self::GalleryMemoryCopy { .. } => "gallery.memory.copy",
             Self::GalleryMemoryToStill { .. } => "gallery.memory.to_still",
             Self::GalleryMemoryClear { .. } => "gallery.memory.clear",
@@ -1634,7 +1162,7 @@ impl Area for ColorCommand {
             Self::GradeCopy { .. }
                 | Self::GradeWindowCopy { .. }
                 | Self::GalleryGet {}
-                | Self::GalleryExport { .. }
+                | Self::GalleryExport(_)
                 | Self::GalleryAlbumList {}
                 | Self::ColorGroupGet {}
                 | Self::GalleryMemoryList {}
@@ -1644,7 +1172,7 @@ impl Area for ColorCommand {
 
     fn paths_mut(&mut self) -> Vec<&mut PathBuf> {
         match self {
-            Self::GalleryExport { path, .. } => vec![path],
+            Self::GalleryExport(GalleryExport { path, .. }) => vec![path],
             Self::GalleryImport {
                 paths, output_lut, ..
             } => paths
@@ -1658,13 +1186,13 @@ impl Area for ColorCommand {
     fn clip_ids(&self, out: &mut Vec<ClipId>) {
         match self {
             Self::GradeGet { target, .. }
-            | Self::GradeAdd { target, .. }
+            | Self::GradeAdd(GradeNodeAdd { target, .. })
             | Self::GradeEffectAdd { target, .. }
             | Self::GradeEffectKey { target, .. }
             | Self::GradeEffectReset { target, .. }
             | Self::GradeEffectRemove { target, .. }
             | Self::GradeRemove { target, .. }
-            | Self::GradeConnect { target, .. }
+            | Self::GradeConnect(GradeConnect { target, .. })
             | Self::GradeInputRemove { target, .. }
             | Self::GradeCopy { target, .. }
             | Self::GradeShare { target, .. }
@@ -1674,7 +1202,7 @@ impl Area for ColorCommand {
             | Self::GradeWindowAdd { target, .. }
             | Self::GradeWindowConvert { target, .. }
             | Self::GradeWindowCopy { target, .. }
-            | Self::GradeWindowPaste { target, .. }
+            | Self::GradeWindowPaste(GradeWindowPaste { target, .. })
             | Self::GradeWindowRemove { target, .. } => {
                 if let Some(clip) = &target.clip {
                     push_clip_ref(clip, out);
@@ -1688,21 +1216,22 @@ impl Area for ColorCommand {
                     push_follow(&mask.follow, out);
                 }
             }
-            Self::GradeWindowSet { target, change, .. } => {
+            Self::GradeWindowSet(GradeWindowSet { target, change, .. }) => {
                 if let Some(clip) = &target.clip {
                     push_clip_ref(clip, out);
                 }
                 push_follow(&change.follow, out);
             }
-            Self::GradeSet { target, .. }
-            | Self::GradeClear { target, .. }
-            | Self::GradePrinter { target, .. }
+            Self::GradeSet(GradeSet { target, .. })
+            | Self::GradeClear(GradeClear { target, .. })
+            | Self::GradePrinter(GradePrinter { target, .. })
             | Self::GradePaste { target, .. } => {
                 if let Some(clips) = &target.clips {
                     push_clip_refs(clips.iter(), out);
                 }
             }
-            Self::GradeAutoColor { target, .. } | Self::GradeQualifierPick { target, .. } => {
+            Self::GradeAutoColor { target, .. }
+            | Self::GradeQualifierPick(GradeQualifierPick { target, .. }) => {
                 if let Some(clip) = &target.clip {
                     push_clip_ref(clip, out);
                 }
@@ -1721,18 +1250,18 @@ impl Area for ColorCommand {
                     push_clip_ref(clip, out);
                 }
             }
-            Self::GradeKeysAdd { target, .. }
-            | Self::GradeKeysSet { target, .. }
-            | Self::GradeKeysMove { target, .. }
-            | Self::GradeKeysRemove { target, .. } => {
+            Self::GradeKeysAdd(GradeKeysAdd { target, .. })
+            | Self::GradeKeysSet(GradeKeysSet { target, .. })
+            | Self::GradeKeysMove(GradeKeysMove { target, .. })
+            | Self::GradeKeysRemove(GradeKeysRemove { target, .. }) => {
                 if let Some(clip) = &target.clip {
                     push_clip_ref(clip, out);
                 }
             }
-            Self::GradeMaskClick { target, .. }
-            | Self::GradeMaskPaint { target, .. }
+            Self::GradeMaskClick(GradeMaskClick { target, .. })
+            | Self::GradeMaskPaint(GradeMaskPaint { target, .. })
             | Self::GradeMaskSet { target, .. }
-            | Self::GradeMaskClear { target, .. }
+            | Self::GradeMaskClear(GradeMaskClear { target, .. })
             | Self::GradeMaskTrack { target, .. } => {
                 if let Some(clip) = &target.clip {
                     push_clip_ref(clip, out);
@@ -1741,10 +1270,10 @@ impl Area for ColorCommand {
             Self::GradeSizingSet {
                 clip: Some(clip), ..
             }
-            | Self::GradeWindowTrackRun {
+            | Self::GradeWindowTrackRun(GradeWindowTrackRun {
                 clip: Some(clip), ..
-            } => push_clip_ref(clip, out),
-            Self::GradeApply { from, clips, .. } => {
+            }) => push_clip_ref(clip, out),
+            Self::GradeApply(GradeApply { from, clips, .. }) => {
                 if let Some(from) = from {
                     push_clip_ref(from, out);
                 }
@@ -1752,7 +1281,7 @@ impl Area for ColorCommand {
                     push_clip_refs(clips.iter(), out);
                 }
             }
-            Self::GradeRipple { clip, clips, .. } => {
+            Self::GradeRipple(GradeRipple { clip, clips, .. }) => {
                 push_clip_ref(clip, out);
                 if let Some(clips) = clips {
                     push_clip_refs(clips.iter(), out);
@@ -1762,18 +1291,18 @@ impl Area for ColorCommand {
                 push_clip_ref(clip, out);
                 push_clip_refs(clips.iter(), out);
             }
-            Self::GalleryApply {
+            Self::GalleryApply(GalleryApply {
                 clips: Some(clips), ..
-            }
-            | Self::GalleryAppend {
+            })
+            | Self::GalleryAppend(GalleryAppend {
                 clips: Some(clips), ..
-            }
+            })
             | Self::GalleryMemoryLoad {
                 clips: Some(clips), ..
             }
-            | Self::GalleryMemoryApply {
+            | Self::GalleryMemoryApply(GalleryMemoryApply {
                 clips: Some(clips), ..
-            } => push_clip_refs(clips.iter(), out),
+            }) => push_clip_refs(clips.iter(), out),
             Self::ColorGroupAdd { clips, .. }
             | Self::ColorGroupAssign { clips, .. }
             | Self::ColorGroupUnassign { clips }
@@ -1781,7 +1310,7 @@ impl Area for ColorCommand {
             | Self::GradeVersionAdd { clips, .. }
             | Self::GradeVersionLoad { clips, .. }
             | Self::GradeVersionRename { clips, .. }
-            | Self::GradeVersionSet { clips, .. }
+            | Self::GradeVersionSet(GradeVersionSet { clips, .. })
             | Self::GradeVersionRemove { clips, .. }
             | Self::GradeVersionNext { clips }
             | Self::GradeVersionPrevious { clips }

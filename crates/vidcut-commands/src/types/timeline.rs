@@ -12,7 +12,8 @@ use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
 use crate::OneOrMany;
 use crate::types::{
-    ClipRef, ClipView, OfflineCompare, ScrollbarMode, ViewerBackground, WaveformStyle,
+    ClipRef, ClipView, OfflineCompare, ScrollbarMode, TimelineRef, TrackRef, TrackTarget,
+    ViewerBackground, WaveformStyle,
 };
 use vidcut_project::model::Edge;
 
@@ -431,7 +432,7 @@ impl GeneratorSettings {
 
 /// What to put on the timeline: a media range, a generator, a compound clip or
 /// an adjustment clip, and where.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SourceParams {
     /// Media id (`m1`). Omitted when `tape`, `generator`, `compound`,
     /// `timeline` or `adjustment` is set.
@@ -441,12 +442,12 @@ pub struct SourceParams {
     /// in as a picture and a sound clip, linked. Its marks (`media.marks.set`
     /// with `compound`) pick the part, as for a media item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compound: Option<String>,
+    pub compound: Option<TimelineRef>,
     /// A timeline (by id or name) as the source: it goes in as a nested
     /// timeline, as a compound clip does. Default: its In to Out, else all
     /// of it. The open timeline and a timeline that holds it are refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeline: Option<String>,
+    pub timeline: Option<TimelineRef>,
     /// Edit the Source Tape In–Out span instead of one media item. Both marks
     /// must be set.
     #[serde(default)]
@@ -483,13 +484,13 @@ pub struct SourceParams {
     /// track. On an audio track only the
     /// audio is used. A generator or adjustment clip goes only on a video track.
     #[serde(default)]
-    pub track: Option<String>,
+    pub track: Option<TrackTarget>,
     /// With Decompose Compound Clips On Edit on: the timeline track for a
     /// track inside the compound clip, as `{"V2": "V4", "A1": null}`. `null`
     /// leaves that track out. A track that is not named goes on the edit's
     /// track of its kind plus its number minus 1.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub inner_tracks: BTreeMap<String, Option<String>>,
+    pub inner_tracks: BTreeMap<TrackRef, Option<TrackRef>>,
     /// The source controls of the track headers: the timeline track for a
     /// track of the source, as `{"A1": "A2", "A2": "A1", "A3": null}`. `null`
     /// leaves that track of the source out, and `"V1": null` leaves out the
@@ -498,7 +499,7 @@ pub struct SourceParams {
     /// that is not there is made at the end. With Automatically Create
     /// Tracks on Edit off, that sound track is left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub source_tracks: BTreeMap<String, Option<String>>,
+    pub source_tracks: BTreeMap<String, Option<TrackTarget>>,
     /// The source has an Out and no In. With a timeline In and Out, the
     /// source Out goes on the timeline Out, and the timeline marks give the
     /// length.
@@ -609,7 +610,7 @@ impl SourceControls {
             vidcut_project::model::TrackSlot,
             vidcut_project::model::TrackSlot,
         )],
-    ) -> BTreeMap<String, Option<String>> {
+    ) -> BTreeMap<String, Option<TrackTarget>> {
         let mut out = BTreeMap::new();
         if picture && self.off.contains("V1") {
             out.insert("V1".to_string(), None);
@@ -622,7 +623,7 @@ impl SourceControls {
             if self.off.contains(&name) {
                 out.insert(name, None);
             } else if self.rows.contains_key(&name) {
-                out.insert(name, Some(row.to_string()));
+                out.insert(name, Some(TrackTarget::Slot(row)));
             }
         }
         out
@@ -648,10 +649,10 @@ pub struct TimelineSource {
     pub media: Option<MediaId>,
     /// A compound clip of the Media Pool, by id or name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compound: Option<String>,
+    pub compound: Option<TimelineRef>,
     /// A timeline of the Media Pool, by id or name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timeline: Option<String>,
+    pub timeline: Option<TimelineRef>,
 }
 
 vidcut_project::patch_struct! {
@@ -682,7 +683,7 @@ vidcut_project::patch_struct! {
     /// A change to a timeline's settings.
     pub struct TimelineSet {
         /// An id like `t2`, or a name. Default: the open timeline.
-        timeline: String,
+        timeline: TimelineRef,
         /// Record timecode of its first frame, e.g. `01:00:00:00`
         /// (`01:00:00;00` drop-frame).
         start_tc: TimeSpec,

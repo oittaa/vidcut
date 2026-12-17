@@ -5,7 +5,7 @@ use vidcut_project::when::{LocalTime, local_time};
 
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
-use vidcut_commands::{EditCommand, Page, Request, ViewerMode};
+use vidcut_commands::{EditCommand, Envelope, Page, ProjectCommand, Request, ViewerMode};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
     ClipId, FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject, TrackId,
@@ -129,7 +129,41 @@ const LEVELS: [(&str, Action, f64); 4] = [
     ("Decrease Audio Level 3dB", Action::QuieterBy3, -3.0),
 ];
 
-pub(super) fn alone(method: &str, params: &mut Value) {
+pub(super) fn alone(request: &mut Request) {
+    match request {
+        Request::Edit(
+            EditCommand::EditCompound(vidcut_commands::EditCompound { alone, .. })
+            | EditCommand::EditMove(vidcut_commands::EditMove { alone, .. })
+            | EditCommand::EditNudge { alone, .. }
+            | EditCommand::EditTrim(vidcut_commands::EditTrim { alone, .. })
+            | EditCommand::EditRateStretch(vidcut_commands::EditRateStretch { alone, .. })
+            | EditCommand::EditRoll { alone, .. }
+            | EditCommand::EditRollToPlayhead { alone, .. }
+            | EditCommand::EditSlip { alone, .. }
+            | EditCommand::EditSlide { alone, .. }
+            | EditCommand::EditDelete { alone, .. }
+            | EditCommand::EditSplit { alone, .. },
+        ) => *alone = true,
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            commands.iter_mut().for_each(alone);
+        }
+        _ => {}
+    }
+}
+
+fn layered(request: &mut Request) {
+    match request {
+        Request::Edit(EditCommand::EditTrim(vidcut_commands::EditTrim { layered, .. })) => {
+            *layered = true
+        }
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            commands.iter_mut().for_each(layered);
+        }
+        _ => {}
+    }
+}
+
+fn alone_json(method: &str, params: &mut Value) {
     if ALONE.contains(&method) {
         params["alone"] = Value::Bool(true);
     } else if method == "apply"
@@ -137,12 +171,12 @@ pub(super) fn alone(method: &str, params: &mut Value) {
     {
         for c in list {
             let m = c["method"].as_str().unwrap_or_default().to_string();
-            alone(&m, &mut c["params"]);
+            alone_json(&m, &mut c["params"]);
         }
     }
 }
 
-fn layered(method: &str, params: &mut Value) {
+fn layered_json(method: &str, params: &mut Value) {
     if method == "edit.trim" {
         params["layered"] = Value::Bool(true);
     } else if method == "apply"
@@ -150,7 +184,7 @@ fn layered(method: &str, params: &mut Value) {
     {
         for c in list {
             let m = c["method"].as_str().unwrap_or_default().to_string();
-            layered(&m, &mut c["params"]);
+            layered_json(&m, &mut c["params"]);
         }
     }
 }
@@ -718,16 +752,44 @@ impl Workspace {
         s
     }
 
+    #[allow(dead_code)]
+    pub(super) fn linked_request(&self, mut request: Request) -> Request {
+        if !self.linked_selection() {
+            alone(&mut request);
+        }
+        if self.layering() {
+            layered(&mut request);
+        }
+        request
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn send_request(&self, request: Request) {
+        self.live.send(Envelope::new(self.linked_request(request)));
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn send_request_drag(&self, request: Request) {
+        self.live
+            .send_drag(Envelope::new(self.linked_request(request)));
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn send_request_answered(&self, request: Request) -> bridge::Answer {
+        self.live
+            .send_answered(Envelope::new(self.linked_request(request)))
+    }
+
     pub(super) fn send(&self, method: &str, params: Value) {
         self.live.request(method, self.linked(method, params));
     }
 
     pub(super) fn linked(&self, method: &str, mut params: Value) -> Value {
         if !self.linked_selection() {
-            alone(method, &mut params);
+            alone_json(method, &mut params);
         }
         if self.layering() {
-            layered(method, &mut params);
+            layered_json(method, &mut params);
         }
         params
     }

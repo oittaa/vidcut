@@ -1897,7 +1897,10 @@ mod tests {
         let Some(Action::Run(env)) = cli.action().unwrap() else {
             panic!("a track command runs a request");
         };
-        let Request::Timeline(TimelineCommand::TrackSet { outputs, .. }) = env.request else {
+        let Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
+            outputs, ..
+        })) = env.request
+        else {
             panic!("track set is a track.set request");
         };
         assert_eq!(outputs, Some(Vec::<vidcut_project::model::BusId>::new()));
@@ -1951,21 +1954,23 @@ mod tests {
         };
         assert_eq!(
             env.request,
-            Request::Subtitles(SubtitlesCommand::SubtitlesSet {
-                cue: CueRef::Id(NextIds::first().alloc_cue()),
-                text: None,
-                start: None,
-                end: None,
-                place: None,
-                words: None,
-                speaker: None,
-                color: None,
-                style: Some(SubtitleStyle {
-                    align: Some(SubtitleAlign::Left),
-                    position: Some([0.25, 0.4]),
-                    ..SubtitleStyle::default()
-                }),
-            })
+            Request::Subtitles(SubtitlesCommand::SubtitlesSet(
+                vidcut_commands::SubtitlesSet {
+                    cue: CueRef::Id(NextIds::first().alloc_cue()),
+                    text: None,
+                    start: None,
+                    end: None,
+                    place: None,
+                    words: None,
+                    speaker: None,
+                    color: None,
+                    style: Some(SubtitleStyle {
+                        align: Some(SubtitleAlign::Left),
+                        position: Some([0.25, 0.4]),
+                        ..SubtitleStyle::default()
+                    }),
+                }
+            ))
         );
     }
 

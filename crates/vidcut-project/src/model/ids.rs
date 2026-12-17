@@ -476,6 +476,12 @@ impl fmt::Display for TrackSlot {
 
 impl Serialize for TrackSlot {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if Self::new(self.kind, self.number).is_none() {
+            return Err(serde::ser::Error::custom(format!(
+                "\"{}\" is not a track (V1, A2…)",
+                self
+            )));
+        }
         serializer.collect_str(self)
     }
 }
@@ -539,6 +545,12 @@ impl fmt::Display for SubtitleSlot {
 
 impl Serialize for SubtitleSlot {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if Self::new(self.number).is_none() {
+            return Err(serde::ser::Error::custom(format!(
+                "\"{}\" is not a subtitle track (S1, S2…)",
+                self
+            )));
+        }
         serializer.collect_str(self)
     }
 }

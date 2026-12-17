@@ -4,9 +4,10 @@ use serde::Serialize;
 use serde_json::Value;
 
 use vidcut_commands::{
-    ClipRef, ColorCommand, CueRef, EditCommand, ExportCommand, HolderRef, MediaCommand,
-    PictureCommand, ProjectCommand, Request, SoundCommand, SubtitlesCommand, TimelineCommand,
-    TrimSide, WindowCommand,
+    AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, ExportCommand, HolderRef,
+    MediaCommand, PictureCommand, ProjectCommand, Request, SoundCommand, StripRef,
+    SubtitleTrackRef, SubtitlesCommand, TimelineCommand, TimelineRef, TrackOrBusRef, TrackOrVcaRef,
+    TrackRef, TrackTarget, TrimSide, WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
@@ -52,12 +53,12 @@ fn describe_project(
 ) -> String {
     match cmd {
         ProjectCommand::ProjectSet(s) => set::project_set(d, s),
-        ProjectCommand::ProjectOpen { path, .. } => format!("Open {}", file_name(path)),
-        ProjectCommand::ProjectCreate { path, .. } => format!("Create {}", file_name(path)),
+        ProjectCommand::ProjectOpen(p) => format!("Open {}", file_name(&p.path)),
+        ProjectCommand::ProjectCreate(p) => format!("Create {}", file_name(&p.path)),
         ProjectCommand::ServicesSetKey { service, .. } => {
             format!("Keep the key of {}", serde_str(service))
         }
-        ProjectCommand::PresetsSave { name, .. } => format!("Save preset {name}"),
+        ProjectCommand::PresetsSave(p) => format!("Save preset {}", p.name),
         ProjectCommand::PresetsDelete { name } => format!("Delete preset {name}"),
         ProjectCommand::PreferencesSet(_) => format!("Preferences: {}", compact_request(request)),
         ProjectCommand::KeysSet { .. } => format!("Keys: {}", compact_request(request)),
@@ -65,8 +66,8 @@ fn describe_project(
             Some(a) => format!("Default keys of {}", serde_str(a)),
             None => "Default keys".into(),
         },
-        ProjectCommand::HistoryUndo { .. } => "Undo".into(),
-        ProjectCommand::HistoryRedo { .. } => "Redo".into(),
+        ProjectCommand::HistoryUndo(_) => "Undo".into(),
+        ProjectCommand::HistoryRedo(_) => "Redo".into(),
         ProjectCommand::HistoryMark { step, name } => match step {
             Some(n) => format!("Name step {n} \u{201c}{name}\u{201d}"),
             None => format!("Name this version \u{201c}{name}\u{201d}"),
@@ -97,7 +98,9 @@ fn describe_media(
     request: &Request,
 ) -> String {
     match cmd {
-        MediaCommand::MediaAdd { paths, .. } => format!("Import {}", files(paths)),
+        MediaCommand::MediaAdd(vidcut_commands::MediaAdd { paths, .. }) => {
+            format!("Import {}", files(paths))
+        }
         MediaCommand::MediaAddFolder { path, .. } => format!("Import folder {}", file_name(path)),
         MediaCommand::MediaRemove { media } => format!("Remove {}", d.media(&media.to_vec())),
         MediaCommand::MediaRelink {
@@ -119,13 +122,13 @@ fn describe_media(
         MediaCommand::MediaRename { media, name } => {
             format!("Rename {} to {name}", d.media(&[*media]))
         }
-        MediaCommand::MediaSubclip { media, name, .. } => {
+        MediaCommand::MediaSubclip(vidcut_commands::MediaSubclip { media, name, .. }) => {
             format!("Create subclip {name} of {}", d.media(&[*media]))
         }
         MediaCommand::MediaSubclipSet { media, .. } => {
             format!("Change the limits of subclip {}", d.media(&[*media]))
         }
-        MediaCommand::MediaSet {
+        MediaCommand::MediaSet(vidcut_commands::MediaSet {
             media,
             color,
             camera,
@@ -142,7 +145,7 @@ fn describe_media(
             sharpness,
             upscaler,
             ..
-        } => {
+        }) => {
             let ids = media.to_vec();
             set::media_set(
                 d,
@@ -165,13 +168,13 @@ fn describe_media(
                 },
             )
         }
-        MediaCommand::MediaMarksSet {
+        MediaCommand::MediaMarksSet(vidcut_commands::MediaMarksSet {
             compound: Some(q),
             mark_in,
             out,
             duration,
             ..
-        } => {
+        }) => {
             let marks = d.pooled_compound(q).map(|k| k.contents().marks);
             set::marks_set(
                 d,
@@ -186,13 +189,13 @@ fn describe_media(
                 },
             )
         }
-        MediaCommand::MediaMarksSet {
+        MediaCommand::MediaMarksSet(vidcut_commands::MediaMarksSet {
             timeline: Some(q),
             mark_in,
             out,
             duration,
             ..
-        } => {
+        }) => {
             let marks = d.project.and_then(|p| {
                 let id = lookup::timelines::find(p, q).ok()?;
                 p.timeline_contents()
@@ -212,13 +215,13 @@ fn describe_media(
                 },
             )
         }
-        MediaCommand::MediaMarksSet {
+        MediaCommand::MediaMarksSet(vidcut_commands::MediaMarksSet {
             media,
             mark_in,
             out,
             duration,
             ..
-        } => {
+        }) => {
             let ids: Vec<MediaId> = media.iter().copied().collect();
             let m = media.and_then(|id| d.project?.media(id));
             set::marks_set(
@@ -272,7 +275,9 @@ fn describe_media(
                 bin_name(Some(bin))
             )
         }
-        MediaCommand::StoryboardRender { out, .. } => format!("Storyboard {}", file_name(out)),
+        MediaCommand::StoryboardRender(vidcut_commands::StoryboardRender { out, .. }) => {
+            format!("Storyboard {}", file_name(out))
+        }
         MediaCommand::RawSet { clips, .. } => {
             let ids = clips.as_ref().map(|c| c.to_vec()).unwrap_or_default();
             format!("Change Camera Raw of {}", d.clips(sheet_id, &ids))
@@ -311,7 +316,7 @@ fn describe_media(
         MediaCommand::BinsRename { path, to } => format!("Rename bin {path} to {to}"),
         MediaCommand::MediaCompound { .. } => "Create Compound Clip of In to Out".to_string(),
         MediaCommand::MediaCompoundRemove { .. } => "Delete Compound Clip".to_string(),
-        MediaCommand::AnalyzeWords { range, .. } => match range {
+        MediaCommand::AnalyzeWords(vidcut_commands::AnalyzeWords { range, .. }) => match range {
             Some(r) => format!("Words in {}", d.range(sheet_id, Some(r))),
             None => "Words in the speech".into(),
         },
@@ -321,9 +326,9 @@ fn describe_media(
         MediaCommand::MediaTranscriptsMain { media, .. } => {
             format!("Take the words of {} from a transcript", d.media(&[*media]))
         }
-        MediaCommand::MediaWordsSet {
+        MediaCommand::MediaWordsSet(vidcut_commands::MediaWordsSet {
             media, text, back, ..
-        } => {
+        }) => {
             if text.is_some() {
                 format!("Correct words of {}", d.media(&[*media]))
             } else if *back {
@@ -340,7 +345,7 @@ fn describe_media(
             words.len(),
             d.media(&[*media])
         ),
-        MediaCommand::PoolSet { .. } => format!("Media: {}", compact_request(request)),
+        MediaCommand::PoolSet(_) => format!("Media: {}", compact_request(request)),
         _ => fallback(request),
     }
 }
@@ -352,10 +357,10 @@ fn describe_timeline(
     request: &Request,
 ) -> String {
     match cmd {
-        TimelineCommand::MulticamCreate { media, .. } => {
+        TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate { media, .. }) => {
             format!("Sync {}", d.media(&media.to_vec()))
         }
-        TimelineCommand::MulticamClip { media, .. } => {
+        TimelineCommand::MulticamClip(vidcut_commands::MulticamClip { media, .. }) => {
             format!("New multicam clip of {}", d.media(&media.to_vec()))
         }
         TimelineCommand::MulticamCut { angle, .. } => format!("Cut to Angle {angle}"),
@@ -368,7 +373,7 @@ fn describe_timeline(
             ) => "Previous Angle".to_string(),
             vidcut_project::model::AngleChoice::Number(n) => format!("Switch to Angle {n}"),
         },
-        TimelineCommand::MulticamSmartSwitch { .. } => "Multicam SmartSwitch".into(),
+        TimelineCommand::MulticamSmartSwitch(_) => "Multicam SmartSwitch".into(),
         TimelineCommand::MulticamRemove { group } => format!("Remove synced group {group}"),
         TimelineCommand::MulticamRename { group, name } => {
             format!("Rename synced group {group} to {name}")
@@ -405,13 +410,10 @@ fn describe_timeline(
                 d.timeline(std::slice::from_ref(timeline))
             )
         }
-        TimelineCommand::TimelineDuplicate { timeline } => match timeline.as_deref() {
+        TimelineCommand::TimelineDuplicate { timeline } => match timeline {
             None => "Duplicate timeline ?".to_string(),
-            Some("") => "Duplicate the timeline".to_string(),
-            Some(t) => format!(
-                "Duplicate timeline {}",
-                d.timeline(std::slice::from_ref(&t.to_string()))
-            ),
+            Some(TimelineRef::Name(s)) if s.is_empty() => "Duplicate the timeline".to_string(),
+            Some(t) => format!("Duplicate timeline {}", d.timeline(std::slice::from_ref(t))),
         },
         TimelineCommand::TimelineDelete { timeline } => {
             format!("Delete timeline {}", d.timeline(&timeline.to_vec()))
@@ -437,7 +439,7 @@ fn describe_timeline(
                 } else if s.clip_filter.is_some() {
                     "Filter the clips".to_string()
                 } else if let Some(m) = &s.monitor {
-                    format!("Monitor {}", set::track_or_bus_text(m))
+                    format!("Monitor {}", d.track_or_bus_name(sheet_id, m))
                 } else if let Some(r) = &s.offline_ref {
                     if r.is_none() {
                         "Unlink offline reference clip".to_string()
@@ -461,7 +463,7 @@ fn describe_timeline(
                 }
             }
         }
-        TimelineCommand::TimelineImport { path, mode, .. } => {
+        TimelineCommand::TimelineImport(vidcut_commands::TimelineImport { path, mode, .. }) => {
             let file = path.as_deref().map_or_else(|| "?".into(), file_name);
             match mode {
                 vidcut_commands::ImportMode::Append => {
@@ -477,7 +479,7 @@ fn describe_timeline(
                 vidcut_commands::ImportMode::New => format!("Import timeline {file}"),
             }
         }
-        TimelineCommand::TrackAdd { kind, count } => {
+        TimelineCommand::TrackAdd(vidcut_commands::TrackAdd { kind, count }) => {
             let kind = serde_str(kind);
             if *count == 1 {
                 format!("Add a {kind} track")
@@ -485,9 +487,15 @@ fn describe_timeline(
                 format!("Add {count} {kind} tracks")
             }
         }
-        TimelineCommand::TrackRemove { track, .. } => format!("Remove track {track}"),
-        TimelineCommand::TrackMove { track, to } => format!("Move track {track} to {to}"),
-        TimelineCommand::TrackSet {
+        TimelineCommand::TrackRemove { track, .. } => {
+            format!("Remove track {}", d.any_track_name(sheet_id, track))
+        }
+        TimelineCommand::TrackMove { track, to } => format!(
+            "Move track {} to {}",
+            d.any_track_name(sheet_id, track),
+            d.any_track_name(sheet_id, to)
+        ),
+        TimelineCommand::TrackSet(vidcut_commands::TrackSet {
             track,
             locked,
             position_lock,
@@ -524,7 +532,7 @@ fn describe_timeline(
             style,
             look,
             ..
-        } => set::track_set(
+        }) => set::track_set(
             d,
             sheet_id,
             set::TrackSet {
@@ -584,12 +592,12 @@ fn describe_timeline(
         ),
         TimelineCommand::MarksClear { .. } => "Clear the timeline marks".into(),
         TimelineCommand::MarksClip { .. } => "Mark Clip".into(),
-        TimelineCommand::MarkersAdd {
+        TimelineCommand::MarkersAdd(vidcut_commands::MarkersAdd {
             media: Some(media),
             at,
             name,
             ..
-        } => {
+        }) => {
             let m = d.project.and_then(|p| p.media(*media));
             format!(
                 "Marker on {} at {}{}",
@@ -598,18 +606,18 @@ fn describe_timeline(
                 named(Some(name.as_str()))
             )
         }
-        TimelineCommand::MarkersAdd {
+        TimelineCommand::MarkersAdd(vidcut_commands::MarkersAdd {
             clip: Some(clip),
             at,
             name,
             ..
-        } => format!(
+        }) => format!(
             "Marker on {} at {}{}",
             d.clips(sheet_id, &[ClipRef::Id(*clip)]),
             d.time(sheet_id, Some(at)),
             named(Some(name.as_str()))
         ),
-        TimelineCommand::MarkersAdd { at, name, .. } => {
+        TimelineCommand::MarkersAdd(vidcut_commands::MarkersAdd { at, name, .. }) => {
             format!(
                 "Marker at {}{}",
                 d.time(sheet_id, Some(at)),
@@ -620,14 +628,14 @@ fn describe_timeline(
             "Move marker {marker} to {}",
             d.on_media(sheet_id, d.marker_media(*marker), to)
         ),
-        TimelineCommand::MarkersSet {
+        TimelineCommand::MarkersSet(vidcut_commands::MarkersSet {
             marker,
             name,
             color,
             note,
             keywords,
             duration,
-        } => set::marker_set(
+        }) => set::marker_set(
             d,
             sheet_id,
             set::MarkerSet {
@@ -640,44 +648,47 @@ fn describe_timeline(
             },
         ),
         TimelineCommand::MarkersRemove { marker } => format!("Remove marker {marker}"),
-        TimelineCommand::SelectionSet {
+        TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
             edit: Some(edit),
             side,
             add,
             track,
             ..
-        } => format!(
+        }) => format!(
             "{} {} nearest {} on {}",
             if *add { "Add or take out" } else { "Select" },
             edit_side(side.as_ref()),
             d.time(sheet_id, Some(edit)),
-            track.as_deref().unwrap_or("V1")
+            track
+                .as_ref()
+                .map(|t| d.track_name(sheet_id, t))
+                .unwrap_or_else(|| "V1".to_string())
         ),
-        TimelineCommand::SelectionSet {
+        TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
             side: Some(side), ..
-        } => format!("Select {}", edit_side(Some(side))),
-        TimelineCommand::SelectionSet {
+        }) => format!("Select {}", edit_side(Some(side))),
+        TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
             thumbnails: Some(thumbs),
             clips: None,
             cues: None,
             media: None,
             stills: None,
             ..
-        } => {
+        }) => {
             let ids = thumbs.to_vec();
             match ids.is_empty() {
                 true => "Select only the current thumbnail".into(),
                 false => format!("Select thumbnails {}", d.clips(sheet_id, &ids)),
             }
         }
-        TimelineCommand::SelectionSet {
+        TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
             stills: Some(stills),
             clips: None,
             cues: None,
             media: None,
             thumbnails: None,
             ..
-        } => match stills.to_vec().as_slice() {
+        }) => match stills.to_vec().as_slice() {
             [] => "Deselect the stills".into(),
             ids => format!(
                 "Select stills {}",
@@ -687,13 +698,13 @@ fn describe_timeline(
                     .join(", ")
             ),
         },
-        TimelineCommand::SelectionSet {
+        TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
             clips,
             cues,
             media,
             ranges,
             ..
-        } => {
+        }) => {
             let clip_ids = clips.as_ref().map(|x| x.to_vec()).unwrap_or_default();
             let cue_ids = cues.as_ref().map(|x| x.to_vec()).unwrap_or_default();
             let media_ids = media.as_ref().map(|x| x.to_vec()).unwrap_or_default();
@@ -720,45 +731,55 @@ fn describe_timeline(
 
 fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String {
     match cmd {
-        EditCommand::EditAppend { source, .. } => format!("Append {}", d.source(source)),
-        EditCommand::EditSmartInsert { source, .. } => format!("Smart Insert {}", d.source(source)),
-        EditCommand::EditInsert { source, at, .. } => {
+        EditCommand::EditAppend { source, .. } => {
+            format!("Append {}", d.source(sheet_id, source))
+        }
+        EditCommand::EditSmartInsert(vidcut_commands::EditSmartInsert { source, .. }) => {
+            format!("Smart Insert {}", d.source(sheet_id, source))
+        }
+        EditCommand::EditInsert(vidcut_commands::EditInsert { source, at, .. }) => {
             format!(
                 "Insert {} at {}",
-                d.source(source),
+                d.source(sheet_id, source),
                 d.time(sheet_id, Some(at))
             )
         }
-        EditCommand::EditOverwrite { source, at, .. } => {
+        EditCommand::EditOverwrite(vidcut_commands::EditOverwrite { source, at, .. }) => {
             format!(
                 "Overwrite {} at {}",
-                d.source(source),
+                d.source(sheet_id, source),
                 d.time(sheet_id, at.as_ref())
             )
         }
-        EditCommand::EditRippleOverwrite { source, .. } => {
-            format!("Ripple Overwrite {}", d.source(source))
+        EditCommand::EditRippleOverwrite(vidcut_commands::EditRippleOverwrite {
+            source, ..
+        }) => {
+            format!("Ripple Overwrite {}", d.source(sheet_id, source))
         }
-        EditCommand::EditFitToFill { source, .. } => format!("Fit to Fill {}", d.source(source)),
+        EditCommand::EditFitToFill { source, .. } => {
+            format!("Fit to Fill {}", d.source(sheet_id, source))
+        }
         EditCommand::EditReplaceClip { source, at, .. } => {
             format!(
                 "Replace {} at {}",
-                d.source(source),
+                d.source(sheet_id, source),
                 d.time(sheet_id, at.as_ref())
             )
         }
-        EditCommand::EditPlaceOnTop { source, at, .. } => {
+        EditCommand::EditPlaceOnTop(vidcut_commands::EditPlaceOnTop { source, at, .. }) => {
             format!(
                 "Place On Top {} at {}",
-                d.source(source),
+                d.source(sheet_id, source),
                 d.time(sheet_id, at.as_ref())
             )
         }
         EditCommand::EditCloseUp { at, .. } => {
             format!("Close Up at {}", d.time(sheet_id, at.as_ref()))
         }
-        EditCommand::EditSourceOverwrite { source, .. } => {
-            format!("Source Overwrite {}", d.source(source))
+        EditCommand::EditSourceOverwrite(vidcut_commands::EditSourceOverwrite {
+            source, ..
+        }) => {
+            format!("Source Overwrite {}", d.source(sheet_id, source))
         }
         EditCommand::EditSplit { at, clips, .. } => d.split(sheet_id, Some(at), clips),
         EditCommand::EditJoin { clips, .. } if clips.len() > 1 => {
@@ -767,12 +788,12 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
         EditCommand::EditJoin { at, .. } => {
             format!("Join the clips at {}", d.time(sheet_id, at.as_ref()))
         }
-        EditCommand::EditDissolve {
+        EditCommand::EditDissolve(vidcut_commands::EditDissolve {
             all: true,
             transition,
             audio_transition,
             ..
-        } => {
+        }) => {
             let what = asked(
                 if transition.is_dissolve() {
                     None
@@ -783,12 +804,12 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
             );
             format!("Add {} to all edits", what.1)
         }
-        EditCommand::EditDissolve {
+        EditCommand::EditDissolve(vidcut_commands::EditDissolve {
             clips,
             transition,
             audio_transition,
             ..
-        } if !clips.is_empty() => {
+        }) if !clips.is_empty() => {
             let what = asked(
                 if transition.is_dissolve() {
                     None
@@ -799,13 +820,13 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
             );
             format!("Add {} to {}", what.1, d.clips(sheet_id, clips))
         }
-        EditCommand::EditDissolve {
+        EditCommand::EditDissolve(vidcut_commands::EditDissolve {
             at,
             track,
             transition,
             audio_transition,
             ..
-        } => {
+        }) => {
             let what = asked(
                 if transition.is_dissolve() {
                     None
@@ -818,16 +839,16 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
                 "Add {} at {}{}",
                 what.0,
                 d.time(sheet_id, at.as_ref()),
-                track_or(track.as_deref(), "V1")
+                track_or(d, sheet_id, track.as_ref(), "V1")
             )
         }
-        EditCommand::EditTransition {
+        EditCommand::EditTransition(vidcut_commands::EditTransition {
             at,
             track,
             transition,
             audio_transition,
             ..
-        } => {
+        }) => {
             let default = if audio_transition.is_some() && transition.is_none() {
                 "A1"
             } else {
@@ -836,17 +857,22 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
             format!(
                 "Make the transition at {}{} {}",
                 d.time(sheet_id, at.as_ref()),
-                track_or(track.as_deref(), default),
+                track_or(d, sheet_id, track.as_ref(), default),
                 asked(transition.as_ref(), audio_transition.as_ref()).0
             )
         }
-        EditCommand::EditRemoveTransition { all: true, .. } => {
-            "Clear the transitions from all edits".to_string()
-        }
-        EditCommand::EditRemoveTransition { at, track, .. } => format!(
+        EditCommand::EditRemoveTransition(vidcut_commands::EditRemoveTransition {
+            all: true,
+            ..
+        }) => "Clear the transitions from all edits".to_string(),
+        EditCommand::EditRemoveTransition(vidcut_commands::EditRemoveTransition {
+            at,
+            track,
+            ..
+        }) => format!(
             "Make the edit at {}{} a cut",
             d.time(sheet_id, at.as_ref()),
-            track_or(track.as_deref(), "V1")
+            track_or(d, sheet_id, track.as_ref(), "V1")
         ),
         EditCommand::EditDelete { clips, lift, .. } => {
             let ids = clips.to_vec();
@@ -864,7 +890,7 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
                 )
             }
         }
-        EditCommand::EditDeleteRange { range, .. } => {
+        EditCommand::EditDeleteRange(vidcut_commands::EditDeleteRange { range, .. }) => {
             format!("Delete {}", d.range(sheet_id, Some(range)))
         }
         EditCommand::EditDeleteRanges { .. } => "Delete selected ranges".into(),
@@ -872,17 +898,17 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
             format!("Close the gap at {}", d.time(sheet_id, Some(at)))
         }
         EditCommand::EditDeleteGaps {} => "Delete Gaps".into(),
-        EditCommand::EditMove {
+        EditCommand::EditMove(vidcut_commands::EditMove {
             clips, to, track, ..
-        } => {
+        }) => {
             let ids = clips.to_vec();
             format!(
                 "Move {} to {}{}",
                 d.clips(sheet_id, &ids),
                 d.time(sheet_id, Some(to)),
                 track
-                    .as_deref()
-                    .map(|t| format!(" on {t}"))
+                    .as_ref()
+                    .map(|t| format!(" on {}", d.track_target_name(sheet_id, t)))
                     .or_else(|| d.track_of(sheet_id, &ids))
                     .unwrap_or_default()
             )
@@ -909,9 +935,9 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
             }
         }
         EditCommand::EditFlattenLayers { .. } => "Flatten Audio Track Layers".into(),
-        EditCommand::EditTrim {
+        EditCommand::EditTrim(vidcut_commands::EditTrim {
             clip, edge, by, to, ..
-        } => {
+        }) => {
             let c = std::slice::from_ref(clip);
             format!(
                 "Trim the {} of {} {}{}",
@@ -943,7 +969,7 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
                 d.place(sheet_id, c, None)
             )
         }
-        EditCommand::EditCompound { clips, .. } => {
+        EditCommand::EditCompound(vidcut_commands::EditCompound { clips, .. }) => {
             format!(
                 "New Compound Clip of {}",
                 d.clips(sheet_id, &clips.to_vec())
@@ -955,7 +981,7 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
                 d.clips(sheet_id, std::slice::from_ref(clip))
             )
         }
-        EditCommand::TakeAdd { clip, .. } => {
+        EditCommand::TakeAdd(vidcut_commands::TakeAdd { clip, .. }) => {
             format!(
                 "Add a take to {}",
                 d.clips(sheet_id, std::slice::from_ref(clip))
@@ -995,10 +1021,12 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
         EditCommand::EditDecompose { clips } => {
             format!("Decompose {}", d.clips(sheet_id, &clips.to_vec()))
         }
-        EditCommand::CompoundOpen { clip, compound } => match compound.as_deref() {
+        EditCommand::CompoundOpen { clip, compound } => match compound {
             None => "Open Compound Clip ?".to_string(),
-            Some("") => format!("Open Compound Clip {}", d.clips(sheet_id, clip.as_slice())),
-            Some(id) => format!("Open Compound Clip {id}"),
+            Some(TimelineRef::Name(s)) if s.is_empty() => {
+                format!("Open Compound Clip {}", d.clips(sheet_id, clip.as_slice()))
+            }
+            Some(r) => format!("Open Compound Clip {}", d.source_compound(r)),
         },
         EditCommand::CompoundClose { .. } => "Close Compound Clip".to_string(),
         EditCommand::CompoundSet { name, .. } => match name {
@@ -1017,8 +1045,9 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
         EditCommand::EditRippleGap {
             track, edge, by, ..
         } => format!(
-            "Ripple the {} of the gap on {track} {}",
+            "Ripple the {} of the gap on {} {}",
             edge_word(*edge),
+            d.track_name(sheet_id, track),
             d.by_spec(sheet_id, Some(by), None)
         ),
         EditCommand::EditAudioRoll { clip, edge, by, .. } => {
@@ -1031,7 +1060,10 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
                 d.place(sheet_id, c, Some(*edge))
             )
         }
-        EditCommand::EditRippleDeleteSilence { clips, .. } => {
+        EditCommand::EditRippleDeleteSilence(vidcut_commands::EditRippleDeleteSilence {
+            clips,
+            ..
+        }) => {
             format!(
                 "Ripple Delete Silence in {}",
                 d.clips(sheet_id, &clips.to_vec())
@@ -1041,13 +1073,19 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
             [one] if !one.text.trim().is_empty() => format!("Ripple Delete {}", quoted(&one.text)),
             words => format!("Ripple Delete {} word(s)", words.len()),
         },
-        EditCommand::EditDetectSceneCuts { clips, .. } => {
+        EditCommand::EditDetectSceneCuts(vidcut_commands::EditDetectSceneCuts {
+            clips, ..
+        }) => {
             format!(
                 "Detect Scene Cuts in {}",
                 d.clips(sheet_id, &clips.to_vec())
             )
         }
-        EditCommand::EditTrimToPlayhead { clips, edge, .. } => format!(
+        EditCommand::EditTrimToPlayhead(vidcut_commands::EditTrimToPlayhead {
+            clips,
+            edge,
+            ..
+        }) => format!(
             "Trim the {} of {} to the playhead",
             edge_word(*edge),
             d.clips(sheet_id, &clips.to_vec())
@@ -1057,31 +1095,35 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
             edge_word(*edge),
             d.clips(sheet_id, &clips.to_vec())
         ),
-        EditCommand::EditChangeDuration {
-            clips, duration, ..
-        } => format!(
+        EditCommand::EditChangeDuration(vidcut_commands::EditChangeDuration {
+            clips,
+            duration,
+            ..
+        }) => format!(
             "Change the duration of {} to {}",
             d.clips(sheet_id, &clips.to_vec()),
             d.length(sheet_id, duration)
         ),
-        EditCommand::EditChangeSpeed { clips, speed, .. } => format!(
-            "Change the speed of {} to {}",
-            d.clips(sheet_id, &clips.to_vec()),
-            if *speed == 0.0 {
-                "a freeze frame".to_string()
-            } else {
-                format!("{}%", vidcut_project::model::Speed::percent(*speed))
-            }
-        ),
-        EditCommand::EditRateStretch { clip, .. } => {
+        EditCommand::EditChangeSpeed(vidcut_commands::EditChangeSpeed { clips, speed, .. }) => {
+            format!(
+                "Change the speed of {} to {}",
+                d.clips(sheet_id, &clips.to_vec()),
+                if *speed == 0.0 {
+                    "a freeze frame".to_string()
+                } else {
+                    format!("{}%", vidcut_project::model::Speed::percent(*speed))
+                }
+            )
+        }
+        EditCommand::EditRateStretch(vidcut_commands::EditRateStretch { clip, .. }) => {
             format!(
                 "Rate stretch {}",
                 d.clips(sheet_id, std::slice::from_ref(clip))
             )
         }
-        EditCommand::SpeedSet {
+        EditCommand::SpeedSet(vidcut_commands::SpeedSet {
             clips, at, speed, ..
-        } => format!(
+        }) => format!(
             "Speed of {} at {} to {}",
             d.clips(sheet_id, &clips.to_vec()),
             d.time(sheet_id, at.as_ref()),
@@ -1096,11 +1138,11 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
             d.clips(sheet_id, &clips.to_vec()),
             d.time(sheet_id, at.as_ref())
         ),
-        EditCommand::SpeedReverse {
+        EditCommand::SpeedReverse(vidcut_commands::SpeedReverse {
             clips,
             at,
             backward,
-        } => format!(
+        }) => format!(
             "Play {} {} at {}",
             d.clips(sheet_id, &clips.to_vec()),
             if *backward { "backward" } else { "forward" },
@@ -1130,72 +1172,79 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
                 d.clips(sheet_id, &clips.to_vec())
             )
         }
-        EditCommand::EditCopy {
+        EditCommand::EditCopy(vidcut_commands::EditCopy {
             cues: Some(cues), ..
-        } => format!("Copy {}", d.cues(sheet_id, &cues.to_vec())),
-        EditCommand::EditCopy { clips, .. } => {
+        }) => format!("Copy {}", d.cues(sheet_id, &cues.to_vec())),
+        EditCommand::EditCopy(vidcut_commands::EditCopy { clips, .. }) => {
             let ids = clips.as_ref().map(|x| x.to_vec()).unwrap_or_default();
             format!("Copy {}", d.clips(sheet_id, &ids))
         }
         EditCommand::EditCopyRanges { .. } => "Copy selected ranges".into(),
-        EditCommand::EditCut {
+        EditCommand::EditCut(vidcut_commands::EditCut {
             range: Some(range), ..
-        } => format!("Cut {}", d.range(sheet_id, Some(range))),
-        EditCommand::EditCut {
+        }) => format!("Cut {}", d.range(sheet_id, Some(range))),
+        EditCommand::EditCut(vidcut_commands::EditCut {
             ranges: Some(_), ..
-        } => "Cut selected ranges".into(),
-        EditCommand::EditCut {
+        }) => "Cut selected ranges".into(),
+        EditCommand::EditCut(vidcut_commands::EditCut {
             cues: Some(cues), ..
-        } => format!("Cut {}", d.cues(sheet_id, &cues.to_vec())),
-        EditCommand::EditCut { clips, .. } => {
+        }) => format!("Cut {}", d.cues(sheet_id, &cues.to_vec())),
+        EditCommand::EditCut(vidcut_commands::EditCut { clips, .. }) => {
             let ids = clips.as_ref().map(|x| x.to_vec()).unwrap_or_default();
             format!("Cut {}", d.clips(sheet_id, &ids))
         }
-        EditCommand::EditPaste { at, .. } => {
+        EditCommand::EditPaste(vidcut_commands::EditPaste { at, .. }) => {
             format!("Paste at {}", d.time(sheet_id, at.as_ref()))
         }
-        EditCommand::InsertAdd { track, effect, .. } => {
-            format!("Add {} to {track}", effect_title(*effect))
+        EditCommand::InsertAdd(vidcut_commands::InsertAdd { track, effect, .. }) => {
+            format!(
+                "Add {} to {}",
+                effect_title(*effect),
+                d.track_or_bus_name(sheet_id, track)
+            )
         }
-        EditCommand::InsertSet {
+        EditCommand::InsertSet(vidcut_commands::InsertSet {
             track,
             insert,
             on,
             effect,
             ..
-        } => match (on, effect) {
-            (_, Some(e)) => {
-                format!(
-                    "Replace Effect {insert} on {track} with {}",
-                    effect_title(*e)
-                )
+        }) => {
+            let t = d.track_or_bus_name(sheet_id, track);
+            match (on, effect) {
+                (_, Some(e)) => {
+                    format!("Replace Effect {insert} on {t} with {}", effect_title(*e))
+                }
+                (Some(true), None) => format!("Enable Effect {insert} on {t}"),
+                (Some(false), None) => format!("Disable Effect {insert} on {t}"),
+                (None, None) => format!("Effect {insert} on {t}"),
             }
-            (Some(true), None) => format!("Enable Effect {insert} on {track}"),
-            (Some(false), None) => format!("Disable Effect {insert} on {track}"),
-            (None, None) => format!("Effect {insert} on {track}"),
-        },
-        EditCommand::InsertRemove { track, insert } => {
-            format!("Delete Effect {insert} on {track}")
         }
-        EditCommand::InsertMove {
+        EditCommand::InsertRemove { track, insert } => {
+            format!(
+                "Delete Effect {insert} on {}",
+                d.track_or_bus_name(sheet_id, track)
+            )
+        }
+        EditCommand::InsertMove(vidcut_commands::InsertMove {
             track,
             insert,
             to_track,
             copy,
             ..
-        } => {
+        }) => {
             let verb = if *copy { "Copy" } else { "Move" };
-            let from = set::track_or_bus_text(track);
+            let from = d.track_or_bus_name(sheet_id, track);
             match to_track
                 .as_ref()
-                .map(set::track_or_bus_text)
+                .map(|r| d.track_or_bus_name(sheet_id, r))
                 .filter(|to| to != &from)
             {
                 Some(to) => format!("{verb} Effect {insert} of {from} to {to}"),
                 None => format!("{verb} Effect {insert} on {from}"),
             }
         }
-        EditCommand::ClipSet {
+        EditCommand::ClipSet(vidcut_commands::ClipSet {
             clips,
             enabled,
             muted,
@@ -1219,7 +1268,7 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
             render_cache,
             channel,
             ..
-        } => {
+        }) => {
             let ids = clips.to_vec();
             set::clip_set(
                 d,
@@ -1250,7 +1299,7 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
                 },
             )
         }
-        EditCommand::ClipNormalize { clips, .. } => {
+        EditCommand::ClipNormalize(vidcut_commands::ClipNormalize { clips, .. }) => {
             format!(
                 "Normalize the audio levels of {}",
                 d.clips(sheet_id, &clips.to_vec())
@@ -1299,7 +1348,9 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
         EditCommand::ClipBatchFades { clips, .. } => {
             format!("Batch Fades on {}", d.clips(sheet_id, &clips.to_vec()))
         }
-        EditCommand::ClipPasteAttributes { clips, .. } => {
+        EditCommand::ClipPasteAttributes(vidcut_commands::ClipPasteAttributes {
+            clips, ..
+        }) => {
             format!("Paste Attributes to {}", d.clips(sheet_id, &clips.to_vec()))
         }
         EditCommand::ClipRemoveAttributes { clips, .. } => {
@@ -1321,13 +1372,13 @@ fn describe_picture(
     request: &Request,
 ) -> String {
     match cmd {
-        PictureCommand::KeyframesAdd {
+        PictureCommand::KeyframesAdd(vidcut_commands::KeyframesAdd {
             clips,
             param,
             at,
             value,
             ..
-        } => {
+        }) => {
             let ids = clips.to_vec();
             format!(
                 "{} keyframe on {} at {}{}",
@@ -1343,7 +1394,7 @@ fn describe_picture(
         PictureCommand::KeyframesAddAudio { at, .. } => {
             format!("Add Audio Keyframe at {}", d.time(sheet_id, at.as_ref()))
         }
-        PictureCommand::KeyframesSet {
+        PictureCommand::KeyframesSet(vidcut_commands::KeyframesSet {
             target,
             value,
             by,
@@ -1351,7 +1402,7 @@ fn describe_picture(
             in_handle,
             out_handle,
             ..
-        } => format!(
+        }) => format!(
             "Change {} of {}: {}",
             d.keyframes(sheet_id, target),
             d.holders(sheet_id, &target.clips.to_vec()),
@@ -1386,7 +1437,7 @@ fn describe_picture(
                 d.holders(sheet_id, std::slice::from_ref(clip))
             )
         }
-        PictureCommand::KeyframesScale { clip, skew, .. } => {
+        PictureCommand::KeyframesScale(vidcut_commands::KeyframesScale { clip, skew, .. }) => {
             let verb = if skew.is_some() { "Skew" } else { "Scale" };
             format!(
                 "{verb} keyframes of {}",
@@ -1410,13 +1461,13 @@ fn describe_picture(
             d.holders(sheet_id, &clips.to_vec()),
             d.time(sheet_id, at.as_ref())
         ),
-        PictureCommand::TitlesAdd { text, at, .. } => format!(
+        PictureCommand::TitlesAdd(vidcut_commands::TitlesAdd { text, at, .. }) => format!(
             "Title {} at {}",
             quoted(text),
             d.time(sheet_id, at.as_ref())
         ),
         PictureCommand::TitlesSet { clip, change, .. } => set::title_set(d, sheet_id, clip, change),
-        PictureCommand::GeneratorsAdd { at, .. } => {
+        PictureCommand::GeneratorsAdd(vidcut_commands::GeneratorsAdd { at, .. }) => {
             format!("Generator at {}", d.time(sheet_id, at.as_ref()))
         }
         PictureCommand::GeneratorsSet { clip, .. } => format!(
@@ -1488,9 +1539,9 @@ fn describe_picture(
             "Remove {node} of {}",
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
-        PictureCommand::CompPaste {
+        PictureCommand::CompPaste(vidcut_commands::CompPaste {
             clip, node, copy, ..
-        } => {
+        }) => {
             let what = match (node.as_deref(), copy.len()) {
                 (Some(n), _) => n.to_string(),
                 (None, 1) => copy[0].name.clone(),
@@ -1502,9 +1553,9 @@ fn describe_picture(
                 d.clips(sheet_id, std::slice::from_ref(clip))
             )
         }
-        PictureCommand::CompKey {
+        PictureCommand::CompKey(vidcut_commands::CompKey {
             clip, node, value, ..
-        } => match value {
+        }) => match value {
             Some(v) => format!(
                 "Key {} of {node} of {}",
                 serde_str(v).replace('_', " "),
@@ -1537,12 +1588,12 @@ fn describe_picture(
             "Add a motion path to {node} of {}",
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
-        PictureCommand::MotionSet {
+        PictureCommand::MotionSet(vidcut_commands::MotionSet {
             clip,
             node,
             pattern,
             ..
-        } => format!(
+        }) => format!(
             "Change the motion path of pattern {} of {node} of {}",
             pattern.unwrap_or(1),
             d.clips(sheet_id, std::slice::from_ref(clip))
@@ -1551,27 +1602,27 @@ fn describe_picture(
             "Remove motion paths of {node} of {}",
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
-        PictureCommand::MotionFind {
+        PictureCommand::MotionFind(vidcut_commands::MotionFind {
             clip,
             node,
             subject,
             ..
-        } => format!(
+        }) => format!(
             "Find {} paths in {node} of {}",
             subject.map_or("face".to_string(), |s| serde_str(&s)),
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
-        PictureCommand::MotionTrack { clip, node, .. } => format!(
+        PictureCommand::MotionTrack(vidcut_commands::MotionTrack { clip, node, .. }) => format!(
             "Track {node} of {}",
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
-        PictureCommand::PictureStabilize { clip, .. } => {
+        PictureCommand::PictureStabilize(vidcut_commands::PictureStabilize { clip, .. }) => {
             format!(
                 "Stabilize {}",
                 d.clips(sheet_id, std::slice::from_ref(clip))
             )
         }
-        PictureCommand::PictureReframe { clips, .. } => {
+        PictureCommand::PictureReframe(vidcut_commands::PictureReframe { clips, .. }) => {
             format!("Smart Reframe {}", d.clips(sheet_id, &clips.to_vec()))
         }
         PictureCommand::PictureAnalyzeLens { clips, .. } => format!(
@@ -1628,7 +1679,7 @@ fn describe_color(
     };
     match cmd {
         ColorCommand::GradeMaskRetrack { .. } => "Track the red frames of the Magic Masks".into(),
-        ColorCommand::GradeSet { target, .. } => {
+        ColorCommand::GradeSet(vidcut_commands::GradeSet { target, .. }) => {
             let clips = targets_clips(target);
             if target.timeline {
                 "Change the timeline grade".into()
@@ -1645,7 +1696,7 @@ fn describe_color(
             let ids: Vec<ClipRef> = clip.as_ref().into_iter().cloned().collect();
             format!("Change the Input Sizing of {}", d.clips(sheet_id, &ids))
         }
-        ColorCommand::GradeKeysAdd { target, edl, .. } => {
+        ColorCommand::GradeKeysAdd(vidcut_commands::GradeKeysAdd { target, edl, .. }) => {
             if target.sizing {
                 let ids: Vec<ClipRef> = target.clip.as_ref().into_iter().cloned().collect();
                 format!(
@@ -1669,7 +1720,7 @@ fn describe_color(
                 )
             }
         }
-        ColorCommand::GradeKeysSet { target, .. } => {
+        ColorCommand::GradeKeysSet(vidcut_commands::GradeKeysSet { target, .. }) => {
             if target.sizing {
                 let ids: Vec<ClipRef> = target.clip.as_ref().into_iter().cloned().collect();
                 format!(
@@ -1688,7 +1739,7 @@ fn describe_color(
                 )
             }
         }
-        ColorCommand::GradeKeysMove { target, .. } => {
+        ColorCommand::GradeKeysMove(vidcut_commands::GradeKeysMove { target, .. }) => {
             if target.sizing {
                 let ids: Vec<ClipRef> = target.clip.as_ref().into_iter().cloned().collect();
                 format!("Move Input Sizing keyframes of {}", d.clips(sheet_id, &ids))
@@ -1704,7 +1755,7 @@ fn describe_color(
                 )
             }
         }
-        ColorCommand::GradeKeysRemove { target, edl, .. } => {
+        ColorCommand::GradeKeysRemove(vidcut_commands::GradeKeysRemove { target, edl, .. }) => {
             if target.sizing {
                 let ids: Vec<ClipRef> = target.clip.as_ref().into_iter().cloned().collect();
                 format!(
@@ -1728,13 +1779,13 @@ fn describe_color(
                 )
             }
         }
-        ColorCommand::GradeClear {
+        ColorCommand::GradeClear(vidcut_commands::GradeClear {
             target,
             all_layers,
             palette,
             auto_color,
             ..
-        } => {
+        }) => {
             let clips = targets_clips(target);
             match palette {
                 Some(vidcut_commands::GradePalette::Sizing) => {
@@ -1780,7 +1831,9 @@ fn describe_color(
             let ids: Vec<ClipRef> = target.clip.as_ref().into_iter().cloned().collect();
             format!("Auto Color on {}", d.clips(sheet_id, &ids))
         }
-        ColorCommand::GradeQualifierPick { target, .. } => {
+        ColorCommand::GradeQualifierPick(vidcut_commands::GradeQualifierPick {
+            target, ..
+        }) => {
             let ids: Vec<ClipRef> = target.clip.as_ref().into_iter().cloned().collect();
             format!("Pick the qualifier range of {}", d.clips(sheet_id, &ids))
         }
@@ -1809,13 +1862,13 @@ fn describe_color(
                 format!("Load Memory {memory} to {}", d.clips(sheet_id, &ids))
             }
         }
-        ColorCommand::GalleryMemoryApply {
+        ColorCommand::GalleryMemoryApply(vidcut_commands::GalleryMemoryApply {
             memory,
             clips,
             grade,
             layer,
             ..
-        } => {
+        }) => {
             if *grade == GradeLevel::Timeline {
                 format!("Apply the timeline grade of memory {memory}")
             } else if let Some(layer) = layer {
@@ -1840,7 +1893,7 @@ fn describe_color(
             1 => "Import still".into(),
             n => format!("Import {n} stills"),
         },
-        ColorCommand::GalleryExport { .. } => "Export stills".into(),
+        ColorCommand::GalleryExport(_) => "Export stills".into(),
         ColorCommand::GalleryAlbumAdd { kind, .. } => match kind {
             vidcut_project::model::AlbumKind::Powergrade => "Add PowerGrade Album".into(),
             vidcut_project::model::AlbumKind::Still => "Add Still Album".into(),
@@ -1910,12 +1963,12 @@ fn describe_color(
             kind_word(*kind),
             d.clips(sheet_id, &clips.to_vec())
         ),
-        ColorCommand::GradeVersionSet {
+        ColorCommand::GradeVersionSet(vidcut_commands::GradeVersionSet {
             clips,
             version,
             kind,
             ..
-        } => format!(
+        }) => format!(
             "Set the render flags of {}grade version {version} of {}",
             kind_word(*kind),
             d.clips(sheet_id, &clips.to_vec())
@@ -1969,13 +2022,13 @@ fn describe_color(
             [one] => format!("Delete still {one}"),
             many => format!("Delete {} stills", many.len()),
         },
-        ColorCommand::GalleryApply {
+        ColorCommand::GalleryApply(vidcut_commands::GalleryApply {
             still,
             clips,
             grade,
             layer,
             ..
-        } => {
+        }) => {
             if *grade == GradeLevel::Timeline {
                 format!("Apply the timeline grade of still {still}")
             } else if let Some(layer) = layer {
@@ -1992,13 +2045,13 @@ fn describe_color(
                 )
             }
         }
-        ColorCommand::GalleryAppend {
+        ColorCommand::GalleryAppend(vidcut_commands::GalleryAppend {
             still,
             clips,
             grade,
             compound,
             ..
-        } => {
+        }) => {
             if *grade == GradeLevel::Timeline {
                 format!("Append the nodes of still {still} to the timeline grade")
             } else if *compound {
@@ -2044,29 +2097,33 @@ fn describe_color(
             format!("Add shared node {shared} to {}", d.clips(sheet_id, &ids))
         }
         ColorCommand::GradeSharedDelete { shared } => format!("Delete shared node {shared}"),
-        ColorCommand::GradeRipple { group: true, .. } => {
+        ColorCommand::GradeRipple(vidcut_commands::GradeRipple { group: true, .. }) => {
             "Ripple Node Changes to Current Group".into()
         }
-        ColorCommand::GradeRipple {
+        ColorCommand::GradeRipple(vidcut_commands::GradeRipple {
             clips,
             group: false,
             ..
-        } => {
+        }) => {
             let list = clips.as_ref().map(|c| c.to_vec()).unwrap_or_default();
             format!("Ripple Node Changes to {}", d.clips(sheet_id, &list))
         }
         ColorCommand::GradeAppendNode { clips, .. } => {
             format!("Append Node to {}", d.clips(sheet_id, &clips.to_vec()))
         }
-        ColorCommand::GradeApply { prior: Some(1), .. } => "Apply Grade From One Clip Prior".into(),
-        ColorCommand::GradeApply { prior: Some(2), .. } => {
+        ColorCommand::GradeApply(vidcut_commands::GradeApply { prior: Some(1), .. }) => {
+            "Apply Grade From One Clip Prior".into()
+        }
+        ColorCommand::GradeApply(vidcut_commands::GradeApply { prior: Some(2), .. }) => {
             "Apply Grade From Two Clips Prior".into()
         }
-        ColorCommand::GradeApply { clips: None, .. } => "Apply Grade".into(),
-        ColorCommand::GradeApply {
+        ColorCommand::GradeApply(vidcut_commands::GradeApply { clips: None, .. }) => {
+            "Apply Grade".into()
+        }
+        ColorCommand::GradeApply(vidcut_commands::GradeApply {
             clips: Some(clips), ..
-        } => format!("Apply Grade to {}", d.clips(sheet_id, &clips.to_vec())),
-        ColorCommand::GradeAdd { target, .. } => {
+        }) => format!("Apply Grade to {}", d.clips(sheet_id, &clips.to_vec())),
+        ColorCommand::GradeAdd(vidcut_commands::GradeNodeAdd { target, .. }) => {
             format!(
                 "Add a node to {}",
                 target_desc(target.timeline, target.clip.as_ref())
@@ -2078,7 +2135,7 @@ fn describe_color(
                 target_desc(target.timeline, target.clip.as_ref())
             )
         }
-        ColorCommand::GradeConnect { target, .. } => {
+        ColorCommand::GradeConnect(vidcut_commands::GradeConnect { target, .. }) => {
             format!(
                 "Link the nodes of {}",
                 target_desc(target.timeline, target.clip.as_ref())
@@ -2114,9 +2171,11 @@ fn describe_color(
                 target_desc(target.timeline, target.clip.as_ref())
             )
         }
-        ColorCommand::GradeWindowSet {
-            target, frame_mode, ..
-        } => format!(
+        ColorCommand::GradeWindowSet(vidcut_commands::GradeWindowSet {
+            target,
+            frame_mode,
+            ..
+        }) => format!(
             "{} {}",
             if *frame_mode {
                 "Change a window on one frame of"
@@ -2143,7 +2202,7 @@ fn describe_color(
             "Turn a window into a curve in {}",
             target_desc(target.timeline, target.clip.as_ref())
         ),
-        ColorCommand::GradeWindowPaste { target, .. } => {
+        ColorCommand::GradeWindowPaste(vidcut_commands::GradeWindowPaste { target, .. }) => {
             format!(
                 "Paste a window into {}",
                 target_desc(target.timeline, target.clip.as_ref())
@@ -2164,13 +2223,17 @@ fn describe_color(
             },
             target_desc(target.timeline, target.clip.as_ref())
         ),
-        ColorCommand::GradeWindowTrackRun { clip, .. } => format!(
-            "Run the tracker on a window of {}",
-            target_desc(false, clip.as_ref())
-        ),
-        ColorCommand::GradeMaskClick {
+        ColorCommand::GradeWindowTrackRun(vidcut_commands::GradeWindowTrackRun {
+            clip, ..
+        }) => {
+            format!(
+                "Run the tracker on a window of {}",
+                target_desc(false, clip.as_ref())
+            )
+        }
+        ColorCommand::GradeMaskClick(vidcut_commands::GradeMaskClick {
             target, negative, ..
-        } => format!(
+        }) => format!(
             "{} {}",
             if *negative {
                 "Take a part away from the Magic Mask of"
@@ -2179,9 +2242,9 @@ fn describe_color(
             },
             target_desc(false, target.clip.as_ref())
         ),
-        ColorCommand::GradeMaskPaint {
+        ColorCommand::GradeMaskPaint(vidcut_commands::GradeMaskPaint {
             target, subtract, ..
-        } => format!(
+        }) => format!(
             "{} {}",
             if *subtract {
                 "Paint a part away from the Magic Mask of"
@@ -2199,9 +2262,9 @@ fn describe_color(
             },
             target_desc(false, target.clip.as_ref())
         ),
-        ColorCommand::GradeMaskClear {
+        ColorCommand::GradeMaskClear(vidcut_commands::GradeMaskClear {
             target, click, at, ..
-        } => {
+        }) => {
             let verb = if click.is_some() {
                 "Delete a Magic Mask click of"
             } else if at.is_some() {
@@ -2243,12 +2306,12 @@ fn describe_color(
             "Remove an effect from {}",
             target_desc(target.timeline, target.clip.as_ref())
         ),
-        ColorCommand::GradePrinter {
+        ColorCommand::GradePrinter(vidcut_commands::GradePrinter {
             target,
             color,
             points,
             ..
-        } => {
+        }) => {
             let dest = if target.timeline {
                 "the timeline grade".into()
             } else {
@@ -2266,7 +2329,7 @@ fn describe_color(
 
 fn describe_sound(
     d: &Words<'_>,
-    _sheet_id: &SheetId,
+    sheet_id: &SheetId,
     cmd: &SoundCommand,
     request: &Request,
 ) -> String {
@@ -2278,57 +2341,56 @@ fn describe_sound(
         } => set::speaker_set(d, person, name.as_deref(), color.as_deref()),
         SoundCommand::SpeakersJoin { .. } => "Join speakers".into(),
         SoundCommand::SpeakersLink { .. } => "Link speaker".into(),
-        SoundCommand::SpeakersAssign { .. } => "Assign words to speaker".into(),
-        SoundCommand::SpeakersMatch { .. } => "Match speakers by voice".into(),
+        SoundCommand::SpeakersAssign(_) => "Assign words to speaker".into(),
+        SoundCommand::SpeakersMatch(_) => "Match speakers by voice".into(),
         SoundCommand::SpeakersReset {} => "Reset speaker data".into(),
         SoundCommand::BusAdd { format, .. } => format!(
             "Add Bus {}",
             format.map_or_else(|| "?".into(), |f| serde_str(&f))
         ),
-        SoundCommand::BusSet {
-            bus,
-            name,
-            format,
-            volume_db,
-            muted,
-            outputs,
-            pan,
-            effects_in,
-            effects_order,
-            inserts,
-            dynamics,
-            ..
-        } => set::bus_set(
+        SoundCommand::BusSet(p) => set::bus_set(
             d,
+            sheet_id,
             set::BusSet {
-                bus: *bus,
-                name: name.as_deref(),
-                format: *format,
-                volume_db: *volume_db,
-                muted: *muted,
-                outputs: outputs.as_deref(),
-                pan: *pan,
-                effects_in: *effects_in,
-                effects_order: *effects_order,
-                inserts: inserts.as_deref(),
-                dynamics,
+                bus: p.bus,
+                name: p.name.as_deref(),
+                format: p.format,
+                volume_db: p.volume_db,
+                muted: p.muted,
+                outputs: p.outputs.as_deref(),
+                pan: p.pan,
+                effects_in: p.effects_in,
+                effects_order: p.effects_order,
+                inserts: p.inserts.as_deref(),
+                dynamics: &p.dynamics,
             },
         ),
         SoundCommand::BusRemove { bus } => format!("Delete Bus {bus}"),
-        SoundCommand::SendAdd { track, bus, .. } => {
-            let target = bus
+        SoundCommand::SendAdd(p) => {
+            let target = p
+                .bus
                 .to_vec()
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(" + ");
-            format!("Add Bus Send {} to {target}", set::track_or_bus_text(track))
+            format!(
+                "Add Bus Send {} to {target}",
+                d.track_or_bus_name(sheet_id, &p.track)
+            )
         }
-        SoundCommand::SendSet { track, bus, .. } => {
-            format!("Bus Send {} to {bus}", set::track_or_bus_text(track))
+        SoundCommand::SendSet(p) => {
+            format!(
+                "Bus Send {} to {}",
+                d.track_or_bus_name(sheet_id, &p.track),
+                p.bus
+            )
         }
         SoundCommand::SendRemove { track, bus, .. } => {
-            format!("Delete Bus Send {} to {bus}", set::track_or_bus_text(track))
+            format!(
+                "Delete Bus Send {} to {bus}",
+                d.track_or_bus_name(sheet_id, track)
+            )
         }
         SoundCommand::AutomationButton { on, .. } => match on {
             Some(true) => "Automation On".into(),
@@ -2336,65 +2398,92 @@ fn describe_sound(
             None => "Toggle Automation".into(),
         },
         SoundCommand::AutomationAdd { track, param, .. } => {
-            format!("Add {} Point on {track}", param_title(*param))
+            format!(
+                "Add {} Point on {}",
+                param_title(*param),
+                d.track_or_vca_name(sheet_id, track)
+            )
         }
-        SoundCommand::AutomationSet {
-            track,
-            param,
-            to,
-            shift,
-            ..
-        } => {
-            let p = param_title(*param);
-            let what = match (to.is_some(), shift.is_some()) {
+        SoundCommand::AutomationSet(a) => {
+            let p = param_title(a.param);
+            let what = match (a.to.is_some(), a.shift.is_some()) {
                 (true, _) => format!("Move {p} Point"),
                 (false, true) => format!("Move {p} Points"),
                 (false, false) => format!("Change {p} Points"),
             };
-            format!("{what} on {track}")
+            format!("{what} on {}", d.track_or_vca_name(sheet_id, &a.track))
         }
-        SoundCommand::AutomationRemove { track, param, .. } => {
-            format!("Remove {} Points on {track}", param_title(*param))
+        SoundCommand::AutomationRemove(p) => {
+            format!(
+                "Remove {} Points on {}",
+                param_title(p.param),
+                d.track_or_vca_name(sheet_id, &p.track)
+            )
         }
-        SoundCommand::AutomationTrim { track, param, .. } => {
-            format!("Trim {} Range on {track}", param_title(*param))
+        SoundCommand::AutomationTrim(p) => {
+            format!(
+                "Trim {} Range on {}",
+                param_title(p.param),
+                d.track_or_vca_name(sheet_id, &p.track)
+            )
         }
         SoundCommand::AutomationNudge { track, param, .. } => {
-            format!("Nudge {} Range on {track}", param_title(*param))
+            format!(
+                "Nudge {} Range on {}",
+                param_title(*param),
+                d.track_or_vca_name(sheet_id, track)
+            )
         }
         SoundCommand::AutomationDraw { track, param, .. } => {
-            format!("Draw {} Points on {track}", param_title(*param))
+            format!(
+                "Draw {} Points on {}",
+                param_title(*param),
+                d.track_or_vca_name(sheet_id, track)
+            )
         }
         SoundCommand::AutomationCut { track, param, .. } => {
-            format!("Cut {} Points on {track}", param_title(*param))
+            format!(
+                "Cut {} Points on {}",
+                param_title(*param),
+                d.track_or_vca_name(sheet_id, track)
+            )
         }
-        SoundCommand::AutomationPaste { track, .. } => format!("Paste Automation on {track}"),
+        SoundCommand::AutomationPaste(p) => {
+            format!(
+                "Paste Automation on {}",
+                d.track_or_vca_name(sheet_id, &p.track)
+            )
+        }
         SoundCommand::AutomationClear { track, .. } => {
-            format!("Clear Track Automation of {track}")
+            format!(
+                "Clear Track Automation of {}",
+                d.track_or_vca_name(sheet_id, track)
+            )
         }
         SoundCommand::AutomationRecord { .. } => "Record Automation".into(),
-        SoundCommand::VcaAssign { strip, vca } => match vca {
-            Some(vca) => format!("Assign {strip} to {vca}"),
-            None => format!("No VCA for {strip}"),
-        },
-        SoundCommand::VcaSet {
-            vca,
-            volume_db,
-            muted,
-            solo,
-            automation_armed,
-        } => set::vca_set(
+        SoundCommand::VcaAssign { strip, vca } => {
+            let s = d.strip_name(sheet_id, strip);
+            match vca {
+                Some(vca) => format!("Assign {s} to {vca}"),
+                None => format!("No VCA for {s}"),
+            }
+        }
+        SoundCommand::VcaSet(p) => set::vca_set(
             d,
             set::VcaSet {
-                vca: *vca,
-                volume_db: *volume_db,
-                muted: *muted,
-                solo: *solo,
-                automation_armed: *automation_armed,
+                vca: p.vca,
+                volume_db: p.volume_db,
+                muted: p.muted,
+                solo: p.solo,
+                automation_armed: p.automation_armed,
             },
         ),
         SoundCommand::MixerPreview { strip, volume_db } => {
-            format!("{strip} fader at {} (heard, not kept)", db(*volume_db))
+            format!(
+                "{} fader at {} (heard, not kept)",
+                d.strip_name(sheet_id, strip),
+                db(*volume_db)
+            )
         }
         SoundCommand::LoudnessGet {} => "Read the loudness meter".into(),
         SoundCommand::LoudnessReset {} => "Reset the loudness meter".into(),
@@ -2426,35 +2515,25 @@ fn describe_subtitles(
     request: &Request,
 ) -> String {
     match cmd {
-        SubtitlesCommand::SubtitlesAdd { text, at, .. } => {
+        SubtitlesCommand::SubtitlesAdd(p) => {
             format!(
                 "Subtitle {} at {}",
-                quoted(text),
-                d.time(sheet_id, at.as_ref())
+                quoted(&p.text),
+                d.time(sheet_id, p.at.as_ref())
             )
         }
-        SubtitlesCommand::SubtitlesSet {
-            cue,
-            text,
-            start,
-            end,
-            place,
-            words,
-            speaker,
-            color,
-            ..
-        } => set::cue_set(
+        SubtitlesCommand::SubtitlesSet(p) => set::cue_set(
             d,
             sheet_id,
             set::CueSet {
-                cue,
-                text: text.as_deref(),
-                start: start.as_ref(),
-                end: end.as_ref(),
-                place: *place,
-                words: words.as_deref(),
-                speaker: speaker.as_deref(),
-                color: color.as_deref(),
+                cue: &p.cue,
+                text: p.text.as_deref(),
+                start: p.start.as_ref(),
+                end: p.end.as_ref(),
+                place: p.place,
+                words: p.words.as_deref(),
+                speaker: p.speaker.as_deref(),
+                color: p.color.as_deref(),
             },
         ),
         SubtitlesCommand::SubtitlesSetWord { cue, word, .. } => format!(
@@ -2466,7 +2545,11 @@ fn describe_subtitles(
             cues,
             track: Some(track),
             ..
-        } => format!("Move {} to {track}", d.cues(sheet_id, &cues.to_vec())),
+        } => format!(
+            "Move {} to {}",
+            d.cues(sheet_id, &cues.to_vec()),
+            d.subtitle_name(sheet_id, track)
+        ),
         SubtitlesCommand::SubtitlesMove { cues, by, to, .. } => format!(
             "Move {} {}",
             d.cues(sheet_id, &cues.to_vec()),
@@ -2487,37 +2570,36 @@ fn describe_subtitles(
             "Match the speaker's cues to {}",
             d.cues(sheet_id, std::slice::from_ref(cue))
         ),
-        SubtitlesCommand::SubtitlesImport {
-            media: Some(media), ..
-        } => format!("Insert subtitles {}", d.media(&[*media])),
-        SubtitlesCommand::SubtitlesImport {
-            path: Some(path), ..
-        } => format!("Import subtitles {}", file_name(path)),
-        SubtitlesCommand::SubtitlesImport { .. } => "Import subtitles ?".into(),
-        SubtitlesCommand::SubtitlesExport { out, .. } => {
-            format!("Export subtitles to {}", file_name(out))
+        SubtitlesCommand::SubtitlesImport(p) => match (&p.media, &p.path) {
+            (Some(media), _) => format!("Insert subtitles {}", d.media(&[*media])),
+            (None, Some(path)) => format!("Import subtitles {}", file_name(path)),
+            (None, None) => "Import subtitles ?".into(),
+        },
+        SubtitlesCommand::SubtitlesExport(p) => {
+            format!("Export subtitles to {}", file_name(&p.out))
         }
-        SubtitlesCommand::SubtitlesTranscribe {
-            range: Some(range), ..
-        } => format!(
-            "Create Subtitles from Audio in {}",
-            d.range(sheet_id, Some(range))
-        ),
-        SubtitlesCommand::SubtitlesTranscribe { .. } => "Create Subtitles from Audio".into(),
-        SubtitlesCommand::SubtitlesRetime {
-            track: Some(track), ..
-        } => format!("Re-time {track} to the speech"),
-        SubtitlesCommand::SubtitlesRetime { .. } => "Re-time subtitles to the speech".into(),
-        SubtitlesCommand::SubtitlesTimeWords {
-            cues: Some(cues), ..
-        } if !cues.to_vec().is_empty() => {
-            let ids = cues.to_vec();
-            format!("Update Word Timings on {}", d.cues(sheet_id, &ids))
-        }
-        SubtitlesCommand::SubtitlesTimeWords {
-            track: Some(track), ..
-        } => format!("Synchronize Word Timings on {track}"),
-        SubtitlesCommand::SubtitlesTimeWords { .. } => "Synchronize Word Timings".into(),
+        SubtitlesCommand::SubtitlesTranscribe(p) => match &p.range {
+            Some(range) => format!(
+                "Create Subtitles from Audio in {}",
+                d.range(sheet_id, Some(range))
+            ),
+            None => "Create Subtitles from Audio".into(),
+        },
+        SubtitlesCommand::SubtitlesRetime(p) => match &p.track {
+            Some(track) => format!("Re-time {} to the speech", d.subtitle_name(sheet_id, track)),
+            None => "Re-time subtitles to the speech".into(),
+        },
+        SubtitlesCommand::SubtitlesTimeWords(p) => match (&p.cues, &p.track) {
+            (Some(cues), _) if !cues.to_vec().is_empty() => {
+                let ids = cues.to_vec();
+                format!("Update Word Timings on {}", d.cues(sheet_id, &ids))
+            }
+            (_, Some(track)) => format!(
+                "Synchronize Word Timings on {}",
+                d.subtitle_name(sheet_id, track)
+            ),
+            _ => "Synchronize Word Timings".into(),
+        },
         SubtitlesCommand::SubtitlesList { .. } => fallback(request),
     }
 }
@@ -2529,25 +2611,25 @@ fn describe_window(
     request: &Request,
 ) -> String {
     match cmd {
-        WindowCommand::ViewerMarksSet {
+        WindowCommand::ViewerMarksSet(vidcut_commands::ViewerMarksSet {
             mark_in,
             out,
             duration,
             ..
-        } => format!(
+        }) => format!(
             "Multi Source marks: {}",
             d.in_out(sheet_id, mark_in.as_ref(), out.as_ref(), duration.as_ref())
         ),
         WindowCommand::ViewerMarksClear {} => "Clear the Multi Source marks".to_string(),
-        WindowCommand::FrameRender { at, .. } => {
+        WindowCommand::FrameRender(vidcut_commands::FrameRender { at, .. }) => {
             format!("Render the frame at {}", d.time(sheet_id, Some(at)))
         }
-        WindowCommand::FrameScope { at, scope, .. } => format!(
+        WindowCommand::FrameScope(vidcut_commands::FrameScope { at, scope, .. }) => format!(
             "Render the {} of the frame at {}",
             serde_str(scope),
             d.time(sheet_id, Some(at))
         ),
-        WindowCommand::ViewerSet {
+        WindowCommand::ViewerSet(vidcut_commands::ViewerSet {
             mode,
             display,
             reset_timer1,
@@ -2555,7 +2637,7 @@ fn describe_window(
             angle,
             alone,
             ..
-        } => format!(
+        }) => format!(
             "Viewer: {}",
             viewer_desc(
                 *mode,
@@ -2575,18 +2657,18 @@ fn describe_window(
             None => format!("Viewer guides: {}", compact_request(request)),
         },
         WindowCommand::ViewerScopes(_) => format!("Viewer scopes: {}", compact_request(request)),
-        WindowCommand::ViewerLoad {
+        WindowCommand::ViewerLoad(vidcut_commands::ViewerLoad {
             media,
             compound,
             timeline,
             generator,
             ..
-        } => format!(
+        }) => format!(
             "Show {} in the viewer",
             d.source_parts(
                 *media,
-                compound.as_deref(),
-                timeline.as_deref(),
+                compound.as_ref(),
+                timeline.as_ref(),
                 *generator,
                 false,
             )
@@ -2597,7 +2679,9 @@ fn describe_window(
         WindowCommand::PlayerPause { .. } => "Pause".into(),
         WindowCommand::PlayerToggle { .. } => "Play or pause".into(),
         WindowCommand::PlayerSeek { at, .. } => format!("Go to {}", d.time(sheet_id, Some(at))),
-        WindowCommand::PlayerStep { frames: n, .. } => format!("Step {}", frames(*n)),
+        WindowCommand::PlayerStep(vidcut_commands::PlayerStep { frames: n, .. }) => {
+            format!("Step {}", frames(*n))
+        }
         WindowCommand::PlayerMute { mute } => match mute {
             Some(true) => "Mute the viewer".into(),
             Some(false) => "Unmute the viewer".into(),
@@ -2625,25 +2709,33 @@ fn describe_window(
         },
         WindowCommand::PlayerBounds { from: None, .. } => "Play without bounds".into(),
         WindowCommand::PlayerBounds { .. } => format!("Play bounds: {}", compact_request(request)),
-        WindowCommand::GuiShow { panel, .. } => format!("Show {}", serde_str(panel)),
+        WindowCommand::GuiShow(vidcut_commands::GuiShow { panel, .. }) => {
+            format!("Show {}", serde_str(panel))
+        }
         WindowCommand::GuiClose { panel } => format!("Close {}", serde_str(panel)),
         WindowCommand::GuiViewerOverlay { on } => match on {
             Some(true) => "Viewer overlay on".into(),
             Some(false) => "Viewer overlay off".into(),
             None => "Viewer overlay on or off".into(),
         },
-        WindowCommand::GuiPage { page, .. } => format!("Show the {} page", serde_str(page)),
-        WindowCommand::GuiNodes { nodes, .. } => match nodes.as_slice() {
-            [] => "Select no nodes".into(),
-            n => format!("Select nodes {}", n.join(", ")),
-        },
+        WindowCommand::GuiPage(vidcut_commands::GuiPage { page, .. }) => {
+            format!("Show the {} page", serde_str(page))
+        }
+        WindowCommand::GuiNodes(vidcut_commands::GuiNodes { nodes, .. }) => {
+            match nodes.as_slice() {
+                [] => "Select no nodes".into(),
+                n => format!("Select nodes {}", n.join(", ")),
+            }
+        }
         WindowCommand::GuiViewers { .. } => format!("Viewers: {}", compact_request(request)),
         WindowCommand::GuiPageTime { .. } => {
             format!("Effects page playhead: {}", compact_request(request))
         }
-        WindowCommand::GuiTarget { track } => format!("Target track {track}"),
+        WindowCommand::GuiTarget { track } => {
+            format!("Target track {}", d.track_name(sheet_id, track))
+        }
         WindowCommand::GuiTimeline { .. } => format!("Timeline view: {}", compact_request(request)),
-        WindowCommand::GuiStackedTimelines { .. } => {
+        WindowCommand::GuiStackedTimelines(_) => {
             format!("Stacked timelines: {}", compact_request(request))
         }
         WindowCommand::GuiAudioZoom { seconds } => {
@@ -2778,8 +2870,11 @@ fn edit_side(side: Option<&TrimSide>) -> &'static str {
     }
 }
 
-fn track_or(track: Option<&str>, default: &str) -> String {
-    format!(" on {}", track.unwrap_or(default))
+fn track_or(d: &Words<'_>, sheet_id: &SheetId, track: Option<&TrackRef>, default: &str) -> String {
+    match track {
+        Some(t) => format!(" on {}", d.track_name(sheet_id, t)),
+        None => format!(" on {default}"),
+    }
 }
 
 fn edge_word(edge: Edge) -> &'static str {
@@ -3136,15 +3231,100 @@ impl Words<'_> {
         }
     }
 
-    fn timeline(&self, ids: &[String]) -> String {
-        let name = |id: &String| {
+    pub(super) fn track_name(&self, sheet_id: &SheetId, r: &TrackRef) -> String {
+        match r {
+            TrackRef::Id(id) => self
+                .project
+                .and_then(|p| p.tracks(sheet_id).place_of(*id))
+                .unwrap_or_else(|| id.to_string()),
+            TrackRef::Name(name) => name.clone(),
+        }
+    }
+
+    fn subtitle_name(&self, sheet_id: &SheetId, r: &SubtitleTrackRef) -> String {
+        match r {
+            SubtitleTrackRef::Id(id) => self
+                .project
+                .and_then(|p| p.subtitles(sheet_id).iter().position(|t| t.id == *id))
+                .map_or_else(
+                    || id.to_string(),
+                    vidcut_project::model::SubtitleTrack::place,
+                ),
+            SubtitleTrackRef::Name(name) => name.clone(),
+        }
+    }
+
+    pub(super) fn any_track_name(&self, sheet_id: &SheetId, r: &AnyTrackRef) -> String {
+        match r {
+            AnyTrackRef::Track(id) => self
+                .project
+                .and_then(|p| p.tracks(sheet_id).place_of(*id))
+                .unwrap_or_else(|| id.to_string()),
+            AnyTrackRef::Subtitle(id) => self
+                .project
+                .and_then(|p| p.subtitles(sheet_id).iter().position(|t| t.id == *id))
+                .map_or_else(
+                    || id.to_string(),
+                    vidcut_project::model::SubtitleTrack::place,
+                ),
+            AnyTrackRef::Name(name) => name.clone(),
+        }
+    }
+
+    fn track_target_name(&self, sheet_id: &SheetId, r: &TrackTarget) -> String {
+        match r {
+            TrackTarget::Id(id) => self
+                .project
+                .and_then(|p| p.tracks(sheet_id).place_of(*id))
+                .unwrap_or_else(|| id.to_string()),
+            TrackTarget::Slot(slot) => slot.to_string(),
+            TrackTarget::Name(name) => name.clone(),
+        }
+    }
+
+    pub(super) fn track_or_bus_name(&self, sheet_id: &SheetId, r: &TrackOrBusRef) -> String {
+        match r {
+            TrackOrBusRef::Bus(id) => id.to_string(),
+            TrackOrBusRef::Track(id) => self
+                .project
+                .and_then(|p| p.tracks(sheet_id).place_of(*id))
+                .unwrap_or_else(|| id.to_string()),
+            TrackOrBusRef::Name(name) => name.clone(),
+        }
+    }
+
+    fn track_or_vca_name(&self, sheet_id: &SheetId, r: &TrackOrVcaRef) -> String {
+        match r {
+            TrackOrVcaRef::Track(id) => self
+                .project
+                .and_then(|p| p.tracks(sheet_id).place_of(*id))
+                .unwrap_or_else(|| id.to_string()),
+            TrackOrVcaRef::Vca(id) => id.to_string(),
+            TrackOrVcaRef::Name(name) => name.clone(),
+        }
+    }
+
+    fn strip_name(&self, sheet_id: &SheetId, r: &StripRef) -> String {
+        match r {
+            StripRef::Track(id) => self
+                .project
+                .and_then(|p| p.tracks(sheet_id).place_of(*id))
+                .unwrap_or_else(|| id.to_string()),
+            StripRef::Bus(id) => id.to_string(),
+            StripRef::Vca(id) => id.to_string(),
+            StripRef::Name(name) => name.clone(),
+        }
+    }
+
+    fn timeline(&self, ids: &[TimelineRef]) -> String {
+        let name = |id: &TimelineRef| {
             (self.project)
                 .and_then(|p| {
                     lookup::timelines::find(p, id)
                         .ok()
                         .and_then(|t| p.find_timeline(t).map(|t| t.name.clone()))
                 })
-                .unwrap_or_else(|| id.clone())
+                .unwrap_or_else(|| id.to_string())
         };
         match ids.len() {
             0 => "?".into(),
@@ -3194,7 +3374,9 @@ impl Words<'_> {
             return id.to_string();
         };
         let cue = match id {
-            HolderRef::Cue(q) => p.cue(sheet_id, *q),
+            HolderRef::Cue(r) => crate::editor::resolve_cue(p, sheet_id, r, self.playhead)
+                .ok()
+                .and_then(|q| p.cue(sheet_id, q)),
             HolderRef::Clip(_) => None,
         };
         match clip_of(id).and_then(|c| p.any_clip(sheet_id, c)) {
@@ -3349,24 +3531,30 @@ impl Words<'_> {
         }
     }
 
-    fn pooled_compound(&self, q: &str) -> Option<&Compound> {
+    fn pooled_compound(&self, q: &TimelineRef) -> Option<&Compound> {
         let p = self.project?;
         let id = vidcut_edit::ops::compound::pooled_id(p, q).ok()?;
         p.pooled_compound(id)
     }
 
-    fn source_compound(&self, q: &str) -> String {
+    fn source_compound(&self, q: &TimelineRef) -> String {
         self.pooled_compound(q)
             .map_or_else(|| q.to_string(), |k| k.name.clone())
     }
 
-    fn source_timeline(&self, q: &str) -> String {
+    fn source_timeline(&self, q: &TimelineRef) -> String {
         self.project
             .and_then(|p| {
                 lookup::timelines::find(p, q)
                     .ok()
                     .and_then(|id| p.find_timeline(id))
-                    .or_else(|| p.timelines.iter().find(|t| t.name.eq_ignore_ascii_case(q)))
+                    .or_else(|| match q {
+                        TimelineRef::Name(name) => p
+                            .timelines
+                            .iter()
+                            .find(|t| t.name.eq_ignore_ascii_case(name)),
+                        TimelineRef::Id(_) => None,
+                    })
             })
             .map_or_else(|| q.to_string(), |t| t.name.clone())
     }
@@ -3374,8 +3562,8 @@ impl Words<'_> {
     fn source_parts(
         &self,
         media: Option<MediaId>,
-        compound: Option<&str>,
-        timeline: Option<&str>,
+        compound: Option<&TimelineRef>,
+        timeline: Option<&TimelineRef>,
         generator: Option<GeneratorKind>,
         adjustment: bool,
     ) -> String {
@@ -3396,14 +3584,14 @@ impl Words<'_> {
         }
     }
 
-    fn source(&self, s: &vidcut_commands::SourceParams) -> String {
+    fn source(&self, sheet_id: &SheetId, s: &vidcut_commands::SourceParams) -> String {
         let what = if s.tape {
             "the Source Tape span".to_string()
         } else {
             let name = self.source_parts(
                 s.media,
-                s.compound.as_deref(),
-                s.timeline.as_deref(),
+                s.compound.as_ref(),
+                s.timeline.as_ref(),
                 s.generator,
                 s.adjustment,
             );
@@ -3426,8 +3614,8 @@ impl Words<'_> {
         };
         let on = s
             .track
-            .as_deref()
-            .map(|t| format!(" on {t}"))
+            .as_ref()
+            .map(|t| format!(" on {}", self.track_target_name(sheet_id, t)))
             .unwrap_or_default();
         format!("{what}{only}{on}")
     }

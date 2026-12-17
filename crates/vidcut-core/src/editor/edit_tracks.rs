@@ -87,12 +87,12 @@ pub(super) fn try_edit(
                 ops::mark_clip(p, sheet_id, at, *auto_select)?;
                 marks_json(p.marks(sheet_id))
             }
-            Request::Timeline(TimelineCommand::MarkersAdd {
+            Request::Timeline(TimelineCommand::MarkersAdd(vidcut_commands::MarkersAdd {
                 media: Some(_),
                 clip: Some(_),
                 ..
-            }) => return Err(Error::usage("give media or clip, not both")),
-            Request::Timeline(TimelineCommand::MarkersAdd {
+            })) => return Err(Error::usage("give media or clip, not both")),
+            Request::Timeline(TimelineCommand::MarkersAdd(vidcut_commands::MarkersAdd {
                 media: Some(media),
                 clip: None,
                 at,
@@ -101,7 +101,7 @@ pub(super) fn try_edit(
                 note,
                 keywords,
                 duration,
-            }) => {
+            })) => {
                 let m = super::speech::pool_item(p, *media)?;
                 let c = media_context(p, m, None);
                 let at = c.resolve(at)?;
@@ -117,7 +117,7 @@ pub(super) fn try_edit(
                 };
                 json!({ "marker": ops::add_source_marker(p, *media, k)? })
             }
-            Request::Timeline(TimelineCommand::MarkersAdd {
+            Request::Timeline(TimelineCommand::MarkersAdd(vidcut_commands::MarkersAdd {
                 media: None,
                 clip: Some(clip),
                 at,
@@ -126,7 +126,7 @@ pub(super) fn try_edit(
                 note,
                 keywords,
                 duration,
-            }) => {
+            })) => {
                 let at = resolve(p, sheet_id, at, playhead)?;
                 let duration = duration
                     .as_ref()
@@ -143,7 +143,7 @@ pub(super) fn try_edit(
                 };
                 json!({ "marker": ops::add_clip_marker(p, sheet_id, *clip, k)? })
             }
-            Request::Timeline(TimelineCommand::MarkersAdd {
+            Request::Timeline(TimelineCommand::MarkersAdd(vidcut_commands::MarkersAdd {
                 media: None,
                 clip: None,
                 at,
@@ -152,7 +152,7 @@ pub(super) fn try_edit(
                 note,
                 keywords,
                 duration,
-            }) => {
+            })) => {
                 let at = resolve(p, sheet_id, at, playhead)?;
                 let duration = duration
                     .as_ref()
@@ -199,14 +199,14 @@ pub(super) fn try_edit(
                 ops::move_marker(p, sheet_id, *marker, to)?;
                 Value::Null
             }
-            Request::Timeline(TimelineCommand::MarkersSet {
+            Request::Timeline(TimelineCommand::MarkersSet(vidcut_commands::MarkersSet {
                 marker,
                 name,
                 color,
                 note,
                 keywords,
                 duration,
-            }) => {
+            })) => {
                 let on_source = p
                     .media
                     .iter()
@@ -228,7 +228,7 @@ pub(super) fn try_edit(
                 )?;
                 Value::Null
             }
-            Request::Timeline(TimelineCommand::TrackSet {
+            Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
                 track,
                 locked,
                 name,
@@ -267,7 +267,7 @@ pub(super) fn try_edit(
                 monitor: None,
                 adc: None,
                 ..
-            }) if track.starts_with('S') => {
+            })) if track.is_subtitle() => {
                 let style = match (style, look) {
                     (Some(_), Some(_)) => return Err(Error::usage("give style or look, not both")),
                     (Some(s), None) => Some(lookup::subtitles::checked_style(s)?),
@@ -290,28 +290,29 @@ pub(super) fn try_edit(
                         .map(|l| (!l.trim().is_empty()).then(|| l.trim().to_string())),
                     style,
                 };
-                let id = resolve_subtitle_track(p, sheet_id, track)?;
+                let id = resolve_any_subtitle_track(p, sheet_id, track)?;
                 ops::subtitles::set_track(p, sheet_id, id, &props)?;
                 Value::Null
             }
-            Request::Timeline(TimelineCommand::TrackSet { track, .. })
-                if track.starts_with('S') =>
-            {
+            Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
+                track,
+                ..
+            })) if track.is_subtitle() => {
                 return Err(Error::usage(
                     "a subtitle track takes locked, name, shown, destination, language, style and look",
                 ));
             }
             Request::Timeline(
-                TimelineCommand::TrackSet { shown: Some(_), .. }
-                | TimelineCommand::TrackSet {
+                TimelineCommand::TrackSet(vidcut_commands::TrackSet { shown: Some(_), .. })
+                | TimelineCommand::TrackSet(vidcut_commands::TrackSet {
                     destination: Some(_),
                     ..
-                }
-                | TimelineCommand::TrackSet {
+                })
+                | TimelineCommand::TrackSet(vidcut_commands::TrackSet {
                     language: Some(_), ..
-                }
-                | TimelineCommand::TrackSet { style: Some(_), .. }
-                | TimelineCommand::TrackSet { look: Some(_), .. },
+                })
+                | TimelineCommand::TrackSet(vidcut_commands::TrackSet { style: Some(_), .. })
+                | TimelineCommand::TrackSet(vidcut_commands::TrackSet { look: Some(_), .. }),
             ) => {
                 return Err(Error::usage(
                     "shown, destination, language, style and look are a subtitle track's; a title \
@@ -319,7 +320,7 @@ pub(super) fn try_edit(
                  with titles.set",
                 ));
             }
-            Request::Timeline(TimelineCommand::TrackSet {
+            Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
                 track,
                 locked,
                 muted,
@@ -354,12 +355,12 @@ pub(super) fn try_edit(
                 monitor,
                 adc,
                 ..
-            }) => {
+            })) => {
                 let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
                 if lookup::isolation_runs(*voice_isolation_on, voice_isolation) && !dry_run {
                     env.voice_isolation(*download)?;
                 }
-                let id = resolve_track(p, sheet_id, track)?;
+                let id = resolve_any_track(p, sheet_id, track)?;
                 let duck = match duck {
                     Some(Some(set)) => {
                         let d = patch_duck(p, sheet_id, id, set)?;
@@ -373,7 +374,12 @@ pub(super) fn try_edit(
                     Some(None) => Some(None),
                     None => None,
                 };
-                let sidechain_source = resolve_track_sidechain(p, sheet_id, track, dynamics)?;
+                let target_place = p
+                    .tracks(sheet_id)
+                    .place_of(id)
+                    .unwrap_or_else(|| id.to_string());
+                let sidechain_source =
+                    resolve_track_sidechain(p, sheet_id, &target_place, dynamics)?;
                 let props = ops::TrackProps {
                     locked: *locked,
                     muted: *muted,
@@ -420,7 +426,7 @@ pub(super) fn try_edit(
             }) => {
                 json!({ "bus": ops::buses::add(p, *format, name.as_deref(), color.as_deref())? })
             }
-            Request::Sound(SoundCommand::BusSet {
+            Request::Sound(SoundCommand::BusSet(vidcut_commands::BusSet {
                 bus,
                 name,
                 format,
@@ -433,7 +439,7 @@ pub(super) fn try_edit(
                 inserts,
                 dynamics,
                 color,
-            }) => {
+            })) => {
                 let sidechain_source = match p.bus(*bus).is_some() {
                     true => resolve_bus_sidechain(p, sheet_id, *bus, dynamics)?,
                     false => None,
@@ -459,13 +465,13 @@ pub(super) fn try_edit(
                 ops::buses::remove(p, sheet_id, *bus)?;
                 Value::Null
             }
-            Request::Sound(SoundCommand::SendAdd {
+            Request::Sound(SoundCommand::SendAdd(vidcut_commands::SendAdd {
                 track,
                 bus,
                 level_db,
                 pan,
                 pre,
-            }) => {
+            })) => {
                 let props = ops::buses::SendProps {
                     level_db: *level_db,
                     pan: *pan,
@@ -477,14 +483,14 @@ pub(super) fn try_edit(
                 ops::buses::add_send(p, sheet_id, strip, &buses, &props)?;
                 Value::Null
             }
-            Request::Sound(SoundCommand::SendSet {
+            Request::Sound(SoundCommand::SendSet(vidcut_commands::SendSet {
                 track,
                 bus,
                 level_db,
                 pan,
                 pre,
                 mute,
-            }) => {
+            })) => {
                 let props = ops::buses::SendProps {
                     level_db: *level_db,
                     pan: *pan,
@@ -500,14 +506,14 @@ pub(super) fn try_edit(
                 ops::buses::remove_send(p, sheet_id, strip, *bus, *only)?;
                 Value::Null
             }
-            Request::Edit(EditCommand::InsertAdd {
+            Request::Edit(EditCommand::InsertAdd(vidcut_commands::InsertAdd {
                 track,
                 effect,
                 plugin,
                 format,
                 name,
                 at,
-            }) => {
+            })) => {
                 if *effect == vidcut_project::model::InsertEffect::Plugin {
                     let query = plugin
                         .as_deref()
@@ -523,7 +529,7 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::Edit(EditCommand::InsertSet {
+            Request::Edit(EditCommand::InsertSet(vidcut_commands::InsertSet {
                 track,
                 insert,
                 on,
@@ -531,7 +537,7 @@ pub(super) fn try_edit(
                 noise_reduction,
                 reverb,
                 plugin,
-            }) => {
+            })) => {
                 let change = ops::inserts::InsertChange {
                     on: *on,
                     effect: *effect,
@@ -553,13 +559,13 @@ pub(super) fn try_edit(
                 ops::inserts::remove(p, sheet_id, strip, *insert)?;
                 Value::Null
             }
-            Request::Edit(EditCommand::InsertMove {
+            Request::Edit(EditCommand::InsertMove(vidcut_commands::InsertMove {
                 track,
                 insert,
                 to_track,
                 to,
                 copy,
-            }) => {
+            })) => {
                 let strip = resolve_bus_or_track(p, sheet_id, track)?;
                 let dest = to_track
                     .as_ref()
@@ -592,7 +598,7 @@ pub(super) fn try_edit(
                 let point = ops::automation::add(p, sheet_id, id, *param, at, *value)?;
                 json!({ "frame": point.frame, "value": point.value })
             }
-            Request::Sound(SoundCommand::AutomationSet {
+            Request::Sound(SoundCommand::AutomationSet(vidcut_commands::AutomationSet {
                 track,
                 param,
                 at,
@@ -601,7 +607,7 @@ pub(super) fn try_edit(
                 travel,
                 to,
                 shift,
-            }) => {
+            })) => {
                 let at = (at.to_vec().iter())
                     .map(|t| resolve(p, sheet_id, t, playhead))
                     .collect::<Result<Vec<_>>>()?;
@@ -618,13 +624,13 @@ pub(super) fn try_edit(
                 ops::automation::set(p, sheet_id, id, *param, &at, &change)?;
                 Value::Null
             }
-            Request::Sound(SoundCommand::AutomationRemove {
+            Request::Sound(SoundCommand::AutomationRemove(vidcut_commands::AutomationRemove {
                 track,
                 param,
                 at,
                 range,
                 ripple,
-            }) => {
+            })) => {
                 if let Some(range) = range {
                     if at.is_some() {
                         return Err(Error::usage("give `at` or `range`, not both"));
@@ -651,13 +657,13 @@ pub(super) fn try_edit(
                 ops::automation::remove(p, sheet_id, id, *param, at.as_deref())?;
                 Value::Null
             }
-            Request::Sound(SoundCommand::AutomationTrim {
+            Request::Sound(SoundCommand::AutomationTrim(vidcut_commands::AutomationTrim {
                 track,
                 param,
                 range,
                 by,
                 travel,
-            }) => {
+            })) => {
                 let span = marked_span(p, sheet_id, playhead, range.as_ref())?;
                 let lift = lookup::automation::Lift::of(*by, *travel)?
                     .ok_or_else(|| Error::usage("automation.trim needs `by` or `travel`"))?;
@@ -698,13 +704,13 @@ pub(super) fn try_edit(
                 out["track"] = json!(track);
                 out
             }
-            Request::Sound(SoundCommand::AutomationPaste {
+            Request::Sound(SoundCommand::AutomationPaste(vidcut_commands::AutomationPaste {
                 track,
                 at,
                 param,
                 automation,
                 fps,
-            }) => {
+            })) => {
                 let copied = automation.clone().ok_or_else(|| {
                     Error::usage(
                         "automation.paste needs `automation` (the GUI pastes its clipboard)",
@@ -763,13 +769,13 @@ pub(super) fn try_edit(
                 ops::vcas::assign(p, sheet_id, strip, *vca)?;
                 Value::Null
             }
-            Request::Sound(SoundCommand::VcaSet {
+            Request::Sound(SoundCommand::VcaSet(vidcut_commands::VcaSet {
                 vca,
                 volume_db,
                 muted,
                 solo,
                 automation_armed,
-            }) => {
+            })) => {
                 let props = ops::vcas::VcaProps {
                     volume_db: *volume_db,
                     muted: *muted,
@@ -779,7 +785,10 @@ pub(super) fn try_edit(
                 ops::vcas::set(p, *vca, &props)?;
                 Value::Null
             }
-            Request::Timeline(TimelineCommand::TrackAdd { kind, count }) => {
+            Request::Timeline(TimelineCommand::TrackAdd(vidcut_commands::TrackAdd {
+                kind,
+                count,
+            })) => {
                 let most = match kind {
                     NewTrack::Video => Some(lookup::VIDEO_TRACKS),
                     NewTrack::Audio => Some(lookup::AUDIO_TRACKS),
@@ -804,14 +813,14 @@ pub(super) fn try_edit(
                 json!({ "tracks": ids })
             }
             Request::Timeline(TimelineCommand::TrackRemove { track, force })
-                if track.starts_with('S') =>
+                if track.is_subtitle() =>
             {
-                let id = resolve_subtitle_track(p, sheet_id, track)?;
+                let id = resolve_any_subtitle_track(p, sheet_id, track)?;
                 ops::subtitles::remove_track(p, sheet_id, id, *force)?;
                 Value::Null
             }
             Request::Timeline(TimelineCommand::TrackRemove { track, force }) => {
-                let id = resolve_track(p, sheet_id, track)?;
+                let id = resolve_any_track(p, sheet_id, track)?;
                 ops::remove_track(p, sheet_id, id, *force)?;
                 Value::Null
             }
@@ -820,9 +829,9 @@ pub(super) fn try_edit(
                     Track(vidcut_project::model::TrackId),
                     Subtitle(vidcut_project::model::SubtitleTrackId),
                 }
-                let one = |name: &str| match name.starts_with('S') {
-                    true => resolve_subtitle_track(p, sheet_id, name).map(MoveTrack::Subtitle),
-                    false => resolve_track(p, sheet_id, name).map(MoveTrack::Track),
+                let one = |r: &vidcut_commands::AnyTrackRef| match r.is_subtitle() {
+                    true => resolve_any_subtitle_track(p, sheet_id, r).map(MoveTrack::Subtitle),
+                    false => resolve_any_track(p, sheet_id, r).map(MoveTrack::Track),
                 };
                 match (one(track)?, one(to)?) {
                     (MoveTrack::Subtitle(from), MoveTrack::Subtitle(to)) => {
@@ -831,9 +840,22 @@ pub(super) fn try_edit(
                     (MoveTrack::Track(from), MoveTrack::Track(to)) => {
                         ops::move_track(p, sheet_id, from, to)?;
                     }
-                    _ => {
+                    (from, to) => {
+                        let place = |m: MoveTrack| match m {
+                            MoveTrack::Track(id) => p
+                                .tracks(sheet_id)
+                                .place_of(id)
+                                .unwrap_or_else(|| id.to_string()),
+                            MoveTrack::Subtitle(id) => p
+                                .subtitles(sheet_id)
+                                .iter()
+                                .position(|t| t.id == id)
+                                .map_or_else(|| id.to_string(), SubtitleTrack::place),
+                        };
                         return Err(Error::invalid(format!(
-                            "cannot move {track} to {to}: tracks must have the same kind"
+                            "cannot move {} to {}: tracks must have the same kind",
+                            place(from),
+                            place(to)
                         )));
                     }
                 }
@@ -843,7 +865,7 @@ pub(super) fn try_edit(
                 ops::remove_marker(p, sheet_id, *marker)?;
                 Value::Null
             }
-            Request::Subtitles(SubtitlesCommand::SubtitlesAdd {
+            Request::Subtitles(SubtitlesCommand::SubtitlesAdd(vidcut_commands::SubtitlesAdd {
                 text,
                 at,
                 end,
@@ -853,7 +875,7 @@ pub(super) fn try_edit(
                 words,
                 speaker,
                 color,
-            }) => {
+            })) => {
                 let start = match at {
                     Some(t) => resolve(p, sheet_id, t, playhead)?,
                     None => need(playhead, "at")?,
@@ -867,7 +889,7 @@ pub(super) fn try_edit(
                     .map(|d| length(p, sheet_id, d))
                     .transpose()?;
                 let slot = track
-                    .as_deref()
+                    .as_ref()
                     .map(|t| resolve_subtitle_slot(p, sheet_id, t))
                     .transpose()?;
                 let ti = ops::subtitles::target(p, sheet_id, slot)?;
@@ -894,7 +916,7 @@ pub(super) fn try_edit(
                 ops::subtitles::set_who(p, sheet_id, id, speaker.as_deref(), color.as_deref())?;
                 json!({ "cue": id, "track": SubtitleTrack::place(ti) })
             }
-            Request::Picture(PictureCommand::TitlesAdd {
+            Request::Picture(PictureCommand::TitlesAdd(vidcut_commands::TitlesAdd {
                 text,
                 kind,
                 align,
@@ -909,7 +931,7 @@ pub(super) fn try_edit(
                 duration,
                 track,
                 gap,
-            }) => {
+            })) => {
                 let start = match at {
                     Some(t) => resolve(p, sheet_id, t, playhead)?,
                     None => need(playhead, "at")?,
@@ -952,7 +974,7 @@ pub(super) fn try_edit(
                     },
                 );
                 let slot = track
-                    .as_deref()
+                    .as_ref()
                     .map(|t| resolve_track_slot(p, sheet_id, t))
                     .transpose()?;
                 let (id, track) =
@@ -995,14 +1017,14 @@ pub(super) fn try_edit(
                 ops::titles::set(p, sheet_id, id, &change, at)?;
                 Value::Null
             }
-            Request::Picture(PictureCommand::GeneratorsAdd {
+            Request::Picture(PictureCommand::GeneratorsAdd(vidcut_commands::GeneratorsAdd {
                 kind,
                 settings,
                 at,
                 duration,
                 track,
                 gap,
-            }) => {
+            })) => {
                 let start = match at {
                     Some(t) => resolve(p, sheet_id, t, playhead)?,
                     None => need(playhead, "at")?,
@@ -1013,7 +1035,7 @@ pub(super) fn try_edit(
                 };
                 let made = ops::generators::made(*kind, settings)?;
                 let slot = track
-                    .as_deref()
+                    .as_ref()
                     .map(|t| resolve_track_slot(p, sheet_id, t))
                     .transpose()?;
                 let (id, track) =
@@ -1044,7 +1066,7 @@ pub(super) fn try_edit(
                     None => lookup::titles::default_length(p),
                 };
                 let slot = track
-                    .as_deref()
+                    .as_ref()
                     .map(|t| resolve_track_slot(p, sheet_id, t))
                     .transpose()?;
                 let (id, track) =

@@ -450,14 +450,14 @@ pub(super) fn mask_edit(
         Ok::<_, Error>((of, n, mask))
     };
     let (of, n, mut mask, touched, out, download) = match request {
-        Request::Color(ColorCommand::GradeMaskClick {
+        Request::Color(ColorCommand::GradeMaskClick(vidcut_commands::GradeMaskClick {
             target,
             at,
             place,
             negative,
             subject,
             download,
-        }) => {
+        })) => {
             let (of, n, mut mask) = opened(target)?;
             let t = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?.ok_or_else(|| {
                 Error::usage("grade.mask.click needs `at` (--at): there is no playhead")
@@ -467,13 +467,13 @@ pub(super) fn mask_edit(
             let out = json!({ "subject": s, "click": click });
             (of, n, mask, vec![(frame, s)], out, *download)
         }
-        Request::Color(ColorCommand::GradeMaskPaint {
+        Request::Color(ColorCommand::GradeMaskPaint(vidcut_commands::GradeMaskPaint {
             target,
             at,
             points,
             width,
             subtract,
-        }) => {
+        })) => {
             let (of, n, mut mask) = opened(target)?;
             if mask.clicks.is_empty() {
                 return Err(Error::invalid(format!(
@@ -569,14 +569,14 @@ pub(super) fn mask_edit(
             }
             (of, n, mask, touched, Value::Null, *download)
         }
-        Request::Color(ColorCommand::GradeMaskClear {
+        Request::Color(ColorCommand::GradeMaskClear(vidcut_commands::GradeMaskClear {
             target,
             click,
             at,
             from,
             to,
             download,
-        }) => {
+        })) => {
             let (of, n, mut mask) = opened(target)?;
             let range = match (from, to) {
                 (Some(a), Some(b)) => Some((a, b)),
@@ -1199,7 +1199,7 @@ pub fn track_looks(
     request: &Request,
     playhead: Option<i64>,
 ) -> Vec<TrackLook> {
-    let Request::Picture(PictureCommand::MotionTrack {
+    let Request::Picture(PictureCommand::MotionTrack(vidcut_commands::MotionTrack {
         clip,
         node,
         pattern,
@@ -1207,7 +1207,7 @@ pub fn track_looks(
         way,
         length,
         download,
-    }) = request
+    })) = request
     else {
         return Vec::new();
     };

@@ -6,7 +6,7 @@ use egui_phosphor::regular::PENCIL_SIMPLE;
 use serde_json::json;
 use vidcut_commands::ViewerMode;
 use vidcut_project::model::{
-    ClipFilter, RenderJob, RenderJobId, RenderRange, RenderStatus, SubtitleTrack, TimelineId,
+    ClipFilter, RenderJob, RenderJobId, RenderRange, RenderStatus, SubtitleTrackRef, TimelineId,
     TrackKind,
 };
 use vidcut_project::time::{RangeEnd, TimeSpec};
@@ -459,11 +459,12 @@ impl Workspace {
         let has_nested_subtitles = self
             .project()
             .is_some_and(|p| !lookup::nested::nested_subtitles(p, sheet_id).is_empty());
-        let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
-            (p.subtitles(sheet_id).iter().enumerate())
-                .map(|(at, t)| (SubtitleTrack::place(at), t.display_name(at), t.shown))
-                .collect()
-        });
+        let tracks: Vec<(SubtitleTrackRef, String, bool)> =
+            self.project().map_or_else(Vec::new, |p| {
+                (p.subtitles(sheet_id).iter().enumerate())
+                    .map(|(at, t)| (SubtitleTrackRef::Id(t.id), t.display_name(at), t.shown))
+                    .collect()
+            });
         let can = self.export.encodable.clone();
         let mut browse = false;
         let mut single_asked = false;
@@ -650,7 +651,7 @@ impl Workspace {
         let Some(p) = self.project() else {
             return Err("Open a project first".into());
         };
-        let Some(job) = p.queue.iter().find(|j| j.id == id).cloned() else {
+        let Some(mut job) = p.queue.iter().find(|j| j.id == id).cloned() else {
             return Err(format!("no render job {id}"));
         };
         if self.queue_rendering() {
@@ -664,9 +665,21 @@ impl Workspace {
         let Some(preset) = self.export.presets.iter().find(|p| p.name == name) else {
             return Err(format!("no preset {name}"));
         };
-        let shown = (source.subtitles(&source.open_sheet()).iter())
-            .position(|t| t.shown)
-            .map(SubtitleTrack::place);
+        let subs = source.subtitles(&source.open_sheet());
+        if let Some(list) = job.export.subtitles.as_mut() {
+            for r in list {
+                if let SubtitleTrackRef::Name(name) = r
+                    && let Ok(slot) = vidcut_project::model::SubtitleSlot::parse(name)
+                    && let Some(t) = subs.get(slot.index())
+                {
+                    *r = SubtitleTrackRef::Id(t.id);
+                }
+            }
+        }
+        let shown = subs
+            .iter()
+            .find(|t| t.shown)
+            .map(|t| SubtitleTrackRef::Id(t.id));
         let Some(d) = self.export.render.as_mut() else {
             return Err("The render settings are not ready yet".into());
         };

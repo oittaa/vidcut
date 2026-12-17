@@ -234,7 +234,7 @@ pub fn delete_user_preset(dir: &Path, name: &str, dry_run: bool) -> Result<PathB
     Ok(path)
 }
 
-fn named_source(set: &TrackDynamicsSet) -> Option<Option<String>> {
+fn named_source(set: &TrackDynamicsSet) -> Option<Option<vidcut_project::model::TrackOrBusRef>> {
     set.sidechain.as_ref().and_then(|c| c.source.clone())
 }
 
@@ -254,7 +254,9 @@ pub fn check_bus(
     patched_with(old, set, source, true, &presets_dir()).map(|_| ())
 }
 
-pub fn patched_named(set: &TrackDynamicsSet) -> Result<TrackDynamics<String>> {
+pub fn patched_named(
+    set: &TrackDynamicsSet,
+) -> Result<TrackDynamics<vidcut_project::model::TrackOrBusRef>> {
     patched_with(None, set, named_source(set), false, &presets_dir())
 }
 

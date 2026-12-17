@@ -566,21 +566,60 @@ impl ManualHdr {
     }
 
     pub fn max_nits(&self) -> u32 {
-        self.dolby_vision_display
-            .map_or_else(|| self.max_nits.unwrap_or(Self::MAX_NITS), |d| d.max_nits())
+        self.dolby_vision_display.map_or_else(
+            || {
+                self.max_nits.map_or(Self::MAX_NITS, |v| {
+                    v.clamp(*MASTERING_PEAKS.start(), *MASTERING_PEAKS.end())
+                })
+            },
+            |d| d.max_nits(),
+        )
     }
 
     pub fn min_nits(&self) -> f64 {
-        self.dolby_vision_display
-            .map_or_else(|| self.min_nits.unwrap_or(Self::MIN_NITS), |d| d.min_nits())
+        self.dolby_vision_display.map_or_else(
+            || {
+                self.min_nits
+                    .filter(|v| v.is_finite())
+                    .map_or(Self::MIN_NITS, |v| {
+                        v.clamp(*MASTERING_BLACKS.start(), *MASTERING_BLACKS.end())
+                    })
+            },
+            |d| d.min_nits(),
+        )
     }
 
     pub fn max_cll(&self) -> u32 {
-        self.max_cll.unwrap_or(Self::MAX_CLL)
+        self.max_cll.map_or(Self::MAX_CLL, |v| {
+            v.clamp(*LIGHT_LEVELS.start(), *LIGHT_LEVELS.end())
+        })
     }
 
     pub fn max_fall(&self) -> u32 {
-        self.max_fall.unwrap_or(Self::MAX_FALL).min(self.max_cll())
+        self.max_fall
+            .map_or(Self::MAX_FALL, |v| {
+                v.clamp(*LIGHT_LEVELS.start(), *LIGHT_LEVELS.end())
+            })
+            .min(self.max_cll())
+    }
+
+    pub fn clamp_in_place(&mut self) -> Result<()> {
+        if let Some(v) = self.min_nits {
+            if !v.is_finite() {
+                return Err(Error::usage("a luminance is a finite number"));
+            }
+            self.min_nits = Some(v.clamp(*MASTERING_BLACKS.start(), *MASTERING_BLACKS.end()));
+        }
+        self.max_nits = self
+            .max_nits
+            .map(|v| v.clamp(*MASTERING_PEAKS.start(), *MASTERING_PEAKS.end()));
+        self.max_cll = self
+            .max_cll
+            .map(|v| v.clamp(*LIGHT_LEVELS.start(), *LIGHT_LEVELS.end()));
+        self.max_fall = self
+            .max_fall
+            .map(|v| v.clamp(*LIGHT_LEVELS.start(), *LIGHT_LEVELS.end()));
+        Ok(())
     }
 }
 
@@ -1897,11 +1936,74 @@ impl FromStr for ExportOverride {
     }
 }
 
+impl ExportOverride {
+    pub fn check(&self) -> Result<()> {
+        const MOST_EXACT: f64 = 9_007_199_254_740_992.0;
+        let check_f64 = |v: f64| -> Result<()> {
+            if !v.is_finite() {
+                return Err(Error::usage(format!("non-finite number {v}")));
+            }
+            if v.abs() > MOST_EXACT {
+                return Err(Error::usage(format!("the number {v} is too large")));
+            }
+            Ok(())
+        };
+        let check_u64 = |v: u64| -> Result<()> {
+            if (v as f64) > MOST_EXACT {
+                return Err(Error::usage(format!("the number {v} is too large")));
+            }
+            Ok(())
+        };
+        match self {
+            Self::VideoManualHdrMinNits(Some(n)) | Self::AudioLoudness(Some(n)) => check_f64(*n),
+            Self::VideoManualHdr(m) => m.min_nits.map_or(Ok(()), check_f64),
+            Self::VideoBitrate(Some(b)) | Self::AudioBitrate(Some(b)) => check_u64(*b),
+            Self::Video(Some(v)) => {
+                if let Some(b) = v.bitrate {
+                    check_u64(b)?;
+                }
+                v.manual_hdr.min_nits.map_or(Ok(()), check_f64)
+            }
+            Self::Audio(Some(a)) => {
+                if let Some(b) = a.bitrate {
+                    check_u64(b)?;
+                }
+                a.loudness.map_or(Ok(()), check_f64)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn clamp_hdr(&mut self) -> Result<()> {
+        match self {
+            Self::Video(Some(v)) => v.manual_hdr.clamp_in_place(),
+            Self::VideoManualHdr(m) => m.clamp_in_place(),
+            Self::VideoManualHdrMaxNits(Some(n)) => {
+                *n = (*n).clamp(*MASTERING_PEAKS.start(), *MASTERING_PEAKS.end());
+                Ok(())
+            }
+            Self::VideoManualHdrMinNits(Some(n)) => {
+                if !n.is_finite() {
+                    return Err(Error::usage("a luminance is a finite number"));
+                }
+                *n = n.clamp(*MASTERING_BLACKS.start(), *MASTERING_BLACKS.end());
+                Ok(())
+            }
+            Self::VideoManualHdrMaxCll(Some(n)) | Self::VideoManualHdrMaxFall(Some(n)) => {
+                *n = (*n).clamp(*LIGHT_LEVELS.start(), *LIGHT_LEVELS.end());
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 impl Serialize for ExportOverride {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
+        self.check().map_err(serde::ser::Error::custom)?;
         serializer.collect_str(self)
     }
 }
@@ -1959,6 +2061,9 @@ pub fn apply_overrides(settings: &mut ExportSettings, sets: &[ExportOverride]) -
             ExportOverride::Container(c) => next.container = *c,
             ExportOverride::Video(v) => {
                 next.video = v.as_deref().cloned();
+                if let Some(v) = &mut next.video {
+                    v.manual_hdr.clamp_in_place()?;
+                }
                 video_missing_codec = false;
             }
             ExportOverride::Audio(a) => {
@@ -2026,7 +2131,9 @@ pub fn apply_overrides(settings: &mut ExportSettings, sets: &[ExportOverride]) -
                 video_mut(&mut next, &mut video_missing_codec).hdr_values = *v;
             }
             ExportOverride::VideoManualHdr(m) => {
-                video_mut(&mut next, &mut video_missing_codec).manual_hdr = *m;
+                let mut m = *m;
+                m.clamp_in_place()?;
+                video_mut(&mut next, &mut video_missing_codec).manual_hdr = m;
             }
             ExportOverride::VideoManualHdrEmbed(b) => {
                 video_mut(&mut next, &mut video_missing_codec)
@@ -2049,24 +2156,24 @@ pub fn apply_overrides(settings: &mut ExportSettings, sets: &[ExportOverride]) -
                     .primaries = *p;
             }
             ExportOverride::VideoManualHdrMaxNits(n) => {
-                video_mut(&mut next, &mut video_missing_codec)
-                    .manual_hdr
-                    .max_nits = *n;
+                let m = &mut video_mut(&mut next, &mut video_missing_codec).manual_hdr;
+                m.max_nits = *n;
+                m.clamp_in_place()?;
             }
             ExportOverride::VideoManualHdrMinNits(n) => {
-                video_mut(&mut next, &mut video_missing_codec)
-                    .manual_hdr
-                    .min_nits = *n;
+                let m = &mut video_mut(&mut next, &mut video_missing_codec).manual_hdr;
+                m.min_nits = *n;
+                m.clamp_in_place()?;
             }
             ExportOverride::VideoManualHdrMaxCll(n) => {
-                video_mut(&mut next, &mut video_missing_codec)
-                    .manual_hdr
-                    .max_cll = *n;
+                let m = &mut video_mut(&mut next, &mut video_missing_codec).manual_hdr;
+                m.max_cll = *n;
+                m.clamp_in_place()?;
             }
             ExportOverride::VideoManualHdrMaxFall(n) => {
-                video_mut(&mut next, &mut video_missing_codec)
-                    .manual_hdr
-                    .max_fall = *n;
+                let m = &mut video_mut(&mut next, &mut video_missing_codec).manual_hdr;
+                m.max_fall = *n;
+                m.clamp_in_place()?;
             }
             ExportOverride::VideoAlpha(b) => {
                 video_mut(&mut next, &mut video_missing_codec).alpha = *b;
@@ -2133,6 +2240,9 @@ pub fn apply_overrides(settings: &mut ExportSettings, sets: &[ExportOverride]) -
 
 fn validate_manual_hdr(v: &VideoSettings) -> Result<()> {
     let m = &v.manual_hdr;
+    if m.min_nits.is_some_and(|n| !n.is_finite()) {
+        return Err(Error::usage("a luminance is a finite number"));
+    }
     if v.hdr_values == HdrValues::Automatic {
         return match m.is_default() {
             true => Ok(()),
@@ -2385,7 +2495,7 @@ pub fn validate(s: &ExportSettings) -> Result<()> {
 }
 
 /// What to export and how.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ExportParams {
     /// Output file; for `per_clip`, a directory. A timeline for other editors
     /// instead of media: `.otio` (the edit), `.otioz` (a zip bundle of the edit
@@ -2531,7 +2641,7 @@ pub struct ExportParams {
     /// none beside media and every track with cues beside a timeline file;
     /// as a stream or burned in, the shown track.
     #[serde(default)]
-    pub subtitles: Option<Vec<String>>,
+    pub subtitles: Option<Vec<crate::model::SubtitleTrackRef>>,
     /// How `subtitles` go out with media. Default: `file`.
     #[serde(default)]
     pub subtitles_as: Option<SubtitlesAs>,
@@ -2550,6 +2660,25 @@ pub struct ExportParams {
     /// `video.bypass_reencode` or two passes of a CPU encoder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more_outputs: Vec<crate::export::MoreOutput>,
+}
+
+impl ExportParams {
+    pub fn new(output: PathBuf) -> Self {
+        Self {
+            output,
+            ..Self::default()
+        }
+    }
+
+    pub fn clamp_hdr(&mut self) -> Result<()> {
+        if let Some(v) = self.settings.as_mut().and_then(|s| s.video.as_mut()) {
+            v.manual_hdr.clamp_in_place()?;
+        }
+        for o in &mut self.set {
+            o.clamp_hdr()?;
+        }
+        Ok(())
+    }
 }
 
 /// Where `unique` puts the track and the place of a clip.

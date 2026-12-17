@@ -19,7 +19,7 @@ use vidcut_project::export::{
     MoreRefused, OutputTrack, SubtitlesAs, UniqueAs, VideoCodec, VideoSettings, apply_overrides,
     validate,
 };
-use vidcut_project::model::{Bus, RenderJobId, SubtitleTrack, TrackView};
+use vidcut_project::model::{Bus, RenderJobId, SubtitleTrackRef, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
 
 use super::folders::Kind;
@@ -552,7 +552,7 @@ pub(super) struct Render {
     pub(super) save: Option<SavePreset>,
     pub(super) preset_io: Option<PresetTransfer>,
     subtitles: Option<SubtitlesAs>,
-    subtitle_tracks: Vec<String>,
+    subtitle_tracks: Vec<SubtitleTrackRef>,
     subtitle_format: SubtitleFormat,
     pub(super) tab: Tab,
     pub(super) more: Vec<MoreOutput>,
@@ -947,7 +947,7 @@ impl Render {
         &mut self,
         preset: &PresetInfo,
         e: &ExportParams,
-        shown: Option<String>,
+        shown: Option<SubtitleTrackRef>,
     ) -> std::result::Result<(), String> {
         let mut settings = e
             .settings
@@ -1245,13 +1245,13 @@ impl Workspace {
             .map_or("export".into(), |s| s.to_string_lossy().into_owned())
     }
 
-    fn animated_track(&self) -> Option<(String, String)> {
+    fn animated_track(&self) -> Option<(SubtitleTrackRef, String)> {
         let p = self.project()?;
         let tracks = p.subtitles(&p.open_sheet());
         let at = tracks.iter().position(|t| t.shown)?;
         let t = &tracks[at];
         let words = t.style.words.is_some() && t.cues.iter().any(|c| c.has_times());
-        words.then(|| (SubtitleTrack::place(at), t.display_name(at)))
+        words.then(|| (SubtitleTrackRef::Id(t.id), t.display_name(at)))
     }
 
     pub(crate) fn export_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
@@ -3625,7 +3625,7 @@ fn choice<T: PartialEq>(
 fn subtitles_form(
     ui: &mut egui::Ui,
     d: &mut Render,
-    tracks: &[(String, String, bool)],
+    tracks: &[(SubtitleTrackRef, String, bool)],
     has_nested: bool,
 ) {
     let mut on = d.subtitles.is_some();
@@ -4816,7 +4816,7 @@ fn render_speed(ui: &mut egui::Ui, speed: &mut Option<std::num::NonZeroU32>) {
 fn subtitle_settings(
     ui: &mut egui::Ui,
     d: &mut Render,
-    tracks: &[(String, String, bool)],
+    tracks: &[(SubtitleTrackRef, String, bool)],
     has_nested: bool,
 ) {
     if tracks.is_empty() && !has_nested {

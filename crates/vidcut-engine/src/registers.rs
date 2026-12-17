@@ -172,18 +172,18 @@ pub(crate) fn paste_envelope(
     let kf = keyframes.unwrap_or(reg.keyframes);
     let rip = ripple.unwrap_or(reg.ripple);
     let next = Envelope {
-        request: Request::Edit(EditCommand::ClipPasteAttributes {
-            clips,
-            from: None,
-            copied: Some(reg.clips.clone()),
-            fps: Some(reg.fps),
-            flags: attrs
-                .contains(&ClipAttribute::Flags)
-                .then(|| reg.flags.clone()),
-            attributes: attrs.clone(),
-            keyframes: kf,
-            ripple: rip,
-        }),
+        request: Request::Edit(EditCommand::ClipPasteAttributes(
+            vidcut_commands::ClipPasteAttributes {
+                copied: Some(reg.clips.clone()),
+                fps: Some(reg.fps),
+                flags: attrs
+                    .contains(&ClipAttribute::Flags)
+                    .then(|| reg.flags.clone()),
+                keyframes: kf,
+                ripple: rip,
+                ..vidcut_commands::ClipPasteAttributes::new(clips, attrs.clone())
+            },
+        )),
         if_rev,
         dry_run,
         client,

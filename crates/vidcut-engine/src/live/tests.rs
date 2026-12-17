@@ -408,11 +408,11 @@ fn gui_show_inspector_resolves_track_and_clip_mode_targets() {
         }))
         .unwrap();
         match req {
-            Request::Window(WindowCommand::GuiShow {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: vidcut_commands::GuiPanel::Inspector,
                 track,
                 ..
-            }) => dispatch::inspector_track_target(Some(&p), &sheet, track).unwrap(),
+            })) => dispatch::inspector_track_target(Some(&p), &sheet, track).unwrap(),
             other => panic!("unexpected {other:?}"),
         }
     };

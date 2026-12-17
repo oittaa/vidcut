@@ -64,8 +64,8 @@ pub(super) fn batch(
         if matches!(
             cmd,
             Request::Project(
-                ProjectCommand::HistoryUndo { .. }
-                    | ProjectCommand::HistoryRedo { .. }
+                ProjectCommand::HistoryUndo(_)
+                    | ProjectCommand::HistoryRedo(_)
                     | ProjectCommand::HistoryGo { .. }
                     | ProjectCommand::HistoryMark { .. }
                     | ProjectCommand::HistoryUnmark { .. }
@@ -108,6 +108,7 @@ pub(super) fn batch(
 
 pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<()> {
     for request in requests {
+        request.check()?;
         if let Request::Project(ProjectCommand::Apply { commands, .. }) = request {
             preview(p, commands, env)?;
             continue;
@@ -129,6 +130,7 @@ pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<(
 }
 
 pub fn outcome(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
+    request.check()?;
     let mut q = p.clone();
     let commands = match request {
         Request::Project(ProjectCommand::Apply { commands, .. }) => commands.as_slice(),
@@ -151,7 +153,7 @@ pub(super) fn mutate(
     vidcut_edit::values::requested(request)?;
     let sheet_id = &p.open_sheet();
     let before = match request {
-        Request::Edit(EditCommand::EditPaste { .. }) => None,
+        Request::Edit(EditCommand::EditPaste(_)) => None,
         _ => ops::automation::Before::of(p, sheet_id),
     };
     let out = on_layer(p, sheet_id, pg, request, env, playhead, dry_run)?;

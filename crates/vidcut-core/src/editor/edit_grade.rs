@@ -79,14 +79,14 @@ pub(super) fn try_edit(
                 ops::picture::clear(p, sheet_id, &ids, *tool)?;
                 Value::Null
             }
-            Request::Picture(PictureCommand::PictureStabilize { .. }) => {
+            Request::Picture(PictureCommand::PictureStabilize(_)) => {
                 let s = stabilize_plan(p, sheet_id, request, playhead)?;
                 let shake = env.shake(&s.media, &s.plan, s.look)?;
                 let made =
                     vidcut_project::stabilize::steadied(&shake, &s.stabilization.values, s.shot);
                 ops::picture::stabilized(p, sheet_id, s.id, s.stabilization, made)?
             }
-            Request::Picture(PictureCommand::PictureReframe { .. }) => {
+            Request::Picture(PictureCommand::PictureReframe(_)) => {
                 let mut done = Vec::new();
                 for r in reframe_plans(p, sheet_id, request, playhead)? {
                     let moved = reframe_move(env, &r)?;
@@ -122,13 +122,13 @@ pub(super) fn try_edit(
                 let id = raw_target(p, sheet_id, clip.as_ref(), playhead)?;
                 raw_sidecar(p, sheet_id, id, *action, env, dry_run)?
             }
-            Request::Color(ColorCommand::GradeSet {
+            Request::Color(ColorCommand::GradeSet(vidcut_commands::GradeSet {
                 target,
                 node,
                 at,
                 node_change,
                 change,
-            }) => {
+            })) => {
                 let (sheet, of) = targets_of(p, sheet_id, target, playhead)?;
                 let sheet_id = &sheet;
                 let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
@@ -142,7 +142,7 @@ pub(super) fn try_edit(
                 )?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeClear {
+            Request::Color(ColorCommand::GradeClear(vidcut_commands::GradeClear {
                 target,
                 node,
                 keep_nodes,
@@ -150,7 +150,7 @@ pub(super) fn try_edit(
                 palette,
                 auto_color,
                 at,
-            }) => {
+            })) => {
                 if *palette == Some(vidcut_commands::GradePalette::Tracker) {
                     return Err(Error::usage(
                         "the `tracker` palette has no values to clear: grade.window.track.clear takes off a track",
@@ -215,13 +215,13 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::Color(ColorCommand::GradePrinter {
+            Request::Color(ColorCommand::GradePrinter(vidcut_commands::GradePrinter {
                 target,
                 node,
                 at,
                 color,
                 points,
-            }) => {
+            })) => {
                 let (sheet, of) = targets_of(p, sheet_id, target, playhead)?;
                 let sheet_id = &sheet;
                 let lights = env.printer_lights();
@@ -250,14 +250,16 @@ pub(super) fn try_edit(
                 )?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeQualifierPick {
-                target,
-                node,
-                at,
-                place,
-                places,
-                op,
-            }) => {
+            Request::Color(ColorCommand::GradeQualifierPick(
+                vidcut_commands::GradeQualifierPick {
+                    target,
+                    node,
+                    at,
+                    place,
+                    places,
+                    op,
+                },
+            )) => {
                 let mut pts = Vec::new();
                 if let Some(p0) = place {
                     pts.push(*p0);
@@ -280,7 +282,7 @@ pub(super) fn try_edit(
                 ops::grade::qualifier_pick(p, sheet_id, &of, (n, at), *op, pts, &colors)?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeAdd {
+            Request::Color(ColorCommand::GradeAdd(vidcut_commands::GradeNodeAdd {
                 target,
                 add,
                 node,
@@ -288,7 +290,7 @@ pub(super) fn try_edit(
                 window,
                 matte,
                 effect,
-            }) => {
+            })) => {
                 let of = target_of(p, sheet_id, target, playhead)?;
                 let matte = (*matte)
                     .map(|m| ops::grade_mattes::node_of(p, sheet_id, &of, m))
@@ -410,14 +412,16 @@ pub(super) fn try_edit(
                 ops::gallery::load_memory(p, sheet_id, *memory, (*grade, layer), &ids)?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GalleryMemoryApply {
-                memory,
-                clips,
-                grade,
-                layer,
-                keyframes,
-                at,
-            }) => {
+            Request::Color(ColorCommand::GalleryMemoryApply(
+                vidcut_commands::GalleryMemoryApply {
+                    memory,
+                    clips,
+                    grade,
+                    layer,
+                    keyframes,
+                    at,
+                },
+            )) => {
                 let (keys, at) = gallery_keys(p, sheet_id, *keyframes, at.as_ref(), playhead)?;
                 let ids = gallery_targets(p, sheet_id, clips.as_ref(), *grade, (at, playhead))?;
                 ops::gallery::apply_memory(
@@ -563,13 +567,13 @@ pub(super) fn try_edit(
                 ops::grade_versions::remove(p, sheet_id, &ids, *version, *kind)?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeVersionSet {
+            Request::Color(ColorCommand::GradeVersionSet(vidcut_commands::GradeVersionSet {
                 clips,
                 version,
                 kind,
                 render_disabled,
                 flat_pass,
-            }) => {
+            })) => {
                 let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
                 let flags = (*render_disabled, *flat_pass);
                 ops::grade_versions::flag(p, sheet_id, &ids, (*version, *kind), flags)?;
@@ -597,20 +601,20 @@ pub(super) fn try_edit(
                 ops::gallery::remove_album(p, pg, *album)?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GalleryApply {
+            Request::Color(ColorCommand::GalleryApply(vidcut_commands::GalleryApply {
                 still,
                 clips,
                 grade,
                 layer,
                 keyframes,
                 at,
-            }) => {
+            })) => {
                 let (keys, at) = gallery_keys(p, sheet_id, *keyframes, at.as_ref(), playhead)?;
                 let ids = gallery_targets(p, sheet_id, clips.as_ref(), *grade, (at, playhead))?;
                 ops::gallery::apply(p, sheet_id, pg, *still, (*grade, &ids, *layer), (keys, at))?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GalleryAppend {
+            Request::Color(ColorCommand::GalleryAppend(vidcut_commands::GalleryAppend {
                 still,
                 clips,
                 layer,
@@ -618,7 +622,7 @@ pub(super) fn try_edit(
                 to_node,
                 to_input,
                 compound,
-            }) => {
+            })) => {
                 if to_input.is_some() && to_node.is_none() {
                     return Err(Error::usage("`to_input` requires `to_node`"));
                 }
@@ -662,14 +666,14 @@ pub(super) fn try_edit(
                 ops::grade::remove(p, sheet_id, &of, *node, *extract)?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeConnect {
+            Request::Color(ColorCommand::GradeConnect(vidcut_commands::GradeConnect {
                 target,
                 node,
                 input,
                 from,
                 key,
                 output,
-            }) => {
+            })) => {
                 let of = target_of(p, sheet_id, target, playhead)?;
                 ops::grade::connect(p, sheet_id, &of, (*node, *input), (*from, *key, *output))?;
                 Value::Null
@@ -724,7 +728,7 @@ pub(super) fn try_edit(
                 ops::shared::remove(p, *shared)?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeRipple {
+            Request::Color(ColorCommand::GradeRipple(vidcut_commands::GradeRipple {
                 clip,
                 layer,
                 node,
@@ -732,7 +736,7 @@ pub(super) fn try_edit(
                 fps,
                 clips,
                 group,
-            }) => {
+            })) => {
                 let layer = layer.unwrap_or(1);
                 let from_id = resolve_clip(p, sheet_id, clip, playhead)?;
                 let ids = match (*group, clips) {
@@ -763,7 +767,7 @@ pub(super) fn try_edit(
                 ops::grade::append_node(p, sheet_id, &from, *node, &to)?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeApply {
+            Request::Color(ColorCommand::GradeApply(vidcut_commands::GradeApply {
                 from,
                 prior,
                 grade,
@@ -771,7 +775,7 @@ pub(super) fn try_edit(
                 clips,
                 level,
                 exact,
-            }) => {
+            })) => {
                 let grade = grade.clone().map(|g| Copied::sent(g, *fps, p));
                 let at =
                     || playhead.ok_or_else(|| Error::usage("give `clips`: there is no playhead"));
@@ -878,13 +882,13 @@ pub(super) fn try_edit(
                 ops::input_sizing::set(p, sheet_id, id, at, &change)?;
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeKeysAdd {
+            Request::Color(ColorCommand::GradeKeysAdd(vidcut_commands::GradeKeysAdd {
                 target,
                 node,
                 at,
                 kind,
                 edl,
-            }) => {
+            })) => {
                 if target.sizing {
                     let id = keys_sizing(p, sheet_id, target, *node, playhead)?;
                     if *edl {
@@ -913,7 +917,7 @@ pub(super) fn try_edit(
                     .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
                 ops::grade_keys::add(p, sheet_id, &of, (*node, target.window), at, *kind)?
             }
-            Request::Color(ColorCommand::GradeKeysSet {
+            Request::Color(ColorCommand::GradeKeysSet(vidcut_commands::GradeKeysSet {
                 target,
                 node,
                 frames,
@@ -921,7 +925,7 @@ pub(super) fn try_edit(
                 kind,
                 start,
                 end,
-            }) => {
+            })) => {
                 let pick = key_pick(p, sheet_id, frames, at, playhead)?;
                 let change = ops::grade_keys::KindChange {
                     kind: *kind,
@@ -947,14 +951,14 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeKeysMove {
+            Request::Color(ColorCommand::GradeKeysMove(vidcut_commands::GradeKeysMove {
                 target,
                 node,
                 frames,
                 at,
                 by,
                 to,
-            }) => {
+            })) => {
                 let pick = key_pick(p, sheet_id, frames, at, playhead)?;
                 let to = to
                     .as_ref()
@@ -979,13 +983,13 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeKeysRemove {
+            Request::Color(ColorCommand::GradeKeysRemove(vidcut_commands::GradeKeysRemove {
                 target,
                 node,
                 frames,
                 at,
                 edl,
-            }) => {
+            })) => {
                 if target.sizing {
                     let id = keys_sizing(p, sheet_id, target, *node, playhead)?;
                     if *edl {
@@ -1016,14 +1020,14 @@ pub(super) fn try_edit(
                 let window = ops::grade_windows::add(p, sheet_id, &of, *node, *shape)?;
                 json!({ "window": window })
             }
-            Request::Color(ColorCommand::GradeWindowSet {
+            Request::Color(ColorCommand::GradeWindowSet(vidcut_commands::GradeWindowSet {
                 target,
                 node,
                 window,
                 at,
                 frame_mode,
                 change,
-            }) => {
+            })) => {
                 let of = target_of(p, sheet_id, target, playhead)?;
                 let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
                 let follow = resolve_follow_opt(p, sheet_id, &change.follow, playhead)?;
@@ -1118,7 +1122,7 @@ pub(super) fn try_edit(
                 }
                 Value::Null
             }
-            Request::Color(ColorCommand::GradeWindowTrackRun { .. }) => match dry_run {
+            Request::Color(ColorCommand::GradeWindowTrackRun(_)) => match dry_run {
                 true => {
                     window_run(p, sheet_id, request, playhead)?;
                     Value::Null
@@ -1134,10 +1138,10 @@ pub(super) fn try_edit(
                 json!({ "window": ops::grade_windows::convert(p, sheet_id, &of, *node, *window)? })
             }
             Request::Color(
-                ColorCommand::GradeMaskClick { .. }
-                | ColorCommand::GradeMaskPaint { .. }
+                ColorCommand::GradeMaskClick(_)
+                | ColorCommand::GradeMaskPaint(_)
                 | ColorCommand::GradeMaskSet { .. }
-                | ColorCommand::GradeMaskClear { .. },
+                | ColorCommand::GradeMaskClear(_),
             ) => {
                 let edit = mask_edit(p, sheet_id, request, playhead)?;
                 if !dry_run {
@@ -1172,14 +1176,14 @@ pub(super) fn try_edit(
                 *p = after;
                 json!({ "frames": frames })
             }
-            Request::Color(ColorCommand::GradeWindowPaste {
+            Request::Color(ColorCommand::GradeWindowPaste(vidcut_commands::GradeWindowPaste {
                 target,
                 node,
                 window,
                 append,
                 settings,
                 at,
-            }) => {
+            })) => {
                 let of = target_of(p, sheet_id, target, playhead)?;
                 let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
                 let copied = settings.as_ref().ok_or_else(|| {

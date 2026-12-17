@@ -379,10 +379,11 @@ impl Editor {
 
     pub fn apply(
         &mut self,
-        envelope: Envelope,
+        mut envelope: Envelope,
         env: &dyn Env,
         playhead: Option<i64>,
     ) -> Result<Response> {
+        envelope.request.check_and_normalize()?;
         envelope.check_rev(self.project.rev)?;
         let Envelope {
             request,
@@ -441,10 +442,12 @@ impl Editor {
                 dry_run: dry_run
                     && matches!(
                         request,
-                        Request::Subtitles(SubtitlesCommand::SubtitlesExport { .. })
+                        Request::Subtitles(SubtitlesCommand::SubtitlesExport(_))
                             | Request::Timeline(
-                                TimelineCommand::TimelineIndex { out: Some(_), .. }
-                                    | TimelineCommand::MarkersExport { .. }
+                                TimelineCommand::TimelineIndex(vidcut_commands::TimelineIndex {
+                                    out: Some(_),
+                                    ..
+                                }) | TimelineCommand::MarkersExport(_)
                             )
                             | Request::Sound(SoundCommand::DynamicsPresetsSave { .. })
                     ),
@@ -453,11 +456,11 @@ impl Editor {
             });
         }
         match request {
-            Request::Project(ProjectCommand::HistoryUndo { steps }) => {
-                return self.step_history(steps, true, dry_run, env);
+            Request::Project(ProjectCommand::HistoryUndo(p)) => {
+                return self.step_history(p.steps, true, dry_run, env);
             }
-            Request::Project(ProjectCommand::HistoryRedo { steps }) => {
-                return self.step_history(steps, false, dry_run, env);
+            Request::Project(ProjectCommand::HistoryRedo(p)) => {
+                return self.step_history(p.steps, false, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryGo { step }) => {
                 return self.go_to(step, dry_run, env);
@@ -565,7 +568,13 @@ impl Editor {
         self.commit_with_pg(working, step, result, warnings, dry_run, pg_change)
     }
 
-    pub fn prepare(&self, envelope: Envelope, env: &dyn Env, playhead: Option<i64>) -> Result<()> {
+    pub fn prepare(
+        &self,
+        mut envelope: Envelope,
+        env: &dyn Env,
+        playhead: Option<i64>,
+    ) -> Result<()> {
+        envelope.request.check_and_normalize()?;
         envelope.check_rev(self.project.rev)?;
         let Envelope {
             request, dry_run, ..

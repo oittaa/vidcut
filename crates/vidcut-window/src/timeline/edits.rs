@@ -314,10 +314,11 @@ pub(super) fn apply_all(
 ) -> vidcut_base::Result<()> {
     let command = |mut c: Value| {
         let method = c["method"].as_str().unwrap_or_default().to_string();
+        let mut req = Request::from_parts(&method, Some(c["params"].take()))?;
         if alone {
-            workspace::alone(&method, &mut c["params"]);
+            workspace::alone(&mut req);
         }
-        Request::from_parts(&method, Some(c["params"].take()))
+        Ok::<_, vidcut_base::Error>(req)
     };
     let commands = commands(trims, ripple).into_iter().map(command);
     bridge::ask().preview(p, &commands.collect::<Result<Vec<_>, _>>()?)

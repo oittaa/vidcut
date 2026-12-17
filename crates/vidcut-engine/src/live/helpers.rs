@@ -146,14 +146,14 @@ pub(crate) fn runs_long(r: &Request) -> bool {
     use vidcut_project::model::AngleSync;
     match r {
         Request::Media(MediaCommand::ProxyGenerate { .. })
-        | Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe { .. })
+        | Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(_))
         | Request::Media(
             MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
         )
-        | Request::Sound(SoundCommand::SpeakersMatch { .. })
+        | Request::Sound(SoundCommand::SpeakersMatch(_))
         | Request::Media(MediaCommand::VoicesSave { .. })
         | Request::Subtitles(
-            SubtitlesCommand::SubtitlesRetime { .. } | SubtitlesCommand::SubtitlesTimeWords { .. },
+            SubtitlesCommand::SubtitlesRetime(_) | SubtitlesCommand::SubtitlesTimeWords(_),
         )
         | Request::Edit(
             EditCommand::ClipNormalize { .. } | EditCommand::EditDetectSceneCuts { .. },
@@ -180,29 +180,39 @@ pub(crate) fn runs_long(r: &Request) -> bool {
         )
         | Request::Edit(EditCommand::EditRippleDeleteWords { quiet: true, .. })
         | Request::Timeline(
-            TimelineCommand::TrackSet {
+            TimelineCommand::TrackSet(vidcut_commands::TrackSet {
                 duck: Some(Some(_)),
                 ..
-            }
-            | TimelineCommand::MulticamCreate {
+            })
+            | TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
                 sync: AngleSync::Sound,
                 rows: None,
                 ..
-            }
-            | TimelineCommand::MulticamClip {
+            })
+            | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
                 sync: AngleSync::Sound,
                 ..
-            }
+            })
             | TimelineCommand::MulticamLayout {
                 sync: AngleSync::Sound,
                 ..
             }
-            | TimelineCommand::MulticamSmartSwitch { .. },
+            | TimelineCommand::MulticamSmartSwitch(_),
         ) => true,
-        Request::Edit(EditCommand::EditRippleDeleteSilence { parts, .. }) => parts.is_none(),
-        Request::Media(MediaCommand::MediaSet { download: true, .. })
-        | Request::Edit(EditCommand::ClipSet { download: true, .. })
-        | Request::Timeline(TimelineCommand::TrackSet { download: true, .. }) => true,
+        Request::Edit(EditCommand::EditRippleDeleteSilence(
+            vidcut_commands::EditRippleDeleteSilence { parts, .. },
+        )) => parts.is_none(),
+        Request::Media(MediaCommand::MediaSet(vidcut_commands::MediaSet {
+            download: true,
+            ..
+        }))
+        | Request::Edit(EditCommand::ClipSet(vidcut_commands::ClipSet {
+            download: true, ..
+        }))
+        | Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
+            download: true,
+            ..
+        })) => true,
         _ => fetches(r),
     }
 }
@@ -210,15 +220,17 @@ pub(crate) fn runs_long(r: &Request) -> bool {
 pub(super) fn fetches(r: &Request) -> bool {
     match r {
         Request::Edit(
-            EditCommand::ClipSet {
+            EditCommand::ClipSet(vidcut_commands::ClipSet {
                 retime: Some(_),
                 download: true,
                 ..
-            }
-            | EditCommand::EditChangeSpeed { download: true, .. }
-            | EditCommand::EditDissolve { download: true, .. }
-            | EditCommand::EditTransition { download: true, .. }
-            | EditCommand::SpeedSet { download: true, .. },
+            })
+            | EditCommand::EditChangeSpeed(vidcut_commands::EditChangeSpeed {
+                download: true, ..
+            })
+            | EditCommand::EditDissolve(vidcut_commands::EditDissolve { download: true, .. })
+            | EditCommand::EditTransition(vidcut_commands::EditTransition { download: true, .. })
+            | EditCommand::SpeedSet(vidcut_commands::SpeedSet { download: true, .. }),
         )
         | Request::Project(ProjectCommand::ProjectSet(vidcut_commands::ProjectSet {
             download: true,
@@ -309,13 +321,13 @@ pub(super) fn cancelled() -> Error {
 
 pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> Envelope {
     if let Request::Window(
-        WindowCommand::FrameRender {
+        WindowCommand::FrameRender(vidcut_commands::FrameRender {
             at,
             media: None,
             generator: None,
             ..
-        }
-        | WindowCommand::FrameScope { at, .. },
+        })
+        | WindowCommand::FrameScope(vidcut_commands::FrameScope { at, .. }),
     ) = &mut envelope.request
         && let Some(playhead) = context.playhead
         && matches!(
@@ -327,17 +339,19 @@ pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> En
         *at = TimeSpec::Frames(f);
     }
     if let Request::Subtitles(
-        SubtitlesCommand::SubtitlesTranscribe {
-            range: Some(range), ..
-        }
-        | SubtitlesCommand::SubtitlesTimeWords {
-            range: Some(range), ..
-        },
+        SubtitlesCommand::SubtitlesTranscribe(vidcut_commands::SubtitlesTranscribe {
+            range: Some(range),
+            ..
+        })
+        | SubtitlesCommand::SubtitlesTimeWords(vidcut_commands::SubtitlesTimeWords {
+            range: Some(range),
+            ..
+        }),
     )
     | Request::Media(
-        MediaCommand::AnalyzeWords {
+        MediaCommand::AnalyzeWords(vidcut_commands::AnalyzeWords {
             range: Some(range), ..
-        }
+        })
         | MediaCommand::AnalyzeDucking {
             range: Some(range), ..
         },
@@ -349,9 +363,11 @@ pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> En
             end: vidcut_project::time::RangeEnd::At(TimeSpec::Frames(b)),
         };
     }
-    if let Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords {
-        cues: Some(cues), ..
-    }) = &mut envelope.request
+    if let Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(
+        vidcut_commands::SubtitlesTimeWords {
+            cues: Some(cues), ..
+        },
+    )) = &mut envelope.request
     {
         match cues {
             vidcut_commands::OneOrMany::One(c) => bind_cue(c, context),
@@ -362,8 +378,9 @@ pub(super) fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> En
             }
         }
     }
-    if let Request::Timeline(TimelineCommand::MulticamSmartSwitch { clips, at, .. }) =
-        &mut envelope.request
+    if let Request::Timeline(TimelineCommand::MulticamSmartSwitch(
+        vidcut_commands::MulticamSmartSwitch { clips, at, .. },
+    )) = &mut envelope.request
         && clips.is_empty()
         && let Some(playhead) = context.playhead
     {

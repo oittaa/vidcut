@@ -19,29 +19,29 @@ use super::*;
 
 pub fn moved_to(request: &Request, result: &Value, p: &Project, sheet_id: &SheetId) -> Option<i64> {
     let moves = match request {
-        Request::Subtitles(SubtitlesCommand::SubtitlesImport { .. })
+        Request::Subtitles(SubtitlesCommand::SubtitlesImport(_))
         | Request::Project(ProjectCommand::ProjectSet(_))
         | Request::Timeline(TimelineCommand::TimelineSet(_))
         | Request::Edit(
             EditCommand::EditDelete { .. }
-            | EditCommand::EditDeleteRange { .. }
+            | EditCommand::EditDeleteRange(_)
             | EditCommand::EditDeleteRanges { .. }
-            | EditCommand::EditCut { .. }
+            | EditCommand::EditCut(_)
             | EditCommand::EditCloseGap { .. }
             | EditCommand::EditDeleteGaps {}
-            | EditCommand::EditTrimToPlayhead { .. },
+            | EditCommand::EditTrimToPlayhead(_),
         ) => result.get("playhead").is_some(),
         Request::Edit(
             EditCommand::EditAppend { .. }
-            | EditCommand::EditPlaceOnTop { .. }
-            | EditCommand::EditSmartInsert { .. }
-            | EditCommand::EditInsert { .. }
+            | EditCommand::EditPlaceOnTop(_)
+            | EditCommand::EditSmartInsert(_)
+            | EditCommand::EditInsert(_)
             | EditCommand::EditFitToFill { .. }
-            | EditCommand::EditOverwrite { .. }
-            | EditCommand::EditRippleOverwrite { .. }
+            | EditCommand::EditOverwrite(_)
+            | EditCommand::EditRippleOverwrite(_)
             | EditCommand::EditCloseUp { .. }
-            | EditCommand::EditSourceOverwrite { .. }
-            | EditCommand::EditPaste { .. },
+            | EditCommand::EditSourceOverwrite(_)
+            | EditCommand::EditPaste(_),
         ) => true,
         _ => false,
     };

@@ -704,10 +704,10 @@ fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     .unwrap();
     assert!(matches!(
         show.request,
-        Request::Window(WindowCommand::GuiShow {
+        Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
             panel: GuiPanel::Offline,
             ..
-        })
+        }))
     ));
 }
 

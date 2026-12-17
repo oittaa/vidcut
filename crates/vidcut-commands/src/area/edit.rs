@@ -1,26 +1,22 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use vidcut_project::model::MediaId;
-use vidcut_project::model::{AudioTransition, ClipId, Ease, PictureTransition, TrackClip};
-use vidcut_project::patch::given;
-use vidcut_project::sound_sets::{
-    AudioPluginSet, BatchCrossFade, BatchFade, CompressorSet, DialogueLevelerSet, EqualizerSet,
-    FadeEnd, NoiseReductionSet, ReverbSet, SoundFadeSet,
-};
-use vidcut_project::speech::{Detect, SpokenWord};
-use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
+use vidcut_project::model::{ClipId, Ease, Edge};
+use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, FadeEnd};
+use vidcut_project::speech::SpokenWord;
+use vidcut_project::time::{RangeSpec, TimeSpec};
 
 use crate::OneOrMany;
 use crate::area::{Area, push_clip_ref, push_clip_refs};
-use crate::defaults::{
-    insert_mode, min_speech, scene_threshold, silence_threshold, speech_threshold, yes,
-};
 use crate::types::{
-    ClipAttribute, ClipPart, ClipRef, CueRef, KeyTiming, MoveMode, PasteKeyTiming, Resync,
-    SourceParams, TrimEdge,
+    ClipAttribute, ClipNormalize, ClipPasteAttributes, ClipRef, ClipSet, EditChangeDuration,
+    EditChangeSpeed, EditCompound, EditCopy, EditCut, EditDeleteRange, EditDetectSceneCuts,
+    EditDissolve, EditInsert, EditMove, EditOverwrite, EditPaste, EditPlaceOnTop, EditRateStretch,
+    EditRemoveTransition, EditRippleDeleteSilence, EditRippleOverwrite, EditSmartInsert,
+    EditSourceOverwrite, EditTransition, EditTrim, EditTrimToPlayhead, InsertAdd, InsertMove,
+    InsertSet, Resync, SourceParams, SpeedReverse, SpeedSet, TakeAdd, TimelineRef, TrackRef,
+    TrackTarget,
 };
-use vidcut_project::model::{Align, Edge, NormalizeMode};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
@@ -34,7 +30,7 @@ pub enum EditCommand {
         #[serde(default)]
         clip: Option<ClipRef>,
         #[serde(default)]
-        compound: Option<String>,
+        compound: Option<TimelineRef>,
     },
     /// Write the open compound clip's edits back and close it. `to` picks the
     /// path level to return to (0 for the enclosing timeline). Default: one level.
@@ -54,7 +50,7 @@ pub enum EditCommand {
         clip: Option<ClipRef>,
         /// A compound clip in the Media tab (by id or name).
         #[serde(default)]
-        compound: Option<String>,
+        compound: Option<TimelineRef>,
         /// The new name. Two compound clips can have the same name.
         #[serde(default)]
         name: Option<String>,
@@ -88,39 +84,10 @@ pub enum EditCommand {
     /// the clip to their length. The marks clear after the edit. Returns
     /// the frame where the clip went in as `at`.
     #[serde(rename = "edit.smart_insert")]
-    EditSmartInsert {
-        #[serde(flatten)]
-        source: SourceParams,
-        playhead: TimeSpec,
-        /// `false` ignores the timeline In/Out and keeps them.
-        #[serde(default = "yes")]
-        use_marks: bool,
-    },
+    EditSmartInsert(EditSmartInsert),
     /// Insert at an exact frame, splitting a clip there.
     #[serde(rename = "edit.insert")]
-    EditInsert {
-        #[serde(flatten)]
-        source: SourceParams,
-        at: TimeSpec,
-        /// Insert (F9): at the timeline In, or backtimed to a lone Out,
-        /// instead of at `at`. In and Out cut the clip to their length. The
-        /// marks clear after the edit.
-        #[serde(default)]
-        use_marks: bool,
-        /// Past the end of V1, the clip goes in at `at`, and the gap before
-        /// it stays, as on the Edit page. Without it, Ripple On puts the
-        /// clip at the end of V1.
-        #[serde(default)]
-        gap: bool,
-        /// Open the unlocked tracks, as Insert on the Edit page: a clip
-        /// across the frame is cut, and the clips after it move right by
-        /// the length of the new clip. A track with Sync Lock and Auto
-        /// Select both off stays as it is, unless it takes a part of the
-        /// new clip. The clip goes in at its frame, also past the end of V1.
-        /// Not with `gap`.
-        #[serde(default)]
-        across: bool,
-    },
+    EditInsert(EditInsert),
     /// Fit to Fill (Shift+F11): the source fills the timeline In–Out, else
     /// the clip or gap at `at` on the target track. A lone In or Out does
     /// not count. Its speed changes to fit. It writes over the range, and
@@ -153,36 +120,12 @@ pub enum EditCommand {
     /// `at`. In and Out cut the clip to their length. Past the end of V1, it
     /// leaves a gap. The marks clear after the edit.
     #[serde(rename = "edit.overwrite")]
-    EditOverwrite {
-        #[serde(flatten)]
-        source: SourceParams,
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        /// `false` ignores the timeline In/Out and writes at `at` (drag and
-        /// drop places by position).
-        #[serde(default = "yes")]
-        use_marks: bool,
-        /// On an audio track, put each clip on a layer above the clips
-        /// that it covers, which stay whole (Layered Audio Editing).
-        #[serde(default)]
-        layered: bool,
-    },
+    EditOverwrite(EditOverwrite),
     /// Ripple Overwrite (Shift+F10): replace the In–Out range or the clip at
     /// `at`. With In and Out, the clip starts at the In, also past the end of
     /// V1. The marks clear after the edit.
     #[serde(rename = "edit.ripple_overwrite")]
-    EditRippleOverwrite {
-        #[serde(flatten)]
-        source: SourceParams,
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        /// `false` ignores the timeline In/Out and replaces the clip at `at`.
-        #[serde(default = "yes")]
-        use_marks: bool,
-        /// `true` keeps the timeline In and Out after the edit.
-        #[serde(default)]
-        keep_marks: bool,
-    },
+    EditRippleOverwrite(EditRippleOverwrite),
     /// Place On Top (F12): on the first track above every clip in its span,
     /// and above V1 when V1 has clips (made if needed), never rippling.
     /// Sound alone goes on a new audio
@@ -190,19 +133,7 @@ pub enum EditCommand {
     /// with `to_edit` the edit nearest `at` (within 5 frames), or `at`. The
     /// marks clear after the edit. Returns the clip and its track.
     #[serde(rename = "edit.place_on_top")]
-    EditPlaceOnTop {
-        #[serde(flatten)]
-        source: SourceParams,
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        /// `false` ignores the timeline In/Out.
-        #[serde(default = "yes")]
-        use_marks: bool,
-        /// With no marks, line up with the edit nearest `at` when it is
-        /// within 5 frames (Place On Top on the Cut page).
-        #[serde(default)]
-        to_edit: bool,
-    },
+    EditPlaceOnTop(EditPlaceOnTop),
     /// Close Up: a copy of the top enabled clip at a frame, in sync and
     /// with no sound, on the first video track above every clip in its
     /// span (made if needed, with one new audio track for each new video
@@ -247,27 +178,7 @@ pub enum EditCommand {
     /// clip counts by its own start timecode, as the source and on the
     /// timeline.
     #[serde(rename = "edit.source_overwrite")]
-    EditSourceOverwrite {
-        #[serde(flatten)]
-        source: SourceParams,
-        /// The playhead. An edit with no marks reads it. With source marks, a
-        /// playhead at or past the timeline's end lets the marks pass the end
-        /// of every clip.
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        /// Line up by the file's synced group in place of the timecode. Only
-        /// clips of that group count as the reference.
-        #[serde(default)]
-        group: bool,
-        /// Keep the timeline marks, for the next file of an `apply`.
-        #[serde(default)]
-        keep_marks: bool,
-        /// Line up as the Multi Source viewer does. It needs `range`. The
-        /// reference is the clip at `at` that shows part of `range`, else the
-        /// first clip that does. The playhead goes to the clip's end.
-        #[serde(default)]
-        grid: bool,
-    },
+    EditSourceOverwrite(EditSourceOverwrite),
     /// Split at one or more frames (Ctrl+\).
     #[serde(rename = "edit.split")]
     EditSplit {
@@ -311,86 +222,20 @@ pub enum EditCommand {
     /// that is the same as the one it replaces but for its length keeps its
     /// curve, with the frames of the keys scaled to the new length.
     #[serde(rename = "edit.dissolve")]
-    EditDissolve {
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        #[serde(default)]
-        track: Option<String>,
-        /// The selected clips (Ctrl+T): a dissolve on each of their edges
-        /// instead, on their own tracks.
-        #[serde(default)]
-        clips: Vec<ClipRef>,
-        #[serde(default)]
-        length: Option<TimeSpec>,
-        #[serde(default)]
-        align: Align,
-        /// Frames before the edit, with `after`, instead of `length` and
-        /// `align`.
-        #[serde(default)]
-        before: Option<TimeSpec>,
-        /// Frames after the edit, with `before`.
-        #[serde(default)]
-        after: Option<TimeSpec>,
-        #[serde(default = "yes")]
-        picture: bool,
-        #[serde(default = "yes")]
-        sound: bool,
-        #[serde(default)]
-        all: bool,
-        /// A cross dissolve, a dip to color, an edge wipe, a smooth cut, a
-        /// push or a slide.
-        /// Left out, a cross dissolve.
-        #[serde(default, skip_serializing_if = "PictureTransition::is_dissolve")]
-        transition: PictureTransition,
-        /// Cross Fade +3 dB, -3 dB or 0 dB, with optional independent `fade_in`
-        /// and `fade_out` curves. Left out: Cross Fade +3 dB, or 0 dB with a
-        /// smooth cut.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        audio_transition: Option<AudioTransition>,
-        /// Download the model of the Process of a smooth cut, if this
-        /// computer doesn't have it yet, checked against its SHA-256.
-        /// Without it, an export asks for it.
-        #[serde(default)]
-        download: bool,
-    },
+    EditDissolve(EditDissolve),
     /// Sets the type of a transition on the edit of `track` nearest `at`
     /// (default: the playhead). The length stays. Give `transition` for a
     /// picture transition (`track` default V1) or `audio_transition` for a
     /// sound cross fade (`track` default the first audio track).
     #[serde(rename = "edit.transition")]
-    EditTransition {
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        #[serde(default)]
-        track: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        transition: Option<PictureTransition>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        audio_transition: Option<AudioTransition>,
-        /// Download the model of the Process of a smooth cut, if this
-        /// computer doesn't have it yet, checked against its SHA-256.
-        /// Without it, an export asks for it.
-        #[serde(default)]
-        download: bool,
-    },
+    EditTransition(EditTransition),
     /// The Cut button (decision D50): the edit of `track` (default V1)
     /// nearest `at` (default: the playhead) becomes a cut again, its
     /// transitions gone, those of its clips' sounds too. `picture` or
     /// `sound` false keeps those. `all`: every transition of the track
     /// (Clear Transition from All Edits).
     #[serde(rename = "edit.remove_transition")]
-    EditRemoveTransition {
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        #[serde(default)]
-        track: Option<String>,
-        #[serde(default = "yes")]
-        picture: bool,
-        #[serde(default = "yes")]
-        sound: bool,
-        #[serde(default)]
-        all: bool,
-    },
+    EditRemoveTransition(EditRemoveTransition),
     /// Delete clips. On V1 it ripples unless `lift`: V1 closes the part
     /// of the gap that is empty on every track, and the clips after it
     /// follow. Elsewhere gaps close only where V1 has nothing. When a
@@ -420,23 +265,7 @@ pub enum EditCommand {
     /// the new `playhead`. When the timeline In and Out mark the range, they
     /// are cleared.
     #[serde(rename = "edit.delete_range")]
-    EditDeleteRange {
-        range: RangeSpec,
-        #[serde(default)]
-        lift: bool,
-        /// Ripple whatever Ripple On is, as Delete on the Edit page does.
-        /// With `lift`, a gap is left.
-        #[serde(default)]
-        across: bool,
-        /// Limit the edit to unlocked tracks with Auto Select on (or Sync Lock
-        /// on too when rippling).
-        #[serde(default)]
-        auto_select: bool,
-        /// The track of a selected gap on the Edit page. That track and each
-        /// unlocked track with Sync Lock on ripple.
-        #[serde(default)]
-        track: Option<String>,
-    },
+    EditDeleteRange(EditDeleteRange),
     /// Delete multiple timeline ranges in one undoable edit (right-to-left).
     /// Coalesces overlapping ranges and ripples unless `lift` or Ripple On
     /// is off. When any ripple moves the playhead, returns the new
@@ -463,7 +292,7 @@ pub enum EditCommand {
     /// a clip after it.
     #[serde(rename = "edit.ripple_gap")]
     EditRippleGap {
-        track: String,
+        track: TrackRef,
         at: TimeSpec,
         edge: Edge,
         by: TimeSpec,
@@ -484,24 +313,7 @@ pub enum EditCommand {
     /// stops where the first linked clip comes to frame 0. An insert on V1
     /// cuts that clip there, and `to` is where its first picture starts.
     #[serde(rename = "edit.move")]
-    EditMove {
-        clips: OneOrMany<ClipRef>,
-        to: TimeSpec,
-        #[serde(default = "insert_mode")]
-        mode: MoveMode,
-        #[serde(default)]
-        track: Option<String>,
-        /// Act on these clips alone, not on the clips linked to them
-        /// (Linked Selection off). The clips stay in their link groups.
-        #[serde(default)]
-        alone: bool,
-        /// Only with the `overwrite` mode. Keep the gaps whatever Ripple On is,
-        /// as on the Edit page: V1 does not close where the clips were, and
-        /// they go to `to` also past the end of V1. Only these clips and
-        /// their linked clips move: cues and the clips of other tracks stay.
-        #[serde(default)]
-        gap: bool,
-    },
+    EditMove(EditMove),
     /// Nudge clips `by` frames (`.` and `,`). Each clip writes over what
     /// it moves into, and leaves a gap where it was. The other clips of
     /// its track do not move. No clip moves before frame 0. With
@@ -545,41 +357,7 @@ pub enum EditCommand {
     EditFlattenLayers {},
     /// Resize a clip edge `by` frames (positive = later) or `to` a frame.
     #[serde(rename = "edit.trim")]
-    EditTrim {
-        clip: ClipRef,
-        edge: Edge,
-        #[serde(default)]
-        by: Option<TimeSpec>,
-        #[serde(default)]
-        to: Option<TimeSpec>,
-        /// Override Ripple On for this trim.
-        #[serde(default)]
-        ripple: Option<bool>,
-        /// Act on these clips alone, not on the clips linked to them
-        /// (Linked Selection off). The clips stay in their link groups.
-        #[serde(default)]
-        alone: bool,
-        /// Ripple each unlocked track that has a trimmed clip or Sync Lock,
-        /// whatever Ripple On is. Each track loses the frames that the trim
-        /// takes out, or gets the room that it adds, at the edge of its own
-        /// trimmed clip. Another track does it at an edit within 1 second of
-        /// the old Out or In of `clip`: the last edit at or before it, else
-        /// the first edit after it. For a shorter Out, an edit with fewer
-        /// frames before it than the trim does not count. Without such an
-        /// edit, it does it at the trim point, and a clip across those
-        /// frames is cut. Not with `ripple` false.
-        #[serde(default)]
-        across: bool,
-        /// With `across`: more clip edges at the same frame that trim in
-        /// the same ripple. The clips after each edge move as the clips
-        /// after `clip` do.
-        #[serde(default)]
-        with: Vec<TrimEdge>,
-        /// On an audio track, a clip that the trim covers goes whole to a
-        /// layer above, and is not cut (Layered Audio Editing).
-        #[serde(default)]
-        layered: bool,
-    },
+    EditTrim(EditTrim),
     /// Roll the edit at a clip's edge. With a gap at that edge, the edge of
     /// the clip and of its linked clips moves, and the gap changes. It stops
     /// one frame short of the next clip.
@@ -617,22 +395,7 @@ pub enum EditCommand {
     /// with no sound. The media of a take has each audio stream and channel
     /// that its sound clips use. Returns its number as `take`.
     #[serde(rename = "take.add")]
-    TakeAdd {
-        clip: ClipRef,
-        /// Media id (`m1`). Not with `compound` or `timeline`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        media: Option<MediaId>,
-        /// A compound clip of the Media Pool, by id or name.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        compound: Option<String>,
-        /// A timeline of the Media Pool, by id or name.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        timeline: Option<String>,
-        /// The part of the source, as TimeSpecs from its start. Left out:
-        /// its marks, else all of it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        range: Option<RangeSpec>,
-    },
+    TakeAdd(TakeAdd),
     /// Use a take of a take selector. The clip keeps its settings, grade,
     /// effects and clip color, and its linked sound clips follow. The
     /// keyframes keep their place in the take selector. With
@@ -684,21 +447,7 @@ pub enum EditCommand {
     /// A clip on a locked track stays out, whole. `name` is optional.
     /// Returns its clips.
     #[serde(rename = "edit.compound")]
-    EditCompound {
-        clips: OneOrMany<ClipRef>,
-        #[serde(default)]
-        name: Option<String>,
-        /// The bin of its copy in the Media tab. Default: the top level.
-        #[serde(default)]
-        bin: Option<String>,
-        /// Starting timecode of the compound clip. Default: `00:00:00:00`.
-        #[serde(default)]
-        start_tc: Option<TimeSpec>,
-        /// Take these clips alone, not the clips linked to them (Linked
-        /// Selection off).
-        #[serde(default)]
-        alone: bool,
-    },
+    EditCompound(EditCompound),
     /// Convert In and Out to Compound Clip: cuts the clips and the subtitle
     /// cues of every track at the In mark and the Out mark. The cues stay on
     /// their tracks. It makes a compound clip of what is
@@ -761,54 +510,7 @@ pub enum EditCommand {
     /// Returns the parts `removed`, their `frames`, and the number of
     /// `cross_fades` made.
     #[serde(rename = "edit.ripple_delete_silence")]
-    EditRippleDeleteSilence {
-        clips: OneOrMany<ClipRef>,
-        /// Cut exactly these parts and find none: each `start..end`
-        /// (timeline frames, `end` excluded) inside its `clip`, one of
-        /// `clips`, and parts of a clip apart. `detect` and its settings are
-        /// then unused.
-        #[serde(default)]
-        parts: Option<Vec<ClipPart>>,
-        /// What counts as silence.
-        #[serde(default)]
-        detect: Detect,
-        /// Sound below this level (dBFS) is silence (`detect: level`), from
-        /// -100 to 10.
-        #[serde(default = "silence_threshold")]
-        threshold_db: f64,
-        /// Speech probability (0..1) from which a moment is speech
-        /// (`detect: speech`).
-        #[serde(default = "speech_threshold")]
-        speech_threshold: f64,
-        /// Shorter speech doesn't count (`detect: speech`).
-        #[serde(default = "min_speech")]
-        min_speech: TimeSpec,
-        /// Silence kept before each audible part ("pre head"). With
-        /// `detect: level`, from 0 to 60 frames, and none by default. With
-        /// `detect: speech`, 0.15 s by default.
-        #[serde(default)]
-        pre_head: Option<TimeSpec>,
-        /// Silence kept after each audible part ("post tail"). With
-        /// `detect: level`, from 0 to 60 frames, and none by default. With
-        /// `detect: speech`, 0.15 s by default.
-        #[serde(default)]
-        post_tail: Option<TimeSpec>,
-        /// The shortest silence removed ("minimum to trip"). With
-        /// `detect: level`, from 2 to 60 frames, and 30 by default. With
-        /// `detect: speech`, 0.5 s by default.
-        #[serde(default)]
-        min: Option<TimeSpec>,
-        /// Cross Fade Audio: a 2-frame Cross Fade 0 dB on the sound where
-        /// two parts that stay meet after the cut.
-        #[serde(default)]
-        cross_fade: bool,
-        /// `detect: speech` hears with transcribe.cpp's library and Silero VAD:
-        /// download them if this computer doesn't have them yet, each checked
-        /// against its SHA-256. Without it, a missing one is an error that
-        /// says what would be downloaded.
-        #[serde(default)]
-        download: bool,
-    },
+    EditRippleDeleteSilence(EditRippleDeleteSilence),
     /// Ripple Delete Words: take these words out of the timeline. Each is a
     /// `start` and `end` from `analyze.words` (its other fields are
     /// ignored). Touching or overlapping spans are one cut. The spans come
@@ -838,12 +540,7 @@ pub enum EditCommand {
     },
     /// Detect Scene Cuts: split `clips` where their shots change.
     #[serde(rename = "edit.detect_scene_cuts")]
-    EditDetectSceneCuts {
-        clips: OneOrMany<ClipRef>,
-        /// Scene score (0..100) from which a frame starts a new shot.
-        #[serde(default = "scene_threshold")]
-        threshold: f64,
-    },
+    EditDetectSceneCuts(EditDetectSceneCuts),
     /// Audio-only roll at a clip's edge (J/L cut). With a gap or a clip with
     /// no sound on one side, only the sound on the other side moves. It stops
     /// at the media's ends, at the nearest sound on the track and at the
@@ -883,23 +580,7 @@ pub enum EditCommand {
     },
     /// Move clips' head or tail to `at` (Trim Start/End to Playhead).
     #[serde(rename = "edit.trim_to_playhead")]
-    EditTrimToPlayhead {
-        edge: Edge,
-        at: TimeSpec,
-        #[serde(default)]
-        clips: Vec<ClipRef>,
-        #[serde(default)]
-        ripple: Option<bool>,
-        /// As Trim Start and Trim End on the Edit page. Without `clips`, the
-        /// clips under `at` on each unlocked track with Auto Select on. With
-        /// `ripple`, each unlocked track with Sync Lock on moves too. When
-        /// the edges are at different frames, the clip of the lowest video
-        /// track ripples, and the others are trimmed first with no ripple.
-        /// A track with no trimmed clip moves at an edit within 1 second of
-        /// the old edge, as with `edit.trim`.
-        #[serde(default)]
-        across: bool,
-    },
+    EditTrimToPlayhead(EditTrimToPlayhead),
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
     /// Playhead), as `edit.roll` does. Without `clips`, the clip under `at`
     /// on each unlocked track. For the tail, a clip that ends at `at` counts
@@ -924,20 +605,7 @@ pub enum EditCommand {
     /// Without ripple, a longer clip writes over the next clip, and a
     /// shorter one leaves a gap.
     #[serde(rename = "edit.change_duration")]
-    EditChangeDuration {
-        clips: OneOrMany<ClipRef>,
-        duration: TimeSpec,
-        #[serde(default)]
-        ripple: Option<bool>,
-        /// Extend Beyond Clip Length: the rest of a duration longer than the
-        /// media becomes a gap after the clip, where the edit ripples.
-        #[serde(default)]
-        extend: bool,
-        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
-        /// does on the Edit page.
-        #[serde(default)]
-        across: bool,
-    },
+    EditChangeDuration(EditChangeDuration),
     /// Change Clip Speed (R; decision D48): each clip plays at `speed`
     /// (2.0 twice as fast, 0.5 half, -1.0 backward, 0 a freeze frame). With
     /// ripple (Ripple On unless overridden) it keeps its source and its
@@ -945,43 +613,11 @@ pub enum EditCommand {
     /// A freeze holds the frame at `at` (the playhead) when it is over the
     /// clip, else its first.
     #[serde(rename = "edit.change_speed")]
-    EditChangeSpeed {
-        clips: OneOrMany<ClipRef>,
-        speed: f64,
-        #[serde(default)]
-        ripple: Option<bool>,
-        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
-        /// does on the Edit page.
-        #[serde(default)]
-        across: bool,
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        /// Where the Transform, Crop and Composite keyframes go. Default:
-        /// `maintain`.
-        #[serde(default)]
-        keyframes: KeyTiming,
-        /// Download the model of the Retime Process that the clips then use,
-        /// if this computer doesn't have it yet, checked against its SHA-256.
-        /// Without it, an export asks for it.
-        #[serde(default)]
-        download: bool,
-    },
+    EditChangeSpeed(EditChangeSpeed),
     /// Rate-stretch a clip by dragging its `head` or `tail` edge to `to`,
     /// keeping the same source frames played at an adjusted speed.
     #[serde(rename = "edit.rate_stretch")]
-    EditRateStretch {
-        clip: ClipRef,
-        edge: Edge,
-        to: TimeSpec,
-        #[serde(default)]
-        ripple: Option<bool>,
-        #[serde(default)]
-        across: bool,
-        #[serde(default)]
-        keyframes: KeyTiming,
-        #[serde(default)]
-        alone: bool,
-    },
+    EditRateStretch(EditRateStretch),
     /// Set the speed of the section under `at` (the playhead) in each clip:
     /// 2.0 twice as fast, 0.5 half. The section keeps its source frames, and
     /// the sections after it move. With ripple (Ripple On unless overridden)
@@ -996,29 +632,7 @@ pub enum EditCommand {
     /// frame. The length stays, and later clips stay. With `at` before the
     /// clip, or on a clip with speed keyframes, such a speed fails.
     #[serde(rename = "speed.set")]
-    SpeedSet {
-        clips: OneOrMany<ClipRef>,
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        speed: f64,
-        #[serde(default)]
-        ripple: Option<bool>,
-        /// The clip's length follows the change, as with ripple, and the
-        /// later clips stay: a longer clip writes over the next clip, and a
-        /// shorter one leaves a gap (the Selection tool on the Edit page).
-        /// Not with `ripple` true.
-        #[serde(default)]
-        overwrite: bool,
-        /// Ripple each unlocked track with Sync Lock on, as a Trim tool drag
-        /// does on the Edit page. Not with `overwrite`.
-        #[serde(default)]
-        across: bool,
-        /// Download the model of the Retime Process that the clips then use,
-        /// if this computer doesn't have it yet, checked against its SHA-256.
-        /// Without it, an export asks for it.
-        #[serde(default)]
-        download: bool,
-    },
+    SpeedSet(SpeedSet),
     /// Freeze the frame at `at` (the playhead) in each clip for 2 seconds:
     /// a freeze section between two new speed keyframes. With ripple (Ripple On
     /// unless overridden) the clip grows by 2 seconds and later clips follow;
@@ -1042,13 +656,7 @@ pub enum EditCommand {
     /// speeds. The speed keyframes and the clip's length stay. A freeze
     /// frame has no direction.
     #[serde(rename = "speed.reverse")]
-    SpeedReverse {
-        clips: OneOrMany<ClipRef>,
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        #[serde(default = "yes")]
-        backward: bool,
-    },
+    SpeedReverse(SpeedReverse),
     /// Ease the speed changes of the section under `at` (the playhead) in
     /// each clip: `ease_in` at the speed keyframe where it starts,
     /// `ease_out` at the one where it ends, `ease_in_out` at both and
@@ -1100,26 +708,14 @@ pub enum EditCommand {
     /// With `timeline`, copies from that project timeline (id or name)
     /// without switching the open timeline.
     #[serde(rename = "edit.copy")]
-    EditCopy {
-        #[serde(default)]
-        clips: Option<OneOrMany<ClipRef>>,
-        #[serde(default)]
-        range: Option<RangeSpec>,
-        #[serde(default)]
-        cues: Option<OneOrMany<CueRef>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        timeline: Option<String>,
-        /// With `range`: take only unlocked tracks whose Auto Select is on.
-        #[serde(default)]
-        auto_select: bool,
-    },
+    EditCopy(EditCopy),
     /// Copy clip segments across multiple timeline ranges into `clips`,
     /// ready for `edit.paste` and the GUI clipboard.
     #[serde(rename = "edit.copy_ranges")]
     EditCopyRanges {
         ranges: Vec<RangeSpec>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        timeline: Option<String>,
+        timeline: Option<TimelineRef>,
         #[serde(default)]
         auto_select: bool,
     },
@@ -1132,27 +728,7 @@ pub enum EditCommand {
     /// `cues` instead (`q3`, or `S1@15s`): copy those cues with their subtitle
     /// tracks, as `cues`, then delete them and leave a gap.
     #[serde(rename = "edit.cut")]
-    EditCut {
-        #[serde(default)]
-        clips: Option<OneOrMany<ClipRef>>,
-        #[serde(default)]
-        range: Option<RangeSpec>,
-        #[serde(default)]
-        ranges: Option<Vec<RangeSpec>>,
-        #[serde(default)]
-        cues: Option<OneOrMany<CueRef>>,
-        /// With `clips`: leave a gap, with no ripple (Ctrl+X on the Edit
-        /// page).
-        #[serde(default)]
-        lift: bool,
-        /// With `clips` or `range`: ripple the tracks as `edit.delete` with
-        /// `across` does (Ripple Cut on the Edit page).
-        #[serde(default)]
-        across: bool,
-        /// With `range`: copy only unlocked tracks whose Auto Select is on.
-        #[serde(default)]
-        auto_select: bool,
-    },
+    EditCut(EditCut),
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
     /// and a clip from V1, V1 opens at `at` and the other tracks follow it
@@ -1167,107 +743,16 @@ pub enum EditCommand {
     /// whose destination is on, else on a new subtitle track. A pasted cue
     /// overwrites the cues it covers.
     #[serde(rename = "edit.paste")]
-    EditPaste {
-        #[serde(default)]
-        clips: Option<Vec<TrackClip>>,
-        /// Compound definitions used by `clips`, as `edit.copy` and `edit.cut`
-        /// give them. Missing definitions are restored as removed from the Media tab.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        compounds: Vec<vidcut_project::model::NamedCompound>,
-        #[serde(default)]
-        cues: Option<Vec<vidcut_project::model::TrackCue>>,
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        #[serde(default)]
-        insert: bool,
-        /// With `insert` and no clip from V1: every unlocked track opens at
-        /// `at` to make room, instead of an overwrite (Paste in the
-        /// Transcription window).
-        #[serde(default)]
-        all_tracks: bool,
-        /// On an audio track, put each clip on a layer above the clips
-        /// that it covers, which stay whole (Layered Audio Editing).
-        #[serde(default)]
-        layered: bool,
-        /// With `insert`: open each unlocked track that takes a pasted clip,
-        /// or has Auto Select or Sync Lock on, at `at`, by the length of the
-        /// clips (Paste Insert on the Edit page). Without `insert` or with
-        /// `across`: with Auto Select off on a track, the clips of its kind go
-        /// to the lowest track of that kind with Auto Select on, or to a new
-        /// track.
-        #[serde(default)]
-        across: bool,
-        /// Paste only this much of the clips, from their start (Paste over
-        /// selected words in the Transcription window).
-        #[serde(default)]
-        duration: Option<TimeSpec>,
-        /// Clear the timeline In and Out in the same step, as Paste in the
-        /// Transcription window on the Edit page does.
-        #[serde(default)]
-        clear_marks: bool,
-        /// The frame rate of the timeline they were copied from, as
-        /// `edit.copy` gives it. At another rate than this timeline's, their
-        /// frames are counted again by time. Default: this timeline's rate.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fps: Option<Rational>,
-        /// Keep each clip on the track named in `clips` instead of moving it to
-        /// an Auto Select track.
-        #[serde(default)]
-        exact_tracks: bool,
-    },
+    EditPaste(EditPaste),
     /// Add an effect to the inserts of the Mixer strip of an audio track or
     /// bus, with its usual values and its switch on. A strip has 6 inserts at
     /// most.
     #[serde(rename = "insert.add")]
-    InsertAdd {
-        /// The audio track (`A1`) or bus (`B1`).
-        track: crate::TrackOrBusRef,
-        /// The effect.
-        effect: vidcut_project::model::InsertEffect,
-        /// The catalog id or name of an audio plugin when `effect` is
-        /// `plugin`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        plugin: Option<String>,
-        /// The format of the audio plugin (`vst3`, `au` or `clap`) to
-        /// disambiguate or add an uninstalled plugin by id.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        format: Option<vidcut_project::model::PluginFormat>,
-        /// Optional display name when adding an uninstalled plugin by id.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        /// The number of the new insert, from 1. The inserts from there on
-        /// move down by one. Left out, after the last.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<usize>,
-    },
+    InsertAdd(InsertAdd),
     /// Change an insert of an audio track or bus: its switch, its settings, or
     /// its effect.
     #[serde(rename = "insert.set")]
-    InsertSet {
-        /// The audio track (`A1`) or bus (`B1`).
-        track: crate::TrackOrBusRef,
-        /// The number of the insert, from 1.
-        insert: usize,
-        /// The switch. Off keeps the settings, and the sound passes as it
-        /// is.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        on: Option<bool>,
-        /// Replace the effect with this one, with its usual values.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        effect: Option<vidcut_project::model::InsertEffect>,
-        /// The settings of a Noise Reduction insert: each field given
-        /// replaces its own.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        noise_reduction: Option<NoiseReductionSet>,
-        /// The settings of a Reverb insert: each field given replaces its
-        /// own. A track of more than 2 channels takes no Reverb.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        reverb: Option<ReverbSet>,
-        /// The settings of an audio plugin insert: each field given
-        /// replaces its own.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        plugin: Option<Box<AudioPluginSet>>,
-    },
+    InsertSet(InsertSet),
     /// Remove an insert of an audio track or bus. The inserts after it move up
     /// by one.
     #[serde(rename = "insert.remove")]
@@ -1280,170 +765,12 @@ pub enum EditCommand {
     /// Move an insert to another place on its strip, or to another strip of
     /// the same kind (track to track, or bus to bus), with its settings.
     #[serde(rename = "insert.move")]
-    InsertMove {
-        /// The audio track (`A1`) or bus (`B1`).
-        track: crate::TrackOrBusRef,
-        /// The number of the insert, from 1.
-        insert: usize,
-        /// The track (`A2`) or bus (`B2`) that it goes to. Must match the
-        /// kind of `track`. Left out, its own strip.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to_track: Option<crate::TrackOrBusRef>,
-        /// The number that it takes there, from 1. Left out, after the
-        /// last.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<usize>,
-        /// Keep the insert where it is, and put a copy at the new place.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        copy: bool,
-    },
+    InsertMove(InsertMove),
     /// Enable/disable video (D), mute, gain (dB, -100..30), pan, equalizer, Dialogue Leveler, compressor, Noise Reduction,
     /// Reverb, fades, name, Clip Color, Voice Isolation, Retime Process, Render Cache and Elastic Wave. The sound
     /// settings of a picture clip go to its linked sound clips.
     #[serde(rename = "clip.set")]
-    ClipSet {
-        clips: OneOrMany<ClipRef>,
-        #[serde(default)]
-        enabled: Option<bool>,
-        #[serde(default)]
-        muted: Option<bool>,
-        /// The volume. A clip with volume keyframes gets it as a keyframe
-        /// at `at`, also outside the clip (decision D82).
-        #[serde(default)]
-        gain_db: Option<f64>,
-        /// Added to the volume, in dB (Increase and Decrease Audio Level).
-        /// The volume stops at -100 and +30 dB. On a clip with volume
-        /// keyframes, each keyframe goes up or down by it. A clip with no
-        /// sound is left as it is. Not with `gain_db`.
-        #[serde(default)]
-        gain_by: Option<f64>,
-        /// The pan, from -100 (all the way left) to 100 (all the way right).
-        /// 0 is the middle. A value past an end is set to that end. A clip
-        /// with pan keyframes gets it as a keyframe at `at`, also outside
-        /// the clip.
-        #[serde(default)]
-        pan: Option<f64>,
-        /// The switch of the pan. Off keeps the pan, and the sound plays as
-        /// at 0. On brings the pan back.
-        #[serde(default)]
-        pan_on: Option<bool>,
-        /// The equalizer: each field given replaces its own. A clip starts
-        /// with none, and its sound plays as with the equalizer off. `{}`
-        /// puts on a flat one. null makes it off again, with the usual bands.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        equalizer: Option<Option<EqualizerSet>>,
-        /// The Dialogue Leveler: each field given replaces its own, and null
-        /// takes it off with its settings. `{"on": true}` turns it on, and
-        /// `{"on": false}` turns it off and keeps its settings.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        dialogue_leveler: Option<Option<DialogueLevelerSet>>,
-        /// The compressor: each field given replaces its own, and null takes
-        /// it off with its settings. `{}` puts on one with the usual values.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        compressor: Option<Option<CompressorSet>>,
-        /// Noise Reduction: each field given replaces its own, and null takes
-        /// it off with its settings. `{}` puts on one with the usual values.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        noise_reduction: Option<Option<NoiseReductionSet>>,
-        /// The Reverb: each field given replaces its own, and null takes it
-        /// off with its settings. `{}` puts on one with the usual values. A
-        /// clip on a track of more than 2 channels takes no Reverb.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        reverb: Option<Option<ReverbSet>>,
-        /// The fade in at the start of the sound: each field given replaces
-        /// its own, and null takes it off. The fade in and the fade out
-        /// together are not longer than the clip.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        fade_in: Option<Option<SoundFadeSet>>,
-        /// The fade out at the end of the sound, as `fade_in`.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        fade_out: Option<Option<SoundFadeSet>>,
-        /// Where `gain_db` or `pan` goes as a keyframe on clips with volume or
-        /// pan keyframes: the playhead by default.
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        /// Empty string clears the name.
-        #[serde(default)]
-        name: Option<String>,
-        /// Clip Color: orange, apricot, yellow, lime, olive, green, teal,
-        /// navy, blue, purple, violet, pink, tan, beige, brown or
-        /// chocolate. Empty string clears it, and the clip shows its
-        /// media's color.
-        #[serde(default)]
-        color: Option<String>,
-        /// Voice Isolation's Amount, from 0 to 100: that much of the voice
-        /// the model hears in the sound, mixed with the rest of it. At 0 the
-        /// sound equals the source, and the model does not run. Given alone,
-        /// it also turns the switch on. A clip never given a switch or an
-        /// Amount follows its track's. The model runs on this computer and
-        /// is downloaded once, when `download` allows it.
-        #[serde(default)]
-        voice_isolation: Option<f64>,
-        /// Voice Isolation's switch. Off keeps the Amount, and the clip stays
-        /// off when its track has it on. On brings the Amount back. The first
-        /// time on, the Amount is 100.
-        #[serde(default)]
-        voice_isolation_on: Option<bool>,
-        /// Retime Process: how the clips make a frame that falls between two
-        /// of their source frames, at a speed change or where their media's
-        /// frame rate isn't the timeline's. `project` follows the Retime
-        /// Process of the project settings.
-        #[serde(default)]
-        retime: Option<vidcut_project::model::ClipRetime>,
-        /// Render Cache: `auto` follows the mode of the project, and `on`
-        /// renders the clips in both modes. `off` keeps their slow media and
-        /// AI Upscale out of both.
-        #[serde(default)]
-        render_cache: Option<vidcut_project::model::ClipCache>,
-        /// Elastic Wave: how the sound plays the speed keyframes. `off`
-        /// plays the sound at 100%. `voice` is for speech and singing, and
-        /// `general_purpose` for music and effects: both keep the pitch.
-        /// `varispeed` changes the pitch with the speed. A picture clip
-        /// passes it to its linked sound clips.
-        #[serde(default)]
-        elastic_wave: Option<vidcut_project::model::ElasticWave>,
-        /// Audio Channel: the channel of the file, counted from 1 over all
-        /// its audio streams, that a sound clip of one channel plays. It also
-        /// sets each sound clip of one channel of the same file that is
-        /// linked with it.
-        #[serde(default)]
-        channel: Option<u32>,
-        /// Download Voice Isolation's model, or the model of the Retime
-        /// Process that the clips then use, if this computer doesn't have it
-        /// yet, checked against its SHA-256. Without it, a missing Voice
-        /// Isolation model is an error that says what would be downloaded;
-        /// an export asks for the other.
-        #[serde(default)]
-        download: bool,
-    },
+    ClipSet(ClipSet),
     /// Paste Attributes (Alt+V): give `clips` the chosen `attributes` of a
     /// copied clip. `copied` is the clips as `edit.copy` returns them, and
     /// `from` is a clip of the timeline. Default: the GUI's clipboard. The
@@ -1454,28 +781,7 @@ pub enum EditCommand {
     /// can have: a clip with no sound takes no volume, and a clip with no
     /// source takes no speed.
     #[serde(rename = "clip.paste_attributes")]
-    ClipPasteAttributes {
-        clips: OneOrMany<ClipRef>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<ClipRef>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        copied: Option<Vec<vidcut_project::model::TrackClip>>,
-        /// The frame rate that `copied` counts its frames at, as `edit.copy`
-        /// returns it. Default: the rate of the timeline.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fps: Option<Rational>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        flags: Option<Vec<String>>,
-        attributes: Vec<ClipAttribute>,
-        /// Where the keyframes go in each clip. Default: `maintain`.
-        #[serde(default)]
-        keyframes: PasteKeyTiming,
-        /// With `speed`: the length of each clip changes with its speed,
-        /// and the clips after it move (Ripple Sequence). Without, each clip
-        /// keeps its length.
-        #[serde(default)]
-        ripple: bool,
-    },
+    ClipPasteAttributes(ClipPasteAttributes),
     /// Remove Attributes: give the chosen `attributes` of `clips` their
     /// usual values, with no keyframes. The sound attributes of a picture
     /// clip are those of its linked sound clips.
@@ -1543,29 +849,7 @@ pub enum EditCommand {
     /// when the volume stopped at its own limit, and `limited` when the peak
     /// limit stopped it.
     #[serde(rename = "clip.normalize")]
-    ClipNormalize {
-        clips: OneOrMany<ClipRef>,
-        /// What is measured and brought to `target`. Default: `youtube`.
-        #[serde(default)]
-        mode: NormalizeMode,
-        /// The level to reach: LUFS with a loudness mode (-30 to 0), dBFS
-        /// with `sample_peak` and dBTP with `true_peak` (-20 to 0). Default:
-        /// the mode's. A mode with a fixed target takes only that value.
-        #[serde(default)]
-        target: Option<f64>,
-        /// The highest true peak allowed, in dBTP (-20 to 0), for a mode
-        /// that has a peak limit. The volume stops where the peaks reach it,
-        /// even below `target`. Default: the mode's. A fixed limit takes only
-        /// that value.
-        #[serde(default)]
-        peak_limit: Option<f64>,
-        /// Set Level Relative: the clips count as one, so the loudest, with
-        /// its volume, reaches `target`, and every volume changes by the
-        /// same dB. Otherwise (Independent) each clip reaches `target`, and
-        /// a silent clip keeps its volume.
-        #[serde(default)]
-        relative: bool,
-    },
+    ClipNormalize(ClipNormalize),
     /// Add an adjustment clip at `at` on `track` (or the lowest video track
     /// above what is there, or V1 when nothing is there). Returns its clip id.
     /// It takes effects, transform, crop, composite mode, composition and
@@ -1581,7 +865,7 @@ pub enum EditCommand {
         /// Video track id. Default: the lowest free video track above what is
         /// there, or V1.
         #[serde(default)]
-        track: Option<String>,
+        track: Option<TrackTarget>,
         /// On V1 past its end, the clip goes at `at`, and the gap before it
         /// stays, as on the Edit page. Without it, Ripple On puts the clip at
         /// the end of V1.
@@ -1597,83 +881,83 @@ impl Area for EditCommand {
             Self::CompoundClose { .. } => "compound.close",
             Self::CompoundSet { .. } => "compound.set",
             Self::EditAppend { .. } => "edit.append",
-            Self::EditSmartInsert { .. } => "edit.smart_insert",
-            Self::EditInsert { .. } => "edit.insert",
+            Self::EditSmartInsert(_) => "edit.smart_insert",
+            Self::EditInsert(_) => "edit.insert",
             Self::EditFitToFill { .. } => "edit.fit_to_fill",
             Self::EditReplaceClip { .. } => "edit.replace_clip",
-            Self::EditOverwrite { .. } => "edit.overwrite",
-            Self::EditRippleOverwrite { .. } => "edit.ripple_overwrite",
-            Self::EditPlaceOnTop { .. } => "edit.place_on_top",
+            Self::EditOverwrite(_) => "edit.overwrite",
+            Self::EditRippleOverwrite(_) => "edit.ripple_overwrite",
+            Self::EditPlaceOnTop(_) => "edit.place_on_top",
             Self::EditCloseUp { .. } => "edit.close_up",
-            Self::EditSourceOverwrite { .. } => "edit.source_overwrite",
+            Self::EditSourceOverwrite(_) => "edit.source_overwrite",
             Self::EditSplit { .. } => "edit.split",
             Self::EditJoin { .. } => "edit.join",
-            Self::EditDissolve { .. } => "edit.dissolve",
-            Self::EditTransition { .. } => "edit.transition",
-            Self::EditRemoveTransition { .. } => "edit.remove_transition",
+            Self::EditDissolve(_) => "edit.dissolve",
+            Self::EditTransition(_) => "edit.transition",
+            Self::EditRemoveTransition(_) => "edit.remove_transition",
             Self::EditDelete { .. } => "edit.delete",
-            Self::EditDeleteRange { .. } => "edit.delete_range",
+            Self::EditDeleteRange(_) => "edit.delete_range",
             Self::EditDeleteRanges { .. } => "edit.delete_ranges",
             Self::EditCloseGap { .. } => "edit.close_gap",
             Self::EditRippleGap { .. } => "edit.ripple_gap",
             Self::EditDeleteGaps {} => "edit.delete_gaps",
-            Self::EditMove { .. } => "edit.move",
+            Self::EditMove(_) => "edit.move",
             Self::EditNudge { .. } => "edit.nudge",
             Self::EditReplace { .. } => "edit.replace",
             Self::EditRaise { .. } => "edit.raise",
             Self::EditFlattenLayers {} => "edit.flatten_layers",
-            Self::EditTrim { .. } => "edit.trim",
+            Self::EditTrim(_) => "edit.trim",
             Self::EditRoll { .. } => "edit.roll",
             Self::EditSlip { .. } => "edit.slip",
             Self::TakeCreate { .. } => "take.create",
-            Self::TakeAdd { .. } => "take.add",
+            Self::TakeAdd(_) => "take.add",
             Self::TakeSelect { .. } => "take.select",
             Self::TakeRemove { .. } => "take.remove",
             Self::TakeSlip { .. } => "take.slip",
             Self::TakeRipple { .. } => "take.ripple",
             Self::TakeFinalize { .. } => "take.finalize",
-            Self::EditCompound { .. } => "edit.compound",
+            Self::EditCompound(_) => "edit.compound",
             Self::EditCompoundRange { .. } => "edit.compound_range",
             Self::EditDecompose { .. } => "edit.decompose",
             Self::EditSlide { .. } => "edit.slide",
-            Self::EditRippleDeleteSilence { .. } => "edit.ripple_delete_silence",
+            Self::EditRippleDeleteSilence(_) => "edit.ripple_delete_silence",
             Self::EditRippleDeleteWords { .. } => "edit.ripple_delete_words",
-            Self::EditDetectSceneCuts { .. } => "edit.detect_scene_cuts",
+            Self::EditDetectSceneCuts(_) => "edit.detect_scene_cuts",
             Self::EditAudioRoll { .. } => "edit.audio_roll",
             Self::EditResync { .. } => "edit.resync",
-            Self::EditTrimToPlayhead { .. } => "edit.trim_to_playhead",
+            Self::EditTrimToPlayhead(_) => "edit.trim_to_playhead",
             Self::EditRollToPlayhead { .. } => "edit.roll_to_playhead",
-            Self::EditChangeDuration { .. } => "edit.change_duration",
-            Self::EditChangeSpeed { .. } => "edit.change_speed",
-            Self::EditRateStretch { .. } => "edit.rate_stretch",
-            Self::SpeedSet { .. } => "speed.set",
+            Self::EditChangeDuration(_) => "edit.change_duration",
+            Self::EditChangeSpeed(_) => "edit.change_speed",
+            Self::EditRateStretch(_) => "edit.rate_stretch",
+            Self::SpeedSet(_) => "speed.set",
             Self::SpeedFreeze { .. } => "speed.freeze",
-            Self::SpeedReverse { .. } => "speed.reverse",
+            Self::SpeedReverse(_) => "speed.reverse",
             Self::SpeedEase { .. } => "speed.ease",
             Self::SpeedMove { .. } => "speed.move",
             Self::SpeedClear { .. } => "speed.clear",
-            Self::EditCopy { .. } => "edit.copy",
+            Self::EditCopy(_) => "edit.copy",
             Self::EditCopyRanges { .. } => "edit.copy_ranges",
-            Self::EditCut { .. } => "edit.cut",
-            Self::EditPaste { .. } => "edit.paste",
-            Self::InsertAdd { .. } => "insert.add",
-            Self::InsertSet { .. } => "insert.set",
+            Self::EditCut(_) => "edit.cut",
+            Self::EditPaste(_) => "edit.paste",
+            Self::InsertAdd(_) => "insert.add",
+            Self::InsertSet(_) => "insert.set",
             Self::InsertRemove { .. } => "insert.remove",
-            Self::InsertMove { .. } => "insert.move",
-            Self::ClipSet { .. } => "clip.set",
-            Self::ClipPasteAttributes { .. } => "clip.paste_attributes",
+            Self::InsertMove(_) => "insert.move",
+            Self::ClipSet(_) => "clip.set",
+            Self::ClipPasteAttributes(_) => "clip.paste_attributes",
             Self::ClipRemoveAttributes { .. } => "clip.remove_attributes",
             Self::ClipLink { .. } => "clip.link",
             Self::ClipUnlink { .. } => "clip.unlink",
             Self::ClipFadeToPlayhead { .. } => "clip.fade_to_playhead",
             Self::ClipBatchFades { .. } => "clip.batch_fades",
-            Self::ClipNormalize { .. } => "clip.normalize",
+            Self::ClipNormalize(_) => "clip.normalize",
             Self::AdjustmentAdd { .. } => "adjustment.add",
         }
     }
 
     fn reads(&self) -> bool {
-        matches!(self, Self::EditCopy { .. } | Self::EditCopyRanges { .. })
+        matches!(self, Self::EditCopy(_) | Self::EditCopyRanges { .. })
     }
 
     fn clip_ids(&self, out: &mut Vec<ClipId>) {
@@ -1693,15 +977,15 @@ impl Area for EditCommand {
             | Self::EditRoll { clip, .. }
             | Self::EditSlip { clip, .. }
             | Self::TakeCreate { clip }
-            | Self::TakeAdd { clip, .. }
+            | Self::TakeAdd(TakeAdd { clip, .. })
             | Self::TakeSelect { clip, .. }
             | Self::TakeRemove { clip, .. }
             | Self::TakeSlip { clip, .. }
             | Self::TakeRipple { clip, .. }
             | Self::TakeFinalize { clip }
             | Self::EditAudioRoll { clip, .. }
-            | Self::EditRateStretch { clip, .. } => push_clip_ref(clip, out),
-            Self::EditTrim { clip, with, .. } => {
+            | Self::EditRateStretch(EditRateStretch { clip, .. }) => push_clip_ref(clip, out),
+            Self::EditTrim(EditTrim { clip, with, .. }) => {
                 push_clip_ref(clip, out);
                 for edge in with {
                     push_clip_ref(&edge.clip, out);
@@ -1709,32 +993,32 @@ impl Area for EditCommand {
             }
             Self::EditSplit { clips, .. }
             | Self::EditJoin { clips, .. }
-            | Self::EditDissolve { clips, .. }
-            | Self::EditTrimToPlayhead { clips, .. }
+            | Self::EditDissolve(EditDissolve { clips, .. })
+            | Self::EditTrimToPlayhead(EditTrimToPlayhead { clips, .. })
             | Self::EditRollToPlayhead { clips, .. } => push_clip_refs(clips, out),
             Self::EditDelete { clips, .. }
-            | Self::EditMove { clips, .. }
+            | Self::EditMove(EditMove { clips, .. })
             | Self::EditNudge { clips, .. }
-            | Self::EditCompound { clips, .. }
+            | Self::EditCompound(EditCompound { clips, .. })
             | Self::EditDecompose { clips }
             | Self::EditSlide { clips, .. }
-            | Self::EditDetectSceneCuts { clips, .. }
-            | Self::EditChangeDuration { clips, .. }
-            | Self::EditChangeSpeed { clips, .. }
-            | Self::SpeedSet { clips, .. }
+            | Self::EditDetectSceneCuts(EditDetectSceneCuts { clips, .. })
+            | Self::EditChangeDuration(EditChangeDuration { clips, .. })
+            | Self::EditChangeSpeed(EditChangeSpeed { clips, .. })
+            | Self::SpeedSet(SpeedSet { clips, .. })
             | Self::SpeedFreeze { clips, .. }
-            | Self::SpeedReverse { clips, .. }
+            | Self::SpeedReverse(SpeedReverse { clips, .. })
             | Self::SpeedEase { clips, .. }
             | Self::SpeedMove { clips, .. }
             | Self::SpeedClear { clips }
-            | Self::ClipSet { clips, .. }
+            | Self::ClipSet(ClipSet { clips, .. })
             | Self::ClipRemoveAttributes { clips, .. }
             | Self::ClipLink { clips }
             | Self::ClipUnlink { clips }
             | Self::ClipFadeToPlayhead { clips, .. }
             | Self::ClipBatchFades { clips, .. }
-            | Self::ClipNormalize { clips, .. } => push_clip_refs(clips.iter(), out),
-            Self::EditRippleDeleteSilence { clips, parts, .. } => {
+            | Self::ClipNormalize(ClipNormalize { clips, .. }) => push_clip_refs(clips.iter(), out),
+            Self::EditRippleDeleteSilence(EditRippleDeleteSilence { clips, parts, .. }) => {
                 push_clip_refs(clips.iter(), out);
                 if let Some(parts) = parts {
                     for part in parts {
@@ -1742,12 +1026,12 @@ impl Area for EditCommand {
                     }
                 }
             }
-            Self::EditCopy { clips, .. } | Self::EditCut { clips, .. } => {
+            Self::EditCopy(EditCopy { clips, .. }) | Self::EditCut(EditCut { clips, .. }) => {
                 if let Some(clips) = clips {
                     push_clip_refs(clips.iter(), out);
                 }
             }
-            Self::ClipPasteAttributes { clips, from, .. } => {
+            Self::ClipPasteAttributes(ClipPasteAttributes { clips, from, .. }) => {
                 push_clip_refs(clips.iter(), out);
                 if let Some(from) = from {
                     push_clip_ref(from, out);

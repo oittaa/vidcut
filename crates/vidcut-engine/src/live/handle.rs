@@ -107,6 +107,21 @@ impl Engine for Handle {
         self.send_from(command, false, None);
     }
 
+    fn send_drag(&self, command: Envelope) {
+        self.send_from(command, true, None);
+    }
+
+    fn send_answered(&self, command: Envelope) -> Answer {
+        let (tx, rx) = channel();
+        let reply = Reply {
+            tx,
+            cancel: Arc::new(AtomicBool::new(false)),
+            notice: true,
+        };
+        self.send_from(command, false, Some(reply));
+        Answer(rx)
+    }
+
     fn request(&self, method: &str, params: Value) {
         self.request_from(method, params, false, None);
     }

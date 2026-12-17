@@ -34,7 +34,19 @@ fn resolve_track_ref(
 ) -> Result<vidcut_project::model::TrackId> {
     let p = p.ok_or_else(|| Error::invalid("Open a project first"))?;
     match track {
-        vidcut_commands::TrackOrBusRef::Track(name) => resolve_track(p, sheet_id, name),
+        vidcut_commands::TrackOrBusRef::Track(id) => p
+            .tracks(sheet_id)
+            .by_id(*id)
+            .map(|t| t.id)
+            .ok_or_else(|| Error::not_found(format!("no track {id}"))),
+        vidcut_commands::TrackOrBusRef::Name(name) => p
+            .tracks(sheet_id)
+            .by_slot(
+                vidcut_project::model::TrackSlot::parse(name)
+                    .map_err(|_| Error::not_found(format!("no track {name}")))?,
+            )
+            .map(|t| t.id)
+            .ok_or_else(|| Error::not_found(format!("no track {name}"))),
         vidcut_commands::TrackOrBusRef::Bus(id) => Err(Error::not_found(format!("no track {id}"))),
     }
 }
@@ -64,7 +76,7 @@ pub(super) fn inspector_track_target(
 ) -> Result<Option<vidcut_project::model::TrackId>> {
     match track {
         None => Ok(None),
-        Some(vidcut_commands::TrackOrBusRef::Track(s)) if s.is_empty() => Ok(None),
+        Some(vidcut_commands::TrackOrBusRef::Name(s)) if s.is_empty() => Ok(None),
         Some(t) => resolve_track_ref(p, sheet_id, &t).map(Some),
     }
 }
@@ -80,7 +92,7 @@ impl Live {
         let loads = matches!(
             request,
             Request::Window(WindowCommand::PlayerSeek { .. } | WindowCommand::PlayerStep { .. })
-                | Request::Project(ProjectCommand::ProjectOpen { .. })
+                | Request::Project(ProjectCommand::ProjectOpen(_))
         );
         if request.is_live() && !loads && self.timeline_due {
             self.refresh_timeline(None);
@@ -175,7 +187,7 @@ impl Live {
                 Work::Interactive,
                 Box::new(move |_| crate::session::run(None, envelope)),
             ),
-            Request::Project(ProjectCommand::ProjectOpen {
+            Request::Project(ProjectCommand::ProjectOpen(vidcut_commands::ProjectOpen {
                 path,
                 create,
                 force,
@@ -184,7 +196,7 @@ impl Live {
                 width,
                 height,
                 drop_frame,
-            }) => {
+            })) => {
                 let format = crate::session::size(width, height).map(|size| Format {
                     fps,
                     size,
@@ -229,7 +241,7 @@ impl Live {
                         .map(|()| self.state_response()),
                 )
             }
-            Request::Window(WindowCommand::ViewerSet {
+            Request::Window(WindowCommand::ViewerSet(vidcut_commands::ViewerSet {
                 mut mode,
                 display,
                 reset_timer1,
@@ -240,7 +252,7 @@ impl Live {
                 tracks,
                 multicam_grid,
                 multicam_page,
-            }) => {
+            })) => {
                 self.follow_page();
                 if let Some(t) = tracks {
                     self.angle_tracks = t;
@@ -278,14 +290,14 @@ impl Live {
                     }
                 }
             }
-            Request::Window(WindowCommand::ViewerMarksSet {
+            Request::Window(WindowCommand::ViewerMarksSet(vidcut_commands::ViewerMarksSet {
                 mark_in,
                 out,
                 duration,
                 ripple,
                 slip,
                 alone,
-            }) => {
+            })) => {
                 let marks = (mark_in.as_ref(), out.as_ref(), duration.as_ref());
                 Step::Now(match self.open_timeline_clip().cloned() {
                     Some(t) => self.trim_timeline_clip(&t, marks, (ripple, slip, alone)),
@@ -305,7 +317,7 @@ impl Live {
             Request::Window(WindowCommand::ViewerMarksClear {})
                 if self.open_compound().is_some() =>
             {
-                let compound = self.open_compound().map(|k| k.to_string());
+                let compound = self.open_compound().map(vidcut_commands::TimelineRef::Id);
                 let clear = Request::Media(MediaCommand::MediaMarksClear {
                     media: None,
                     compound,
@@ -317,7 +329,9 @@ impl Live {
             Request::Window(WindowCommand::ViewerMarksClear {})
                 if self.open_source_timeline().is_some() =>
             {
-                let timeline = self.open_source_timeline().map(|t| t.to_string());
+                let timeline = self
+                    .open_source_timeline()
+                    .map(vidcut_commands::TimelineRef::Id);
                 let clear = Request::Media(MediaCommand::MediaMarksClear {
                     media: None,
                     compound: None,
@@ -332,7 +346,7 @@ impl Live {
                 self.dirty = true;
                 Step::Now(Ok(answer(json!(Marks::default()))))
             }
-            Request::Window(WindowCommand::ViewerLoad {
+            Request::Window(WindowCommand::ViewerLoad(vidcut_commands::ViewerLoad {
                 media,
                 clip,
                 compound,
@@ -340,11 +354,11 @@ impl Live {
                 generator,
                 settings,
                 at,
-            }) => match self.viewer_load(
+            })) => match self.viewer_load(
                 media,
                 clip.as_ref(),
-                compound.as_deref(),
-                timeline.as_deref(),
+                compound.as_ref(),
+                timeline.as_ref(),
                 (generator, &settings),
                 at.as_ref(),
             ) {
@@ -437,7 +451,10 @@ impl Live {
                     Err(e) => Step::Now(Err(e.into())),
                 }
             }
-            Request::Window(WindowCommand::PlayerStep { frames, viewer }) => {
+            Request::Window(WindowCommand::PlayerStep(vidcut_commands::PlayerStep {
+                frames,
+                viewer,
+            })) => {
                 if let Err(e) = self.use_viewer(viewer) {
                     return Step::Now(Err(e));
                 }
@@ -454,11 +471,23 @@ impl Live {
                 let heard = match &strip {
                     StripRef::Bus(id) => self.player.preview_bus(*id, volume_db),
                     StripRef::Vca(id) => self.preview_vca(*id, volume_db),
-                    StripRef::Track(name) => {
+                    StripRef::Track(id) => {
                         match self
                             .project
                             .as_ref()
-                            .and_then(|o| resolve_track(o.project(), sheet_id, name).ok())
+                            .and_then(|o| o.project().tracks(sheet_id).by_id(*id))
+                            .map(|t| t.id)
+                        {
+                            Some(id) => self.player.preview_fader(id, volume_db),
+                            None => self.player.timeline_playing().then_some(false),
+                        }
+                    }
+                    StripRef::Name(name) => {
+                        let r = vidcut_commands::TrackRef::Name(name.clone());
+                        match self
+                            .project
+                            .as_ref()
+                            .and_then(|o| resolve_track(o.project(), sheet_id, &r).ok())
                         {
                             Some(id) => self.player.preview_fader(id, volume_db),
                             None => self.player.timeline_playing().then_some(false),
@@ -475,7 +504,17 @@ impl Live {
                         StripRef::Vca(id) => {
                             Step::Now(Err(Error::not_found(format!("the timeline has no {id}"))))
                         }
-                        StripRef::Track(name) => Step::Now(Err(Error::media(format!(
+                        StripRef::Track(id) => {
+                            let label = self
+                                .project
+                                .as_ref()
+                                .and_then(|o| o.project().tracks(sheet_id).place_of(*id))
+                                .unwrap_or_else(|| id.to_string());
+                            Step::Now(Err(Error::media(format!(
+                                "{label} has no sound in the timeline's mix"
+                            ))))
+                        }
+                        StripRef::Name(name) => Step::Now(Err(Error::media(format!(
                             "{name} has no sound in the timeline's mix"
                         )))),
                     },
@@ -599,13 +638,13 @@ impl Live {
                 self.player.set_muted(mute);
                 Step::Now(Ok(self.state_response()))
             }
-            Request::Media(MediaCommand::PoolSet {
+            Request::Media(MediaCommand::PoolSet(vidcut_commands::PoolSet {
                 bin,
                 sort,
                 descending,
                 view,
                 search,
-            }) => {
+            })) => {
                 let cards = |mode: PoolMode| mode == PoolMode::Metadata;
                 let tape = bin.is_some()
                     || sort.is_some()
@@ -643,7 +682,7 @@ impl Live {
                 let state = self.renderer.gui_state();
                 Step::Now(Ok(answer(selection_json(&self.selection, state.as_ref()))))
             }
-            Request::Timeline(TimelineCommand::SelectionSet {
+            Request::Timeline(TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
                 clips,
                 cues,
                 media,
@@ -655,7 +694,7 @@ impl Live {
                 add,
                 clear,
                 ranges,
-            }) => {
+            })) => {
                 let mut changes = Vec::new();
                 if clear {
                     changes.push(GuiChange::Deselect);
@@ -786,13 +825,13 @@ impl Live {
                     .collect();
                 Step::Now(Ok(answer(json!(entries))))
             }
-            Request::Window(WindowCommand::GuiWindow {
+            Request::Window(WindowCommand::GuiWindow(vidcut_commands::GuiWindow {
                 size,
                 position,
                 minimized,
                 maximized,
                 fullscreen,
-            }) => {
+            })) => {
                 if let Some([w, h]) = size
                     && !(w >= 320.0 && h >= 240.0 && w <= 16384.0 && h <= 16384.0)
                 {
@@ -818,11 +857,11 @@ impl Live {
                 self.renderer.quit();
                 Step::Now(Ok(answer(Value::Null)))
             }
-            Request::Window(WindowCommand::GuiShow {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: GuiPanel::Inspector,
                 track,
                 ..
-            }) => match inspector_track_target(
+            })) => match inspector_track_target(
                 self.project.as_ref().map(|o| o.project()),
                 sheet_id,
                 track,
@@ -830,11 +869,11 @@ impl Live {
                 Ok(target) => self.gui_change(vec![GuiChange::InspectTrack(target)], |s| json!(s)),
                 Err(e) => Step::Now(Err(e)),
             },
-            Request::Window(WindowCommand::GuiShow {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: GuiPanel::Equalizer,
                 track,
                 ..
-            }) => match track {
+            })) => match track {
                 Some(t) => match resolve_track_ref(
                     self.project.as_ref().map(|o| o.project()),
                     sheet_id,
@@ -845,11 +884,11 @@ impl Live {
                 },
                 None => Step::Now(Err(Error::usage("give the track of the equalizer"))),
             },
-            Request::Window(WindowCommand::GuiShow {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: GuiPanel::Dynamics,
                 track,
                 ..
-            }) => match track {
+            })) => match track {
                 Some(t) => match resolve_bus_or_track_ref(
                     self.project.as_ref().map(|o| o.project()),
                     sheet_id,
@@ -862,11 +901,11 @@ impl Live {
                     "give the track or the bus of the dynamics",
                 ))),
             },
-            Request::Window(WindowCommand::GuiShow {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: GuiPanel::PathSettings,
                 track,
                 ..
-            }) => match track {
+            })) => match track {
                 Some(t) => match resolve_track_ref(
                     self.project.as_ref().map(|o| o.project()),
                     sheet_id,
@@ -877,11 +916,11 @@ impl Live {
                 },
                 None => Step::Now(Err(Error::usage("give the track of Path Settings"))),
             },
-            Request::Window(WindowCommand::GuiShow {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: GuiPanel::BusSends,
                 track,
                 ..
-            }) => match track {
+            })) => match track {
                 Some(t) => match self.project.as_ref().map(|o| o.project()) {
                     Some(p) if !p.compound_path.is_empty() => {
                         Step::Now(Err(Error::invalid("Close the compound clip first")))
@@ -893,11 +932,11 @@ impl Live {
                 },
                 None => Step::Now(Err(Error::usage("give the track or bus of Bus Sends"))),
             },
-            Request::Window(WindowCommand::GuiShow {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: GuiPanel::Pan,
                 track,
                 ..
-            }) => match track {
+            })) => match track {
                 Some(t) => match resolve_bus_or_track_ref(
                     self.project.as_ref().map(|o| o.project()),
                     sheet_id,
@@ -908,11 +947,11 @@ impl Live {
                 },
                 None => Step::Now(Err(Error::usage("give the track or the bus of the pan"))),
             },
-            Request::Window(WindowCommand::GuiShow {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: GuiPanel::DialogueLeveler,
                 track,
                 ..
-            }) => match track {
+            })) => match track {
                 Some(t) => match resolve_track_ref(
                     self.project.as_ref().map(|o| o.project()),
                     sheet_id,
@@ -923,13 +962,13 @@ impl Live {
                 },
                 None => Step::Now(Err(Error::usage("give the track of the Dialogue Leveler"))),
             },
-            Request::Window(WindowCommand::GuiShow {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: GuiPanel::Insert,
                 track,
                 insert,
                 native,
                 ..
-            }) => match (track, insert) {
+            })) => match (track, insert) {
                 (Some(t), Some(n)) => {
                     match resolve_bus_or_track_ref(
                         self.project.as_ref().map(|o| o.project()),
@@ -946,13 +985,13 @@ impl Live {
                     "give the track or bus and the number of the insert",
                 ))),
             },
-            Request::Window(WindowCommand::GuiShow {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: GuiPanel::Plugin,
                 clip,
                 plugin,
                 native,
                 ..
-            }) => match (clip, plugin) {
+            })) => match (clip, plugin) {
                 (Some(c), Some(n)) => match self.clip_of(&c) {
                     Ok(id) => self.gui_change(vec![GuiChange::Plugin(id, n, native)], |s| json!(s)),
                     Err(e) => Step::Now(Err(e)),
@@ -961,7 +1000,7 @@ impl Live {
                     "give the clip and the number of the audio plugin",
                 ))),
             },
-            Request::Window(WindowCommand::GuiShow { panel, .. }) => {
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow { panel, .. })) => {
                 self.gui_change(vec![GuiChange::Show(panel)], |s| json!(s))
             }
             Request::Window(WindowCommand::GuiClose { panel }) => {
@@ -1001,11 +1040,11 @@ impl Live {
                 };
                 self.gui_change(vec![GuiChange::ElasticView(clip)], |s| json!(s))
             }
-            Request::Window(WindowCommand::GuiPage {
+            Request::Window(WindowCommand::GuiPage(vidcut_commands::GuiPage {
                 tracker_height,
                 tracker_zoom,
                 ..
-            }) if [tracker_height, tracker_zoom]
+            })) if [tracker_height, tracker_zoom]
                 .into_iter()
                 .flatten()
                 .any(|v| !(1.0..=TRACKER_SCALE_MOST).contains(&v)) =>
@@ -1014,7 +1053,7 @@ impl Live {
                     "`tracker_height` and `tracker_zoom` are from 1 to {TRACKER_SCALE_MOST}"
                 ))))
             }
-            Request::Window(WindowCommand::GuiPage {
+            Request::Window(WindowCommand::GuiPage(vidcut_commands::GuiPage {
                 page,
                 grade,
                 layer,
@@ -1045,7 +1084,7 @@ impl Live {
                 refresh_queue,
                 reveal_job,
                 group,
-            }) => {
+            })) => {
                 let mut changes: Vec<GuiChange> = (grade.map(GuiChange::Grade).into_iter())
                     .chain(layer.map(GuiChange::Layer))
                     .chain(palette.map(GuiChange::Palette))
@@ -1089,13 +1128,13 @@ impl Live {
                 }
                 self.gui_change(changes, |s| json!(s))
             }
-            Request::Window(WindowCommand::GuiNodes {
+            Request::Window(WindowCommand::GuiNodes(vidcut_commands::GuiNodes {
                 nodes,
                 active,
                 element,
                 path,
                 path_tool,
-            }) => {
+            })) => {
                 let elements = 1..=vidcut_project::model::ShadingElement::ELEMENTS;
                 if element.is_some_and(|e| !elements.contains(&e)) {
                     return Step::Now(Err(Error::usage(
@@ -1120,14 +1159,14 @@ impl Live {
                 let change = GuiChange::Viewers { left, right, shown };
                 self.gui_change(vec![change], |s| json!(s))
             }
-            Request::Window(WindowCommand::GuiGallery {
+            Request::Window(WindowCommand::GuiGallery(vidcut_commands::GuiGallery {
                 album,
                 albums,
                 memories,
                 album_sort,
                 album_sort_order,
                 preview_memory,
-            }) => {
+            })) => {
                 let change = GuiChange::Gallery {
                     album,
                     albums,
@@ -1138,7 +1177,7 @@ impl Live {
                 };
                 self.gui_change(vec![change], |s| json!(s))
             }
-            Request::Window(WindowCommand::GuiWipe {
+            Request::Window(WindowCommand::GuiWipe(vidcut_commands::GuiWipe {
                 on,
                 still,
                 style,
@@ -1146,7 +1185,7 @@ impl Live {
                 position,
                 angle,
                 box_rect,
-            }) => {
+            })) => {
                 if position.is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v)) {
                     return Step::Now(Err(Error::usage("position must be from 0 to 1")));
                 }
@@ -1182,14 +1221,14 @@ impl Live {
                 let time = PageTime { at, fast, speed };
                 self.gui_change(vec![GuiChange::PageTime(time)], |s| json!(s))
             }
-            Request::Window(WindowCommand::GuiKeyframes {
+            Request::Window(WindowCommand::GuiKeyframes(vidcut_commands::GuiKeyframes {
                 tab_filter,
                 tray_filter,
                 params,
                 ruler,
                 legacy_speed_mode,
                 reset,
-            }) => {
+            })) => {
                 let change = GuiChange::Keyframes {
                     tab_filter,
                     tray_filter,
@@ -1267,15 +1306,17 @@ impl Live {
                     Err(e) => Step::Now(Err(e)),
                 }
             }
-            Request::Window(WindowCommand::GuiStackedTimelines {
-                action,
-                pane,
-                tab,
-                timeline,
-                to_pane,
-                to_tab,
-                source,
-            }) => self.gui_change(
+            Request::Window(WindowCommand::GuiStackedTimelines(
+                vidcut_commands::GuiStackedTimelines {
+                    action,
+                    pane,
+                    tab,
+                    timeline,
+                    to_pane,
+                    to_tab,
+                    source,
+                },
+            )) => self.gui_change(
                 vec![GuiChange::StackedTimelines(StackedTimelinesChange {
                     action,
                     pane,
@@ -1630,7 +1671,7 @@ impl Live {
                     })
                 })
             }
-            Request::Project(ProjectCommand::RegistersSave {
+            Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
                 slot,
                 scope,
                 clip,
@@ -1638,7 +1679,7 @@ impl Live {
                 attributes,
                 keyframes,
                 ripple,
-            }) => {
+            })) => {
                 let Some(open) = &self.project else {
                     return Step::Now(Err(no_project()));
                 };
@@ -1698,14 +1739,14 @@ impl Live {
                 r.dry_run = envelope.dry_run;
                 Step::Now(Ok(r))
             }
-            Request::Project(ProjectCommand::RegistersPaste {
+            Request::Project(ProjectCommand::RegistersPaste(vidcut_commands::RegistersPaste {
                 slot,
                 scope,
                 clips,
                 attributes,
                 keyframes,
                 ripple,
-            }) => {
+            })) => {
                 let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
                 let (next, meta) = match crate::registers::paste_envelope(
                     store,
@@ -1727,14 +1768,14 @@ impl Live {
                 });
                 Step::Now(res)
             }
-            Request::Window(WindowCommand::GuiTrimEditor {
+            Request::Window(WindowCommand::GuiTrimEditor(vidcut_commands::GuiTrimEditor {
                 at,
                 track,
                 by,
                 side,
                 transition,
                 close,
-            }) => {
+            })) => {
                 if close {
                     self.renderer.trim_editor(TrimEditor::Close);
                     return Step::Now(Ok(answer(Value::Null)));
@@ -1745,10 +1786,15 @@ impl Live {
                 };
                 let p = open.project();
                 let (track_id, track_name) = match track {
-                    Some(name) => match resolve_track_there(p, sheet_id, &name) {
-                        Ok(id) => (id, name),
+                    Some(r) => match resolve_track_there(p, sheet_id, &r) {
+                        Ok(id) => (
+                            id,
+                            p.tracks(sheet_id)
+                                .place_of(id)
+                                .unwrap_or_else(|| r.to_string()),
+                        ),
                         Err(_) => {
-                            return Step::Now(Err(Error::usage(format!("there is no {name}"))));
+                            return Step::Now(Err(Error::usage(format!("there is no {r}"))));
                         }
                     },
                     None => match p
@@ -1784,13 +1830,13 @@ impl Live {
                 });
                 Step::Now(Ok(answer(Value::Null)))
             }
-            Request::Window(WindowCommand::GuiDynamicTrim {
+            Request::Window(WindowCommand::GuiDynamicTrim(vidcut_commands::GuiDynamicTrim {
                 on,
                 side,
                 mode,
                 run,
                 step,
-            }) => {
+            })) => {
                 if let Some(r) = run
                     && !(-MAX_SPEED..=MAX_SPEED).contains(&r)
                 {
@@ -1857,26 +1903,30 @@ impl Live {
                 | MediaCommand::AnalyzeBlack { .. }
                 | MediaCommand::AnalyzeLoudness { .. }
                 | MediaCommand::AnalyzeDucking { .. }
-                | MediaCommand::AnalyzeWords { media: Some(_), .. }
-                | MediaCommand::AnalyzeWords { clips: Some(_), .. },
+                | MediaCommand::AnalyzeWords(vidcut_commands::AnalyzeWords {
+                    media: Some(_), ..
+                })
+                | MediaCommand::AnalyzeWords(vidcut_commands::AnalyzeWords {
+                    clips: Some(_), ..
+                }),
             ) => self.project_task(envelope, job),
-            Request::Timeline(TimelineCommand::TrackSet {
+            Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
                 duck: Some(Some(_)),
                 ..
-            }) if !envelope.dry_run => {
+            })) if !envelope.dry_run => {
                 self.duck_failed.clear();
                 match self.duck_measure(&envelope) {
                     Some(measure) => Step::Measure(measure, Box::new(envelope), None),
                     None => Step::Now(self.edit(envelope, job.origin)),
                 }
             }
-            Request::Media(MediaCommand::MediaSet {
+            Request::Media(MediaCommand::MediaSet(vidcut_commands::MediaSet {
                 media,
                 upscale,
                 upscaler,
                 download: true,
                 ..
-            }) if !envelope.dry_run
+            })) if !envelope.dry_run
                 && !self
                     .ai_missing(&media.to_vec(), upscale, upscaler)
                     .is_empty() =>
@@ -1932,18 +1982,18 @@ impl Live {
                 };
                 Step::Measure(plain(measure), Box::new(envelope), playhead)
             }
-            Request::Edit(EditCommand::ClipSet {
+            Request::Edit(EditCommand::ClipSet(vidcut_commands::ClipSet {
                 voice_isolation,
                 voice_isolation_on,
                 download: true,
                 ..
-            })
-            | Request::Timeline(TimelineCommand::TrackSet {
+            }))
+            | Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
                 voice_isolation,
                 voice_isolation_on,
                 download: true,
                 ..
-            }) if lookup::isolation_runs(voice_isolation_on, voice_isolation)
+            })) if lookup::isolation_runs(voice_isolation_on, voice_isolation)
                 && !envelope.dry_run
                 && !vidcut_ai::isolate::needed(&dirs::models()).is_empty() =>
             {
@@ -2109,11 +2159,11 @@ impl Live {
                 };
                 Step::Encode(plain(encode), Box::new(envelope), title, "proxy")
             }
-            Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe { .. })
+            Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(_))
             | Request::Media(
                 MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
             )
-            | Request::Sound(SoundCommand::SpeakersMatch { .. }) => {
+            | Request::Sound(SoundCommand::SpeakersMatch(_)) => {
                 let Some(open) = &self.project else {
                     return Step::Now(Err(no_project()));
                 };
@@ -2132,9 +2182,7 @@ impl Live {
                     Request::Media(MediaCommand::MediaTranscribe { .. }) => {
                         ("Transcribe Audio", "transcript")
                     }
-                    Request::Sound(SoundCommand::SpeakersMatch { .. }) => {
-                        ("Match Speakers", "voices")
-                    }
+                    Request::Sound(SoundCommand::SpeakersMatch(_)) => ("Match Speakers", "voices"),
                     _ => ("Create Subtitles from Audio", "subtitles"),
                 };
                 Step::Encode(plain(hear), Box::new(envelope), title.into(), kind)
@@ -2158,8 +2206,11 @@ impl Live {
                     return Step::Now(Err(no_project()));
                 };
                 let mut envelope = envelope;
-                if let Request::Color(ColorCommand::GalleryExport { stills, album, .. }) =
-                    &mut envelope.request
+                if let Request::Color(ColorCommand::GalleryExport(vidcut_commands::GalleryExport {
+                    stills,
+                    album,
+                    ..
+                })) = &mut envelope.request
                     && stills.as_ref().is_none_or(|s| s.to_vec().is_empty())
                     && album.is_none()
                 {
@@ -2176,8 +2227,7 @@ impl Live {
                 )
             }
             Request::Subtitles(
-                SubtitlesCommand::SubtitlesRetime { .. }
-                | SubtitlesCommand::SubtitlesTimeWords { .. },
+                SubtitlesCommand::SubtitlesRetime(_) | SubtitlesCommand::SubtitlesTimeWords(_),
             ) => {
                 let Some(open) = &self.project else {
                     return Step::Now(Err(no_project()));
@@ -2191,11 +2241,10 @@ impl Live {
                     vidcut_core::Editor::new(project, Default::default()).prepare(copy, &env, None)
                 };
                 let (title, kind) = match &envelope.request {
-                    Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords {
-                        cues: Some(_),
-                        ..
-                    }) => ("Update Word Timings", "word_times"),
-                    Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords { .. }) => {
+                    Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(
+                        vidcut_commands::SubtitlesTimeWords { cues: Some(_), .. },
+                    )) => ("Update Word Timings", "word_times"),
+                    Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(_)) => {
                         ("Synchronize Word Timings", "word_times")
                     }
                     _ => ("Re-time Subtitles to Speech", "retime"),
@@ -2234,15 +2283,15 @@ impl Live {
                 }
             }
             Request::Timeline(
-                TimelineCommand::MulticamCreate {
+                TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
                     sync: vidcut_project::model::AngleSync::Sound,
                     rows: None,
                     ..
-                }
-                | TimelineCommand::MulticamClip {
+                })
+                | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
                     sync: vidcut_project::model::AngleSync::Sound,
                     ..
-                }
+                })
                 | TimelineCommand::MulticamLayout {
                     sync: vidcut_project::model::AngleSync::Sound,
                     ..
@@ -2270,11 +2319,13 @@ impl Live {
                     _ => Step::Measure(plain(hear), Box::new(envelope), None),
                 }
             }
-            Request::Timeline(TimelineCommand::TimelineImport {
-                path: Some(path),
-                unpack,
-                ..
-            }) if vidcut_project::lookup::timelines::is_otioz(&path) && !envelope.dry_run => {
+            Request::Timeline(TimelineCommand::TimelineImport(
+                vidcut_commands::TimelineImport {
+                    path: Some(path),
+                    unpack,
+                    ..
+                },
+            )) if vidcut_project::lookup::timelines::is_otioz(&path) && !envelope.dry_run => {
                 let unpack_bundle = move || {
                     use vidcut_core::Env;
                     AvEnv::new()
@@ -2402,9 +2453,11 @@ impl Live {
 
     pub(super) fn tracker_bound(&self, mut envelope: Envelope) -> Envelope {
         let sheet_id = &self.sheet();
-        let Request::Color(ColorCommand::GradeWindowTrackRun {
-            clip, at, finds, ..
-        }) = &mut envelope.request
+        let Request::Color(ColorCommand::GradeWindowTrackRun(
+            vidcut_commands::GradeWindowTrackRun {
+                clip, at, finds, ..
+            },
+        )) = &mut envelope.request
         else {
             return envelope;
         };
@@ -2439,13 +2492,13 @@ impl Live {
     ) -> Result<Response> {
         let sheet_id = &self.sheet();
         match &mut envelope.request {
-            Request::Edit(EditCommand::EditPaste {
+            Request::Edit(EditCommand::EditPaste(vidcut_commands::EditPaste {
                 clips,
                 compounds,
                 cues,
                 fps,
                 ..
-            }) if clips.is_none() && cues.is_none() => match &self.clipboard.held {
+            })) if clips.is_none() && cues.is_none() => match &self.clipboard.held {
                 Held::Clips {
                     clips: copied,
                     compounds: used,
@@ -2459,27 +2512,29 @@ impl Live {
                 Held::Cues(copied) => (*cues, *fps) = copied.parts(),
                 _ => return Err(Error::usage("the clipboard is empty")),
             },
-            Request::Edit(EditCommand::ClipPasteAttributes {
-                from, copied, fps, ..
-            }) if from.is_none() && copied.is_none() => {
+            Request::Edit(EditCommand::ClipPasteAttributes(
+                vidcut_commands::ClipPasteAttributes {
+                    from, copied, fps, ..
+                },
+            )) if from.is_none() && copied.is_none() => {
                 let Held::Clips { clips, .. } = &self.clipboard.held else {
                     return Err(Error::usage("the clipboard has no clip"));
                 };
                 (*copied, *fps) = clips.parts();
             }
             Request::Color(
-                ColorCommand::GalleryApply {
+                ColorCommand::GalleryApply(vidcut_commands::GalleryApply {
                     clips,
                     grade: GradeLevel::Clip,
                     keyframes,
                     ..
-                }
-                | ColorCommand::GalleryMemoryApply {
+                })
+                | ColorCommand::GalleryMemoryApply(vidcut_commands::GalleryMemoryApply {
                     clips,
                     grade: GradeLevel::Clip,
                     keyframes,
                     ..
-                },
+                }),
             ) if clips.is_none() && *keyframes != Some(ApplyKeys::CurrentFrame) => {
                 *clips = Some(self.color_targets(playhead)?);
             }
@@ -2498,9 +2553,11 @@ impl Live {
                 };
                 (*keyframes, *fps) = copied.parts();
             }
-            Request::Sound(SoundCommand::AutomationPaste {
-                automation, fps, ..
-            }) if automation.is_none() => {
+            Request::Sound(SoundCommand::AutomationPaste(vidcut_commands::AutomationPaste {
+                automation,
+                fps,
+                ..
+            })) if automation.is_none() => {
                 let Held::Automation { line, .. } = &self.clipboard.held else {
                     return Err(Error::usage("the clipboard has no automation"));
                 };
@@ -2525,21 +2582,22 @@ impl Live {
                 };
                 (*settings, *fps) = copied.parts();
             }
-            Request::Color(ColorCommand::GradeApply {
+            Request::Color(ColorCommand::GradeApply(vidcut_commands::GradeApply {
                 from: None,
                 prior: None,
                 grade,
                 fps,
                 ..
-            }) if grade.is_none() => {
+            })) if grade.is_none() => {
                 let Some(copied) = &self.clipboard.grade else {
                     return Err(Error::usage("the clipboard has no grade"));
                 };
                 (*grade, *fps) = copied.parts();
             }
-            Request::Color(ColorCommand::GradeWindowPaste { settings, .. })
-                if settings.is_none() =>
-            {
+            Request::Color(ColorCommand::GradeWindowPaste(vidcut_commands::GradeWindowPaste {
+                settings,
+                ..
+            })) if settings.is_none() => {
                 if self.clipboard.window.is_none() {
                     return Err(Error::usage("the clipboard has no window"));
                 }
@@ -2557,14 +2615,14 @@ impl Live {
                     *at = Some(TimeSpec::Frames(self.player.position(SOURCE)));
                 }
             }
-            Request::Media(MediaCommand::MediaMarksSet {
+            Request::Media(MediaCommand::MediaMarksSet(vidcut_commands::MediaMarksSet {
                 media,
                 compound,
                 timeline,
                 mark_in,
                 out,
                 ..
-            }) => {
+            })) => {
                 let shown_compound = compound.as_ref().and_then(|q| {
                     let p = self.project.as_ref()?.project();
                     let id = vidcut_edit::ops::compound::pooled_id(p, q).ok()?;
@@ -2689,16 +2747,18 @@ impl Live {
                     }
                     if matches!(
                         request,
-                        Request::Edit(EditCommand::EditCut {
+                        Request::Edit(EditCommand::EditCut(vidcut_commands::EditCut {
                             ranges: Some(_),
                             ..
-                        })
+                        }))
                     ) && !r.dry_run
                     {
                         self.selection.ranges.clear();
                     }
                 }
-                Request::Edit(EditCommand::EditPaste { cues, .. }) if !r.dry_run => {
+                Request::Edit(EditCommand::EditPaste(vidcut_commands::EditPaste {
+                    cues, ..
+                })) if !r.dry_run => {
                     self.selection.ranges.clear();
                     if cues.is_none()
                         && let Ok(clips) =
@@ -2751,8 +2811,8 @@ impl Live {
             }
             let to = match &request {
                 Request::Project(
-                    ProjectCommand::HistoryUndo { .. }
-                    | ProjectCommand::HistoryRedo { .. }
+                    ProjectCommand::HistoryUndo(_)
+                    | ProjectCommand::HistoryRedo(_)
                     | ProjectCommand::HistoryGo { .. },
                 ) => r.result["playhead"].as_i64(),
                 _ if origin == (Origin::Gui { drag: true }) => None,

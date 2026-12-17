@@ -8,11 +8,11 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::timelines::find;
 use vidcut_project::model::{
     BusOrTrack, ClipId, CompoundTarget, Marks, Played, Project, RenderRange, Settings, TimelineId,
-    TimelineSettings, Track, TrackKind,
+    TimelineRef, TimelineSettings, Track, TrackKind,
 };
 use vidcut_project::time::Rational;
 
-pub fn chosen(p: &Project, timeline: Option<&str>) -> Result<TimelineId> {
+pub fn chosen(p: &Project, timeline: Option<&TimelineRef>) -> Result<TimelineId> {
     match timeline {
         Some(t) => find(p, t),
         None => p
@@ -341,7 +341,7 @@ fn source_for_new(
     })
 }
 
-pub fn open(p: &mut Project, timeline: &str) -> Result<TimelineId> {
+pub fn open(p: &mut Project, timeline: &TimelineRef) -> Result<TimelineId> {
     let id = find(p, timeline)?;
     open_id(p, id)?;
     Ok(id)
@@ -352,7 +352,7 @@ pub fn open_id(p: &mut Project, id: TimelineId) -> Result<()> {
     p.open_timeline(id)
 }
 
-pub fn rename(p: &mut Project, timeline: &str, name: &str) -> Result<()> {
+pub fn rename(p: &mut Project, timeline: &TimelineRef, name: &str) -> Result<()> {
     let id = find(p, timeline)?;
     free_name(p, name, Some(id))?;
     let t = p.timelines.iter_mut().find(|t| t.id == id).expect("found");
@@ -372,7 +372,7 @@ pub(crate) fn copy_name(p: &Project, name: &str) -> String {
         .expect("a free name")
 }
 
-pub fn duplicate(p: &mut Project, timeline: Option<&str>) -> Result<TimelineId> {
+pub fn duplicate(p: &mut Project, timeline: Option<&TimelineRef>) -> Result<TimelineId> {
     let id = chosen(p, timeline)?;
     super::compound::close_all(p)?;
     let source = p.whole_timeline(id).expect("found");
@@ -449,7 +449,7 @@ fn fresh_ids(p: &mut Project, t: &mut vidcut_project::model::Timeline) {
     }
 }
 
-pub fn delete(p: &mut Project, timelines: &[String]) -> Result<Vec<TimelineId>> {
+pub fn delete(p: &mut Project, timelines: &[TimelineRef]) -> Result<Vec<TimelineId>> {
     let ids: Vec<TimelineId> = timelines
         .iter()
         .map(|t| find(p, t))

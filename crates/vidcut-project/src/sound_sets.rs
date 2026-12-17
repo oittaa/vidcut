@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::model::DuckDetect;
+use crate::model::{DuckDetect, TrackOrBusRef, TrackRef};
 
 use crate::patch::given;
 
@@ -19,7 +19,7 @@ crate::patch_struct! {
         /// On or off. Off keeps the settings.
         on: bool,
         /// The audio tracks whose sound dips it (`A2`), never its own.
-        sources: Vec<String>,
+        sources: Vec<TrackRef>,
         /// The Duck Amount: how far it dips, in dB, from 0 to 18.
         amount_db: f64,
         /// How long before a source starts the full dip is reached, in ms,
@@ -139,7 +139,7 @@ crate::patch_struct! {
             deserialize_with = "given",
             skip_serializing_if = "Option::is_none"
         )]
-        source: Option<Option<String>>,
+        source: Option<Option<TrackOrBusRef>>,
     }
 
     /// A change to an Expander or Gate: each field given replaces its own. A

@@ -520,6 +520,646 @@ impl Request {
         self.area().clip_ids(&mut out);
         out
     }
+
+    pub fn check(&self) -> vidcut_base::Result<()> {
+        if let Err(err) = self.serialize(CheckValues) {
+            let method = self.method();
+            return Err(match err {
+                CheckError::NonFinite(n) => Error::usage(format!(
+                    "invalid params for {method}: non-finite number {n}"
+                )),
+                CheckError::TooLarge(n) => Error::usage(format!(
+                    "invalid params for {method}: the number {n} is too large"
+                )),
+                CheckError::Custom(text) => {
+                    if text.starts_with("--set ") || text.starts_with("invalid --set:") {
+                        Error::usage(text)
+                    } else {
+                        Error::usage(format!("invalid params for {method}: {text}"))
+                    }
+                }
+            });
+        }
+        Ok(())
+    }
+
+    pub fn check_and_normalize(&mut self) -> vidcut_base::Result<()> {
+        self.check()?;
+        match self {
+            Self::Export(
+                ExportCommand::ExportPlan(p)
+                | ExportCommand::ExportStart(p)
+                | ExportCommand::RenderAdd(p)
+                | ExportCommand::RenderUpdate { export: p, .. },
+            ) => p.clamp_hdr()?,
+            Self::Project(ProjectCommand::PresetsSave(p)) => {
+                if let Some(v) = p.settings.as_mut().and_then(|s| s.video.as_mut()) {
+                    v.manual_hdr.clamp_in_place()?;
+                }
+                for o in &mut p.set {
+                    o.clamp_hdr()?;
+                }
+            }
+            Self::Project(ProjectCommand::Apply { commands, .. }) => {
+                for c in commands {
+                    c.check_and_normalize()?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+enum CheckError {
+    NonFinite(String),
+    TooLarge(String),
+    Custom(String),
+}
+
+impl std::fmt::Display for CheckError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NonFinite(n) => write!(f, "non-finite number {n}"),
+            Self::TooLarge(n) => write!(f, "the number {n} is too large"),
+            Self::Custom(s) => f.write_str(s),
+        }
+    }
+}
+
+impl std::error::Error for CheckError {}
+
+impl serde::ser::Error for CheckError {
+    fn custom<T: std::fmt::Display>(msg: T) -> Self {
+        Self::Custom(msg.to_string())
+    }
+}
+
+fn check_f64(v: f64) -> Result<(), CheckError> {
+    if !v.is_finite() {
+        return Err(CheckError::NonFinite(v.to_string()));
+    }
+    if v.abs() > MOST_EXACT {
+        return Err(CheckError::TooLarge(v.to_string()));
+    }
+    Ok(())
+}
+
+fn check_int<T: std::fmt::Display>(v: T, as_f64: f64) -> Result<(), CheckError> {
+    if as_f64.abs() > MOST_EXACT {
+        return Err(CheckError::TooLarge(v.to_string()));
+    }
+    Ok(())
+}
+
+struct CheckValues;
+
+impl serde::Serializer for CheckValues {
+    type Ok = ();
+    type Error = CheckError;
+    type SerializeSeq = Self;
+    type SerializeTuple = Self;
+    type SerializeTupleStruct = Self;
+    type SerializeTupleVariant = Self;
+    type SerializeMap = CheckMap;
+    type SerializeStruct = Self;
+    type SerializeStructVariant = Self;
+
+    fn serialize_bool(self, _: bool) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_i8(self, _: i8) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_i16(self, _: i16) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_i32(self, _: i32) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_i64(self, v: i64) -> Result<(), CheckError> {
+        check_int(v, v as f64)
+    }
+
+    fn serialize_i128(self, v: i128) -> Result<(), CheckError> {
+        check_int(v, v as f64)
+    }
+
+    fn serialize_u8(self, _: u8) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_u16(self, _: u16) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_u32(self, _: u32) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_u64(self, v: u64) -> Result<(), CheckError> {
+        check_int(v, v as f64)
+    }
+
+    fn serialize_u128(self, v: u128) -> Result<(), CheckError> {
+        check_int(v, v as f64)
+    }
+
+    fn serialize_f32(self, v: f32) -> Result<(), CheckError> {
+        check_f64(f64::from(v))
+    }
+
+    fn serialize_f64(self, v: f64) -> Result<(), CheckError> {
+        check_f64(v)
+    }
+
+    fn serialize_char(self, _: char) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_str(self, _: &str) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_bytes(self, _: &[u8]) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_none(self) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<(), CheckError> {
+        value.serialize(self)
+    }
+
+    fn serialize_unit(self) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_unit_struct(self, _: &'static str) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_unit_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+    ) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        _: &'static str,
+        value: &T,
+    ) -> Result<(), CheckError> {
+        value.serialize(self)
+    }
+
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        value: &T,
+    ) -> Result<(), CheckError> {
+        value.serialize(self)
+    }
+
+    fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, CheckError> {
+        Ok(self)
+    }
+
+    fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, CheckError> {
+        Ok(self)
+    }
+
+    fn serialize_tuple_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeTupleStruct, CheckError> {
+        Ok(self)
+    }
+
+    fn serialize_tuple_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeTupleVariant, CheckError> {
+        Ok(self)
+    }
+
+    fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, CheckError> {
+        Ok(CheckMap { skip_next: false })
+    }
+
+    fn serialize_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeStruct, CheckError> {
+        Ok(self)
+    }
+
+    fn serialize_struct_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeStructVariant, CheckError> {
+        Ok(self)
+    }
+}
+
+impl serde::ser::SerializeSeq for CheckValues {
+    type Ok = ();
+    type Error = CheckError;
+
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), CheckError> {
+        value.serialize(Self)
+    }
+
+    fn end(self) -> Result<(), CheckError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTuple for CheckValues {
+    type Ok = ();
+    type Error = CheckError;
+
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), CheckError> {
+        value.serialize(Self)
+    }
+
+    fn end(self) -> Result<(), CheckError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTupleStruct for CheckValues {
+    type Ok = ();
+    type Error = CheckError;
+
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), CheckError> {
+        value.serialize(Self)
+    }
+
+    fn end(self) -> Result<(), CheckError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeTupleVariant for CheckValues {
+    type Ok = ();
+    type Error = CheckError;
+
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), CheckError> {
+        value.serialize(Self)
+    }
+
+    fn end(self) -> Result<(), CheckError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeStruct for CheckValues {
+    type Ok = ();
+    type Error = CheckError;
+
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), CheckError> {
+        if matches!(key, "otio" | "kept_otio") {
+            return Ok(());
+        }
+        value.serialize(Self)
+    }
+
+    fn end(self) -> Result<(), CheckError> {
+        Ok(())
+    }
+}
+
+impl serde::ser::SerializeStructVariant for CheckValues {
+    type Ok = ();
+    type Error = CheckError;
+
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), CheckError> {
+        if matches!(key, "otio" | "kept_otio") {
+            return Ok(());
+        }
+        value.serialize(Self)
+    }
+
+    fn end(self) -> Result<(), CheckError> {
+        Ok(())
+    }
+}
+
+struct CheckMap {
+    skip_next: bool,
+}
+
+impl serde::ser::SerializeMap for CheckMap {
+    type Ok = ();
+    type Error = CheckError;
+
+    fn serialize_key<T: ?Sized + Serialize>(&mut self, key: &T) -> Result<(), CheckError> {
+        self.skip_next = key.serialize(IsOtioKey)?;
+        Ok(())
+    }
+
+    fn serialize_value<T: ?Sized + Serialize>(&mut self, value: &T) -> Result<(), CheckError> {
+        let skip = std::mem::replace(&mut self.skip_next, false);
+        if skip {
+            return Ok(());
+        }
+        value.serialize(CheckValues)
+    }
+
+    fn end(self) -> Result<(), CheckError> {
+        Ok(())
+    }
+}
+
+struct IsOtioKey;
+
+struct NoCompoundKey;
+
+impl serde::ser::SerializeSeq for NoCompoundKey {
+    type Ok = bool;
+    type Error = CheckError;
+
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, _: &T) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn end(self) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+}
+
+impl serde::ser::SerializeTuple for NoCompoundKey {
+    type Ok = bool;
+    type Error = CheckError;
+
+    fn serialize_element<T: ?Sized + Serialize>(&mut self, _: &T) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn end(self) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+}
+
+impl serde::ser::SerializeTupleStruct for NoCompoundKey {
+    type Ok = bool;
+    type Error = CheckError;
+
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, _: &T) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn end(self) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+}
+
+impl serde::ser::SerializeTupleVariant for NoCompoundKey {
+    type Ok = bool;
+    type Error = CheckError;
+
+    fn serialize_field<T: ?Sized + Serialize>(&mut self, _: &T) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn end(self) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+}
+
+impl serde::ser::SerializeMap for NoCompoundKey {
+    type Ok = bool;
+    type Error = CheckError;
+
+    fn serialize_key<T: ?Sized + Serialize>(&mut self, _: &T) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn serialize_value<T: ?Sized + Serialize>(&mut self, _: &T) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn end(self) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+}
+
+impl serde::ser::SerializeStruct for NoCompoundKey {
+    type Ok = bool;
+    type Error = CheckError;
+
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        _: &'static str,
+        _: &T,
+    ) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn end(self) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+}
+
+impl serde::ser::SerializeStructVariant for NoCompoundKey {
+    type Ok = bool;
+    type Error = CheckError;
+
+    fn serialize_field<T: ?Sized + Serialize>(
+        &mut self,
+        _: &'static str,
+        _: &T,
+    ) -> Result<(), CheckError> {
+        Ok(())
+    }
+
+    fn end(self) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+}
+
+impl serde::Serializer for IsOtioKey {
+    type Ok = bool;
+    type Error = CheckError;
+    type SerializeSeq = NoCompoundKey;
+    type SerializeTuple = NoCompoundKey;
+    type SerializeTupleStruct = NoCompoundKey;
+    type SerializeTupleVariant = NoCompoundKey;
+    type SerializeMap = NoCompoundKey;
+    type SerializeStruct = NoCompoundKey;
+    type SerializeStructVariant = NoCompoundKey;
+
+    fn serialize_bool(self, _: bool) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_i8(self, _: i8) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_i16(self, _: i16) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_i32(self, _: i32) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_i64(self, _: i64) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_u8(self, _: u8) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_u16(self, _: u16) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_u32(self, _: u32) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_u64(self, _: u64) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_f32(self, _: f32) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_f64(self, _: f64) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_char(self, _: char) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_str(self, v: &str) -> Result<bool, CheckError> {
+        Ok(matches!(v, "otio" | "kept_otio"))
+    }
+
+    fn serialize_bytes(self, _: &[u8]) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_none(self) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_some<T: ?Sized + Serialize>(self, value: &T) -> Result<bool, CheckError> {
+        value.serialize(self)
+    }
+
+    fn serialize_unit(self) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_unit_struct(self, _: &'static str) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_unit_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+    ) -> Result<bool, CheckError> {
+        Ok(false)
+    }
+
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        _: &'static str,
+        value: &T,
+    ) -> Result<bool, CheckError> {
+        value.serialize(self)
+    }
+
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        value: &T,
+    ) -> Result<bool, CheckError> {
+        value.serialize(self)
+    }
+
+    fn serialize_seq(self, _: Option<usize>) -> Result<NoCompoundKey, CheckError> {
+        Ok(NoCompoundKey)
+    }
+
+    fn serialize_tuple(self, _: usize) -> Result<NoCompoundKey, CheckError> {
+        Ok(NoCompoundKey)
+    }
+
+    fn serialize_tuple_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<NoCompoundKey, CheckError> {
+        Ok(NoCompoundKey)
+    }
+
+    fn serialize_tuple_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<NoCompoundKey, CheckError> {
+        Ok(NoCompoundKey)
+    }
+
+    fn serialize_map(self, _: Option<usize>) -> Result<NoCompoundKey, CheckError> {
+        Ok(NoCompoundKey)
+    }
+
+    fn serialize_struct(self, _: &'static str, _: usize) -> Result<NoCompoundKey, CheckError> {
+        Ok(NoCompoundKey)
+    }
+
+    fn serialize_struct_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<NoCompoundKey, CheckError> {
+        Ok(NoCompoundKey)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

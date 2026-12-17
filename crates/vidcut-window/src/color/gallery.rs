@@ -1759,14 +1759,12 @@ impl Workspace {
                 for s in stills {
                     let mut q = (**p).clone();
                     q.stills = [s.clone()].into();
-                    let apply = Request::Color(ColorCommand::GalleryApply {
-                        still: s.id,
-                        clips: Some(OneOrMany::One(ClipRef::Id(cur))),
-                        grade: GradeLevel::Clip,
-                        layer: None,
-                        keyframes: Some(ApplyKeys::None),
-                        at: None,
-                    });
+                    let apply =
+                        Request::Color(ColorCommand::GalleryApply(vidcut_commands::GalleryApply {
+                            clips: Some(OneOrMany::One(ClipRef::Id(cur))),
+                            keyframes: Some(ApplyKeys::None),
+                            ..vidcut_commands::GalleryApply::new(s.id)
+                        }));
                     let _ = bridge::ask().preview(&mut q, &[apply]);
                     let name = match s.label.is_empty() {
                         true => s.id.to_string(),
@@ -1892,18 +1890,16 @@ fn ungraded_original(p: &Project, sheet_id: &SheetId, cur: ClipId) -> Project {
 }
 
 fn whole_grade(clip: Option<ClipId>, grade: Grade) -> Request {
-    Request::Color(ColorCommand::GradeApply {
-        from: None,
-        prior: None,
+    Request::Color(ColorCommand::GradeApply(vidcut_commands::GradeApply {
         grade: Some(grade),
-        fps: None,
         level: match clip {
             Some(_) => GradeLevel::Clip,
             None => GradeLevel::Timeline,
         },
         clips: clip.map(|c| OneOrMany::One(ClipRef::Id(c))),
         exact: true,
-    })
+        ..Default::default()
+    }))
 }
 
 fn version_split_projects(

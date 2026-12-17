@@ -350,13 +350,13 @@ pub fn swap_in(p: &mut Project, sheet_id: &SheetId, request: &Request) -> Result
                 | Request::Edit(
                     EditCommand::EditDelete { .. }
                         | EditCommand::EditRaise { .. }
-                        | EditCommand::EditFlattenLayers { .. }
-                        | EditCommand::EditPaste { .. }
-                        | EditCommand::EditOverwrite { .. }
+                        | EditCommand::EditFlattenLayers {}
+                        | EditCommand::EditPaste(_)
+                        | EditCommand::EditOverwrite(_)
                 )
-                | Request::Timeline(TimelineCommand::TimelineSet { .. })
+                | Request::Timeline(TimelineCommand::TimelineSet(_))
                 | Request::Edit(EditCommand::CompoundOpen { .. })
-                | Request::Timeline(TimelineCommand::TimelineImport { .. })
+                | Request::Timeline(TimelineCommand::TimelineImport(_))
         )
     {
         return Ok(None);

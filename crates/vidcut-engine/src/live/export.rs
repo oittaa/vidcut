@@ -77,18 +77,25 @@ impl Live {
     pub(super) fn duck_measure(&self, envelope: &Envelope) -> Option<Measure> {
         let sheet_id = &self.sheet();
         let p = self.project.as_ref()?.project();
-        let Request::Timeline(TimelineCommand::TrackSet {
+        let Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
             track,
             duck: Some(Some(set)),
             download,
             voice_isolation,
             voice_isolation_on,
             ..
-        }) = &envelope.request
+        })) = &envelope.request
         else {
             return None;
         };
-        let track_id = vidcut_core::editor::resolve_track(p, sheet_id, track).ok()?;
+        let track_ref = match track {
+            vidcut_commands::AnyTrackRef::Track(id) => vidcut_commands::TrackRef::Id(*id),
+            vidcut_commands::AnyTrackRef::Name(name) => {
+                vidcut_commands::TrackRef::Name(name.clone())
+            }
+            vidcut_commands::AnyTrackRef::Subtitle(_) => return None,
+        };
+        let track_id = vidcut_core::editor::resolve_track(p, sheet_id, &track_ref).ok()?;
         let d = vidcut_core::editor::patch_duck(p, sheet_id, track_id, set).ok()?;
         let isolate = lookup::isolation_runs(*voice_isolation_on, *voice_isolation)
             && *download
@@ -134,7 +141,10 @@ impl Live {
     pub(super) fn loudness_measure(&self, envelope: &Envelope) -> Option<Measure> {
         let sheet_id = &self.sheet();
         let p = self.project.as_ref()?.project();
-        let Request::Edit(EditCommand::ClipNormalize { clips, .. }) = &envelope.request else {
+        let Request::Edit(EditCommand::ClipNormalize(vidcut_commands::ClipNormalize {
+            clips, ..
+        })) = &envelope.request
+        else {
             return None;
         };
         let playhead = Some(self.player.position(TIMELINE));
@@ -238,8 +248,9 @@ impl Live {
                 Ok(())
             }));
         }
-        if let Request::Color(ColorCommand::GradeQualifierPick { place, places, .. }) =
-            &envelope.request
+        if let Request::Color(ColorCommand::GradeQualifierPick(
+            vidcut_commands::GradeQualifierPick { place, places, .. },
+        )) = &envelope.request
         {
             let mut pts = Vec::new();
             if let Some(p0) = place {
@@ -387,18 +398,22 @@ impl Live {
             }));
         }
         let (clips, sound, speech, download) = match &envelope.request {
-            Request::Edit(EditCommand::EditRippleDeleteSilence { parts: Some(_), .. }) => {
+            Request::Edit(EditCommand::EditRippleDeleteSilence(
+                vidcut_commands::EditRippleDeleteSilence { parts: Some(_), .. },
+            )) => {
                 return None;
             }
-            Request::Edit(EditCommand::EditRippleDeleteSilence {
-                clips,
-                detect,
-                download,
-                ..
-            }) => (clips.to_vec(), true, *detect == Detect::Speech, *download),
-            Request::Edit(EditCommand::EditDetectSceneCuts { clips, .. }) => {
-                (clips.to_vec(), false, false, false)
-            }
+            Request::Edit(EditCommand::EditRippleDeleteSilence(
+                vidcut_commands::EditRippleDeleteSilence {
+                    clips,
+                    detect,
+                    download,
+                    ..
+                },
+            )) => (clips.to_vec(), true, *detect == Detect::Speech, *download),
+            Request::Edit(EditCommand::EditDetectSceneCuts(
+                vidcut_commands::EditDetectSceneCuts { clips, .. },
+            )) => (clips.to_vec(), false, false, false),
             Request::Edit(EditCommand::EditRippleDeleteWords {
                 words, quiet: true, ..
             }) => {
@@ -1298,10 +1313,10 @@ impl Live {
                     ) | Request::Picture(PictureCommand::LooksList { .. })
                         | Request::Window(WindowCommand::PlayerBounds { .. })
                         | Request::Sound(SoundCommand::MixerPreview { .. })
-                        | Request::Media(MediaCommand::PoolSet {
+                        | Request::Media(MediaCommand::PoolSet(vidcut_commands::PoolSet {
                             search: Some(_),
                             ..
-                        })
+                        }))
                 )))
             || matches!(
                 &job.request,
@@ -1323,7 +1338,7 @@ impl Live {
                         || (result.is_ok()
                             && !matches!(
                                 job.request,
-                                Request::Project(ProjectCommand::ProjectOpen { .. })
+                                Request::Project(ProjectCommand::ProjectOpen(_))
                             )
                             && job.rev.is_some_and(|before| before != rev))),
                 took: job.started.elapsed(),
@@ -1374,10 +1389,10 @@ impl Live {
                 })
         };
         match &job.request {
-            Request::Project(ProjectCommand::HistoryUndo { .. }) => {
+            Request::Project(ProjectCommand::HistoryUndo(_)) => {
                 steps("undone").map_or(said, |s| format!("Undo: {s}"))
             }
-            Request::Project(ProjectCommand::HistoryRedo { .. }) => {
+            Request::Project(ProjectCommand::HistoryRedo(_)) => {
                 steps("redone").map_or(said, |s| format!("Redo: {s}"))
             }
             _ => said,

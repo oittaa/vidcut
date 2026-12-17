@@ -317,15 +317,14 @@ impl Live {
             self.edit(Envelope::new(clear), Origin::Session)?;
         }
         if !want.is_empty() {
-            let set = Request::Media(MediaCommand::MediaMarksSet {
-                media: Some(media),
-                compound: None,
-                timeline: None,
-                part: None,
-                mark_in: want.mark_in.map(TimeSpec::Frames),
-                out: want.mark_out.map(TimeSpec::Frames),
-                duration: None,
-            });
+            let set = Request::Media(MediaCommand::MediaMarksSet(
+                vidcut_commands::MediaMarksSet {
+                    media: Some(media),
+                    mark_in: want.mark_in.map(TimeSpec::Frames),
+                    out: want.mark_out.map(TimeSpec::Frames),
+                    ..Default::default()
+                },
+            ));
             self.edit(Envelope::new(set), Origin::Session)?;
         }
         Ok(())
@@ -343,27 +342,27 @@ impl Live {
             ));
         }
         if let Some(k) = self.open_compound() {
-            let set = Request::Media(MediaCommand::MediaMarksSet {
-                media: None,
-                compound: Some(k.to_string()),
-                timeline: None,
-                part: None,
-                mark_in: mark_in.cloned(),
-                out: out.cloned(),
-                duration: duration.cloned(),
-            });
+            let set = Request::Media(MediaCommand::MediaMarksSet(
+                vidcut_commands::MediaMarksSet {
+                    compound: Some(vidcut_commands::TimelineRef::Id(k)),
+                    mark_in: mark_in.cloned(),
+                    out: out.cloned(),
+                    duration: duration.cloned(),
+                    ..Default::default()
+                },
+            ));
             return self.edit(Envelope::new(set), Origin::Session);
         }
         if let Some(t) = self.open_source_timeline() {
-            let set = Request::Media(MediaCommand::MediaMarksSet {
-                media: None,
-                compound: None,
-                timeline: Some(t.to_string()),
-                part: None,
-                mark_in: mark_in.cloned(),
-                out: out.cloned(),
-                duration: duration.cloned(),
-            });
+            let set = Request::Media(MediaCommand::MediaMarksSet(
+                vidcut_commands::MediaMarksSet {
+                    timeline: Some(vidcut_commands::TimelineRef::Id(t)),
+                    mark_in: mark_in.cloned(),
+                    out: out.cloned(),
+                    duration: duration.cloned(),
+                    ..Default::default()
+                },
+            ));
             return self.edit(Envelope::new(set), Origin::Session);
         }
         let held = self.viewer_marks_mut().clone();
@@ -493,17 +492,14 @@ impl Live {
         let head = stop(head, (least, most + tail.unwrap_or(0)));
         let edges = [(Edge::Tail, tail), (Edge::Head, head)];
         let trim = |clip: ClipId, edge, n, with| {
-            Request::Edit(EditCommand::EditTrim {
-                clip: ClipRef::Id(clip),
-                edge,
+            Request::Edit(EditCommand::EditTrim(vidcut_commands::EditTrim {
                 by: Some(TimeSpec::Frames(n)),
-                to: None,
                 ripple: Some(ripple),
                 alone,
                 across: ripple,
                 with,
-                layered: false,
-            })
+                ..vidcut_commands::EditTrim::new(ClipRef::Id(clip), edge)
+            }))
         };
         let mut commands: Vec<Request> = Vec::new();
         match (slip, ripple, targets.split_first()) {
@@ -961,7 +957,7 @@ impl Live {
             .insert(Shown::Timeline(open_tid), tl_pos);
         self.edit(
             Envelope::new(Request::Timeline(TimelineCommand::TimelineOpen {
-                timeline: src_tid.to_string(),
+                timeline: src_tid.into(),
             })),
             Origin::Session,
         )?;
@@ -985,8 +981,8 @@ impl Live {
         &mut self,
         media: Option<MediaId>,
         clip: Option<&ClipRef>,
-        compound: Option<&str>,
-        timeline: Option<&str>,
+        compound: Option<&vidcut_commands::TimelineRef>,
+        timeline: Option<&vidcut_commands::TimelineRef>,
         (generator, settings): (Option<GeneratorKind>, &GeneratorSettings),
         at: Option<&TimeSpec>,
     ) -> Result<Option<u64>> {
@@ -1094,18 +1090,19 @@ impl Live {
         if held != Some(&source.marks) {
             let (media, compound, timeline) = match source.opens {
                 Opens::Media(m) => (Some(m), None, None),
-                Opens::Compound(k) => (None, Some(k.to_string()), None),
-                Opens::Timeline(t) => (None, None, Some(t.to_string())),
+                Opens::Compound(k) => (None, Some(vidcut_commands::TimelineRef::Id(k)), None),
+                Opens::Timeline(t) => (None, None, Some(vidcut_commands::TimelineRef::Id(t))),
             };
-            let set = Request::Media(MediaCommand::MediaMarksSet {
-                media,
-                compound,
-                timeline,
-                part: None,
-                mark_in: source.marks.mark_in.map(TimeSpec::Frames),
-                out: source.marks.mark_out.map(TimeSpec::Frames),
-                duration: None,
-            });
+            let set = Request::Media(MediaCommand::MediaMarksSet(
+                vidcut_commands::MediaMarksSet {
+                    media,
+                    compound,
+                    timeline,
+                    mark_in: source.marks.mark_in.map(TimeSpec::Frames),
+                    out: source.marks.mark_out.map(TimeSpec::Frames),
+                    ..Default::default()
+                },
+            ));
             self.edit(Envelope::new(set), Origin::Session)?;
         }
         let at = TimeSpec::Frames(source.frame);
@@ -1142,7 +1139,7 @@ impl Live {
 
     pub(super) fn load_compound(
         &mut self,
-        query: &str,
+        query: &vidcut_commands::TimelineRef,
         at: Option<&TimeSpec>,
     ) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
@@ -1205,7 +1202,7 @@ impl Live {
 
     pub(super) fn load_source_timeline(
         &mut self,
-        query: &str,
+        query: &vidcut_commands::TimelineRef,
         at: Option<&TimeSpec>,
     ) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;

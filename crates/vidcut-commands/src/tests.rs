@@ -20,14 +20,9 @@ fn keyframes_parses_as_a_panel() {
     .unwrap();
     assert_eq!(
         request,
-        Request::Window(WindowCommand::GuiShow {
-            panel: GuiPanel::Keyframes,
-            track: None,
-            insert: None,
-            clip: None,
-            plugin: None,
-            native: None,
-        })
+        Request::Window(WindowCommand::GuiShow(crate::GuiShow::new(
+            GuiPanel::Keyframes
+        )))
     );
 }
 
@@ -142,18 +137,10 @@ fn viewer_set_reads_a_count_without_a_mode() {
     .unwrap();
     assert_eq!(
         r,
-        Request::Window(WindowCommand::ViewerSet {
-            mode: None,
+        Request::Window(WindowCommand::ViewerSet(crate::ViewerSet {
             display: Some(TimecodeDisplay::Timer1),
-            reset_timer1: false,
-            paste: None,
-            angle: None,
-            alone: None,
-            multicam: None,
-            tracks: None,
-            multicam_grid: None,
-            multicam_page: None,
-        })
+            ..Default::default()
+        }))
     );
 }
 
