@@ -271,7 +271,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 7c | One way to work out frames | yes | done |
 | 8 | Settings, helpers and system leave the data model | no | done |
 | | **Commands and editing** | | |
-| 9 | The engine reads and keeps commands without JSON | yes | open |
+| 9 | The engine reads and keeps commands without JSON | yes | done |
 | 10 | The window sends commands without JSON | no | open |
 | 11 | One interop edge | no | open |
 | 12 | Typed transitions, and closed data from other editors | yes | open |
@@ -496,13 +496,13 @@ Checked by:
 
 ## Step 9: The engine reads and keeps commands without JSON
 
-- [ ] Commands are read without a JSON tree in between.
-- [ ] The engine reads a command's name directly.
-- [ ] Jobs, the log and undo labels use the command as it is.
-- [ ] Each undo step keeps the command itself. Copy as Command makes the JSON when it is used.
-- [ ] A track with layers finds the clip ids in the command directly.
-- [ ] An export command and a job in the render queue hold changed settings as typed values, not as text.
-- [ ] Text given with `--set` is turned into typed values once, when the command arrives.
+- [x] Commands are read without a JSON tree in between.
+- [x] The engine reads a command's name directly.
+- [x] Jobs, the log and undo labels use the command as it is.
+- [x] Each undo step keeps the command itself. Copy as Command makes the JSON when it is used.
+- [x] A track with layers finds the clip ids in the command directly.
+- [x] An export command and a job in the render queue hold changed settings as typed values, not as text.
+- [x] Text given with `--set` is turned into typed values once, when the command arrives.
 
 Checked by:
 
