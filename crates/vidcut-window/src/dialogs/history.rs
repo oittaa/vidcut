@@ -177,7 +177,6 @@ enum Act {
     Parts(usize),
     Twigs(u64),
     Restore(u64),
-    Revert(usize),
     Name(usize),
     Unname(usize),
 }
@@ -708,7 +707,6 @@ impl Workspace {
                     }
                 }
                 Act::Restore(id) => self.send("history.restore", json!({ "branch": id })),
-                Act::Revert(step) => self.send("history.revert", json!({ "step": step })),
                 Act::Name(step) => self.history_name(Some(step)),
                 Act::Unname(step) => self.send("history.unmark", json!({ "step": step })),
             }
@@ -959,13 +957,6 @@ impl Workspace {
                 r.context_menu(|ui| {
                     if ui.button("Go Here").clicked() {
                         acts.push(Act::Go(i + 1));
-                    }
-                    let revert = ui.add_enabled(done, egui::Button::new("Revert This Step"));
-                    if revert.clicked() {
-                        acts.push(Act::Revert(i + 1));
-                    }
-                    if !done {
-                        crate::dialog::why(ui, "it's undone already");
                     }
                     names_menu(ui, steps, i + 1, &mut acts);
                     ui.separator();

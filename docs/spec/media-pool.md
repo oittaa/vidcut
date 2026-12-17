@@ -118,7 +118,6 @@
     - A change can leave a one-frame gap between two clips with no spare frames at their cut, since each keeps its In frame. Whole files at another frame rate than the project often have none.
     - A clip that plays a timeline or compound clip to its end can get one frame shorter, since that timeline's own end was rounded too. The clip after it gets longer to meet it when it has a spare frame. Otherwise a one-frame gap stays.
     - A dissolve that lacks spare media at the new rate gets shorter on that side.
-    - Revert This Step refuses a step made before a frame rate change. It also refuses a frame rate change that later steps came after.
     - A timeline used inside another timeline keeps its place and length there.
     - The start timecode stays the same. The playhead stays at the same time, also in timelines that are not open.
     - Changing only drop-frame changes how timecode is written. No clip moves.

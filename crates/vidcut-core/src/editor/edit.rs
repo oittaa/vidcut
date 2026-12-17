@@ -70,7 +70,6 @@ pub(super) fn batch(
                     | ProjectCommand::HistoryMark { .. }
                     | ProjectCommand::HistoryUnmark { .. }
                     | ProjectCommand::HistoryRestore { .. }
-                    | ProjectCommand::HistoryRevert { .. }
                     | ProjectCommand::Apply { .. }
             )
         ) || cmd.in_queue()

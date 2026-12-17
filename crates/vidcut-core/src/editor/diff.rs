@@ -64,33 +64,6 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project, sheet_id: &Sheet
         .max()
 }
 
-pub(super) fn what(p: &Project, sheet_id: &SheetId, path: &[String]) -> String {
-    for part in path.iter().rev() {
-        if let Some(c) = part.parse().ok().and_then(|id| p.clip(sheet_id, id)) {
-            return p.clip_name(&c).unwrap_or_else(|| part.clone());
-        }
-        if let Some(m) = part.parse().ok().and_then(|id| p.media(id)) {
-            return m.name.clone();
-        }
-        let marker = part.parse().ok();
-        if p.markers(sheet_id).iter().any(|k| Some(k.id) == marker)
-            || p.track(sheet_id, part).is_some()
-        {
-            return part.clone();
-        }
-        if let Some(c) = part.parse().ok().and_then(|id| p.cue(sheet_id, id)) {
-            return format!(
-                "\"{}\"",
-                vidcut_project::cue_text::plain(&c.text).replace('\n', " ")
-            );
-        }
-        if let Some(at) = p.subtitle_index(sheet_id, part) {
-            return p.subtitles(sheet_id)[at].display_name(at);
-        }
-    }
-    path.last().cloned().unwrap_or_default()
-}
-
 pub(super) fn shift<T>(n: u32, from: &mut Vec<T>, to: &mut Vec<T>) {
     for _ in 0..n {
         let Some(e) = from.pop() else { return };

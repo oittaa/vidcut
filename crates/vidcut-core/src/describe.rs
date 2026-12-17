@@ -1272,7 +1272,6 @@ pub(crate) fn describe_at(
             None => "Take the name off this version".into(),
         },
         "history.restore" => format!("Restore version {}", d.text("branch")),
-        "history.revert" => format!("Revert step {}", d.text("step")),
         "history.go" => match params["step"].as_u64() {
             Some(0) => "Go back to the start of the undo history".into(),
             Some(n) => format!("Go to step {n} of the undo history"),

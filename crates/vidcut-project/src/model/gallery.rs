@@ -136,20 +136,6 @@ impl PowerGradesDelta {
         }
     }
 
-    pub fn inverted(&self) -> Self {
-        fn turned<Id: Copy, T: Clone>(
-            list: &[(Id, Option<T>, Option<T>)],
-        ) -> Vec<(Id, Option<T>, Option<T>)> {
-            (list.iter())
-                .map(|(id, before, after)| (*id, after.clone(), before.clone()))
-                .collect()
-        }
-        Self {
-            albums: turned(&self.albums),
-            stills: turned(&self.stills),
-        }
-    }
-
     pub fn apply(&self, pg: &mut PowerGrades, forward: bool) {
         let advance = |next: &mut u64, n: Option<u64>| {
             if let Some(n) = n {

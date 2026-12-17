@@ -432,11 +432,6 @@ pub enum ProjectCommand {
     /// holding it.
     #[serde(rename = "history.restore")]
     HistoryRestore { branch: u64 },
-    /// Undo one done step alone, as a new step, keeping the steps after
-    /// it. Refused, saying which, when a later step changed what it
-    /// changed.
-    #[serde(rename = "history.revert")]
-    HistoryRevert { step: usize },
     /// The undo history. `steps` lists them oldest first, numbered from 1:
     /// each with its `label`, who made it (`by`: `gui`, `cli`, `mcp`, `ipc`
     /// or `file`, another program writing the project file, and a `name`
