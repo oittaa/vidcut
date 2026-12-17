@@ -1,9 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::hash::BuildHasher;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
-
-use hashbrown::{DefaultHashBuilder, HashTable};
 
 use super::pages::Pages;
 use super::sequence::{Lands, Sequence};
@@ -70,8 +67,7 @@ pub(super) struct ClipTable {
     clips: Pages<Slot>,
     slots: u32,
     free: Option<u32>,
-    ids: Shared<HashTable<ClipNo>>,
-    hasher: DefaultHashBuilder,
+    ids: Shared<BTreeSet<(ClipId, u32)>>,
     rows: u32,
     links: Pages<Group>,
     last_link: u32,
@@ -94,7 +90,7 @@ struct Held {
     clip: Arc<Clip>,
     row: RowNo,
     chunk: u32,
-    hash: u64,
+    id: ClipId,
     link: Option<(u32, u32)>,
     follows: Vec<ClipId>,
     ends: Vec<(TimelineId, i64)>,
@@ -159,7 +155,7 @@ impl ClipTable {
     pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
         let ids = match Shared::ptr_eq(&self.ids, &was.ids) {
             true => 0,
-            false => self.ids.len() * size_of::<ClipNo>(),
+            false => self.ids.len() * size_of::<(ClipId, u32)>(),
         };
         ids + self.clips.bytes_apart(&was.clips) + self.apart(was).len() * size_of::<Clip>()
     }
@@ -172,8 +168,8 @@ impl ClipTable {
     }
 
     pub(crate) fn all(&self, id: ClipId) -> impl Iterator<Item = ClipNo> + '_ {
-        let same = self.ids.iter_hash(self.hasher.hash_one(id));
-        same.copied().filter(move |&no| self.get(no).id == id)
+        let same = self.ids.range((id, 0)..=(id, u32::MAX));
+        same.map(|&(_, no)| ClipNo(no))
     }
 
     pub(crate) fn find_on(&self, id: ClipId, row: RowNo) -> Option<ClipNo> {
@@ -220,18 +216,17 @@ impl ClipTable {
         }
         let no = ClipNo(no);
         let placed = Placed::of(no, clip.start, &clip);
-        let hash = self.hasher.hash_one(clip.id);
         let held = Held {
+            id: clip.id,
             clip: Arc::new(clip.clip),
             row,
             chunk: 0,
-            hash,
             link: None,
             follows: Vec::new(),
             ends: Vec::new(),
         };
         self.clips.set(no.0, Slot::Held(held));
-        self.name(no, hash);
+        self.name(no);
         self.join(no);
         self.follow(no);
         self.hold(no);
@@ -357,33 +352,27 @@ impl ClipTable {
         }
     }
 
-    fn name(&mut self, no: ClipNo, hash: u64) {
-        let clips = &self.clips;
-        let hash_of = |no: &ClipNo| match clips.get(no.0) {
-            Some(Slot::Held(held)) => held.hash,
-            _ => panic!("{HELD}"),
-        };
-        self.ids.insert_unique(hash, no, hash_of);
+    fn name(&mut self, no: ClipNo) {
+        let id = self.held(no).id;
+        self.ids.insert((id, no.0));
     }
 
     fn unname(&mut self, no: ClipNo) {
-        let hash = self.held(no).hash;
-        if let Ok(entry) = self.ids.find_entry(hash, |&x| x == no) {
-            entry.remove();
-        }
+        let id = self.held(no).id;
+        self.ids.remove(&(id, no.0));
     }
 
     fn settled(&mut self, no: ClipNo) {
         let held = self.held(no);
-        let hash = self.hasher.hash_one(held.clip.id);
+        let id = held.clip.id;
         let (renamed, relinked) = (
-            hash != held.hash,
+            id != held.id,
             held.clip.link != held.link.map(|(link, _)| link),
         );
         if renamed {
             self.unname(no);
-            self.held_mut(no).hash = hash;
-            self.name(no, hash);
+            self.held_mut(no).id = id;
+            self.name(no);
         }
         if relinked {
             self.leave(no);

@@ -1,9 +1,9 @@
 use std::borrow::Cow;
-use std::hash::BuildHasher;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
 
-use hashbrown::{DefaultHashBuilder, HashTable};
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -23,8 +23,7 @@ impl MediaNo {
 #[derive(Debug, Clone, Default)]
 pub struct MediaPool {
     list: SharedVec<Arc<Media>>,
-    ids: Shared<HashTable<usize>>,
-    hasher: DefaultHashBuilder,
+    ids: Shared<HashMap<MediaId, usize>>,
 }
 
 impl MediaPool {
@@ -49,9 +48,7 @@ impl MediaPool {
     }
 
     pub fn no(&self, id: MediaId) -> Option<MediaNo> {
-        let hash = self.hasher.hash_one(id);
-        let at = self.ids.find(hash, |&at| self.list[at].id == id)?;
-        Some(MediaNo(*at))
+        self.ids.get(&id).map(|&at| MediaNo(at))
     }
 
     pub fn get(&self, id: MediaId) -> Option<&Media> {
@@ -61,7 +58,7 @@ impl MediaPool {
     pub(crate) fn bytes_apart(&self, was: &Self) -> usize {
         let ids = match Shared::ptr_eq(&self.ids, &was.ids) {
             true => 0,
-            false => self.ids.len() * size_of::<usize>(),
+            false => self.ids.len() * size_of::<(MediaId, usize)>(),
         };
         ids + (self.list).bytes_apart_in(&was.list, |now, was| match Arc::ptr_eq(now, was) {
             true => 0,
@@ -144,14 +141,14 @@ impl MediaPool {
     }
 
     fn name(&mut self, at: usize) -> Result<(), String> {
-        let (list, hasher) = (&self.list, &self.hasher);
-        let id = |at: usize| list[at].id;
-        let hash = |&at: &usize| hasher.hash_one(id(at));
-        if self.ids.find(hash(&at), |&x| id(x) == id(at)).is_some() {
-            return Err(format!("duplicate id {}", id(at)));
+        let id = self.list[at].id;
+        match self.ids.entry(id) {
+            Entry::Occupied(_) => Err(format!("duplicate id {id}")),
+            Entry::Vacant(slot) => {
+                slot.insert(at);
+                Ok(())
+            }
         }
-        self.ids.insert_unique(hash(&at), at, hash);
-        Ok(())
     }
 
     fn name_all(&mut self) -> Result<(), String> {
