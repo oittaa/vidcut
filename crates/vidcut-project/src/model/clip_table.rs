@@ -1,4 +1,3 @@
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
@@ -352,9 +351,8 @@ impl ClipTable {
     }
 
     fn name(&mut self, no: ClipNo, id: ClipId) {
-        if let Entry::Vacant(slot) = self.ids.entry(id) {
-            slot.insert(no.0);
-        }
+        let held = *self.ids.entry(id).or_insert(no.0);
+        debug_assert_eq!(held, no.0, "two clips with id {id} in one table");
     }
 
     fn unname(&mut self, no: ClipNo, id: ClipId) {

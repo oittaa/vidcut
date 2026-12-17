@@ -12,7 +12,7 @@ use vidcut_project::model::{
     Clip, ClipId, CompositeMode, Compound, PathFollow, Picture, PictureTransition, Project,
     Section, Sheet, Timed, Track, TrackKind, Transition, Transitions,
 };
-use vidcut_project::nesting::{NESTED, Run, inside_at, seen_at, stretches};
+use vidcut_project::nesting::{CopyIds, NESTED, Run, inside_at, seen_at, stretches};
 use vidcut_project::shared::Shared;
 use vidcut_project::time::Rational;
 use vidcut_project::transitions;
@@ -116,6 +116,11 @@ pub(super) struct Nest {
     pub(super) flat: Option<Box<Timed>>,
     pub(super) opened: usize,
     pub(super) height: Option<u32>,
+    pub(super) from: Option<ClipId>,
+}
+
+pub(super) fn source_id(c: Timed<&Clip>, nest: Option<&Nest>) -> ClipId {
+    nest.and_then(|n| n.from).unwrap_or(c.id)
 }
 
 pub(super) fn run_of(c: Timed<&Clip>, run: Option<Run>) -> Run {
@@ -514,13 +519,13 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
         })
         .collect();
     let mut opened = 0;
+    let mut copied = CopyIds::default();
     for _ in 0..NESTED {
         if !holds(&out) {
             break;
         }
         let (mut tracks, mut placed) = (Vec::new(), Vec::new());
-        let now = out.tracks(sheet_id).clone();
-        for (t, w) in now.iter().zip(&within) {
+        for (t, w) in out.tracks(sheet_id).iter().zip(&within) {
             let edges = edges_on(&out, t);
             let (mut host, mut host_within) = (t.without_clips(), Vec::new());
             let mut kept = Vec::new();
@@ -543,6 +548,7 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                 let crossed = !edges.is_empty();
                 let (from, to) = reached(c, edges.iter().map(|e| (e.frames, e.falling)));
                 let mut own_placed = Placed::of(c, own, run_of(c, nest.run));
+                own_placed.clip = Some(source_id(c, Some(nest)));
                 attach_follows(&out, sheet_id, c, &mut own_placed, (c.start, c.end()));
                 let chain: Vec<Around> = std::iter::once(Around {
                     placed: own_placed,
@@ -562,10 +568,12 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                         flat: Some(Box::new(wide.clone())),
                         opened,
                         height: nest.height,
+                        from: nest.from,
                     },
                     false => Nest {
                         flat: crossed.then(|| Box::new(wide.clone())),
                         height: nest.height,
+                        from: nest.from,
                         ..Nest::default()
                     },
                 });
@@ -605,6 +613,7 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                                 flat: None,
                                 opened: 0,
                                 height,
+                                from: Some(y.id),
                             };
                             (y, nest)
                         })
@@ -622,7 +631,7 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
                     v.clips = clips.into();
                     copies.push((at, v, Inner { nests, shown }));
                 }
-                inner.extend(own_ids(copies, || out.alloc_clip_id()));
+                inner.extend(own_ids(copies, &mut copied));
             }
             host.clips = kept.into();
             tracks.push(host);
@@ -647,10 +656,7 @@ struct Layout {
     held: bool,
 }
 
-fn own_ids(
-    copies: Vec<(usize, Track, Inner)>,
-    mut fresh: impl FnMut() -> ClipId,
-) -> Vec<(Track, Inner)> {
+fn own_ids(copies: Vec<(usize, Track, Inner)>, copied: &mut CopyIds) -> Vec<(Track, Inner)> {
     let mut all = Vec::with_capacity(copies.len());
     for (part, mut track, mut inner) in copies {
         let extra = split_duplicate_track_clips(&mut track, &mut inner);
@@ -662,7 +668,7 @@ fn own_ids(
     for (part, track, _) in &mut all {
         let own = parts.entry(*part).or_default();
         for c in track.clips.iter_mut() {
-            let id = fresh();
+            let id = copied.fresh();
             own.entry(c.id).or_insert(id);
             first.entry(c.id).or_insert(id);
             c.id = id;
@@ -1033,7 +1039,8 @@ pub(super) fn placed_of(
         return Vec::new();
     }
     let run = run_of(c, nest.and_then(|n| n.run)).after(x);
-    let own = Placed::at(c, own.map(Shared::into_inner).unwrap_or_default(), run, x);
+    let mut own = Placed::at(c, own.map(Shared::into_inner).unwrap_or_default(), run, x);
+    own.clip = Some(source_id(c, nest));
     std::iter::once(own)
         .chain(crossed.iter().cloned())
         .chain(outer)
