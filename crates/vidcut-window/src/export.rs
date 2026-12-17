@@ -15,8 +15,9 @@ use vidcut_commands::{Envelope, ImportMode, Response};
 use vidcut_project::export::notes::SpeechNote;
 use vidcut_project::export::{
     AAC_BITRATE, AAC_BITRATES, AudioCodec, AudioSettings, Container, DataBurnIn, EncoderChoice,
-    ExportParams, ExportSettings, HdrMetadata, HdrMode, LevelsFrom, MoreOutput, MoreRefused,
-    OutputTrack, SubtitlesAs, UniqueAs, VideoCodec, VideoSettings, apply_overrides, validate,
+    ExportOverride, ExportParams, ExportSettings, HdrMetadata, HdrMode, LevelsFrom, MoreOutput,
+    MoreRefused, OutputTrack, SubtitlesAs, UniqueAs, VideoCodec, VideoSettings, apply_overrides,
+    validate,
 };
 use vidcut_project::model::{Bus, RenderJobId, SubtitleTrack, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
@@ -3507,8 +3508,15 @@ fn metadata_line(outputs: &[Value]) -> Option<(String, String)> {
 }
 
 fn keep_hdr(d: &mut Render, set: &[String]) {
+    let Ok(set) = set
+        .iter()
+        .map(|s| s.parse::<ExportOverride>())
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return;
+    };
     let mut settings = d.settings.clone();
-    if apply_overrides(&mut settings, set).is_ok() {
+    if apply_overrides(&mut settings, &set).is_ok() {
         d.settings = settings;
         fit_codecs(&mut d.settings);
     }

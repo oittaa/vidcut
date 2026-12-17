@@ -26,9 +26,9 @@ use vidcut_project::export::color::{self, ColorChoice, PictureKind, PictureShare
 use vidcut_project::export::metadata::{Measured, PieceMeta};
 use vidcut_project::export::notes::Progress;
 use vidcut_project::export::{
-    Container, EncoderChoice, ExportParams, ExportSettings, FILENAME_DIGITS, FlatPass, HdrMetadata,
-    HdrMode, LevelsFrom, MoreRefused, Numbering, SubtitlesAs, UniqueAs, VideoSettings,
-    apply_overrides, is_otio, validate,
+    Container, EncoderChoice, ExportOverride, ExportParams, ExportSettings, FILENAME_DIGITS,
+    FlatPass, HdrMetadata, HdrMode, LevelsFrom, MoreRefused, Numbering, SubtitlesAs, UniqueAs,
+    VideoSettings, apply_overrides, is_otio, validate,
 };
 use vidcut_project::fingerprint::short_digest;
 use vidcut_project::model::{
@@ -105,7 +105,7 @@ pub(crate) struct PresetSave<'a> {
     pub quick_export: bool,
     pub settings: Option<&'a ExportSettings>,
     pub from: Option<&'a str>,
-    pub set: &'a [String],
+    pub set: &'a [ExportOverride],
     pub overwrite: bool,
     pub dry_run: bool,
 }

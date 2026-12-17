@@ -1,4 +1,6 @@
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1544,9 +1546,198 @@ pub const OPUS_BITRATE: u64 = 160_000;
 pub const MP3_BITRATE: u64 = 320_000;
 pub const AAC_BITRATES: std::ops::RangeInclusive<u64> = 96_000..=320_000;
 
-pub fn apply_overrides(settings: &mut ExportSettings, sets: &[String]) -> Result<()> {
-    let mut v = serde_json::to_value(&*settings).map_err(|e| Error::internal(e.to_string()))?;
-    for set in sets {
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExportOverride {
+    Container(Container),
+    Video(Option<Box<VideoSettings>>),
+    Audio(Option<Box<AudioSettings>>),
+    Declick(bool),
+    RenderSpeed(Option<std::num::NonZeroU32>),
+    VideoCodec(VideoCodec),
+    VideoEncoder(EncoderChoice),
+    VideoQuality(Option<u32>),
+    VideoBitrate(Option<u64>),
+    VideoSpeed(Option<String>),
+    VideoProfile(Option<String>),
+    VideoBitDepth(Option<u8>),
+    VideoWidth(Option<u32>),
+    VideoHeight(Option<u32>),
+    VideoHdr(HdrMode),
+    VideoPasses(Option<u8>),
+    VideoFirstPass(FirstPass),
+    VideoMultipass(Multipass),
+    VideoLookahead(Option<u32>),
+    VideoHdrMetadata(HdrMetadata),
+    VideoMasteringDisplay(Option<String>),
+    VideoMaxCll(Option<String>),
+    VideoHdrValues(HdrValues),
+    VideoManualHdr(ManualHdr),
+    VideoManualHdrEmbed(bool),
+    VideoManualHdrDolbyVisionDisplay(Option<DolbyVisionDisplay>),
+    VideoManualHdrHdr10plus(bool),
+    VideoManualHdrPrimaries(Option<MasteringPrimaries>),
+    VideoManualHdrMaxNits(Option<u32>),
+    VideoManualHdrMinNits(Option<f64>),
+    VideoManualHdrMaxCll(Option<u32>),
+    VideoManualHdrMaxFall(Option<u32>),
+    VideoAlpha(bool),
+    VideoAlphaMode(AlphaOut),
+    VideoFilenameDigits(Option<u8>),
+    VideoFirstFrame(Option<u32>),
+    VideoCompressionLevel(Option<u32>),
+    VideoBypassReencode(bool),
+    VideoUseProxyMedia(bool),
+    VideoFlatPass(FlatPass),
+    VideoForceDebayerHighestQuality(bool),
+    AudioCodec(AudioCodec),
+    AudioBitrate(Option<u64>),
+    AudioSampleRate(Option<u32>),
+    AudioTracks(Vec<OutputTrack>),
+    AudioLoudness(Option<f64>),
+}
+
+fn enum_name<T: Serialize>(v: &T) -> String {
+    let s = serde_json::to_string(v).unwrap_or_default();
+    s.trim_matches('"').to_string()
+}
+
+fn json_text<T: Serialize>(v: &T) -> String {
+    serde_json::to_string(v).unwrap_or_default()
+}
+
+fn raw_text(s: &str, allow_number: bool) -> String {
+    match serde_json::from_str::<Value>(s) {
+        Err(_) => s.to_string(),
+        Ok(Value::Number(_)) if allow_number => s.to_string(),
+        Ok(_) => json_text(&s),
+    }
+}
+
+fn opt_text<T>(v: &Option<T>, f: impl FnOnce(&T) -> String) -> String {
+    match v {
+        None => "null".to_string(),
+        Some(x) => f(x),
+    }
+}
+
+impl fmt::Display for ExportOverride {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Container(c) => write!(f, "container={}", enum_name(c)),
+            Self::Video(v) => write!(f, "video={}", opt_text(v, |v| json_text(v.as_ref()))),
+            Self::Audio(a) => write!(f, "audio={}", opt_text(a, |a| json_text(a.as_ref()))),
+            Self::Declick(b) => write!(f, "declick={b}"),
+            Self::RenderSpeed(r) => write!(f, "render_speed={}", opt_text(r, |r| r.to_string())),
+            Self::VideoCodec(c) => write!(f, "video.codec={}", enum_name(c)),
+            Self::VideoEncoder(e) => write!(f, "video.encoder={}", enum_name(e)),
+            Self::VideoQuality(q) => write!(f, "video.quality={}", opt_text(q, |q| q.to_string())),
+            Self::VideoBitrate(b) => write!(f, "video.bitrate={}", opt_text(b, |b| b.to_string())),
+            Self::VideoSpeed(s) => {
+                write!(f, "video.speed={}", opt_text(s, |s| raw_text(s, false)))
+            }
+            Self::VideoProfile(p) => {
+                write!(f, "video.profile={}", opt_text(p, |p| raw_text(p, true)))
+            }
+            Self::VideoBitDepth(d) => {
+                write!(f, "video.bit_depth={}", opt_text(d, |d| d.to_string()))
+            }
+            Self::VideoWidth(w) => write!(f, "video.width={}", opt_text(w, |w| w.to_string())),
+            Self::VideoHeight(h) => write!(f, "video.height={}", opt_text(h, |h| h.to_string())),
+            Self::VideoHdr(h) => write!(f, "video.hdr={}", enum_name(h)),
+            Self::VideoPasses(p) => write!(f, "video.passes={}", opt_text(p, |p| p.to_string())),
+            Self::VideoFirstPass(p) => write!(f, "video.first_pass={}", enum_name(p)),
+            Self::VideoMultipass(m) => write!(f, "video.multipass={}", enum_name(m)),
+            Self::VideoLookahead(l) => {
+                write!(f, "video.lookahead={}", opt_text(l, |l| l.to_string()))
+            }
+            Self::VideoHdrMetadata(m) => write!(f, "video.hdr_metadata={}", enum_name(m)),
+            Self::VideoMasteringDisplay(m) => write!(
+                f,
+                "video.mastering_display={}",
+                opt_text(m, |m| raw_text(m, false))
+            ),
+            Self::VideoMaxCll(m) => {
+                write!(f, "video.max_cll={}", opt_text(m, |m| raw_text(m, false)))
+            }
+            Self::VideoHdrValues(v) => write!(f, "video.hdr_values={}", enum_name(v)),
+            Self::VideoManualHdr(m) => write!(f, "video.manual_hdr={}", json_text(m)),
+            Self::VideoManualHdrEmbed(b) => write!(f, "video.manual_hdr.embed={b}"),
+            Self::VideoManualHdrDolbyVisionDisplay(d) => write!(
+                f,
+                "video.manual_hdr.dolby_vision_display={}",
+                opt_text(d, enum_name)
+            ),
+            Self::VideoManualHdrHdr10plus(b) => write!(f, "video.manual_hdr.hdr10plus={b}"),
+            Self::VideoManualHdrPrimaries(p) => {
+                write!(f, "video.manual_hdr.primaries={}", opt_text(p, enum_name))
+            }
+            Self::VideoManualHdrMaxNits(n) => write!(
+                f,
+                "video.manual_hdr.max_nits={}",
+                opt_text(n, |n| n.to_string())
+            ),
+            Self::VideoManualHdrMinNits(n) => {
+                write!(f, "video.manual_hdr.min_nits={}", opt_text(n, json_text))
+            }
+            Self::VideoManualHdrMaxCll(n) => write!(
+                f,
+                "video.manual_hdr.max_cll={}",
+                opt_text(n, |n| n.to_string())
+            ),
+            Self::VideoManualHdrMaxFall(n) => write!(
+                f,
+                "video.manual_hdr.max_fall={}",
+                opt_text(n, |n| n.to_string())
+            ),
+            Self::VideoAlpha(b) => write!(f, "video.alpha={b}"),
+            Self::VideoAlphaMode(m) => write!(f, "video.alpha_mode={}", enum_name(m)),
+            Self::VideoFilenameDigits(d) => write!(
+                f,
+                "video.filename_digits={}",
+                opt_text(d, |d| d.to_string())
+            ),
+            Self::VideoFirstFrame(n) => {
+                write!(f, "video.first_frame={}", opt_text(n, |n| n.to_string()))
+            }
+            Self::VideoCompressionLevel(c) => write!(
+                f,
+                "video.compression_level={}",
+                opt_text(c, |c| c.to_string())
+            ),
+            Self::VideoBypassReencode(b) => write!(f, "video.bypass_reencode={b}"),
+            Self::VideoUseProxyMedia(b) => write!(f, "video.use_proxy_media={b}"),
+            Self::VideoFlatPass(p) => write!(f, "video.flat_pass={}", enum_name(p)),
+            Self::VideoForceDebayerHighestQuality(b) => {
+                write!(f, "video.force_debayer_highest_quality={b}")
+            }
+            Self::AudioCodec(c) => write!(f, "audio.codec={}", enum_name(c)),
+            Self::AudioBitrate(b) => write!(f, "audio.bitrate={}", opt_text(b, |b| b.to_string())),
+            Self::AudioSampleRate(r) => {
+                write!(f, "audio.sample_rate={}", opt_text(r, |r| r.to_string()))
+            }
+            Self::AudioTracks(t) => write!(f, "audio.tracks={}", json_text(t)),
+            Self::AudioLoudness(l) => write!(f, "audio.loudness={}", opt_text(l, json_text)),
+        }
+    }
+}
+
+fn parse_json<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|e| Error::usage(format!("invalid --set: {e}")))
+}
+
+#[derive(Deserialize)]
+struct PeakNits(#[serde(deserialize_with = "typed_peak")] Option<u32>);
+
+#[derive(Deserialize)]
+struct BlackNits(#[serde(deserialize_with = "typed_black")] Option<f64>);
+
+#[derive(Deserialize)]
+struct LightNits(#[serde(deserialize_with = "typed_light")] Option<u32>);
+
+impl FromStr for ExportOverride {
+    type Err = Error;
+
+    fn from_str(set: &str) -> Result<Self> {
         let (path, raw) = set
             .split_once('=')
             .ok_or_else(|| Error::usage(format!("--set {set:?}: expected key=value")))?;
@@ -1555,24 +1746,363 @@ pub fn apply_overrides(settings: &mut ExportSettings, sets: &[String]) -> Result
             Ok(parsed) => parsed,
             Err(_) => Value::String(raw.to_string()),
         };
-        let mut node = &mut v;
-        let keys: Vec<&str> = path.split('.').collect();
-        for key in &keys[..keys.len() - 1] {
-            if node.get(*key).is_none_or(Value::is_null) {
-                node[*key] = Value::Object(Default::default());
-            }
-            node = node.get_mut(*key).expect("just ensured");
+        if value.is_null() {
+            return match path {
+                "container" => Err(Error::usage("invalid --set: missing field `container`")),
+                "video.codec" | "audio.codec" => {
+                    Err(Error::usage("invalid --set: missing field `codec`"))
+                }
+                "video" => Ok(Self::Video(None)),
+                "audio" => Ok(Self::Audio(None)),
+                "declick" => Ok(Self::Declick(true)),
+                "render_speed" => Ok(Self::RenderSpeed(None)),
+                "video.encoder" => Ok(Self::VideoEncoder(EncoderChoice::Auto)),
+                "video.quality" => Ok(Self::VideoQuality(None)),
+                "video.bitrate" => Ok(Self::VideoBitrate(None)),
+                "video.speed" => Ok(Self::VideoSpeed(None)),
+                "video.profile" => Ok(Self::VideoProfile(None)),
+                "video.bit_depth" => Ok(Self::VideoBitDepth(None)),
+                "video.width" => Ok(Self::VideoWidth(None)),
+                "video.height" => Ok(Self::VideoHeight(None)),
+                "video.hdr" => Ok(Self::VideoHdr(HdrMode::default())),
+                "video.passes" => Ok(Self::VideoPasses(None)),
+                "video.first_pass" => Ok(Self::VideoFirstPass(FirstPass::default())),
+                "video.multipass" => Ok(Self::VideoMultipass(Multipass::default())),
+                "video.lookahead" => Ok(Self::VideoLookahead(None)),
+                "video.hdr_metadata" => Ok(Self::VideoHdrMetadata(HdrMetadata::default())),
+                "video.mastering_display" => Ok(Self::VideoMasteringDisplay(None)),
+                "video.max_cll" => Ok(Self::VideoMaxCll(None)),
+                "video.hdr_values" => Ok(Self::VideoHdrValues(HdrValues::default())),
+                "video.manual_hdr" => Ok(Self::VideoManualHdr(ManualHdr::default())),
+                "video.manual_hdr.embed" => Ok(Self::VideoManualHdrEmbed(false)),
+                "video.manual_hdr.dolby_vision_display" => {
+                    Ok(Self::VideoManualHdrDolbyVisionDisplay(None))
+                }
+                "video.manual_hdr.hdr10plus" => Ok(Self::VideoManualHdrHdr10plus(false)),
+                "video.manual_hdr.primaries" => Ok(Self::VideoManualHdrPrimaries(None)),
+                "video.manual_hdr.max_nits" => Ok(Self::VideoManualHdrMaxNits(None)),
+                "video.manual_hdr.min_nits" => Ok(Self::VideoManualHdrMinNits(None)),
+                "video.manual_hdr.max_cll" => Ok(Self::VideoManualHdrMaxCll(None)),
+                "video.manual_hdr.max_fall" => Ok(Self::VideoManualHdrMaxFall(None)),
+                "video.alpha" => Ok(Self::VideoAlpha(false)),
+                "video.alpha_mode" => Ok(Self::VideoAlphaMode(AlphaOut::default())),
+                "video.filename_digits" => Ok(Self::VideoFilenameDigits(None)),
+                "video.first_frame" => Ok(Self::VideoFirstFrame(None)),
+                "video.compression_level" => Ok(Self::VideoCompressionLevel(None)),
+                "video.bypass_reencode" => Ok(Self::VideoBypassReencode(false)),
+                "video.use_proxy_media" => Ok(Self::VideoUseProxyMedia(false)),
+                "video.flat_pass" => Ok(Self::VideoFlatPass(FlatPass::Off)),
+                "video.force_debayer_highest_quality" => {
+                    Ok(Self::VideoForceDebayerHighestQuality(true))
+                }
+                "audio.bitrate" => Ok(Self::AudioBitrate(None)),
+                "audio.sample_rate" => Ok(Self::AudioSampleRate(None)),
+                "audio.tracks" => Ok(Self::AudioTracks(Vec::new())),
+                "audio.loudness" => Ok(Self::AudioLoudness(None)),
+                _ => Err(Error::usage(format!(
+                    "invalid --set: unknown field `{path}`"
+                ))),
+            };
         }
-        let last = *keys.last().expect("non-empty");
-        match (value, node.as_object_mut()) {
-            (Value::Null, Some(fields)) => {
-                fields.remove(last);
+        match path {
+            "container" => Ok(Self::Container(parse_json(value)?)),
+            "video" => Ok(Self::Video(Some(Box::new(parse_json(value)?)))),
+            "audio" => Ok(Self::Audio(Some(Box::new(parse_json(value)?)))),
+            "declick" => Ok(Self::Declick(parse_json(value)?)),
+            "render_speed" => Ok(Self::RenderSpeed(Some(parse_json(value)?))),
+            "video.codec" => Ok(Self::VideoCodec(parse_json(value)?)),
+            "video.encoder" => Ok(Self::VideoEncoder(parse_json(value)?)),
+            "video.quality" => Ok(Self::VideoQuality(Some(parse_json(value)?))),
+            "video.bitrate" => Ok(Self::VideoBitrate(Some(parse_json(value)?))),
+            "video.speed" => Ok(Self::VideoSpeed(Some(parse_json(value)?))),
+            "video.profile" => Ok(Self::VideoProfile(Some(parse_json(value)?))),
+            "video.bit_depth" => Ok(Self::VideoBitDepth(Some(parse_json(value)?))),
+            "video.width" => Ok(Self::VideoWidth(Some(parse_json(value)?))),
+            "video.height" => Ok(Self::VideoHeight(Some(parse_json(value)?))),
+            "video.hdr" => Ok(Self::VideoHdr(parse_json(value)?)),
+            "video.passes" => Ok(Self::VideoPasses(Some(parse_json(value)?))),
+            "video.first_pass" => Ok(Self::VideoFirstPass(parse_json(value)?)),
+            "video.multipass" => Ok(Self::VideoMultipass(parse_json(value)?)),
+            "video.lookahead" => Ok(Self::VideoLookahead(Some(parse_json(value)?))),
+            "video.hdr_metadata" => Ok(Self::VideoHdrMetadata(parse_json(value)?)),
+            "video.mastering_display" => Ok(Self::VideoMasteringDisplay(Some(parse_json(value)?))),
+            "video.max_cll" => Ok(Self::VideoMaxCll(Some(parse_json(value)?))),
+            "video.hdr_values" => Ok(Self::VideoHdrValues(parse_json(value)?)),
+            "video.manual_hdr" => Ok(Self::VideoManualHdr(parse_json(value)?)),
+            "video.manual_hdr.embed" => Ok(Self::VideoManualHdrEmbed(parse_json(value)?)),
+            "video.manual_hdr.dolby_vision_display" => Ok(Self::VideoManualHdrDolbyVisionDisplay(
+                Some(parse_json(value)?),
+            )),
+            "video.manual_hdr.hdr10plus" => Ok(Self::VideoManualHdrHdr10plus(parse_json(value)?)),
+            "video.manual_hdr.primaries" => {
+                Ok(Self::VideoManualHdrPrimaries(Some(parse_json(value)?)))
             }
-            (value, _) => node[last] = value,
+            "video.manual_hdr.max_nits" => Ok(Self::VideoManualHdrMaxNits(
+                parse_json::<PeakNits>(value)?.0,
+            )),
+            "video.manual_hdr.min_nits" => Ok(Self::VideoManualHdrMinNits(
+                parse_json::<BlackNits>(value)?.0,
+            )),
+            "video.manual_hdr.max_cll" => Ok(Self::VideoManualHdrMaxCll(
+                parse_json::<LightNits>(value)?.0,
+            )),
+            "video.manual_hdr.max_fall" => Ok(Self::VideoManualHdrMaxFall(
+                parse_json::<LightNits>(value)?.0,
+            )),
+            "video.alpha" => Ok(Self::VideoAlpha(parse_json(value)?)),
+            "video.alpha_mode" => Ok(Self::VideoAlphaMode(parse_json(value)?)),
+            "video.filename_digits" => Ok(Self::VideoFilenameDigits(Some(parse_json(value)?))),
+            "video.first_frame" => Ok(Self::VideoFirstFrame(Some(parse_json(value)?))),
+            "video.compression_level" => Ok(Self::VideoCompressionLevel(Some(parse_json(value)?))),
+            "video.bypass_reencode" => Ok(Self::VideoBypassReencode(parse_json(value)?)),
+            "video.use_proxy_media" => Ok(Self::VideoUseProxyMedia(parse_json(value)?)),
+            "video.flat_pass" => Ok(Self::VideoFlatPass(parse_json(value)?)),
+            "video.force_debayer_highest_quality" => {
+                Ok(Self::VideoForceDebayerHighestQuality(parse_json(value)?))
+            }
+            "audio.codec" => Ok(Self::AudioCodec(parse_json(value)?)),
+            "audio.bitrate" => Ok(Self::AudioBitrate(Some(parse_json(value)?))),
+            "audio.sample_rate" => Ok(Self::AudioSampleRate(Some(parse_json(value)?))),
+            "audio.tracks" => Ok(Self::AudioTracks(parse_json(value)?)),
+            "audio.loudness" => Ok(Self::AudioLoudness(Some(parse_json(value)?))),
+            _ => Err(Error::usage(format!(
+                "invalid --set: unknown field `{path}`"
+            ))),
         }
     }
-    *settings =
-        serde_json::from_value(v).map_err(|e| Error::usage(format!("invalid --set: {e}")))?;
+}
+
+impl Serialize for ExportOverride {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ExportOverride {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl JsonSchema for ExportOverride {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ExportOverride".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        String::json_schema(generator)
+    }
+}
+
+fn video_mut<'a>(next: &'a mut ExportSettings, missing: &mut bool) -> &'a mut VideoSettings {
+    next.video.get_or_insert_with(|| {
+        *missing = true;
+        VideoSettings::new(VideoCodec::H264, EncoderChoice::Auto)
+    })
+}
+
+fn audio_mut<'a>(next: &'a mut ExportSettings, missing: &mut bool) -> &'a mut AudioSettings {
+    next.audio.get_or_insert_with(|| {
+        *missing = true;
+        AudioSettings {
+            codec: AudioCodec::Aac,
+            bitrate: None,
+            sample_rate: None,
+            tracks: Vec::new(),
+            loudness: None,
+        }
+    })
+}
+
+pub fn apply_overrides(settings: &mut ExportSettings, sets: &[ExportOverride]) -> Result<()> {
+    let mut next = settings.clone();
+    let mut video_missing_codec = false;
+    let mut audio_missing_codec = false;
+    for set in sets {
+        match set {
+            ExportOverride::Container(c) => next.container = *c,
+            ExportOverride::Video(v) => {
+                next.video = v.as_deref().cloned();
+                video_missing_codec = false;
+            }
+            ExportOverride::Audio(a) => {
+                next.audio = a.as_deref().cloned();
+                audio_missing_codec = false;
+            }
+            ExportOverride::Declick(b) => next.declick = *b,
+            ExportOverride::RenderSpeed(r) => next.render_speed = *r,
+            ExportOverride::VideoCodec(c) => {
+                match &mut next.video {
+                    Some(v) => v.codec = *c,
+                    None => next.video = Some(VideoSettings::new(*c, EncoderChoice::Auto)),
+                }
+                video_missing_codec = false;
+            }
+            ExportOverride::VideoEncoder(e) => {
+                video_mut(&mut next, &mut video_missing_codec).encoder = *e;
+            }
+            ExportOverride::VideoQuality(q) => {
+                video_mut(&mut next, &mut video_missing_codec).quality = *q;
+            }
+            ExportOverride::VideoBitrate(b) => {
+                video_mut(&mut next, &mut video_missing_codec).bitrate = *b;
+            }
+            ExportOverride::VideoSpeed(s) => {
+                video_mut(&mut next, &mut video_missing_codec).speed = s.clone();
+            }
+            ExportOverride::VideoProfile(p) => {
+                video_mut(&mut next, &mut video_missing_codec).profile = p.clone();
+            }
+            ExportOverride::VideoBitDepth(d) => {
+                video_mut(&mut next, &mut video_missing_codec).bit_depth = *d;
+            }
+            ExportOverride::VideoWidth(w) => {
+                video_mut(&mut next, &mut video_missing_codec).width = *w;
+            }
+            ExportOverride::VideoHeight(h) => {
+                video_mut(&mut next, &mut video_missing_codec).height = *h;
+            }
+            ExportOverride::VideoHdr(h) => {
+                video_mut(&mut next, &mut video_missing_codec).hdr = *h;
+            }
+            ExportOverride::VideoPasses(p) => {
+                video_mut(&mut next, &mut video_missing_codec).passes = *p;
+            }
+            ExportOverride::VideoFirstPass(p) => {
+                video_mut(&mut next, &mut video_missing_codec).first_pass = *p;
+            }
+            ExportOverride::VideoMultipass(m) => {
+                video_mut(&mut next, &mut video_missing_codec).multipass = *m;
+            }
+            ExportOverride::VideoLookahead(l) => {
+                video_mut(&mut next, &mut video_missing_codec).lookahead = *l;
+            }
+            ExportOverride::VideoHdrMetadata(m) => {
+                video_mut(&mut next, &mut video_missing_codec).hdr_metadata = *m;
+            }
+            ExportOverride::VideoMasteringDisplay(m) => {
+                video_mut(&mut next, &mut video_missing_codec).mastering_display = m.clone();
+            }
+            ExportOverride::VideoMaxCll(m) => {
+                video_mut(&mut next, &mut video_missing_codec).max_cll = m.clone();
+            }
+            ExportOverride::VideoHdrValues(v) => {
+                video_mut(&mut next, &mut video_missing_codec).hdr_values = *v;
+            }
+            ExportOverride::VideoManualHdr(m) => {
+                video_mut(&mut next, &mut video_missing_codec).manual_hdr = *m;
+            }
+            ExportOverride::VideoManualHdrEmbed(b) => {
+                video_mut(&mut next, &mut video_missing_codec)
+                    .manual_hdr
+                    .embed = *b;
+            }
+            ExportOverride::VideoManualHdrDolbyVisionDisplay(d) => {
+                video_mut(&mut next, &mut video_missing_codec)
+                    .manual_hdr
+                    .dolby_vision_display = *d;
+            }
+            ExportOverride::VideoManualHdrHdr10plus(b) => {
+                video_mut(&mut next, &mut video_missing_codec)
+                    .manual_hdr
+                    .hdr10plus = *b;
+            }
+            ExportOverride::VideoManualHdrPrimaries(p) => {
+                video_mut(&mut next, &mut video_missing_codec)
+                    .manual_hdr
+                    .primaries = *p;
+            }
+            ExportOverride::VideoManualHdrMaxNits(n) => {
+                video_mut(&mut next, &mut video_missing_codec)
+                    .manual_hdr
+                    .max_nits = *n;
+            }
+            ExportOverride::VideoManualHdrMinNits(n) => {
+                video_mut(&mut next, &mut video_missing_codec)
+                    .manual_hdr
+                    .min_nits = *n;
+            }
+            ExportOverride::VideoManualHdrMaxCll(n) => {
+                video_mut(&mut next, &mut video_missing_codec)
+                    .manual_hdr
+                    .max_cll = *n;
+            }
+            ExportOverride::VideoManualHdrMaxFall(n) => {
+                video_mut(&mut next, &mut video_missing_codec)
+                    .manual_hdr
+                    .max_fall = *n;
+            }
+            ExportOverride::VideoAlpha(b) => {
+                video_mut(&mut next, &mut video_missing_codec).alpha = *b;
+            }
+            ExportOverride::VideoAlphaMode(m) => {
+                video_mut(&mut next, &mut video_missing_codec).alpha_mode = *m;
+            }
+            ExportOverride::VideoFilenameDigits(d) => {
+                video_mut(&mut next, &mut video_missing_codec).filename_digits = *d;
+            }
+            ExportOverride::VideoFirstFrame(n) => {
+                video_mut(&mut next, &mut video_missing_codec).first_frame = *n;
+            }
+            ExportOverride::VideoCompressionLevel(c) => {
+                video_mut(&mut next, &mut video_missing_codec).compression_level = *c;
+            }
+            ExportOverride::VideoBypassReencode(b) => {
+                video_mut(&mut next, &mut video_missing_codec).bypass_reencode = *b;
+            }
+            ExportOverride::VideoUseProxyMedia(b) => {
+                video_mut(&mut next, &mut video_missing_codec).use_proxy_media = *b;
+            }
+            ExportOverride::VideoFlatPass(p) => {
+                video_mut(&mut next, &mut video_missing_codec).flat_pass = *p;
+            }
+            ExportOverride::VideoForceDebayerHighestQuality(b) => {
+                video_mut(&mut next, &mut video_missing_codec).force_debayer_highest_quality = *b;
+            }
+            ExportOverride::AudioCodec(c) => {
+                match &mut next.audio {
+                    Some(a) => a.codec = *c,
+                    None => {
+                        next.audio = Some(AudioSettings {
+                            codec: *c,
+                            bitrate: None,
+                            sample_rate: None,
+                            tracks: Vec::new(),
+                            loudness: None,
+                        });
+                    }
+                }
+                audio_missing_codec = false;
+            }
+            ExportOverride::AudioBitrate(b) => {
+                audio_mut(&mut next, &mut audio_missing_codec).bitrate = *b;
+            }
+            ExportOverride::AudioSampleRate(r) => {
+                audio_mut(&mut next, &mut audio_missing_codec).sample_rate = *r;
+            }
+            ExportOverride::AudioTracks(t) => {
+                audio_mut(&mut next, &mut audio_missing_codec).tracks = t.clone();
+            }
+            ExportOverride::AudioLoudness(l) => {
+                audio_mut(&mut next, &mut audio_missing_codec).loudness = *l;
+            }
+        }
+    }
+    if video_missing_codec || audio_missing_codec {
+        return Err(Error::usage("invalid --set: missing field `codec`"));
+    }
+    *settings = next;
     Ok(())
 }
 
@@ -1848,7 +2378,7 @@ pub struct ExportParams {
     /// Overrides like `video.quality=20` or `audio.bitrate=192000`.
     /// `null` gives a field its default.
     #[serde(default)]
-    pub set: Vec<String>,
+    pub set: Vec<ExportOverride>,
     /// Timeline range. Default: In–Out if both marks are set, else everything.
     #[serde(default)]
     pub range: Option<RangeSpec>,
@@ -2273,7 +2803,7 @@ mod tests {
             declick: true,
             render_speed: None,
         };
-        apply_overrides(&mut s, &["video.use_proxy_media=true".into()]).unwrap();
+        apply_overrides(&mut s, &["video.use_proxy_media=true".parse().unwrap()]).unwrap();
         assert!(s.video.as_ref().unwrap().use_proxy_media);
         assert!(validate(&s).is_ok());
     }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use vidcut_project::export::ExportSettings;
+use vidcut_project::export::{ExportOverride, ExportSettings};
 use vidcut_project::model::ClipId;
 use vidcut_project::speech::SpeechService;
 
@@ -179,7 +179,7 @@ pub enum ProjectCommand {
         from: Option<String>,
         /// Overrides like `video.quality=20`.
         #[serde(default)]
-        set: Vec<String>,
+        set: Vec<ExportOverride>,
         /// Replace a user preset of that name (or shadow a built-in one).
         #[serde(default)]
         overwrite: bool,
