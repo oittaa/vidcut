@@ -611,9 +611,8 @@ Checked by:
 
 ## Step 16: Undo without JSON
 
-Today an undo step records each changed field, and a ripple is one entry that shifts many clips. Revert This Step undoes one old step and keeps the later ones. To do that, it compares the changed fields of all later steps.
+Today an undo step records each changed field, and a ripple is one entry that shifts many clips.
 
-- [ ] Revert This Step goes first, in a PR of its own: the command, the menu item, its tests and its lines in the spec. Undo and redo work as before, through the whole history.
 - [ ] An undo step holds what changed as typed data: the values before and after.
 - [ ] Clips that moved by the same amount are one entry, as today. A ripple edit does not save each clip it moved.
 - [ ] Undo and redo apply the changes directly.
