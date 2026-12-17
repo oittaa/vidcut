@@ -9,7 +9,6 @@ use vidcut_commands::{ClipRef, Envelope, Request, WindowCommand};
 use vidcut_plan::render;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
-use vidcut_project::model::TransitionId;
 use vidcut_project::time::TimeContext;
 
 use super::helpers::*;
@@ -31,13 +30,14 @@ fn a_measured_edit_stops_when_another_project_opened() {
 
 #[test]
 fn a_failed_duck_source_does_not_fail_the_others() {
+    let mut ids = vidcut_project::model::NextIds::first();
     let good = Unmeasured {
-        media: vidcut_project::model::MediaId::new(1),
+        media: ids.alloc_media(),
         stream: 0,
         detect: vidcut_project::model::DuckDetect::Level,
     };
     let bad = Unmeasured {
-        media: vidcut_project::model::MediaId::new(2),
+        media: ids.alloc_media(),
         stream: 0,
         detect: vidcut_project::model::DuckDetect::Level,
     };
@@ -279,13 +279,16 @@ fn preview_test_project() -> Project {
         p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c);
     }
     p.next_id.clip = 4;
+    let c1 = p.tracks(&p.open_sheet()).at(0).clips[0].id;
+    let c2 = p.tracks(&p.open_sheet()).at(0).clips[1].id;
+    let transition_id = p.alloc_transition_id();
     p.tracks_mut(&p.open_sheet())
         .head_mut(0)
         .transitions
         .push(vidcut_project::model::Transition {
-            id: TransitionId::new(1),
-            from: Some(ClipId::new(1)),
-            to: Some(ClipId::new(2)),
+            id: transition_id,
+            from: Some(c1),
+            to: Some(c2),
             before: 5,
             after: 5,
             otio: json!({"transition_type": "SMPTE_Dissolve"}).into(),
@@ -391,6 +394,13 @@ fn a_post_roll_lengthens_the_sound_with_silence() {
 
 #[test]
 fn gui_show_inspector_resolves_track_and_clip_mode_targets() {
+    let mut p = Project::new(vidcut_project::model::Settings::default());
+    let sheet = p.open_sheet();
+    let a1 = p.alloc_track_id();
+    p.tracks_mut(&sheet).push(vidcut_project::model::Track::new(
+        a1,
+        vidcut_project::model::TrackKind::Audio,
+    ));
     let parse = |params| {
         let req: Request = serde_json::from_value(json!({
             "method": "gui.show",
@@ -402,13 +412,13 @@ fn gui_show_inspector_resolves_track_and_clip_mode_targets() {
                 panel: vidcut_commands::GuiPanel::Inspector,
                 track,
                 ..
-            }) => dispatch::inspector_track_target(track),
+            }) => dispatch::inspector_track_target(Some(&p), &sheet, track).unwrap(),
             other => panic!("unexpected {other:?}"),
         }
     };
     assert_eq!(
         parse(json!({ "panel": "inspector", "track": "A1" })),
-        Some("A1".into())
+        Some(a1)
     );
     assert_eq!(parse(json!({ "panel": "inspector" })), None);
     assert_eq!(parse(json!({ "panel": "inspector", "track": "" })), None);
@@ -526,16 +536,18 @@ fn viewer_loads_nested_timeline_clip_for_trimming_and_matches_frame() {
     assert_eq!(loaded["source"]["content"], json!("timeline_clip"));
     assert_eq!(loaded["source"]["timeline"], json!(t2));
     call(&handle, "viewer.marks.set", json!({ "in": 16 }));
-    let trimmed = handle
-        .snapshot()
-        .project()
+    let snap = handle.snapshot();
+    let proj = snap.project().unwrap();
+    let sheet = proj.open_sheet();
+    let c20 = proj
+        .tracks(&sheet)
+        .at(0)
+        .clips
+        .iter()
+        .find(|c| c.id.to_string() == "c20")
         .unwrap()
-        .clip(
-            &handle.snapshot().project().unwrap().open_sheet(),
-            ClipId::new(20),
-        )
-        .unwrap()
-        .cloned();
+        .id;
+    let trimmed = proj.clip(&sheet, c20).unwrap().cloned();
     assert_eq!((trimmed.source_in, trimmed.duration), (16, 34));
 
     call(&handle, "viewer.set", json!({ "mode": "timeline" }));

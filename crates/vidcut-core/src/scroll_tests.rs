@@ -84,7 +84,7 @@ fn otio_scroll_in_points_round_trips_raw_size_and_unit() {
     vidcut_edit::ops::titles::add(
         &mut p,
         p_sheet,
-        Some(vidcut_project::model::MAIN),
+        Some(vidcut_project::model::TrackSlot::MAIN),
         0,
         120,
         &t,
@@ -138,7 +138,7 @@ fn otio_scroll_without_vidcut_metadata_reads_point_size_and_unit() {
         vidcut_edit::ops::titles::add(
             &mut p,
             p_sheet,
-            Some(vidcut_project::model::MAIN),
+            Some(vidcut_project::model::TrackSlot::MAIN),
             0,
             120,
             &t,

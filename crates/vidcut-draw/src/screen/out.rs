@@ -1464,7 +1464,7 @@ mod tests {
     #[test]
     #[ignore]
     fn gpu_rec2020_timeline_cdl_to_rec709_output_preserves_unclamped_floats() {
-        use vidcut_project::model::{ClipId, Grade, GradeTool, TimelineSpace};
+        use vidcut_project::model::{Grade, GradeTool, NextIds, TimelineSpace};
 
         vidcut_media::init();
         let _lock = crate::screen::tests::offscreen_test_lock();
@@ -1478,7 +1478,7 @@ mod tests {
             c.lum_mix = 0.0;
         }
         let placed = [vec![vidcut_plan::render::Placed {
-            clip: Some(ClipId::new(1)),
+            clip: Some(NextIds::first().alloc_clip()),
             transition: None,
             picture: vidcut_project::model::Picture {
                 grade: Some(grade),

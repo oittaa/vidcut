@@ -1,18 +1,11 @@
 use vidcut_commands::{ClipRef, PictureCommand};
-use vidcut_project::model::MediaId;
 #[test]
 fn picture_analyze_lens_sets_distortion_and_enables_tool() {
     use crate::test_support::Fixture;
     use serde_json::json;
 
     let mut f = Fixture::new(&[(4.0, false)]);
-    let path = f
-        .editor
-        .project()
-        .media(MediaId::new(1))
-        .unwrap()
-        .path
-        .clone();
+    let path = f.editor.project().media.iter().next().unwrap().path.clone();
     f.env.lens_distortions.insert(path, 0.325);
     let cid = f.append("m1", 0, 48);
     f.ok(json!({
@@ -45,13 +38,7 @@ fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
     use vidcut_project::model::{Composition, Node, Tool};
 
     let mut f = Fixture::new(&[(4.0, false)]);
-    let path = f
-        .editor
-        .project()
-        .media(MediaId::new(1))
-        .unwrap()
-        .path
-        .clone();
+    let path = f.editor.project().media.iter().next().unwrap().path.clone();
     f.env.lens_distortions.insert(path, 0.4);
     let cid = f.append("m1", 40, 60);
     f.ok(json!({

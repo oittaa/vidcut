@@ -36,13 +36,14 @@ fn style() -> SubtitleStyle {
 fn a_track_style_is_stored_in_canonical_form() {
     let mut p = Project::new(Settings::default());
     let p_sheet = &p.open_sheet();
-    let id = add_track(&mut p, p_sheet, None).unwrap();
+    let _ = add_track(&mut p, p_sheet, None).unwrap();
+    let id = p.subtitles(&p.open_sheet())[0].id;
     let style = checked_style(&style()).unwrap();
     let p_sheet = &p.open_sheet();
     set_track(
         &mut p,
         p_sheet,
-        &id,
+        id,
         &TrackProps {
             style: Some(style),
             ..TrackProps::default()
@@ -474,12 +475,13 @@ fn a_bold_cue_stores_a_word_that_is_not_bold() {
 fn a_bold_track_stores_a_cue_that_is_not_bold() {
     let mut p = Project::new(Settings::default());
     let p_sheet = &p.open_sheet();
-    let track = add_track(&mut p, p_sheet, None).unwrap();
+    let _ = add_track(&mut p, p_sheet, None).unwrap();
+    let track = p.subtitles(&p.open_sheet())[0].id;
     let p_sheet = &p.open_sheet();
     set_track(
         &mut p,
         p_sheet,
-        &track,
+        track,
         &TrackProps {
             style: Some(SubtitleStyle {
                 bold: Some(true),

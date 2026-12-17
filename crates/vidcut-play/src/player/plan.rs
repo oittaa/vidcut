@@ -628,7 +628,7 @@ pub(crate) fn scales_of(piece: &VideoPiece) -> Vec<Option<vidcut_project::model:
 #[cfg(test)]
 mod tests {
     use vidcut_plan::render::{Placed, RenderPlan, VideoPiece};
-    use vidcut_project::model::{ClipId, Picture, Retime, Upscale, Upscaler};
+    use vidcut_project::model::{Picture, Retime, Upscale, Upscaler};
     use vidcut_project::time::Rational;
 
     use super::source_key;
@@ -662,7 +662,7 @@ mod tests {
 
     fn piece(upscale: Upscale, retime: Retime, zoom: f64, start: i64) -> VideoPiece {
         VideoPiece::Source {
-            media: Some(vidcut_project::model::MediaId::new(1)),
+            media: Some(vidcut_project::model::NextIds::first().alloc_media()),
             path: "clip.mp4".into(),
             origin: 0.0,
             source_frame: 0,
@@ -677,7 +677,7 @@ mod tests {
             upscale,
             retime,
             placed: vec![Placed {
-                clip: Some(ClipId::new(1)),
+                clip: Some(vidcut_project::model::NextIds::first().alloc_clip()),
                 transition: None,
                 picture: Picture {
                     zoom: Some([zoom, zoom]),

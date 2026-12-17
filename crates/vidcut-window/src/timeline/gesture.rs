@@ -2808,8 +2808,7 @@ mod tests {
 
     use super::*;
 
-    fn media(id: u64, frames: i64) -> Media {
-        let id = MediaId::new(id);
+    fn media(id: MediaId, frames: i64) -> Media {
         Media {
             id,
             path: format!("/{id}.mp4").into(),
@@ -2885,12 +2884,18 @@ mod tests {
         }
     }
 
-    fn clip(id: u64, start: i64, duration: i64, source_in: i64) -> vidcut_project::model::Timed {
+    fn clip(
+        id: ClipId,
+        media: MediaId,
+        start: i64,
+        duration: i64,
+        source_in: i64,
+    ) -> vidcut_project::model::Timed {
         vidcut_project::model::Timed {
             start,
             clip: Clip {
-                id: ClipId::new(id),
-                source: vidcut_project::model::ClipSource::Media(MediaId::new(1)),
+                id,
+                source: vidcut_project::model::ClipSource::Media(media),
                 duration,
                 source_in,
                 phase: 0.0,
@@ -2924,17 +2929,19 @@ mod tests {
             auto_format: false,
             ..Settings::default()
         });
-        p.media.push(media(1, 500));
-        p.media.push(media(2, 300));
+        let (m1, m2) = (p.alloc_media_id(), p.alloc_media_id());
+        p.media.push(media(m1, 500));
+        p.media.push(media(m2, 300));
         p.tracks_mut(&p.open_sheet()).remove(0);
         let id = p.alloc_track_id();
+        let (c1, c2, c3) = (p.alloc_clip_id(), p.alloc_clip_id(), p.alloc_clip_id());
         p.tracks_mut(&p.open_sheet()).insert(
             0,
             Track {
                 clips: vec![
-                    clip(1, 0, 100, 0),
-                    clip(2, 100, 50, 200),
-                    clip(3, 150, 100, 300),
+                    clip(c1, m1, 0, 100, 0),
+                    clip(c2, m1, 100, 50, 200),
+                    clip(c3, m1, 150, 100, 300),
                 ]
                 .into(),
                 ..Track::new(id, TrackKind::Video)
@@ -2993,8 +3000,20 @@ mod tests {
             }
         }
 
-        fn with_v2(clips: Vec<Timed>) -> Self {
+        fn clip_id(&self, track: &str, index: usize) -> ClipId {
+            self.p.track(&self.p.open_sheet(), track).unwrap().clips[index].id
+        }
+
+        fn with_v2(specs: &[(i64, i64, i64)]) -> Self {
             let mut p = project();
+            let m1 = p.media.iter().next().unwrap().id;
+            let clips: Vec<Timed> = specs
+                .iter()
+                .map(|&(start, duration, source_in)| {
+                    let id = p.alloc_clip_id();
+                    clip(id, m1, start, duration, source_in)
+                })
+                .collect();
             let id = p.alloc_track_id();
             p.tracks_mut(&p.open_sheet()).insert(
                 1,
@@ -3046,9 +3065,9 @@ mod tests {
         }
     }
 
-    fn mv(clips: &[u64], grab_x: f32, start: i64, len: i64) -> Gesture {
+    fn mv(clips: &[ClipId], grab_x: f32, start: i64, len: i64) -> Gesture {
         Gesture::Move {
-            clips: clips.iter().copied().map(ClipId::new).collect(),
+            clips: clips.to_vec(),
             from: "V1".into(),
             grab: f64::from(grab_x) / 2.0,
             start,
@@ -3167,7 +3186,7 @@ mod tests {
     fn dropping_a_clip_on_an_edit_inserts_there() {
         let w = World::new();
         let r = w.drag(
-            mv(&[3], 400.0, 150, 100),
+            mv(&[w.clip_id("V1", 2)], 400.0, 150, 100),
             pos2(400.0, 150.0),
             &[pos2(250.0, 150.0), pos2(201.0, 150.0)],
             Duration::ZERO,
@@ -3183,8 +3202,9 @@ mod tests {
     #[test]
     fn dropping_on_a_clip_replaces_it_and_hovering_overwrites() {
         let w = World::new();
+        let c3 = w.clip_id("V1", 2);
         let quick = w.drag(
-            mv(&[3], 400.0, 150, 100),
+            mv(&[c3], 400.0, 150, 100),
             pos2(400.0, 150.0),
             &[pos2(120.0, 150.0)],
             Duration::from_millis(100),
@@ -3194,7 +3214,7 @@ mod tests {
             Some(json!({"method": "edit.replace", "params": {"clip": "c3", "onto": "c1"}}))
         );
         let slow = w.drag(
-            mv(&[3], 400.0, 150, 100),
+            mv(&[c3], 400.0, 150, 100),
             pos2(400.0, 150.0),
             &[pos2(120.0, 150.0)],
             HOVER,
@@ -3210,10 +3230,11 @@ mod tests {
     #[test]
     fn moves_snap_to_edges() {
         let mut w = World::new();
+        let c2 = w.clip_id("V1", 1);
         w.snapping = true;
-        w.snap = Snap::besides(&[ClipId::new(2)]);
+        w.snap = Snap::besides(&[c2]);
         let r = w.drag(
-            mv(&[2], 250.0, 100, 50),
+            mv(&[c2], 250.0, 100, 50),
             pos2(250.0, 150.0),
             &[pos2(546.0, 150.0)],
             HOVER,
@@ -3230,7 +3251,7 @@ mod tests {
         let mut w = World::new();
         w.safe_edit = true;
         let g = Gesture::Trim {
-            clip: ClipId::new(2),
+            clip: w.clip_id("V1", 1),
             edge: Edge::Tail,
             from: 150,
             ripple: Ripple::Off,
@@ -3254,8 +3275,9 @@ mod tests {
     #[test]
     fn media_drops_follow_the_cut_page_rules() {
         let w = World::new();
+        let m2 = w.p.media.iter().nth(1).unwrap().id;
         let g = || Gesture::Media {
-            media: MediaId::new(2),
+            media: m2,
             range: (0, 40),
             video_only: false,
             audio_only: false,
@@ -3283,11 +3305,11 @@ mod tests {
 
     #[test]
     fn a_moved_clip_shows_on_its_own_track() {
-        let w = World::with_v2(vec![clip(21, 300, 40, 0)]);
+        let w = World::with_v2(&[(300, 40, 0)]);
         let ctx = w.ctx();
         let mut d = Drag::new(
             Gesture::Move {
-                clips: vec![ClipId::new(21)],
+                clips: vec![w.clip_id("V2", 0)],
                 from: "V2".into(),
                 grab: 320.0,
                 start: 300,
@@ -3316,11 +3338,12 @@ mod tests {
     #[test]
     fn sound_alone_goes_on_an_audio_track() {
         let mut w = World::new();
-        let mut music = media(3, 500);
+        let m3 = w.p.alloc_media_id();
+        let mut music = media(m3, 500);
         music.info.video = None;
         w.p.media.push(music);
         let g = Gesture::Media {
-            media: MediaId::new(3),
+            media: m3,
             range: (0, 100),
             video_only: false,
             audio_only: false,
@@ -3336,7 +3359,7 @@ mod tests {
 
     #[test]
     fn marquee_selects_across_rows() {
-        let w = World::with_v2(vec![clip(21, 40, 30, 0)]);
+        let w = World::with_v2(&[(40, 30, 0)]);
         let r = w
             .drag(
                 Gesture::Marquee {
@@ -3348,7 +3371,10 @@ mod tests {
                 Duration::ZERO,
             )
             .unwrap();
-        assert_eq!(r["params"]["clips"], json!(["c21", "c1"]));
+        assert_eq!(
+            r["params"]["clips"],
+            json!([w.clip_id("V2", 0), w.clip_id("V1", 0)])
+        );
     }
 
     #[test]
@@ -3378,8 +3404,10 @@ mod tests {
 
     fn audio_world() -> World {
         let mut w = World::new();
-        let mut a1 = clip(11, 0, 100, 0);
-        let mut a2 = clip(12, 100, 100, 200);
+        let m1 = w.p.media.iter().next().unwrap().id;
+        let (id1, id2) = (w.p.alloc_clip_id(), w.p.alloc_clip_id());
+        let mut a1 = clip(id1, m1, 0, 100, 0);
+        let mut a2 = clip(id2, m1, 100, 100, 200);
         a1.video = false;
         a1.audio = Some(vidcut_project::model::ClipAudio::of(0));
         a2.video = false;
@@ -3501,8 +3529,13 @@ mod tests {
     fn linked_audio_transition_beats_audio_edit_outside_roll_and_respects_lock() {
         use super::super::geometry::{fade_edge_at, transition_at};
         let mut w = audio_world();
-        for (id, link) in [(1, 1), (11, 1), (2, 2), (12, 2)] {
-            let (ti, ci) = w.p.find_clip(&w.p.open_sheet(), ClipId::new(id)).unwrap();
+        for (id, link) in [
+            (w.clip_id("V1", 0), 1),
+            (w.clip_id("A1", 0), 1),
+            (w.clip_id("V1", 1), 2),
+            (w.clip_id("A1", 1), 2),
+        ] {
+            let (ti, ci) = w.p.find_clip(&w.p.open_sheet(), id).unwrap();
             w.p.tracks_mut(&w.p.open_sheet()).clip_mut(ti, ci).link = Some(link);
         }
         w.rows.bands = super::super::geometry::Bands::of(&w.p, &w.p.open_sheet());
@@ -3565,7 +3598,8 @@ mod tests {
     #[test]
     fn media_mismatch_note_flags_rate_size_and_sample_rate() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
-        let mut m = media(9, 100);
+        let m_id = p.alloc_media_id();
+        let mut m = media(m_id, 100);
         if let Some(v) = &mut m.info.video {
             v.fps = vidcut_project::time::Rational::new(24_000, 1001).unwrap();
             v.width = 3840;
@@ -3581,7 +3615,8 @@ mod tests {
         let a_only = media_mismatch_note(&p, &m, Some(0), false, true).unwrap();
         assert!(!a_only.contains("fps"));
         assert!(a_only.contains("44.1 vs 48 kHz"));
-        let mut still = media(10, 100);
+        let still_id = p.alloc_media_id();
+        let mut still = media(still_id, 100);
         if let Some(v) = &mut still.info.video {
             v.fps = vidcut_project::time::Rational::new(1, 1).unwrap();
             v.width = 1920;
@@ -3644,7 +3679,7 @@ mod tests {
         let t0 = Instant::now();
         let mut drag = Drag::new(
             Gesture::RateStretch {
-                clip: ClipId::new(1),
+                clip: w.clip_id("V1", 0),
                 edge: Edge::Tail,
                 from: 100,
                 ripple: Ripple::Off,
@@ -3696,9 +3731,10 @@ mod tests {
         w.p.settings.ripple_on = true;
         let ctx = w.ctx();
         let t0 = Instant::now();
+        let c1 = w.clip_id("V1", 0);
         let mut ripple_head = Drag::new(
             Gesture::RateStretch {
-                clip: ClipId::new(1),
+                clip: c1,
                 edge: Edge::Head,
                 from: 0,
                 ripple: Ripple::Setting,
@@ -3711,7 +3747,7 @@ mod tests {
 
         let mut extreme = Drag::new(
             Gesture::RateStretch {
-                clip: ClipId::new(1),
+                clip: c1,
                 edge: Edge::Tail,
                 from: 100,
                 ripple: Ripple::Off,

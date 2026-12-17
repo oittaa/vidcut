@@ -1483,7 +1483,7 @@ impl Workspace {
         let buses = (t.and_then(|t| t.buses.clone()))
             .unwrap_or_else(|| vec![vidcut_project::model::Bus::first()]);
         let channels = |o: &vidcut_project::export::OutputTrack| {
-            let bus = vidcut_project::model::Bus::position(&buses, &o.bus).map(|i| &buses[i]);
+            let bus = vidcut_project::model::Bus::position(&buses, o.bus).map(|i| &buses[i]);
             let all = bus.map_or(0, |b| b.format.channels());
             o.channels.map_or(all, usize::from).to_string()
         };
@@ -1887,7 +1887,7 @@ fn estimate_settings_bytes(
             .iter()
             .map(|t| {
                 t.channels.unwrap_or_else(|| {
-                    vidcut_project::model::Bus::position(&buses, &t.bus)
+                    vidcut_project::model::Bus::position(&buses, t.bus)
                         .and_then(|i| u16::try_from(buses[i].format.channels()).ok())
                         .unwrap_or(2)
                 })

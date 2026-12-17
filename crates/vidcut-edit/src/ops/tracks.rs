@@ -1,9 +1,9 @@
 use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::tracks::last_of_kind;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{BusOrTrack, Project, Track, TrackKind, TrackView};
+use vidcut_project::model::{BusOrTrack, Project, Track, TrackId, TrackKind, TrackSlot, TrackView};
 
-pub fn add_track(p: &mut Project, sheet_id: &SheetId, kind: TrackKind) -> String {
+pub(crate) fn add_index(p: &mut Project, sheet_id: &SheetId, kind: TrackKind) -> usize {
     let at = match kind {
         TrackKind::Video => p
             .tracks_of(sheet_id, TrackKind::Video)
@@ -13,54 +13,63 @@ pub fn add_track(p: &mut Project, sheet_id: &SheetId, kind: TrackKind) -> String
     };
     let id = p.alloc_track_id();
     p.tracks_mut(sheet_id).insert(at, Track::new(id, kind));
+    at
+}
+
+pub fn add_track(p: &mut Project, sheet_id: &SheetId, kind: TrackKind) -> String {
+    let at = add_index(p, sheet_id, kind);
     p.tracks(sheet_id).at(at).place()
 }
 
 pub(crate) fn nth(p: &mut Project, sheet_id: &SheetId, kind: TrackKind, n: usize) -> usize {
     while p.tracks_of(sheet_id, kind).len() <= n {
-        add_track(p, sheet_id, kind);
+        add_index(p, sheet_id, kind);
     }
     p.tracks_of(sheet_id, kind)[n]
 }
 
-pub(crate) fn resolve(p: &mut Project, sheet_id: &SheetId, id: &str) -> Result<usize> {
-    if let Some(i) = p.track_index(sheet_id, id) {
+pub(crate) fn resolve(p: &mut Project, sheet_id: &SheetId, slot: TrackSlot) -> Result<usize> {
+    let list = p.tracks_of(sheet_id, slot.kind);
+    if let Some(&i) = list.get(slot.index()) {
         return Ok(i);
     }
-    let kind = match id.chars().next() {
-        Some('V') => TrackKind::Video,
-        Some('A') => TrackKind::Audio,
-        _ => return Err(Error::not_found(format!("no track {id}"))),
-    };
-    let n: usize = id[1..]
-        .parse()
-        .map_err(|_| Error::not_found(format!("no track {id}")))?;
-    if n == p.tracks_of(sheet_id, kind).len() + 1 {
-        add_track(p, sheet_id, kind);
-        return Ok(p.track_index(sheet_id, id).expect("just added"));
+    if slot.number == list.len() + 1 {
+        return Ok(add_index(p, sheet_id, slot.kind));
     }
     Err(Error::not_found(format!(
-        "no track {id} (the next new {} track is {}{})",
-        match kind {
+        "no track {slot} (the next new {} track is {}{})",
+        match slot.kind {
             TrackKind::Video => "video",
             TrackKind::Audio => "audio",
         },
-        kind.letter(),
-        p.tracks_of(sheet_id, kind).len() + 1
+        slot.kind.letter(),
+        list.len() + 1
     )))
 }
 
-pub fn insert_at(p: &mut Project, sheet_id: &SheetId, kind: TrackKind, at: usize) -> String {
+pub(crate) fn insert_index(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    kind: TrackKind,
+    at: usize,
+) -> usize {
     let id = p.alloc_track_id();
     p.tracks_mut(sheet_id).insert(at, Track::new(id, kind));
+    at
+}
+
+pub fn insert_at(p: &mut Project, sheet_id: &SheetId, kind: TrackKind, at: usize) -> String {
+    let at = insert_index(p, sheet_id, kind, at);
     p.tracks(sheet_id).at(at).place()
 }
 
-pub fn remove_track(p: &mut Project, sheet_id: &SheetId, id: &str, force: bool) -> Result<()> {
+pub fn remove_track(p: &mut Project, sheet_id: &SheetId, id: TrackId, force: bool) -> Result<()> {
     let ti = p
-        .track_index(sheet_id, id)
+        .tracks(sheet_id)
+        .index_of(id)
         .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
     let t = &p.tracks(sheet_id).at(ti);
+    let place = t.place();
     if last_of_kind(p, sheet_id, *t) {
         let kind = match t.kind {
             TrackKind::Video => "video",
@@ -71,12 +80,12 @@ pub fn remove_track(p: &mut Project, sheet_id: &SheetId, id: &str, force: bool) 
         )));
     }
     if t.locked {
-        return Err(Error::invalid(format!("track {id} is locked")));
+        return Err(Error::invalid(format!("track {place} is locked")));
     }
     let held = t.clip_count();
     if held > 0 && !force {
         return Err(Error::invalid(format!(
-            "{id} has {held} clip(s); pass force to delete them too"
+            "{place} has {held} clip(s); pass force to delete them too"
         )));
     }
     let gone = t.id;
@@ -97,24 +106,21 @@ pub fn retain_tracks(p: &mut Project, sheet_id: &SheetId, keep: impl Fn(TrackVie
     vidcut_project::dynamics::tidy(p, sheet_id);
 }
 
-pub fn move_track(p: &mut Project, sheet_id: &SheetId, from: &str, to: &str) -> Result<()> {
-    if from.starts_with('S') || to.starts_with('S') {
-        if !(from.starts_with('S') && to.starts_with('S')) {
-            return Err(Error::invalid(format!(
-                "cannot move {from} to {to}: tracks must have the same kind"
-            )));
-        }
-        return super::subtitles::move_track(p, sheet_id, from, to);
-    }
-    let fi = p
-        .track_index(sheet_id, from)
+pub fn move_track(p: &mut Project, sheet_id: &SheetId, from: TrackId, to: TrackId) -> Result<()> {
+    let tracks = p.tracks(sheet_id);
+    let fi = tracks
+        .index_of(from)
         .ok_or_else(|| Error::not_found(format!("no track {from}")))?;
-    let ti = p
-        .track_index(sheet_id, to)
+    let ti = tracks
+        .index_of(to)
         .ok_or_else(|| Error::not_found(format!("no track {to}")))?;
-    if p.tracks(sheet_id).at(fi).kind != p.tracks(sheet_id).at(ti).kind {
+    let from_t = tracks.at(fi);
+    let to_t = tracks.at(ti);
+    if from_t.kind != to_t.kind {
         return Err(Error::invalid(format!(
-            "cannot move {from} to {to}: tracks must have the same kind"
+            "cannot move {} to {}: tracks must have the same kind",
+            from_t.place(),
+            to_t.place()
         )));
     }
     if fi == ti {
@@ -138,6 +144,7 @@ pub struct TrackProps {
     pub dialogue_leveler: Option<Option<vidcut_project::sound_sets::DialogueLevelerSet>>,
     pub duck: Option<Option<vidcut_project::model::Duck>>,
     pub dynamics: Option<Option<Box<vidcut_project::sound_sets::TrackDynamicsSet>>>,
+    pub sidechain_source: Option<Option<BusOrTrack>>,
     pub equalizer: Option<Option<vidcut_project::sound_sets::TrackEqualizerSet>>,
     pub pan: Option<f64>,
     pub pan_on: Option<bool>,
@@ -159,7 +166,12 @@ pub struct TrackProps {
     pub adc: Option<bool>,
 }
 
-pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackProps) -> Result<()> {
+pub fn set_track(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: TrackId,
+    props: &TrackProps,
+) -> Result<()> {
     if let Some(v) = props.volume_db
         && !vidcut_project::fader::FADER.contains(&v)
     {
@@ -177,35 +189,30 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
     if let Some(Some(c)) = &props.color {
         super::check_track_color(c)?;
     }
-    let me = p.tracks(sheet_id).id_at_place(id);
+    let ti = p.tracks(sheet_id).index_of(id);
     if let Some(Some(d)) = &props.duck {
-        let me = me.ok_or_else(|| Error::not_found(format!("no track {id}")))?;
-        vidcut_project::duck::checked(p.tracks(sheet_id), me, d)?;
+        let _ = ti.ok_or_else(|| Error::not_found(format!("no track {id}")))?;
+        vidcut_project::duck::checked(p.tracks(sheet_id), id, d)?;
     }
-    let mut source = None;
     if let Some(Some(set)) = &props.dynamics {
-        let old = (p.track(sheet_id, id).and_then(|t| t.head.dynamics.as_ref()))
-            .map(|d| p.tracks(sheet_id).write_dynamics(d));
-        vidcut_settings::dynamics::check(old.as_ref(), set)?;
-        let named = set.sidechain.as_ref().and_then(|c| c.source.as_ref());
-        source = named
-            .map(|s| vidcut_project::dynamics::checked_source(p, sheet_id, id, s.as_deref()))
-            .transpose()?;
+        let old = ti.and_then(|i| p.tracks(sheet_id).at(i).head.dynamics.as_ref());
+        vidcut_settings::dynamics::check(old, set, props.sidechain_source)?;
+        if let Some(src) = &props.sidechain_source {
+            vidcut_project::dynamics::checked_track_source(p.tracks(sheet_id), id, src.as_ref())?;
+        }
     }
     if let Some(Some(set)) = &props.equalizer {
         vidcut_project::equalizer::track::check(set)?;
     }
     if let Some(Some(set)) = &props.dialogue_leveler {
         vidcut_project::leveler::check(set)?;
-        let t = p
-            .track(sheet_id, id)
-            .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
+        let i = ti.ok_or_else(|| Error::not_found(format!("no track {id}")))?;
+        let t = p.tracks(sheet_id).at(i);
         vidcut_project::leveler::on_track(props.format.unwrap_or(t.format))?;
     }
     if let Some(list) = &props.inserts {
-        let t = p
-            .track(sheet_id, id)
-            .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
+        let i = ti.ok_or_else(|| Error::not_found(format!("no track {id}")))?;
+        let t = p.tracks(sheet_id).at(i);
         super::inserts::checked(t, props.format.unwrap_or(t.format), list)?;
     }
     if props.automation_armed.is_some() && !p.compound_path.is_empty() {
@@ -218,12 +225,12 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
             "close the open compound clip first: monitoring is on the tracks of a timeline",
         ));
     }
-    let t = p
-        .track_mut(sheet_id, id)
-        .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
+    let i = ti.ok_or_else(|| Error::not_found(format!("no track {id}")))?;
+    let place = p.tracks(sheet_id).at(i).place();
+    let t = p.tracks_mut(sheet_id).head_mut(i);
     if (props.video_enabled.is_some() || props.render_cache.is_some()) && t.kind != TrackKind::Video
     {
-        return Err(Error::invalid(format!("{id} is an audio track")));
+        return Err(Error::invalid(format!("{place} is an audio track")));
     }
     let sound = props.muted.is_some()
         || props.solo.is_some()
@@ -249,7 +256,7 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
         || props.adc.is_some();
     if sound && t.kind == TrackKind::Video {
         return Err(Error::invalid(format!(
-            "{id} is a video track: it has no sound"
+            "{place} is a video track: it has no sound"
         )));
     }
     if let Some(l) = props.locked {
@@ -284,7 +291,9 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
     if let Some(change) = &props.dynamics {
         t.dynamics = change
             .as_ref()
-            .map(|set| vidcut_settings::dynamics::patched(t.dynamics.as_ref(), set, source.clone()))
+            .map(|set| {
+                vidcut_settings::dynamics::patched(t.dynamics.as_ref(), set, props.sidechain_source)
+            })
             .transpose()?;
     }
     if let Some(change) = &props.equalizer {
@@ -349,7 +358,7 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
     }
     if props.monitor == Some(false)
         && let Some(tl) = p.timeline_of_mut(sheet_id)
-        && tl.monitor.as_ref().and_then(BusOrTrack::track) == me
+        && tl.monitor.and_then(BusOrTrack::track) == Some(id)
     {
         tl.monitor = None;
     }
@@ -357,7 +366,7 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
         for other in p
             .tracks_mut(sheet_id)
             .heads_mut()
-            .filter(|o| Some(o.id) != me && !o.solo_safe)
+            .filter(|o| o.id != id && !o.solo_safe)
         {
             other.solo = false;
         }
@@ -384,12 +393,13 @@ mod tests {
     #[test]
     fn track_trim_accepts_bounds_and_refuses_out_of_range() {
         let mut p = project();
+        let a1 = p.tracks(&p.open_sheet()).id_at_place("A1").unwrap();
         let p_sheet = &p.open_sheet();
         assert!(
             set_track(
                 &mut p,
                 p_sheet,
-                "A1",
+                a1,
                 &TrackProps {
                     trim_db: Some(-18.0),
                     ..Default::default()
@@ -402,7 +412,7 @@ mod tests {
             set_track(
                 &mut p,
                 p_sheet,
-                "A1",
+                a1,
                 &TrackProps {
                     trim_db: Some(24.0),
                     ..Default::default()
@@ -415,7 +425,7 @@ mod tests {
             set_track(
                 &mut p,
                 p_sheet,
-                "A1",
+                a1,
                 &TrackProps {
                     trim_db: Some(-18.1),
                     ..Default::default()
@@ -428,7 +438,7 @@ mod tests {
             set_track(
                 &mut p,
                 p_sheet,
-                "A1",
+                a1,
                 &TrackProps {
                     trim_db: Some(24.1),
                     ..Default::default()
@@ -441,12 +451,13 @@ mod tests {
     #[test]
     fn video_track_refuses_effects_order_trim_and_polarity() {
         let mut p = project();
+        let v1 = p.tracks(&p.open_sheet()).id_at_place("V1").unwrap();
         let p_sheet = &p.open_sheet();
         assert!(
             set_track(
                 &mut p,
                 p_sheet,
-                "V1",
+                v1,
                 &TrackProps {
                     effects_order: Some(EffectsOrder::DyEqFx),
                     ..Default::default()
@@ -459,7 +470,7 @@ mod tests {
             set_track(
                 &mut p,
                 p_sheet,
-                "V1",
+                v1,
                 &TrackProps {
                     trim_db: Some(3.0),
                     ..Default::default()
@@ -472,7 +483,7 @@ mod tests {
             set_track(
                 &mut p,
                 p_sheet,
-                "V1",
+                v1,
                 &TrackProps {
                     polarity: Some(true),
                     ..Default::default()

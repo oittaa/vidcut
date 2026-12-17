@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
-use vidcut_project::model::{Clip, ClipId, MAIN, Project, Timed, TrackKind};
+use vidcut_project::model::{Clip, ClipId, Project, Timed, TrackKind};
 
 use super::{linked, split_one, subtitles, tracks};
 use vidcut_project::lookup::main_index;
@@ -201,11 +201,12 @@ pub(super) fn carry(
 
 pub(super) fn replace_to(p: &mut Project, sheet_id: &SheetId, old_end: i64, by: i64) {
     let steps = Steps::new(&[(old_end, by)], i64::MAX);
+    let main = main_index(p, sheet_id);
     let mut landings = Vec::new();
     for (ti, t) in p.tracks(sheet_id).iter().enumerate() {
         let later = t.clips.partition_point(|c| c.start < old_end);
         if by < 0
-            && t.place() != MAIN
+            && ti != main
             && !t.locked
             && let Some(first) = t.clips.get(later)
         {
@@ -250,7 +251,7 @@ pub(crate) fn settle(p: &mut Project, sheet_id: &SheetId, moved: &HashSet<ClipId
         let mut k = 0;
         while k < p.tracks_of(sheet_id, kind).len() {
             let ti = p.tracks_of(sheet_id, kind)[k];
-            if p.tracks(sheet_id).at(ti).place() == MAIN {
+            if ti == main_index(p, sheet_id) {
                 k += 1;
                 continue;
             }

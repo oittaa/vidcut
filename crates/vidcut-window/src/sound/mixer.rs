@@ -11,8 +11,9 @@ use vidcut_commands::{Page, ViewerMode};
 use vidcut_project::automation::Param;
 pub(crate) use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_project::model::{
-    Bus, BusSend, EffectsOrder, MediaId, Project, SENDS_MOST, StripStage, TrackFormat, TrackView,
-    VCAS_MOST, Vca, VcaLevel,
+    Bus, BusId, BusOrTrack, BusSend, EffectsOrder, MediaId, Project, SENDS_MOST,
+    Strip as MixerStrip, StripStage, TrackFormat, TrackId, TrackOrVca, TrackView, Tracks, Vca,
+    VcaId, VcaLevel,
 };
 
 use super::bus_sends::{SendOwner, can_add_send_target, send_add_commands, send_menu_bus_rows};
@@ -61,23 +62,31 @@ impl MixerOptions {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum DragKey {
+    Track(TrackId),
+    Bus(BusId),
+    Vca(VcaId),
+    Send(BusOrTrack, Option<BusId>, &'static str),
+}
+
 #[derive(Default)]
 pub(super) struct Mixer {
     holds: Lru<String, (f32, Instant), HOLDS_KEPT>,
-    dragging: HashMap<String, f64>,
+    dragging: HashMap<DragKey, f64>,
     rows: f32,
     pub(super) options: MixerOptions,
     pub(super) bus_format: Option<super::bus_format::BusFormat>,
     pub(super) bus_assign: Option<super::bus_assign::BusAssign>,
     pub(super) vca_assign: Option<super::vca_assign::VcaAssign>,
     pub(super) bus_sends: super::bus_sends::BusSendsUi,
-    pub(super) pending_sends: Option<(String, Vec<String>)>,
-    pub(super) selected: Vec<String>,
-    pub(super) picked_track: Option<String>,
-    last_selected: Option<String>,
+    pub(super) pending_sends: Option<(BusOrTrack, Vec<BusId>)>,
+    pub(super) selected: Vec<MixerStrip>,
+    pub(super) picked_track: Option<TrackId>,
+    last_selected: Option<MixerStrip>,
     pub(super) copied: Option<super::inserts::Copied>,
     pub(super) copied_effect: Option<super::inserts::CopiedEffect>,
-    pub(super) menu: Option<(String, usize)>,
+    pub(super) menu: Option<(BusOrTrack, usize)>,
 }
 
 impl Mixer {
@@ -259,15 +268,15 @@ fn sum_channels(tracks: &[Vec<f32>], n: usize) -> Vec<f32> {
 }
 
 pub(crate) struct TimelineMeters {
-    tracks: Vec<(String, Vec<f32>)>,
+    tracks: Vec<(TrackId, Vec<f32>)>,
     pub(crate) mix: Vec<f32>,
 }
 
 impl TimelineMeters {
-    pub(crate) fn of(&self, track: &str) -> Vec<f32> {
+    pub(crate) fn of(&self, track: TrackId) -> Vec<f32> {
         self.tracks
             .iter()
-            .find(|(id, _)| id == track)
+            .find(|(id, _)| *id == track)
             .map_or_else(|| vec![0.0; self.mix.len().max(1)], |l| l.1.clone())
     }
 }
@@ -283,9 +292,9 @@ fn timeline_meters(p: &Project, sheet_id: &SheetId, at: i64, waveforms: &Waves) 
             let raw = track_channels(p, t, at, waveforms);
             if p.audible_at(t, any_solo, at as f64) {
                 audible.push(raw.clone());
-                (t.place(), raw)
+                (t.id, raw)
             } else {
-                (t.place(), vec![0.0; n])
+                (t.id, vec![0.0; n])
             }
         })
         .collect();
@@ -303,9 +312,9 @@ fn heard_meters(
         .tracks(sheet_id)
         .iter()
         .map(|t| {
-            let heard = levels.tracks.get(&t.place());
+            let heard = levels.tracks.get(&t.id);
             let level = heard.map_or_else(|| vec![0.0; n], |peaks| map_channels(peaks, n));
-            (t.place(), level)
+            (t.id, level)
         })
         .collect();
     TimelineMeters {
@@ -387,18 +396,19 @@ impl Workspace {
         let at = self.snap.timeline.position as f64;
         let tracks = p.tracks_mut(sheet_id);
         for i in 0..tracks.len() {
-            if let Some(v) = self.sound.mixer.dragging.get(&tracks.at(i).place()) {
+            let key = DragKey::Track(tracks.at(i).id);
+            if let Some(v) = self.sound.mixer.dragging.get(&key) {
                 tracks.head_mut(i).volume_db = *v;
             }
         }
-        let vca_ids: Vec<String> = p.vcas().iter().map(Vca::id).collect();
-        for id in vca_ids {
-            if let Some(&shown) = self.sound.mixer.dragging.get(&id) {
+        let vca_ids: Vec<VcaId> = p.vcas().iter().map(|v| v.id).collect();
+        for vca in vca_ids {
+            if let Some(&shown) = self.sound.mixer.dragging.get(&DragKey::Vca(vca)) {
                 let above = p
-                    .vca(&id)
-                    .map_or(0.0, |v| p.vca_level_at(v.vca.as_deref(), at).volume_db);
+                    .vca(vca)
+                    .map_or(0.0, |v| p.vca_level_at(v.vca, at).volume_db);
                 if let Some(tl) = p.timeline_mut()
-                    && let Some(v) = tl.vcas.iter_mut().find(|v| v.id() == id)
+                    && let Some(v) = tl.vcas.iter_mut().find(|v| v.id == vca)
                 {
                     v.volume_db = own_fader(shown, above);
                 }
@@ -503,12 +513,14 @@ impl Workspace {
         t: TrackView<'_>,
         above: f64,
     ) -> egui::Response {
+        let place = t.place();
+        let key = DragKey::Track(t.id);
         let shown = shown_fader(t.volume_db, above);
         let mut value = self
             .sound
             .mixer
             .dragging
-            .get(&t.place())
+            .get(&key)
             .copied()
             .unwrap_or(shown);
         let r = ui.put(
@@ -525,26 +537,26 @@ impl Workspace {
         );
         let value = (value * 10.0).round() / 10.0;
         if r.changed() && r.dragged() {
-            if self.sound.mixer.dragging.get(&t.place()) != Some(&value) {
+            if self.sound.mixer.dragging.get(&key) != Some(&value) {
                 self.send(
                     "mixer.preview",
-                    json!({ "strip": t.place(), "volume_db": value }),
+                    json!({ "strip": &place, "volume_db": value }),
                 );
             }
-            self.sound.mixer.dragging.insert(t.place(), value);
+            self.sound.mixer.dragging.insert(key.clone(), value);
         } else if r.changed() {
-            self.sound.mixer.dragging.remove(&t.place());
+            self.sound.mixer.dragging.remove(&key);
             if value != shown {
                 let own = own_fader(value, above);
-                self.send("track.set", json!({ "track": t.place(), "volume_db": own }));
+                self.send("track.set", json!({ "track": &place, "volume_db": own }));
             }
         }
         if r.drag_stopped()
-            && let Some(v) = self.sound.mixer.dragging.remove(&t.place())
+            && let Some(v) = self.sound.mixer.dragging.remove(&key)
             && v != shown
         {
             let own = own_fader(v, above);
-            self.send("track.set", json!({ "track": t.place(), "volume_db": own }));
+            self.send("track.set", json!({ "track": &place, "volume_db": own }));
         }
         r
     }
@@ -556,9 +568,15 @@ impl Workspace {
         v: &Vca,
         above: f64,
     ) -> egui::Response {
-        let id = v.id();
+        let key = DragKey::Vca(v.id);
         let shown = shown_fader(v.volume_db, above);
-        let mut value = self.sound.mixer.dragging.get(&id).copied().unwrap_or(shown);
+        let mut value = self
+            .sound
+            .mixer
+            .dragging
+            .get(&key)
+            .copied()
+            .unwrap_or(shown);
         let r = ui.put(
             at,
             Number::new(&mut value)
@@ -573,23 +591,26 @@ impl Workspace {
         );
         let value = (value * 10.0).round() / 10.0;
         if r.changed() && r.dragged() {
-            if self.sound.mixer.dragging.get(&id) != Some(&value) {
-                self.send("mixer.preview", json!({ "strip": id, "volume_db": value }));
+            if self.sound.mixer.dragging.get(&key) != Some(&value) {
+                self.send(
+                    "mixer.preview",
+                    json!({ "strip": v.id, "volume_db": value }),
+                );
             }
-            self.sound.mixer.dragging.insert(id.clone(), value);
+            self.sound.mixer.dragging.insert(key.clone(), value);
         } else if r.changed() {
-            self.sound.mixer.dragging.remove(&id);
+            self.sound.mixer.dragging.remove(&key);
             if value != shown {
                 let own = own_fader(value, above);
-                self.send("vca.set", json!({ "vca": id, "volume_db": own }));
+                self.send("vca.set", json!({ "vca": v.id, "volume_db": own }));
             }
         }
         if r.drag_stopped()
-            && let Some(val) = self.sound.mixer.dragging.remove(&id)
+            && let Some(val) = self.sound.mixer.dragging.remove(&key)
             && val != shown
         {
             let own = own_fader(val, above);
-            self.send("vca.set", json!({ "vca": id, "volume_db": own }));
+            self.send("vca.set", json!({ "vca": v.id, "volume_db": own }));
         }
         r
     }
@@ -606,7 +627,8 @@ impl Workspace {
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
-                    self.labeled_meter(ui, &t.place(), &t.place(), &meters.of(&t.place()), height);
+                    let place = t.place();
+                    self.labeled_meter(ui, &place, &place, &meters.of(t.id), height);
                 }
                 ui.separator();
                 self.labeled_meter(ui, "mix", "Mix", &meters.mix, height);
@@ -671,15 +693,15 @@ impl Workspace {
             });
         });
         ui.separator();
-        let mut order: Vec<String> = p
+        let mut order: Vec<MixerStrip> = p
             .tracks(sheet_id)
             .iter()
             .filter(|t| t.has_sound())
-            .map(|t| t.place())
+            .map(|t| MixerStrip::Track(t.id))
             .collect();
         if p.compound_path.is_empty() {
-            order.extend(p.buses().iter().map(Bus::id));
-            order.extend(p.vcas().iter().map(Vca::id));
+            order.extend(p.buses().iter().map(|b| MixerStrip::Bus(b.id)));
+            order.extend(p.vcas().iter().map(|v| MixerStrip::Vca(v.id)));
         }
         self.sound.mixer.selected.retain(|id| order.contains(id));
         if self
@@ -705,7 +727,7 @@ impl Workspace {
                     let level = meters
                         .tracks
                         .iter()
-                        .find(|(id, _)| id == &t.place())
+                        .find(|(id, _)| *id == t.id)
                         .map(|l| l.1.clone())
                         .unwrap_or_else(|| vec![0.0; project_channels(&p)]);
                     rows = rows.max(self.strip(ui, &p, sheet_id, t, &level, line, &order));
@@ -752,11 +774,14 @@ impl Workspace {
         t: TrackView<'_>,
         level: &[f32],
         line: f32,
-        order: &[String],
+        order: &[MixerStrip],
     ) -> f32 {
+        let place = t.place();
+        let strip_id = MixerStrip::Track(t.id);
+        let rec_id = TrackOrVca::Track(t.id);
         let n = level.len().max(1);
         let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
-        let vca = p.vca_level_at(t.vca.as_deref(), now);
+        let vca = p.vca_level_at(t.vca, now);
         let auto = |param: vidcut_project::automation::Param| {
             (!p.followed(t).points(param).is_empty()).then(|| Strip::from(t).value_at(param, now))
         };
@@ -773,8 +798,8 @@ impl Workspace {
         };
         ui.vertical(|ui| {
             ui.set_width(meter_column_width(n) + STRIP_SPARE_W);
-            let name = t.name.clone().unwrap_or_else(|| t.place());
-            let selected = self.sound.mixer.selected.contains(&t.place());
+            let name = t.name.clone().unwrap_or_else(|| place.clone());
+            let selected = self.sound.mixer.selected.contains(&strip_id);
             let header =
                 egui::Button::selectable(selected, RichText::new(&name).strong()).truncate();
             ui.horizontal(|ui| {
@@ -785,12 +810,12 @@ impl Workspace {
                         &mut self.sound.mixer.selected,
                         &mut self.sound.mixer.last_selected,
                         order,
-                        &t.place(),
+                        &strip_id,
                         mods.command,
                         mods.shift,
                     );
-                    if self.sound.mixer.selected.contains(&t.place()) {
-                        self.sound.mixer.picked_track = Some(t.place());
+                    if self.sound.mixer.selected.contains(&strip_id) {
+                        self.sound.mixer.picked_track = Some(t.id);
                         ui.ctx().request_repaint();
                     }
                 }
@@ -801,12 +826,12 @@ impl Workspace {
                         let armed = !t.automation_armed;
                         self.send(
                             "track.set",
-                            json!({ "track": t.place(), "automation_armed": armed }),
+                            json!({ "track": &place, "automation_armed": armed }),
                         );
                     }
                 }
             });
-            let held = self.hold_channels(&t.place(), level);
+            let held = self.hold_channels(&place, level);
             let (number, _) = ui.allocate_exact_size(
                 vec2(
                     ui.available_width(),
@@ -817,7 +842,7 @@ impl Workspace {
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
                 self.channel_bars(ui, level, &held, bars, "track meter");
-                let f = Fader::Track(&t.place());
+                let f = Fader::Track(t.id, &place);
                 let shown = rec_fader.as_ref().and_then(|r| r.value).or(fader_auto);
                 let held = shown.is_some() || (pass.is_some() && rec_fader.is_some());
                 let own = shown.unwrap_or(t.volume_db);
@@ -829,7 +854,7 @@ impl Workspace {
                 let src = egui::Id::unique(("mixer-fader", &t.id));
                 self.sound
                     .recording
-                    .hold(src, &t.place(), Param::Fader, now, own);
+                    .hold(src, &rec_id, Param::Fader, now, own);
             }
             let look = (rec_fader.as_ref())
                 .and_then(super::recording::Recorded::color)
@@ -850,7 +875,7 @@ impl Workspace {
                             .clicked()
                         {
                             let to = if on { 0.0 } else { 1.0 };
-                            self.sound.recording.click(&t.place(), Param::Mute, now, to);
+                            self.sound.recording.click(&rec_id, Param::Mute, now, to);
                         }
                     }
                     (None, Some(v)) => {
@@ -862,17 +887,14 @@ impl Workspace {
                     }
                     (None, None) => {
                         if ui.selectable_label(t.muted || vca.muted, "M").clicked() {
-                            self.send(
-                                "track.set",
-                                json!({ "track": t.place(), "muted": !t.muted }),
-                            );
+                            self.send("track.set", json!({ "track": &place, "muted": !t.muted }));
                         }
                     }
                 }
                 let solo = ui.add(solo_look(t, vca, RichText::new("S")));
                 self.solo_clicked(&solo, t);
             });
-            let on = crate::inspector::isolation::Isolate::Track(t.place());
+            let on = crate::inspector::isolation::Isolate::Track(t.id);
             let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
             self.isolation_controls(sheet_id, ui, on, amount, "Voice Isolation");
             self.leveler_controls(ui, t);
@@ -883,9 +905,9 @@ impl Workspace {
                 .on_hover_text("Path Settings")
                 .clicked()
             {
-                let _ = self.open_path_settings(&t.place());
+                let _ = self.open_path_settings(t.id);
             }
-            self.effects_order_row(ui, Fader::Track(&t.place()), t.effects_order);
+            self.effects_order_row(ui, Fader::Track(t.id, &place), t.effects_order);
             for stage in t.effects_order.stages() {
                 match stage {
                     StripStage::Fx => self.inserts_row(ui, t),
@@ -902,13 +924,13 @@ impl Workspace {
                 let src = egui::Id::unique(("mixer-pan", &t.id));
                 self.sound
                     .recording
-                    .hold(src, &t.place(), Param::Pan, now, dragged);
+                    .hold(src, &rec_id, Param::Pan, now, dragged);
             }
-            self.outputs_row(ui, p, Fader::Track(&t.place()), &t.outputs);
+            self.outputs_row(ui, p, Fader::Track(t.id, &place), &t.outputs);
             if self.sound.mixer.options.vca {
-                self.vca_row(ui, p, sheet_id, &t.place(), t.vca.as_deref());
+                self.vca_row(ui, p, sheet_id, &strip_id, t.vca);
             }
-            self.strip_sends_row(ui, p, sheet_id, &t.place());
+            self.strip_sends_row(ui, p, sheet_id, BusOrTrack::Track(t.id));
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
@@ -923,7 +945,7 @@ impl Workspace {
         bars: f32,
         held: bool,
     ) -> (f64, Rect, Option<Option<f64>>) {
-        let key = f.id().to_string();
+        let key = f.drag_key();
         let current = shown_fader(own, above);
         let grab = ui.make_persistent_id(("held-fader", &key));
         let mut value = match held {
@@ -997,7 +1019,7 @@ impl Workspace {
             }
         } else if m.dragged() || m.changed() {
             if m.dragged() && self.sound.mixer.dragging.get(&key) != Some(&value) {
-                let strip = json!({ "strip": f.id(), "volume_db": value });
+                let strip = json!({ "strip": f.strip_json(), "volume_db": value });
                 self.send("mixer.preview", strip);
             }
             self.sound.mixer.dragging.insert(key.clone(), value);
@@ -1021,16 +1043,16 @@ impl Workspace {
         sheet_id: &SheetId,
         i: usize,
         line: f32,
-        order: &[String],
+        order: &[MixerStrip],
     ) -> f32 {
         let buses = p.buses();
         let b = &buses[i];
-        let id = b.id();
+        let strip_id = MixerStrip::Bus(b.id);
         let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
-        let vca = p.vca_level_at(b.vca.as_deref(), now);
+        let vca = p.vca_level_at(b.vca, now);
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
-            let selected = self.sound.mixer.selected.contains(&id);
+            let selected = self.sound.mixer.selected.contains(&strip_id);
             let accent = bus_accent(b);
             let header =
                 egui::Button::selectable(selected, RichText::new(&b.name).strong()).truncate();
@@ -1044,7 +1066,7 @@ impl Workspace {
                     &mut self.sound.mixer.selected,
                     &mut self.sound.mixer.last_selected,
                     order,
-                    &id,
+                    &strip_id,
                     mods.command,
                     mods.shift,
                 );
@@ -1059,15 +1081,22 @@ impl Workspace {
             );
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
-                self.fader(ui, Fader::Bus(&id), b.volume_db, vca.volume_db, bars, false)
+                self.fader(
+                    ui,
+                    Fader::Bus(b.id),
+                    b.volume_db,
+                    vca.volume_db,
+                    bars,
+                    false,
+                )
             });
             let (value, fader, _) = row.inner;
             fader_number(ui, number, fader, value, None);
             if ui.selectable_label(b.muted || vca.muted, "M").clicked() {
-                self.send("bus.set", json!({ "bus": id, "muted": !b.muted }));
+                self.send("bus.set", json!({ "bus": b.id, "muted": !b.muted }));
             }
             ui.label(dim(b.format.title()));
-            self.effects_order_row(ui, Fader::Bus(&id), b.effects_order);
+            self.effects_order_row(ui, Fader::Bus(b.id), b.effects_order);
             if b.effects_order.fx_before_dy() {
                 self.bus_inserts_row(ui, b);
                 self.bus_dynamics_controls(ui, b);
@@ -1078,11 +1107,11 @@ impl Workspace {
             if !b.outputs.is_empty() || !b.sends.is_empty() {
                 self.pan_controls(ui, super::track_pan::PanOf::bus(b));
             }
-            self.outputs_row(ui, p, Fader::Bus(&id), &b.outputs);
+            self.outputs_row(ui, p, Fader::Bus(b.id), &b.outputs);
             if self.sound.mixer.options.vca {
-                self.vca_row(ui, p, sheet_id, &id, b.vca.as_deref());
+                self.vca_row(ui, p, sheet_id, &strip_id, b.vca);
             }
-            self.strip_sends_row(ui, p, sheet_id, &id);
+            self.strip_sends_row(ui, p, sheet_id, BusOrTrack::Bus(b.id));
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
@@ -1117,11 +1146,12 @@ impl Workspace {
         sheet_id: &SheetId,
         v: &Vca,
         line: f32,
-        order: &[String],
+        order: &[MixerStrip],
     ) -> f32 {
-        let id = v.id();
+        let strip_id = MixerStrip::Vca(v.id);
+        let rec_id = TrackOrVca::Vca(v.id);
         let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
-        let above = p.vca_level_at(v.vca.as_deref(), now);
+        let above = p.vca_level_at(v.vca, now);
         let auto = |param: Param| {
             (!p.followed_vca(v).points(param).is_empty())
                 .then(|| Strip::Vca(v).value_at(param, now))
@@ -1138,7 +1168,7 @@ impl Workspace {
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
             let name = v.name();
-            let selected = self.sound.mixer.selected.contains(&id);
+            let selected = self.sound.mixer.selected.contains(&strip_id);
             let header =
                 egui::Button::selectable(selected, RichText::new(&name).strong()).truncate();
             ui.horizontal(|ui| {
@@ -1149,7 +1179,7 @@ impl Workspace {
                         &mut self.sound.mixer.selected,
                         &mut self.sound.mixer.last_selected,
                         order,
-                        &id,
+                        &strip_id,
                         mods.command,
                         mods.shift,
                     );
@@ -1158,7 +1188,7 @@ impl Workspace {
                     let arm = RichText::new("Arm").small();
                     if ui.selectable_label(v.automation_armed, arm).clicked() {
                         let armed = !v.automation_armed;
-                        self.send("vca.set", json!({ "vca": id, "automation_armed": armed }));
+                        self.send("vca.set", json!({ "vca": v.id, "automation_armed": armed }));
                     }
                 }
             });
@@ -1174,13 +1204,15 @@ impl Workspace {
                 let shown = rec_fader.as_ref().and_then(|r| r.value).or(fader_auto);
                 let held = shown.is_some() || (pass.is_some() && rec_fader.is_some());
                 let own = shown.unwrap_or(v.volume_db);
-                self.fader(ui, Fader::Vca(&id), own, fader_above, bars, held)
+                self.fader(ui, Fader::Vca(v.id), own, fader_above, bars, held)
             });
             let (value, fader, dragged) = row.inner;
             if let (Some(now), Some(_), Some(dragged)) = (pass, &rec_fader, dragged) {
                 let own = dragged.map(|val| own_fader(val, fader_above));
-                let src = egui::Id::unique(("mixer-vca-fader", &id));
-                self.sound.recording.hold(src, &id, Param::Fader, now, own);
+                let src = egui::Id::unique(("mixer-vca-fader", v.id));
+                self.sound
+                    .recording
+                    .hold(src, &rec_id, Param::Fader, now, own);
             }
             let look = (rec_fader.as_ref())
                 .and_then(super::recording::Recorded::color)
@@ -1201,7 +1233,7 @@ impl Workspace {
                             .clicked()
                         {
                             let to = if on { 0.0 } else { 1.0 };
-                            self.sound.recording.click(&id, Param::Mute, now, to);
+                            self.sound.recording.click(&rec_id, Param::Mute, now, to);
                         }
                     }
                     (None, Some(m)) => {
@@ -1213,7 +1245,7 @@ impl Workspace {
                     }
                     (None, None) => {
                         if ui.selectable_label(v.muted || above.muted, "M").clicked() {
-                            self.send("vca.set", json!({ "vca": id, "muted": !v.muted }));
+                            self.send("vca.set", json!({ "vca": v.id, "muted": !v.muted }));
                         }
                     }
                 }
@@ -1224,11 +1256,11 @@ impl Workspace {
                     false => egui::Button::selectable(false, text),
                 };
                 if ui.add(solo).clicked() {
-                    self.send("vca.set", json!({ "vca": id, "solo": !v.solo }));
+                    self.send("vca.set", json!({ "vca": v.id, "solo": !v.solo }));
                 }
             });
             if self.sound.mixer.options.vca {
-                self.vca_row(ui, p, sheet_id, &id, v.vca.as_deref());
+                self.vca_row(ui, p, sheet_id, &strip_id, v.vca);
             }
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
@@ -1240,17 +1272,17 @@ impl Workspace {
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
-        strip: &str,
-        on: Option<&str>,
+        strip: &MixerStrip,
+        on: Option<VcaId>,
     ) {
         if !p.compound_path.is_empty() {
             return;
         }
-        let text = match on.and_then(Vca::number_of) {
-            Some(n) => RichText::new(Vca::new(n).name()).color(theme::colors().ok),
+        let text = match on {
+            Some(id) => RichText::new(id.name()).color(theme::colors().ok),
             None => RichText::new("No VCA").weak(),
         };
-        let mut chosen: Option<(Option<String>, bool, bool)> = None;
+        let mut chosen: Option<(Option<VcaId>, bool, bool)> = None;
         let mut open_assign = false;
         ui.menu_button(text.small(), |ui| {
             vca_menu(ui, p, strip, &mut chosen, &mut open_assign)
@@ -1264,25 +1296,25 @@ impl Workspace {
                 sheet_id,
                 strip,
                 &self.sound.mixer.selected,
-                vca.as_deref(),
+                vca,
                 alt,
                 ctrl_alt,
             );
-            if let Some((method, params)) = vca_assign_command(&targets, vca.as_deref()) {
+            if let Some((method, params)) = vca_assign_command(p.tracks(sheet_id), &targets, vca) {
                 self.send(method, params);
             }
         }
     }
 
-    fn outputs_row(&mut self, ui: &mut egui::Ui, p: &Project, f: Fader, outputs: &[String]) {
+    fn outputs_row(&mut self, ui: &mut egui::Ui, p: &Project, f: Fader, outputs: &[BusId]) {
         if !p.compound_path.is_empty() {
             return;
         }
         let buses = p.buses();
-        let mut chosen: Option<Vec<String>> = None;
+        let mut chosen: Option<Vec<BusId>> = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            for o in outputs {
+            for &o in outputs {
                 let bus = Bus::position(&buses, o).map(|k| &buses[k]);
                 if let Some(b) = bus {
                     let (dot, _) = ui.allocate_exact_size(vec2(6.0, 6.0), egui::Sense::hover());
@@ -1290,18 +1322,18 @@ impl Workspace {
                         .rect_filled(dot, CornerRadius::same(1), bus_accent(b));
                 }
                 let name = bus.map(|b| b.name.as_str());
-                ui.label(RichText::new(o).small().monospace())
+                ui.label(RichText::new(format!("{o}")).small().monospace())
                     .on_hover_text(name.unwrap_or_default());
             }
             ui.menu_button(egui_phosphor::regular::PLUS, |ui| {
                 for b in buses.iter() {
-                    let id = b.id();
-                    if id == f.id() {
+                    let id = b.id;
+                    if matches!(f, Fader::Bus(cur) if cur == id) {
                         continue;
                     }
                     let mut on = outputs.contains(&id);
                     if ui.checkbox(&mut on, format!("{id} {}", b.name)).clicked() {
-                        chosen = Some(toggled(outputs, &id, on));
+                        chosen = Some(toggled(outputs, id, on));
                     }
                 }
                 ui.separator();
@@ -1323,7 +1355,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         p: &Project,
         sheet_id: &SheetId,
-        owner_id: &str,
+        owner_id: BusOrTrack,
     ) {
         if !p.compound_path.is_empty() {
             return;
@@ -1338,7 +1370,10 @@ impl Workspace {
             ui.spacing_mut().item_spacing.x = 2.0;
             ui.label(dim("Sends"));
             for s in &owner.sends {
-                let bus = Bus::position(&buses, s.primary()).map(|k| &buses[k]);
+                let bus = s
+                    .primary()
+                    .and_then(|n| Bus::position(&buses, n))
+                    .map(|k| &buses[k]);
                 let label = send_button_text(&s.strip_label(&buses), s.level_db);
                 let hover = send_button_text(&s.label(&buses), s.level_db);
                 let text = RichText::new(&label).small();
@@ -1398,12 +1433,12 @@ impl Workspace {
                                 Some((tid, list)) if *tid == owner.id => std::mem::take(list),
                                 _ => Vec::new(),
                             };
-                            pending.retain(|id| can_add_send_target(&buses, &owner, id, &[]));
+                            pending.retain(|&id| can_add_send_target(&buses, &owner, id, &[]));
                             for b in buses.iter() {
-                                let id = b.id();
+                                let id = b.id;
                                 let ticked = pending.contains(&id);
                                 let can = (ticked || pending.len() < room)
-                                    && can_add_send_target(&buses, &owner, &id, &pending);
+                                    && can_add_send_target(&buses, &owner, id, &pending);
                                 let prefix = if ticked {
                                     egui_phosphor::regular::CHECK
                                 } else {
@@ -1413,12 +1448,12 @@ impl Workspace {
                                 if ui.add_enabled(can, egui::Button::new(label)).clicked()
                                     && let Some(chosen) = super::bus_sends::pending_send_click(
                                         &mut pending,
-                                        &id,
+                                        id,
                                         ctrl,
                                         room,
                                     )
                                 {
-                                    asked = send_add_commands(&owner.id, &chosen);
+                                    asked = send_add_commands(&owner.place, &chosen);
                                     ui.close();
                                 }
                             }
@@ -1433,7 +1468,7 @@ impl Workspace {
                                     self.sound.mixer.pending_sends = None;
                                 }
                             } else {
-                                self.sound.mixer.pending_sends = Some((owner.id.clone(), pending));
+                                self.sound.mixer.pending_sends = Some((owner.id, pending));
                             }
                         });
                 plus.on_hover_text("Bus Sends");
@@ -1450,7 +1485,7 @@ impl Workspace {
             }
         });
         if open_sends {
-            let _ = self.open_bus_sends(&owner.id);
+            let _ = self.open_bus_sends(owner.id);
         }
         if let Some((method, params)) = asked {
             self.send(method, params);
@@ -1526,29 +1561,39 @@ impl Workspace {
 
 #[derive(Clone, Copy)]
 enum Fader<'a> {
-    Track(&'a str),
-    Bus(&'a str),
-    Vca(&'a str),
+    Track(TrackId, &'a str),
+    Bus(BusId),
+    Vca(VcaId),
 }
 
 impl Fader<'_> {
-    fn id(&self) -> &str {
-        match self {
-            Self::Track(id) | Self::Bus(id) | Self::Vca(id) => id,
+    fn drag_key(&self) -> DragKey {
+        match *self {
+            Self::Track(id, _) => DragKey::Track(id),
+            Self::Bus(id) => DragKey::Bus(id),
+            Self::Vca(id) => DragKey::Vca(id),
+        }
+    }
+
+    fn strip_json(&self) -> Value {
+        match *self {
+            Self::Track(_, place) => json!(place),
+            Self::Bus(id) => json!(id),
+            Self::Vca(id) => json!(id),
         }
     }
 
     fn method(&self) -> &'static str {
         match self {
-            Self::Track(_) => "track.set",
+            Self::Track(..) => "track.set",
             Self::Bus(_) => "bus.set",
             Self::Vca(_) => "vca.set",
         }
     }
 
     fn params(&self, key: &str, value: serde_json::Value) -> serde_json::Value {
-        let mut params = match self {
-            Self::Track(id) => json!({ "track": id }),
+        let mut params = match *self {
+            Self::Track(_, place) => json!({ "track": place }),
             Self::Bus(id) => json!({ "bus": id }),
             Self::Vca(id) => json!({ "vca": id }),
         };
@@ -1570,8 +1615,8 @@ pub(crate) fn own_fader(shown: f64, above: f64) -> f64 {
 fn vca_menu(
     ui: &mut egui::Ui,
     p: &Project,
-    strip: &str,
-    chosen: &mut Option<(Option<String>, bool, bool)>,
+    strip: &MixerStrip,
+    chosen: &mut Option<(Option<VcaId>, bool, bool)>,
     open_assign: &mut bool,
 ) {
     let mods = ui.input(|i| i.modifiers);
@@ -1583,18 +1628,13 @@ fn vca_menu(
     }
     ui.separator();
     let vcas = p.vcas();
-    let highest = vcas.iter().map(|v| v.number).max().unwrap_or(0);
-    for n in 1..=(highest + 1).clamp(VCAS_LISTED, VCAS_MOST) {
-        let id = Vca::id_of(n);
-        if id == strip {
+    for vca in VcaId::choices(vcas, VCAS_LISTED) {
+        if *strip == MixerStrip::Vca(vca) {
             continue;
         }
-        let can = ctrl_alt || alt || can_assign_vca_strip(p, strip, Some(&id));
-        if ui
-            .add_enabled(can, egui::Button::new(Vca::new(n).name()))
-            .clicked()
-        {
-            *chosen = Some((Some(id), alt, ctrl_alt));
+        let can = ctrl_alt || alt || can_assign_vca_strip(p, strip, Some(vca));
+        if ui.add_enabled(can, egui::Button::new(vca.name())).clicked() {
+            *chosen = Some((Some(vca), alt, ctrl_alt));
             ui.close();
         }
     }
@@ -1605,59 +1645,56 @@ fn vca_menu(
     }
 }
 
-fn strip_current_vca(p: &Project, sheet_id: &SheetId, strip: &str) -> Option<String> {
-    if let Some(t) = p.track(sheet_id, strip) {
-        return t.vca.clone();
+fn strip_current_vca(p: &Project, sheet_id: &SheetId, strip: &MixerStrip) -> Option<VcaId> {
+    match strip {
+        MixerStrip::Track(id) => p.tracks(sheet_id).by_id(*id).and_then(|t| t.vca),
+        MixerStrip::Bus(id) => p.bus(*id).and_then(|b| b.vca),
+        MixerStrip::Vca(id) => p.vca(*id).and_then(|v| v.vca),
     }
-    let buses = p.buses();
-    if let Some(i) = Bus::position(&buses, strip) {
-        return buses[i].vca.clone();
-    }
-    p.vca(strip).and_then(|v| v.vca.clone())
 }
 
 pub(super) fn vca_assign_targets(
     p: &Project,
     sheet_id: &SheetId,
-    clicked: &str,
-    selected: &[String],
-    target: Option<&str>,
+    clicked: &MixerStrip,
+    selected: &[MixerStrip],
+    target: Option<VcaId>,
     alt: bool,
     ctrl_alt: bool,
-) -> Vec<String> {
-    let mut candidates: Vec<String> = if ctrl_alt {
-        let mut all: Vec<String> = p
+) -> Vec<MixerStrip> {
+    let mut candidates: Vec<MixerStrip> = if ctrl_alt {
+        let mut all: Vec<MixerStrip> = p
             .tracks(sheet_id)
             .iter()
             .filter(|t| t.has_sound())
-            .map(|t| t.place())
+            .map(|t| MixerStrip::Track(t.id))
             .collect();
-        all.extend(p.buses().iter().map(Bus::id));
-        if Vca::number_of(clicked).is_some() && !all.iter().any(|id| id == clicked) {
-            all.push(clicked.to_string());
+        all.extend(p.buses().iter().map(|b| MixerStrip::Bus(b.id)));
+        if clicked.vca().is_some() && !all.contains(clicked) {
+            all.push(*clicked);
         }
         all
     } else if alt {
         if selected.is_empty() {
-            vec![clicked.to_string()]
+            vec![*clicked]
         } else {
             selected.to_vec()
         }
     } else {
-        vec![clicked.to_string()]
+        vec![*clicked]
     };
-    candidates.retain(|id| strip_current_vca(p, sheet_id, id).as_deref() != target);
+    candidates.retain(|id| strip_current_vca(p, sheet_id, id) != target);
     let mut sim = p.clone();
     let mut out = Vec::new();
     for id in candidates {
         if !can_assign_vca_strip(&sim, &id, target) {
             continue;
         }
-        if Vca::number_of(&id).is_some()
+        if let Some(vca_id) = id.vca()
             && let Some(tl) = sim.timeline_mut()
-            && let Some(v) = tl.vcas.iter_mut().find(|v| v.id() == id)
+            && let Some(v) = tl.vcas.iter_mut().find(|v| v.id == vca_id)
         {
-            v.vca = target.map(str::to_string);
+            v.vca = target;
         }
         out.push(id);
     }
@@ -1665,15 +1702,19 @@ pub(super) fn vca_assign_targets(
 }
 
 pub(super) fn vca_assign_command(
-    targets: &[String],
-    target: Option<&str>,
+    tracks: &Tracks,
+    targets: &[MixerStrip],
+    target: Option<VcaId>,
 ) -> Option<(&'static str, Value)> {
     match targets {
         [] => None,
-        [one] => Some(("vca.assign", json!({ "strip": one, "vca": target }))),
+        [one] => Some((
+            "vca.assign",
+            json!({ "strip": one.place(tracks), "vca": target }),
+        )),
         many => {
-            let label = match target.and_then(Vca::number_of) {
-                Some(n) => format!("Assign to {}", Vca::new(n).name()),
+            let label = match target {
+                Some(vca) => format!("Assign to {}", vca.name()),
                 None => "Unassign VCA".into(),
             };
             let commands: Vec<Value> = many
@@ -1681,7 +1722,7 @@ pub(super) fn vca_assign_command(
                 .map(|id| {
                     json!({
                         "method": "vca.assign",
-                        "params": { "strip": id, "vca": target },
+                        "params": { "strip": id.place(tracks), "vca": target },
                     })
                 })
                 .collect();
@@ -1693,7 +1734,7 @@ pub(super) fn vca_assign_command(
 struct Field {
     label: &'static str,
     can: bool,
-    key: String,
+    key: DragKey,
     now: f64,
     range: std::ops::RangeInclusive<f64>,
     text: fn(f64) -> String,
@@ -1725,15 +1766,15 @@ pub(super) fn send_level(text: &str) -> Option<f64> {
 }
 
 pub(super) fn select_strip(
-    selected: &mut Vec<String>,
-    last: &mut Option<String>,
-    order: &[String],
-    id: &str,
+    selected: &mut Vec<MixerStrip>,
+    last: &mut Option<MixerStrip>,
+    order: &[MixerStrip],
+    id: &MixerStrip,
     ctrl: bool,
     shift: bool,
 ) {
     if shift
-        && let Some(anchor) = last.as_deref()
+        && let Some(anchor) = last.as_ref()
         && let (Some(a), Some(b)) = (
             order.iter().position(|x| x == anchor),
             order.iter().position(|x| x == id),
@@ -1745,7 +1786,7 @@ pub(super) fn select_strip(
         }
         for item in &order[lo..=hi] {
             if !selected.contains(item) {
-                selected.push(item.clone());
+                selected.push(*item);
             }
         }
         return;
@@ -1754,20 +1795,20 @@ pub(super) fn select_strip(
         if let Some(pos) = selected.iter().position(|x| x == id) {
             selected.remove(pos);
         } else {
-            selected.push(id.to_string());
+            selected.push(*id);
         }
     } else {
         selected.clear();
-        selected.push(id.to_string());
+        selected.push(*id);
     }
-    *last = Some(id.to_string());
+    *last = Some(*id);
 }
 
-fn toggled(outputs: &[String], id: &str, on: bool) -> Vec<String> {
-    let mut out: Vec<String> = outputs.iter().filter(|o| *o != id).cloned().collect();
+fn toggled(outputs: &[BusId], bus: BusId, on: bool) -> Vec<BusId> {
+    let mut out: Vec<BusId> = outputs.iter().copied().filter(|&o| o != bus).collect();
     if on {
-        out.push(id.to_string());
-        out.sort_by_key(|o| Bus::number_of(o));
+        out.push(bus);
+        out.sort_unstable();
     }
     out
 }
@@ -1872,7 +1913,7 @@ impl crate::sound::SoundUi {
         open_sends: &mut bool,
     ) -> Option<(&'static str, Value)> {
         let target = s.primary();
-        let mut params = json!({ "track": owner.id, "bus": target });
+        let mut params = json!({ "track": owner.place, "bus": target });
         let mut changed = |key: &str, value: Value| {
             params[key] = value;
             Some(("send.set", params.clone()))
@@ -1888,7 +1929,7 @@ impl crate::sound::SoundUi {
         let level = Field {
             label: "Level",
             can: true,
-            key: format!("{} {target} level", owner.id),
+            key: DragKey::Send(owner.id, target, "level"),
             now: s.level_db,
             range: vidcut_project::fader::FADER,
             text: send_text,
@@ -1900,7 +1941,7 @@ impl crate::sound::SoundUi {
         let pan = Field {
             label: "Pan",
             can: owner.format == TrackFormat::Mono && !s.mute,
-            key: format!("{} {target} pan", owner.id),
+            key: DragKey::Send(owner.id, target, "pan"),
             now: s.pan,
             range: vidcut_project::fader::PAN,
             text: super::track_pan::pan_text,
@@ -1916,7 +1957,10 @@ impl crate::sound::SoundUi {
         }
         if ui.button("Remove Bus Send").clicked() {
             ui.close();
-            asked = Some(("send.remove", json!({ "track": owner.id, "bus": target })));
+            asked = Some((
+                "send.remove",
+                json!({ "track": owner.place, "bus": target }),
+            ));
         }
         ui.separator();
         for (label, current) in send_menu_bus_rows(buses, &s.buses) {
@@ -1992,22 +2036,27 @@ mod tests {
 
     #[test]
     fn select_strip_handles_click_ctrl_toggle_and_shift_range() {
-        let order: Vec<String> = ["A1", "A2", "A3", "B1", "B2"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+        let mut ids = vidcut_project::model::NextIds::first();
+        let b1_bus = Bus::first();
+        let b2_bus = Bus::next(std::slice::from_ref(&b1_bus), TrackFormat::Stereo);
+        let a1 = MixerStrip::Track(ids.alloc_track());
+        let a2 = MixerStrip::Track(ids.alloc_track());
+        let a3 = MixerStrip::Track(ids.alloc_track());
+        let b1 = MixerStrip::Bus(b1_bus.id);
+        let b2 = MixerStrip::Bus(b2_bus.id);
+        let order = vec![a1, a2, a3, b1, b2];
         let mut selected = Vec::new();
         let mut last = None;
-        select_strip(&mut selected, &mut last, &order, "A1", false, false);
-        assert_eq!(selected, vec!["A1"]);
-        select_strip(&mut selected, &mut last, &order, "A3", false, true);
-        assert_eq!(selected, vec!["A1", "A2", "A3"]);
-        select_strip(&mut selected, &mut last, &order, "A2", true, false);
-        assert_eq!(selected, vec!["A1", "A3"]);
-        select_strip(&mut selected, &mut last, &order, "B1", true, false);
-        assert_eq!(selected, vec!["A1", "A3", "B1"]);
-        select_strip(&mut selected, &mut last, &order, "B2", false, false);
-        assert_eq!(selected, vec!["B2"]);
+        select_strip(&mut selected, &mut last, &order, &a1, false, false);
+        assert_eq!(selected, vec![a1]);
+        select_strip(&mut selected, &mut last, &order, &a3, false, true);
+        assert_eq!(selected, vec![a1, a2, a3]);
+        select_strip(&mut selected, &mut last, &order, &a2, true, false);
+        assert_eq!(selected, vec![a1, a3]);
+        select_strip(&mut selected, &mut last, &order, &b1, true, false);
+        assert_eq!(selected, vec![a1, a3, b1]);
+        select_strip(&mut selected, &mut last, &order, &b2, false, false);
+        assert_eq!(selected, vec![b2]);
     }
 
     #[test]
@@ -2015,17 +2064,16 @@ mod tests {
         assert_eq!(send_button_text("Music", -6.0), "Music -6.0 dB");
         assert_eq!(send_button_text("Music", 0.0), "Music +0.0 dB");
         assert_eq!(send_button_text("Music", -100.0), "Music -inf");
-        let mut bus = Bus::new(2, TrackFormat::Stereo);
+        let b1 = Bus::first();
+        let mut bus = Bus::next(std::slice::from_ref(&b1), TrackFormat::Stereo);
         assert_eq!(bus_accent(&bus), Color32::from_rgb(235, 110, 30));
         bus.color = Some("teal".into());
         assert_eq!(bus_accent(&bus), Color32::from_rgb(0, 150, 150));
-        let buses = [
-            Bus::first(),
-            Bus::new(2, TrackFormat::Stereo),
-            Bus::new(3, TrackFormat::Stereo),
-            Bus::new(4, TrackFormat::Stereo),
-        ];
-        let shared = BusSend::shared(vec!["B3".into(), "B4".into()]);
+        let mut buses = vec![Bus::first()];
+        for _ in 0..3 {
+            buses.push(Bus::next(&buses, TrackFormat::Stereo));
+        }
+        let shared = BusSend::shared(vec![buses[2].id, buses[3].id]);
         assert_eq!(
             send_button_text(&shared.strip_label(&buses), -6.0),
             "+ Bus 3 -6.0 dB"
@@ -2062,33 +2110,33 @@ mod tests {
             ]),
         );
 
-        let plain = vca_assign_targets(&p, &p.open_sheet(), "A2", &[], Some("VCA1"), false, false);
-        assert_eq!(plain, vec!["A2"]);
+        let sheet = p.open_sheet();
+        let a1 = MixerStrip::Track(p.track(&sheet, "A1").unwrap().id);
+        let a2 = MixerStrip::Track(p.track(&sheet, "A2").unwrap().id);
+        let b1 = MixerStrip::Bus(p.buses()[0].id);
+        let b2 = MixerStrip::Bus(p.buses()[1].id);
+        let mut vcas = VcaId::all();
+        let v1 = vcas.next();
+        let v2 = vcas.next();
+
+        let plain = vca_assign_targets(&p, &sheet, &a2, &[], v1, false, false);
+        assert_eq!(plain, vec![a2]);
         assert_eq!(
-            vca_assign_command(&plain, Some("VCA1")),
+            vca_assign_command(p.tracks(&sheet), &plain, v1),
             Some(("vca.assign", json!({ "strip": "A2", "vca": "VCA1" })))
         );
 
-        let selected = vec!["A2".into(), "B2".into()];
-        let alt = vca_assign_targets(
-            &p,
-            &p.open_sheet(),
-            "A1",
-            &selected,
-            Some("VCA1"),
-            true,
-            false,
-        );
-        assert_eq!(alt, vec!["A2", "B2"]);
-        let (method, params) = vca_assign_command(&alt, Some("VCA1")).unwrap();
+        let selected = vec![a2, b2];
+        let alt = vca_assign_targets(&p, &sheet, &a1, &selected, v1, true, false);
+        assert_eq!(alt, vec![a2, b2]);
+        let (method, params) = vca_assign_command(p.tracks(&sheet), &alt, v1).unwrap();
         assert_eq!(method, "apply");
         assert_eq!(params["commands"].as_array().unwrap().len(), 2);
 
-        let fallback =
-            vca_assign_targets(&p, &p.open_sheet(), "A2", &[], Some("VCA1"), true, false);
-        assert_eq!(fallback, vec!["A2"]);
+        let fallback = vca_assign_targets(&p, &sheet, &a2, &[], v1, true, false);
+        assert_eq!(fallback, vec![a2]);
 
-        let all = vca_assign_targets(&p, &p.open_sheet(), "A1", &[], Some("VCA2"), false, true);
-        assert_eq!(all, vec!["A1", "A2", "B1", "B2"]);
+        let all = vca_assign_targets(&p, &sheet, &a1, &[], v2, false, true);
+        assert_eq!(all, vec![a1, a2, b1, b2]);
     }
 }

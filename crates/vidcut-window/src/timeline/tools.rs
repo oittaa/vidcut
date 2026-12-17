@@ -1639,10 +1639,11 @@ mod tests {
 
     #[test]
     fn forgetting_drops_the_silence_that_was_found() {
-        let mut d = SilenceDialog::new(vec![ClipId::new(1)]);
+        let c1 = vidcut_project::model::NextIds::first().alloc_clip();
+        let mut d = SilenceDialog::new(vec![c1]);
         d.found_for = Some(d.params());
         d.stripes.push(Stripe {
-            clip: ClipId::new(1),
+            clip: c1,
             start: 0,
             end: 5,
             keep: false,

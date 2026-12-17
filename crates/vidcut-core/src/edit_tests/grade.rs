@@ -82,9 +82,10 @@ fn select_matte_keeps_key_palette_timing_and_transform() {
         .matte()
         .unwrap()
         .clone();
+    let m2 = f.editor.project().media.iter().nth(1).unwrap().id;
     assert_eq!(
         (m.media, m.lock, m.timing, m.transform),
-        (Some(MediaId::new(2)), false, want_timing, want_tr)
+        (Some(m2), false, want_timing, want_tr)
     );
 }
 
@@ -103,9 +104,10 @@ fn grade_apply_copies_matte_key_palette_timing_and_transform() {
         .matte()
         .unwrap()
         .clone();
+    let m1 = f.editor.project().media.iter().next().unwrap().id;
     assert_eq!(
         (copied.media, copied.lock, copied.timing, copied.transform),
-        (Some(MediaId::new(1)), false, want_timing, want_tr)
+        (Some(m1), false, want_timing, want_tr)
     );
 }
 
@@ -125,6 +127,7 @@ fn grade_clear_key_palette_resets_matte_timing_and_transform() {
         .matte()
         .unwrap()
         .clone();
+    let m1 = f.editor.project().media.iter().next().unwrap().id;
     assert_eq!(
         (
             reset.media,
@@ -134,7 +137,7 @@ fn grade_clear_key_palette_resets_matte_timing_and_transform() {
             reset.transform
         ),
         (
-            Some(MediaId::new(1)),
+            Some(m1),
             true,
             true,
             MatteTiming::default(),
@@ -196,12 +199,13 @@ fn mattes_of_dedups_by_media_and_timing() {
         .iter()
         .map(|m| (m.media, m.timing, m.alpha.is_some()))
         .collect();
+    let m1 = f.editor.project().media.iter().next().unwrap().id;
     assert_eq!(
         summary,
         vec![
-            (MediaId::new(1), MatteTiming::default(), true),
+            (m1, MatteTiming::default(), true),
             (
-                MediaId::new(1),
+                m1,
                 MatteTiming {
                     offset: 4,
                     loop_matte: true,

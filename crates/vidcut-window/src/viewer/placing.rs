@@ -2257,19 +2257,17 @@ impl crate::viewer::ViewerUi {
 
 #[cfg(test)]
 mod tests {
-    use vidcut_project::model::{ClipCache, ClipRetime, Settings};
+    use vidcut_project::model::{ClipCache, ClipRetime, NextIds, Settings};
 
     use super::*;
 
     fn moved(hold: Hold, (from, to): (Pos2, Pos2), mods: (bool, bool)) -> Picture {
-        let p = Project::new(Settings::default());
+        let mut p = Project::new(Settings::default());
         let c = vidcut_project::model::Timed {
             start: 0,
             clip: Clip {
-                id: ClipId::new(1),
-                source: vidcut_project::model::ClipSource::Media(
-                    vidcut_project::model::MediaId::new(1),
-                ),
+                id: p.alloc_clip_id(),
+                source: vidcut_project::model::ClipSource::Media(p.alloc_media_id()),
                 duration: 100,
                 source_in: 0,
                 phase: 0.0,
@@ -2460,7 +2458,7 @@ mod tests {
         let out_h = path.handles.iter().find(|h| h.out).unwrap();
         assert!(out_h.accel.is_some());
         let held = Held {
-            clip: ClipId::new(1),
+            clip: NextIds::first().alloc_clip(),
             hold: Hold::PathHandle(20, true),
             from: out_h.end,
             start: start.clone(),
@@ -2487,7 +2485,7 @@ mod tests {
         let out_h = path.handles.iter().find(|h| h.out).unwrap();
         let accel = out_h.accel.unwrap();
         let held = Held {
-            clip: ClipId::new(1),
+            clip: NextIds::first().alloc_clip(),
             hold: Hold::PathAccel(20, true),
             from: accel,
             start: start.clone(),

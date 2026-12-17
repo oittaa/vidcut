@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use std::sync::Arc;
-use vidcut_project::model::{ClipId, MotionPath, PathSample, TimelineId};
+use vidcut_project::model::{ClipId, MotionPath, PathSample};
 
 fn sample(frame: i64, center: [f64; 2]) -> PathSample {
     PathSample {
@@ -449,8 +449,7 @@ fn tracker_rename_updates_color_group_window_follow() {
         "method": "color_group.add",
         "params": {"name": "Main", "clips": c1}
     }));
-    let gid: vidcut_project::model::ColorGroupId =
-        g.result["group"].as_str().unwrap().parse().unwrap();
+    let gid = g.result["group"].as_str().unwrap();
     f.ok(serde_json::json!({
         "method": "grade.window.set",
         "params": {
@@ -471,7 +470,7 @@ fn tracker_rename_updates_color_group_window_follow() {
         .project()
         .color_groups
         .iter()
-        .find(|x| x.id == gid)
+        .find(|x| x.id.to_string() == gid)
         .unwrap();
     let node = cg.pre.as_ref().unwrap().raw().node(1).unwrap().windows[2]
         .follow
@@ -590,8 +589,14 @@ fn timeline_duplicate_remaps_follow_clip_ids() {
         "method": "timeline.duplicate",
         "params": {}
     }));
-    let tid: TimelineId = dup.result["id"].as_str().unwrap().parse().unwrap();
-    let copy = f.editor.project().whole_timeline(tid).unwrap();
+    let tid = dup.result["id"].as_str().unwrap();
+    let copy = f
+        .editor
+        .project()
+        .timelines
+        .iter()
+        .find(|t| t.id.to_string() == tid)
+        .unwrap();
     let mut video = copy
         .sheet
         .tracks
@@ -660,7 +665,7 @@ fn otio_import_remaps_picture_follow_clip_id() {
         .as_ref()
         .unwrap();
     assert_eq!(
-        (v1_id != ClipId::new(1), pf.clip, pf.offset),
+        (v1_id != c1, pf.clip, pf.offset),
         (true, v1_id, [0.05, -0.05])
     );
 }
@@ -705,7 +710,7 @@ fn otio_import_remaps_effect_mask_follow_clip_id() {
         .follow
         .as_ref()
         .unwrap();
-    assert_eq!((v1.id != ClipId::new(1), mf.clip), (true, v1.id));
+    assert_eq!((v1.id != c1, mf.clip), (true, v1.id));
 }
 
 #[test]
@@ -713,7 +718,7 @@ fn effect_mask_with_unresolved_follow_emits_no_figures() {
     let mut m =
         vidcut_project::model::EffectMask::new(vidcut_project::model::EffectMaskShape::Polygon);
     m.follow = Some(vidcut_project::model::PathFollow::new(
-        ClipId::new(9),
+        vidcut_project::model::NextIds::first().alloc_clip(),
         "Tracker1".into(),
         1,
     ));
@@ -729,7 +734,11 @@ fn effect_mask_pinned_follow_pivots_on_mask_center() {
     m.follow = Some(vidcut_project::model::PathFollow {
         scale: true,
         rotation: true,
-        ..vidcut_project::model::PathFollow::new(ClipId::new(1), "Tracker1".into(), 1)
+        ..vidcut_project::model::PathFollow::new(
+            vidcut_project::model::NextIds::first().alloc_clip(),
+            "Tracker1".into(),
+            1,
+        )
     });
     let fp = vidcut_project::motion::FollowedPath {
         first: 0,

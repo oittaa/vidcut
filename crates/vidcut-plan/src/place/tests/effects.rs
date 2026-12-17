@@ -20,7 +20,7 @@ fn a_keyed_blur_takes_its_strength_on_the_source_frame() {
         y: Vec::new(),
     }];
     let placed = Placed {
-        clip: Some(ClipId::new(1)),
+        clip: Some(vidcut_project::model::NextIds::first().alloc_clip()),
         transition: None,
         picture: Picture {
             effects: vec![effect],
@@ -52,7 +52,7 @@ fn a_keyed_blur_takes_its_strength_on_the_source_frame() {
 #[test]
 fn a_blur_on_a_portrait_frame_follows_the_area_of_its_picture() {
     let placed = Placed {
-        clip: Some(ClipId::new(1)),
+        clip: Some(vidcut_project::model::NextIds::first().alloc_clip()),
         transition: None,
         picture: Picture {
             effects: vec![vidcut_project::model::EffectType::GaussianBlur.made()],
@@ -117,7 +117,7 @@ fn the_largest_zoom_key_sets_the_detail() {
         ..Picture::default()
     };
     let placed = Placed {
-        clip: Some(ClipId::new(1)),
+        clip: Some(vidcut_project::model::NextIds::first().alloc_clip()),
         transition: None,
         picture,
         mapped: None,
@@ -510,7 +510,7 @@ fn film_grain_freeze_before_first_keyframe_uses_clip_start_frame() {
 
     let grain_frame = |e: &Effect, frame: i64, source: i64| -> i64 {
         let p = Placed {
-            clip: Some(ClipId::new(1)),
+            clip: Some(vidcut_project::model::NextIds::first().alloc_clip()),
             transition: None,
             picture: Picture {
                 effects: vec![e.clone()],

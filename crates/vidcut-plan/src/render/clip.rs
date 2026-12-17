@@ -374,7 +374,7 @@ pub fn sound_alone(p: &Project, sheet_id: &SheetId, clip: ClipId) -> Result<Rend
         t.equalizer = None;
         t.pan = 0.0;
         t.pan_on = true;
-        t.outputs = vec![vidcut_project::model::FIRST_BUS.to_string()];
+        t.outputs = vec![vidcut_project::model::FIRST_BUS];
         t.sends.clear();
         t.vca = None;
         t.automation = Default::default();

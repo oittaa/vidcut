@@ -2,7 +2,7 @@ use crate::bridge;
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
 use vidcut_project::catalog::{PARAKEET_ULTRA_GGUF, listed};
-use vidcut_project::model::{CueId, SheetId};
+use vidcut_project::model::SheetId;
 
 use crate::export::Ask;
 use crate::text::speech::Hear;
@@ -162,11 +162,11 @@ impl Workspace {
                 ),
             );
         }
-        let unmatched: Vec<CueId> = w["unmatched"]
+        let unmatched: Vec<&str> = w["unmatched"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|v| v.as_str()?.parse().ok())
+            .filter_map(Value::as_str)
             .collect();
         if unmatched.is_empty() {
             return;
@@ -181,7 +181,12 @@ impl Workspace {
                     .max_height(160.0)
                     .show(ui, |ui| {
                         for &id in unmatched.iter().take(LISTED) {
-                            let Some(c) = p.cue(sheet_id, id) else {
+                            let Some(c) = p
+                                .subtitles(sheet_id)
+                                .iter()
+                                .flat_map(|t| t.cues.iter())
+                                .find(|c| c.id.to_string() == id)
+                            else {
                                 continue;
                             };
                             let text = vidcut_project::subtitles::plain(&c.text).replace('\n', " ");

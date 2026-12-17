@@ -107,9 +107,7 @@ impl<'de> Deserialize<'de> for ClipSource {
             } => Self::Adjustment,
             Fields { media, .. } if media.is_empty() => Self::Offline,
             Fields { media, .. } => Self::Media(
-                media
-                    .parse()
-                    .map_err(|e: vidcut_base::error::Error| serde::de::Error::custom(e.message))?,
+                MediaId::parse(&media).map_err(|e| serde::de::Error::custom(e.message))?,
             ),
         })
     }

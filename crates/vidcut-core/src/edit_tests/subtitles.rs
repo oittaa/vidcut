@@ -84,7 +84,16 @@ fn cues_put_on_a_track_overwrite_the_cues_there() {
     let p_sheet = &p.open_sheet();
     import(&mut p, p_sheet, read(base), None, None, None, None).unwrap();
     let p_sheet = &p.open_sheet();
-    import(&mut p, p_sheet, read(ZERO), Some("S1"), Some(0), None, None).unwrap();
+    import(
+        &mut p,
+        p_sheet,
+        read(ZERO),
+        Some(vidcut_project::model::SubtitleSlot::of_index(0)),
+        Some(0),
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(spans(&p), [(0, 25), (40, 50), (50, 75), (100, 125)]);
 }
 

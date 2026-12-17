@@ -6,7 +6,7 @@ use vidcut_project::fader::{FADER, PAN, TRIM_DB};
 use vidcut_project::lookup;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    Clip, Compound, Cue, Generator, NamedCompound, Project, Timed, TrackClip, TrackId, TrackView,
+    Clip, Compound, Cue, Generator, NamedCompound, Project, Timed, TrackClip, TrackView,
 };
 use vidcut_project::shared::Shared;
 use vidcut_project::time::{MOST_FRAMES, near};
@@ -143,11 +143,8 @@ fn copied(t: &TrackClip) -> Option<String> {
 }
 
 fn within(k: &NamedCompound) -> Option<String> {
-    let mut n = 0;
-    let k = match k.clone().read(|| {
-        n += 1;
-        TrackId::new(n)
-    }) {
+    let mut ids = vidcut_project::model::NextIds::first();
+    let k = match k.clone().read(|| ids.alloc_track()) {
         Ok(k) => k,
         Err(e) => return Some(format!("compound {}: {}", k.id, e.message)),
     };

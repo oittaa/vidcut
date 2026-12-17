@@ -8,13 +8,18 @@ use vidcut_project::lookup::subtitles::{
     checked_style, clamped, find_in, paint, places, store_times,
 };
 use vidcut_project::model::{
-    Copied, Cue, CueId, CueWord, Place, Project, SubtitleStyle, SubtitleTrack, Subtitles, TrackCue,
+    Copied, Cue, CueId, CueWord, Place, Project, SubtitleSlot, SubtitleStyle, SubtitleTrack,
+    SubtitleTrackId, Subtitles, TrackCue,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speech::SubtitleTimeBase;
 use vidcut_project::subtitles::{self, Read, Timed};
 
-pub fn add_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> Result<String> {
+pub(crate) fn add_index(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    name: Option<String>,
+) -> Result<usize> {
     let _ = p.subtitles_mut(sheet_id)?;
     let id = p.alloc_subtitle_track_id();
     let tracks = p.subtitles_mut(sheet_id)?;
@@ -22,12 +27,16 @@ pub fn add_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> R
     t.name = name;
     t.shown = tracks.is_empty();
     tracks.push(t);
-    Ok(SubtitleTrack::place(tracks.len() - 1))
+    Ok(tracks.len() - 1)
+}
+
+pub fn add_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> Result<String> {
+    let ti = add_index(p, sheet_id, name)?;
+    Ok(SubtitleTrack::place(ti))
 }
 
 pub fn add_shown_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> Result<usize> {
-    add_track(p, sheet_id, name)?;
-    let ti = p.subtitles(sheet_id).len() - 1;
+    let ti = add_index(p, sheet_id, name)?;
     show_only(p, sheet_id, ti);
     Ok(ti)
 }
@@ -41,8 +50,10 @@ fn show_only(p: &mut Project, sheet_id: &SheetId, ti: usize) {
     }
 }
 
-fn index(p: &Project, sheet_id: &SheetId, id: &str) -> Result<usize> {
-    p.subtitle_index(sheet_id, id)
+fn index(p: &Project, sheet_id: &SheetId, id: SubtitleTrackId) -> Result<usize> {
+    p.subtitles(sheet_id)
+        .iter()
+        .position(|t| t.id == id)
         .ok_or_else(|| Error::not_found(format!("no subtitle track {id}")))
 }
 
@@ -147,20 +158,31 @@ impl Row {
     }
 }
 
-pub fn remove_track(p: &mut Project, sheet_id: &SheetId, id: &str, force: bool) -> Result<()> {
+pub fn remove_track(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: SubtitleTrackId,
+    force: bool,
+) -> Result<()> {
     let ti = index(p, sheet_id, id)?;
     unlocked(p, sheet_id, ti)?;
     let n = p.subtitles(sheet_id)[ti].cues.len();
     if n > 0 && !force {
+        let place = SubtitleTrack::place(ti);
         return Err(Error::invalid(format!(
-            "{id} has {n} cue(s); pass force to delete them too"
+            "{place} has {n} cue(s); pass force to delete them too"
         )));
     }
     p.subtitles_mut(sheet_id)?.remove(ti);
     Ok(())
 }
 
-pub fn move_track(p: &mut Project, sheet_id: &SheetId, from: &str, to: &str) -> Result<()> {
+pub fn move_track(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    from: SubtitleTrackId,
+    to: SubtitleTrackId,
+) -> Result<()> {
     let fi = index(p, sheet_id, from)?;
     let ti = index(p, sheet_id, to)?;
     if fi == ti {
@@ -197,7 +219,12 @@ pub fn set_style(
     Ok(())
 }
 
-pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackProps) -> Result<()> {
+pub fn set_track(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: SubtitleTrackId,
+    props: &TrackProps,
+) -> Result<()> {
     let ti = index(p, sheet_id, id)?;
     match props.shown {
         Some(true) => show_only(p, sheet_id, ti),
@@ -223,17 +250,18 @@ pub fn set_track(p: &mut Project, sheet_id: &SheetId, id: &str, props: &TrackPro
     Ok(())
 }
 
-pub fn target(p: &mut Project, sheet_id: &SheetId, track: Option<&str>) -> Result<usize> {
-    if let Some(id) = track {
-        if let Some(i) = p.subtitle_index(sheet_id, id) {
-            return Ok(i);
+pub fn target(p: &mut Project, sheet_id: &SheetId, track: Option<SubtitleSlot>) -> Result<usize> {
+    if let Some(slot) = track {
+        let len = p.subtitles(sheet_id).len();
+        if slot.index() < len {
+            return Ok(slot.index());
         }
-        let next = SubtitleTrack::place(p.subtitles(sheet_id).len());
-        if id == next {
+        if slot.index() == len {
             return add_shown_track(p, sheet_id, None);
         }
+        let next = SubtitleTrack::place(len);
         return Err(Error::not_found(format!(
-            "no subtitle track {id} (the next new one is {next})"
+            "no subtitle track {slot} (the next new one is {next})"
         )));
     }
     if let Some(i) = lookup::subtitles::usual_track(p, sheet_id) {
@@ -531,7 +559,7 @@ pub fn move_cues(
     ids: &[CueId],
     by: Option<i64>,
     to: Option<i64>,
-    track: Option<&str>,
+    track: Option<SubtitleTrackId>,
 ) -> Result<()> {
     if ids.is_empty() {
         return Err(Error::usage("no cues to move"));
@@ -570,14 +598,12 @@ pub fn move_cues(
     Ok(())
 }
 
-fn paste_track(p: &mut Project, sheet_id: &SheetId, from: &str) -> Result<usize> {
-    if let Some(i) = p
-        .subtitle_index(sheet_id, from)
-        .filter(|&i| p.subtitles(sheet_id)[i].destination)
-    {
-        return Ok(i);
+fn paste_track(p: &mut Project, sheet_id: &SheetId, from: SubtitleSlot) -> Result<usize> {
+    let tracks = p.subtitles(sheet_id);
+    if tracks.get(from.index()).is_some_and(|t| t.destination) {
+        return Ok(from.index());
     }
-    if let Some(i) = p.subtitles(sheet_id).iter().position(|t| t.destination) {
+    if let Some(i) = tracks.iter().position(|t| t.destination) {
         return Ok(i);
     }
     add_shown_track(p, sheet_id, None)
@@ -617,7 +643,7 @@ pub fn paste_cues(
     let mut ids = Vec::new();
     let mut rows: HashMap<usize, Row> = HashMap::new();
     for c in cues.iter() {
-        let ti = paste_track(p, sheet_id, &c.track)?;
+        let ti = paste_track(p, sheet_id, c.track)?;
         unlocked(p, sheet_id, ti)?;
         let start = at + c.cue.start - first;
         let row = match rows.entry(ti) {
@@ -836,7 +862,7 @@ pub fn import(
     p: &mut Project,
     sheet_id: &SheetId,
     read: Read,
-    track: Option<&str>,
+    track: Option<SubtitleSlot>,
     at: Option<i64>,
     timecode: Option<bool>,
     time_base: Option<SubtitleTimeBase>,
@@ -885,7 +911,7 @@ pub fn import(
         return Ok(imported);
     }
     let existing = match track {
-        Some(id) => p.subtitle_index(sheet_id, id),
+        Some(slot) => (slot.index() < p.subtitles(sheet_id).len()).then_some(slot.index()),
         None => p.subtitles(sheet_id).iter().position(|t| t.shown),
     };
     let ti = match existing {
@@ -901,7 +927,7 @@ pub fn import(
         }
         None => {
             let ti = match track {
-                Some(id) => target(p, sheet_id, Some(id))?,
+                Some(slot) => target(p, sheet_id, Some(slot))?,
                 None => add_shown_track(p, sheet_id, None)?,
             };
             p.subtitles_mut(sheet_id)?[ti].language = read.language.clone();

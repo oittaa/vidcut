@@ -7,7 +7,9 @@ use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
 use serde_json::json;
-use vidcut_project::model::{AudioPlugin, ClipId, Insert, PluginFormat, Project};
+use vidcut_project::model::{
+    AudioPlugin, BusOrTrack, ClipId, Insert, PluginFormat, Project, Tracks,
+};
 use vidcut_project::plugins::{CATEGORIES, PluginCatalog, PluginInfo, PluginParamInfo};
 use vidcut_settings::preferences::AudioPluginPrefs;
 
@@ -128,7 +130,7 @@ impl PluginsUi {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PluginTarget {
     Clip { clip: ClipId, index: usize },
-    Insert { track: String, n: usize },
+    Insert { track: BusOrTrack, n: usize },
 }
 
 pub(super) struct PluginDialog {
@@ -302,7 +304,11 @@ impl PluginDialog {
         }
     }
 
-    fn drain_events(&mut self, commits: &mut Vec<(&'static str, serde_json::Value)>) {
+    fn drain_events(
+        &mut self,
+        tracks: &Tracks,
+        commits: &mut Vec<(&'static str, serde_json::Value)>,
+    ) {
         let mut events = Vec::new();
         if let Some(rx) = &self.evt_rx {
             while let Ok(evt) = rx.try_recv() {
@@ -331,7 +337,13 @@ impl PluginDialog {
                     if let Some(s) = &state {
                         self.spec.state = Some(s.clone());
                     }
-                    commits.push(self.commit_request(None, &params, state.as_deref(), false));
+                    commits.push(self.commit_request(
+                        tracks,
+                        None,
+                        &params,
+                        state.as_deref(),
+                        false,
+                    ));
                 }
                 PluginNews::NativeOpened(ask, opened) => {
                     if self.asked(&ask) {
@@ -388,15 +400,18 @@ impl PluginDialog {
                 .clip(sheet_id, *clip)
                 .and_then(|c| c.clip.audio.as_ref())
                 .and_then(|a| a.plugins.get(*index)),
-            PluginTarget::Insert { track, n } => p
-                .track(sheet_id, track)
-                .map(|t| t.head.inserts.as_slice())
-                .or_else(|| p.stored_bus(track).map(|b| b.inserts.as_slice()))
-                .and_then(|list| n.checked_sub(1).and_then(|k| list.get(k)))
-                .and_then(|i| match i {
-                    Insert::Plugin(plug) => Some(plug),
-                    _ => None,
-                }),
+            PluginTarget::Insert { track, n } => match track {
+                BusOrTrack::Track(id) => p
+                    .tracks(sheet_id)
+                    .by_id(*id)
+                    .map(|t| t.head.inserts.as_slice()),
+                BusOrTrack::Bus(id) => p.stored_bus(*id).map(|b| b.inserts.as_slice()),
+            }
+            .and_then(|list| n.checked_sub(1).and_then(|k| list.get(k)))
+            .and_then(|i| match i {
+                Insert::Plugin(plug) => Some(plug),
+                _ => None,
+            }),
         }
     }
 
@@ -406,6 +421,7 @@ impl PluginDialog {
 
     fn paste_settings(
         &mut self,
+        tracks: &Tracks,
         copied: &AudioPlugin,
     ) -> Option<(&'static str, serde_json::Value)> {
         if !self.same_plugin(copied) {
@@ -422,7 +438,13 @@ impl PluginDialog {
         } else if let Some(tx) = &self.cmd_tx {
             let _ = tx.send(PluginAsk::Sync(self.spec.clone()));
         }
-        Some(self.commit_request(None, &self.spec.params, self.spec.state.as_deref(), true))
+        Some(self.commit_request(
+            tracks,
+            None,
+            &self.spec.params,
+            self.spec.state.as_deref(),
+            true,
+        ))
     }
 
     fn sends(&mut self) -> bool {
@@ -447,6 +469,7 @@ impl PluginDialog {
 
     fn commit_request(
         &self,
+        tracks: &Tracks,
         on: Option<bool>,
         params: &BTreeMap<u32, f64>,
         state: Option<&str>,
@@ -479,15 +502,16 @@ impl PluginDialog {
                 ("plugins.set", serde_json::Value::Object(body))
             }
             PluginTarget::Insert { track, n } => {
+                let place = track.place(tracks);
                 if on.is_some() && params.is_empty() && state.is_none() && !reset {
                     return (
                         "insert.set",
-                        json!({ "track": track, "insert": n, "on": on }),
+                        json!({ "track": place, "insert": n, "on": on }),
                     );
                 }
                 (
                     "insert.set",
-                    json!({ "track": track, "insert": n, "plugin": serde_json::Value::Object(change) }),
+                    json!({ "track": place, "insert": n, "plugin": serde_json::Value::Object(change) }),
                 )
             }
         }
@@ -543,12 +567,13 @@ impl Workspace {
         let Some(mut d) = self.sound.plugin.take() else {
             return;
         };
-        let Some(latest) = self
-            .project_shared()
-            .and_then(|p| d.current(&p, sheet_id).cloned())
-        else {
+        let Some(p) = self.project_shared() else {
             return;
         };
+        let Some(latest) = d.current(&p, sheet_id).cloned() else {
+            return;
+        };
+        let tracks = p.tracks(sheet_id);
         if !d.same_plugin(&latest) {
             return;
         }
@@ -558,7 +583,7 @@ impl Workspace {
         if !sends {
             d.sync_from_project(&latest);
         }
-        d.drain_events(&mut commits);
+        d.drain_events(tracks, &mut commits);
 
         if d.loading || d.pending_commit.is_some() || d.last_edit.is_some() || sends {
             ctx.request_repaint_after(bridge::NATIVE_POLL);
@@ -573,7 +598,7 @@ impl Workspace {
             let params = std::mem::take(&mut d.dirty_params);
             let state = d.dirty_state.take();
             d.last_edit = None;
-            commits.push(d.commit_request(None, &params, state.as_deref(), false));
+            commits.push(d.commit_request(tracks, None, &params, state.as_deref(), false));
         }
 
         let title = d.title();
@@ -780,12 +805,12 @@ impl Workspace {
         }
         if do_paste
             && let Some(CopiedEffect::Plugin(copied)) = self.sound.mixer.copied_effect.clone()
-            && let Some(commit) = d.paste_settings(&copied)
+            && let Some(commit) = d.paste_settings(tracks, &copied)
         {
             commits.push(commit);
         }
         if let Some(on) = toggle_on {
-            commits.push(d.commit_request(Some(on), &BTreeMap::new(), None, false));
+            commits.push(d.commit_request(tracks, Some(on), &BTreeMap::new(), None, false));
         }
         if do_reset {
             d.spec.params.clear();
@@ -795,7 +820,7 @@ impl Workspace {
             d.last_edit = None;
             d.pending_commit = None;
             d.reset_host();
-            commits.push(d.commit_request(None, &BTreeMap::new(), None, true));
+            commits.push(d.commit_request(tracks, None, &BTreeMap::new(), None, true));
         }
         if toggle_native {
             d.set_native(!d.native_open);
@@ -810,7 +835,7 @@ impl Workspace {
                 (d.pending_commit.get_or_insert_default()).extend(params.clone());
                 let _ = tx.send(PluginAsk::CaptureState(params));
             } else {
-                commits.push(d.commit_request(None, &params, None, false));
+                commits.push(d.commit_request(tracks, None, &params, None, false));
             }
         }
         if !open {
@@ -822,7 +847,7 @@ impl Workspace {
             }
             let state = d.dirty_state.take();
             if !params.is_empty() || state.is_some() {
-                commits.push(d.commit_request(None, &params, state.as_deref(), false));
+                commits.push(d.commit_request(tracks, None, &params, state.as_deref(), false));
             }
         }
         for (method, params) in commits {
@@ -864,17 +889,14 @@ impl crate::sound::SoundUi {
 
     pub(super) fn open_insert_plugin(
         &mut self,
-        track: &str,
+        track: BusOrTrack,
         n: usize,
         spec: AudioPlugin,
         sample_rate: u32,
         channels: u16,
         native: Option<bool>,
     ) {
-        let target = PluginTarget::Insert {
-            track: track.to_string(),
-            n,
-        };
+        let target = PluginTarget::Insert { track, n };
         if let Some(d) = self.plugin.as_mut()
             && d.target == target
             && d.same_plugin(&spec)
@@ -932,9 +954,16 @@ mod tests {
 
     #[test]
     fn plugin_paste_settings_replaces_same_plugin_and_rejects_mismatch() {
+        let mut ids = vidcut_project::model::NextIds::first();
+        let a1 = ids.alloc_track();
+        let a2 = ids.alloc_track();
+        let tracks = Tracks::from(vec![
+            vidcut_project::model::Track::new(a1, vidcut_project::model::TrackKind::Audio),
+            vidcut_project::model::Track::new(a2, vidcut_project::model::TrackKind::Audio),
+        ]);
         let mut dst = dialog_for(
             PluginTarget::Insert {
-                track: "A2".into(),
+                track: BusOrTrack::Track(a2),
                 n: 1,
             },
             "com.example.eq",
@@ -948,7 +977,7 @@ mod tests {
             params: BTreeMap::from([(2, 0.9)]),
             state: None,
         };
-        assert!(dst.paste_settings(&other).is_none());
+        assert!(dst.paste_settings(&tracks, &other).is_none());
 
         let copied = AudioPlugin {
             format: PluginFormat::Vst3,
@@ -958,7 +987,7 @@ mod tests {
             params: BTreeMap::from([(2, 0.75)]),
             state: Some("bmV3".into()),
         };
-        let (method, body) = dst.paste_settings(&copied).unwrap();
+        let (method, body) = dst.paste_settings(&tracks, &copied).unwrap();
         assert_eq!(method, "insert.set");
         assert_eq!(
             body,
@@ -978,9 +1007,10 @@ mod tests {
 
     #[test]
     fn plugin_paste_default_clip_settings_resets_clip_plugin() {
+        let tracks = Tracks::default();
         let mut dst = dialog_for(
             PluginTarget::Clip {
-                clip: ClipId::new(1),
+                clip: vidcut_project::model::NextIds::first().alloc_clip(),
                 index: 0,
             },
             "com.example.comp",
@@ -994,7 +1024,7 @@ mod tests {
             params: BTreeMap::new(),
             state: None,
         };
-        let (method, body) = dst.paste_settings(&empty).unwrap();
+        let (method, body) = dst.paste_settings(&tracks, &empty).unwrap();
         assert_eq!(method, "plugins.reset");
         assert_eq!(body, json!({ "clip": "c1", "plugin": 0 }));
     }

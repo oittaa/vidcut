@@ -114,7 +114,7 @@ pub fn close_up(
     let video = p.tracks_of(sheet_id, TrackKind::Video).len();
     let to = track_above(p, sheet_id, start, end);
     for _ in video..p.tracks_of(sheet_id, TrackKind::Video).len() {
-        tracks::add_track(p, sheet_id, TrackKind::Audio);
+        tracks::add_index(p, sheet_id, TrackKind::Audio);
     }
     unlocked(p, sheet_id, to)?;
     let (id, track) = (clip.id, p.tracks(sheet_id).at(to).place());

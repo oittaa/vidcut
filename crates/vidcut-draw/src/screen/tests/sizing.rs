@@ -295,7 +295,7 @@ fn gpu_sizing_filter_rotated_inline_kernels() {
 #[ignore]
 fn gpu_sizing_filter_compound_canvas_honors_non_sharper_filter() {
     use vidcut_media::ffmpeg::format::Pixel;
-    use vidcut_project::model::{AlphaMode, ClipId, ResizeFilter as F, TimelineSpace};
+    use vidcut_project::model::{AlphaMode, NextIds, ResizeFilter as F, TimelineSpace};
 
     let _guard = offscreen_test_lock();
     let on = offscreen().expect("offscreen GPU");
@@ -310,9 +310,11 @@ fn gpu_sizing_filter_compound_canvas_honors_non_sharper_filter() {
             crate::screen::Picture::new(step_128(), 0, None, None)
                 .with_alpha_mode(AlphaMode::Straight),
         );
-        let inner = placed_with_grade(None);
+        let mut ids = NextIds::first();
+        let mut inner = placed_with_grade(None);
+        inner.clip = Some(ids.alloc_clip());
         let mut outer = placed_with_grade(None);
-        outer.clip = Some(ClipId::new(2));
+        outer.clip = Some(ids.alloc_clip());
         outer.picture.zoom = Some([4.0, 4.0]);
         outer.picture.rotation = Some(15.0);
         let mut screen = super::super::Screen::for_export();

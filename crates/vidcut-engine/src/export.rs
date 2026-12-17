@@ -32,7 +32,8 @@ use vidcut_project::export::{
 };
 use vidcut_project::fingerprint::short_digest;
 use vidcut_project::model::{
-    Clip, ClipId, Cue, Generator, SubtitleTrack, Timed, TrackView, padded_frame,
+    BusOrTrack, Clip, ClipId, Cue, Generator, SubtitleTrack, Timed, TrackDynamics, TrackId,
+    TrackView, padded_frame,
 };
 use vidcut_project::time::{TimeContext, TimeSpec};
 use vidcut_settings::looks::checked_name;
@@ -1575,7 +1576,7 @@ pub(crate) fn prepare(
         let tracks = audio.tracks();
         let mut first = None;
         for t in tracks.iter() {
-            let k = vidcut_project::model::Bus::position(&buses, &t.bus)
+            let k = vidcut_project::model::Bus::position(&buses, t.bus)
                 .ok_or_else(|| Error::not_found(format!("no bus {}", t.bus)))?;
             let all = u16::try_from(buses[k].format.channels()).unwrap_or(u16::MAX);
             let channels = t.channels.unwrap_or(all);
@@ -1876,7 +1877,7 @@ pub(crate) fn prepare(
                     Unheard::File(m) => {
                         p.media(m).map_or_else(|| m.to_string(), |m| m.name.clone())
                     }
-                    Unheard::Bus(b) => b.to_string(),
+                    Unheard::Bus(b) => b.place(p.tracks(sheet_id)),
                 };
                 if !unheard_reverb.contains(&name) {
                     unheard_reverb.push(name);
@@ -2507,7 +2508,7 @@ fn output_audio_channels(o: &Output, settings: &ExportSettings) -> Vec<u16> {
                 o.plan
                     .buses
                     .iter()
-                    .find(|b| b.id == t.bus)
+                    .find(|b| b.id.bus() == Some(t.bus))
                     .and_then(|b| u16::try_from(b.format.channels()).ok())
                     .unwrap_or(o.plan.channels)
             })
@@ -2546,7 +2547,129 @@ fn describe_more(m: &More, o: &Output, available: &Availability) -> (Value, u64)
     (out, est)
 }
 
-pub(crate) fn describe(prepared: &Prepared, available: &Availability) -> Value {
+fn plan_track_place(p: &Project, sheet_id: &SheetId, id: TrackId) -> String {
+    p.tracks(sheet_id)
+        .place_of(id)
+        .or_else(|| p.timelines.iter().find_map(|t| t.sheet.tracks.place_of(id)))
+        .or_else(|| p.compounds.iter().find_map(|c| c.sheet.tracks.place_of(id)))
+        .unwrap_or_else(|| id.to_string())
+}
+
+fn plan_strip_place(p: &Project, sheet_id: &SheetId, id: BusOrTrack) -> String {
+    match id {
+        BusOrTrack::Bus(b) => b.to_string(),
+        BusOrTrack::Track(t) => plan_track_place(p, sheet_id, t),
+    }
+}
+
+fn name_plan_dynamics(v: &mut Value, d: &Option<TrackDynamics>, p: &Project, sheet_id: &SheetId) {
+    if let (Some(d), Some(sc)) = (
+        d,
+        v.get_mut("dynamics").and_then(|d| d.get_mut("sidechain")),
+    ) && let Some(src) = d.sidechain.source
+    {
+        sc["source"] = json!(plan_strip_place(p, sheet_id, src));
+    }
+}
+
+fn name_plan_strips(v: &mut Value, strips: &[render::Strip], p: &Project, sheet_id: &SheetId) {
+    if let Some(arr) = v.as_array_mut() {
+        for (item, s) in arr.iter_mut().zip(strips) {
+            if let Some(tid) = s.track {
+                item["track"] = json!(plan_track_place(p, sheet_id, tid));
+            }
+            name_plan_dynamics(item, &s.dynamics, p, sheet_id);
+            if let (Some(key), Some(kv)) = (&s.key, item.get_mut("key")) {
+                name_plan_mix(kv, key, p, sheet_id);
+            }
+        }
+    }
+}
+
+fn name_plan_buses(v: &mut Value, buses: &[render::BusMix], p: &Project, sheet_id: &SheetId) {
+    if let Some(arr) = v.as_array_mut() {
+        for (item, b) in arr.iter_mut().zip(buses) {
+            item["id"] = json!(plan_strip_place(p, sheet_id, b.id));
+            name_plan_dynamics(item, &b.dynamics, p, sheet_id);
+            if let (Some(key), Some(kv)) = (&b.key, item.get_mut("key")) {
+                name_plan_mix(kv, key, p, sheet_id);
+            }
+        }
+    }
+}
+
+fn name_plan_ducking(v: &mut Value, ducking: &[render::Ducking], p: &Project, sheet_id: &SheetId) {
+    if let Some(arr) = v.as_array_mut() {
+        for (item, d) in arr.iter_mut().zip(ducking) {
+            if let Some(sv) = item.get_mut("sources") {
+                name_plan_mix(sv, &d.sources, p, sheet_id);
+            }
+        }
+    }
+}
+
+fn name_plan_audio(
+    v: &mut Value,
+    audio: &[Vec<render::AudioPiece>],
+    p: &Project,
+    sheet_id: &SheetId,
+) {
+    if let Some(lanes) = v.as_array_mut() {
+        for (lane_v, lane) in lanes.iter_mut().zip(audio) {
+            if let Some(pieces) = lane_v.as_array_mut() {
+                for (piece_v, piece) in pieces.iter_mut().zip(lane) {
+                    if let render::AudioPiece::Source {
+                        from: render::SoundSource::Mix(mix),
+                        ..
+                    } = piece
+                        && let Some(mv) = piece_v.get_mut("from")
+                    {
+                        name_plan_mix(mv, mix, p, sheet_id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn name_plan_mix(v: &mut Value, mix: &render::SoundMix, p: &Project, sheet_id: &SheetId) {
+    if let Some(av) = v.get_mut("audio") {
+        name_plan_audio(av, &mix.audio, p, sheet_id);
+    }
+    if let Some(sv) = v.get_mut("strips") {
+        name_plan_strips(sv, &mix.strips, p, sheet_id);
+    }
+    if let Some(bv) = v.get_mut("buses") {
+        name_plan_buses(bv, &mix.buses, p, sheet_id);
+    }
+    if let Some(dv) = v.get_mut("ducking") {
+        name_plan_ducking(dv, &mix.ducking, p, sheet_id);
+    }
+}
+
+fn named_plan(plan: &RenderPlan, p: &Project, sheet_id: &SheetId) -> Value {
+    let mut v = json!(plan);
+    if let Some(av) = v.get_mut("audio") {
+        name_plan_audio(av, &plan.audio, p, sheet_id);
+    }
+    if let Some(sv) = v.get_mut("strips") {
+        name_plan_strips(sv, &plan.strips, p, sheet_id);
+    }
+    if let Some(bv) = v.get_mut("buses") {
+        name_plan_buses(bv, &plan.buses, p, sheet_id);
+    }
+    if let Some(dv) = v.get_mut("ducking") {
+        name_plan_ducking(dv, &plan.ducking, p, sheet_id);
+    }
+    v
+}
+
+pub(crate) fn describe(
+    prepared: &Prepared,
+    project: &Project,
+    sheet_id: &SheetId,
+    available: &Availability,
+) -> Value {
     let video = prepared
         .outputs
         .first()
@@ -2578,7 +2701,7 @@ pub(crate) fn describe(prepared: &Prepared, available: &Availability) -> Value {
                 "color": o.color,
                 "metadata": o.metadata,
                 "estimated_bytes": est,
-                "plan": o.plan,
+                "plan": named_plan(&o.plan, project, sheet_id),
             });
             let codec = o.settings.container.subtitle_codec();
             if !o.subtitles.streams.is_empty() {
@@ -3308,8 +3431,12 @@ mod tests {
     fn completed_clips_marks_only_finished_per_clip_outputs_and_not_single_clip() {
         let dir = TempDir::new("completed-clips");
         let mut p = proxy_project(false, false, false);
+        let id1 = p.tracks(&p.open_sheet()).at(0).clips.at(0).id;
         let mut c2 = p.tracks(&p.open_sheet()).at(0).clips.at(0).cloned();
-        c2.id = ClipId::new(2);
+        let id2 = vidcut_project::model::NextIds::starting_after_clip(Some(id1))
+            .unwrap()
+            .alloc_clip();
+        c2.id = id2;
         c2.start = 24;
         p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c2);
         let single = prepare(
@@ -3333,11 +3460,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(completed_clips(&per, 0), Vec::<ClipId>::new());
-        assert_eq!(completed_clips(&per, 1), vec![ClipId::new(1)]);
-        assert_eq!(
-            completed_clips(&per, 2),
-            vec![ClipId::new(1), ClipId::new(2)]
-        );
+        assert_eq!(completed_clips(&per, 1), vec![id1]);
+        assert_eq!(completed_clips(&per, 2), vec![id1, id2]);
     }
 
     fn named_24fps_project(title: &str) -> Project {
@@ -3910,7 +4034,7 @@ mod tests {
         }))
         .unwrap();
         let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
-        let plan = describe(&prepared, &Availability::default());
+        let plan = describe(&prepared, &p, &p.open_sheet(), &Availability::default());
         let main = &plan["outputs"][0];
         let clean = &main["more"][0];
         let burned = &main["more"][1];
@@ -3956,6 +4080,7 @@ mod tests {
     fn resolved_job_target_resolves_recorded_single_and_per_clip_paths() {
         let dir = TempDir::new("job-target");
         let p = named_24fps_project("Main Cut");
+        let tl = p.timelines[0].id;
         let single: ExportParams = serde_json::from_value(json!({
             "output": dir.0.join("draft.mov"),
             "preset": "h264-master",
@@ -3964,13 +4089,12 @@ mod tests {
             "subfolder": "deliver/day1"
         }))
         .unwrap();
-        let (path, is_dir) = resolved_job_target(&single, TimelineId::new(1), None, Some(&p), None);
+        let (path, is_dir) = resolved_job_target(&single, tl, None, Some(&p), None);
         assert!(!is_dir);
         assert_eq!(path, dir.0.join("deliver/day1/Main Cut_v2.mov"));
 
         let recorded = vec![dir.0.join("actual/rendered.mov")];
-        let (rec_path, rec_dir) =
-            resolved_job_target(&single, TimelineId::new(1), None, Some(&p), Some(&recorded));
+        let (rec_path, rec_dir) = resolved_job_target(&single, tl, None, Some(&p), Some(&recorded));
         assert!(!rec_dir);
         assert_eq!(rec_path, dir.0.join("actual/rendered.mov"));
 
@@ -3981,8 +4105,7 @@ mod tests {
             "subfolder": "vfx"
         }))
         .unwrap();
-        let (clip_dir, clip_is_dir) =
-            resolved_job_target(&per_clip, TimelineId::new(1), None, Some(&p), None);
+        let (clip_dir, clip_is_dir) = resolved_job_target(&per_clip, tl, None, Some(&p), None);
         assert!(clip_is_dir);
         assert_eq!(clip_dir, dir.0.join("uncreated-clips/vfx"));
     }
@@ -3995,7 +4118,7 @@ mod tests {
         let clip_a = vidcut_project::model::Timed {
             start: 0,
             clip: Clip {
-                id: ClipId::new(1),
+                id: p.next_id.alloc_clip(),
                 duration: 48,
                 ..base.clone()
             },
@@ -4003,7 +4126,7 @@ mod tests {
         let clip_b = vidcut_project::model::Timed {
             start: 72,
             clip: Clip {
-                id: ClipId::new(2),
+                id: p.next_id.alloc_clip(),
                 duration: 48,
                 ..base.clone()
             },
@@ -4013,7 +4136,7 @@ mod tests {
         let mut title = vidcut_project::model::Timed {
             start: 10,
             clip: Clip {
-                id: ClipId::new(3),
+                id: p.next_id.alloc_clip(),
                 duration: 30,
                 ..base
             },

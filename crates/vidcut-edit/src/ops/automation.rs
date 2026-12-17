@@ -10,7 +10,7 @@ use vidcut_project::lookup::automation::{
 };
 use vidcut_project::model::{
     Clip, ClipId, Copied, Project, Timed, TimelineId, TrackClip, TrackId, TrackKind, TrackMut,
-    TrackView, Tracks, Vca,
+    TrackOrVca, TrackView, Tracks, Vca,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +60,7 @@ impl TargetMut<'_> {
     }
 }
 
-pub fn list(p: &Project, sheet_id: &SheetId, track: Option<&str>) -> Result<Value> {
+pub fn list(p: &Project, sheet_id: &SheetId, track: Option<TrackOrVca>) -> Result<Value> {
     let targets: Vec<Strip<'_>> = match track {
         Some(id) => vec![target(p, sheet_id, id)?],
         None => p
@@ -73,7 +73,7 @@ pub fn list(p: &Project, sheet_id: &SheetId, track: Option<&str>) -> Result<Valu
     };
     let rows: Vec<Value> = (targets.into_iter())
         .map(|t| {
-            let mut row = json!({ "track": t.id() });
+            let mut row = json!({ "track": t.label() });
             for &param in t.params() {
                 let points: Vec<Value> = (t.automation().points(param).iter())
                     .map(|k| json!({ "frame": k.frame, "tc": p.timecode(k.frame), "value": k.value }))
@@ -122,7 +122,7 @@ pub fn button(p: &mut Project, sheet_id: &SheetId, on: bool, at: i64) -> Result<
 pub fn add(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     param: Param,
     at: i64,
     value: Option<f64>,
@@ -153,12 +153,13 @@ pub struct Change {
 pub fn set(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     param: Param,
     at: &[i64],
     change: &Change,
 ) -> Result<()> {
     let mut t = shown_target_mut(p, sheet_id, track)?;
+    let name = t.as_ref().label();
     t.as_ref().check_param(param)?;
     let mut at = at.to_vec();
     at.sort_unstable();
@@ -175,7 +176,7 @@ pub fn set(
     }
     let points = t.automation_mut().points_mut(param);
     for &frame in &at {
-        let i = found(points, param, track, frame)?;
+        let i = found(points, param, &name, frame)?;
         if let Some(v) = change.value {
             points[i].value = param.checked(v)?;
         }
@@ -229,11 +230,12 @@ pub enum Pick {
 pub fn copy(
     p: &Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     param: Param,
     pick: &Pick,
 ) -> Result<Copied<CopiedLine>> {
     let t = shown_target(p, sheet_id, track)?;
+    let name = t.label();
     t.check_param(param)?;
     if let Pick::Range((a, b)) = *pick {
         if b <= a {
@@ -266,14 +268,14 @@ pub fn copy(
             })
             .collect();
         if lines.is_empty() {
-            return Err(Error::invalid(format!("{track} has no points to copy")));
+            return Err(Error::invalid(format!("{name} has no points to copy")));
         }
         return Ok(Copied::new(CopiedLine { param, lines }, p.fps()));
     }
     let points = t.automation().points(param);
     if points.is_empty() {
         return Err(Error::invalid(format!(
-            "{track} has no {} points to copy",
+            "{name} has no {} points to copy",
             param.title().to_lowercase()
         )));
     }
@@ -282,7 +284,7 @@ pub fn copy(
         Pick::At(frames) => {
             let mut kept = Vec::with_capacity(frames.len());
             for &f in frames {
-                kept.push(points[found(points, param, track, f)?]);
+                kept.push(points[found(points, param, &name, f)?]);
             }
             kept.sort_by_key(|k| k.frame);
             match kept.first() {
@@ -310,7 +312,7 @@ fn from_start(points: Vec<Point>, start: i64) -> Vec<Point> {
 pub fn cut(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     param: Param,
     pick: &Pick,
 ) -> Result<Copied<CopiedLine>> {
@@ -326,7 +328,7 @@ pub fn cut(
 pub fn paste(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     at: i64,
     copied: &Copied<CopiedLine>,
     param: Option<Param>,
@@ -379,18 +381,19 @@ pub fn paste(
 pub fn remove(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     param: Param,
     at: Option<&[i64]>,
 ) -> Result<()> {
     let mut t = shown_target_mut(p, sheet_id, track)?;
+    let name = t.as_ref().label();
     t.as_ref().check_param(param)?;
     let points = t.automation_mut().points_mut(param);
     match at {
         None => points.clear(),
         Some(frames) => {
             for &frame in frames {
-                let i = found(points, param, track, frame)?;
+                let i = found(points, param, &name, frame)?;
                 points.remove(i);
             }
         }
@@ -401,7 +404,7 @@ pub fn remove(
 pub fn trim(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     param: Param,
     span: (i64, i64),
     lift: Lift,
@@ -423,7 +426,7 @@ pub fn trim(
 pub fn close(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     param: Param,
     (a, b): (i64, i64),
 ) -> Result<()> {
@@ -443,7 +446,7 @@ pub fn close(
 pub fn nudge(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     param: Param,
     span: (i64, i64),
     by: i64,
@@ -461,7 +464,7 @@ pub fn nudge(
 pub fn erase(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     param: Param,
     (a, b): (i64, i64),
 ) -> Result<()> {
@@ -474,7 +477,7 @@ pub fn erase(
 pub fn draw(
     p: &mut Project,
     sheet_id: &SheetId,
-    track: &str,
+    track: TrackOrVca,
     param: Param,
     drawn: &[Point],
 ) -> Result<()> {
@@ -492,7 +495,7 @@ fn line(t: TrackView<'_>, param: Param, frame: i64) -> Point {
     }
 }
 
-pub fn clear(p: &mut Project, sheet_id: &SheetId, track: &str, how: Clear) -> Result<()> {
+pub fn clear(p: &mut Project, sheet_id: &SheetId, track: TrackOrVca, how: Clear) -> Result<()> {
     let on = p.automation_on();
     let mut t = target_mut(p, sheet_id, track)?;
     if on || how == Clear::Reset {
@@ -900,45 +903,64 @@ fn found(points: &[Point], param: Param, track: &str, frame: i64) -> Result<usiz
         })
 }
 
-fn audio<'a>(p: &'a Project, sheet_id: &SheetId, track: &str) -> Result<TrackView<'a>> {
+fn audio<'a>(p: &'a Project, sheet_id: &SheetId, id: TrackId) -> Result<TrackView<'a>> {
     let t = p
-        .track(sheet_id, track)
-        .ok_or_else(|| Error::not_found(format!("no track {track}")))?;
+        .tracks(sheet_id)
+        .by_id(id)
+        .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
     match t.kind {
         TrackKind::Audio => Ok(t),
         TrackKind::Video => Err(Error::invalid(format!(
-            "{track} is a video track: it has no sound"
+            "{} is a video track: it has no sound",
+            t.place()
         ))),
     }
 }
 
-fn target<'a>(p: &'a Project, sheet_id: &SheetId, id: &str) -> Result<Strip<'a>> {
-    if Vca::number_of(id).is_some() {
-        let v = p
-            .vca(id)
-            .ok_or_else(|| Error::not_found(format!("no VCA {id}: put a strip on it first")))?;
-        return Ok(Strip::Vca(v));
+fn target<'a>(p: &'a Project, sheet_id: &SheetId, id: TrackOrVca) -> Result<Strip<'a>> {
+    match id {
+        TrackOrVca::Vca(vca) => {
+            let v = p.vca(vca).ok_or_else(|| {
+                Error::not_found(format!("no VCA {vca}: put a strip on it first"))
+            })?;
+            Ok(Strip::Vca(v))
+        }
+        TrackOrVca::Track(id) => Ok(audio(p, sheet_id, id)?.into()),
     }
-    Ok(audio(p, sheet_id, id)?.into())
 }
 
-fn target_mut<'a>(p: &'a mut Project, sheet_id: &SheetId, id: &str) -> Result<TargetMut<'a>> {
+fn target_mut<'a>(p: &'a mut Project, sheet_id: &SheetId, id: TrackOrVca) -> Result<TargetMut<'a>> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",
         ));
     }
-    if Vca::number_of(id).is_some() {
-        let vcas = p.vcas_mut()?;
-        let i = Vca::position(vcas, id)
-            .ok_or_else(|| Error::not_found(format!("no VCA {id}: put a strip on it first")))?;
-        return Ok(TargetMut::Vca(&mut vcas[i]));
+    match id {
+        TrackOrVca::Vca(vca) => {
+            let vcas = p.vcas_mut()?;
+            let i = Vca::position(vcas, vca).ok_or_else(|| {
+                Error::not_found(format!("no VCA {vca}: put a strip on it first"))
+            })?;
+            Ok(TargetMut::Vca(&mut vcas[i]))
+        }
+        TrackOrVca::Track(id) => {
+            let tracks = p.tracks(sheet_id);
+            let ti = tracks
+                .index_of(id)
+                .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
+            let t = tracks.at(ti);
+            if t.kind != TrackKind::Audio {
+                return Err(Error::invalid(format!(
+                    "{} is a video track: it has no sound",
+                    t.place()
+                )));
+            }
+            Ok(TargetMut::Track(p.tracks_mut(sheet_id).track_mut(ti)))
+        }
     }
-    audio(p, sheet_id, id)?;
-    Ok(TargetMut::Track(p.rows_mut(sheet_id, id).expect("found")))
 }
 
-fn shown_target<'a>(p: &'a Project, sheet_id: &SheetId, id: &str) -> Result<Strip<'a>> {
+fn shown_target<'a>(p: &'a Project, sheet_id: &SheetId, id: TrackOrVca) -> Result<Strip<'a>> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",
@@ -952,7 +974,11 @@ fn shown_target<'a>(p: &'a Project, sheet_id: &SheetId, id: &str) -> Result<Stri
     target(p, sheet_id, id)
 }
 
-fn shown_target_mut<'a>(p: &'a mut Project, sheet_id: &SheetId, id: &str) -> Result<TargetMut<'a>> {
+fn shown_target_mut<'a>(
+    p: &'a mut Project,
+    sheet_id: &SheetId,
+    id: TrackOrVca,
+) -> Result<TargetMut<'a>> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "close the open compound clip first: automation is on the tracks of a timeline",
@@ -966,14 +992,19 @@ fn shown_target_mut<'a>(p: &'a mut Project, sheet_id: &SheetId, id: &str) -> Res
     target_mut(p, sheet_id, id)
 }
 
-pub(super) fn check_shown(p: &Project, sheet_id: &SheetId, id: &str, param: Param) -> Result<()> {
+pub(super) fn check_shown(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: TrackOrVca,
+    param: Param,
+) -> Result<()> {
     shown_target(p, sheet_id, id)?.check_param(param)
 }
 
 pub(super) fn points_mut_shown<'a>(
     p: &'a mut Project,
     sheet_id: &SheetId,
-    id: &str,
+    id: TrackOrVca,
     param: Param,
 ) -> Result<&'a mut Vec<Point>> {
     let t = shown_target_mut(p, sheet_id, id)?;

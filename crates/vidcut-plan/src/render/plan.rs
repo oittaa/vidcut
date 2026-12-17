@@ -269,7 +269,7 @@ pub fn flatten(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Result<Render
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaneTrack {
-    pub track: String,
+    pub track: vidcut_project::model::TrackId,
     pub volume_db: f64,
 }
 
@@ -502,7 +502,7 @@ fn heard(p: &Project, sheet_id: &SheetId, plan: &mut RenderPlan) -> Result<Vec<L
     if let Some(t) = (p.monitor_track(sheet_id)).and_then(|id| p.tracks(sheet_id).by_id(id)) {
         plan.bus = plan.buses.len();
         plan.buses.push(BusMix {
-            id: t.place(),
+            id: vidcut_project::model::BusOrTrack::Track(t.id),
             format: t.format,
             ..BusMix::default()
         });

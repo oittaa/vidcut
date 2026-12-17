@@ -87,7 +87,8 @@ impl Live {
         else {
             return None;
         };
-        let d = vidcut_project::duck::patched(p, sheet_id, track, set).ok()?;
+        let track_id = p.tracks(sheet_id).id_at_place(track)?;
+        let d = vidcut_core::editor::patch_duck(p, sheet_id, track_id, set).ok()?;
         let isolate = lookup::isolation_runs(*voice_isolation_on, *voice_isolation)
             && *download
             && !vidcut_ai::isolate::needed(&dirs::models()).is_empty();
@@ -95,7 +96,7 @@ impl Live {
         let kept = self.duck_kept.lock();
         let kept = kept.unwrap_or_else(PoisonError::into_inner);
         let needed: Vec<(vidcut_project::model::Media, u32)> = match d.on {
-            true => vidcut_plan::render::ducking::sounds(p, sheet_id, track, &d)
+            true => vidcut_plan::render::ducking::sounds(p, sheet_id, track_id, &d)
                 .ok()?
                 .into_iter()
                 .filter(|(m, _)| !self.missing.contains(&m.id))
@@ -607,17 +608,21 @@ impl Live {
         );
     }
 
-    pub(super) fn preview_vca(&mut self, vca: &str, volume_db: f64) -> Option<bool> {
+    pub(super) fn preview_vca(
+        &mut self,
+        id: vidcut_project::model::VcaId,
+        volume_db: f64,
+    ) -> Option<bool> {
         let sheet_id = &self.sheet();
         use vidcut_project::automation::Param;
-        use vidcut_project::model::Vca;
+        use vidcut_project::model::{BusId, Vca, VcaId};
         let at = self.player.position(TIMELINE) as f64;
         let p = self.project.as_ref()?.project();
         let vcas = p.vcas();
-        let Some(i) = Vca::position(vcas, vca) else {
+        let Some(i) = Vca::position(vcas, id) else {
             return Some(false);
         };
-        let above = p.vca_level_at(vcas[i].vca.as_deref(), at).volume_db;
+        let above = p.vca_level_at(vcas[i].vca, at).volume_db;
         let own = p
             .followed_vca(&vcas[i])
             .at(Param::Fader, at)
@@ -625,37 +630,37 @@ impl Live {
         let silent = vidcut_project::fader::fader_silent(volume_db);
         let moved = volume_db - (own + above);
         let restored = !silent && moved.abs() < 1e-9;
-        let under = |on: &Option<String>| Vca::under(vcas, on.as_deref(), vca);
-        let tracks: Vec<(String, f64)> = (p.tracks(sheet_id).iter())
-            .filter(|t| under(&t.vca))
+        let under = |on: Option<VcaId>| Vca::under(vcas, on, id);
+        let tracks: Vec<(vidcut_project::model::TrackId, f64)> = (p.tracks(sheet_id).iter())
+            .filter(|t| under(t.vca))
             .map(|t| {
                 let db = if silent {
                     volume_db
                 } else {
                     p.fader_db(t) + moved
                 };
-                (t.place(), db)
+                (t.id, db)
             })
             .collect();
-        let buses: Vec<(String, f64)> = (p.buses().iter())
-            .filter(|b| under(&b.vca))
+        let buses: Vec<(BusId, f64)> = (p.buses().iter())
+            .filter(|b| under(b.vca))
             .map(|b| {
                 let db = if silent {
                     volume_db
                 } else {
                     p.bus_db_at(b, at) + moved
                 };
-                (b.id(), db)
+                (b.id, db)
             })
             .collect();
         for (id, db) in tracks {
-            self.player.preview_fader(&id, db)?;
+            self.player.preview_fader(id, db)?;
         }
         for (id, db) in buses {
             if restored {
-                self.player.clear_bus_preview(&id)?;
+                self.player.clear_bus_preview(id)?;
             } else {
-                self.player.preview_bus(&id, db)?;
+                self.player.preview_bus(id, db)?;
             }
         }
         Some(true)
@@ -1604,13 +1609,18 @@ impl Live {
         {
             match &j.params["media"] {
                 Value::String(id) => {
-                    ids.extend(id.parse::<MediaId>());
+                    ids.extend(
+                        p.media
+                            .iter()
+                            .find(|m| m.id.to_string() == *id)
+                            .map(|m| m.id),
+                    );
                 }
                 Value::Array(list) => {
-                    ids.extend(
-                        list.iter()
-                            .filter_map(|v| v.as_str()?.parse::<MediaId>().ok()),
-                    );
+                    ids.extend(list.iter().filter_map(|v| {
+                        let s = v.as_str()?;
+                        p.media.iter().find(|m| m.id.to_string() == s).map(|m| m.id)
+                    }));
                 }
                 _ => ids.extend(p.media.iter().map(|m| m.id)),
             }

@@ -54,8 +54,7 @@ pub fn shown_metas(
 mod tests {
     use super::*;
 
-    fn piece(media: u64, frames: i64) -> VideoPiece {
-        let media = vidcut_project::model::MediaId::new(media);
+    fn piece(media: vidcut_project::model::MediaId, frames: i64) -> VideoPiece {
         VideoPiece::Source {
             pace: Default::default(),
             media: Some(media),
@@ -82,25 +81,23 @@ mod tests {
 
     #[test]
     fn black_is_not_counted() {
+        let mut ids = vidcut_project::model::NextIds::first();
+        let (m1, m2, m3) = (ids.alloc_media(), ids.alloc_media(), ids.alloc_media());
         let video = [
-            piece(1, 30),
+            piece(m1, 30),
             VideoPiece::black(100),
-            piece(2, 20),
-            piece(3, 10),
+            piece(m2, 20),
+            piece(m3, 10),
         ];
         let s = picture_share(&video, |p| match p {
-            VideoPiece::Source { media, .. } if media.is_some_and(|m| m.number() == 1) => {
-                PictureKind {
-                    hdr: Some(Hdr::Pq),
-                    depth: 10,
-                }
-            }
-            VideoPiece::Source { media, .. } if media.is_some_and(|m| m.number() == 3) => {
-                PictureKind {
-                    hdr: None,
-                    depth: 10,
-                }
-            }
+            VideoPiece::Source { media, .. } if *media == Some(m1) => PictureKind {
+                hdr: Some(Hdr::Pq),
+                depth: 10,
+            },
+            VideoPiece::Source { media, .. } if *media == Some(m3) => PictureKind {
+                hdr: None,
+                depth: 10,
+            },
             _ => PictureKind {
                 hdr: None,
                 depth: 8,
@@ -119,7 +116,12 @@ mod tests {
 
     #[test]
     fn black_frames_are_counted_beside_the_pieces() {
-        let video = [VideoPiece::black(10), piece(1, 30), VideoPiece::black(5)];
+        let mut ids = vidcut_project::model::NextIds::first();
+        let video = [
+            VideoPiece::black(10),
+            piece(ids.alloc_media(), 30),
+            VideoPiece::black(5),
+        ];
         let shown = shown_metas(&video, |_| PieceMeta::default());
         assert_eq!(shown.parts, vec![(30, PieceMeta::default())]);
         assert_eq!(shown.black, 15);

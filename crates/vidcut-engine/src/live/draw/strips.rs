@@ -975,7 +975,7 @@ mod tests {
         }))
         .unwrap();
         let key = TileKey {
-            of: Tiled::Media(MediaId::new(1)),
+            of: Tiled::Media(m.id),
             frame: 0,
             height: 36,
         };
@@ -988,7 +988,7 @@ mod tests {
             .pages
             .add(&key, &image, 0, (None, &mut NoSheets))
             .unwrap();
-        tiles.kept.entry(MediaId::new(1)).or_default().insert(
+        tiles.kept.entry(m.id).or_default().insert(
             (36, 0),
             Kept {
                 spot,
@@ -998,7 +998,7 @@ mod tests {
         );
         let strip = tiles.color_strip(&p, &m).unwrap();
         assert_eq!(strip.sample_color(50), Some([10, 20, 30]));
-        assert!(tiles.strips.borrow().peek(&MediaId::new(1)).is_none());
+        assert!(tiles.strips.borrow().peek(&m.id).is_none());
         let requested: Vec<i64> = tiles.asked.borrow().iter().map(|j| j.key.frame).collect();
         assert_eq!(requested, vec![59, 119, 179, 239, 299]);
         tiles.end_frame();
@@ -1010,11 +1010,14 @@ mod tests {
     #[test]
     fn forget_and_prune_clear_thumbs_ready() {
         let mut tiles = Strips::new(&Thumbnails::default());
-        tiles.thumbs_ready.insert(MediaId::new(1));
-        tiles.thumbs_ready.insert(MediaId::new(2));
-        tiles.forget(MediaId::new(1));
-        assert!(!tiles.thumbs_ready.contains(&MediaId::new(1)));
-        assert!(tiles.thumbs_ready.contains(&MediaId::new(2)));
+        let mut ids = vidcut_project::model::NextIds::first();
+        let m1 = ids.alloc_media();
+        let m2 = ids.alloc_media();
+        tiles.thumbs_ready.insert(m1);
+        tiles.thumbs_ready.insert(m2);
+        tiles.forget(m1);
+        assert!(!tiles.thumbs_ready.contains(&m1));
+        assert!(tiles.thumbs_ready.contains(&m2));
         tiles.prune_thumbs_ready(&HashSet::new());
         assert!(tiles.thumbs_ready.is_empty());
     }

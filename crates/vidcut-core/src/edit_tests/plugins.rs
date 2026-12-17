@@ -7,8 +7,8 @@ use vidcut_edit::ops::inserts::{self, InsertChange};
 use vidcut_edit::ops::plugins::*;
 use vidcut_plan::render::{self, AudioPiece};
 use vidcut_project::model::PluginFormat;
+use vidcut_project::model::{BusOrTrack, Insert, InsertEffect, TrackKind};
 use vidcut_project::model::{ClipId, Project};
-use vidcut_project::model::{Insert, InsertEffect, TrackKind};
 use vidcut_project::plugins::{PluginCatalog, PluginInfo};
 use vidcut_project::sound_sets::AudioPluginSet;
 
@@ -211,13 +211,14 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
     let (mut p, _) = audio_fixture();
     let cat = sample_catalog();
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
+    let a1 = BusOrTrack::Track(p.tracks(&p.open_sheet()).id_at_place("A1").unwrap());
     let p_sheet = &p.open_sheet();
-    inserts::add_plugin(&mut p, p_sheet, "A1", lim, None).unwrap();
+    inserts::add_plugin(&mut p, p_sheet, a1, lim, None).unwrap();
     let p_sheet = &p.open_sheet();
     inserts::set(
         &mut p,
         p_sheet,
-        "A1",
+        a1,
         1,
         &InsertChange {
             plugin: Some(AudioPluginSet {
@@ -232,8 +233,9 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
     let id = p.alloc_track_id();
     p.tracks_mut(&p.open_sheet())
         .push(vidcut_project::model::Track::new(id, TrackKind::Audio));
+    let a2 = BusOrTrack::Track(id);
     let p_sheet = &p.open_sheet();
-    inserts::moved(&mut p, p_sheet, "A1", 1, (Some("A2"), None), true).unwrap();
+    inserts::moved(&mut p, p_sheet, a1, 1, (Some(a2), None), true).unwrap();
     assert!(matches!(
         p.track(&p.open_sheet(), "A2").unwrap().inserts[0],
         Insert::Plugin(ref x) if x.params.get(&0) == Some(&0.5)
@@ -242,7 +244,7 @@ fn insert_plugin_copies_between_tracks_and_replaces_with_reverb() {
     inserts::set(
         &mut p,
         p_sheet,
-        "A2",
+        a2,
         1,
         &InsertChange {
             effect: Some(InsertEffect::Reverb),
@@ -264,13 +266,14 @@ fn otio_round_trips_clip_and_track_plugins_and_reports_unheard() {
     let lim = resolve(&cat, "LoudMax", None, None).unwrap();
     let p_sheet = &p.open_sheet();
     add(&mut p, p_sheet, &[cid], &lim, None).unwrap();
+    let a1 = BusOrTrack::Track(p.tracks(&p.open_sheet()).id_at_place("A1").unwrap());
     let p_sheet = &p.open_sheet();
-    inserts::add_plugin(&mut p, p_sheet, "A1", lim, None).unwrap();
+    inserts::add_plugin(&mut p, p_sheet, a1, lim, None).unwrap();
     let p_sheet = &p.open_sheet();
     inserts::set(
         &mut p,
         p_sheet,
-        "A1",
+        a1,
         1,
         &InsertChange {
             plugin: Some(AudioPluginSet {

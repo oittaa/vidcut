@@ -33,8 +33,8 @@ struct Presenting {
 #[derive(Default)]
 struct Content {
     plan: Option<Played>,
-    faders: std::collections::BTreeMap<String, f64>,
-    bus_faders: std::collections::BTreeMap<String, f64>,
+    faders: std::collections::BTreeMap<vidcut_project::model::TrackId, f64>,
+    bus_faders: std::collections::BTreeMap<vidcut_project::model::BusId, f64>,
     frames: i64,
     position: i64,
     decoder: Option<Decoder>,
@@ -306,10 +306,10 @@ impl Player {
         self.measure_shown();
         self.show_subtitles();
         if let Some(e) = &self.engine {
-            for (track, &db) in &self.contents[id.index()].faders {
+            for (&track, &db) in &self.contents[id.index()].faders {
                 e.set_track_fader(track, db);
             }
-            for (bus, &db) in &self.contents[id.index()].bus_faders {
+            for (&bus, &db) in &self.contents[id.index()].bus_faders {
                 e.set_bus_fader(bus, db);
             }
         }
@@ -709,12 +709,20 @@ impl Player {
         }
     }
 
-    pub(crate) fn preview_fader(&mut self, track: &str, volume_db: f64) -> Option<bool> {
+    pub(crate) fn timeline_playing(&self) -> bool {
+        self.engine_of(PlayerId::Timeline).is_some()
+    }
+
+    pub(crate) fn preview_fader(
+        &mut self,
+        track: vidcut_project::model::TrackId,
+        volume_db: f64,
+    ) -> Option<bool> {
         let c = &mut self.contents[PlayerId::Timeline.index()];
         let sound = c.plan.as_ref().map(Played::sound);
         let found = sound.is_some_and(|s| s.lanes.iter().any(|l| l.track == track));
         if found {
-            c.faders.insert(track.into(), volume_db);
+            c.faders.insert(track, volume_db);
         }
         let engine = self.engine_of(PlayerId::Timeline)?;
         if found {
@@ -723,17 +731,21 @@ impl Player {
         Some(found)
     }
 
-    fn has_bus(&self, bus: &str) -> bool {
+    fn has_bus(&self, bus: vidcut_project::model::BusId) -> bool {
         let plan = &self.contents[PlayerId::Timeline.index()].plan;
         let sound = plan.as_ref().map(Played::sound);
-        sound.is_some_and(|s| s.plan.buses.iter().any(|b| b.id == bus))
+        sound.is_some_and(|s| s.plan.buses.iter().any(|b| b.id.bus() == Some(bus)))
     }
 
-    pub(crate) fn preview_bus(&mut self, bus: &str, volume_db: f64) -> Option<bool> {
+    pub(crate) fn preview_bus(
+        &mut self,
+        bus: vidcut_project::model::BusId,
+        volume_db: f64,
+    ) -> Option<bool> {
         let found = self.has_bus(bus);
         if found {
             let c = &mut self.contents[PlayerId::Timeline.index()];
-            c.bus_faders.insert(bus.into(), volume_db);
+            c.bus_faders.insert(bus, volume_db);
         }
         let engine = self.engine_of(PlayerId::Timeline)?;
         if found {
@@ -742,11 +754,11 @@ impl Player {
         Some(found)
     }
 
-    pub(crate) fn clear_bus_preview(&mut self, bus: &str) -> Option<bool> {
+    pub(crate) fn clear_bus_preview(&mut self, bus: vidcut_project::model::BusId) -> Option<bool> {
         let found = self.has_bus(bus);
         self.contents[PlayerId::Timeline.index()]
             .bus_faders
-            .remove(bus);
+            .remove(&bus);
         self.engine_of(PlayerId::Timeline)?.clear_bus_fader(bus);
         Some(found)
     }

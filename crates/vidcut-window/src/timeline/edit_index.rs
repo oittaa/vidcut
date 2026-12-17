@@ -547,7 +547,7 @@ fn track_rows(p: &Project, sheet_id: &SheetId, kinds: [bool; 3]) -> Vec<TrackRow
                 monitor: audio.then_some(t.monitor),
                 adc: audio.then_some(t.adc),
                 adc_latency: lookup::tracks::track_latency_samples(t.head, sample_rate),
-                vca: audio.then(|| t.vca.clone()).flatten(),
+                vca: audio.then(|| t.vca.map(|v| v.to_string())).flatten(),
             });
         }
     }

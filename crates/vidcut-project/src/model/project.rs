@@ -566,6 +566,13 @@ pub struct RenderJob {
     pub status: Option<RenderStatus>,
 }
 
+impl RenderJob {
+    pub fn next_id(queue: &[Self]) -> RenderJobId {
+        let n = queue.iter().map(|j| j.id.number()).max().unwrap_or(0) + 1;
+        RenderJobId::new(n)
+    }
+}
+
 /// What the last render of a job gave.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -795,7 +802,7 @@ impl NamedTimeline {
         let buses = (self.buses)
             .map(|b| b.into_iter().map(|b| tracks.read_bus(b)).collect())
             .transpose()?;
-        let monitor = (self.monitor.as_deref())
+        let monitor = (self.monitor.as_ref())
             .map(|m| {
                 (tracks.read_strip(m)).ok_or_else(|| {
                     vidcut_base::error::Error::not_found(format!("no track or bus {m}"))
@@ -1405,6 +1412,123 @@ fn first_id() -> u64 {
     1
 }
 
+impl NextIds {
+    pub const fn first() -> Self {
+        Self {
+            media: 1,
+            clip: 1,
+            track: 1,
+            subtitle_track: 1,
+            marker: 1,
+            transition: 1,
+            cue: 1,
+            group: 1,
+            timeline: 1,
+            still: 1,
+            shared: 1,
+            album: 1,
+            color_group: 1,
+        }
+    }
+
+    pub fn alloc_media(&mut self) -> MediaId {
+        let id = MediaId::new(self.media);
+        self.media += 1;
+        id
+    }
+
+    pub fn alloc_clip(&mut self) -> ClipId {
+        let id = ClipId::new(self.clip);
+        self.clip += 1;
+        id
+    }
+
+    pub fn try_alloc_clip(&mut self) -> Option<ClipId> {
+        let id = ClipId::new(self.clip);
+        self.clip = self.clip.checked_add(1)?;
+        Some(id)
+    }
+
+    pub fn starting_after_clip(last: Option<ClipId>) -> Option<Self> {
+        let clip = match last {
+            Some(id) => id.number().checked_add(1)?,
+            None => 1,
+        };
+        Some(Self {
+            clip,
+            ..Self::first()
+        })
+    }
+
+    pub fn alloc_track(&mut self) -> TrackId {
+        let id = TrackId::new(self.track);
+        self.track += 1;
+        id
+    }
+
+    pub fn alloc_subtitle_track(&mut self) -> SubtitleTrackId {
+        let id = SubtitleTrackId::new(self.subtitle_track);
+        self.subtitle_track += 1;
+        id
+    }
+
+    pub fn alloc_marker(&mut self) -> MarkerId {
+        let id = MarkerId::new(self.marker);
+        self.marker += 1;
+        id
+    }
+
+    pub fn alloc_transition(&mut self) -> TransitionId {
+        let id = TransitionId::new(self.transition);
+        self.transition += 1;
+        id
+    }
+
+    pub fn alloc_cue(&mut self) -> CueId {
+        let id = CueId::new(self.cue);
+        self.cue += 1;
+        id
+    }
+
+    pub fn alloc_group(&mut self) -> SyncGroupId {
+        let id = SyncGroupId::new(self.group);
+        self.group += 1;
+        id
+    }
+
+    pub fn alloc_timeline(&mut self) -> TimelineId {
+        let id = TimelineId::new(self.timeline);
+        self.timeline += 1;
+        id
+    }
+
+    pub fn alloc_color_group(&mut self) -> ColorGroupId {
+        let id = ColorGroupId::new(self.color_group);
+        self.color_group += 1;
+        id
+    }
+
+    pub fn peek_color_group(&self) -> ColorGroupId {
+        ColorGroupId::new(self.color_group)
+    }
+
+    pub fn allocated_timeline(&self, id: TimelineId) -> bool {
+        (1..self.timeline).contains(&id.number())
+    }
+
+    pub fn allocated_color_group(&self, id: ColorGroupId) -> bool {
+        (1..self.color_group).contains(&id.number())
+    }
+
+    pub fn allocated_album(&self, id: AlbumId) -> bool {
+        id.project().is_some_and(|n| (1..self.album).contains(&n))
+    }
+
+    pub fn allocated_still(&self, id: StillId) -> bool {
+        id.project().is_some_and(|n| (1..self.still).contains(&n))
+    }
+}
+
 impl Project {
     pub fn bytes_apart(&self, was: &Self) -> usize {
         let compound = |now: &Compound, was: &Compound| {
@@ -1451,7 +1575,7 @@ impl Project {
                 color_group: 1,
             },
             albums: vec![Album {
-                id: AlbumId::Project(1),
+                id: AlbumId::project_id(1),
                 name: "Stills 1".into(),
             }]
             .into(),
@@ -2022,12 +2146,12 @@ impl Project {
         }
     }
 
-    pub fn bus(&self, id: &str) -> Option<Bus> {
+    pub fn bus(&self, id: BusId) -> Option<Bus> {
         let buses = self.buses();
         Bus::position(&buses, id).map(|i| buses[i].clone())
     }
 
-    pub fn stored_bus(&self, id: &str) -> Option<&Bus> {
+    pub fn stored_bus(&self, id: BusId) -> Option<&Bus> {
         if !self.compound_path.is_empty() {
             return None;
         }
@@ -2037,7 +2161,7 @@ impl Project {
 
     pub fn monitor(&self) -> usize {
         let id = match self.compound_path.is_empty() {
-            true => self.timeline().and_then(|t| t.monitor.as_ref()?.bus()),
+            true => self.timeline().and_then(|t| t.monitor?.bus()),
             false => None,
         };
         id.and_then(|id| Bus::position(&self.buses(), id))
@@ -2045,7 +2169,7 @@ impl Project {
     }
 
     pub fn monitor_track(&self, sheet_id: &SheetId) -> Option<TrackId> {
-        let id = self.timeline_of(sheet_id)?.monitor.as_ref()?.track()?;
+        let id = self.timeline_of(sheet_id)?.monitor?.track()?;
         let t = self.tracks(sheet_id).by_id(id)?;
         (t.kind == TrackKind::Audio && t.monitor).then_some(id)
     }
@@ -2132,7 +2256,7 @@ impl Project {
     }
 
     pub fn any_solo(&self, sheet_id: &SheetId) -> bool {
-        (self.tracks(sheet_id).iter()).any(|t| t.solo || self.vca_level(t.vca.as_deref()).solo)
+        (self.tracks(sheet_id).iter()).any(|t| t.solo || self.vca_level(t.vca).solo)
     }
 
     pub fn vcas(&self) -> &[Vca] {
@@ -2156,28 +2280,28 @@ impl Project {
         Ok(&mut t.vcas)
     }
 
-    pub fn vca(&self, id: &str) -> Option<&Vca> {
+    pub fn vca(&self, id: VcaId) -> Option<&Vca> {
         Vca::position(self.vcas(), id).map(|i| &self.vcas()[i])
     }
 
-    pub fn vca_level(&self, on: Option<&str>) -> VcaLevel {
+    pub fn vca_level(&self, on: Option<VcaId>) -> VcaLevel {
         VcaLevel::of(self.vcas(), on)
     }
 
-    pub fn vca_level_at(&self, on: Option<&str>, frame: f64) -> VcaLevel {
+    pub fn vca_level_at(&self, on: Option<VcaId>, frame: f64) -> VcaLevel {
         VcaLevel::of_at(self.vcas(), on, self.automation_on(), frame)
     }
 
-    pub fn vca_static_level(&self, on: Option<&str>) -> (VcaLevel, bool, bool) {
+    pub fn vca_static_level(&self, on: Option<VcaId>) -> (VcaLevel, bool, bool) {
         VcaLevel::static_of(self.vcas(), on, self.automation_on())
     }
 
     pub fn fader_db(&self, t: TrackView<'_>) -> f64 {
-        t.volume_db + self.vca_level(t.vca.as_deref()).volume_db
+        t.volume_db + self.vca_level(t.vca).volume_db
     }
 
     pub fn in_mix(&self, t: TrackView<'_>, any_solo: bool) -> bool {
-        let (vca, _, _) = self.vca_static_level(t.vca.as_deref());
+        let (vca, _, _) = self.vca_static_level(t.vca);
         t.in_mix(self.held_muted(t), vca, any_solo)
     }
 
@@ -2211,12 +2335,12 @@ impl Project {
 
     pub fn fader_db_at(&self, t: TrackView<'_>, frame: f64) -> f64 {
         let own = self.followed(t).at(crate::automation::Param::Fader, frame);
-        own.unwrap_or(t.volume_db) + self.vca_level_at(t.vca.as_deref(), frame).volume_db
+        own.unwrap_or(t.volume_db) + self.vca_level_at(t.vca, frame).volume_db
     }
 
     pub fn audible_at(&self, t: TrackView<'_>, any_solo: bool, frame: f64) -> bool {
         let muted = self.followed(t).at(crate::automation::Param::Mute, frame) == Some(1.0);
-        let vca = self.vca_level_at(t.vca.as_deref(), frame);
+        let vca = self.vca_level_at(t.vca, frame);
         self.in_mix(t, any_solo)
             && !muted
             && !vca.muted
@@ -2224,7 +2348,7 @@ impl Project {
     }
 
     pub fn fader_silent(&self, t: TrackView<'_>) -> bool {
-        let (vca, has_fader, _) = self.vca_static_level(t.vca.as_deref());
+        let (vca, has_fader, _) = self.vca_static_level(t.vca);
         if has_fader {
             return false;
         }
@@ -2235,11 +2359,11 @@ impl Project {
     }
 
     pub fn bus_db_at(&self, b: &Bus, frame: f64) -> f64 {
-        b.volume_db + self.vca_level_at(b.vca.as_deref(), frame).volume_db
+        b.volume_db + self.vca_level_at(b.vca, frame).volume_db
     }
 
     pub fn bus_heard(&self, b: &Bus) -> bool {
-        let (vca, has_fader, _) = self.vca_static_level(b.vca.as_deref());
+        let (vca, has_fader, _) = self.vca_static_level(b.vca);
         if b.muted || vca.muted {
             return false;
         }
@@ -2663,7 +2787,7 @@ impl Project {
     }
 
     pub fn alloc_still_id(&mut self) -> StillId {
-        let id = StillId::Project(self.next_id.still);
+        let id = StillId::project_id(self.next_id.still);
         self.next_id.still += 1;
         id
     }
@@ -2673,7 +2797,7 @@ impl Project {
     }
 
     pub fn alloc_album_id(&mut self) -> AlbumId {
-        let id = AlbumId::Project(self.next_id.album);
+        let id = AlbumId::project_id(self.next_id.album);
         self.next_id.album += 1;
         id
     }

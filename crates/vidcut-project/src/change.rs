@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Display;
 use std::hash::Hash;
 use std::ops::RangeInclusive;
-use std::str::FromStr;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -172,7 +171,7 @@ impl Change {
         (items != Items::default()).then(|| Self::Items(Box::new(items)))
     }
 
-    pub fn apply_to_items<T: Serialize + DeserializeOwned, K: Clone + Eq + Hash + FromStr>(
+    pub fn apply_to_items<T: Serialize + DeserializeOwned, K: Clone + Eq + Hash + Display>(
         &self,
         list: &mut Vec<T>,
         forward: bool,
@@ -207,33 +206,28 @@ impl Change {
             .order
             .as_ref()
             .map(|(a, b)| if forward { b } else { a });
-        let mut ids = list.ids();
-        let at: HashMap<&_, usize> = ids.iter().zip(0..).collect();
-        let key = |k: &str| k.parse::<L::Id>().ok();
-        let place = |k: &str| (key(k).and_then(|k| at.get(&k).copied())).ok_or(format!("no {k}"));
+        let mut names: Vec<String> = list.ids().into_iter().map(|id| id.to_string()).collect();
+        let at: HashMap<&str, usize> = names.iter().map(String::as_str).zip(0..).collect();
+        let place = |k: &str| at.get(k).copied().ok_or(format!("no {k}"));
         for (k, change) in &items.changed {
             list.change(place(k)?, change, forward)?;
         }
-        let moving: HashSet<_> = gone
-            .iter()
-            .chain(come)
-            .filter_map(|(_, v)| key(id(v)))
-            .collect();
+        let moving: HashSet<&str> = gone.iter().chain(come).map(|(_, v)| id(v)).collect();
         for run in &items.runs {
             let (span, by) = run.span(place(&run.first)?, place(&run.last)?, forward)?;
-            for i in span.filter(|&i| !moving.contains(&ids[i])) {
+            for i in span.filter(|&i| !moving.contains(names[i].as_str())) {
                 list.shift(i, &run.field, by)?;
             }
         }
         if !gone.is_empty() {
-            let going: HashSet<_> = gone.iter().filter_map(|(_, v)| key(id(v))).collect();
-            list.keep(|id| !going.contains(id));
-            ids.retain(|id| !going.contains(id));
+            let going: HashSet<&str> = gone.iter().map(|(_, v)| id(v)).collect();
+            list.keep(|id| !going.contains(id.to_string().as_str()));
+            names.retain(|n| !going.contains(n.as_str()));
         }
         if let Some(order) = order {
-            list.arrange(&arrangement(&ids, order));
+            list.arrange(&arrangement(&names, order));
         }
-        for (len, (i, v)) in (ids.len()..).zip(come) {
+        for (len, (i, v)) in (names.len()..).zip(come) {
             if *i > len {
                 return Err(format!("no place {i} for {}", id(v)));
             }
@@ -277,7 +271,7 @@ impl Change {
 }
 
 pub trait ItemList {
-    type Id: Eq + Hash + FromStr;
+    type Id: Eq + Hash + Display;
     fn ids(&self) -> Vec<Self::Id>;
     fn set(&mut self, all: Value) -> Result<(), String>;
     fn change(&mut self, at: usize, change: &Change, forward: bool) -> Result<(), String>;
@@ -297,7 +291,7 @@ struct Plain<'a, T, I, E, S> {
 impl<T, K, I, E, S> ItemList for Plain<'_, T, I, E, S>
 where
     T: Serialize + DeserializeOwned,
-    K: Clone + Eq + Hash + FromStr,
+    K: Clone + Eq + Hash + Display,
     I: Fn(&T) -> &K,
     E: FnMut(&mut T, &Change, bool) -> Result<(), String>,
     S: FnMut(&mut T, &str, i64) -> Result<(), String>,
@@ -351,10 +345,10 @@ pub(crate) fn placed<T>(list: Vec<T>, items: Vec<(usize, T)>) -> Vec<T> {
     out
 }
 
-fn arrangement<K: Eq + Hash + FromStr>(ids: &[K], order: &[String]) -> Vec<usize> {
-    let at: HashMap<&K, usize> = ids.iter().zip(0..).collect();
+fn arrangement(ids: &[String], order: &[String]) -> Vec<usize> {
+    let at: HashMap<&str, usize> = ids.iter().map(String::as_str).zip(0..).collect();
     let wanted: Vec<usize> = (order.iter())
-        .filter_map(|k| at.get(&k.parse::<K>().ok()?).copied())
+        .filter_map(|k| at.get(k.as_str()).copied())
         .collect();
     let mut slots = wanted.clone();
     slots.sort_unstable();

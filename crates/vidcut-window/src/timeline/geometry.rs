@@ -1377,18 +1377,16 @@ impl Snap {
 #[cfg(test)]
 mod tests {
     use eframe::egui::{pos2, vec2};
-    use vidcut_project::model::{Track, TrackId, TrackKind, Tracks};
+    use vidcut_project::model::{MediaId, NextIds, Track, TrackKind, Tracks};
 
     use super::*;
 
-    fn clip(id: u64, start: i64, duration: i64) -> vidcut_project::model::Timed {
+    fn clip(id: ClipId, media: MediaId, start: i64, duration: i64) -> vidcut_project::model::Timed {
         vidcut_project::model::Timed {
             start,
             clip: Clip {
-                id: ClipId::new(id),
-                source: vidcut_project::model::ClipSource::Media(
-                    vidcut_project::model::MediaId::new(1),
-                ),
+                id,
+                source: vidcut_project::model::ClipSource::Media(media),
                 duration,
                 source_in: 0,
                 phase: 0.0,
@@ -1417,9 +1415,16 @@ mod tests {
     }
 
     fn track() -> Track {
+        let mut ids = NextIds::first();
+        let media = ids.alloc_media();
         Track {
-            clips: vec![clip(1, 0, 100), clip(2, 100, 50), clip(3, 200, 100)].into(),
-            ..Track::new(TrackId::new(1), TrackKind::Video)
+            clips: vec![
+                clip(ids.alloc_clip(), media, 0, 100),
+                clip(ids.alloc_clip(), media, 100, 50),
+                clip(ids.alloc_clip(), media, 200, 100),
+            ]
+            .into(),
+            ..Track::new(ids.alloc_track(), TrackKind::Video)
         }
     }
 

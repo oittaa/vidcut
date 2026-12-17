@@ -2287,7 +2287,8 @@ fn encode(
                     bus: plan
                         .buses
                         .get(bus)
-                        .map_or_else(String::new, |b| b.id.clone()),
+                        .and_then(|b| b.id.bus())
+                        .map_or_else(String::new, |id| id.to_string()),
                     encoder: o.spec.name.clone(),
                     rate: o.spec.rate,
                     channels: o.layout.count_ones() as u16,
@@ -2662,7 +2663,7 @@ fn output_tracks(plan: &RenderPlan, a: &AudioSettings) -> Result<Vec<(usize, u16
     let list = a.tracks();
     let mut tracks = vec![(plan.bus, plan.channels, list[0].normalize)];
     for t in list.iter().skip(1) {
-        let bus = (plan.buses.iter().position(|b| b.id == t.bus))
+        let bus = (plan.buses.iter().position(|b| b.id.bus() == Some(t.bus)))
             .ok_or_else(|| Error::Invalid(format!("no bus {} for an output track", t.bus)))?;
         let all = u16::try_from(plan.buses[bus].format.channels()).unwrap_or(u16::MAX);
         tracks.push((bus, t.channels.unwrap_or(all), t.normalize));
@@ -3222,7 +3223,7 @@ mod tests {
             channels: 2,
             frames: 24,
             video: vec![VideoPiece::Source {
-                media: Some(vidcut_project::model::MediaId::new(1)),
+                media: Some(vidcut_project::model::NextIds::first().alloc_media()),
                 path: "/media/hdr.mp4".into(),
                 origin: 0.0,
                 source_frame: 0,

@@ -3240,10 +3240,9 @@ impl crate::pool::PoolUi {
 mod tests {
 
     use super::*;
-    use vidcut_project::model::Settings;
+    use vidcut_project::model::{NextIds, Settings};
 
-    fn media(id: u64, name: &str, bin: &str) -> Media {
-        let id = MediaId::new(id);
+    fn media(id: MediaId, name: &str, bin: &str) -> Media {
         serde_json::from_value(json!({
             "id": id,
             "path": format!("/{id}.mp4"),
@@ -3259,9 +3258,14 @@ mod tests {
     fn pool() -> Project {
         let mut p = Project::new(Settings::default());
         p.bins = vec!["Day 1".into(), "Day 1/Noon".into()];
-        p.media.push(media(1, "Beach", ""));
-        p.media.push(media(2, "Beach walk", "Day 1/Noon"));
-        p.media.push(media(3, "Forest", "Day 1"));
+        for (name, bin) in [
+            ("Beach", ""),
+            ("Beach walk", "Day 1/Noon"),
+            ("Forest", "Day 1"),
+        ] {
+            let id = p.alloc_media_id();
+            p.media.push(media(id, name, bin));
+        }
         p
     }
 
@@ -3274,10 +3278,11 @@ mod tests {
 
     #[test]
     fn the_strip_shows_the_clip_clicked_last_while_it_is_selected() {
-        let selected = [MediaId::new(1), MediaId::new(2), MediaId::new(3)];
+        let mut ids = NextIds::first();
+        let selected = [ids.alloc_media(), ids.alloc_media(), ids.alloc_media()];
         assert_eq!(
-            super::chosen(Some(MediaId::new(1)), &selected),
-            Some(MediaId::new(1))
+            super::chosen(Some(selected[0]), &selected),
+            Some(selected[0])
         );
     }
 
@@ -3288,14 +3293,14 @@ mod tests {
             .iter()
             .map(|m| m.id)
             .collect();
-        assert_eq!(ids, [MediaId::new(2)]);
+        assert_eq!(ids, [p.media.iter().nth(1).unwrap().id]);
     }
 
     #[test]
     fn select_all_without_a_search_takes_the_open_bins_own_media() {
         let p = pool();
         let ids: Vec<MediaId> = shown_media(&p, &day_1(), "").iter().map(|m| m.id).collect();
-        assert_eq!(ids, [MediaId::new(3)]);
+        assert_eq!(ids, [p.media.iter().nth(2).unwrap().id]);
     }
 
     #[test]
@@ -3388,22 +3393,24 @@ mod tests {
     #[test]
     fn media_usage_counts_active_timeline_clips() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
+        let (m1, m2) = (p.alloc_media_id(), p.alloc_media_id());
+        let (c1, c2) = (p.alloc_clip_id(), p.alloc_clip_id());
         p.tracks_mut(&p.open_sheet()).clips_mut(0).push(
             serde_json::from_value(json!({
-                "id": "c1", "media": "m1", "start": 0, "duration": 24,
+                "id": c1, "media": m1, "start": 0, "duration": 24,
                 "source_in": 0, "video": true, "enabled": true
             }))
             .unwrap(),
         );
         p.tracks_mut(&p.open_sheet()).clips_mut(0).push(
             serde_json::from_value(json!({
-                "id": "c2", "media": "m1", "start": 24, "duration": 24,
+                "id": c2, "media": m1, "start": 24, "duration": 24,
                 "source_in": 0, "video": true, "enabled": true
             }))
             .unwrap(),
         );
         let usage = media_usage(&p, &p.open_sheet());
-        assert_eq!(usage.get(&MediaId::new(1)), Some(&2));
-        assert_eq!(usage.get(&MediaId::new(2)), None);
+        assert_eq!(usage.get(&m1), Some(&2));
+        assert_eq!(usage.get(&m2), None);
     }
 }

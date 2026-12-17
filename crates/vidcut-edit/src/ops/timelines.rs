@@ -12,7 +12,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::Rational;
 
-fn chosen(p: &Project, timeline: Option<&str>) -> Result<TimelineId> {
+pub fn chosen(p: &Project, timeline: Option<&str>) -> Result<TimelineId> {
     match timeline {
         Some(t) => find(p, t),
         None => p
@@ -171,10 +171,10 @@ pub fn new(p: &mut Project, n: &TimelineNew) -> Result<TimelineId> {
     p.add_timeline(t);
     let sheet_id = &SheetId::Timeline(id);
     for _ in 1..video {
-        super::add_track(p, sheet_id, TrackKind::Video);
+        super::tracks::add_index(p, sheet_id, TrackKind::Video);
     }
     for _ in 0..audio {
-        super::add_track(p, sheet_id, TrackKind::Audio);
+        super::tracks::add_index(p, sheet_id, TrackKind::Audio);
     }
     if let Some(items) = n.clips.as_deref()
         && !items.is_empty()
@@ -480,9 +480,16 @@ pub(crate) fn delete_ids(p: &mut Project, ids: &[TimelineId]) -> Result<()> {
     Ok(())
 }
 
-pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<Option<Retimed>> {
-    let id = chosen(p, s.timeline.as_deref())?;
-    let t = p.whole_timeline(id).expect("found");
+pub fn set(
+    p: &mut Project,
+    id: TimelineId,
+    s: &TimelineSet,
+    monitor: Option<BusOrTrack>,
+    playhead: Option<i64>,
+) -> Result<Option<Retimed>> {
+    let t = p
+        .whole_timeline(id)
+        .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
     let before = t.format(&p.settings);
     let mut own = match s.use_project {
         Some(true) => None,
@@ -503,20 +510,27 @@ pub fn set(p: &mut Project, s: &TimelineSet, playhead: Option<i64>) -> Result<Op
         }
         None => None,
     };
-    let monitor = match &s.monitor {
+    let monitor = match monitor {
         Some(m) => {
             let buses = t
                 .buses
                 .clone()
                 .unwrap_or_else(|| vec![vidcut_project::model::Bus::first()]);
-            let track = t.sheet.tracks.iter().find(|tr| {
-                tr.kind == vidcut_project::model::TrackKind::Audio && tr.monitor && tr.place() == *m
-            });
-            let strip = match vidcut_project::model::Bus::position(&buses, m) {
-                Some(_) => Some(BusOrTrack::Bus(m.clone())),
-                None => track.map(|tr| BusOrTrack::Track(tr.id)),
+            let ok = match m {
+                BusOrTrack::Bus(id) => vidcut_project::model::Bus::position(&buses, id).is_some(),
+                BusOrTrack::Track(id) => t
+                    .sheet
+                    .tracks
+                    .by_id(id)
+                    .is_some_and(|tr| tr.kind == TrackKind::Audio && tr.monitor),
             };
-            Some(strip.ok_or_else(|| Error::not_found(format!("no bus or monitored track {m}")))?)
+            if !ok {
+                return Err(Error::not_found(format!(
+                    "no bus or monitored track {}",
+                    m.place(&t.sheet.tracks)
+                )));
+            }
+            Some(m)
         }
         None => None,
     };

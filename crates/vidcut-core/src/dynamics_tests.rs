@@ -1,5 +1,4 @@
 use std::f32::consts::PI;
-use vidcut_project::model::MediaId;
 
 use serde_json::{Value, json};
 
@@ -7,7 +6,7 @@ use crate::test_support::Fixture;
 use vidcut_project::dynamics::{Dynamics, first};
 use vidcut_project::equalizer::{self, track};
 use vidcut_project::model::{
-    BusOrTrack, Compressor, EqKind, EqType, Expander, TrackDynamics, TrackEqualizer, TrackId,
+    BusOrTrack, Compressor, EqKind, EqType, Expander, TrackDynamics, TrackEqualizer,
 };
 
 const RATE: u32 = 48_000;
@@ -80,8 +79,8 @@ fn a_preset_sets_its_values_and_keeps_the_sidechain() {
     assert_eq!((d.limiter.on, d.limiter.threshold_db), (false, -11.1));
     assert_eq!(d.makeup_db, 1.7);
     assert_eq!(
-        (d.sidechain.on, d.sidechain.source.as_deref()),
-        (true, Some("A2"))
+        (d.sidechain.on, d.sidechain.source),
+        (true, Some("A2".into()))
     );
 }
 
@@ -114,10 +113,7 @@ fn the_sidechain_source_follows_its_track_when_tracks_renumber() {
         json!({ "sidechain": { "source": "A3", "on": true } }),
     );
     f.ok(req("track.remove", json!({ "track": "A2" })));
-    assert_eq!(
-        dynamics_of(&f, "A1").sidechain.source.as_deref(),
-        Some("A2")
-    );
+    assert_eq!(dynamics_of(&f, "A1").sidechain.source, Some("A2".into()));
 }
 
 #[test]
@@ -170,7 +166,7 @@ fn a_compound_clip_on_the_source_track_keys_the_compressor() {
     assert_eq!((key.audio.len(), key.strips.len()), (1, 1));
     assert_eq!(
         inner.audio[0][0].file().map(|f| f.media),
-        Some(MediaId::new(2))
+        Some(f.editor.project().media.iter().nth(1).unwrap().id)
     );
 }
 
@@ -180,7 +176,7 @@ fn the_sidechain_turns_on_with_the_source_that_it_has() {
     set_dynamics(&mut f, "A1", json!({ "sidechain": { "source": "A2" } }));
     set_dynamics(&mut f, "A1", json!({ "sidechain": { "on": true } }));
     let c = dynamics_of(&f, "A1").sidechain;
-    assert_eq!((c.on, c.source.as_deref()), (true, Some("A2")));
+    assert_eq!((c.on, c.source), (true, Some("A2".into())));
 }
 
 #[test]
@@ -281,17 +277,14 @@ fn a_stored_sidechain_source_is_another_audio_track() {
     let mut p = f.editor.project().clone();
     let id = |name: &str| BusOrTrack::Track(p.tracks(&p.open_sheet()).id_at_place(name).unwrap());
     let (a1, v1) = (id("A1"), id("V1"));
+    let missing = BusOrTrack::Track(p.alloc_track_id());
     let mut keyed = |source: BusOrTrack| {
         let t = p.track_mut(&p.open_sheet(), "A1").unwrap();
         t.dynamics.as_mut().unwrap().sidechain.source = Some(source);
         vidcut_edit::validate::violations(&p, &p.open_sheet())
     };
     assert_eq!(
-        [
-            keyed(a1),
-            keyed(v1),
-            keyed(BusOrTrack::Track(TrackId::new(99)))
-        ],
+        [keyed(a1), keyed(v1), keyed(missing)],
         [
             vec!["track A1: A1 can't be the sidechain source of itself".to_string()],
             vec![

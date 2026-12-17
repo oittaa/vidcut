@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use vidcut_project::model::MediaId;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -82,7 +81,7 @@ fn common_source_filter_resolves_playhead_media_and_stays_fixed() {
     assert_eq!(
         active,
         ClipFilter::CommonSource {
-            media: Some(MediaId::new(1)),
+            media: Some(f.editor.project().media.iter().next().unwrap().id),
             compound: None,
         }
     );
@@ -421,11 +420,18 @@ fn grouped_filter_matches_members_and_resets_when_group_removed() {
     let c1 = f.append("m1", 0, 25);
     let c2 = f.append("m1", 25, 50);
     let c3 = f.append("m1", 50, 75);
-    let g1 = req(&mut f, "color_group.add", json!({ "clips": [c1, c3] }))["group"]
+    let g1_text = req(&mut f, "color_group.add", json!({ "clips": [c1, c3] }))["group"]
         .as_str()
         .unwrap()
-        .parse::<vidcut_project::model::ColorGroupId>()
-        .unwrap();
+        .to_string();
+    let g1 = f
+        .editor
+        .project()
+        .color_groups
+        .iter()
+        .find(|g| g.id.to_string() == g1_text)
+        .unwrap()
+        .id;
     req(&mut f, "color_group.add", json!({ "clips": [c2] }));
     let filter = ClipFilter::Grouped { group: g1 };
     req(
@@ -461,11 +467,18 @@ fn creating_ungraded_color_group_keeps_rendered_and_does_not_mark_modified() {
             "rendered_clips": [c1],
         }),
     );
-    let g1 = req(&mut f, "color_group.add", json!({ "clips": [c1] }))["group"]
+    let g1_text = req(&mut f, "color_group.add", json!({ "clips": [c1] }))["group"]
         .as_str()
         .unwrap()
-        .parse::<vidcut_project::model::ColorGroupId>()
-        .unwrap();
+        .to_string();
+    let g1 = f
+        .editor
+        .project()
+        .color_groups
+        .iter()
+        .find(|g| g.id.to_string() == g1_text)
+        .unwrap()
+        .id;
     assert!(f.editor.project().clip(&f.sheet(), c1).unwrap().rendered);
     assert!(
         f.editor
@@ -576,9 +589,10 @@ fn matte_nodes_filter_matches_clips_with_matte_node_in_grade() {
     let c1 = f.append("m1", 0, 25);
     let _c2 = f.append("m1", 25, 50);
     let mut p = f.editor.project().clone();
+    let m1 = p.media.iter().next().unwrap().id;
     let mut g = Grade::usual(p.frame_size());
     g.nodes.push(GradeNode::mixer(
-        GradeTool::Matte(MatteNode::new(MediaId::new(1), true)),
+        GradeTool::Matte(MatteNode::new(m1, true)),
         Vec::new(),
         [0.0, 1.0],
     ));
@@ -604,18 +618,11 @@ fn mattes_available_filter_matches_only_clips_with_attached_clip_matte() {
     let c1 = f.append("m1", 0, 25);
     let _c2 = f.append("m2", 0, 25);
     let mut p = f.editor.project().clone();
-    p.media
-        .iter_mut()
-        .find(|m| m.id == MediaId::new(3))
-        .unwrap()
-        .matte = Some(Matte {
-        of: Some(MediaId::new(1)),
-    });
-    p.media
-        .iter_mut()
-        .find(|m| m.id == MediaId::new(4))
-        .unwrap()
-        .matte = Some(Matte { of: None });
+    let m1 = p.media.iter().next().unwrap().id;
+    let m3 = p.media.iter().nth(2).unwrap().id;
+    let m4 = p.media.iter().nth(3).unwrap().id;
+    p.media.get_mut(m3).unwrap().matte = Some(Matte { of: Some(m1) });
+    p.media.get_mut(m4).unwrap().matte = Some(Matte { of: None });
     let shown: Vec<ClipId> =
         lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MattesAvailable))
             .into_iter()
@@ -677,6 +684,7 @@ fn pre_clip_grade_counts_for_tracked_magic_mask_and_matte_nodes() {
     let c3 = f.append("m1", 50, 75);
     let mut p = f.editor.project().clone();
     let frame = p.frame_size();
+    let m1 = p.media.iter().next().unwrap().id;
     let mut set_pre = |id: ClipId, g: Grade| {
         let (ti, ci) = p.find_clip(&p.open_sheet(), id).unwrap();
         p.tracks_mut(&p.open_sheet()).clip_mut(ti, ci).picture = Some(
@@ -707,7 +715,7 @@ fn pre_clip_grade_counts_for_tracked_magic_mask_and_matte_nodes() {
     set_pre(c2, masked);
     let mut matted = Grade::usual(frame);
     matted.nodes.push(GradeNode::mixer(
-        GradeTool::Matte(MatteNode::new(MediaId::new(1), true)),
+        GradeTool::Matte(MatteNode::new(m1, true)),
         Vec::new(),
         [0.0, 1.0],
     ));

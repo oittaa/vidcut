@@ -3,9 +3,7 @@ use vidcut_project::model::SheetId;
 
 use vidcut_commands::{ClipRef, HolderRef};
 use vidcut_project::lookup;
-use vidcut_project::model::{
-    ClipId, Compound, GeneratorKind, MarkerId, Media, Project, TimelineId,
-};
+use vidcut_project::model::{ClipId, Compound, GeneratorKind, Media, Project};
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
 mod set;
@@ -1654,8 +1652,8 @@ impl Words<'_> {
             let p = self.project;
             (p.and_then(|p| media_named(p, id)).map(|m| m.name.clone()))
                 .or_else(|| {
-                    let t = p.zip(id.parse().ok()).and_then(|(p, t)| p.find_timeline(t));
-                    t.map(|t| t.name.clone())
+                    p.and_then(|p| p.timelines.iter().find(|t| t.id.to_string() == *id))
+                        .map(|t| t.name.clone())
                 })
                 .unwrap_or_else(|| id.clone())
         };
@@ -1803,11 +1801,10 @@ impl Words<'_> {
     }
 
     fn marker_media(&self, id: &str) -> Option<&Media> {
-        let id: MarkerId = id.parse().ok()?;
         self.project?
             .media
             .iter()
-            .find(|m| m.markers.iter().any(|k| k.id == id))
+            .find(|m| m.markers.iter().any(|k| k.id.to_string() == id))
     }
 
     fn unresolved(&self, s: &str) -> String {
@@ -1913,13 +1910,12 @@ impl Words<'_> {
             return vidcut_project::model::Clip::ADJUSTMENT_CLIP.to_string();
         }
         if let Some(q) = self.params["timeline"].as_str() {
-            let id = q.parse::<TimelineId>().ok();
             return self
                 .project
                 .and_then(|p| {
                     p.timelines
                         .iter()
-                        .find(|t| Some(t.id) == id || t.name.eq_ignore_ascii_case(q))
+                        .find(|t| t.id.to_string() == q || t.name.eq_ignore_ascii_case(q))
                 })
                 .map_or_else(|| q.to_string(), |t| t.name.clone());
         }
@@ -2185,7 +2181,7 @@ fn param_title(params: &Value) -> &'static str {
 }
 
 fn media_named<'a>(p: &'a Project, id: &str) -> Option<&'a Media> {
-    p.media(id.parse().ok()?)
+    p.media.iter().find(|m| m.id.to_string() == id)
 }
 
 #[cfg(test)]

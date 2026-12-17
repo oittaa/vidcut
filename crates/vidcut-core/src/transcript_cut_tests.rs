@@ -1,7 +1,6 @@
 use serde_json::json;
 
 use crate::test_support::{Fixture, row};
-use vidcut_project::model::ClipId;
 use vidcut_project::speech::{FindSpeech, SpeechModel};
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{
@@ -97,8 +96,17 @@ fn req(method: &str, params: serde_json::Value) -> serde_json::Value {
 #[test]
 fn cutting_words_closes_the_gap_with_ripple_off() {
     let mut f = fixture();
-    f.append("m1", 0, 100);
+    let c1 = f.append("m1", 0, 100);
     f.ok(req("project.set", json!({"ripple_on": false})));
+    let mut ids = f.editor.project().next_id.clone();
+    let (_, c4, _, _, _, c8) = (
+        ids.alloc_clip(),
+        ids.alloc_clip(),
+        ids.alloc_clip(),
+        ids.alloc_clip(),
+        ids.alloc_clip(),
+        ids.alloc_clip(),
+    );
     let r = f.ok(req(
         "edit.ripple_delete_words",
         json!({
@@ -116,11 +124,7 @@ fn cutting_words_closes_the_gap_with_ripple_off() {
     );
     assert_eq!(
         f.v1(),
-        vec![
-            row(ClipId::new(1), 0, 10, 0),
-            row(ClipId::new(8), 10, 20, 30),
-            row(ClipId::new(4), 30, 40, 60)
-        ]
+        vec![row(c1, 0, 10, 0), row(c8, 10, 20, 30), row(c4, 30, 40, 60)]
     );
     assert!(!f.editor.project().settings.ripple_on);
 }

@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use crate::compressor;
 use crate::model::{
-    Bus, BusOrTrack, ClipCompressor, Compressor, DynamicsPreset, Expander, Limiter, Project,
+    Bus, BusId, BusOrTrack, ClipCompressor, Compressor, DynamicsPreset, Expander, Limiter, Project,
     Sidechain, TrackDynamics, TrackId, Tracks,
 };
 use crate::sound_sets::{ExpanderSet, LimiterSet, SidechainSet, TrackDynamicsSet};
@@ -318,60 +318,6 @@ pub fn patched_with_user<S: Clone>(
     Ok(d)
 }
 
-pub fn checked_source(
-    p: &Project,
-    sheet_id: &SheetId,
-    target: &str,
-    source: Option<&str>,
-) -> Result<Option<BusOrTrack>> {
-    let Some(source) = source else {
-        return Ok(None);
-    };
-    if source == target {
-        return Err(Error::invalid(format!(
-            "{target} can't be the sidechain source of itself"
-        )));
-    }
-    match p.track(sheet_id, source) {
-        None => Err(Error::not_found(format!(
-            "no track {source} for the sidechain of {target}"
-        ))),
-        Some(t) if !t.has_sound() => Err(Error::invalid(format!(
-            "{source} is not an audio track: it can't be the sidechain source of {target}"
-        ))),
-        Some(t) => Ok(Some(BusOrTrack::Track(t.id))),
-    }
-}
-
-pub fn checked_bus_source(
-    p: &Project,
-    sheet_id: &SheetId,
-    buses: &[Bus],
-    target: &str,
-    source: Option<&str>,
-) -> Result<Option<BusOrTrack>> {
-    let Some(source) = source else {
-        return Ok(None);
-    };
-    if source == target {
-        return Err(Error::invalid(format!(
-            "{target} can't be the sidechain source of itself"
-        )));
-    }
-    if Bus::position(buses, source).is_some() {
-        return Ok(Some(BusOrTrack::Bus(source.to_string())));
-    }
-    match p.track(sheet_id, source) {
-        Some(t) if t.has_sound() => Ok(Some(BusOrTrack::Track(t.id))),
-        Some(_) => Err(Error::invalid(format!(
-            "{source} is not an audio track: it can't be the sidechain source of {target}"
-        ))),
-        None => Err(Error::not_found(format!(
-            "no track or bus {source} for the sidechain of {target}"
-        ))),
-    }
-}
-
 fn track_source_problem(tracks: &Tracks, target: &str, source: TrackId) -> Result<()> {
     match tracks.by_id(source) {
         None => Err(Error::not_found(format!(
@@ -406,19 +352,19 @@ pub fn checked_track_source(
 pub fn checked_bus_strip(
     tracks: &Tracks,
     buses: &[Bus],
-    target: &str,
+    target: BusId,
     source: Option<&BusOrTrack>,
 ) -> Result<()> {
     match source {
         None => Ok(()),
-        Some(BusOrTrack::Bus(b)) if b == target => Err(Error::invalid(format!(
+        Some(BusOrTrack::Bus(b)) if *b == target => Err(Error::invalid(format!(
             "{target} can't be the sidechain source of itself"
         ))),
-        Some(BusOrTrack::Bus(b)) if Bus::position(buses, b).is_some() => Ok(()),
+        Some(BusOrTrack::Bus(b)) if Bus::position(buses, *b).is_some() => Ok(()),
         Some(BusOrTrack::Bus(b)) => Err(Error::not_found(format!(
             "no track or bus {b} for the sidechain of {target}"
         ))),
-        Some(BusOrTrack::Track(s)) => track_source_problem(tracks, target, *s),
+        Some(BusOrTrack::Track(s)) => track_source_problem(tracks, &target.to_string(), *s),
     }
 }
 
@@ -438,22 +384,21 @@ pub fn tidy(p: &mut Project, sheet_id: &SheetId) {
         let id = BusOrTrack::Track(t.id);
         if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
             && c.source
-                .as_ref()
-                .is_some_and(|s| *s == id || !s.track().is_some_and(|s| sounds.contains(&s)))
+                .is_some_and(|s| s == id || !s.track().is_some_and(|s| sounds.contains(&s)))
         {
             dropped(c);
         }
     }
     if let Some(buses) = p.timeline_of_mut(sheet_id).and_then(|t| t.buses.as_mut()) {
-        let bus_ids: Vec<String> = buses.iter().map(Bus::id).collect();
+        let bus_ids: Vec<BusId> = buses.iter().map(|b| b.id).collect();
         for b in buses.iter_mut() {
-            let id = b.id();
-            let kept = |s: &BusOrTrack| match s {
-                BusOrTrack::Bus(s) => *s != id && bus_ids.contains(s),
-                BusOrTrack::Track(s) => sounds.contains(s),
+            let id = b.id;
+            let kept = |s: BusOrTrack| match s {
+                BusOrTrack::Bus(s) => s != id && bus_ids.contains(&s),
+                BusOrTrack::Track(s) => sounds.contains(&s),
             };
             if let Some(c) = b.dynamics.as_mut().map(|d| &mut d.sidechain)
-                && c.source.as_ref().is_some_and(|s| !kept(s))
+                && c.source.is_some_and(|s| !kept(s))
             {
                 dropped(c);
             }

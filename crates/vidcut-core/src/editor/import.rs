@@ -1691,7 +1691,8 @@ impl Routes {
 
 fn ensure_tracks(p: &mut Project, sheet_id: &SheetId, t: &otio::Imported) -> Result<()> {
     for s in &t.tracks {
-        ops::ensure_track(p, sheet_id, &s.id)?;
+        let slot = super::resolve::parse_track_slot(&s.id)?;
+        ops::ensure_track(p, sheet_id, slot);
     }
     Ok(())
 }
@@ -1712,11 +1713,12 @@ pub(super) fn add_tracks(
             let mut head = s.clone();
             let duck = head.duck.take().map(|d| tracks.kept_duck(d));
             let dynamics = head.dynamics.take().map(|d| tracks.kept_dynamics(d));
-            let mut head = head.with_refs(tracks.at(at).id, duck, dynamics);
-            let mut track = p.tracks_mut(sheet_id).track_mut(at);
-            head.vca = head.vca.filter(|v| Vca::position(&vcas, v).is_some());
-            head.outputs.retain(|o| Bus::position(&buses, o).is_some());
+            head.outputs
+                .retain(|&id| Bus::position(&buses, id).is_some());
             let sends = std::mem::take(&mut head.sends);
+            head.vca = head.vca.filter(|&id| Vca::position(&vcas, id).is_some());
+            let head = head.with_refs(tracks.at(at).id, duck, dynamics);
+            let mut track = p.tracks_mut(sheet_id).track_mut(at);
             track.set_head(head);
             for send in sends {
                 track.sends.push(send);
@@ -1904,11 +1906,8 @@ mod tests {
         let mut p = f.editor.project().clone();
         p.set_open_fps(Rational::new(50, 1).unwrap());
         let mut kept = otio::import(&doc, None).unwrap();
-        let ids: MediaIds = kept
-            .clips
-            .iter()
-            .map(|c| (media_key(c), MediaId::new(1)))
-            .collect();
+        let m1 = p.media.iter().next().unwrap().id;
+        let ids: MediaIds = kept.clips.iter().map(|c| (media_key(c), m1)).collect();
         frames_kept(&p, &mut kept, &ids);
         let a1_kept = kept.tracks.iter().find(|t| t.id == "A1").unwrap();
         assert_eq!(a1_kept.automation.fader[0].frame, 10);

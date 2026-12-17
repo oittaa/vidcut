@@ -42,8 +42,9 @@ pub use effects::*;
 pub use gallery::*;
 pub use grade::*;
 pub use ids::{
-    AlbumId, ChangedId, ClipId, ColorGroupId, CueId, KeyHolder, MarkerId, MediaId, PoolItemId,
-    RenderJobId, StillId, SubtitleTrackId, SyncGroupId, TimelineId, TrackId, TransitionId,
+    AlbumId, BusId, ChangedId, ClipId, ColorGroupId, CueId, FIRST_BUS, FIRST_VCA, KeyHolder,
+    MarkerId, MediaId, PoolItemId, RenderJobId, StillId, Strip, SubtitleSlot, SubtitleTrackId,
+    SyncGroupId, TimelineId, TrackId, TrackOrVca, TrackSlot, TransitionId, VCAS_MOST, VcaId,
     is_not_found,
 };
 pub use key_owner::{KeyOwner, KeyTimes};

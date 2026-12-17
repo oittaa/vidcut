@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 use vidcut_project::model::MediaId;
 use vidcut_project::model::SheetId;
@@ -7,12 +8,16 @@ use vidcut_commands::IndexFilter;
 use vidcut_project::lookup::clip_markers;
 use vidcut_project::lookup::index::{IndexRow, keywords, media_timecode, notes};
 use vidcut_project::model::{
-    Clip, ClipFilter, ClipId, Media, PictureTool, Project, Timed, TrackKind, TrackView, Transition,
+    Clip, ClipFilter, ClipId, Media, PictureTool, Project, Timed, TrackId, TrackKind, TrackView,
+    Transition,
 };
 use vidcut_settings::preferences::IndexColumn;
 
-pub fn check(p: &Project, sheet_id: &SheetId, f: &IndexFilter, tracks: &[String]) -> Result<()> {
-    if let Some(id) = tracks.iter().find(|id| p.track(sheet_id, id).is_none()) {
+pub fn check(p: &Project, sheet_id: &SheetId, f: &IndexFilter, tracks: &[TrackId]) -> Result<()> {
+    if let Some(&id) = tracks
+        .iter()
+        .find(|&&id| p.tracks(sheet_id).index_of(id).is_none())
+    {
         return Err(Error::not_found(format!("no track {id}")));
     }
     match f {
@@ -27,7 +32,7 @@ pub fn rows(
     p: &Project,
     sheet_id: &SheetId,
     f: &IndexFilter,
-    tracks: &[String],
+    tracks: &[TrackId],
     present: &dyn Fn(&Media) -> bool,
 ) -> Vec<IndexRow> {
     let gone: Vec<MediaId> = match f {
@@ -58,9 +63,10 @@ pub fn rows(
             x.map(|x| x.id),
         )
     });
+    let wanted: HashSet<TrackId> = tracks.iter().copied().collect();
     let mut out: Vec<IndexRow> = Vec::new();
     for (i, &(t, c, x, _)) in events.iter().enumerate() {
-        if !(tracks.is_empty() || tracks.contains(&t.place())) {
+        if !(tracks.is_empty() || wanted.contains(&t.id)) {
             continue;
         }
         let row = match (c, x) {

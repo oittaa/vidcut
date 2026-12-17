@@ -9,7 +9,6 @@ mod suite {
     use crate::inspector::Shape as Frame;
     use vidcut_commands::KeyframeFilter;
     use vidcut_commands::TimeRulerUnit;
-    use vidcut_project::model::ClipId;
     use vidcut_project::model::Ease;
     use vidcut_project::model::EffectParam;
     use vidcut_project::model::EffectValue;
@@ -17,6 +16,7 @@ mod suite {
     use vidcut_project::model::KeyHolder;
     use vidcut_project::model::KeyParam;
     use vidcut_project::model::Keyframe;
+    use vidcut_project::model::NextIds;
     use vidcut_project::model::Project;
     use vidcut_project::model::Timed;
 
@@ -229,7 +229,7 @@ mod suite {
     fn a_position_drag_sets_x_and_keeps_y() {
         assert_eq!(
             by_body(
-                &KeyHolder::Clip(ClipId::new(1)),
+                &KeyHolder::Clip(NextIds::first().alloc_clip()),
                 KeyParam::Position,
                 &[4],
                 json!([0.25, 0.0])
@@ -242,7 +242,7 @@ mod suite {
     fn an_ease_sets_that_keyframe() {
         assert_eq!(
             ease_body(
-                &KeyHolder::Clip(ClipId::new(1)),
+                &KeyHolder::Clip(NextIds::first().alloc_clip()),
                 KeyParam::Volume,
                 &[3],
                 Ease::EaseIn
@@ -255,7 +255,7 @@ mod suite {
     fn a_handle_request_names_the_out_handle() {
         assert_eq!(
             handle_body(
-                &KeyHolder::Clip(ClipId::new(1)),
+                &KeyHolder::Clip(NextIds::first().alloc_clip()),
                 mark(KeyParam::Rotation, 2),
                 true,
                 Handle {
@@ -271,7 +271,7 @@ mod suite {
     fn a_move_request_names_the_source_frames() {
         assert_eq!(
             move_body(
-                &KeyHolder::Clip(ClipId::new(1)),
+                &KeyHolder::Clip(NextIds::first().alloc_clip()),
                 KeyParam::Volume,
                 &[2, 5],
                 3
@@ -450,7 +450,8 @@ mod suite {
 
     #[test]
     fn active_tray_clip_keeps_later_selected_clip_until_deselected() {
-        let [c1, c2] = [1, 2].map(|n| KeyHolder::Clip(ClipId::new(n)));
+        let mut ids = NextIds::first();
+        let [c1, c2] = [ids.alloc_clip(), ids.alloc_clip()].map(KeyHolder::Clip);
         let picked = |ids: &[&KeyHolder]| ids.iter().copied().cloned().collect::<Picked<_>>();
         let (both, first) = (picked(&[&c1, &c2]), picked(&[&c1]));
         assert_eq!(active_tray_clip(&both, Some(&c2)).next(), Some(&c2));

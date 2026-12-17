@@ -38,8 +38,8 @@ pub use masks::{
 };
 pub(crate) use query::query;
 pub use resolve::{
-    compound_context, mark_duration, media_context, rate, resolve_any_clip, resolve_clip,
-    resolve_cue, source_context, timeline_context,
+    compound_context, mark_duration, media_context, patch_duck, rate, resolve_any_clip,
+    resolve_clip, resolve_cue, source_context, timeline_context,
 };
 pub use speech::known_voice_json;
 pub(crate) use speech::sound_plan;

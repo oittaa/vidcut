@@ -8,7 +8,9 @@ use super::audio::{first_bus, is_first_bus};
 use super::tracks::NamedTracks;
 use super::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum TrackKind {
     /// Picture clips (`V1`, `V2`, …).
@@ -133,7 +135,7 @@ pub struct Track<C = SharedVec<Timed>, R = TrackId, S = BusOrTrack> {
     /// compound clip, the track goes to the track that holds the clip
     /// instead. Left out when it is `B1` alone, as on a new track.
     #[serde(default = "first_bus", skip_serializing_if = "is_first_bus")]
-    pub outputs: Vec<String>,
+    pub outputs: Vec<BusId>,
     /// The Bus Sends of an audio track, in the order made: at most 10, one
     /// to each bus at most, and none to a bus of its `outputs`. A track with
     /// no outputs is heard through its sends. Inside a compound clip, they
@@ -143,7 +145,7 @@ pub struct Track<C = SharedVec<Timed>, R = TrackId, S = BusOrTrack> {
     /// The VCA of its timeline that an audio track is on (`VCA1`). Not on a
     /// track of a compound clip. Left out when it is on none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vca: Option<String>,
+    pub vca: Option<VcaId>,
     /// The automation of an audio track: its fader, its pan and its mute
     /// over time. Not on a track of a compound clip. Left out when it has
     /// no points.
@@ -358,7 +360,9 @@ impl Compound {
 }
 
 /// Where an open compound clip writes its edits back when closed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CompoundTarget {
     Clip { clip: ClipId },
@@ -460,7 +464,7 @@ pub struct Handle {
 /// takes (paste puts clips back on their own tracks).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TrackClip {
-    pub track: String,
+    pub track: super::TrackSlot,
     #[serde(flatten)]
     pub clip: Timed,
     /// The automation of its track over the clip, with frames from its

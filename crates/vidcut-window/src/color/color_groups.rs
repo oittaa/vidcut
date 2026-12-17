@@ -271,7 +271,7 @@ impl Workspace {
                 );
             }
             None => {
-                let next = (self.project()).map(|p| ColorGroupId::new(p.next_id.color_group));
+                let next = (self.project()).map(|p| p.next_id.peek_color_group());
                 self.send("color_group.add", json!({ "clips": n.clips, "name": name }));
                 self.color.groups.current = next;
             }

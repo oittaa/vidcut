@@ -484,9 +484,19 @@ impl Workspace {
         {
             self.color.gallery.pending_album = None;
             if let Ok(r) = done
-                && let Some(id) = r.result["album"].as_str().and_then(|id| id.parse().ok())
+                && let Some(text) = r.result["album"].as_str()
             {
-                self.color.gallery.album = Some(id);
+                let snap = self.live.snapshot();
+                if let Some(id) = snap
+                    .project()
+                    .into_iter()
+                    .flat_map(|p| p.albums.iter())
+                    .chain(snap.powergrades.albums.iter())
+                    .find(|a| a.id.to_string() == text)
+                    .map(|a| a.id)
+                {
+                    self.color.gallery.album = Some(id);
+                }
             }
         }
         if let Some(done) = self
@@ -500,9 +510,15 @@ impl Workspace {
             if let Ok(r) = done
                 && let Some(map) = r.result["moved"].as_object()
             {
+                let snap = self.live.snapshot();
                 let moved = |id: StillId| {
                     let next = map.get(&id.to_string()).and_then(Value::as_str)?;
-                    next.parse::<StillId>().ok()
+                    snap.project()
+                        .into_iter()
+                        .flat_map(|p| p.stills.iter())
+                        .chain(snap.powergrades.stills.iter())
+                        .find(|s| s.id.to_string() == next)
+                        .map(|s| s.id)
                 };
                 if let Some(cur) = self.color.gallery.wipe_still
                     && let Some(next) = moved(cur)
@@ -2304,7 +2320,7 @@ mod tests {
             .push(GradeNode::corrector(None, [0.5, 0.5], p.frame_size()));
         let pic = c.picture.get_or_insert_with(Default::default);
         pic.grade = Some(g.clone());
-        c.color_group = Some(vidcut_project::model::ColorGroupId::new(1));
+        c.color_group = Some(p.alloc_color_group_id());
         c.versions = Some(GradeVersions {
             current: 2,
             remote: false,

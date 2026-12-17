@@ -1,6 +1,5 @@
 use serde_json::json;
 
-use vidcut_project::model::ClipId;
 use vidcut_project::transitions;
 
 use super::{audio_pieces, cross_fade, fixture, heard, req};
@@ -11,7 +10,8 @@ fn a_cross_fade_plays_the_sound_after_the_cut_on_another_lane() {
     let mut f = fixture();
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
-    let p = cross_fade(&f, Some(ClipId::new(2)), Some(ClipId::new(4)), 5, 5);
+    let a1 = f.track("A1");
+    let p = cross_fade(&f, Some(a1[0].0), Some(a1[1].0), 5, 5);
     let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
     assert_eq!(
         heard(&plan),
@@ -36,7 +36,8 @@ fn a_fade_in_from_silence_stays_on_its_lane() {
     f.append("m1", 0, 50);
     f.append("m1", 50, 100);
     req(&mut f, "edit.delete", json!({"clips": "c1", "lift": true}));
-    let p = cross_fade(&f, None, Some(ClipId::new(4)), 0, 10);
+    let c4 = f.track("A1")[0].0;
+    let p = cross_fade(&f, None, Some(c4), 0, 10);
     let plan = flatten(&p, &p.open_sheet(), 0, 100).unwrap();
     assert_eq!(
         heard(&plan),
@@ -53,7 +54,8 @@ fn a_clip_after_a_cross_fades_cut_is_heard_at_its_share_through_it() {
     let mut f = fixture();
     f.append("m1", 0, 50);
     f.append("m2", 10, 60);
-    let p = cross_fade(&f, Some(ClipId::new(2)), Some(ClipId::new(4)), 2, 2);
+    let a1 = f.track("A1");
+    let p = cross_fade(&f, Some(a1[0].0), Some(a1[1].0), 2, 2);
     let t = p.track(&p.open_sheet(), "A1").unwrap();
     let fades = transitions::cross_fades(&p, t);
     assert_eq!(transitions::heard_at(&fades, t.clips.at(1), 49), Some(0.5));
@@ -189,13 +191,13 @@ fn pan_on_false_turns_off_keyed_pan() {
 #[test]
 fn sound_alone_clears_pan_keys() {
     let mut f = fixture();
-    f.append("m1", 0, 100);
+    let c1 = f.append("m1", 0, 100);
     req(
         &mut f,
         "keyframes.add",
-        json!({"clips": "c1", "param": "pan", "at": 0, "value": -80.0}),
+        json!({"clips": c1, "param": "pan", "at": 0, "value": -80.0}),
     );
-    let plan = sound_alone(f.editor.project(), &f.sheet(), ClipId::new(1)).unwrap();
+    let plan = sound_alone(f.editor.project(), &f.sheet(), c1).unwrap();
     assert!(matches!(
         plan.audio[0][0],
         AudioPiece::Source {

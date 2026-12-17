@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
-use vidcut_base::error::{Error, Result};
+use vidcut_base::error::Result;
 use vidcut_project::analysis::{self, AudioLevels, VoiceActivity, linear};
 use vidcut_project::duck::{Dip, DipGrid, THRESHOLD_DB, reach};
 use vidcut_project::model::MediaId;
@@ -14,19 +14,13 @@ use super::plan::{LaneTrack, RenderPlan, with_prepared};
 pub fn sounds<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
-    target: &str,
+    target: TrackId,
     d: &Duck,
 ) -> Result<Vec<(&'a Media, u32)>> {
-    let target = target_of(p, sheet_id, target)?;
     with_prepared(p, sheet_id, |prepared| {
         let sources = sources_of(prepared, sheet_id, target, d);
         Ok(levelled_tracks(prepared, sheet_id, &sources, (0, prepared.end(sheet_id)))?.files(p))
     })
-}
-
-fn target_of(p: &Project, sheet_id: &SheetId, target: &str) -> Result<TrackId> {
-    (p.tracks(sheet_id).id_at_place(target))
-        .ok_or_else(|| Error::not_found(format!("no track {target}")))
 }
 
 fn sources_of(p: &Project, sheet_id: &SheetId, target: TrackId, d: &Duck) -> Vec<TrackId> {
@@ -39,7 +33,7 @@ fn sources_of(p: &Project, sheet_id: &SheetId, target: TrackId, d: &Duck) -> Vec
 pub fn measure(
     p: &Project,
     sheet_id: &SheetId,
-    target: &str,
+    target: TrackId,
     d: &Duck,
     env: &dyn Sources,
     download: bool,
@@ -72,11 +66,10 @@ pub(crate) fn planned(
             continue;
         }
         seen.push(t.id);
-        let place = t.place();
         let ducked: Vec<usize> = lanes
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.track == place)
+            .filter(|(_, l)| l.track == t.id)
             .map(|(i, _)| i)
             .collect();
         if ducked.is_empty() {
@@ -317,13 +310,12 @@ fn hundredths(v: f64) -> f64 {
 pub fn graph(
     p: &Project,
     sheet_id: &SheetId,
-    target: &str,
+    target: TrackId,
     d: &Duck,
     (a, b): (i64, i64),
     env: &dyn Sources,
 ) -> Result<Graph> {
     let rate = p.settings.sample_rate;
-    let target = target_of(p, sheet_id, target)?;
     let mut ducking = with_prepared(p, sheet_id, |p| {
         ducking_of(p, sheet_id, target, d, Vec::new(), (a, b))
     })?;

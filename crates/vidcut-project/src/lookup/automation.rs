@@ -1,7 +1,7 @@
 use crate::automation::{Automation, Param, Point};
 use crate::fader::{FADER_TRAVEL, fader_db, fader_px};
 use crate::model::SheetId;
-use crate::model::{Clip, Project, Timed, TrackView, Vca};
+use crate::model::{Clip, Project, Timed, TrackOrVca, TrackView, Vca};
 use vidcut_base::error::{Error, Result};
 
 const VCA_PARAMS: [Param; 2] = [Param::Fader, Param::Mute];
@@ -25,14 +25,24 @@ impl<'a> From<&'a Vca> for Strip<'a> {
 }
 
 impl<'a> Strip<'a> {
-    pub fn of(p: &'a Project, sheet_id: &SheetId, id: &str) -> Option<Self> {
-        (p.track(sheet_id, id).map(Self::from)).or_else(|| p.vca(id).map(Self::Vca))
+    pub fn of(p: &'a Project, sheet_id: &SheetId, id: TrackOrVca) -> Option<Self> {
+        match id {
+            TrackOrVca::Track(id) => p.tracks(sheet_id).by_id(id).map(Self::from),
+            TrackOrVca::Vca(id) => p.vca(id).map(Self::Vca),
+        }
     }
 
-    pub fn id(self) -> String {
+    pub fn id(self) -> TrackOrVca {
+        match self {
+            Self::Track(t) => TrackOrVca::Track(t.id),
+            Self::Vca(v) => TrackOrVca::Vca(v.id),
+        }
+    }
+
+    pub fn label(self) -> String {
         match self {
             Self::Track(t) => t.place(),
-            Self::Vca(v) => v.id(),
+            Self::Vca(v) => v.id.to_string(),
         }
     }
 
@@ -78,7 +88,7 @@ impl<'a> Strip<'a> {
             true => Ok(()),
             false => Err(Error::invalid(format!(
                 "{} has no pan: a VCA automates fader and mute",
-                self.id()
+                self.label()
             ))),
         }
     }

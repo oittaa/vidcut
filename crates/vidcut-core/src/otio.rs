@@ -915,13 +915,7 @@ fn part(
         .map(|m| written(m, locations))
         .collect();
     let mut next_id = p.next_id.clone();
-    let id = open.map_or_else(
-        || {
-            next_id.timeline += 1;
-            TimelineId::new(next_id.timeline - 1)
-        },
-        |t| t.id,
-    );
+    let id = open.map_or_else(|| next_id.alloc_timeline(), |t| t.id);
     let mut grade = p.timeline_grade().cloned();
     grade.iter_mut().for_each(|g| g.renumber(&Moved(-a)));
     let f = p.format();
@@ -935,7 +929,7 @@ fn part(
         render: open.map(|t| t.render).unwrap_or_default(),
         clip_filter: open.map(|t| t.clip_filter.clone()).unwrap_or_default(),
         buses: open.and_then(|t| t.buses.clone()),
-        monitor: open.and_then(|t| t.monitor.clone()),
+        monitor: open.and_then(|t| t.monitor),
         vcas: (p.vcas().iter())
             .map(|v| Vca {
                 automation: v.automation.cut((a, b)),
@@ -1844,7 +1838,7 @@ fn transitions_of(
             }
         }
         out.push(ImportedTransition {
-            id: our_str(b.item, "transition").and_then(|id| id.parse().ok()),
+            id: TransitionId::deserialize(&b.item["metadata"][VIDCUT]["transition"]).ok(),
             sound,
             from,
             to,
@@ -1927,18 +1921,14 @@ pub fn holds_project(doc: &Value) -> bool {
     doc["metadata"][VIDCUT]["project"].is_object()
 }
 
-fn our_str(item: &Value, key: &str) -> Option<String> {
-    item["metadata"][VIDCUT][key].as_str().map(String::from)
-}
-
-fn last_written_clip(v: &Value) -> u64 {
-    let here = ClipId::deserialize(&v["metadata"][VIDCUT]["clip"]["id"]).map_or(0, ClipId::number);
+fn last_written_clip(v: &Value) -> Option<ClipId> {
+    let here = ClipId::deserialize(&v["metadata"][VIDCUT]["clip"]["id"]).ok();
     let inner = match v {
-        Value::Object(map) => map.values().map(last_written_clip).max(),
-        Value::Array(list) => list.iter().map(last_written_clip).max(),
+        Value::Object(map) => map.values().filter_map(last_written_clip).max(),
+        Value::Array(list) => list.iter().filter_map(last_written_clip).max(),
         _ => None,
     };
-    here.max(inner.unwrap_or(0))
+    here.max(inner)
 }
 
 fn too_large() -> Error {
@@ -1956,7 +1946,10 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
     let start_tc = time(&tl["global_start_time"]).map_or(0, |(v, r)| frames(v, r, fps));
     let mut reader = clip::Reader {
         fps,
-        next_clip: (last_written_clip(&tl["tracks"]).checked_add(1)).ok_or_else(too_large)?,
+        next_id: vidcut_project::model::NextIds::starting_after_clip(last_written_clip(
+            &tl["tracks"],
+        ))
+        .ok_or_else(too_large)?,
         base,
         unplayed: Vec::new(),
         titles: Vec::new(),
@@ -2296,7 +2289,7 @@ pub fn unheard(
     if has_audio {
         for bus in p.buses().iter() {
             if bus.dynamics.as_ref().is_some_and(|d| d.bus_heard()) {
-                dyn_named.push(bus.id());
+                dyn_named.push(bus.id.to_string());
             }
         }
     }
@@ -2325,7 +2318,7 @@ pub fn unheard(
             if (bus.effects_in && bus.inserts.iter().any(Insert::heard))
                 || !bus.effects_order.is_default()
             {
-                fx_named.push(bus.id());
+                fx_named.push(bus.id.to_string());
             }
         }
     }
@@ -2369,7 +2362,7 @@ pub fn unheard(
     if has_audio {
         for v in p.vcas() {
             if !p.followed_vca(v).is_empty() {
-                auto_named.push(v.id());
+                auto_named.push(v.id.to_string());
             }
         }
     }
@@ -2417,7 +2410,7 @@ pub fn unheard(
     if has_audio {
         for bus in p.buses().iter() {
             if !bus.sends.is_empty() {
-                send_named.push(bus.id());
+                send_named.push(bus.id.to_string());
             }
         }
     }
