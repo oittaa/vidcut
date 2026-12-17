@@ -1725,6 +1725,35 @@ fn parse_json<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
     serde_json::from_value(value).map_err(|e| Error::usage(format!("invalid --set: {e}")))
 }
 
+fn unknown_set_field(path: &str) -> Error {
+    let detail = if !path.contains('.') {
+        format!(
+            "unknown field `{path}`, expected one of `container`, `video`, `audio`, `declick`, `render_speed`"
+        )
+    } else if let Some(field) = path.strip_prefix("video.manual_hdr.")
+        && !field.contains('.')
+    {
+        format!(
+            "unknown field `{field}`, expected one of `embed`, `dolby_vision_display`, `hdr10plus`, `primaries`, `max_nits`, `min_nits`, `max_cll`, `max_fall`"
+        )
+    } else if let Some(field) = path.strip_prefix("video.")
+        && !field.contains('.')
+    {
+        format!(
+            "unknown field `{field}`, expected one of `codec`, `encoder`, `quality`, `bitrate`, `speed`, `profile`, `bit_depth`, `width`, `height`, `hdr`, `passes`, `first_pass`, `multipass`, `lookahead`, `hdr_metadata`, `mastering_display`, `max_cll`, `hdr_values`, `manual_hdr`, `alpha`, `alpha_mode`, `filename_digits`, `first_frame`, `compression_level`, `bypass_reencode`, `use_proxy_media`, `flat_pass`, `force_debayer_highest_quality`"
+        )
+    } else if let Some(field) = path.strip_prefix("audio.")
+        && !field.contains('.')
+    {
+        format!(
+            "unknown field `{field}`, expected one of `codec`, `bitrate`, `sample_rate`, `tracks`, `loudness`"
+        )
+    } else {
+        format!("unknown field `{path}`")
+    };
+    Error::usage(format!("invalid --set: {detail}"))
+}
+
 #[derive(Deserialize)]
 struct PeakNits(#[serde(deserialize_with = "typed_peak")] Option<u32>);
 
@@ -1799,9 +1828,7 @@ impl FromStr for ExportOverride {
                 "audio.sample_rate" => Ok(Self::AudioSampleRate(None)),
                 "audio.tracks" => Ok(Self::AudioTracks(Vec::new())),
                 "audio.loudness" => Ok(Self::AudioLoudness(None)),
-                _ => Err(Error::usage(format!(
-                    "invalid --set: unknown field `{path}`"
-                ))),
+                _ => Err(unknown_set_field(path)),
             };
         }
         match path {
@@ -1865,9 +1892,7 @@ impl FromStr for ExportOverride {
             "audio.sample_rate" => Ok(Self::AudioSampleRate(Some(parse_json(value)?))),
             "audio.tracks" => Ok(Self::AudioTracks(parse_json(value)?)),
             "audio.loudness" => Ok(Self::AudioLoudness(Some(parse_json(value)?))),
-            _ => Err(Error::usage(format!(
-                "invalid --set: unknown field `{path}`"
-            ))),
+            _ => Err(unknown_set_field(path)),
         }
     }
 }

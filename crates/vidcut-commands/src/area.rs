@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Value, from_value};
+use serde_json::Value;
 
 use vidcut_project::model::ClipId;
 
@@ -89,22 +89,6 @@ pub(crate) fn push_follow(
         && let Some(clip) = &f.clip
     {
         push_clip_ref(clip, out);
-    }
-}
-
-pub(crate) enum ParseInput<'a> {
-    Json(Value),
-    Tagged { method: &'a str, params: &'a str },
-}
-
-impl ParseInput<'_> {
-    fn into_area<T: serde::de::DeserializeOwned>(self) -> serde_json::Result<T> {
-        match self {
-            Self::Json(v) => from_value(v),
-            Self::Tagged { method, params } => {
-                T::deserialize(TaggedDeserializer { method, params })
-            }
-        }
     }
 }
 
@@ -190,26 +174,27 @@ pub enum Request {
 }
 
 impl Request {
-    pub(crate) fn parsed(method: &str, input: ParseInput<'_>) -> serde_json::Result<Self> {
+    pub(crate) fn parsed(method: &str, params: &str) -> serde_json::Result<Self> {
         let word = method.split('.').next().unwrap_or_default();
+        let de = TaggedDeserializer { method, params };
         Ok(match word {
             "media" | "bins" | "proxy" | "pool" | "storyboard" | "analyze" | "raw" | "voices" => {
-                Self::Media(input.into_area()?)
+                Self::Media(MediaCommand::deserialize(de)?)
             }
             "timeline" | "track" | "marks" | "markers" | "tape" | "index" | "selection"
-            | "multicam" => Self::Timeline(input.into_area()?),
+            | "multicam" => Self::Timeline(TimelineCommand::deserialize(de)?),
             "edit" | "insert" | "take" | "compound" | "clip" | "speed" | "adjustment" => {
-                Self::Edit(input.into_area()?)
+                Self::Edit(EditCommand::deserialize(de)?)
             }
             "picture" | "motion" | "keyframes" | "comp" | "effects" | "titles" | "generators"
-            | "plugins" | "looks" => Self::Picture(input.into_area()?),
-            "grade" | "gallery" | "color_group" => Self::Color(input.into_area()?),
+            | "plugins" | "looks" => Self::Picture(PictureCommand::deserialize(de)?),
+            "grade" | "gallery" | "color_group" => Self::Color(ColorCommand::deserialize(de)?),
             "automation" | "bus" | "send" | "vca" | "mixer" | "loudness" | "dynamics"
-            | "speakers" => Self::Sound(input.into_area()?),
-            "subtitles" => Self::Subtitles(input.into_area()?),
-            "gui" | "viewer" | "player" | "frame" => Self::Window(input.into_area()?),
-            "render" | "export" | "jobs" => Self::Export(input.into_area()?),
-            _ => Self::Project(input.into_area()?),
+            | "speakers" => Self::Sound(SoundCommand::deserialize(de)?),
+            "subtitles" => Self::Subtitles(SubtitlesCommand::deserialize(de)?),
+            "gui" | "viewer" | "player" | "frame" => Self::Window(WindowCommand::deserialize(de)?),
+            "render" | "export" | "jobs" => Self::Export(ExportCommand::deserialize(de)?),
+            _ => Self::Project(ProjectCommand::deserialize(de)?),
         })
     }
 
@@ -263,9 +248,18 @@ impl Serialize for Request {
 
 impl<'de> Deserialize<'de> for Request {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(d)?;
-        let method = value["method"].as_str().unwrap_or_default().to_owned();
-        Self::parsed(&method, ParseInput::Json(value)).map_err(serde::de::Error::custom)
+        let mut value = Value::deserialize(d)?;
+        let Some(obj) = value.as_object_mut() else {
+            return Err(serde::de::Error::custom("expected request object"));
+        };
+        let method = obj
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let params = obj.remove("params").unwrap_or(Value::Null);
+        let params = serde_json::to_string(&params).map_err(serde::de::Error::custom)?;
+        Self::parsed(&method, &params).map_err(serde::de::Error::custom)
     }
 }
 
