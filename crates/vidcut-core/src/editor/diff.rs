@@ -573,7 +573,15 @@ pub(super) fn tracks_markers_step(
     use vidcut_project::change::{apply_json, shift_json};
     for &(name, c) in lists {
         match name {
-            "tracks" => c.apply_to_list(&mut TrackList(tracks), forward)?,
+            "tracks" => {
+                let mut puts = Vec::new();
+                let mut list = TrackList {
+                    tracks: &mut *tracks,
+                    puts: &mut puts,
+                };
+                c.apply_to_list(&mut list, forward)?;
+                put_back(tracks, puts)?;
+            }
             "subtitles" => {
                 if let Some(subs) = subtitles.as_deref_mut() {
                     c.apply_to_list(&mut SubtitleList(subs), forward)?;
@@ -697,17 +705,42 @@ fn read<T: serde::de::DeserializeOwned>(v: Value) -> std::result::Result<T, Stri
     serde_json::from_value(v).map_err(|e| e.to_string())
 }
 
-struct TrackList<'a>(&'a mut Tracks);
+struct TrackList<'a> {
+    tracks: &'a mut Tracks,
+    puts: &'a mut Vec<Put>,
+}
+
+enum Put {
+    Clips(TrackId, Vec<(usize, Timed)>),
+    Layers(TrackId, Vec<Vec<Timed>>),
+}
+
+fn put_back(tracks: &mut Tracks, puts: Vec<Put>) -> std::result::Result<(), String> {
+    for put in puts {
+        let (Put::Clips(id, _) | Put::Layers(id, _)) = put;
+        let at = tracks.index_of(id).ok_or(format!("no track {id}"))?;
+        match put {
+            Put::Clips(_, clips) => {
+                let mut row = tracks.clips_mut(at);
+                for (i, c) in clips {
+                    row.insert(i, c);
+                }
+            }
+            Put::Layers(_, layers) => tracks.track_mut(at).set_layers(layers),
+        }
+    }
+    Ok(())
+}
 
 impl ItemList for TrackList<'_> {
     type Id = TrackId;
 
     fn ids(&self) -> Vec<TrackId> {
-        self.0.iter().map(|t| t.id).collect()
+        self.tracks.iter().map(|t| t.id).collect()
     }
 
     fn set(&mut self, all: Value) -> std::result::Result<(), String> {
-        *self.0 = read(all)?;
+        *self.tracks = read(all)?;
         Ok(())
     }
 
@@ -717,27 +750,27 @@ impl ItemList for TrackList<'_> {
         change: &Change,
         forward: bool,
     ) -> std::result::Result<(), String> {
-        track_step(self.0, at, change, forward)
+        track_step(self.tracks, at, change, forward, self.puts)
     }
 
     fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
-        let mut head = self.0.at(at).bare();
+        let mut head = self.tracks.at(at).bare();
         vidcut_project::change::shift_json(&mut head, field, by)?;
-        self.0.track_mut(at).set_head(head);
+        self.tracks.track_mut(at).set_head(head);
         Ok(())
     }
 
     fn keep(&mut self, keep: impl Fn(&TrackId) -> bool) {
-        self.0.retain(|t| keep(&t.id));
+        self.tracks.retain(|t| keep(&t.id));
     }
 
     fn arrange(&mut self, from: &[usize]) {
-        self.0.arrange(from);
+        self.tracks.arrange(from);
     }
 
     fn insert(&mut self, items: Vec<(usize, Value)>) -> std::result::Result<(), String> {
         for (at, item) in items {
-            self.0.insert(at, read(item)?);
+            self.tracks.insert(at, read(item)?);
         }
         Ok(())
     }
@@ -828,17 +861,24 @@ impl ItemList for MediaList<'_> {
     }
 }
 
-struct ClipList<'a>(RowMut<'a>);
+struct ClipList<'a> {
+    row: RowMut<'a>,
+    track: TrackId,
+    puts: &'a mut Vec<Put>,
+}
 
 impl ItemList for ClipList<'_> {
     type Id = ClipId;
 
     fn ids(&self) -> Vec<ClipId> {
-        self.0.view().iter().map(|c| c.id).collect()
+        self.row.view().iter().map(|c| c.id).collect()
     }
 
     fn set(&mut self, all: Value) -> std::result::Result<(), String> {
-        self.0.replace(read::<Vec<Timed>>(all)?);
+        let clips = read::<Vec<Timed>>(all)?;
+        self.row.replace(Vec::new());
+        let clips = clips.into_iter().enumerate().collect();
+        self.puts.push(Put::Clips(self.track, clips));
         Ok(())
     }
 
@@ -848,7 +888,7 @@ impl ItemList for ClipList<'_> {
         change: &Change,
         forward: bool,
     ) -> std::result::Result<(), String> {
-        let mut c = self.0.edit(at);
+        let mut c = self.row.edit(at);
         let mut t = c.view().cloned();
         clip_step(&mut t, change, forward)?;
         c.start = t.start;
@@ -859,7 +899,7 @@ impl ItemList for ClipList<'_> {
     }
 
     fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
-        let mut c = self.0.edit(at);
+        let mut c = self.row.edit(at);
         if field != "start" {
             return vidcut_project::change::shift_json(&mut *c, field, by);
         }
@@ -869,17 +909,17 @@ impl ItemList for ClipList<'_> {
     }
 
     fn keep(&mut self, keep: impl Fn(&ClipId) -> bool) {
-        self.0.retain(|c| keep(&c.id));
+        self.row.retain(|c| keep(&c.id));
     }
 
     fn arrange(&mut self, from: &[usize]) {
-        self.0.arrange(from);
+        self.row.arrange(from);
     }
 
     fn insert(&mut self, items: Vec<(usize, Value)>) -> std::result::Result<(), String> {
-        for (at, item) in items {
-            self.0.insert(at, read(item)?);
-        }
+        let clips = items.into_iter().map(|(at, item)| Ok((at, read(item)?)));
+        let clips = clips.collect::<std::result::Result<_, String>>()?;
+        self.puts.push(Put::Clips(self.track, clips));
         Ok(())
     }
 }
@@ -889,6 +929,7 @@ fn track_step(
     at: usize,
     change: &Change,
     forward: bool,
+    puts: &mut Vec<Put>,
 ) -> std::result::Result<(), String> {
     use std::mem::take;
     use vidcut_project::change::{apply_json, shift_json};
@@ -909,14 +950,24 @@ fn track_step(
         let mut t = tracks.track_mut(at);
         if layered {
             let layers = take(&mut head.layers);
-            t.set_layers(layers.into_iter().map(SharedVec::into_vec).collect());
+            t.set_layers(Vec::new());
+            let layers = layers.into_iter().map(SharedVec::into_vec).collect();
+            puts.push(Put::Layers(t.id, layers));
         }
         t.set_head(head);
     }
     let mut t = tracks.track_mut(at);
+    let track = t.id;
     for (name, c) in lists {
         match name {
-            "clips" => c.apply_to_list(&mut ClipList(t.clips()), forward)?,
+            "clips" => {
+                let mut list = ClipList {
+                    row: t.clips(),
+                    track,
+                    puts: &mut *puts,
+                };
+                c.apply_to_list(&mut list, forward)?
+            }
             _ => t.transitions.change(|list| {
                 c.apply_to_items(list, forward, |x| &x.id, apply_json, shift_json)
             })?,

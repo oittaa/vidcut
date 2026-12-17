@@ -6,13 +6,30 @@ use serde_json::json;
 
 use crate::conform;
 use crate::model::{
-    Clip, Compound, Played, Project, Sheet, SheetId, Timed, Timeline, TimelineId, TrackKind,
-    TrackView, Tracks, Transition,
+    Clip, ClipId, Compound, Played, Project, Sheet, SheetId, Timed, Timeline, TimelineId,
+    TrackKind, TrackView, Tracks, Transition,
 };
 use crate::pace::{ClipPlay, TIME_EPS, at_rate, paced, paced_keys};
 use crate::time::Rational;
 
 pub const NESTED: usize = 8;
+
+#[derive(Debug, Clone, Copy)]
+pub struct CopyIds(u64);
+
+impl Default for CopyIds {
+    fn default() -> Self {
+        Self(u64::MAX)
+    }
+}
+
+impl CopyIds {
+    pub fn fresh(&mut self) -> ClipId {
+        let id = ClipId::new(self.0);
+        self.0 -= 1;
+        id
+    }
+}
 
 /// Where a piece is in its clip, which a moving title and a Dynamic Zoom
 /// are placed by.

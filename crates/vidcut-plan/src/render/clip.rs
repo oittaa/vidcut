@@ -209,9 +209,7 @@ pub fn flatten_clip_with(
         .flat_map(|link| p.tracks(sheet_id).linked(link));
     let linked = linked.map(|(_, x)| x.id);
     let parts: HashSet<ClipId> = std::iter::once(c.id).chain(linked).collect();
-    let places = parts
-        .iter()
-        .flat_map(|&id| p.tracks(sheet_id).places_of(id));
+    let places = parts.iter().filter_map(|&id| p.tracks(sheet_id).find(id));
     let pictures = places.filter(|at| at.layer == 0);
     let pictures = pictures.filter(|at| p.tracks(sheet_id).at(at.track).kind == TrackKind::Video);
     let owner = pictures.map(|at| at.track).min();

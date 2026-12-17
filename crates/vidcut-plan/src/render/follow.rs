@@ -3,55 +3,30 @@ use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
 use vidcut_project::model::{
-    Clip, ClipAt, ClipId, ClipScaling, Grade, GradeWindow, PathFollow, Picture, Project, Timed,
-    WindowTrack,
+    Clip, ClipId, ClipScaling, Grade, GradeWindow, PathFollow, Picture, Project, Timed, WindowTrack,
 };
 use vidcut_project::motion::{FollowPose, FollowedPath};
 use vidcut_project::nesting::Run;
 use vidcut_project::pace::FileClock;
 use vidcut_project::text_modifiers::tag_clip_context;
 
-use super::expand::{Laid, Within};
 use super::video::Placed;
 
-#[derive(Clone, Copy)]
-pub(super) struct Mates<'a> {
-    pub(super) p: &'a Project,
-    pub(super) within: Option<(&'a Within, Laid)>,
-}
-
-impl<'a> Mates<'a> {
-    fn open(p: &'a Project) -> Self {
-        Self { p, within: None }
-    }
-
-    fn clip(self, sheet_id: &SheetId, id: ClipId) -> Option<Timed<&'a Clip>> {
-        let Some((within, own)) = self.within else {
-            return self.p.clip(sheet_id, id);
-        };
-        let tracks = self.p.tracks(sheet_id);
-        let laid = |at: &ClipAt| within[at.track].laid;
-        let same = tracks.places_of(id).filter(|at| laid(at).host == own.host);
-        let at = same.min_by_key(|at| (laid(at).part != own.part, at.track, at.clip))?;
-        tracks.at(at.track).clips.get(at.clip)
-    }
-}
-
 fn resolve_follow(
+    p: &Project,
     sheet_id: &SheetId,
-    m: Mates,
     follow: &PathFollow,
     span: (i64, i64),
     default_ref: i64,
     hold: bool,
 ) -> Option<FollowedPath> {
     let mut visited = HashSet::new();
-    resolve_follow_inner(sheet_id, m, follow, span, default_ref, hold, &mut visited)
+    resolve_follow_inner(p, sheet_id, follow, span, default_ref, hold, &mut visited)
 }
 
 fn resolve_follow_inner(
+    p: &Project,
     sheet_id: &SheetId,
-    m: Mates,
     follow: &PathFollow,
     span: (i64, i64),
     default_ref: i64,
@@ -62,8 +37,7 @@ fn resolve_follow_inner(
         return None;
     }
     let out = (|| {
-        let p = m.p;
-        let s = m.clip(sheet_id, follow.clip)?;
+        let s = p.clip(sheet_id, follow.clip)?;
         let pattern = (s
             .clip
             .picture
@@ -92,7 +66,7 @@ fn resolve_follow_inner(
             .and_then(|x| x.follow.as_ref())
             .filter(|f| f.active())
             .and_then(|f| {
-                resolve_follow_inner(sheet_id, m, f, (s.start, s.end()), s.start, true, visited)
+                resolve_follow_inner(p, sheet_id, f, (s.start, s.end()), s.start, true, visited)
             });
         let bare = bare_picture(&s);
         let pose_at = |t: i64, force_hold: bool| -> Option<FollowPose> {
@@ -287,8 +261,8 @@ struct WindowRef {
 }
 
 fn window_ref(
+    p: &Project,
     sheet_id: &SheetId,
-    m: Mates,
     fp: &FollowedPath,
     (c, c_follow): (Timed<&Clip>, Option<&FollowedPath>),
     ref_t: i64,
@@ -296,15 +270,15 @@ fn window_ref(
 ) -> WindowRef {
     let ref_follow = match c_follow {
         Some(cf) if ref_t >= cf.first && ref_t < cf.first + cf.poses.len() as i64 => None,
-        _ => follow_at(
+        _ => follow_for(
+            p,
             sheet_id,
-            m,
             c,
             c.picture.as_ref().and_then(|pic| pic.follow.as_ref()),
             ref_t,
         ),
     };
-    let wb = clip_window_back(m.p, c, ref_follow.as_ref().or(c_follow), ref_t, (fw, fh));
+    let wb = clip_window_back(p, c, ref_follow.as_ref().or(c_follow), ref_t, (fw, fh));
     let ref_px = [fp.reference.center[0] * fw, fp.reference.center[1] * fh];
     let jr_inv = jacobian_2x2(&wb, ref_px, (fw, fh)).and_then(mat2_inv);
     WindowRef { wb, jr_inv }
@@ -362,21 +336,11 @@ pub fn follow_for(
     follow: Option<&PathFollow>,
     at: i64,
 ) -> Option<FollowedPath> {
-    follow_at(sheet_id, Mates::open(p), c, follow, at)
-}
-
-fn follow_at(
-    sheet_id: &SheetId,
-    m: Mates,
-    c: Timed<&Clip>,
-    follow: Option<&PathFollow>,
-    at: i64,
-) -> Option<FollowedPath> {
     let follow = follow.filter(|f| f.active())?;
     let mut visited = HashSet::from([c.id]);
     resolve_follow_inner(
+        p,
         sheet_id,
-        m,
         follow,
         (at, at + 1),
         c.start,
@@ -398,8 +362,7 @@ pub fn window_follow_matrix(
         .or_else(|| p.clip(sheet_id, follow.clip).map(|c| c.start))
         .unwrap_or(at);
     let ref_t = follow.reference.unwrap_or(default_ref);
-    let m = Mates::open(p);
-    let fp = resolve_follow(sheet_id, m, follow, (at, at + 1), default_ref, true)?;
+    let fp = resolve_follow(p, sheet_id, follow, (at, at + 1), default_ref, true)?;
     let frame = (f64::from(p.width().max(1)), f64::from(p.height().max(1)));
     let pinned_from = vidcut_project::window_key::shaped(w, [frame.0, frame.1]).middle;
     let c_follow = clip.and_then(|c| {
@@ -411,7 +374,7 @@ pub fn window_follow_matrix(
             at,
         )
     });
-    let wref = clip.map(|c| window_ref(sheet_id, m, &fp, (c, c_follow.as_ref()), ref_t, frame));
+    let wref = clip.map(|c| window_ref(p, sheet_id, &fp, (c, c_follow.as_ref()), ref_t, frame));
     let target = clip
         .zip(wref.as_ref())
         .map(|(c, r)| (c, c_follow.as_ref(), r));
@@ -426,21 +389,9 @@ pub fn resolve_grade_follows(
     key_first: i64,
     target: Option<(Timed<&Clip>, Option<&FollowedPath>)>,
 ) {
-    grade_follows(sheet_id, Mates::open(p), grade, span, key_first, target);
-}
-
-fn grade_follows(
-    sheet_id: &SheetId,
-    m: Mates,
-    grade: &mut Grade,
-    span: (i64, i64),
-    key_first: i64,
-    target: Option<(Timed<&Clip>, Option<&FollowedPath>)>,
-) {
     if span.1 <= span.0 {
         return;
     }
-    let p = m.p;
     let frame = (f64::from(p.width().max(1)), f64::from(p.height().max(1)));
     let cap = vidcut_project::motion::MATRICES_KEPT as i64;
     let end = span.0 + (span.1 - span.0).min(cap);
@@ -451,15 +402,15 @@ fn grade_follows(
                 continue;
             };
             let ref_default = default_ref
-                .or_else(|| m.clip(sheet_id, follow.clip).map(|c| c.start))
+                .or_else(|| p.clip(sheet_id, follow.clip).map(|c| c.start))
                 .unwrap_or(span.0);
             let ref_t = follow.reference.unwrap_or(ref_default);
-            let Some(fp) = resolve_follow(sheet_id, m, follow, (span.0, end), ref_default, true)
+            let Some(fp) = resolve_follow(p, sheet_id, follow, (span.0, end), ref_default, true)
             else {
                 continue;
             };
             let pinned_from = vidcut_project::window_key::shaped(w, [frame.0, frame.1]).middle;
-            let wref = target.map(|t| window_ref(sheet_id, m, &fp, t, ref_t, frame));
+            let wref = target.map(|t| window_ref(p, sheet_id, &fp, t, ref_t, frame));
             let win_target = target.zip(wref.as_ref()).map(|((c, cf), r)| (c, cf, r));
             let matrices: Vec<Option<[f64; 9]>> = (span.0..end)
                 .map(|t| {
@@ -483,24 +434,13 @@ pub fn attach_follows(
     own: &mut Placed,
     span: (i64, i64),
 ) {
-    attach_beside(sheet_id, Mates::open(p), c, own, span);
-}
-
-pub(super) fn attach_beside(
-    sheet_id: &SheetId,
-    m: Mates,
-    c: Timed<&Clip>,
-    own: &mut Placed,
-    span: (i64, i64),
-) {
-    let p = m.p;
     own.clock = FileClock::of(p, &c);
     if span.1 <= span.0 {
         return;
     }
     if let Some(follow) = own.picture.follow.as_ref().filter(|f| f.active()) {
         let mut visited = HashSet::from([c.id]);
-        own.follow = resolve_follow_inner(sheet_id, m, follow, span, c.start, true, &mut visited);
+        own.follow = resolve_follow_inner(p, sheet_id, follow, span, c.start, true, &mut visited);
     }
     if let Some(comp) = own.picture.composition.as_mut() {
         tag_clip_context(comp, p, &c);
@@ -516,16 +456,16 @@ pub(super) fn attach_beside(
         else {
             continue;
         };
-        if let Some(fp) = resolve_follow(sheet_id, m, follow, span, c.start, false) {
+        if let Some(fp) = resolve_follow(p, sheet_id, follow, span, c.start, false) {
             own.effect_follows.push((i, fp));
         }
     }
     let key_first = c.content_at(span.0);
     let target = Some((c, own.follow.as_ref()));
     if let Some(g) = own.picture.grade.as_mut() {
-        grade_follows(sheet_id, m, g, span, key_first, target);
+        resolve_grade_follows(p, sheet_id, g, span, key_first, target);
     }
     if let Some(g) = own.picture.pre_clip_grade.as_mut() {
-        grade_follows(sheet_id, m, g, span, key_first, target);
+        resolve_grade_follows(p, sheet_id, g, span, key_first, target);
     }
 }

@@ -719,7 +719,7 @@ impl Scene {
             vec![0; p.tracks(sheet_id).slots().div_ceil(4)],
         );
         for &id in shown.picked.iter() {
-            for no in p.tracks(sheet_id).nos(id) {
+            if let Some(no) = p.tracks(sheet_id).no(id) {
                 self.set(no, PICKED);
                 let low = self
                     .on
@@ -733,7 +733,7 @@ impl Scene {
             }
         }
         for &id in shown.trims.into_iter().flatten() {
-            for no in p.tracks(sheet_id).nos(id) {
+            if let Some(no) = p.tracks(sheet_id).no(id) {
                 self.set(no, TRIMMED);
                 if let Some(sound) = self.facts[no.index()].sound.filter(|_| self.paired) {
                     self.set(no, OPENED);
