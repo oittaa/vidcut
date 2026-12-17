@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -11,39 +11,13 @@ use crate::shared::SharedVec;
 use crate::time::{Rational, TimeContext, TimeSpec, format_timecode};
 
 use super::track::CompoundOut;
+use super::tracks::NamedTracks;
 use super::*;
 
 pub const STILL_LIMIT_SECS: f64 = 63_600.0;
 
-fn numbered_in_order(tracks: &mut Tracks) -> HashMap<TrackId, TrackId> {
-    let numbers: HashMap<TrackId, TrackId> = (tracks.iter().zip(1..))
-        .map(|(t, n)| (t.id, TrackId::new(n)))
-        .collect();
-    let new = |id: TrackId| numbers.get(&id).copied().unwrap_or(id);
-    for head in tracks.heads_mut() {
-        head.id = new(head.id);
-        for source in head.duck.iter_mut().flat_map(|d| &mut d.sources) {
-            *source = new(*source);
-        }
-        let sidechain = head
-            .dynamics
-            .as_mut()
-            .and_then(|d| d.sidechain.source.as_mut());
-        if let Some(BusOrTrack::Track(source)) = sidechain {
-            *source = new(*source);
-        }
-    }
-    numbers
-}
-
-fn subtitles_in_order(subtitles: &mut Subtitles) {
-    for (t, n) in subtitles.iter_mut().zip(1..) {
-        t.id = SubtitleTrackId::new(n);
-    }
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(try_from = "ProjectFile")]
+#[serde(from = "ProjectFile")]
 pub struct Project {
     pub rev: u64,
     pub edited: Option<u64>,
@@ -137,7 +111,9 @@ impl From<TimelineId> for SheetKey {
 
 /// A whole project: its media and its timelines.
 #[derive(Deserialize, JsonSchema)]
-pub struct ProjectFile {
+#[serde(bound(deserialize = "T: Deserialize<'de>, C: Deserialize<'de>"))]
+#[schemars(rename = "ProjectFile")]
+pub struct ProjectFile<T = Timeline, C = Compound> {
     /// Increases with every change, including undo/redo. Mutations may pass
     /// `if_rev` to fail instead of clobbering a concurrent edit.
     pub rev: u64,
@@ -152,14 +128,14 @@ pub struct ProjectFile {
     /// The timelines, in the order they were made. Left out when there are
     /// none.
     #[serde(default)]
-    pub timelines: Vec<Timeline<String>>,
+    pub timelines: Vec<T>,
     /// The ids of the timelines, the open one first, then the others from
     /// the one open most recently. Left out when there are no timelines.
     #[serde(default)]
     pub recent: Vec<TimelineId>,
     /// Compound clip definitions, in pool order. Left out when there are none.
     #[serde(default)]
-    pub compounds: Vec<Compound>,
+    pub compounds: Vec<C>,
     /// Open compound clips from outermost to innermost. Left out when a
     /// top-level timeline is open.
     #[serde(default)]
@@ -208,18 +184,18 @@ pub struct ProjectFile {
 }
 
 #[derive(Serialize)]
-struct ProjectOut<'a> {
+struct ProjectOut<'a, T, C> {
     rev: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     edited: Option<u64>,
     settings: &'a Settings,
     media: &'a MediaPool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    timelines: Vec<TimelineOut<'a>>,
+    timelines: Vec<T>,
     #[serde(skip_serializing_if = "<[TimelineId]>::is_empty")]
     recent: &'a [TimelineId],
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    compounds: Vec<CompoundOut<'a>>,
+    compounds: Vec<C>,
     #[serde(skip_serializing_if = "<[OpenCompound]>::is_empty")]
     compound_path: &'a [OpenCompound],
     #[serde(skip_serializing_if = "TapeMarks::is_empty")]
@@ -244,43 +220,62 @@ struct ProjectOut<'a> {
     memories: &'a [Memory],
 }
 
-impl Serialize for Project {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        ProjectOut {
-            rev: self.rev,
-            edited: self.edited,
-            settings: &self.settings,
-            media: &self.media,
-            timelines: (self.timelines.iter())
-                .map(|t| TimelineOut::of(t, t.contents(), t.write_strips(&t.sheet.tracks)))
-                .collect(),
-            recent: &self.recent,
-            compounds: (self.compounds.iter())
-                .map(|k| CompoundOut::of(k, k.contents()))
-                .collect(),
-            compound_path: &self.compound_path,
-            tape_marks: &self.tape_marks,
-            next_id: &self.next_id,
-            bins: &self.bins,
-            groups: &self.groups,
-            speakers: &self.speakers,
-            queue: &self.queue,
-            stills: &self.stills,
-            shared_nodes: &self.shared_nodes,
-            albums: &self.albums,
-            color_groups: &self.color_groups,
-            memories: &self.memories,
+impl<'a, T, C> ProjectOut<'a, T, C> {
+    fn of(p: &'a Project, timelines: Vec<T>, compounds: Vec<C>) -> Self {
+        Self {
+            rev: p.rev,
+            edited: p.edited,
+            settings: &p.settings,
+            media: &p.media,
+            timelines,
+            recent: &p.recent,
+            compounds,
+            compound_path: &p.compound_path,
+            tape_marks: &p.tape_marks,
+            next_id: &p.next_id,
+            bins: &p.bins,
+            groups: &p.groups,
+            speakers: &p.speakers,
+            queue: &p.queue,
+            stills: &p.stills,
+            shared_nodes: &p.shared_nodes,
+            albums: &p.albums,
+            color_groups: &p.color_groups,
+            memories: &p.memories,
         }
-        .serialize(s)
     }
 }
 
-impl TryFrom<ProjectFile> for Project {
-    type Error = vidcut_base::error::Error;
+struct NamedProjectOut<'a>(&'a Project);
 
-    fn try_from(f: ProjectFile) -> vidcut_base::error::Result<Self> {
-        let timelines = f.timelines.into_iter().map(Timeline::read);
-        Ok(Self {
+impl Serialize for NamedProjectOut<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let p = self.0;
+        let timelines = (p.timelines.iter())
+            .map(|t| TimelineOut::named(t, t.contents()))
+            .collect();
+        let compounds = (p.compounds.iter())
+            .map(|k| CompoundOut::of(k, k.contents(), NamedTracks))
+            .collect();
+        ProjectOut::of(p, timelines, compounds).serialize(s)
+    }
+}
+
+impl Serialize for Project {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let timelines = (self.timelines.iter())
+            .map(|t| TimelineOut::numbered(t, t.contents()))
+            .collect();
+        let compounds = (self.compounds.iter())
+            .map(|k| CompoundOut::of(k, k.contents(), |t| t))
+            .collect();
+        ProjectOut::of(self, timelines, compounds).serialize(s)
+    }
+}
+
+impl From<ProjectFile> for Project {
+    fn from(f: ProjectFile) -> Self {
+        Self {
             rev: f.rev,
             edited: f.edited,
             settings: f.settings,
@@ -289,7 +284,56 @@ impl TryFrom<ProjectFile> for Project {
             compounds: f.compounds.into(),
             compound_path: f.compound_path,
             tape_marks: f.tape_marks,
-            timelines: timelines.collect::<vidcut_base::error::Result<SharedVec<_>>>()?,
+            timelines: f.timelines.into(),
+            recent: f.recent,
+            next_id: f.next_id,
+            bins: f.bins,
+            groups: f.groups.into(),
+            speakers: f.speakers,
+            queue: f.queue.into(),
+            stills: f.stills.into(),
+            shared_nodes: f.shared_nodes.into(),
+            albums: f.albums.into(),
+            color_groups: f.color_groups.into(),
+            memories: f.memories.into(),
+        }
+    }
+}
+
+type NamedTimeline = Timeline<String, Vec<NamedTrack>, Vec<NamedSubtitleTrack>>;
+
+#[derive(Deserialize)]
+pub struct NamedProject(ProjectFile<NamedTimeline, NamedCompound>);
+
+impl NamedProject {
+    pub fn into_project(self) -> vidcut_base::error::Result<Project> {
+        let mut f = self.0;
+        let mut next_track = || {
+            let id = TrackId::new(f.next_id.track);
+            f.next_id.track += 1;
+            id
+        };
+        let mut next_sub = || {
+            let id = SubtitleTrackId::new(f.next_id.subtitle_track);
+            f.next_id.subtitle_track += 1;
+            id
+        };
+        let compounds = (f.compounds.into_iter())
+            .map(|k| k.read(&mut next_track))
+            .collect::<vidcut_base::error::Result<SharedVec<_>>>()?;
+        let timelines = (f.timelines.into_iter())
+            .map(|t| t.read(&mut next_track, &mut next_sub))
+            .collect::<vidcut_base::error::Result<SharedVec<_>>>()?;
+        Ok(Project {
+            rev: f.rev,
+            edited: f.edited,
+            settings: f.settings,
+            media: f.media,
+            draft: Draft::default(),
+            compounds,
+            compound_path: f.compound_path,
+            tape_marks: f.tape_marks,
+            timelines,
             recent: f.recent,
             next_id: f.next_id,
             bins: f.bins,
@@ -310,8 +354,11 @@ pub type Strips<S> = (Option<Vec<Bus<S>>>, Option<S>);
 /// A timeline of the project: a pool item that the Media tab shows, and
 /// that opens on the timeline.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
+#[serde(bound(
+    deserialize = "S: Deserialize<'de>, T: Default + Deserialize<'de>, Q: Default + Deserialize<'de>"
+))]
 #[schemars(rename = "Timeline")]
-pub struct Timeline<S = BusOrTrack> {
+pub struct Timeline<S = BusOrTrack, T: Default = Tracks, Q: Default = Subtitles> {
     /// `t<N>`, never reused.
     pub id: TimelineId,
     pub name: String,
@@ -358,10 +405,10 @@ pub struct Timeline<S = BusOrTrack> {
     #[serde(default)]
     pub offline_ref: Option<OfflineRef>,
     #[serde(flatten)]
-    pub sheet: Sheet,
+    pub sheet: Sheet<T>,
     /// Subtitle tracks `S1…`, from the one nearest the video up.
     #[serde(default)]
-    pub subtitles: Subtitles,
+    pub subtitles: Q,
 }
 
 /// An offline reference clip linked to a timeline for synced comparison.
@@ -604,8 +651,12 @@ impl TimelineSettings {
     }
 }
 
+fn no_subtitles<Q>(subtitles: &[SubtitleTrack<Q>]) -> bool {
+    subtitles.is_empty()
+}
+
 #[derive(Serialize)]
-struct TimelineOut<'a> {
+struct TimelineOut<'a, S: Clone, T, Q: Clone> {
     id: TimelineId,
     name: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -623,9 +674,9 @@ struct TimelineOut<'a> {
     #[serde(skip_serializing_if = "ClipFilter::is_all")]
     clip_filter: &'a ClipFilter,
     #[serde(skip_serializing_if = "Option::is_none")]
-    buses: Option<Vec<Bus<String>>>,
+    buses: Option<Cow<'a, [Bus<S>]>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    monitor: Option<String>,
+    monitor: Option<Cow<'a, S>>,
     #[serde(skip_serializing_if = "<[Vca]>::is_empty")]
     vcas: &'a [Vca],
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -634,20 +685,23 @@ struct TimelineOut<'a> {
     nested_end: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     offline_ref: Option<&'a OfflineRef>,
-    tracks: &'a Tracks,
+    tracks: T,
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
     #[serde(skip_serializing_if = "<[Marker]>::is_empty")]
     markers: &'a [Marker],
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    subtitles: Vec<NamedSubtitleTrack>,
+    #[serde(skip_serializing_if = "no_subtitles")]
+    subtitles: Cow<'a, [SubtitleTrack<Q>]>,
 }
 
-impl<'a> TimelineOut<'a> {
-    fn of<S>(
-        t: &'a Timeline<S>,
+impl<'a, S: Clone, T, Q: Clone> TimelineOut<'a, S, T, Q> {
+    fn of(
+        t: &'a Timeline,
         s: Contents<'a>,
-        (buses, monitor): (Option<Vec<Bus<String>>>, Option<String>),
+        buses: Option<Cow<'a, [Bus<S>]>>,
+        monitor: Option<Cow<'a, S>>,
+        tracks: T,
+        subtitles: Cow<'a, [SubtitleTrack<Q>]>,
     ) -> Self {
         Self {
             id: t.id,
@@ -666,40 +720,44 @@ impl<'a> TimelineOut<'a> {
             automation: t.automation,
             nested_end: t.nested_end,
             offline_ref: t.offline_ref.as_ref(),
-            tracks: s.tracks,
+            tracks,
             marks: s.marks,
             markers: s.markers,
-            subtitles: SubtitleTrack::all_named(s.subtitles),
+            subtitles,
         }
+    }
+}
+
+impl<'a> TimelineOut<'a, BusOrTrack, &'a Tracks, SubtitleTrackId> {
+    fn numbered(t: &'a Timeline, s: Contents<'a>) -> Self {
+        Self::of(
+            t,
+            s,
+            t.buses.as_deref().map(Cow::Borrowed),
+            t.monitor.as_ref().map(Cow::Borrowed),
+            s.tracks,
+            Cow::Borrowed(s.subtitles),
+        )
+    }
+}
+
+impl<'a> TimelineOut<'a, String, NamedTracks<'a>, String> {
+    fn named(t: &'a Timeline, s: Contents<'a>) -> Self {
+        let (buses, monitor) = t.write_strips(&t.sheet.tracks);
+        Self::of(
+            t,
+            s,
+            buses.map(Cow::Owned),
+            monitor.map(Cow::Owned),
+            NamedTracks(s.tracks),
+            Cow::Owned(SubtitleTrack::all_named(s.subtitles)),
+        )
     }
 }
 
 impl Serialize for Timeline {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let strips = self.write_strips(&self.sheet.tracks);
-        TimelineOut::of(self, self.contents(), strips).serialize(s)
-    }
-}
-
-impl Serialize for Timeline<String> {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        let contents = Contents {
-            tracks: &self.sheet.tracks,
-            marks: &self.sheet.marks,
-            markers: &self.sheet.markers,
-            subtitles: &self.subtitles,
-        };
-        let strips = (self.buses.clone(), self.monitor.clone());
-        TimelineOut::of(self, contents, strips).serialize(s)
-    }
-}
-
-impl<'de> Deserialize<'de> for Timeline {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let named = Timeline::<String>::deserialize(d)?;
-        named
-            .read()
-            .map_err(|e| serde::de::Error::custom(e.message))
+        TimelineOut::numbered(self, self.contents()).serialize(s)
     }
 }
 
@@ -726,10 +784,15 @@ pub(crate) fn subtitles_end(subtitles: &[SubtitleTrack]) -> i64 {
         .unwrap_or(0)
 }
 
-impl Timeline<String> {
-    pub fn read(mut self) -> vidcut_base::error::Result<Timeline> {
-        let tracks = &self.sheet.tracks;
-        let buses = (self.buses.take())
+impl NamedTimeline {
+    fn read(
+        self,
+        alloc_track: impl FnMut() -> TrackId,
+        alloc_sub: impl FnMut() -> SubtitleTrackId,
+    ) -> vidcut_base::error::Result<Timeline> {
+        let tracks = Tracks::read(self.sheet.tracks, alloc_track)?;
+        let subtitles = Subtitles::read(self.subtitles, alloc_sub)?;
+        let buses = (self.buses)
             .map(|b| b.into_iter().map(|b| tracks.read_bus(b)).collect())
             .transpose()?;
         let monitor = (self.monitor.as_deref())
@@ -739,13 +802,7 @@ impl Timeline<String> {
                 })
             })
             .transpose()?;
-        Ok(self.with_strips(buses, monitor))
-    }
-}
-
-impl<S> Timeline<S> {
-    pub fn with_strips<T>(self, buses: Option<Vec<Bus<T>>>, monitor: Option<T>) -> Timeline<T> {
-        Timeline {
+        Ok(Timeline {
             id: self.id,
             name: self.name,
             bin: self.bin,
@@ -759,9 +816,16 @@ impl<S> Timeline<S> {
             automation: self.automation,
             nested_end: self.nested_end,
             offline_ref: self.offline_ref,
-            sheet: self.sheet,
-            subtitles: self.subtitles,
-        }
+            sheet: Sheet {
+                fps: self.sheet.fps,
+                drop_frame: self.sheet.drop_frame,
+                start_tc: self.sheet.start_tc,
+                tracks,
+                marks: self.sheet.marks,
+                markers: self.sheet.markers,
+            },
+            subtitles,
+        })
     }
 }
 
@@ -776,11 +840,6 @@ impl Timeline {
         let tracks = &self.sheet.tracks;
         self.buses = buses.map(|b| b.into_iter().map(|b| tracks.kept_bus(b)).collect());
         self.monitor = monitor.and_then(|m| tracks.read_strip(&m));
-    }
-
-    pub fn named_by(self, tracks: &Tracks) -> Timeline<String> {
-        let (buses, monitor) = self.write_strips(tracks);
-        self.with_strips(buses, monitor)
     }
 
     pub(crate) fn contents(&self) -> Contents<'_> {
@@ -1328,6 +1387,8 @@ pub fn proxy_size(width: u32, height: u32, longest: u32) -> (u32, u32) {
 pub struct NextIds {
     pub media: u64,
     pub clip: u64,
+    pub track: u64,
+    pub subtitle_track: u64,
     pub marker: u64,
     pub transition: u64,
     #[serde(default = "first_id")]
@@ -1377,6 +1438,8 @@ impl Project {
             next_id: NextIds {
                 media: 1,
                 clip: 1,
+                track: 2,
+                subtitle_track: 1,
                 marker: 1,
                 transition: 1,
                 cue: 1,
@@ -1396,10 +1459,12 @@ impl Project {
         }
     }
 
+    pub fn named(&self) -> impl Serialize + '_ {
+        NamedProjectOut(self)
+    }
+
     fn fresh_tracks() -> Tracks {
-        let mut tracks = Tracks::default();
-        tracks.add(0, TrackKind::Video);
-        tracks
+        Tracks::from(vec![Track::new(TrackId::new(1), TrackKind::Video)])
     }
 
     pub fn contents(&self, sheet_id: &SheetId) -> Contents<'_> {
@@ -1702,25 +1767,43 @@ impl Project {
 
     #[must_use]
     pub fn keep_sheet(&mut self) -> SheetId {
-        let t = self.new_timeline(self.next_timeline_name(), String::new());
-        let kept = SheetId::Timeline(t.id);
+        let id = TimelineId::new(self.next_id.timeline);
+        self.next_id.timeline += 1;
+        let kept = SheetId::Timeline(id);
         let sheet_id = &kept;
         debug_assert!(self.timelines.is_empty());
         let draft = std::mem::take(&mut self.draft);
-        self.recent.insert(0, t.id);
+        let name = self.next_timeline_name();
+        let s = &self.settings;
+        self.recent.insert(0, id);
         self.timelines.push(Timeline {
+            id,
+            name,
+            bin: String::new(),
+            own: None,
+            grade: None,
+            render: RenderRange::Entire,
+            clip_filter: ClipFilter::All,
+            buses: None,
+            monitor: None,
+            vcas: Vec::new(),
+            automation: false,
+            nested_end: None,
+            offline_ref: None,
             sheet: Sheet {
+                fps: s.fps,
+                drop_frame: s.drop_frame,
+                start_tc: s.first_hour(),
                 tracks: draft.tracks,
                 marks: draft.marks,
                 markers: draft.markers,
-                ..t.sheet
             },
             subtitles: draft.subtitles,
-            ..t
         });
         if self.tracks_of(sheet_id, TrackKind::Audio).is_empty() {
-            let tracks = self.tracks_mut(sheet_id);
-            tracks.add(tracks.len(), TrackKind::Audio);
+            let id = self.alloc_track_id();
+            self.tracks_mut(sheet_id)
+                .push(Track::new(id, TrackKind::Audio));
         }
         kept
     }
@@ -1815,6 +1898,7 @@ impl Project {
     pub fn new_timeline(&mut self, name: String, bin: String) -> Timeline {
         let id = TimelineId::new(self.next_id.timeline);
         self.next_id.timeline += 1;
+        let track = self.alloc_track_id();
         let s = &self.settings;
         Timeline {
             id,
@@ -1830,7 +1914,12 @@ impl Project {
             automation: false,
             nested_end: None,
             offline_ref: None,
-            sheet: Sheet::new(s.fps, s.drop_frame, s.first_hour(), Self::fresh_tracks()),
+            sheet: Sheet::new(
+                s.fps,
+                s.drop_frame,
+                s.first_hour(),
+                Tracks::from(vec![Track::new(track, TrackKind::Video)]),
+            ),
             subtitles: Subtitles::default(),
         }
     }
@@ -1959,27 +2048,6 @@ impl Project {
         let id = self.timeline_of(sheet_id)?.monitor.as_ref()?.track()?;
         let t = self.tracks(sheet_id).by_id(id)?;
         (t.kind == TrackKind::Audio && t.monitor).then_some(id)
-    }
-
-    pub fn numbered_in_order(&self) -> Project {
-        let mut p = self.clone();
-        numbered_in_order(&mut p.draft.tracks);
-        subtitles_in_order(&mut p.draft.subtitles);
-        for c in p.compounds.iter_mut() {
-            numbered_in_order(&mut c.sheet.tracks);
-        }
-        for t in p.timelines.iter_mut() {
-            subtitles_in_order(&mut t.subtitles);
-            let numbers = numbered_in_order(&mut t.sheet.tracks);
-            let sources = (t.buses.iter_mut().flatten())
-                .filter_map(|b| b.dynamics.as_mut()?.sidechain.source.as_mut());
-            for strip in sources.chain(t.monitor.as_mut()) {
-                if let BusOrTrack::Track(id) = strip {
-                    *id = numbers.get(id).copied().unwrap_or(*id);
-                }
-            }
-        }
-        p
     }
 
     pub fn buses_mut(&mut self) -> vidcut_base::error::Result<&mut Vec<Bus>> {
@@ -2549,6 +2617,18 @@ impl Project {
     pub fn alloc_clip_id(&mut self) -> ClipId {
         let id = ClipId::new(self.next_id.clip);
         self.next_id.clip += 1;
+        id
+    }
+
+    pub fn alloc_track_id(&mut self) -> TrackId {
+        let id = TrackId::new(self.next_id.track);
+        self.next_id.track += 1;
+        id
+    }
+
+    pub fn alloc_subtitle_track_id(&mut self) -> SubtitleTrackId {
+        let id = SubtitleTrackId::new(self.next_id.subtitle_track);
+        self.next_id.subtitle_track += 1;
         id
     }
 

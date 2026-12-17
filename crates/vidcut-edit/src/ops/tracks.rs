@@ -1,7 +1,7 @@
 use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::tracks::last_of_kind;
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{BusOrTrack, Project, TrackKind, TrackView};
+use vidcut_project::model::{BusOrTrack, Project, Track, TrackKind, TrackView};
 
 pub fn add_track(p: &mut Project, sheet_id: &SheetId, kind: TrackKind) -> String {
     let at = match kind {
@@ -11,7 +11,8 @@ pub fn add_track(p: &mut Project, sheet_id: &SheetId, kind: TrackKind) -> String
             .map_or(0, |i| i + 1),
         TrackKind::Audio => p.tracks(sheet_id).len(),
     };
-    p.tracks_mut(sheet_id).add(at, kind);
+    let id = p.alloc_track_id();
+    p.tracks_mut(sheet_id).insert(at, Track::new(id, kind));
     p.tracks(sheet_id).at(at).place()
 }
 
@@ -50,7 +51,8 @@ pub(crate) fn resolve(p: &mut Project, sheet_id: &SheetId, id: &str) -> Result<u
 }
 
 pub fn insert_at(p: &mut Project, sheet_id: &SheetId, kind: TrackKind, at: usize) -> String {
-    p.tracks_mut(sheet_id).add(at, kind);
+    let id = p.alloc_track_id();
+    p.tracks_mut(sheet_id).insert(at, Track::new(id, kind));
     p.tracks(sheet_id).at(at).place()
 }
 
@@ -373,8 +375,8 @@ mod tests {
         let mut p = Project::new(Settings::default());
         crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track(&p.open_sheet(), "A1").is_none() {
-            let tracks = p.tracks_mut(&p.open_sheet());
-            tracks.add(tracks.len(), vidcut_project::model::TrackKind::Audio);
+            let sheet = p.open_sheet();
+            super::add_track(&mut p, &sheet, vidcut_project::model::TrackKind::Audio);
         }
         p
     }

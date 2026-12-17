@@ -11,8 +11,8 @@ use vidcut_edit::ops::NewMarker;
 use vidcut_edit::values;
 use vidcut_project::model::{
     Clip, ClipFilter, ClipId, Compound, Draft, Files, ImageSequence, Kept, Keyframe, Marker, Media,
-    MediaPool, NamedTrack, Played, Project, Section, Settings, Sheet, Speed, Strips, Timeline,
-    TimelineSettings, Title, TrackId, TrackKind, TrackView, Tracks, Vca,
+    MediaPool, NamedProject, NamedTrack, Played, Project, Section, Settings, Sheet, Speed, Strips,
+    Timeline, TimelineSettings, Title, TrackId, TrackKind, TrackView, Tracks, Vca,
 };
 use vidcut_project::otio_json::{
     EDITOR, MULTICAM, TIMELINE_CLIP, VIDCUT, angle_of, clean_stack, gap, is_multicam, range, rt,
@@ -808,7 +808,8 @@ fn export_with(
         _ => part(p, sheet_id, name, (a, b), locations)?,
     };
     let tracks = tracks_of(p, sheet_id, (a, b), span, locations, drawn, stacks)?;
-    let mut project = serde_json::to_value(&project).map_err(|e| Error::internal(e.to_string()))?;
+    let mut project =
+        serde_json::to_value(project.named()).map_err(|e| Error::internal(e.to_string()))?;
     if let Some(open) = p.timeline().filter(|_| p.compound_path.is_empty()) {
         named_strips(&mut project, open.write_strips(&open.sheet.tracks));
     }
@@ -2133,16 +2134,18 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             markers.push(k);
         }
     }
-    let read = |mut v: Value| -> serde_json::Result<(Project, Strips<String>)> {
-        let strips = taken_strips(&mut v)?;
-        Ok((Project::deserialize(v)?, strips))
+    let read = |mut v: Value| -> Result<(Project, Strips<String>)> {
+        let strips = taken_strips(&mut v).map_err(|e| Error::invalid(e.to_string()))?;
+        let named = NamedProject::deserialize(v).map_err(|e| Error::invalid(e.to_string()))?;
+        Ok((named.into_project()?, strips))
     };
     let source = tl["metadata"][VIDCUT].get("project").cloned();
     let (project, strips) = match source.map(read).transpose() {
         Ok(read) => read.unzip(),
         Err(e) => {
             warnings.push(format!(
-                "the vidcut project in the file couldn't be read ({e}): only its timeline was"
+                "the vidcut project in the file couldn't be read ({}): only its timeline was",
+                e.message
             ));
             (None, None)
         }

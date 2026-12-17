@@ -155,6 +155,7 @@ impl TrackFormat {
 /// A bus of a timeline: it mixes the tracks and the buses that output to
 /// it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(bound(deserialize = "S: Deserialize<'de>"))]
 #[schemars(rename = "Bus")]
 pub struct Bus<S = BusOrTrack> {
     /// Its number, from 1. The id of bus 3 is `B3`. A bus keeps its number
@@ -301,6 +302,56 @@ impl BusOrTrack {
             Self::Track(id) => Some(*id),
             Self::Bus(_) => None,
         }
+    }
+}
+
+impl std::fmt::Display for BusOrTrack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Bus(id) => f.write_str(id),
+            Self::Track(id) => id.fmt(f),
+        }
+    }
+}
+
+impl std::str::FromStr for BusOrTrack {
+    type Err = vidcut_base::error::Error;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if Bus::number_of(text).is_some() {
+            return Ok(Self::Bus(text.to_string()));
+        }
+        text.parse()
+            .map(Self::Track)
+            .map_err(|_| vidcut_base::error::Error::not_found(format!("no track or bus {text}")))
+    }
+}
+
+impl Serialize for BusOrTrack {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for BusOrTrack {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = Cow::<str>::deserialize(deserializer)?;
+        text.parse()
+            .map_err(|e: vidcut_base::error::Error| serde::de::Error::custom(e.message))
+    }
+}
+
+impl JsonSchema for BusOrTrack {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "BusOrTrack".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string", "pattern": "^(B|tr)[0-9]+$" })
     }
 }
 
@@ -817,6 +868,7 @@ impl Insert {
 /// where any of its sources is active, with the same gain on every
 /// channel. A value left out has its usual value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(bound(deserialize = "R: Deserialize<'de>"))]
 #[schemars(rename = "Duck")]
 pub struct Duck<R = TrackId> {
     /// It dips the track. Off keeps the settings.
@@ -1148,6 +1200,7 @@ pub struct ClipCompressor {
 /// The Dynamics of a track: an expander or gate, a compressor and a
 /// limiter, one after the other, then the make up gain.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(bound(deserialize = "S: Deserialize<'de>"))]
 #[schemars(rename = "TrackDynamics")]
 pub struct TrackDynamics<S = BusOrTrack> {
     /// The switch. Off keeps the settings.
@@ -1167,6 +1220,7 @@ pub struct TrackDynamics<S = BusOrTrack> {
 /// another audio track instead of its own. The Expander or Gate and the
 /// Limiter still read their own track.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(bound(deserialize = "S: Deserialize<'de>"))]
 #[schemars(rename = "Sidechain")]
 pub struct Sidechain<S = BusOrTrack> {
     /// On: the Compressor reads `source`. It needs a source. Left out when

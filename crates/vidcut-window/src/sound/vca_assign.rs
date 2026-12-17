@@ -352,8 +352,9 @@ mod tests {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track(&p.open_sheet(), "A1").is_none() {
-            let tracks = p.tracks_mut(&p.open_sheet());
-            tracks.add(tracks.len(), TrackKind::Audio);
+            let id = p.alloc_track_id();
+            p.tracks_mut(&p.open_sheet())
+                .push(vidcut_project::model::Track::new(id, TrackKind::Audio));
         }
         bridge::given(
             &mut p,

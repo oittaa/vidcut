@@ -282,7 +282,7 @@ fn editing_a_cue_records_an_item_delta() {
     let val = serde_json::to_value(&f.editor.history_view(1).unwrap().0[0].change).unwrap();
     assert_eq!(
         val["fields"]["timelines"]["items"]["changed"]["t1"]["fields"]["subtitles"]["items"]["changed"]
-            ["S1"]["fields"]["cues"]["items"]["changed"]["q1"]["fields"]["text"],
+            ["st1"]["fields"]["cues"]["items"]["changed"]["q1"]["fields"]["text"],
         json!({"set": {"was": "Hello", "is": "Updated"}})
     );
 }

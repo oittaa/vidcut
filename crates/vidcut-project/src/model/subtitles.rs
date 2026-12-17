@@ -592,7 +592,7 @@ impl Cue {
     }
 }
 
-pub type NamedSubtitleTrack = SubtitleTrack<String>;
+pub(super) type NamedSubtitleTrack = SubtitleTrack<String>;
 
 impl<I> SubtitleTrack<I> {
     pub fn new(id: I) -> Self {
@@ -608,7 +608,7 @@ impl<I> SubtitleTrack<I> {
         }
     }
 
-    pub fn with_id<J>(self, id: J) -> SubtitleTrack<J> {
+    pub(super) fn with_id<J>(self, id: J) -> SubtitleTrack<J> {
         SubtitleTrack {
             id,
             name: self.name,
@@ -641,11 +641,11 @@ impl SubtitleTrack {
         (number <= tracks.len()).then(|| number - 1)
     }
 
-    pub fn named(&self, at: usize) -> NamedSubtitleTrack {
+    fn named(&self, at: usize) -> NamedSubtitleTrack {
         self.clone().with_id(Self::place(at))
     }
 
-    pub fn all_named(tracks: &[Self]) -> Vec<NamedSubtitleTrack> {
+    pub(super) fn all_named(tracks: &[Self]) -> Vec<NamedSubtitleTrack> {
         (tracks.iter().enumerate())
             .map(|(at, t)| t.named(at))
             .collect()
@@ -659,17 +659,10 @@ impl SubtitleTrack {
 #[derive(Debug, Clone, Default)]
 pub struct Subtitles {
     tracks: SharedVec<SubtitleTrack>,
-    last: u64,
 }
 
 impl Subtitles {
-    pub fn new_id(&mut self) -> SubtitleTrackId {
-        self.last += 1;
-        SubtitleTrackId::new(self.last)
-    }
-
     pub fn insert(&mut self, at: usize, track: SubtitleTrack) {
-        self.last = self.last.max(track.id.number());
         self.tracks.insert(at, track);
     }
 
@@ -707,11 +700,10 @@ impl Subtitles {
         self.tracks.bytes_apart_in(&was.tracks, cues)
     }
 
-    pub fn write(&self) -> Vec<NamedSubtitleTrack> {
-        SubtitleTrack::all_named(&self.tracks)
-    }
-
-    pub fn read(named: Vec<NamedSubtitleTrack>) -> vidcut_base::error::Result<Self> {
+    pub(super) fn read(
+        named: Vec<NamedSubtitleTrack>,
+        mut alloc: impl FnMut() -> SubtitleTrackId,
+    ) -> vidcut_base::error::Result<Self> {
         let mut out = Self::default();
         for (at, t) in named.into_iter().enumerate() {
             let want = SubtitleTrack::place(at);
@@ -721,10 +713,18 @@ impl Subtitles {
                     t.id
                 )));
             }
-            let id = out.new_id();
+            let id = alloc();
             out.push(t.with_id(id));
         }
         Ok(out)
+    }
+}
+
+impl From<Vec<SubtitleTrack>> for Subtitles {
+    fn from(tracks: Vec<SubtitleTrack>) -> Self {
+        Self {
+            tracks: tracks.into(),
+        }
     }
 }
 
@@ -760,32 +760,31 @@ impl PartialEq for Subtitles {
 
 impl Serialize for Subtitles {
     fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        s.collect_seq((self.tracks.iter().enumerate()).map(|(at, t)| t.named(at)))
+        self.tracks.serialize(s)
     }
 }
 
 impl<'de> Deserialize<'de> for Subtitles {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let named = Vec::<NamedSubtitleTrack>::deserialize(d)?;
-        Self::read(named).map_err(|e| serde::de::Error::custom(e.message))
+        Vec::<SubtitleTrack>::deserialize(d).map(Self::from)
     }
 }
 
 impl JsonSchema for Subtitles {
     fn inline_schema() -> bool {
-        Vec::<NamedSubtitleTrack>::inline_schema()
+        Vec::<SubtitleTrack>::inline_schema()
     }
 
     fn schema_name() -> Cow<'static, str> {
-        Vec::<NamedSubtitleTrack>::schema_name()
+        Vec::<SubtitleTrack>::schema_name()
     }
 
     fn schema_id() -> Cow<'static, str> {
-        Vec::<NamedSubtitleTrack>::schema_id()
+        Vec::<SubtitleTrack>::schema_id()
     }
 
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        Vec::<NamedSubtitleTrack>::json_schema(generator)
+        Vec::<SubtitleTrack>::json_schema(generator)
     }
 }
 

@@ -10,9 +10,8 @@ use vidcut_commands::{
 };
 use vidcut_project::change::{Change, ItemList};
 use vidcut_project::model::{
-    Clip, ClipId, Clips, Compound, Duck, Edited, Marker, Media, MediaPool, NamedSubtitleTrack,
-    NamedTrack, Project, RowMut, Spot, SubtitleTrack, SubtitleTrackId, Subtitles, Timeline,
-    TrackDynamics, TrackId, TrackKind, Tracks,
+    Clip, ClipId, Clips, Compound, Edited, Marker, Media, MediaPool, Project, RowMut, Spot,
+    SubtitleTrack, SubtitleTrackId, Subtitles, Timeline, TrackId, TrackView, Tracks,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 
@@ -224,7 +223,7 @@ pub(super) fn tracks_markers_change(
         )
     });
     let subtitles_change = subtitles.filter(|(a, b)| a != b).and_then(|(a, b)| {
-        listed_vec(&mut a.write(), &mut b.write(), |a, b| {
+        listed_vec(&mut a.to_vec(), &mut b.to_vec(), |a, b| {
             Change::of_items(a, b, |s| &s.id, subtitle_track_change)
         })
     });
@@ -246,8 +245,7 @@ pub(super) fn timeline_change(a: &mut Timeline, b: &mut Timeline) -> Option<Chan
         (take(&mut a.sheet.markers), take(&mut b.sheet.markers)),
         (take(&mut a.subtitles), take(&mut b.subtitles)),
     );
-    let named = |t: &Timeline, tracks: &Tracks| t.clone().named_by(tracks);
-    let rest = leaf(&mut named(a, &tracks.0), &mut named(b, &tracks.1));
+    let rest = leaf(a, b);
     let out = tracks_markers_change(
         (&mut tracks.0, &mut tracks.1),
         (&mut markers.0, &mut markers.1),
@@ -292,46 +290,44 @@ fn tracks_change(a: &Tracks, b: &Tracks, skip_empty: bool) -> Option<Change> {
         let (before, after) = (all(a), all(b));
         return (before != after).then_some(Change::Set { before, after });
     }
-    let ids = |t: &Tracks| t.iter().map(|t| t.place()).collect::<Vec<_>>();
+    let ids = |t: &Tracks| t.iter().map(|t| t.id.to_string()).collect::<Vec<_>>();
     let (ia, ib) = (ids(a), ids(b));
-    let edited = b.edited_by_place(a);
-    let mut on: HashMap<(TrackKind, usize), Vec<Edited<'_>>> = HashMap::new();
+    let edited = b.edited(a);
+    let mut on: HashMap<TrackId, Vec<Edited<'_>>> = HashMap::new();
     for e in edited {
-        let (was, now) = (e.was.map(|x| x.place), e.now.map(|x| x.place));
-        for place in was.into_iter().chain(now.filter(|_| was != now)) {
-            on.entry(place).or_default().push(e);
+        let (was, now) = (e.was.map(|x| x.track), e.now.map(|x| x.track));
+        for track in was.into_iter().chain(now.filter(|_| was != now)) {
+            on.entry(track).or_default().push(e);
         }
     }
-    let on = |place| on.get(&place).map_or(&[][..], Vec::as_slice);
+    let on = |track| on.get(&track).map_or(&[][..], Vec::as_slice);
     Change::of_lists(
         &ia.iter().map(String::as_str).collect::<Vec<_>>(),
         &ib.iter().map(String::as_str).collect::<Vec<_>>(),
-        |i| to_value(&a.write_track(i)),
-        |i| to_value(&b.write_track(i)),
-        |i, j| track_change((a, i), (b, j), on(b.at(j).spot())),
+        |i| to_value(&a.at(i).to_track()),
+        |i| to_value(&b.at(i).to_track()),
+        |i, j| track_change(a.at(i), b.at(j), on(b.at(j).id)),
     )
 }
 
 pub(super) fn track_change(
-    (tracks_a, i): (&Tracks, usize),
-    (tracks_b, j): (&Tracks, usize),
+    a: TrackView<'_>,
+    b: TrackView<'_>,
     edited: &[Edited<'_>],
 ) -> Option<Change> {
-    let (a, b) = (tracks_a.at(i), tracks_b.at(j));
-    let place = b.spot();
-    let over = |x: Option<Spot<'_>>| x.is_some_and(|x| x.layer > 0 && x.place == place);
+    let track = b.id;
+    let over = |x: Option<Spot<'_>>| x.is_some_and(|x| x.layer > 0 && x.track == track);
     let layered =
         a.layers.len() != b.layers.len() || edited.iter().any(|e| over(e.was) || over(e.now));
-    let rest = |tracks: &Tracks, at: usize| {
-        let t = tracks.at(at);
+    let rest = |t: TrackView<'_>| {
         let mut head = match layered {
             true => t.without_clips(),
             false => t.bare(),
         };
         head.transitions.clear();
-        tracks.write_head(at, head)
+        head
     };
-    let (mut ha, mut hb) = (rest(tracks_a, i), rest(tracks_b, j));
+    let (mut ha, mut hb) = (rest(a), rest(b));
     let transitions_change = (a.transitions != b.transitions)
         .then(|| {
             let (mut a, mut b) = (a.transitions.to_vec(), b.transitions.to_vec());
@@ -341,19 +337,19 @@ pub(super) fn track_change(
         })
         .flatten();
     let lists = [
-        ("clips", clips_change(place, a.clips, b.clips, edited)),
+        ("clips", clips_change(track, a.clips, b.clips, edited)),
         ("transitions", transitions_change),
     ];
     joined(leaf(&mut ha, &mut hb), lists)
 }
 
 fn clips_change(
-    place: (TrackKind, usize),
+    track: TrackId,
     a: Clips<'_>,
     b: Clips<'_>,
     edited: &[Edited<'_>],
 ) -> Option<Change> {
-    let here = |x: &Spot<'_>| x.layer == 0 && x.place == place;
+    let here = |x: &Spot<'_>| x.layer == 0 && x.track == track;
     let at = |row: Clips<'_>, c: Timed<&Clip>| row.position_of(c).expect("a clip of the row");
     let (mut removed, mut added, mut kept) = (Vec::new(), Vec::new(), Vec::new());
     for e in edited {
@@ -422,8 +418,8 @@ fn changed_items<T: serde::Serialize + Clone + PartialEq>(
 }
 
 pub(super) fn subtitle_track_change(
-    a: &mut NamedSubtitleTrack,
-    b: &mut NamedSubtitleTrack,
+    a: &mut SubtitleTrack,
+    b: &mut SubtitleTrack,
 ) -> Option<Change> {
     use std::mem::take;
     if a == b {
@@ -577,14 +573,7 @@ pub(super) fn tracks_markers_step(
     use vidcut_project::change::{apply_json, shift_json};
     for &(name, c) in lists {
         match name {
-            "tracks" => {
-                let mut list = TrackList {
-                    tracks: &mut *tracks,
-                    refs: Vec::new(),
-                };
-                c.apply_to_list(&mut list, forward)?;
-                list.read_refs()?;
-            }
+            "tracks" => c.apply_to_list(&mut TrackList(tracks), forward)?,
             "subtitles" => {
                 if let Some(subs) = subtitles.as_deref_mut() {
                     c.apply_to_list(&mut SubtitleList(subs), forward)?;
@@ -622,26 +611,23 @@ pub(super) fn timeline_step(
         return apply_json(t, change, forward);
     };
     let (lists, rest) = split_fields(fields, &["tracks", "markers", "subtitles"]);
-    use std::mem::take;
-    let (mut tracks, mut markers, mut subtitles) = (
-        take(&mut t.sheet.tracks),
-        take(&mut t.sheet.markers),
-        take(&mut t.subtitles),
-    );
-    let mut named = t.clone().named_by(&tracks);
     if !rest.is_empty() {
-        apply_json(&mut named, &Change::Fields(rest), forward)?;
+        use std::mem::take;
+        let kept = (
+            take(&mut t.sheet.tracks),
+            take(&mut t.sheet.markers),
+            take(&mut t.subtitles),
+        );
+        apply_json(t, &Change::Fields(rest), forward)?;
+        (t.sheet.tracks, t.sheet.markers, t.subtitles) = kept;
     }
     tracks_markers_step(
-        &mut tracks,
-        &mut markers,
-        Some(&mut subtitles),
+        &mut t.sheet.tracks,
+        &mut t.sheet.markers,
+        Some(&mut t.subtitles),
         &lists,
         forward,
-    )?;
-    (named.sheet.tracks, named.sheet.markers, named.subtitles) = (tracks, markers, subtitles);
-    *t = named.read().map_err(|e| e.message)?;
-    Ok(())
+    )
 }
 
 pub(super) fn compound_step(
@@ -670,7 +656,7 @@ pub(super) fn compound_step(
 }
 
 pub(super) fn subtitle_track_step(
-    s: &mut NamedSubtitleTrack,
+    s: &mut SubtitleTrack,
     change: &Change,
     forward: bool,
 ) -> std::result::Result<(), String> {
@@ -711,89 +697,13 @@ fn read<T: serde::de::DeserializeOwned>(v: Value) -> std::result::Result<T, Stri
     serde_json::from_value(v).map_err(|e| e.to_string())
 }
 
-type TrackRefs = (Option<Duck<String>>, Option<TrackDynamics<String>>);
-
-struct TrackList<'a> {
-    tracks: &'a mut Tracks,
-    refs: Vec<(TrackId, TrackRefs)>,
-}
-
-impl TrackList<'_> {
-    fn read_refs(self) -> std::result::Result<(), String> {
-        for (id, (duck, dynamics)) in self.refs {
-            let at = (self.tracks.index_of(id)).ok_or("a changed track is gone")?;
-            (self.tracks.read_refs(at, duck, dynamics)).map_err(|e| e.message)?;
-        }
-        Ok(())
-    }
-}
+struct TrackList<'a>(&'a mut Tracks);
 
 impl ItemList for TrackList<'_> {
-    type Id = String;
+    type Id = TrackId;
 
-    fn ids(&self) -> Vec<String> {
-        self.tracks.iter().map(|t| t.place()).collect()
-    }
-
-    fn set(&mut self, all: Value) -> std::result::Result<(), String> {
-        *self.tracks = read(all)?;
-        self.refs.clear();
-        Ok(())
-    }
-
-    fn change(
-        &mut self,
-        at: usize,
-        change: &Change,
-        forward: bool,
-    ) -> std::result::Result<(), String> {
-        let id = self.tracks.at(at).id;
-        let refs = track_step(self.tracks, at, change, forward)?;
-        self.refs.extend(refs.map(|r| (id, r)));
-        Ok(())
-    }
-
-    fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
-        let head = self.tracks.at(at).bare();
-        let (id, duck, dynamics) = (head.id, head.duck.clone(), head.dynamics.clone());
-        let mut named = self.tracks.write_head(at, head);
-        vidcut_project::change::shift_json(&mut named, field, by)?;
-        let head = named.with_refs(id, duck, dynamics);
-        self.tracks.track_mut(at).set_head(head);
-        Ok(())
-    }
-
-    fn keep(&mut self, keep: impl Fn(&String) -> bool) {
-        let gone: Vec<TrackId> = (self.tracks.iter())
-            .filter(|t| !keep(&t.place()))
-            .map(|t| t.id)
-            .collect();
-        self.tracks.retain(|t| !gone.contains(&t.id));
-    }
-
-    fn arrange(&mut self, from: &[usize]) {
-        self.tracks.arrange(from);
-    }
-
-    fn insert(&mut self, items: Vec<(usize, Value)>) -> std::result::Result<(), String> {
-        for (at, item) in items {
-            let mut named: NamedTrack = read(item)?;
-            let refs = (named.duck.take(), named.dynamics.take());
-            let id = self.tracks.new_id();
-            self.tracks.insert(at, named.with_refs(id, None, None));
-            self.refs.push((id, refs));
-        }
-        Ok(())
-    }
-}
-
-struct SubtitleList<'a>(&'a mut Subtitles);
-
-impl ItemList for SubtitleList<'_> {
-    type Id = String;
-
-    fn ids(&self) -> Vec<String> {
-        (0..self.0.len()).map(SubtitleTrack::place).collect()
+    fn ids(&self) -> Vec<TrackId> {
+        self.0.iter().map(|t| t.id).collect()
     }
 
     fn set(&mut self, all: Value) -> std::result::Result<(), String> {
@@ -807,27 +717,18 @@ impl ItemList for SubtitleList<'_> {
         change: &Change,
         forward: bool,
     ) -> std::result::Result<(), String> {
-        let t = &mut self.0[at];
-        let (id, mut named) = (t.id, t.named(at));
-        subtitle_track_step(&mut named, change, forward)?;
-        *t = named.with_id(id);
-        Ok(())
+        track_step(self.0, at, change, forward)
     }
 
     fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
-        let t = &mut self.0[at];
-        let (id, mut named) = (t.id, t.named(at));
-        vidcut_project::change::shift_json(&mut named, field, by)?;
-        *t = named.with_id(id);
+        let mut head = self.0.at(at).bare();
+        vidcut_project::change::shift_json(&mut head, field, by)?;
+        self.0.track_mut(at).set_head(head);
         Ok(())
     }
 
-    fn keep(&mut self, keep: impl Fn(&String) -> bool) {
-        let gone: Vec<SubtitleTrackId> = (self.0.iter().enumerate())
-            .filter(|&(at, _)| !keep(&SubtitleTrack::place(at)))
-            .map(|(_, t)| t.id)
-            .collect();
-        self.0.retain(|t| !gone.contains(&t.id));
+    fn keep(&mut self, keep: impl Fn(&TrackId) -> bool) {
+        self.0.retain(|t| keep(&t.id));
     }
 
     fn arrange(&mut self, from: &[usize]) {
@@ -836,9 +737,50 @@ impl ItemList for SubtitleList<'_> {
 
     fn insert(&mut self, items: Vec<(usize, Value)>) -> std::result::Result<(), String> {
         for (at, item) in items {
-            let named: NamedSubtitleTrack = read(item)?;
-            let id = self.0.new_id();
-            self.0.insert(at, named.with_id(id));
+            self.0.insert(at, read(item)?);
+        }
+        Ok(())
+    }
+}
+
+struct SubtitleList<'a>(&'a mut Subtitles);
+
+impl ItemList for SubtitleList<'_> {
+    type Id = SubtitleTrackId;
+
+    fn ids(&self) -> Vec<SubtitleTrackId> {
+        self.0.iter().map(|t| t.id).collect()
+    }
+
+    fn set(&mut self, all: Value) -> std::result::Result<(), String> {
+        *self.0 = read(all)?;
+        Ok(())
+    }
+
+    fn change(
+        &mut self,
+        at: usize,
+        change: &Change,
+        forward: bool,
+    ) -> std::result::Result<(), String> {
+        subtitle_track_step(&mut self.0[at], change, forward)
+    }
+
+    fn shift(&mut self, at: usize, field: &str, by: i64) -> std::result::Result<(), String> {
+        vidcut_project::change::shift_json(&mut self.0[at], field, by)
+    }
+
+    fn keep(&mut self, keep: impl Fn(&SubtitleTrackId) -> bool) {
+        self.0.retain(|t| keep(&t.id));
+    }
+
+    fn arrange(&mut self, from: &[usize]) {
+        self.0.arrange(from);
+    }
+
+    fn insert(&mut self, items: Vec<(usize, Value)>) -> std::result::Result<(), String> {
+        for (at, item) in items {
+            self.0.insert(at, read(item)?);
         }
         Ok(())
     }
@@ -947,28 +889,23 @@ fn track_step(
     at: usize,
     change: &Change,
     forward: bool,
-) -> std::result::Result<Option<TrackRefs>, String> {
+) -> std::result::Result<(), String> {
     use std::mem::take;
     use vidcut_project::change::{apply_json, shift_json};
     let Change::Fields(fields) = change else {
-        return Err(format!("no change of track {}", tracks.at(at).place()));
+        return Err(format!("no change of track {}", tracks.at(at).id));
     };
     let (lists, rest) = split_fields(fields, &["clips", "transitions"]);
-    let mut refs = None;
     if !rest.is_empty() {
         let layered = rest.contains_key("layers");
         let view = tracks.at(at);
-        let id = view.id;
-        let head = match layered {
+        let mut head = match layered {
             true => view.without_clips(),
             false => view.bare(),
         };
-        let mut head = tracks.write_head(at, head);
         let transitions = take(&mut head.transitions);
         apply_json(&mut head, &Change::Fields(rest), forward)?;
         head.transitions = transitions;
-        refs = Some((head.duck.take(), head.dynamics.take()));
-        let mut head = head.with_refs(id, None, None);
         let mut t = tracks.track_mut(at);
         if layered {
             let layers = take(&mut head.layers);
@@ -985,7 +922,7 @@ fn track_step(
             })?,
         }
     }
-    Ok(refs)
+    Ok(())
 }
 
 pub(super) fn split_fields<'a>(
@@ -1112,7 +1049,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
     enum Named<'a> {
         Media(&'a Media),
         Marker(&'a vidcut_project::model::Marker),
-        Cue(usize, &'a vidcut_project::model::Cue),
+        Cue(SubtitleTrackId, &'a vidcut_project::model::Cue),
         Group(&'a vidcut_project::model::SyncGroup),
         Still(&'a vidcut_project::model::Still),
         Album(&'a vidcut_project::model::Album),
@@ -1134,7 +1071,7 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
         color_groups: bool,
         timelines: bool,
         markers: bool,
-        subs: HashSet<usize>,
+        subs: HashSet<SubtitleTrackId>,
     }
     fn index<'a>(
         p: &'a Project,
@@ -1188,35 +1125,34 @@ pub(super) fn diff(before: &Project, sheet_id: &SheetId, after: &Project) -> Cha
                 m.insert(ChangedId::Marker(k.id), Named::Marker(k));
             }
         }
-        for (at, t) in p.subtitles(sheet_id).iter().enumerate() {
-            if skip.subs.contains(&at) {
+        for t in p.subtitles(sheet_id) {
+            if skip.subs.contains(&t.id) {
                 continue;
             }
             for c in &t.cues {
-                m.insert(ChangedId::Cue(c.id), Named::Cue(at, c));
+                m.insert(ChangedId::Cue(c.id), Named::Cue(t.id, c));
             }
         }
         m
     }
     let same = before.sheet_key() == after.sheet_key() && before.open_sheet() == *sheet_id;
     let edited = match same {
-        true => after
-            .tracks(sheet_id)
-            .edited_by_place(before.tracks(sheet_id)),
+        true => after.tracks(sheet_id).edited(before.tracks(sheet_id)),
         false => Vec::new(),
     };
     let mut skip_subs = HashSet::new();
     if same {
         if std::ptr::eq(before.subtitles(sheet_id), after.subtitles(sheet_id)) {
-            skip_subs.extend(0..before.subtitles(sheet_id).len());
+            skip_subs.extend(before.subtitles(sheet_id).iter().map(|t| t.id));
         } else {
-            for (at, bs) in before.subtitles(sheet_id).iter().enumerate() {
+            for bs in before.subtitles(sheet_id) {
                 if after
                     .subtitles(sheet_id)
-                    .get(at)
+                    .iter()
+                    .find(|as_| as_.id == bs.id)
                     .is_some_and(|as_| SharedVec::ptr_eq(&bs.cues, &as_.cues))
                 {
-                    skip_subs.insert(at);
+                    skip_subs.insert(bs.id);
                 }
             }
         }

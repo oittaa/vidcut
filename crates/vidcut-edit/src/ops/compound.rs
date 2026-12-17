@@ -13,8 +13,8 @@ use vidcut_project::lookup::compound::{
 use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
     Clip, ClipAudio, ClipId, ClipSource, Clips, Compound, CompoundTarget, ElasticWave, MarkPart,
-    Marker, MarkerId, Marks, OpenCompound, Played, Project, Settings, Sheet, Timed, TimelineId,
-    Track, TrackClip, TrackKind, TrackView, Tracks, TransitionId, block_clip,
+    Marker, MarkerId, Marks, NamedCompound, OpenCompound, Played, Project, Settings, Sheet, Timed,
+    TimelineId, Track, TrackClip, TrackKind, TrackView, Tracks, TransitionId, block_clip,
 };
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
 use vidcut_project::shared::SharedVec;
@@ -69,8 +69,9 @@ fn lift(
     };
     let mut lifted = Tracks::default();
     for &i in &order[lowest..=highest] {
+        let id = p.alloc_track_id();
         let mut track = p.tracks_mut(sheet_id).track_mut(i);
-        let mut inner = Track::new(lifted.new_id(), kind);
+        let mut inner = Track::new(id, kind);
         inner.format = track.format;
         for layer in 0..=track.layers.len() {
             let mut moved = track.row(layer).take_if(|c| ids.contains(&c.id));
@@ -190,6 +191,7 @@ pub fn pool_range(
     let mut copy = p.clone();
     let nested = nest_range(&mut copy, sheet_id, span, name, bin, start_tc)?;
     let mut made = copy.compounds.pop().expect("a nest keeps a copy");
+    p.next_id.track = copy.next_id.track;
     let id = p.alloc_compound_id();
     made.id = id;
     p.compounds.push(made);
@@ -986,7 +988,8 @@ fn spread_subtitles(
                             .iter()
                             .any(|c| c.start < block.end() && c.end() > block.start);
                     if busy {
-                        let id = p.subtitles_mut(sheet_id)?.new_id();
+                        let _ = p.subtitles_mut(sheet_id)?;
+                        let id = p.alloc_subtitle_track_id();
                         let mut tr = vidcut_project::model::SubtitleTrack::new(id);
                         tr.name = sub.name.clone();
                         tr.language = sub.language.clone();
@@ -1072,7 +1075,7 @@ fn check_cycle_from(
 pub fn restore_copied(
     p: &mut Project,
     clips: &mut [TrackClip],
-    compounds: &[Compound],
+    compounds: &[NamedCompound],
 ) -> Result<()> {
     if compounds.is_empty() {
         return Ok(());
@@ -1095,7 +1098,7 @@ pub fn restore_copied(
             continue;
         }
         let new_id = p.alloc_compound_id();
-        let mut copy = k.clone();
+        let mut copy = k.clone().read(|| p.alloc_track_id())?;
         copy.id = new_id;
         copy.removed = true;
         copy.bin.clear();
@@ -1220,7 +1223,7 @@ fn collect_ids(
 fn prepare_open_tracks(
     p: &mut Project,
     skip_compound: TimelineId,
-    mut raw_tracks: Tracks,
+    raw_tracks: Tracks,
     raw_markers: SharedVec<Marker>,
 ) -> (Vec<Track>, SharedVec<Marker>) {
     let (mut used_clips, mut used_transitions, mut used_markers) =
@@ -1234,7 +1237,7 @@ fn prepare_open_tracks(
     );
 
     let has_video = raw_tracks.iter().any(|t| t.kind == TrackKind::Video);
-    let fresh = (!has_video).then(|| raw_tracks.new_id());
+    let fresh = (!has_video).then(|| p.alloc_track_id());
     let (mut video, audio): (Vec<Track>, Vec<Track>) = raw_tracks
         .into_vec()
         .into_iter()

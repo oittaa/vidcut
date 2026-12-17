@@ -5,6 +5,7 @@ use crate::shared::SharedVec;
 use crate::time::Rational;
 
 use super::audio::{first_bus, is_first_bus};
+use super::tracks::NamedTracks;
 use super::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -30,6 +31,7 @@ fn is_bare(transitions: &Transitions) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(bound(deserialize = "C: Deserialize<'de>, R: Deserialize<'de>, S: Deserialize<'de>"))]
 #[schemars(rename = "Track")]
 pub struct Track<C = SharedVec<Timed>, R = TrackId, S = BusOrTrack> {
     /// `V<N>` or `A<N>`, by position: video tracks count up from V1, audio
@@ -197,7 +199,9 @@ pub struct Track<C = SharedVec<Timed>, R = TrackId, S = BusOrTrack> {
 /// rate is the rate of the timeline where it was made. Its tracks are empty
 /// while offline, and its start timecode is left out at 0.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
-pub struct Compound {
+#[serde(bound(deserialize = "T: Default + Deserialize<'de>"))]
+#[schemars(rename = "Compound")]
+pub struct Compound<T: Default = Tracks> {
     /// `t<N>`, never reused.
     pub id: TimelineId,
     pub name: String,
@@ -212,7 +216,7 @@ pub struct Compound {
     /// Its length in frames at `fps`.
     pub frames: i64,
     #[serde(flatten)]
-    pub sheet: Sheet,
+    pub sheet: Sheet<T>,
     /// Preserved OTIO `Stack` from an imported file (foreign metadata, or
     /// full contents while media are offline).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,7 +232,7 @@ pub struct Compound {
 }
 
 #[derive(Serialize)]
-pub(super) struct CompoundOut<'a> {
+pub(super) struct CompoundOut<'a, T> {
     id: TimelineId,
     name: &'a str,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -242,8 +246,8 @@ pub(super) struct CompoundOut<'a> {
     #[serde(skip_serializing_if = "is_zero_i64")]
     start_tc: i64,
     frames: i64,
-    #[serde(skip_serializing_if = "Tracks::is_empty")]
-    tracks: &'a Tracks,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracks: Option<T>,
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
     #[serde(skip_serializing_if = "<[Marker]>::is_empty")]
@@ -256,8 +260,10 @@ pub(super) struct CompoundOut<'a> {
     multicam_audio: MulticamAudio,
 }
 
-impl<'a> CompoundOut<'a> {
-    pub(super) fn of(k: &'a Compound, s: Contents<'a>) -> Self {
+pub type NamedCompound = Compound<Vec<NamedTrack>>;
+
+impl<'a, T> CompoundOut<'a, T> {
+    fn from_sheet<U: Default>(k: &'a Compound<U>, tracks: Option<T>) -> Self {
         Self {
             id: k.id,
             name: &k.name,
@@ -268,23 +274,67 @@ impl<'a> CompoundOut<'a> {
             drop_frame: k.sheet.drop_frame,
             start_tc: k.sheet.start_tc,
             frames: k.frames,
-            tracks: s.tracks,
-            marks: s.marks,
-            markers: s.markers,
+            tracks,
+            marks: &k.sheet.marks,
+            markers: &k.sheet.markers,
             kept_otio: k.kept_otio.as_ref(),
             multicam: k.multicam,
             multicam_audio: k.multicam_audio,
         }
     }
+
+    pub(super) fn of(
+        k: &'a Compound,
+        s: Contents<'a>,
+        tracks: impl FnOnce(&'a Tracks) -> T,
+    ) -> Self {
+        Self::from_sheet(k, (!s.tracks.is_empty()).then(|| tracks(s.tracks)))
+    }
 }
 
 impl Serialize for Compound {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        CompoundOut::of(self, self.contents()).serialize(s)
+        CompoundOut::of(self, self.contents(), |t| t).serialize(s)
+    }
+}
+
+impl Serialize for NamedCompound {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let tracks = (!self.sheet.tracks.is_empty()).then_some(self.sheet.tracks.as_slice());
+        CompoundOut::from_sheet(self, tracks).serialize(s)
+    }
+}
+
+impl NamedCompound {
+    pub fn read(self, alloc: impl FnMut() -> TrackId) -> vidcut_base::error::Result<Compound> {
+        let tracks = Tracks::read(self.sheet.tracks, alloc)?;
+        Ok(Compound {
+            id: self.id,
+            name: self.name,
+            bin: self.bin,
+            removed: self.removed,
+            sequence_id: self.sequence_id,
+            frames: self.frames,
+            sheet: Sheet {
+                fps: self.sheet.fps,
+                drop_frame: self.sheet.drop_frame,
+                start_tc: self.sheet.start_tc,
+                tracks,
+                marks: self.sheet.marks,
+                markers: self.sheet.markers,
+            },
+            kept_otio: self.kept_otio,
+            multicam: self.multicam,
+            multicam_audio: self.multicam_audio,
+        })
     }
 }
 
 impl Compound {
+    pub fn named(&self) -> impl Serialize + '_ {
+        CompoundOut::of(self, self.contents(), NamedTracks)
+    }
+
     pub fn timecode_at(&self, fps: Rational) -> f64 {
         self.sheet.timecode_at(fps)
     }

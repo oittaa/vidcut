@@ -13,8 +13,8 @@ use vidcut_commands::{ImportMode, OneOrMany};
 use vidcut_edit::{ops, validate};
 use vidcut_project::model::{
     Bus, Clip, ClipFilter, ClipId, ClipSource, Compound, Format, Grade, GradeTool, Marker, Media,
-    MediaInfo, Project, Sheet, Strips, SubtitleTrack, Subtitles, Timeline, TimelineSettings,
-    Transition, Vca,
+    MediaInfo, Project, Sheet, Strips, SubtitleTrack, Subtitles, Timeline, TimelineSettings, Track,
+    TrackKind, Tracks, Transition, Vca,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::time::{Rational, TimeSpec, rescale};
@@ -703,8 +703,11 @@ impl<'a> Joined<'a> {
 
 fn with_new_ids(p: &mut Project, tracks: &[SubtitleTrack]) -> Subtitles {
     let mut tracks: Subtitles = tracks.iter().cloned().collect();
-    for c in tracks.iter_mut().flat_map(|t| t.cues.iter_mut()) {
-        c.id = p.alloc_cue_id();
+    for t in tracks.iter_mut() {
+        t.id = p.alloc_subtitle_track_id();
+        for c in &mut t.cues {
+            c.id = p.alloc_cue_id();
+        }
     }
     tracks
 }
@@ -1075,6 +1078,7 @@ pub(super) fn unpack_compound(
     inner.media = std::mem::take(&mut p.media);
     inner.compounds = std::mem::take(&mut p.compounds);
     inner.next_id = p.next_id.clone();
+    inner.draft.tracks = Tracks::from(vec![Track::new(inner.alloc_track_id(), TrackKind::Video)]);
     at_project_rate(&inner, &mut t, &ids);
     let nested = joined.nested.get(&cid).copied();
     if nested.is_none() {

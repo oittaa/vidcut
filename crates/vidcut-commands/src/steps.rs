@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, MarkerId, Marks,
-    NamedSubtitleTrack, NamedTrack, Project, Spot, SubtitleTrack, Timed, TimelineId, Track,
-    TrackKind, TrackView, Tracks, Transition, TransitionId, Transitions,
+    Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, MarkerId, Marks, Project, Spot,
+    SubtitleTrack, SubtitleTrackId, Timed, TimelineId, Track, TrackId, TrackView, Tracks,
+    Transition, TransitionId, Transitions,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
@@ -378,32 +378,32 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
     let mut clips = Vec::new();
     let mut spans: Vec<Span> = Vec::new();
     let mut shifted = Vec::new();
-    let tracks: Vec<(String, (TrackKind, usize))> = after
+    let tracks: Vec<(TrackId, String)> = after
         .tracks(sheet_id)
         .iter()
         .chain(before.tracks(sheet_id))
-        .map(|t| (t.place(), t.spot()))
+        .map(|t| (t.id, t.place()))
         .collect();
-    let mut seen = Vec::new();
-    let edited = after
-        .tracks(sheet_id)
-        .edited_by_place(before.tracks(sheet_id));
+    let mut seen = HashSet::new();
+    let edited = after.tracks(sheet_id).edited(before.tracks(sheet_id));
     for (id, place) in tracks {
-        if seen.contains(&place) {
+        if !seen.insert(id) {
             continue;
         }
-        seen.push(place);
-        let (ta, tb) = (before.track(sheet_id, &id), after.track(sheet_id, &id));
+        let (ta, tb) = (
+            before.tracks(sheet_id).by_id(id),
+            after.tracks(sheet_id).by_id(id),
+        );
         let on = |from: i64, to: i64| Span {
-            track: Some(id.clone()),
+            track: Some(place.clone()),
             from,
             to,
         };
         let mut here: Vec<_> = (edited.iter())
             .map(|e| {
                 (
-                    e.was.and_then(|x| clip_on(x, place)),
-                    e.now.and_then(|x| clip_on(x, place)),
+                    e.was.and_then(|x| clip_on(x, id)),
+                    e.now.and_then(|x| clip_on(x, id)),
                 )
             })
             .filter(|(was, now)| was.is_some() || now.is_some())
@@ -485,29 +485,37 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
             cues(before.contents(sheet_id)),
             cues(after.contents(sheet_id)),
         );
-        let mut hits: Vec<(&usize, &Cue)> = Vec::new();
-        for (id, (track, c)) in &qa {
+        let mut hits: Vec<(SubtitleTrackId, &Cue)> = Vec::new();
+        for (id, &(track, c)) in &qa {
             match qb.get(id) {
-                Some(now) if now == &(*track, *c) => {}
-                Some((t, n)) => {
+                Some(&now) if now == (track, c) => {}
+                Some(&(t, n)) => {
                     hits.push((track, c));
                     hits.push((t, n));
                 }
                 None => hits.push((track, c)),
             }
         }
-        for (id, (track, c)) in &qb {
+        for (id, &(track, c)) in &qb {
             if !qa.contains_key(id) {
                 hits.push((track, c));
             }
         }
-        let mut touched: BTreeMap<usize, (i64, i64)> = BTreeMap::new();
-        for (&track, c) in hits {
+        let mut touched: BTreeMap<SubtitleTrackId, (i64, i64)> = BTreeMap::new();
+        for (track, c) in hits {
             let e = touched.entry(track).or_insert((c.start, c.end()));
             *e = (e.0.min(c.start), e.1.max(c.end()));
         }
+        let name = |id: SubtitleTrackId| {
+            after
+                .subtitles(sheet_id)
+                .iter()
+                .position(|t| t.id == id)
+                .or_else(|| before.subtitles(sheet_id).iter().position(|t| t.id == id))
+                .map(SubtitleTrack::place)
+        };
         spans.extend(touched.into_iter().map(|(track, (from, to))| Span {
-            track: Some(SubtitleTrack::place(track)),
+            track: name(track),
             from,
             to,
         }));
@@ -515,9 +523,9 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
     (clips, merged(spans))
 }
 
-fn cues<'a>(p: Contents<'a>) -> HashMap<CueId, (usize, &'a Cue)> {
-    (p.subtitles.iter().enumerate())
-        .flat_map(|(at, t)| t.cues.iter().map(move |c| (c.id, (at, c))))
+fn cues<'a>(p: Contents<'a>) -> HashMap<CueId, (SubtitleTrackId, &'a Cue)> {
+    (p.subtitles.iter())
+        .flat_map(|t| t.cues.iter().map(move |c| (c.id, (t.id, c))))
         .collect()
 }
 
@@ -796,7 +804,7 @@ fn sheets_of(p: &Project) -> Vec<(SheetAt, Contents<'_>)> {
 
 fn sheet_since(before: Contents<'_>, after: Contents<'_>) -> Since {
     let mut c = Counts::default();
-    for e in after.tracks.edited_by_place(before.tracks) {
+    for e in after.tracks.edited(before.tracks) {
         match (e.was.map(|x| x.clip), e.now.map(|x| x.clip)) {
             (None, None) => {}
             (None, Some(_)) => c.added += 1,
@@ -851,12 +859,12 @@ fn sheet_since(before: Contents<'_>, after: Contents<'_>) -> Since {
             ),
         ),
         tracks: Counts::of(
-            bare(before).iter().map(|t| (t.id.as_str(), t)),
-            bare(after).iter().map(|t| (t.id.as_str(), t)),
+            bare(before).iter().map(|t| (t.id, t)),
+            bare(after).iter().map(|t| (t.id, t)),
         )
         .plus(Counts::of(
-            bare_subtitles(before).iter().map(|t| (t.id.as_str(), t)),
-            bare_subtitles(after).iter().map(|t| (t.id.as_str(), t)),
+            bare_subtitles(before).iter().map(|t| (t.id, t)),
+            bare_subtitles(after).iter().map(|t| (t.id, t)),
         )),
         marks: before.marks != after.marks,
         ..Since::default()
@@ -878,23 +886,22 @@ impl Since {
     }
 }
 
-fn bare(p: Contents<'_>) -> Vec<NamedTrack> {
-    (0..p.tracks.len())
-        .map(|at| {
-            let head = Track {
-                transitions: Transitions::default(),
-                ..p.tracks.at(at).without_clips()
-            };
-            p.tracks.write_head(at, head)
+fn bare(p: Contents<'_>) -> Vec<Track> {
+    p.tracks
+        .iter()
+        .map(|t| Track {
+            transitions: Transitions::default(),
+            ..t.without_clips()
         })
         .collect()
 }
 
-fn bare_subtitles(p: Contents<'_>) -> Vec<NamedSubtitleTrack> {
-    (p.subtitles.iter().enumerate())
-        .map(|(at, t)| SubtitleTrack {
+fn bare_subtitles(p: Contents<'_>) -> Vec<SubtitleTrack> {
+    p.subtitles
+        .iter()
+        .map(|t| SubtitleTrack {
             cues: SharedVec::new(),
-            ..t.named(at)
+            ..t.clone()
         })
         .collect()
 }
@@ -976,8 +983,8 @@ fn branch_json(b: &Branch<Shared<Step>>) -> Value {
     })
 }
 
-fn clip_on<'a>(x: Spot<'a>, place: (TrackKind, usize)) -> Option<Timed<&'a Clip>> {
-    (x.place == place).then_some(x.clip)
+fn clip_on<'a>(x: Spot<'a>, track: TrackId) -> Option<Timed<&'a Clip>> {
+    (x.track == track).then_some(x.clip)
 }
 
 fn transitions_on(t: Option<TrackView<'_>>) -> &[Transition] {

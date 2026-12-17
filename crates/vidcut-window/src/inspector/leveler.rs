@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn reset_targets_selects_only_clips_with_stored_dialogue_leveler() {
         let mut p = Project::new(Settings::default());
-        let id = p.tracks_mut(&p.open_sheet()).new_id();
+        let id = p.alloc_track_id();
         let mut a1 = Track::new(id, TrackKind::Audio);
         let make = |id: &str, l: Option<DialogueLeveler>| {
             let mut c: vidcut_project::model::Timed = serde_json::from_value(json!({

@@ -15,8 +15,10 @@ use vidcut_project::speech::SubtitleTimeBase;
 use vidcut_project::subtitles::{self, Read, Timed};
 
 pub fn add_track(p: &mut Project, sheet_id: &SheetId, name: Option<String>) -> Result<String> {
+    let _ = p.subtitles_mut(sheet_id)?;
+    let id = p.alloc_subtitle_track_id();
     let tracks = p.subtitles_mut(sheet_id)?;
-    let mut t = SubtitleTrack::new(tracks.new_id());
+    let mut t = SubtitleTrack::new(id);
     t.name = name;
     t.shown = tracks.is_empty();
     tracks.push(t);

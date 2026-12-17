@@ -605,9 +605,7 @@ impl Editor {
                 warnings,
             });
         }
-        let same = changes == Changes::default()
-            && (working == self.project
-                || working.numbered_in_order() == self.project.numbered_in_order());
+        let same = changes == Changes::default() && working == self.project;
         debug_assert_eq!(
             same,
             changed(&mut self.project.clone(), &mut working.clone()).is_none()
@@ -888,8 +886,7 @@ impl Editor {
         }
         #[cfg(debug_assertions)]
         assert!(
-            serde_json::from_value::<Project>(json)
-                .is_ok_and(|q| q.numbered_in_order() == project.numbered_in_order()),
+            serde_json::from_value::<Project>(json).is_ok_and(|q| q == project),
             "the undo step makes another project as JSON"
         );
         Ok((project, history, moved, pg_ops))

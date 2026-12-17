@@ -706,9 +706,11 @@ mod tests {
     #[test]
     fn pasting_track_without_sidechain_explicitly_clears_target_sidechain() {
         let mut p = Project::new(Settings::default());
+        let a1 = p.alloc_track_id();
+        let a2 = p.alloc_track_id();
         let tracks = p.tracks_mut(&p.open_sheet());
-        let a1 = tracks.add(tracks.len(), TrackKind::Audio);
-        let a2 = tracks.add(tracks.len(), TrackKind::Audio);
+        tracks.push(Track::new(a1, TrackKind::Audio));
+        tracks.push(Track::new(a2, TrackKind::Audio));
         let mut src = Track::new(TrackId::new(1), TrackKind::Audio);
         src.dynamics = Some(vidcut_project::dynamics::first());
         let at = tracks.index_of(a2).unwrap();
@@ -732,9 +734,11 @@ mod tests {
     #[test]
     fn pasting_track_clears_self_sidechain_instead_of_failing() {
         let mut p = Project::new(Settings::default());
+        let a1 = p.alloc_track_id();
+        let a2 = p.alloc_track_id();
         let tracks = p.tracks_mut(&p.open_sheet());
-        tracks.add(tracks.len(), TrackKind::Audio);
-        let a2 = tracks.add(tracks.len(), TrackKind::Audio);
+        tracks.push(Track::new(a1, TrackKind::Audio));
+        tracks.push(Track::new(a2, TrackKind::Audio));
         let mut src = Track::new(TrackId::new(1), TrackKind::Audio);
         src.dynamics = Some(TrackDynamics {
             sidechain: Sidechain {
@@ -786,13 +790,16 @@ mod tests {
         let mut p = Project::new(Settings::default());
         bridge::given(&mut p, json!([{ "method": "timeline.new", "params": {} }]));
         if p.track(&p.open_sheet(), "A1").is_none() {
-            let tracks = p.tracks_mut(&p.open_sheet());
-            tracks.add(tracks.len(), TrackKind::Audio);
+            let id = p.alloc_track_id();
+            p.tracks_mut(&p.open_sheet())
+                .push(Track::new(id, TrackKind::Audio));
         }
-        let tracks = p.tracks_mut(&p.open_sheet());
-        tracks.add(tracks.len(), TrackKind::Audio);
-        let tracks = p.tracks_mut(&p.open_sheet());
-        tracks.add(tracks.len(), TrackKind::Audio);
+        let id = p.alloc_track_id();
+        p.tracks_mut(&p.open_sheet())
+            .push(Track::new(id, TrackKind::Audio));
+        let id = p.alloc_track_id();
+        p.tracks_mut(&p.open_sheet())
+            .push(Track::new(id, TrackKind::Audio));
         let mut src = Track::new(TrackId::new(1), TrackKind::Audio);
         src.volume_db = -6.0;
         let copied = Copied::of_track(p.tracks(&p.open_sheet()), Tracks::from(vec![src]).at(0));

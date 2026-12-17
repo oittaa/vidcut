@@ -597,8 +597,8 @@ mod tests {
         let mut p = Project::new(Settings::default());
         crate::ops::timelines::new(&mut p, &Default::default()).unwrap();
         if p.track(&p.open_sheet(), "A1").is_none() {
-            let tracks = p.tracks_mut(&p.open_sheet());
-            tracks.add(tracks.len(), vidcut_project::model::TrackKind::Audio);
+            let sheet = p.open_sheet();
+            crate::ops::tracks::add_track(&mut p, &sheet, vidcut_project::model::TrackKind::Audio);
         }
         p
     }

@@ -175,11 +175,13 @@ fn reopened(f: &Fixture) -> Project {
     opened.expect("vidcut's own file").0
 }
 
-fn as_saved(p: &Project) -> Project {
+fn as_saved(p: &Project) -> Value {
     let mut p = p.clone();
     p.rev = 0;
     p.edited = None;
-    p
+    p.next_id.track = 0;
+    p.next_id.subtitle_track = 0;
+    serde_json::to_value(p.named()).unwrap()
 }
 
 #[test]
@@ -1359,7 +1361,7 @@ fn a_split_before_a_dissolve_changes_only_the_dissolve() {
     f.ok(req("edit.split", json!({"at": "20f"})));
     let step = serde_json::to_value(&f.editor.history_view(1).unwrap().0[0].change).unwrap();
     let timeline = &step["fields"]["timelines"]["items"]["changed"]["t1"]["fields"];
-    let track = &timeline["tracks"]["items"]["changed"]["V1"]["fields"];
+    let track = &timeline["tracks"]["items"]["changed"]["tr2"]["fields"];
     assert_eq!(
         track["transitions"],
         json!({"items": {"changed": {"t1": {"fields": {"from": {"set": {"was": "c1", "is": "c5"}}}}}}})

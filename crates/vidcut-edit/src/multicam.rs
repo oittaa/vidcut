@@ -559,15 +559,9 @@ fn embedded_tracks(m: &Media) -> Vec<(TrackFormat, Vec<u32>)> {
         .collect()
 }
 
-fn angle_tracks(
-    p: &mut Project,
-    n: usize,
-    made: &mut Tracks,
-    row: &GroupRow,
-    link: &mut u32,
-) -> [Track; 2] {
-    let mut picture = Track::new(made.new_id(), TrackKind::Video);
-    let mut sound = Track::new(made.new_id(), TrackKind::Audio);
+fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [Track; 2] {
+    let mut picture = Track::new(p.alloc_track_id(), TrackKind::Video);
+    let mut sound = Track::new(p.alloc_track_id(), TrackKind::Audio);
     picture.name = Some(angle_name(n));
     sound.name = Some(angle_name(n));
     let mut max_channels = 0u32;
@@ -768,7 +762,7 @@ pub fn new_clip(
     let (mut pictures, mut sounds) = (Vec::new(), Vec::new());
     let mut made = Tracks::default();
     for (i, row) in lined_up.rows.iter().enumerate() {
-        let [picture, sound] = angle_tracks(p, i + 1, &mut made, row, &mut link);
+        let [picture, sound] = angle_tracks(p, i + 1, row, &mut link);
         pictures.push(picture);
         sounds.push(sound);
     }
