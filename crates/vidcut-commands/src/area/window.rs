@@ -7,11 +7,11 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{
-    AlbumId, ColorGroupId, GeneratorKind, KeyParam, RenderJobId, StillId, WindowFind,
+    AlbumId, ClipId, ColorGroupId, GeneratorKind, KeyParam, RenderJobId, StillId, WindowFind,
 };
 use vidcut_project::time::{DurationSpec, TimeSpec};
 
-use crate::area::Area;
+use crate::area::{Area, push_clip_ref};
 use crate::defaults::one_frame;
 use crate::types::{
     AutomationRows, ClipLabel, ClipRef, CurveEdit, CurveHistogram, CurveMode, DynamicTrimMode,
@@ -1003,6 +1003,74 @@ pub enum WindowCommand {
 }
 
 impl Area for WindowCommand {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::FrameRender { .. } => "frame.render",
+            Self::FrameScope { .. } => "frame.scope",
+            Self::ViewerSet { .. } => "viewer.set",
+            Self::ViewerMarksSet { .. } => "viewer.marks.set",
+            Self::ViewerMarksClear {} => "viewer.marks.clear",
+            Self::ViewerGuides(_) => "viewer.guides",
+            Self::ViewerScopes(_) => "viewer.scopes",
+            Self::ViewerFrame { .. } => "viewer.frame",
+            Self::ViewerLoad { .. } => "viewer.load",
+            Self::ViewerMatchFrame { .. } => "viewer.match_frame",
+            Self::ViewerSwap {} => "viewer.swap",
+            Self::PlayerPlay { .. } => "player.play",
+            Self::PlayerPause { .. } => "player.pause",
+            Self::PlayerToggle { .. } => "player.toggle",
+            Self::PlayerSeek { .. } => "player.seek",
+            Self::PlayerStep { .. } => "player.step",
+            Self::PlayerState {} => "player.state",
+            Self::PlayerMute { .. } => "player.mute",
+            Self::PlayerStats { .. } => "player.stats",
+            Self::PlayerAudioScrubbing { .. } => "player.audio_scrubbing",
+            Self::PlayerPostRoll { .. } => "player.post_roll",
+            Self::PlayerLoop { .. } => "player.loop",
+            Self::PlayerBounds { .. } => "player.bounds",
+            Self::PlayerFastReview { .. } => "player.fast_review",
+            Self::GuiScreenshot { .. } => "gui.screenshot",
+            Self::GuiLog { .. } => "gui.log",
+            Self::GuiWindow { .. } => "gui.window",
+            Self::GuiQuit {} => "gui.quit",
+            Self::GuiShow { .. } => "gui.show",
+            Self::GuiClose { .. } => "gui.close",
+            Self::GuiViewerOverlay { .. } => "gui.viewer_overlay",
+            Self::GuiPage { .. } => "gui.page",
+            Self::GuiNodes { .. } => "gui.nodes",
+            Self::GuiNodeView { .. } => "gui.node_view",
+            Self::GuiGallery { .. } => "gui.gallery",
+            Self::GuiWipe { .. } => "gui.wipe",
+            Self::GuiSplitScreen { .. } => "gui.split_screen",
+            Self::GuiViewers { .. } => "gui.viewers",
+            Self::GuiGradeNodes { .. } => "gui.grade_nodes",
+            Self::GuiPageTime { .. } => "gui.page_time",
+            Self::GuiKeyframes { .. } => "gui.keyframes",
+            Self::GuiState {} => "gui.state",
+            Self::GuiOnly { .. } => "gui.only",
+            Self::GuiSourceTracks { .. } => "gui.source_tracks",
+            Self::GuiAutomation { .. } => "gui.automation",
+            Self::GuiMixer { .. } => "gui.mixer",
+            Self::GuiElasticView { .. } => "gui.elastic_view",
+            Self::GuiTarget { .. } => "gui.target",
+            Self::GuiTimeline { .. } => "gui.timeline",
+            Self::GuiStackedTimelines { .. } => "gui.stacked_timelines",
+            Self::GuiAudioZoom { .. } => "gui.audio_zoom",
+            Self::GuiOfflineRef { .. } => "gui.offline_ref",
+            Self::GuiWorkspace { .. } => "gui.workspace",
+            Self::GuiLayoutLock { .. } => "gui.layout.lock",
+            Self::GuiLayoutList {} => "gui.layout.list",
+            Self::GuiLayoutSave { .. } => "gui.layout.save",
+            Self::GuiLayoutLoad { .. } => "gui.layout.load",
+            Self::GuiLayoutDelete { .. } => "gui.layout.delete",
+            Self::GuiLayoutReset {} => "gui.layout.reset",
+            Self::GuiInspectorPin { .. } => "gui.inspector.pin",
+            Self::GuiTrimEditor { .. } => "gui.trim_editor",
+            Self::GuiDynamicTrim { .. } => "gui.dynamic_trim",
+            Self::GuiEditTool { .. } => "gui.edit_tool",
+        }
+    }
+
     fn is_live(&self) -> bool {
         matches!(
             self,
@@ -1088,6 +1156,25 @@ impl Area for WindowCommand {
             | Self::FrameScope { out, .. }
             | Self::GuiScreenshot { out, .. } => vec![out],
             _ => Vec::new(),
+        }
+    }
+
+    fn clip_ids(&self, out: &mut Vec<ClipId>) {
+        match self {
+            Self::ViewerLoad {
+                clip: Some(clip), ..
+            }
+            | Self::ViewerMatchFrame {
+                clip: Some(clip), ..
+            }
+            | Self::GuiShow {
+                clip: Some(clip), ..
+            }
+            | Self::GuiElasticView { clip: Some(clip) }
+            | Self::GuiInspectorPin {
+                clip: Some(clip), ..
+            } => push_clip_ref(clip, out),
+            _ => {}
         }
     }
 }

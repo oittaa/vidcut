@@ -9,7 +9,7 @@ use vidcut_play::export::{
     self,
     video::{Sizes, VideoFrames},
 };
-use vidcut_project::export::{ExportSettings, apply_overrides};
+use vidcut_project::export::{ExportOverride, ExportSettings, apply_overrides};
 use vidcut_project::time::Rational;
 use vidcut_settings::presets::builtin_presets;
 
@@ -115,6 +115,7 @@ fn main() {
     ];
     sets.extend(rate);
     sets.extend(rest.iter().map(|s| format!("video.{s}")));
+    let sets: Vec<ExportOverride> = sets.iter().map(|s| s.parse().expect("override")).collect();
     apply_overrides(&mut settings, &sets).expect("settings");
     let dir = std::env::temp_dir().join(format!("vidcut-passes-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

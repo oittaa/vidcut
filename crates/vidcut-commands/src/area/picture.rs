@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::composition::NodeInput;
 use vidcut_project::model::{
-    CopiedKey, Ease, EffectType, EffectValue, FindModel, GeneratorKind, Handle, KeyParam, KeyValue,
-    Node, PathBend, PathSample, PictureTool, StabilizeMode, Subject, TitleAlign, TitleAnchor,
-    TitleKind, TitleStyle, ToolType, TrackWay,
+    ClipId, CopiedKey, Ease, EffectType, EffectValue, FindModel, GeneratorKind, Handle, KeyParam,
+    KeyValue, Node, PathBend, PathSample, PictureTool, StabilizeMode, Subject, TitleAlign,
+    TitleAnchor, TitleKind, TitleStyle, ToolType, TrackWay,
 };
 use vidcut_project::patch::given;
 use vidcut_project::sound_sets::AudioPluginSet;
@@ -16,7 +16,9 @@ use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 use vidcut_settings::looks::{LookKind, SubtitleLook, TitleLook};
 
 use crate::OneOrMany;
-use crate::area::Area;
+use crate::area::{
+    Area, push_clip_ref, push_clip_refs, push_follow, push_holder_ref, push_holder_refs,
+};
 use crate::types::{
     ClipRef, EffectChange, GeneratorSettings, HolderRef, KeyPicks, KeyScale, KeyframesPick,
     LoopType, NodeChange, PictureChange, StepType, TitlesChange,
@@ -1149,6 +1151,69 @@ pub enum PictureCommand {
 }
 
 impl Area for PictureCommand {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::KeyframesList { .. } => "keyframes.list",
+            Self::KeyframesAdd { .. } => "keyframes.add",
+            Self::KeyframesAddAudio { .. } => "keyframes.add_audio",
+            Self::KeyframesSet { .. } => "keyframes.set",
+            Self::KeyframesMove { .. } => "keyframes.move",
+            Self::KeyframesRemove { .. } => "keyframes.remove",
+            Self::KeyframesCopy { .. } => "keyframes.copy",
+            Self::KeyframesCut { .. } => "keyframes.cut",
+            Self::KeyframesReverse { .. } => "keyframes.reverse",
+            Self::KeyframesScale { .. } => "keyframes.scale",
+            Self::KeyframesStep { .. } => "keyframes.step",
+            Self::KeyframesLoop { .. } => "keyframes.loop",
+            Self::KeyframesPaste { .. } => "keyframes.paste",
+            Self::TitlesList { .. } => "titles.list",
+            Self::TitlesAdd { .. } => "titles.add",
+            Self::TitlesSet { .. } => "titles.set",
+            Self::GeneratorsList { .. } => "generators.list",
+            Self::GeneratorsAdd { .. } => "generators.add",
+            Self::GeneratorsSet { .. } => "generators.set",
+            Self::PictureGet { .. } => "picture.get",
+            Self::PictureSet { .. } => "picture.set",
+            Self::PictureStabilize { .. } => "picture.stabilize",
+            Self::PictureReframe { .. } => "picture.reframe",
+            Self::PictureAnalyzeLens { .. } => "picture.analyze_lens",
+            Self::PictureClear { .. } => "picture.clear",
+            Self::EffectsAdd { .. } => "effects.add",
+            Self::EffectsSet { .. } => "effects.set",
+            Self::EffectsKey { .. } => "effects.key",
+            Self::EffectsReset { .. } => "effects.reset",
+            Self::EffectsRemove { .. } => "effects.remove",
+            Self::EffectsMove { .. } => "effects.move",
+            Self::EffectsFavorites { .. } => "effects.favorites",
+            Self::CompAdd { .. } => "comp.add",
+            Self::CompSet { .. } => "comp.set",
+            Self::CompConnect { .. } => "comp.connect",
+            Self::CompRename { .. } => "comp.rename",
+            Self::CompRemove { .. } => "comp.remove",
+            Self::CompPaste { .. } => "comp.paste",
+            Self::CompKey { .. } => "comp.key",
+            Self::CompReset { .. } => "comp.reset",
+            Self::CompLoop { .. } => "comp.loop",
+            Self::MotionList { .. } => "motion.list",
+            Self::MotionAdd { .. } => "motion.add",
+            Self::MotionSet { .. } => "motion.set",
+            Self::MotionRemove { .. } => "motion.remove",
+            Self::MotionFind { .. } => "motion.find",
+            Self::MotionTrack { .. } => "motion.track",
+            Self::LooksList { .. } => "looks.list",
+            Self::PluginsList { .. } => "plugins.list",
+            Self::PluginsParams { .. } => "plugins.params",
+            Self::PluginsRescan { .. } => "plugins.rescan",
+            Self::PluginsAdd { .. } => "plugins.add",
+            Self::PluginsSet { .. } => "plugins.set",
+            Self::PluginsReset { .. } => "plugins.reset",
+            Self::PluginsRemove { .. } => "plugins.remove",
+            Self::PluginsMove { .. } => "plugins.move",
+            Self::LooksSave { .. } => "looks.save",
+            Self::LooksDelete { .. } => "looks.delete",
+        }
+    }
+
     fn is_projectless(&self) -> bool {
         matches!(
             self,
@@ -1189,6 +1254,75 @@ impl Area for PictureCommand {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    fn clip_ids(&self, out: &mut Vec<ClipId>) {
+        match self {
+            Self::KeyframesList { clips: Some(clips) } => push_holder_refs(clips.iter(), out),
+            Self::KeyframesAdd { clips, .. } | Self::KeyframesPaste { clips, .. } => {
+                push_holder_refs(clips.iter(), out);
+            }
+            Self::KeyframesAddAudio { clips, .. } => push_holder_refs(clips, out),
+            Self::KeyframesSet { target, .. }
+            | Self::KeyframesMove { target, .. }
+            | Self::KeyframesRemove { target } => push_holder_refs(target.clips.iter(), out),
+            Self::KeyframesCopy { clip, .. }
+            | Self::KeyframesCut { clip, .. }
+            | Self::KeyframesReverse { clip, .. }
+            | Self::KeyframesScale { clip, .. }
+            | Self::KeyframesStep { clip, .. }
+            | Self::KeyframesLoop { clip, .. } => push_holder_ref(clip, out),
+            Self::TitlesSet { clip, .. }
+            | Self::GeneratorsSet { clip, .. }
+            | Self::PictureGet { clip }
+            | Self::PictureStabilize { clip, .. }
+            | Self::EffectsKey { clip, .. }
+            | Self::EffectsReset { clip, .. }
+            | Self::EffectsRemove { clip, .. }
+            | Self::EffectsMove { clip, .. }
+            | Self::CompAdd { clip, .. }
+            | Self::CompSet { clip, .. }
+            | Self::CompConnect { clip, .. }
+            | Self::CompRename { clip, .. }
+            | Self::CompRemove { clip, .. }
+            | Self::CompKey { clip, .. }
+            | Self::CompReset { clip, .. }
+            | Self::CompLoop { clip, .. }
+            | Self::MotionAdd { clip, .. }
+            | Self::MotionSet { clip, .. }
+            | Self::MotionRemove { clip, .. }
+            | Self::MotionFind { clip, .. }
+            | Self::MotionTrack { clip, .. }
+            | Self::PluginsSet { clip, .. }
+            | Self::PluginsReset { clip, .. }
+            | Self::PluginsRemove { clip, .. }
+            | Self::PluginsMove { clip, .. } => push_clip_ref(clip, out),
+            Self::CompPaste { clip, from, .. } => {
+                push_clip_ref(clip, out);
+                if let Some(from) = from {
+                    push_clip_ref(from, out);
+                }
+            }
+            Self::EffectsSet { clip, change, .. } => {
+                push_clip_ref(clip, out);
+                if let Some(Some(mask)) = &change.mask {
+                    push_follow(&mask.follow, out);
+                }
+            }
+            Self::PictureSet { clips, change, .. } => {
+                push_clip_refs(clips.iter(), out);
+                push_follow(&change.follow, out);
+            }
+            Self::PictureReframe { clips, .. }
+            | Self::PictureAnalyzeLens { clips, .. }
+            | Self::PictureClear { clips, .. }
+            | Self::EffectsAdd { clips, .. }
+            | Self::PluginsAdd { clips, .. } => push_clip_refs(clips.iter(), out),
+            Self::MotionList {
+                clips: Some(clips), ..
+            } => push_clip_refs(clips.iter(), out),
+            _ => {}
         }
     }
 }

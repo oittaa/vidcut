@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
@@ -1627,12 +1628,12 @@ impl Cli {
             "mcp" => return Ok(Some(Action::Mcp)),
             "rpc" => {
                 let method = m.get_one::<String>("method").expect("required");
-                let mut v = json!({ "method": method });
-                if let Some(p) = m.get_one::<String>("params") {
-                    v["params"] = serde_json::from_str(p)
+                let params = m.get_one::<String>("params");
+                if let Some(p) = params {
+                    serde_json::from_str::<&RawValue>(p)
                         .map_err(|e| Error::usage(format!("params: {e}")))?;
                 }
-                let mut env = Envelope::from_json(v)?;
+                let mut env = Envelope::from_rpc(method, params.map(String::as_str))?;
                 env.if_rev = env.if_rev.or(self.if_rev);
                 env.dry_run |= self.dry_run;
                 env.client.get_or_insert_with(|| self.client());
@@ -1813,8 +1814,8 @@ fn read_batch(file: &str) -> Result<Vec<Request>> {
     } else {
         std::fs::read_to_string(file).map_err(|e| Error::usage(format!("{file}: {e}")))?
     };
-    let values: Vec<(usize, Value)> = if text.trim_start().starts_with('[') {
-        let v: Vec<Value> =
+    let values: Vec<(usize, Box<RawValue>)> = if text.trim_start().starts_with('[') {
+        let v: Vec<Box<RawValue>> =
             serde_json::from_str(&text).map_err(|e| Error::usage(format!("{file}: {e}")))?;
         v.into_iter().enumerate().collect()
     } else {
@@ -1822,7 +1823,7 @@ fn read_batch(file: &str) -> Result<Vec<Request>> {
             .enumerate()
             .filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with("//"))
             .map(|(i, l)| {
-                serde_json::from_str(l)
+                serde_json::from_str::<Box<RawValue>>(l)
                     .map(|v| (i, v))
                     .map_err(|e| Error::usage(format!("{file}:{}: {e}", i + 1)))
             })
@@ -1830,8 +1831,8 @@ fn read_batch(file: &str) -> Result<Vec<Request>> {
     };
     values
         .into_iter()
-        .map(|(i, v)| {
-            let e = Envelope::from_json(v).map_err(|e| {
+        .map(|(i, raw)| {
+            let e = raw.get().parse::<Envelope>().map_err(|e| {
                 Error::new(e.code, format!("{file} entry {}: {}", i + 1, e.message))
             })?;
             if e.if_rev.is_some() || e.dry_run {

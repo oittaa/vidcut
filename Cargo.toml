@@ -31,7 +31,7 @@ vidcut-log = { path = "crates/vidcut-log" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 schemars = "1"
 toml = "1.1"
 # Installed fonts by family name, for themes.

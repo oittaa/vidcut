@@ -522,7 +522,7 @@ impl Editor {
             label,
             kind: Some(request.method()),
             by: client,
-            request: vidcut_commands::steps::Call::of(&request),
+            request: Some(vidcut_commands::steps::Call(request.clone())),
             parts,
             playhead: moved.map(|(before, after)| [before, after]),
             ..Step::default()

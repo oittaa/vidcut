@@ -245,10 +245,6 @@ pub(crate) fn request_json(id: u64, envelope: &Envelope, project: Option<&Path>)
     Ok(v)
 }
 
-pub(crate) fn error_json(e: &Error) -> Value {
-    json!({ "code": e.code.exit_code(), "message": e.message, "data": { "code": e.code } })
-}
-
 pub(crate) fn error_from_json(v: &Value) -> Error {
     let code = v
         .get("data")

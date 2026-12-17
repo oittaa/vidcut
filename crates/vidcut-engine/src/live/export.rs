@@ -8,8 +8,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
-    ClipRef, ColorCommand, EditCommand, Envelope, ExportCommand, PictureCommand, Request, Response,
-    TimelineCommand,
+    ClipRef, ColorCommand, EditCommand, Envelope, ExportCommand, MediaCommand, OneOrMany,
+    PictureCommand, ProjectCommand, Request, Response, SoundCommand, TimelineCommand,
+    WindowCommand,
 };
 use vidcut_core::editor::{Env, resolve_clip};
 use vidcut_project::Project;
@@ -512,17 +513,11 @@ impl Live {
         let Some(measure) = self.measuring(&envelope) else {
             return self.start_after(then, job);
         };
-        let params = serde_json::to_value(&envelope.request)
-            .ok()
-            .and_then(|mut v| v.get_mut("params").map(Value::take))
-            .unwrap_or(Value::Null);
-        let method = envelope.request.method();
         let p = self.project.as_ref().map(|o| o.project());
-        let said = vidcut_core::describe::describe(sheet_id, &method, &params, p);
+        let said = vidcut_core::describe::describe(sheet_id, &envelope.request, p);
         let first = Job {
             started: Instant::now(),
-            method,
-            params,
+            request: envelope.request.clone(),
             origin: job.origin,
             reply: None,
             rev: p.map(|p| p.rev),
@@ -570,7 +565,7 @@ impl Live {
             .as_ref()
             .filter(|_| !background)
             .map(|r| r.tx.clone());
-        let mut info = JobInfo::new(id.clone(), job.origin.name(), job.params.clone());
+        let mut info = JobInfo::new(id.clone(), job.origin.name(), job_params(&job.request));
         let timeline = project
             .compound_path
             .is_empty()
@@ -886,7 +881,7 @@ impl Live {
             id.clone(),
             kind,
             job.origin.name(),
-            job.params.clone(),
+            job_params(&job.request),
             title.clone(),
         );
         self.add_job(info, jobs::JobControl::simple(cancel.clone()));
@@ -1225,8 +1220,42 @@ impl Live {
         self.answered(job, result.map(|r| Response { rev, ..r }));
     }
 
+    pub(super) fn rejected(
+        &mut self,
+        started: Instant,
+        method: &str,
+        origin: Origin,
+        reply: Option<Reply>,
+        error: Error,
+    ) {
+        let command = vidcut_log::Command {
+            name: method.into(),
+            origin: origin.name().into(),
+            summary: method.into(),
+            error: Some(error.message.clone()),
+            rev: self.open_rev(),
+            changed: false,
+            took: started.elapsed(),
+        };
+        vidcut_log::command!(command);
+        if let Origin::Gui { .. } = origin
+            && reply.as_ref().is_none_or(|r| r.notice)
+            && error.code != vidcut_base::ErrorCode::Conflict
+        {
+            self.notice(format!("{method}: {}", error.message), true);
+        }
+        self.dirty = true;
+        if let Some(reply) = reply {
+            self.answers.push(Answering {
+                reply,
+                result: Err(error),
+                save: None,
+            });
+        }
+    }
+
     pub(super) fn answered(&mut self, job: Job, result: Result<Response>) {
-        if job.method == "luts.list" {
+        if matches!(job.request, Request::Project(ProjectCommand::LutsList {})) {
             let read = result.as_ref().ok().map(|r| r.result.clone());
             if let Some(Ok(list)) = read.map(serde_json::from_value) {
                 self.luts = Arc::new(list);
@@ -1245,33 +1274,46 @@ impl Live {
             r
         });
         let quiet = matches!(
-            job.method.as_str(),
-            "player.state" | "loudness.get" | "selection.get" | "gui.log" | "gui.state"
+            &job.request,
+            Request::Window(
+                WindowCommand::PlayerState {}
+                    | WindowCommand::GuiLog { .. }
+                    | WindowCommand::GuiState {}
+            ) | Request::Sound(SoundCommand::LoudnessGet {})
+                | Request::Timeline(TimelineCommand::SelectionGet {})
         ) || (matches!(job.origin, Origin::Gui { .. })
-            && matches!(
-                job.method.as_str(),
-                "export.plan"
-                    | "render.list"
-                    | "presets.list"
-                    | "presets.get"
-                    | "looks.list"
-                    | "luts.list"
-                    | "encoders.list"
-                    | "jobs.list"
-                    | "preferences.get"
-            ))
-            || (job.method == "player.play" && job.params["smooth"] == true)
-            || (matches!(job.method.as_str(), "player.seek" | "gui.page_time")
-                && job.params["fast"] == json!(true))
-            || (job.method == "player.bounds" && matches!(job.origin, Origin::Gui { .. }))
-            || (job.method == "mixer.preview" && matches!(job.origin, Origin::Gui { .. }))
-            || (job.method == "pool.set"
-                && matches!(job.origin, Origin::Gui { .. })
-                && job.params.get("search").is_some())
-            || (matches!(job.origin, Origin::Gui { .. }) && job.dry_run);
+            && (job.dry_run
+                || matches!(
+                    &job.request,
+                    Request::Export(
+                        ExportCommand::ExportPlan(_)
+                            | ExportCommand::RenderList { .. }
+                            | ExportCommand::JobsList {}
+                    ) | Request::Project(
+                        ProjectCommand::PresetsList {}
+                            | ProjectCommand::PresetsGet { .. }
+                            | ProjectCommand::LutsList {}
+                            | ProjectCommand::EncodersList { .. }
+                            | ProjectCommand::PreferencesGet {}
+                    ) | Request::Picture(PictureCommand::LooksList { .. })
+                        | Request::Window(WindowCommand::PlayerBounds { .. })
+                        | Request::Sound(SoundCommand::MixerPreview { .. })
+                        | Request::Media(MediaCommand::PoolSet {
+                            search: Some(_),
+                            ..
+                        })
+                )))
+            || matches!(
+                &job.request,
+                Request::Window(
+                    WindowCommand::PlayerPlay { smooth: true, .. }
+                        | WindowCommand::PlayerSeek { fast: true, .. }
+                        | WindowCommand::GuiPageTime { fast: true, .. }
+                )
+            );
         if !quiet || vidcut_log::enabled!(vidcut_log::Level::DEBUG) {
             let command = vidcut_log::Command {
-                name: job.method.clone(),
+                name: job.request.method(),
                 origin: job.origin.name().into(),
                 summary: self.summary(&job, &result),
                 error: result.as_ref().err().map(|e| e.message.clone()),
@@ -1279,7 +1321,10 @@ impl Live {
                 changed: !job.dry_run
                     && (result.as_ref().is_ok_and(|r| !r.changes.is_empty())
                         || (result.is_ok()
-                            && job.method != "project.open"
+                            && !matches!(
+                                job.request,
+                                Request::Project(ProjectCommand::ProjectOpen { .. })
+                            )
                             && job.rev.is_some_and(|before| before != rev))),
                 took: job.started.elapsed(),
             };
@@ -1292,7 +1337,7 @@ impl Live {
             && job.reply.as_ref().is_none_or(|r| r.notice)
             && e.code != vidcut_base::ErrorCode::Conflict
         {
-            self.notice(format!("{}: {}", job.method, e.message), true);
+            self.notice(format!("{}: {}", job.request.method(), e.message), true);
         }
         self.dirty = true;
         self.tool_notice(&job, &result);
@@ -1313,7 +1358,7 @@ impl Live {
         let sheet_id = &self.sheet();
         let said = job.said.clone().unwrap_or_else(|| {
             let project = self.project.as_ref().map(|o| o.project());
-            vidcut_core::describe::describe(sheet_id, &job.method, &job.params, project)
+            vidcut_core::describe::describe(sheet_id, &job.request, project)
         });
         let steps = |key: &str| {
             result
@@ -1328,9 +1373,13 @@ impl Live {
                         .join("; ")
                 })
         };
-        match job.method.as_str() {
-            "history.undo" => steps("undone").map_or(said, |s| format!("Undo: {s}")),
-            "history.redo" => steps("redone").map_or(said, |s| format!("Redo: {s}")),
+        match &job.request {
+            Request::Project(ProjectCommand::HistoryUndo { .. }) => {
+                steps("undone").map_or(said, |s| format!("Undo: {s}"))
+            }
+            Request::Project(ProjectCommand::HistoryRedo { .. }) => {
+                steps("redone").map_or(said, |s| format!("Redo: {s}"))
+            }
             _ => said,
         }
     }
@@ -1402,8 +1451,8 @@ impl Live {
             return;
         }
         let said = |key: &str| r.result[key].as_str().unwrap_or_default().to_string();
-        match job.method.as_str() {
-            "history.mark" => {
+        match &job.request {
+            Request::Project(ProjectCommand::HistoryMark { .. }) => {
                 return self.notice(
                     format!(
                         "Marked step {}: \u{201c}{}\u{201d}",
@@ -1413,13 +1462,13 @@ impl Live {
                     false,
                 );
             }
-            "history.unmark" => {
+            Request::Project(ProjectCommand::HistoryUnmark { .. }) => {
                 return self.notice(
                     format!("Took the name off step {}", r.result["step"]),
                     false,
                 );
             }
-            "history.restore" => {
+            Request::Project(ProjectCommand::HistoryRestore { .. }) => {
                 let text = match r.result["restored"].as_array().map_or(0, Vec::len) {
                     1 => "Restored a version: 1 step".to_string(),
                     n => format!("Restored a version: {n} steps"),
@@ -1456,13 +1505,13 @@ impl Live {
             return;
         }
         let count = |key: &str| r.result[key].as_array().map_or(0, Vec::len);
-        let text = match job.method.as_str() {
-            "edit.detect_scene_cuts" => match count("cuts") {
+        let text = match &job.request {
+            Request::Edit(EditCommand::EditDetectSceneCuts { .. }) => match count("cuts") {
                 0 => "Detect Scene Cuts: no shot changes in the selected clips".to_string(),
                 1 => "Detect Scene Cuts: split at 1 shot change".to_string(),
                 n => format!("Detect Scene Cuts: split at {n} shot changes"),
             },
-            "motion.find" => {
+            Request::Picture(PictureCommand::MotionFind { .. }) => {
                 let subject = r.result["subject"].as_str();
                 let subject = subject.and_then(vidcut_project::model::Subject::named);
                 let many = subject.map_or("Subjects", vidcut_project::model::Subject::many);
@@ -1472,7 +1521,7 @@ impl Live {
                     n => format!("Find {many}: {n} found"),
                 }
             }
-            "motion.track" => {
+            Request::Picture(PictureCommand::MotionTrack { .. }) => {
                 let frame = |key: &str| r.result[key].as_i64().unwrap_or(0);
                 let frames = frame("last") - frame("first") + 1;
                 let stopped = |key: &str| r.result[key].as_str() == Some("stopped");
@@ -1481,12 +1530,12 @@ impl Live {
                     false => format!("Track: {frames} frames"),
                 }
             }
-            "picture.stabilize" => {
+            Request::Picture(PictureCommand::PictureStabilize { .. }) => {
                 let frames = r.result["frames"].as_i64().unwrap_or(0);
                 let zoom = r.result["zoom"].as_f64().unwrap_or(1.0) * 100.0;
                 format!("Stabilize: {frames} frames, zoom {zoom:.0}%")
             }
-            "picture.analyze_lens" => {
+            Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) => {
                 let clips = r.result["clips"].as_array().map_or(&[][..], Vec::as_slice);
                 match clips {
                     [one] => {
@@ -1496,13 +1545,14 @@ impl Live {
                     many => format!("Lens Correction: {} clips", many.len()),
                 }
             }
-            "picture.reframe" => {
+            Request::Picture(PictureCommand::PictureReframe { .. }) => {
                 let clips = r.result["clips"].as_array().map_or(&[][..], Vec::as_slice);
                 let keys: i64 = clips.iter().filter_map(|c| c["keys"].as_i64()).sum();
                 format!("Smart Reframe: {keys} keyframes")
             }
-            "media.add_folder" => folder_notice(&r.result),
-            "project.set" | "timeline.set" => {
+            Request::Media(MediaCommand::MediaAddFolder { .. }) => folder_notice(&r.result),
+            Request::Project(ProjectCommand::ProjectSet(_))
+            | Request::Timeline(TimelineCommand::TimelineSet(_)) => {
                 let removed = |key: &str, one: &str| match r.result[key].as_u64().unwrap_or(0) {
                     0 => None,
                     1 => Some(format!("1 {one}")),
@@ -1520,7 +1570,7 @@ impl Live {
                 }
                 format!("Frame Rate: removed {}", gone.join(" and "))
             }
-            "edit.ripple_delete_silence" => match count("removed") {
+            Request::Edit(EditCommand::EditRippleDeleteSilence { .. }) => match count("removed") {
                 0 => "Ripple Delete Silence: no silences in the selected clips".to_string(),
                 n => {
                     let secs = r.result["frames"].as_f64().unwrap_or(0.0)
@@ -1540,9 +1590,11 @@ impl Live {
         let Ok(response) = result else {
             return;
         };
-        let added: Option<Vec<MediaId>> = match job.method.as_str() {
+        let added: Option<Vec<MediaId>> = match &job.request {
             _ if job.dry_run => return,
-            "media.add" | "media.add_folder" | "timeline.import" | "apply" => Some(
+            Request::Media(MediaCommand::MediaAdd { .. } | MediaCommand::MediaAddFolder { .. })
+            | Request::Timeline(TimelineCommand::TimelineImport { .. })
+            | Request::Project(ProjectCommand::Apply { .. }) => Some(
                 (response.changes.created.iter())
                     .filter_map(|id| match id {
                         ChangedId::Media(id) => Some(*id),
@@ -1550,7 +1602,7 @@ impl Live {
                     })
                     .collect(),
             ),
-            "project.set" if job.params["use_proxies"] == json!(true) => None,
+            Request::Project(ProjectCommand::ProjectSet(s)) if s.use_proxies == Some(true) => None,
             _ => return,
         };
         self.make_proxies(added.as_deref());
@@ -1588,16 +1640,17 @@ impl Live {
         if ids.is_empty() {
             return;
         }
-        let request =
-            json!({ "method": "proxy.generate", "params": { "media": ids, "auto": true } });
-        if let Ok(envelope) = Envelope::from_json(request) {
-            let _ = self.tx.send(Msg::Request {
-                envelope,
-                origin: Origin::Session,
-                project: None,
-                reply: None,
-            });
-        }
+        let envelope = Envelope::new(Request::Media(MediaCommand::ProxyGenerate {
+            media: Some(OneOrMany::Many(ids)),
+            width: None,
+            auto: true,
+        }));
+        let _ = self.tx.send(Msg::Request {
+            envelope,
+            origin: Origin::Session,
+            project: None,
+            reply: None,
+        });
     }
 
     pub(super) fn proxies_encoding(&self, p: &Project) -> HashSet<MediaId> {
@@ -1639,4 +1692,11 @@ impl Live {
             let _ = tx.send(Msg::TaskDone { job, result });
         });
     }
+}
+
+fn job_params(request: &Request) -> Value {
+    serde_json::to_value(request)
+        .ok()
+        .and_then(|mut v| v.get_mut("params").map(Value::take))
+        .unwrap_or(Value::Null)
 }

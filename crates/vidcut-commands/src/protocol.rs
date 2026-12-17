@@ -1,13 +1,16 @@
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::OnceLock;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 
 use crate::area::{ExportCommand, ProjectCommand, Request};
 use vidcut_base::{Error, ErrorCode};
-use vidcut_project::model::ChangedId;
+use vidcut_project::model::{ChangedId, ClipId};
 
 /// One value or a list (`"c1"` or `["c1", "c2"]`).
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -41,6 +44,13 @@ impl<T: Clone> OneOrMany<T> {
 }
 
 impl<T> OneOrMany<T> {
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, T> {
+        match self {
+            Self::One(v) => std::slice::from_ref(v).iter(),
+            Self::Many(v) => v.iter(),
+        }
+    }
+
     pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
         match self {
             Self::One(v) => std::slice::from_mut(v).iter_mut(),
@@ -176,44 +186,220 @@ fn parameter_names(
 }
 
 #[derive(Deserialize)]
-struct Batch {
-    commands: Vec<serde_json::Value>,
+struct RawBatch<'a> {
+    #[serde(borrow)]
+    commands: Vec<&'a RawValue>,
     label: Option<String>,
 }
 
 const MOST_EXACT: f64 = 9_007_199_254_740_992.0;
 
-fn past_exact(v: &serde_json::Value) -> Option<&serde_json::Number> {
-    match v {
-        serde_json::Value::Number(n) => {
-            n.as_f64().is_none_or(|x| x.abs() > MOST_EXACT).then_some(n)
-        }
-        serde_json::Value::Array(list) => list.iter().find_map(past_exact),
-        serde_json::Value::Object(map) => {
-            let own = map.iter().filter(|(key, _)| *key != "otio");
-            own.map(|(_, v)| v).find_map(past_exact)
-        }
-        _ => None,
+struct PastExact;
+
+impl<'de> serde::de::DeserializeSeed<'de> for PastExact {
+    type Value = Option<String>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_any(self)
     }
+}
+
+impl<'de> serde::de::Visitor<'de> for PastExact {
+    type Value = Option<String>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_i64<E>(self, n: i64) -> Result<Self::Value, E> {
+        Ok(((n as f64).abs() > MOST_EXACT).then(|| n.to_string()))
+    }
+
+    fn visit_u64<E>(self, n: u64) -> Result<Self::Value, E> {
+        Ok(((n as f64).abs() > MOST_EXACT).then(|| n.to_string()))
+    }
+
+    fn visit_f64<E>(self, n: f64) -> Result<Self::Value, E> {
+        Ok((!n.is_finite() || n.abs() > MOST_EXACT)
+            .then(|| serde_json::to_string(&n).unwrap_or_else(|_| n.to_string())))
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_bytes<E>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut found = None;
+        while found.is_none() {
+            let Some(v) = seq.next_element_seed(Self)? else {
+                return Ok(None);
+            };
+            found = v;
+        }
+        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(found)
+    }
+
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        let mut found = None;
+        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+            if key == "otio" || found.is_some() {
+                map.next_value::<serde::de::IgnoredAny>()?;
+            } else {
+                found = map.next_value_seed(Self)?;
+            }
+        }
+        Ok(found)
+    }
+}
+
+fn strip_location(e: &serde_json::Error) -> String {
+    let text = e.to_string();
+    if e.line() != 0 {
+        let suffix = format!(" at line {} column {}", e.line(), e.column());
+        if let Some(stripped) = text.strip_suffix(&suffix) {
+            return stripped.to_string();
+        }
+    }
+    text
 }
 
 fn unreadable(method: &str, e: &serde_json::Error) -> Error {
-    let text = e.to_string();
-    match vidcut_project::model::is_not_found(&text) {
-        true => Error::not_found(text),
-        false => Error::usage(format!("invalid params for {method}: {text}")),
+    let text = strip_location(e);
+    if vidcut_project::model::is_not_found(&text) {
+        Error::not_found(text)
+    } else if text.starts_with("--set ") || text.starts_with("invalid --set:") {
+        Error::usage(text)
+    } else {
+        Error::usage(format!("invalid params for {method}: {text}"))
     }
 }
 
-fn batch(params: serde_json::Value) -> vidcut_base::Result<Request> {
-    let Batch { commands, label } =
-        serde_json::from_value(params).map_err(|e| unreadable("apply", &e))?;
+enum RawObject<'a> {
+    Object(BTreeMap<Cow<'a, str>, &'a RawValue>, bool),
+    NotObject,
+}
+
+struct RawObjectVisitor;
+
+impl<'de> serde::de::Visitor<'de> for RawObjectVisitor {
+    type Value = RawObject<'de>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(RawObject::NotObject)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(RawObject::NotObject)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(RawObject::NotObject)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(RawObject::NotObject)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(RawObject::NotObject)
+    }
+
+    fn visit_bytes<E>(self, _: &[u8]) -> Result<Self::Value, E> {
+        Ok(RawObject::NotObject)
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(RawObject::NotObject)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(RawObject::NotObject)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+        Ok(RawObject::NotObject)
+    }
+
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        let mut out = BTreeMap::new();
+        let mut has_dups = false;
+        while let Some((k, v)) = map.next_entry::<Cow<'de, str>, &'de RawValue>()? {
+            if out.insert(k, v).is_some() {
+                has_dups = true;
+            }
+        }
+        Ok(RawObject::Object(out, has_dups))
+    }
+}
+
+fn parse_raw_object(s: &str) -> serde_json::Result<RawObject<'_>> {
+    let mut de = serde_json::Deserializer::from_str(s);
+    let out = serde::de::Deserializer::deserialize_any(&mut de, RawObjectVisitor)?;
+    de.end()?;
+    Ok(out)
+}
+
+fn rebuild_object(map: &BTreeMap<Cow<'_, str>, &RawValue>) -> String {
+    let mut out = String::from("{");
+    for (i, (k, v)) in map.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        if let Ok(key_json) = serde_json::to_string(k.as_ref()) {
+            out.push_str(&key_json);
+        }
+        out.push(':');
+        out.push_str(v.get());
+    }
+    out.push('}');
+    out
+}
+
+fn elem_method(elem: &str) -> String {
+    let Ok(RawObject::Object(fields, _)) = parse_raw_object(elem) else {
+        return String::new();
+    };
+    fields
+        .get("method")
+        .and_then(|v| serde_json::from_str::<String>(v.get()).ok())
+        .unwrap_or_default()
+}
+
+fn batch(params: &str) -> vidcut_base::Result<Request> {
+    let RawBatch { commands, label } =
+        serde_json::from_str(params).map_err(|e| unreadable("apply", &e))?;
     let commands = commands
         .into_iter()
         .enumerate()
         .map(|(i, command)| {
-            let method = command["method"].as_str().unwrap_or_default().to_owned();
-            batched(command).map_err(|e| {
+            let raw = command.get();
+            let method = elem_method(raw);
+            batched(raw).map_err(|e| {
                 let entry = match e.code {
                     ErrorCode::NotFound => format!("entry {} ({method})", i + 1),
                     _ => format!("entry {}", i + 1),
@@ -225,8 +411,8 @@ fn batch(params: serde_json::Value) -> vidcut_base::Result<Request> {
     Ok(Request::Project(ProjectCommand::Apply { commands, label }))
 }
 
-fn batched(command: serde_json::Value) -> vidcut_base::Result<Request> {
-    let envelope = Envelope::from_json(command)?;
+fn batched(command: &str) -> vidcut_base::Result<Request> {
+    let envelope = Envelope::from_str(command)?;
     if envelope.if_rev.is_some() || envelope.dry_run {
         return Err(Error::usage(
             "put dry_run and if_rev on apply, not on its commands",
@@ -237,34 +423,55 @@ fn batched(command: serde_json::Value) -> vidcut_base::Result<Request> {
 
 impl Request {
     pub fn method(&self) -> String {
-        match serde_json::to_value(self) {
-            Ok(serde_json::Value::Object(m)) => m
-                .get("method")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            _ => String::new(),
-        }
+        self.area().method().to_string()
     }
 
     pub fn from_parts(
         method: &str,
         params: Option<serde_json::Value>,
     ) -> vidcut_base::Result<Self> {
+        match params {
+            None | Some(serde_json::Value::Null) => Self::from_str_parts(method, None),
+            Some(params) => {
+                let text =
+                    serde_json::to_string(&params).map_err(|e| Error::internal(e.to_string()))?;
+                Self::from_str_parts(method, Some(&text))
+            }
+        }
+    }
+
+    pub fn from_str_parts(method: &str, params: Option<&str>) -> vidcut_base::Result<Self> {
+        let params = params.filter(|s| s.trim() != "null").unwrap_or("{}");
+        match parse_raw_object(params).map_err(|e| unreadable(method, &e))? {
+            RawObject::NotObject => Self::from_parsed_params(method, None, params),
+            RawObject::Object(map, has_dups) => {
+                if has_dups {
+                    let rebuilt = rebuild_object(&map);
+                    Self::from_parsed_params(method, Some(&map), &rebuilt)
+                } else {
+                    Self::from_parsed_params(method, Some(&map), params)
+                }
+            }
+        }
+    }
+
+    fn from_parsed_params(
+        method: &str,
+        map: Option<&BTreeMap<Cow<'_, str>, &RawValue>>,
+        params: &str,
+    ) -> vidcut_base::Result<Self> {
         let Some(known) = method_params().get(method) else {
             return Err(Error::usage(format!(
                 "unknown method {method:?}; see `vidcut schema`"
             )));
         };
-        let params = match params {
-            None | Some(serde_json::Value::Null) => serde_json::json!({}),
-            Some(params) => params,
-        };
-        if let Some(given) = params.as_object() {
+        if let Some(given) = map {
             let unknown: Vec<&str> = given
                 .iter()
-                .filter(|(key, value)| !value.is_null() && !known.contains(key.as_str()))
-                .map(|(key, _)| key.as_str())
+                .filter(|(key, value)| {
+                    value.get().trim() != "null" && !known.contains(key.as_ref())
+                })
+                .map(|(key, _)| key.as_ref())
                 .collect();
             if !unknown.is_empty() {
                 return Err(Error::usage(format!(
@@ -273,7 +480,11 @@ impl Request {
                 )));
             }
         }
-        if let Some(n) = past_exact(&params) {
+        let mut de = serde_json::Deserializer::from_str(params);
+        let too_large = serde::de::DeserializeSeed::deserialize(PastExact, &mut de)
+            .and_then(|found| de.end().map(|()| found))
+            .map_err(|e| unreadable(method, &e))?;
+        if let Some(n) = too_large {
             return Err(Error::usage(format!(
                 "invalid params for {method}: the number {n} is too large"
             )));
@@ -281,8 +492,7 @@ impl Request {
         if method == "apply" {
             return batch(params);
         }
-        Self::parsed(serde_json::json!({ "method": method, "params": params }))
-            .map_err(|e| unreadable(method, &e))
+        Self::parsed(method, params).map_err(|e| unreadable(method, &e))
     }
 
     pub fn is_live(&self) -> bool {
@@ -303,6 +513,12 @@ impl Request {
 
     pub fn paths_mut(&mut self) -> Vec<&mut PathBuf> {
         self.area_mut().paths_mut()
+    }
+
+    pub fn clip_ids(&self) -> Vec<ClipId> {
+        let mut out = Vec::new();
+        self.area().clip_ids(&mut out);
+        out
     }
 }
 
@@ -391,51 +607,133 @@ impl Envelope {
     }
 
     pub fn from_json(value: serde_json::Value) -> vidcut_base::Result<Self> {
-        let serde_json::Value::Object(mut obj) = value else {
-            return Err(Error::usage(
-                "a request must be a JSON object with \"method\"",
-            ));
+        let text = serde_json::to_string(&value).map_err(|e| Error::internal(e.to_string()))?;
+        text.parse()
+    }
+
+    pub fn from_rpc(method: &str, params: Option<&str>) -> vidcut_base::Result<Self> {
+        Self::from_raw_parts(Some(method), params, None, None, None)
+    }
+
+    pub fn from_ipc_line(line: &str) -> (&str, Option<PathBuf>, vidcut_base::Result<Self>) {
+        let fields = match parse_raw_object(line) {
+            Ok(RawObject::Object(fields, _)) => fields,
+            Ok(RawObject::NotObject) => {
+                return (
+                    "null",
+                    None,
+                    Err(Error::usage(
+                        "a request must be a JSON object with \"method\"",
+                    )),
+                );
+            }
+            Err(e) => {
+                return ("null", None, Err(Error::usage(format!("not JSON: {e}"))));
+            }
         };
-        let method = obj
-            .remove("method")
-            .and_then(|m| m.as_str().map(str::to_string))
-            .ok_or_else(|| Error::usage("missing \"method\""))?;
-        let client = match obj.remove("client") {
-            Some(v) => Some(
-                serde_json::from_value::<Client>(v)
-                    .map_err(|e| Error::usage(format!("client: {e}")))
+        let id = fields.get("id").map_or("null", |v| v.get());
+        let project = fields
+            .get("project")
+            .and_then(|v| serde_json::from_str::<String>(v.get()).ok())
+            .map(PathBuf::from);
+        let method = fields
+            .get("method")
+            .and_then(|v| serde_json::from_str::<String>(v.get()).ok());
+        let params = fields.get("params").map(|v| v.get());
+        let client = fields.get("client").map(|v| v.get());
+        let if_rev = fields.get("if_rev").map(|v| v.get());
+        let dry_run = fields.get("dry_run").map(|v| v.get());
+        let envelope = Self::from_raw_parts(method.as_deref(), params, client, if_rev, dry_run);
+        (id, project, envelope)
+    }
+
+    fn from_raw_parts(
+        method: Option<&str>,
+        params: Option<&str>,
+        client: Option<&str>,
+        if_rev: Option<&str>,
+        dry_run: Option<&str>,
+    ) -> vidcut_base::Result<Self> {
+        let method = method.ok_or_else(|| Error::usage("missing \"method\""))?;
+        let client = match client {
+            Some(s) => Some(
+                serde_json::from_str::<Client>(s)
+                    .map_err(|e| Error::usage(format!("client: {}", strip_location(&e))))
                     .map(|c| Client::new(c.kind, c.name))?,
             ),
             None => None,
         };
-        let mut params = obj.remove("params");
-        let mut take = |key: &str| -> Option<serde_json::Value> {
-            obj.remove(key).or_else(|| {
-                params
-                    .as_mut()
-                    .and_then(|p| p.as_object_mut())
-                    .and_then(|p| p.remove(key))
-            })
+        let parse_if_rev = |s: &str| {
+            serde_json::from_str::<u64>(s)
+                .map_err(|_| Error::usage("if_rev must be a non-negative integer"))
         };
-        let if_rev = match take("if_rev") {
-            Some(v) => Some(
-                v.as_u64()
-                    .ok_or_else(|| Error::usage("if_rev must be a non-negative integer"))?,
-            ),
-            None => None,
+        let parse_dry_run = |s: &str| {
+            serde_json::from_str::<bool>(s).map_err(|_| Error::usage("dry_run must be a boolean"))
         };
-        let dry_run = match take("dry_run") {
-            Some(v) => v
-                .as_bool()
-                .ok_or_else(|| Error::usage("dry_run must be a boolean"))?,
-            None => false,
+        let mut parsed_if_rev = if_rev.map(parse_if_rev).transpose()?;
+        let mut parsed_dry_run = dry_run.map(parse_dry_run).transpose()?;
+        let params = params.filter(|s| s.trim() != "null");
+        let request = match params {
+            None => Request::from_parsed_params(method, None, "{}")?,
+            Some(params_slice) => {
+                match parse_raw_object(params_slice).map_err(|e| unreadable(method, &e))? {
+                    RawObject::NotObject => {
+                        Request::from_parsed_params(method, None, params_slice)?
+                    }
+                    RawObject::Object(mut map, has_dups) => {
+                        let mut removed = false;
+                        if parsed_if_rev.is_none()
+                            && let Some(s) = map.remove("if_rev")
+                        {
+                            parsed_if_rev = Some(parse_if_rev(s.get())?);
+                            removed = true;
+                        }
+                        if parsed_dry_run.is_none()
+                            && let Some(s) = map.remove("dry_run")
+                        {
+                            parsed_dry_run = Some(parse_dry_run(s.get())?);
+                            removed = true;
+                        }
+                        if removed || has_dups {
+                            let filtered = rebuild_object(&map);
+                            Request::from_parsed_params(method, Some(&map), &filtered)?
+                        } else {
+                            Request::from_parsed_params(method, Some(&map), params_slice)?
+                        }
+                    }
+                }
+            }
         };
         Ok(Self {
-            request: Request::from_parts(&method, params)?,
-            if_rev,
-            dry_run,
+            request,
+            if_rev: parsed_if_rev,
+            dry_run: parsed_dry_run.unwrap_or(false),
             client,
         })
+    }
+}
+
+impl FromStr for Envelope {
+    type Err = Error;
+
+    fn from_str(s: &str) -> vidcut_base::Result<Self> {
+        let fields = match parse_raw_object(s) {
+            Ok(RawObject::Object(fields, _)) => fields,
+            Ok(RawObject::NotObject) => {
+                return Err(Error::usage(
+                    "a request must be a JSON object with \"method\"",
+                ));
+            }
+            Err(e) => return Err(Error::usage(format!("not JSON: {e}"))),
+        };
+        let method = fields
+            .get("method")
+            .and_then(|v| serde_json::from_str::<String>(v.get()).ok());
+        let params = fields.get("params").map(|v| v.get());
+        let client = fields.get("client").map(|v| v.get());
+        let if_rev = fields.get("if_rev").map(|v| v.get());
+        let dry_run = fields.get("dry_run").map(|v| v.get());
+        Self::from_raw_parts(method.as_deref(), params, client, if_rev, dry_run)
     }
 }
 

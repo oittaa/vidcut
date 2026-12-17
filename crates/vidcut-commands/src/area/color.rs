@@ -5,13 +5,13 @@ use serde::{Deserialize, Serialize};
 
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
-    AlbumId, ColorGroupId, CopiedNode, Ease, EffectType, Grade, GradeKeyKind, GradeWindow, StillId,
-    TrackWay, VersionKind, WindowFind, WindowKind, WindowTrack,
+    AlbumId, ClipId, ColorGroupId, CopiedNode, Ease, EffectType, Grade, GradeKeyKind, GradeWindow,
+    StillId, TrackWay, VersionKind, WindowFind, WindowKind, WindowTrack,
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
 use crate::OneOrMany;
-use crate::area::Area;
+use crate::area::{Area, push_clip_ref, push_clip_refs, push_follow};
 use crate::types::{
     ClipRef, EffectChange, GradeAdd, GradeChange, GradeClipTarget, GradeGroupTarget,
     GradeKeysTarget, GradeMaskChange, GradeMaskTarget, GradeNodeChange, GradePalette,
@@ -1530,6 +1530,104 @@ pub enum ColorCommand {
 }
 
 impl Area for ColorCommand {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::GradeGet { .. } => "grade.get",
+            Self::GradeSet { .. } => "grade.set",
+            Self::GradeClear { .. } => "grade.clear",
+            Self::GradePrinter { .. } => "grade.printer",
+            Self::GradeAutoColor { .. } => "grade.auto_color",
+            Self::GradeQualifierPick { .. } => "grade.qualifier.pick",
+            Self::GradeAdd { .. } => "grade.add",
+            Self::GradeEffectAdd { .. } => "grade.effect.add",
+            Self::GradeEffectSet { .. } => "grade.effect.set",
+            Self::GradeEffectKey { .. } => "grade.effect.key",
+            Self::GradeEffectReset { .. } => "grade.effect.reset",
+            Self::GradeEffectRemove { .. } => "grade.effect.remove",
+            Self::GradeRemove { .. } => "grade.remove",
+            Self::GradeConnect { .. } => "grade.connect",
+            Self::GradeInputRemove { .. } => "grade.input.remove",
+            Self::GradeAlphaAdd { .. } => "grade.alpha.add",
+            Self::GradeAlphaRemove { .. } => "grade.alpha.remove",
+            Self::GradeCopy { .. } => "grade.copy",
+            Self::GradeApply { .. } => "grade.apply",
+            Self::GradePaste { .. } => "grade.paste",
+            Self::GradeShare { .. } => "grade.share",
+            Self::GradeUnshare { .. } => "grade.unshare",
+            Self::GradeSharedAdd { .. } => "grade.shared.add",
+            Self::GradeSharedDelete { .. } => "grade.shared.delete",
+            Self::GradeRipple { .. } => "grade.ripple",
+            Self::GradeAppendNode { .. } => "grade.append_node",
+            Self::GradeCleanup { .. } => "grade.cleanup",
+            Self::GradeSwap { .. } => "grade.swap",
+            Self::GradeSizingSet { .. } => "grade.sizing.set",
+            Self::GradeKeysAdd { .. } => "grade.keys.add",
+            Self::GradeKeysSet { .. } => "grade.keys.set",
+            Self::GradeKeysMove { .. } => "grade.keys.move",
+            Self::GradeKeysRemove { .. } => "grade.keys.remove",
+            Self::GradeWindowAdd { .. } => "grade.window.add",
+            Self::GradeWindowSet { .. } => "grade.window.set",
+            Self::GradeWindowConvert { .. } => "grade.window.convert",
+            Self::GradeWindowCopy { .. } => "grade.window.copy",
+            Self::GradeWindowPaste { .. } => "grade.window.paste",
+            Self::GradeWindowRemove { .. } => "grade.window.remove",
+            Self::GradeWindowTrackSet { .. } => "grade.window.track.set",
+            Self::GradeWindowMoveAdd { .. } => "grade.window.move.add",
+            Self::GradeWindowMoveRemove { .. } => "grade.window.move.remove",
+            Self::GradeWindowTrackClear { .. } => "grade.window.track.clear",
+            Self::GradeWindowTrackRun { .. } => "grade.window.track.run",
+            Self::GradeMaskClick { .. } => "grade.mask.click",
+            Self::GradeMaskPaint { .. } => "grade.mask.paint",
+            Self::GradeMaskSet { .. } => "grade.mask.set",
+            Self::GradeMaskClear { .. } => "grade.mask.clear",
+            Self::GradeMaskTrack { .. } => "grade.mask.track",
+            Self::GradeMaskRetrack { .. } => "grade.mask.retrack",
+            Self::GalleryGet {} => "gallery.get",
+            Self::GalleryGrab { .. } => "gallery.grab",
+            Self::GalleryRemove { .. } => "gallery.remove",
+            Self::GalleryMove { .. } => "gallery.move",
+            Self::GalleryExport { .. } => "gallery.export",
+            Self::GalleryImport { .. } => "gallery.import",
+            Self::GalleryAlbumList {} => "gallery.album.list",
+            Self::GalleryAlbumAdd { .. } => "gallery.album.add",
+            Self::GalleryAlbumRename { .. } => "gallery.album.rename",
+            Self::GalleryAlbumRemove { .. } => "gallery.album.remove",
+            Self::GalleryApply { .. } => "gallery.apply",
+            Self::GalleryAppend { .. } => "gallery.append",
+            Self::ColorGroupGet {} => "color_group.get",
+            Self::ColorGroupAdd { .. } => "color_group.add",
+            Self::ColorGroupAssign { .. } => "color_group.assign",
+            Self::ColorGroupUnassign { .. } => "color_group.unassign",
+            Self::ColorGroupRename { .. } => "color_group.rename",
+            Self::ColorGroupRemove { .. } => "color_group.remove",
+            Self::ColorGroupCollapse { .. } => "color_group.collapse",
+            Self::ColorGroupVersionAdd { .. } => "color_group.version.add",
+            Self::ColorGroupVersionLoad { .. } => "color_group.version.load",
+            Self::ColorGroupVersionRename { .. } => "color_group.version.rename",
+            Self::ColorGroupVersionRemove { .. } => "color_group.version.remove",
+            Self::ColorGroupVersionNext { .. } => "color_group.version.next",
+            Self::ColorGroupVersionPrevious { .. } => "color_group.version.previous",
+            Self::GradeVersionAdd { .. } => "grade.version.add",
+            Self::GradeVersionLoad { .. } => "grade.version.load",
+            Self::GradeVersionRename { .. } => "grade.version.rename",
+            Self::GradeVersionSet { .. } => "grade.version.set",
+            Self::GradeVersionRemove { .. } => "grade.version.remove",
+            Self::GradeVersionNext { .. } => "grade.version.next",
+            Self::GradeVersionPrevious { .. } => "grade.version.previous",
+            Self::GradeVersionRemoveUnused { .. } => "grade.version.remove_unused",
+            Self::GradeVersionToLocal { .. } => "grade.version.to_local",
+            Self::GradeVersionUse { .. } => "grade.version.use",
+            Self::GradeVersionCopy { .. } => "grade.version.copy",
+            Self::GalleryLabel { .. } => "gallery.label",
+            Self::GalleryMemoryList {} => "gallery.memory.list",
+            Self::GalleryMemoryLoad { .. } => "gallery.memory.load",
+            Self::GalleryMemoryApply { .. } => "gallery.memory.apply",
+            Self::GalleryMemoryCopy { .. } => "gallery.memory.copy",
+            Self::GalleryMemoryToStill { .. } => "gallery.memory.to_still",
+            Self::GalleryMemoryClear { .. } => "gallery.memory.clear",
+        }
+    }
+
     fn reads(&self) -> bool {
         matches!(
             self,
@@ -1554,6 +1652,142 @@ impl Area for ColorCommand {
                 .chain(output_lut.iter_mut().filter(|p| !p.as_os_str().is_empty()))
                 .collect(),
             _ => Vec::new(),
+        }
+    }
+
+    fn clip_ids(&self, out: &mut Vec<ClipId>) {
+        match self {
+            Self::GradeGet { target, .. }
+            | Self::GradeAdd { target, .. }
+            | Self::GradeEffectAdd { target, .. }
+            | Self::GradeEffectKey { target, .. }
+            | Self::GradeEffectReset { target, .. }
+            | Self::GradeEffectRemove { target, .. }
+            | Self::GradeRemove { target, .. }
+            | Self::GradeConnect { target, .. }
+            | Self::GradeInputRemove { target, .. }
+            | Self::GradeCopy { target, .. }
+            | Self::GradeShare { target, .. }
+            | Self::GradeSharedAdd { target, .. }
+            | Self::GradeCleanup { target, .. }
+            | Self::GradeSwap { target, .. }
+            | Self::GradeWindowAdd { target, .. }
+            | Self::GradeWindowConvert { target, .. }
+            | Self::GradeWindowCopy { target, .. }
+            | Self::GradeWindowPaste { target, .. }
+            | Self::GradeWindowRemove { target, .. } => {
+                if let Some(clip) = &target.clip {
+                    push_clip_ref(clip, out);
+                }
+            }
+            Self::GradeEffectSet { target, change, .. } => {
+                if let Some(clip) = &target.clip {
+                    push_clip_ref(clip, out);
+                }
+                if let Some(Some(mask)) = &change.mask {
+                    push_follow(&mask.follow, out);
+                }
+            }
+            Self::GradeWindowSet { target, change, .. } => {
+                if let Some(clip) = &target.clip {
+                    push_clip_ref(clip, out);
+                }
+                push_follow(&change.follow, out);
+            }
+            Self::GradeSet { target, .. }
+            | Self::GradeClear { target, .. }
+            | Self::GradePrinter { target, .. }
+            | Self::GradePaste { target, .. } => {
+                if let Some(clips) = &target.clips {
+                    push_clip_refs(clips.iter(), out);
+                }
+            }
+            Self::GradeAutoColor { target, .. } | Self::GradeQualifierPick { target, .. } => {
+                if let Some(clip) = &target.clip {
+                    push_clip_ref(clip, out);
+                }
+            }
+            Self::GradeAlphaAdd { target } | Self::GradeAlphaRemove { target } => {
+                if let Some(clip) = &target.clip {
+                    push_clip_ref(clip, out);
+                }
+            }
+            Self::GradeUnshare { target, .. }
+            | Self::GradeWindowTrackSet { target, .. }
+            | Self::GradeWindowMoveAdd { target, .. }
+            | Self::GradeWindowMoveRemove { target, .. }
+            | Self::GradeWindowTrackClear { target, .. } => {
+                if let Some(clip) = &target.clip {
+                    push_clip_ref(clip, out);
+                }
+            }
+            Self::GradeKeysAdd { target, .. }
+            | Self::GradeKeysSet { target, .. }
+            | Self::GradeKeysMove { target, .. }
+            | Self::GradeKeysRemove { target, .. } => {
+                if let Some(clip) = &target.clip {
+                    push_clip_ref(clip, out);
+                }
+            }
+            Self::GradeMaskClick { target, .. }
+            | Self::GradeMaskPaint { target, .. }
+            | Self::GradeMaskSet { target, .. }
+            | Self::GradeMaskClear { target, .. }
+            | Self::GradeMaskTrack { target, .. } => {
+                if let Some(clip) = &target.clip {
+                    push_clip_ref(clip, out);
+                }
+            }
+            Self::GradeSizingSet {
+                clip: Some(clip), ..
+            }
+            | Self::GradeWindowTrackRun {
+                clip: Some(clip), ..
+            } => push_clip_ref(clip, out),
+            Self::GradeApply { from, clips, .. } => {
+                if let Some(from) = from {
+                    push_clip_ref(from, out);
+                }
+                if let Some(clips) = clips {
+                    push_clip_refs(clips.iter(), out);
+                }
+            }
+            Self::GradeRipple { clip, clips, .. } => {
+                push_clip_ref(clip, out);
+                if let Some(clips) = clips {
+                    push_clip_refs(clips.iter(), out);
+                }
+            }
+            Self::GradeAppendNode { clip, clips, .. } => {
+                push_clip_ref(clip, out);
+                push_clip_refs(clips.iter(), out);
+            }
+            Self::GalleryApply {
+                clips: Some(clips), ..
+            }
+            | Self::GalleryAppend {
+                clips: Some(clips), ..
+            }
+            | Self::GalleryMemoryLoad {
+                clips: Some(clips), ..
+            }
+            | Self::GalleryMemoryApply {
+                clips: Some(clips), ..
+            } => push_clip_refs(clips.iter(), out),
+            Self::ColorGroupAdd { clips, .. }
+            | Self::ColorGroupAssign { clips, .. }
+            | Self::ColorGroupUnassign { clips }
+            | Self::ColorGroupCollapse { clips }
+            | Self::GradeVersionAdd { clips, .. }
+            | Self::GradeVersionLoad { clips, .. }
+            | Self::GradeVersionRename { clips, .. }
+            | Self::GradeVersionSet { clips, .. }
+            | Self::GradeVersionRemove { clips, .. }
+            | Self::GradeVersionNext { clips }
+            | Self::GradeVersionPrevious { clips }
+            | Self::GradeVersionRemoveUnused { clips }
+            | Self::GradeVersionToLocal { clips, .. } => push_clip_refs(clips.iter(), out),
+            _ => {}
         }
     }
 }

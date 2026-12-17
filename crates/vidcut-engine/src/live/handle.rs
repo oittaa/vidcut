@@ -46,19 +46,12 @@ impl Handle {
         match Envelope::from_json(json!({ "method": method, "params": params })) {
             Ok(e) => self.send_from(e, drag, reply),
             Err(e) => {
-                let _ = self.tx.send(Msg::TaskDone {
-                    job: Job {
-                        started: std::time::Instant::now(),
-                        method: method.into(),
-                        params,
-                        origin: Origin::Gui { drag },
-                        reply,
-                        rev: None,
-                        dry_run: false,
-                        said: None,
-                        notes: Vec::new(),
-                    },
-                    result: Err(e),
+                let _ = self.tx.send(Msg::Rejected {
+                    started: std::time::Instant::now(),
+                    method: method.into(),
+                    origin: Origin::Gui { drag },
+                    reply,
+                    error: e,
                 });
             }
         }

@@ -3,13 +3,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::{Value, json};
-use vidcut_base::{Error, Result};
+use serde::Serialize;
+use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{Envelope, Response};
 
 use super::transport::{Listener, Stream};
 
-type Handler = dyn Fn(Envelope, Option<PathBuf>, &mut dyn FnMut(Option<Value>) -> bool) -> Result<Response>
+type Handler = dyn Fn(
+        Envelope,
+        Option<PathBuf>,
+        &mut dyn FnMut(Option<serde_json::Value>) -> bool,
+    ) -> Result<Response>
     + Send
     + Sync;
 
@@ -52,7 +56,7 @@ fn start_limited(path: &Path, handler: Arc<Handler>, limits: Limits) -> std::io:
                         "this vidcut GUI is serving {} connections already; try again later",
                         limits.connections
                     ));
-                    let _ = send(&mut stream, &failure(Value::Null, &e));
+                    let _ = write_failure(&mut stream, "null", &e);
                     continue;
                 }
                 let slot = Slot::take(&open);
@@ -86,8 +90,64 @@ impl Drop for Slot {
     }
 }
 
-fn failure(id: Value, e: &Error) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "error": super::error_json(e) })
+#[derive(Serialize)]
+struct ErrorData {
+    code: ErrorCode,
+}
+
+#[derive(Serialize)]
+struct RpcError<'a> {
+    code: i32,
+    data: ErrorData,
+    message: &'a str,
+}
+
+#[derive(Serialize)]
+struct ProgressMessage<'a> {
+    jsonrpc: &'static str,
+    method: &'static str,
+    params: &'a serde_json::Value,
+}
+
+fn write_line(writer: &mut Stream, mut line: Vec<u8>) -> std::io::Result<()> {
+    line.push(b'\n');
+    writer.write_all(&line)?;
+    writer.flush()
+}
+
+fn write_failure(writer: &mut Stream, id: &str, e: &Error) -> std::io::Result<()> {
+    let mut line = Vec::new();
+    line.extend_from_slice(br#"{"error":"#);
+    let err = RpcError {
+        code: e.code.exit_code(),
+        data: ErrorData { code: e.code },
+        message: &e.message,
+    };
+    serde_json::to_writer(&mut line, &err).map_err(std::io::Error::other)?;
+    line.extend_from_slice(br#","id":"#);
+    line.extend_from_slice(id.as_bytes());
+    line.extend_from_slice(br#","jsonrpc":"2.0"}"#);
+    write_line(writer, line)
+}
+
+fn write_result(writer: &mut Stream, id: &str, response: &Response) -> std::io::Result<()> {
+    let mut line = Vec::new();
+    line.extend_from_slice(br#"{"id":"#);
+    line.extend_from_slice(id.as_bytes());
+    line.extend_from_slice(br#","jsonrpc":"2.0","result":"#);
+    serde_json::to_writer(&mut line, response).map_err(std::io::Error::other)?;
+    line.push(b'}');
+    write_line(writer, line)
+}
+
+fn write_progress(writer: &mut Stream, params: &serde_json::Value) -> std::io::Result<()> {
+    let msg = ProgressMessage {
+        jsonrpc: "2.0",
+        method: "progress",
+        params,
+    };
+    let line = serde_json::to_vec(&msg).map_err(std::io::Error::other)?;
+    write_line(writer, line)
 }
 
 fn serve(stream: Stream, handler: &Handler, max_line: u64) {
@@ -106,12 +166,12 @@ fn serve(stream: Stream, handler: &Handler, max_line: u64) {
         let content = buf.strip_suffix(b"\n").unwrap_or(&buf);
         if content.len() as u64 > max_line {
             let e = Error::usage(format!("a request is limited to {max_line} bytes"));
-            let _ = send(&mut writer, &failure(Value::Null, &e));
+            let _ = write_failure(&mut writer, "null", &e);
             return;
         }
         let Ok(line) = std::str::from_utf8(content) else {
             let e = Error::usage("a request must be UTF-8 JSON");
-            if send(&mut writer, &failure(Value::Null, &e)).is_err() {
+            if write_failure(&mut writer, "null", &e).is_err() {
                 return;
             }
             continue;
@@ -120,53 +180,34 @@ fn serve(stream: Stream, handler: &Handler, max_line: u64) {
             continue;
         }
         let (id, outcome) = answer(line, handler, &mut writer);
-        let reply = match outcome {
-            Ok(response) => json!({ "jsonrpc": "2.0", "id": id, "result": response }),
-            Err(e) => failure(id, &e),
+        let sent = match outcome {
+            Ok(response) => write_result(&mut writer, id, &response),
+            Err(e) => write_failure(&mut writer, id, &e),
         };
-        if send(&mut writer, &reply).is_err() {
+        if sent.is_err() {
             return;
         }
     }
 }
 
-fn send(writer: &mut Stream, v: &Value) -> std::io::Result<()> {
-    let mut line = v.to_string();
-    line.push('\n');
-    writer.write_all(line.as_bytes())?;
-    writer.flush()
-}
-
-fn answer(line: &str, handler: &Handler, writer: &mut Stream) -> (Value, Result<Response>) {
-    let v: Value = match serde_json::from_str(line) {
-        Ok(v) => v,
-        Err(e) => return (Value::Null, Err(Error::usage(format!("not JSON: {e}")))),
-    };
-    let id = v.get("id").cloned().unwrap_or(Value::Null);
-    let project = v.get("project").and_then(Value::as_str).map(PathBuf::from);
-    let mut request = json!({ "method": v.get("method").cloned().unwrap_or(Value::Null) });
-    if let Some(p) = v.get("params") {
-        request["params"] = p.clone();
-    }
-    if let Some(c) = v.get("client") {
-        request["client"] = c.clone();
-    }
-    let envelope = match Envelope::from_json(request) {
+fn answer<'a>(
+    line: &'a str,
+    handler: &Handler,
+    writer: &mut Stream,
+) -> (&'a str, Result<Response>) {
+    let (id, project, envelope) = Envelope::from_ipc_line(line);
+    let envelope = match envelope {
         Ok(e) => e,
         Err(e) => return (id, Err(e)),
     };
-    let mut progress = |params: Option<Value>| {
+    let mut progress = |params: Option<serde_json::Value>| {
         if writer.peer_gone() {
             return false;
         }
         let Some(params) = params else {
             return true;
         };
-        send(
-            writer,
-            &json!({ "jsonrpc": "2.0", "method": "progress", "params": params }),
-        )
-        .is_ok()
+        write_progress(writer, &params).is_ok()
     };
     (id, handler(envelope, project, &mut progress))
 }

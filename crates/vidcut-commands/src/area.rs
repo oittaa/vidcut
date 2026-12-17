@@ -14,7 +14,9 @@ use std::path::PathBuf;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Value, from_value};
+use serde_json::Value;
+
+use vidcut_project::model::ClipId;
 
 pub use color::ColorCommand;
 pub use edit::EditCommand;
@@ -28,6 +30,8 @@ pub use timeline::TimelineCommand;
 pub use window::WindowCommand;
 
 pub(crate) trait Area {
+    fn method(&self) -> &'static str;
+
     fn is_live(&self) -> bool {
         false
     }
@@ -42,6 +46,115 @@ pub(crate) trait Area {
 
     fn paths_mut(&mut self) -> Vec<&mut PathBuf> {
         Vec::new()
+    }
+
+    fn clip_ids(&self, _out: &mut Vec<ClipId>) {}
+}
+
+pub(crate) fn push_clip_ref(clip: &crate::types::ClipRef, out: &mut Vec<ClipId>) {
+    if let crate::types::ClipRef::Id(id) = clip {
+        out.push(*id);
+    }
+}
+
+pub(crate) fn push_clip_refs<'a>(
+    clips: impl IntoIterator<Item = &'a crate::types::ClipRef>,
+    out: &mut Vec<ClipId>,
+) {
+    for clip in clips {
+        push_clip_ref(clip, out);
+    }
+}
+
+pub(crate) fn push_holder_ref(holder: &crate::types::HolderRef, out: &mut Vec<ClipId>) {
+    if let crate::types::HolderRef::Clip(clip) = holder {
+        push_clip_ref(clip, out);
+    }
+}
+
+pub(crate) fn push_holder_refs<'a>(
+    holders: impl IntoIterator<Item = &'a crate::types::HolderRef>,
+    out: &mut Vec<ClipId>,
+) {
+    for holder in holders {
+        push_holder_ref(holder, out);
+    }
+}
+
+pub(crate) fn push_follow(
+    follow: &Option<Option<Box<crate::types::PathFollowSet>>>,
+    out: &mut Vec<ClipId>,
+) {
+    if let Some(Some(f)) = follow
+        && let Some(clip) = &f.clip
+    {
+        push_clip_ref(clip, out);
+    }
+}
+
+struct TaggedDeserializer<'de> {
+    method: &'de str,
+    params: &'de str,
+}
+
+impl<'de> Deserializer<'de> for TaggedDeserializer<'de> {
+    type Error = serde_json::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_map(TaggedMap {
+            method: self.method,
+            params: self.params,
+            step: 0,
+        })
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+struct TaggedMap<'de> {
+    method: &'de str,
+    params: &'de str,
+    step: u8,
+}
+
+impl<'de> serde::de::MapAccess<'de> for TaggedMap<'de> {
+    type Error = serde_json::Error;
+
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, Self::Error> {
+        let key = match self.step {
+            0 => "method",
+            1 => "params",
+            _ => return Ok(None),
+        };
+        self.step += 1;
+        seed.deserialize(serde::de::value::StrDeserializer::new(key))
+            .map(Some)
+    }
+
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, Self::Error> {
+        match self.step {
+            1 => seed.deserialize(serde::de::value::StrDeserializer::new(self.method)),
+            2 => {
+                let mut de = serde_json::Deserializer::from_str(self.params);
+                let value = seed.deserialize(&mut de)?;
+                de.end()?;
+                Ok(value)
+            }
+            _ => Err(serde::de::Error::custom("unexpected map value")),
+        }
     }
 }
 
@@ -61,27 +174,27 @@ pub enum Request {
 }
 
 impl Request {
-    pub(crate) fn parsed(request: Value) -> serde_json::Result<Self> {
-        let method = request["method"].as_str().unwrap_or_default();
+    pub(crate) fn parsed(method: &str, params: &str) -> serde_json::Result<Self> {
         let word = method.split('.').next().unwrap_or_default();
+        let de = TaggedDeserializer { method, params };
         Ok(match word {
             "media" | "bins" | "proxy" | "pool" | "storyboard" | "analyze" | "raw" | "voices" => {
-                Self::Media(from_value(request)?)
+                Self::Media(MediaCommand::deserialize(de)?)
             }
             "timeline" | "track" | "marks" | "markers" | "tape" | "index" | "selection"
-            | "multicam" => Self::Timeline(from_value(request)?),
+            | "multicam" => Self::Timeline(TimelineCommand::deserialize(de)?),
             "edit" | "insert" | "take" | "compound" | "clip" | "speed" | "adjustment" => {
-                Self::Edit(from_value(request)?)
+                Self::Edit(EditCommand::deserialize(de)?)
             }
             "picture" | "motion" | "keyframes" | "comp" | "effects" | "titles" | "generators"
-            | "plugins" | "looks" => Self::Picture(from_value(request)?),
-            "grade" | "gallery" | "color_group" => Self::Color(from_value(request)?),
+            | "plugins" | "looks" => Self::Picture(PictureCommand::deserialize(de)?),
+            "grade" | "gallery" | "color_group" => Self::Color(ColorCommand::deserialize(de)?),
             "automation" | "bus" | "send" | "vca" | "mixer" | "loudness" | "dynamics"
-            | "speakers" => Self::Sound(from_value(request)?),
-            "subtitles" => Self::Subtitles(from_value(request)?),
-            "gui" | "viewer" | "player" | "frame" => Self::Window(from_value(request)?),
-            "render" | "export" | "jobs" => Self::Export(from_value(request)?),
-            _ => Self::Project(from_value(request)?),
+            | "speakers" => Self::Sound(SoundCommand::deserialize(de)?),
+            "subtitles" => Self::Subtitles(SubtitlesCommand::deserialize(de)?),
+            "gui" | "viewer" | "player" | "frame" => Self::Window(WindowCommand::deserialize(de)?),
+            "render" | "export" | "jobs" => Self::Export(ExportCommand::deserialize(de)?),
+            _ => Self::Project(ProjectCommand::deserialize(de)?),
         })
     }
 
@@ -135,7 +248,18 @@ impl Serialize for Request {
 
 impl<'de> Deserialize<'de> for Request {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        Self::parsed(Value::deserialize(d)?).map_err(serde::de::Error::custom)
+        let mut value = Value::deserialize(d)?;
+        let Some(obj) = value.as_object_mut() else {
+            return Err(serde::de::Error::custom("expected request object"));
+        };
+        let method = obj
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let params = obj.remove("params").unwrap_or(Value::Null);
+        let params = serde_json::to_string(&params).map_err(serde::de::Error::custom)?;
+        Self::parsed(&method, &params).map_err(serde::de::Error::custom)
     }
 }
 

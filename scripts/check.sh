@@ -613,6 +613,111 @@ if [[ -n "$open_values" ]]; then
   exit 1
 fi
 
+step "Request::method uses no serde_json"
+method_json=$(
+  LC_ALL=C awk '
+    /^impl Request \{/ { in_impl = 1; next }
+    in_impl && /^\}/ { in_impl = 0 }
+    in_impl && /^    pub fn method\(/ { in_fn = 1; seen = 1 }
+    in_fn && /serde_json/ { printf "%s:%d:%s\n", FILENAME, FNR, $0 }
+    in_fn && /^    \}/ { in_fn = 0 }
+    END { if (!seen) printf "%s: missing Request::method\n", FILENAME }
+  ' crates/vidcut-commands/src/protocol.rs
+)
+if [[ -n "$method_json" ]]; then
+  echo "Request::method must not use serde_json:" >&2
+  printf '%s\n' "$method_json" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "command method names match serde renames"
+method_names_err=$(
+  LC_ALL=C awk '
+    FNR == 1 { pending = ""; in_method = 0; arm = "" }
+    /^    #\[serde\(rename = "/ {
+      split($0, p, "\"")
+      pending = p[2]
+      next
+    }
+    pending != "" && /^    [A-Z][A-Za-z0-9_]*/ {
+      v = $0
+      sub(/^    /, "", v)
+      sub(/[^A-Za-z0-9_].*/, "", v)
+      renames[FILENAME ":" v] = pending
+      pending = ""
+      next
+    }
+    pending != "" && !/^    #/ { pending = "" }
+    /^    fn method\(&self\) -> &\047static str \{/ { in_method = 1; seen++; next }
+    in_method && /^    \}/ { in_method = 0; arm = ""; next }
+    in_method {
+      arm = arm " " $0
+      if (arm ~ /=>[ \t]*"[^"]+"/ && match(arm, /Self::[A-Za-z0-9_]+/)) {
+        v = substr(arm, RSTART + 6, RLENGTH - 6)
+        m = arm
+        sub(/.*=>[ \t]*"/, "", m)
+        sub(/".*/, "", m)
+        methods[FILENAME ":" v] = m
+        arm = ""
+      }
+    }
+    END {
+      count = 0
+      for (k in renames) {
+        count++
+        if (!(k in methods)) printf "%s: missing method() arm for %s\n", k, renames[k]
+        else if (methods[k] != renames[k]) printf "%s: rename=%s method=%s\n", k, renames[k], methods[k]
+      }
+      for (k in methods) {
+        if (!(k in renames)) printf "%s: extra method() arm %s\n", k, methods[k]
+      }
+      if (count == 0 || seen == 0) printf "no area method() implementations checked\n"
+    }
+  ' crates/vidcut-commands/src/area/*.rs
+)
+if [[ -n "$method_names_err" ]]; then
+  echo "Area::method() mismatch with #[serde(rename)]:" >&2
+  printf '%s\n' "$method_names_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "IPC server reads commands without serde_json::Value"
+ipc_value=$(
+  LC_ALL=C awk '
+    FILENAME ~ /server[.]rs$/ {
+      if (/^fn answer[<(]/) { in_answer = 1; seen_answer = 1 }
+      if (in_answer && /^\}/) { in_answer = 0 }
+      if (/(^|[^A-Za-z0-9_])(from_json|serde_json::from_[a-z_]+|from_str|from_slice|from_reader)[ \t]*\(|(^|[^A-Za-z0-9_])json!/) {
+        printf "%s:%d:%s\n", FILENAME, FNR, $0
+        next
+      }
+      if (in_answer && /(^|[^A-Za-z0-9_])Value([^A-Za-z0-9_]|$)/ && !/Option<(serde_json::)?Value>/) {
+        printf "%s:%d:%s\n", FILENAME, FNR, $0
+      }
+      next
+    }
+    /^    pub fn (from_ipc_line|from_rpc|from_str_parts)\(/ || /^    fn (from_raw_parts|from_parsed_params|from_str)\(/ || /^fn (batch|batched)\(/ {
+      in_reader = $0
+      if ($0 ~ /from_ipc_line/) seen_ipc = 1
+      if ($0 ~ /from_rpc/) seen_rpc = 1
+    }
+    in_reader != "" && (/^    \}$/ || /^\}$/) { in_reader = "" }
+    in_reader != "" && /(^|[^A-Za-z0-9_])(Value|from_json|from_value)([^A-Za-z0-9_]|$)/ {
+      printf "%s:%d:%s\n", FILENAME, FNR, $0
+    }
+    END {
+      if (!seen_answer) printf "crates/vidcut-engine/src/ipc/server.rs: missing fn answer\n"
+      if (!seen_ipc) printf "crates/vidcut-commands/src/protocol.rs: missing from_ipc_line\n"
+      if (!seen_rpc) printf "crates/vidcut-commands/src/protocol.rs: missing from_rpc\n"
+    }
+  ' crates/vidcut-engine/src/ipc/server.rs crates/vidcut-commands/src/protocol.rs
+)
+if [[ -n "$ipc_value" ]]; then
+  echo "IPC server must not read commands into serde_json::Value:" >&2
+  printf '%s\n' "$ipc_value" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "docs: names and links"
 scripts/check-docs.sh
 

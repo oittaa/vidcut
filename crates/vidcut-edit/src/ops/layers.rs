@@ -330,19 +330,6 @@ pub struct Swapped {
     transitions: Transitions,
 }
 
-const CLIP_KEYS: [&str; 5] = ["clip", "clips", "from", "onto", "thumbnails"];
-
-fn strings<'a>(v: &'a serde_json::Value, named: bool, out: &mut Vec<&'a str>) {
-    match v {
-        serde_json::Value::String(s) if named => out.push(s),
-        serde_json::Value::Array(a) => a.iter().for_each(|x| strings(x, named, out)),
-        serde_json::Value::Object(o) => {
-            (o.iter()).for_each(|(k, x)| strings(x, CLIP_KEYS.contains(&k.as_str()), out))
-        }
-        _ => {}
-    }
-}
-
 fn mixed() -> Error {
     Error::usage("give the clips of one layer of a track at a time")
 }
@@ -374,16 +361,11 @@ pub fn swap_in(p: &mut Project, sheet_id: &SheetId, request: &Request) -> Result
     {
         return Ok(None);
     }
-    let Ok(v) = serde_json::to_value(request) else {
-        return Ok(None);
-    };
-    let mut named = Vec::new();
-    strings(&v, false, &mut named);
-    let wanted: HashSet<&str> = named.iter().copied().collect();
+    let wanted: HashSet<ClipId> = request.clip_ids().into_iter().collect();
     let (mut found, mut bottom) = (None, HashSet::new());
     for (ti, t) in p.tracks(sheet_id).iter().enumerate() {
         for c in t.every_clip() {
-            if !wanted.contains(c.id.to_string().as_str()) {
+            if !wanted.contains(&c.id) {
                 continue;
             }
             if let Some((k, _)) = t.layer_of(c.id) {
