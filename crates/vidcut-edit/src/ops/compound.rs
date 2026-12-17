@@ -1130,52 +1130,18 @@ pub fn restore_copied(
         let k = p.played(id).expect("added above");
         let fps = k.sheet().fps;
         for c in k.sheet().tracks.every_clip() {
-            if let Some(cid) = c.compound() {
-                let child = p
-                    .played(cid)
-                    .ok_or_else(|| Error::invalid(format!("{}: unknown compound {cid}", c.id)))?;
-                let frames = child.frames(p);
-                if frames <= 0 {
-                    return Err(Error::invalid(format!(
-                        "{}: compound {cid} has no frames",
-                        c.id
-                    )));
-                }
-                let h = c.heard();
-                let play = vidcut_project::pace::ClipPlay::new(
-                    h.source_in,
-                    h.phase,
-                    h.pace(),
-                    child.sheet().fps.over(fps),
-                );
-                if !play.fits_clamped(c.duration, frames as f64) {
-                    let (lo, hi) = play.shown_range(c.duration, None);
-                    return Err(Error::invalid(format!(
-                        "{}: compound {cid} has frames 0..{frames}, not {lo}..{hi}",
-                        c.id
-                    )));
-                }
-            } else if !c.is_block() {
-                let Some(m) = p.clip_media(&c) else {
-                    return Err(Error::not_found(format!(
-                        "no media {} in this project",
-                        c.media().map(|m| m.to_string()).unwrap_or_default()
-                    )));
-                };
-                if !m.is_still() {
-                    let (_, limit) = p.media_limit_at(m, fps);
-                    let have_end = limit.ceil() as i64;
-                    let h = c.heard();
-                    let play = p.clip_play_at(&h, fps);
-                    if !play.fits_clamped(h.duration, limit) {
-                        let (lo, hi) = play.shown_range(h.duration, None);
-                        return Err(Error::invalid(format!(
-                            "{}: {} has frames 0..{have_end}, not {lo}..{hi}",
-                            c.id, m.id
-                        )));
-                    }
-                }
+            if let Some(cid) = c.compound()
+                && p.played(cid).is_none()
+            {
+                return Err(Error::invalid(format!("{}: unknown compound {cid}", c.id)));
             }
+            if !c.is_block() && p.clip_media(&c).is_none() {
+                return Err(Error::not_found(format!(
+                    "no media {} in this project",
+                    c.media().map(|m| m.to_string()).unwrap_or_default()
+                )));
+            }
+            vidcut_project::lookup::check_pasted_at(p, &c, fps)?;
         }
     }
     let mut state = HashMap::new();

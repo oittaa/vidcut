@@ -224,6 +224,7 @@ pub(super) fn in_media(p: &Project, old: &Clip, n: Timed, how: &str) -> Result<T
 }
 
 fn around(p: &Project, old: &Clip, mut n: Timed, at: i64, how: &str) -> Result<Timed> {
+    p.hold_inside(&mut n);
     if check_trimmed(p, old, &n).is_ok() {
         return Ok(n);
     }

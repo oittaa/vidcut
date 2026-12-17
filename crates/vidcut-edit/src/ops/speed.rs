@@ -301,7 +301,7 @@ pub fn set(
         let c = &under(p, sheet_id, c.id, t)?;
         match has_keys(c) {
             true => section_speed_edit(p, c.view(), t, speed, fit),
-            false => plain_speed_edit(p, c.view(), speed, fit, Some(t)),
+            false => plain_speed_edit(c.view(), speed, fit, Some(t)),
         }
     };
     repace(p, sheet_id, ids, fit, edit, |_, _| {})
@@ -309,40 +309,13 @@ pub fn set(
 
 fn freeze_edit(c: Timed<&Clip>, t: i64, hold: i64, fit: Refit) -> Timed {
     let (mut map, skip) = sections(&c);
-    let mut u = skip + t - c.start;
-    if map[index(&map, u)].speed < 0.0 {
-        if t == c.start {
-            let next = split(&mut map, skip + 1);
-            let from = map[next].from;
-            for x in &mut map[..next] {
-                x.at -= 1;
-            }
-            for x in &mut map[next..] {
-                x.at += hold;
-            }
-            map[next].ease = None;
-            map.insert(
-                next,
-                Section {
-                    at: skip,
-                    from,
-                    speed: 0.0,
-                    ease: None,
-                },
-            );
-            let mut n = with(c, map, skip);
-            if fit != Refit::Keep {
-                n.duration += hold;
-            }
-            return n;
-        }
-        u += 1;
-    }
+    let u = skip + t - c.start;
+    let held = c.play().frame_pos(t - c.start) - anchor(&c);
     let i = split(&mut map, u);
     let s = map[i];
     map[i] = Section {
         at: u,
-        from: s.from,
+        from: held,
         speed: 0.0,
         ease: None,
     };
@@ -374,36 +347,17 @@ pub fn freeze(
 ) -> Result<()> {
     let fit = Refit::of(p, ripple, across);
     let hold = (2.0 * p.fps().as_f64()).round() as i64;
-    let mut rest = Vec::new();
-    let mut tail_back = Vec::new();
-    for id in speed_leads(p, sheet_id, ids) {
-        let is_tail_back = fit == Refit::Keep
-            && p.clip(sheet_id, id)
-                .is_some_and(|c| t > c.start && t == c.end() - 1 && c.speed_at(t) < 0.0);
-        if is_tail_back {
-            tail_back.push(id);
-        } else {
-            rest.push(id);
-        }
-    }
-    if !rest.is_empty() || tail_back.is_empty() {
-        let edit = |p: &Project, c: Timed<&Clip>| {
-            let n = freeze_edit(under(p, sheet_id, c.id, t)?.view(), t, hold, fit);
-            Ok((n, "with a freeze frame".into()))
-        };
-        repace(p, sheet_id, &rest, fit, edit, |_, _| {})?;
-    }
-    for id in tail_back {
-        let c = under(p, sheet_id, id, t)?;
-        freeze_from(p, sheet_id, c.view(), t)?;
-    }
-    Ok(())
+    let edit = |p: &Project, c: Timed<&Clip>| {
+        let n = freeze_edit(under(p, sheet_id, c.id, t)?.view(), t, hold, fit);
+        Ok((n, "with a freeze frame".into()))
+    };
+    repace(p, sheet_id, ids, fit, edit, |_, _| {})
 }
 
 fn turned(p: &Project, c: Timed<&Clip>, t: i64) -> Result<(Timed, String)> {
     let speed = -c.speed_at(t);
     if !has_keys(&c) {
-        return plain_speed_edit(p, c, speed, Refit::Keep, Some(t));
+        return plain_speed_edit(c, speed, Refit::Keep, Some(t));
     }
     let (mut map, skip) = sections(&c);
     let i = index(&map, skip + t - c.start);

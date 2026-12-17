@@ -292,10 +292,14 @@ impl ClipPlay {
         at_rate(self.exact_pos(k), self.per_frame)
     }
 
-    pub fn frame_pos(&self, k: i64) -> f64 {
+    pub fn frame_span(&self, k: i64) -> (f64, f64) {
         let a = self.exact_media_pos(k as f64);
         let b = self.exact_media_pos((k + 1) as f64);
-        a.min(b)
+        (a.min(b), a.max(b))
+    }
+
+    pub fn frame_pos(&self, k: i64) -> f64 {
+        self.frame_span(k).0
     }
 
     pub fn raw_media_frame(&self, k: i64) -> i64 {
@@ -313,58 +317,44 @@ impl ClipPlay {
         self.exact_pos(k) / fps.as_f64() * sample_rate as f64
     }
 
+    pub(crate) fn far_frames(&self, duration: i64) -> Vec<i64> {
+        match self.pace.map.len() {
+            1 => vec![0, duration - 1],
+            _ => (0..duration).collect(),
+        }
+    }
+
     pub fn frame_overlaps(&self, k: i64, limit: f64) -> bool {
-        if limit <= TIME_EPS {
-            return false;
-        }
-        let a = self.exact_media_pos(k as f64);
-        let b = self.exact_media_pos((k + 1) as f64);
-        let (lo, hi) = (a.min(b), a.max(b));
-        if (hi - lo).abs() <= TIME_EPS {
-            return lo >= -TIME_EPS && lo < limit - TIME_EPS;
-        }
-        hi > TIME_EPS && lo < limit - TIME_EPS
+        let (lo, hi) = self.frame_span(k);
+        overlaps(lo, hi, limit)
     }
 
-    pub fn fits_source(&self, duration: i64, limit: f64) -> bool {
+    pub fn span(&self, duration: i64) -> (f64, f64) {
+        if duration <= 0 {
+            let at = self.exact_media_pos(0.0);
+            return (at, at);
+        }
+        let ends = self
+            .far_frames(duration)
+            .into_iter()
+            .map(|k| self.frame_span(k));
+        ends.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, b)| {
+            (lo.min(a), hi.max(b))
+        })
+    }
+
+    pub fn fits(&self, duration: i64, limit: f64, fit: Fit) -> bool {
         if duration <= 0 {
             return true;
         }
-        if limit <= TIME_EPS {
-            return false;
-        }
-        if self.pace.map.len() == 1 {
-            return self.frame_overlaps(0, limit) && self.frame_overlaps(duration - 1, limit);
-        }
-        (0..duration).all(|k| self.frame_overlaps(k, limit))
-    }
-
-    pub fn fits_clamped(&self, duration: i64, limit: f64) -> bool {
-        if duration <= 0 {
-            return true;
-        }
-        if limit <= TIME_EPS {
-            return false;
-        }
-        let (mut span_lo, mut span_hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        let mut expand = |k: i64| {
-            let a = self.exact_media_pos(k as f64);
-            let b = self.exact_media_pos((k + 1) as f64);
-            span_lo = span_lo.min(a.min(b));
-            span_hi = span_hi.max(a.max(b));
-        };
-        if self.pace.map.len() == 1 {
-            expand(0);
-            expand(duration - 1);
-        } else {
-            for k in 0..duration {
-                expand(k);
+        match fit {
+            Fit::Every => {
+                (self.far_frames(duration).into_iter()).all(|k| self.frame_overlaps(k, limit))
             }
-        }
-        if span_hi - span_lo <= TIME_EPS {
-            span_lo >= -TIME_EPS && span_lo < limit - TIME_EPS
-        } else {
-            span_hi > TIME_EPS && span_lo < limit - TIME_EPS
+            Fit::Part => {
+                let (lo, hi) = self.span(duration);
+                overlaps(lo, hi, limit)
+            }
         }
     }
 
@@ -436,20 +426,38 @@ impl ClipPlay {
             Some(n) => self.media_frame(k, n),
             None => self.raw_media_frame(k),
         };
-        if self.pace.map.len() == 1 {
-            let a = map_k(0);
-            let b = map_k(duration - 1);
-            return (a.min(b), a.max(b) + 1);
-        }
-        let mut lo = i64::MAX;
-        let mut hi = i64::MIN;
-        for k in 0..duration {
-            let f = map_k(k);
-            lo = lo.min(f);
-            hi = hi.max(f);
-        }
+        let shown = self.far_frames(duration).into_iter().map(map_k);
+        let (lo, hi) = shown.fold((i64::MAX, i64::MIN), |(lo, hi), f| (lo.min(f), hi.max(f)));
         (lo, hi + 1)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    Every,
+    Part,
+}
+
+fn overlaps(lo: f64, hi: f64, limit: f64) -> bool {
+    if limit <= TIME_EPS {
+        return false;
+    }
+    match hi - lo <= TIME_EPS {
+        true => lo >= -TIME_EPS && lo < limit - TIME_EPS,
+        false => hi > TIME_EPS && lo < limit - TIME_EPS,
+    }
+}
+
+pub fn held_inside(pos: f64, per_frame: Rational, limit: f64) -> f64 {
+    let media = at_rate(pos, per_frame);
+    if limit <= TIME_EPS || overlaps(media, media, limit) {
+        return pos;
+    }
+    let frame = match media < 0.0 {
+        true => 0.0,
+        false => (limit - TIME_EPS).floor().max(0.0),
+    };
+    at_rate(frame, Rational::ONE.over(per_frame))
 }
 
 #[derive(Clone, Copy)]

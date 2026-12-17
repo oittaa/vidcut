@@ -3154,7 +3154,6 @@ impl Refit {
 }
 
 pub(super) fn plain_speed_edit(
-    p: &Project,
     c: Timed<&Clip>,
     speed: f64,
     fit: Refit,
@@ -3176,24 +3175,7 @@ pub(super) fn plain_speed_edit(
         let k = at
             .filter(|&t| c.start <= t && t < c.end())
             .map_or(0, |t| t - c.start);
-        let mut pos = c.play().frame_pos(k);
-        if !p.clip_media(&c).is_some_and(Media::is_still)
-            && let Some((_, limit)) = p.source_limit_at(&c, p.fps())
-            && limit > vidcut_project::pace::TIME_EPS
-        {
-            let play = vidcut_project::pace::ClipPlay::of(p, &c);
-            let media_pos = play.frame_pos(k);
-            if media_pos < 0.0 {
-                pos = 0.0;
-            } else if media_pos >= limit - vidcut_project::pace::TIME_EPS {
-                let last = (limit - vidcut_project::pace::TIME_EPS).floor().max(0.0);
-                pos = vidcut_project::pace::at_rate(
-                    last,
-                    vidcut_project::time::Rational::ONE.over(play.per_frame),
-                );
-            }
-        }
-        n.set_source_pos(pos);
+        n.set_source_pos(c.play().frame_pos(k));
     } else {
         let (a, b) = (c.sound_at(c.start as f64), c.sound_at(c.end() as f64));
         let from = match speed < 0.0 {
@@ -3232,7 +3214,7 @@ pub fn change_speed(
             "{id} has no source media: it has no speed to change"
         )));
     }
-    let edit = |p: &Project, c: Timed<&Clip>| plain_speed_edit(p, c, speed, fit, at);
+    let edit = |_: &Project, c: Timed<&Clip>| plain_speed_edit(c, speed, fit, at);
     repace(p, sheet_id, &leads, fit, edit, |old, new| {
         if timing == KeyTiming::Stretch && speed != 0.0 && !old.is_frozen() {
             stretch_picture_keys(old, new, speed);
@@ -4246,8 +4228,8 @@ pub fn set_subclip_limits(
                 vidcut_project::pace::split_source_pos(c.source_pos() + delta);
             let old_play = vidcut_project::pace::ClipPlay::new(c.source_in, c.phase, c.pace(), per);
             let new_play = vidcut_project::pace::ClipPlay::new(new_in, new_phase, c.pace(), per);
-            (old_play.fits_clamped(c.duration, old_limit)
-                && !new_play.fits_clamped(c.duration, new_limit))
+            (old_play.fits(c.duration, old_limit, vidcut_project::pace::Fit::Part)
+                && !new_play.fits(c.duration, new_limit, vidcut_project::pace::Fit::Part))
                 || (0..c.duration).any(|k| {
                     old_play.frame_overlaps(k, old_limit) && !new_play.frame_overlaps(k, new_limit)
                 })
