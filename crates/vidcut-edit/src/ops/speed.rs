@@ -309,15 +309,18 @@ pub fn set(
 
 fn freeze_edit(c: Timed<&Clip>, t: i64, hold: i64, fit: Refit) -> Timed {
     let (mut map, skip) = sections(&c);
-    let u = skip + t - c.start;
-    let held = c.play().frame_pos(t - c.start) - anchor(&c);
+    let shown = skip + t - c.start;
+    let u = match map[index(&map, shown)].speed < 0.0 {
+        true => shown + 1,
+        false => shown,
+    };
     let i = split(&mut map, u);
     let s = map[i];
     map[i] = Section {
         at: u,
-        from: held,
+        from: s.from,
         speed: 0.0,
-        ease: None,
+        ease: s.ease,
     };
     map.insert(
         i + 1,
