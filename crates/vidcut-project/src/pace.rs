@@ -346,32 +346,23 @@ impl ClipPlay {
         if limit <= TIME_EPS {
             return false;
         }
-        let edge = self.per_frame.as_f64().abs().max(1.0);
         let (mut span_lo, mut span_hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        let mut check = |k: i64| {
+        let mut expand = |k: i64| {
             let a = self.exact_media_pos(k as f64);
             let b = self.exact_media_pos((k + 1) as f64);
-            let (lo, hi) = (a.min(b), a.max(b));
-            span_lo = span_lo.min(lo);
-            span_hi = span_hi.max(hi);
-            let step = hi - lo;
-            if step <= TIME_EPS {
-                lo > -edge + TIME_EPS && lo < limit + edge - TIME_EPS
-            } else {
-                let margin = step.max(edge);
-                lo >= -margin - TIME_EPS && hi <= limit + margin + TIME_EPS
-            }
+            span_lo = span_lo.min(a.min(b));
+            span_hi = span_hi.max(a.max(b));
         };
-        let bounded = if self.pace.map.len() == 1 {
-            check(0) && check(duration - 1)
+        if self.pace.map.len() == 1 {
+            expand(0);
+            expand(duration - 1);
         } else {
-            (0..duration).all(&mut check)
-        };
-        if !bounded {
-            return false;
+            for k in 0..duration {
+                expand(k);
+            }
         }
         if span_hi - span_lo <= TIME_EPS {
-            span_lo > -edge + TIME_EPS && span_lo < limit + edge - TIME_EPS
+            span_lo >= -TIME_EPS && span_lo < limit - TIME_EPS
         } else {
             span_hi > TIME_EPS && span_lo < limit - TIME_EPS
         }

@@ -448,9 +448,9 @@ step "one way to work out frames"
 # Old divergent helpers and Step 7b conform repair code stay out.
 frame_calc_err=$(
   {
-    LC_ALL=C xargs grep -nE 'FRAME_SLACK|grid_slack|pace::(shown_frame|source_frame)\b|\bfn (heard_frames|frames_from|rescale_started|shown_frame)\b|conform::(\{[^}]*\b(fitted|joined|grown|fit|cuts|reach|pictures|Limits|played)\b|(fitted|joined|grown|fit|cuts|reach|pictures|Limits|played)\b)|nesting::at_least\b' < "$tmp_check/rs_files" || true
+    LC_ALL=C xargs grep -nE 'FRAME_SLACK|grid_slack|pace::(shown_frame|source_frame)\b|\bfn (heard_frames|frames_from|rescale_started|shown_frame)\b|conform::(\{[^}]*\b(fitted|joined|grown|fit|cuts|reach|Limits|played)\b|(fitted|joined|grown|fit|cuts|reach|Limits|played)\b)|nesting::at_least\b' < "$tmp_check/rs_files" || true
     LC_ALL=C grep -nE '\bfn (source_frame|shown_frame)\b' crates/vidcut-project/src/pace.rs || true
-    LC_ALL=C grep -nE '\bfn (fitted|joined|grown|fit|cuts|reach|pictures|played)\b|struct Limits\b' crates/vidcut-project/src/conform.rs || true
+    LC_ALL=C grep -nE '\bfn (fitted|joined|grown|fit|cuts|reach|played)\b|struct Limits\b' crates/vidcut-project/src/conform.rs || true
     LC_ALL=C grep -nE '\bfn at_least\b' crates/vidcut-project/src/nesting.rs || true
   } | sort -u
 )

@@ -108,11 +108,12 @@
       - This covers clips and their sources, transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
       - Sync groups, the In/Out marks of the source tape and the ranges of render jobs keep their time too.
       - So do the marks, markers and left-out parts of stills and sound files.
-      - Every clip keeps its exact source time at its rounded start. Both linked audio in J and L cuts and sound recorded apart stay lined up.
+      - What a clip shows moves with its rounded start, by less than half a frame. So its first frame stays the frame of its In. Sound linked to a picture moves with that picture instead. So linked picture and sound stay lined up, also in J and L cuts.
+      - A clip of a sound file keeps the exact start of its sound, also inside a frame. So sound recorded apart stays lined up with its picture when the two are linked or start on the same frame.
     - A clip shorter than one frame at the new rate is removed. The command's answer and a message in the window say how many clips and transitions were removed.
     - In and Out marks stay at least one frame apart. Subtitle word times stay inside their subtitle.
     - A take that is not in use keeps its source time. A take with no frame left is removed.
-    - An end moved past a file's or nested timeline's frames by rounding repeats its edge frame, up to one source or timeline frame. Sound outside a file's range plays silence.
+    - An end moved past a file's or nested timeline's frames by rounding repeats its edge frame. Sound outside a file's range plays silence.
     - A dissolve that lacks spare media at the new rate gets shorter on that side.
     - Revert This Step refuses a step made before a frame rate change. It also refuses a frame rate change that later steps came after.
     - A timeline used inside another timeline keeps its place and length there.

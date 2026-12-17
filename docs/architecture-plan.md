@@ -464,6 +464,7 @@ These must stay right:
 - Sound recorded apart stays lined up with its picture when the two are linked or start on the same frame.
 - Backward clips, freeze frames and clips with speed ramps are not removed.
 - Nested timelines at another frame rate show the right frames, apart from the cases above.
+- A picture clip's first frame stays the frame of its In after a rate change or decompose.
 
 Checked by:
 
@@ -476,9 +477,9 @@ Checked by:
 - **One continuous walk (`Pace::walk`):** Speed sections measure change from `0` at `u = 0`. A single tolerance `TIME_EPS = 1e-7` replaces `FRAME_SLACK`, `grid_slack` and the old `1e-6` frame tolerances.
 - **Picture frames and edge clamping:** Frame `k` sweeps `walk(k)` to `walk(k + 1)` and samples the lower edge. Media indices clamp to `0..count`, preventing 1–2 frame black gaps.
 - **Sound samples:** `ClipPlay::sample_at` uses the exact same anchor and `Pace::walk` as picture. Sound outside `0..file_samples` emits `AudioPiece::Silence` with offset fades and keyframes.
-- **Rate changes (`conform.rs`):** Every clip keeps `S_new(T) = S_old(T)` using exact source position, linked or not. Multi-section ramps convert section `at` and `skip` together and recompute continuous `from`.
+- **Rate changes (`conform.rs`):** A picture clip keeps its exact source In at its rounded start. Linked audio follows its picture's rounding (`conform::pictures`) to stay in sync. Unlinked audio starting on another frame can shift by under half a frame. Ramps convert `at` and `skip` together.
 - **Nested timelines (`nesting.rs`, `render/expand.rs`):** Compound lengths stay exact without `at_least` inflation. Cross-rate expansion maps directly without `conform::played`, holding edge frames on overhangs.
-- **Removed and banned symbols:** `FRAME_SLACK`, `grid_slack`, `shown_frame`, `source_frame`, `heard_frames`, `frames_from`, `rescale_started`, `nesting::at_least`, `conform::{fitted,joined,grown,fit,cuts,reach,pictures,Limits,played}`.
+- **Removed and banned symbols:** `FRAME_SLACK`, `grid_slack`, `shown_frame`, `source_frame`, `heard_frames`, `frames_from`, `rescale_started`, `nesting::at_least`, `conform::{fitted,joined,grown,fit,cuts,reach,Limits,played}`.
 
 ## Step 8: Settings, helpers and system leave the data model
 

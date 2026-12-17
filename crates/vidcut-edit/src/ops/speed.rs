@@ -301,7 +301,7 @@ pub fn set(
         let c = &under(p, sheet_id, c.id, t)?;
         match has_keys(c) {
             true => section_speed_edit(p, c.view(), t, speed, fit),
-            false => plain_speed_edit(c.view(), speed, fit, Some(t)),
+            false => plain_speed_edit(p, c.view(), speed, fit, Some(t)),
         }
     };
     repace(p, sheet_id, ids, fit, edit, |_, _| {})
@@ -403,7 +403,7 @@ pub fn freeze(
 fn turned(p: &Project, c: Timed<&Clip>, t: i64) -> Result<(Timed, String)> {
     let speed = -c.speed_at(t);
     if !has_keys(&c) {
-        return plain_speed_edit(c, speed, Refit::Keep, Some(t));
+        return plain_speed_edit(p, c, speed, Refit::Keep, Some(t));
     }
     let (mut map, skip) = sections(&c);
     let i = index(&map, skip + t - c.start);

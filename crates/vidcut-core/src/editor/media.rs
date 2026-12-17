@@ -141,6 +141,9 @@ pub(super) fn bring_back(
     id: MediaId,
     probed: &ProbedMedia,
 ) -> bool {
+    let Some(old) = p.media(id).cloned() else {
+        return false;
+    };
     let mut back = p.clone();
     let Some(m) = back.media.get_mut(id) else {
         return false;
@@ -152,7 +155,9 @@ pub(super) fn bring_back(
     m.fingerprint = probed.fingerprint.clone();
     m.subtitles = probed.subtitles.clone();
     m.font = probed.font.clone();
-    if !validate::violations(&back, sheet_id).is_empty() {
+    if validate::lacking(&back, sheet_id, &old, id).is_some()
+        || !validate::violations(&back, sheet_id).is_empty()
+    {
         return false;
     }
     *p = back;

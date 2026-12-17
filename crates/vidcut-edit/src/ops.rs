@@ -3154,6 +3154,7 @@ impl Refit {
 }
 
 pub(super) fn plain_speed_edit(
+    p: &Project,
     c: Timed<&Clip>,
     speed: f64,
     fit: Refit,
@@ -3172,11 +3173,26 @@ pub(super) fn plain_speed_edit(
         .map(|(a, b)| (b - a) as f64 * c.speed_at(a).abs())
         .sum();
     if speed == 0.0 {
-        let held = at.filter(|&t| c.start <= t && t < c.end());
-        let pos = held.map_or_else(
-            || c.play().frame_pos(0),
-            |t| c.play().frame_pos(t - c.start),
-        );
+        let k = at
+            .filter(|&t| c.start <= t && t < c.end())
+            .map_or(0, |t| t - c.start);
+        let mut pos = c.play().frame_pos(k);
+        if !p.clip_media(&c).is_some_and(Media::is_still)
+            && let Some((_, limit)) = p.source_limit_at(&c, p.fps())
+            && limit > vidcut_project::pace::TIME_EPS
+        {
+            let play = vidcut_project::pace::ClipPlay::of(p, &c);
+            let media_pos = play.frame_pos(k);
+            if media_pos < 0.0 {
+                pos = 0.0;
+            } else if media_pos >= limit - vidcut_project::pace::TIME_EPS {
+                let last = (limit - vidcut_project::pace::TIME_EPS).floor().max(0.0);
+                pos = vidcut_project::pace::at_rate(
+                    last,
+                    vidcut_project::time::Rational::ONE.over(play.per_frame),
+                );
+            }
+        }
         n.set_source_pos(pos);
     } else {
         let (a, b) = (c.sound_at(c.start as f64), c.sound_at(c.end() as f64));
@@ -3216,7 +3232,7 @@ pub fn change_speed(
             "{id} has no source media: it has no speed to change"
         )));
     }
-    let edit = |_: &Project, c: Timed<&Clip>| plain_speed_edit(c, speed, fit, at);
+    let edit = |p: &Project, c: Timed<&Clip>| plain_speed_edit(p, c, speed, fit, at);
     repace(p, sheet_id, &leads, fit, edit, |old, new| {
         if timing == KeyTiming::Stretch && speed != 0.0 && !old.is_frozen() {
             stretch_picture_keys(old, new, speed);

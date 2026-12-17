@@ -214,7 +214,7 @@ impl<'a> Near<'a> {
         let mut c = c;
         if let Some(rates) = Rates::new(sheet.fps, sheet.host) {
             own = c.cloned();
-            conform::clip(self.p, &mut own, rates);
+            conform::clip(self.p, &mut own, rates, &std::collections::HashMap::new());
             c = own.view();
         }
         let ends = [(c.start, c.start + 1), (c.end() - 1, c.end())];

@@ -1,5 +1,5 @@
 use std::borrow::BorrowMut;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::model::{
     Clip, ClipId, Cue, Marker, Marks, Media, Project, RenderJob, Section, Sheet, SheetId,
@@ -94,19 +94,35 @@ impl Renumber for OnFile {
     }
 }
 
+pub fn pictures<'a>(list: impl Iterator<Item = Timed<&'a Clip>>, r: Rates) -> HashMap<u32, f64> {
+    let mut out = HashMap::new();
+    for c in list.filter(|c| c.video) {
+        if let Some(link) = c.link {
+            out.entry(link).or_insert(rounding(c.start, r));
+        }
+    }
+    out
+}
+
+fn rounding(at: i64, r: Rates) -> f64 {
+    r.frame(at) as f64 - at as f64 * r.scale()
+}
+
 pub fn file_of(p: &Project, c: &Clip) -> Option<Rational> {
     p.clip_media(c).map(|m| m.rate(p.settings.fps))
 }
 
 pub(crate) fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
+    let pics = pictures(list.iter().map(|c| c.clip.view()), r);
     for c in list.iter_mut() {
-        converted(p, &mut c.clip, r);
+        converted(p, &mut c.clip, r, &pics);
         c.automation.retimed(|f| r.frame(f));
     }
 }
 
 pub fn content(p: &Project, list: &mut Tracks, r: Rates) {
-    list.each_clip(|_| true, |c| converted(p, c, r));
+    let pics = pictures(list.every_clip(), r);
+    list.each_clip(|_| true, |c| converted(p, c, r, &pics));
     for ti in 0..list.len() {
         settle(list.track_mut(ti), r);
     }
@@ -241,7 +257,7 @@ fn takes(p: &Project, t: &mut Takes, walk: f64, r: Rates) {
             s.source_in = r.frame(s.source_in);
             s.phase = 0.0;
         } else {
-            let exact = (s.source_in as f64 + s.phase + walk) * r.scale();
+            let exact = at_rate(s.source_in as f64 + s.phase + walk, r.to.over(r.from));
             (s.source_in, s.phase) = split_source_pos(exact);
         }
         s.duration = r.frame(s.duration).max(0);
@@ -257,11 +273,21 @@ fn takes(p: &Project, t: &mut Takes, walk: f64, r: Rates) {
     t.length = t.length.max(1);
 }
 
-pub fn clip<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
-    converted(p, t, r);
+pub fn clip<C: BorrowMut<Clip>>(
+    p: &Project,
+    t: &mut Timed<C>,
+    r: Rates,
+    pictures: &HashMap<u32, f64>,
+) {
+    converted(p, t, r, pictures);
 }
 
-fn converted<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
+fn converted<C: BorrowMut<Clip>>(
+    p: &Project,
+    t: &mut Timed<C>,
+    r: Rates,
+    pictures: &HashMap<u32, f64>,
+) {
     let Timed { start: at, clip: c } = t;
     let c: &mut Clip = c.borrow_mut();
     let conv = |f: i64| r.frame(f);
@@ -281,11 +307,14 @@ fn converted<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
     if let Some(a) = c.audio.as_mut() {
         fades([&mut a.fade_in, &mut a.fade_out], r);
     }
-    let du_1 = (start as f64 - was_start as f64 * r.scale()) / r.scale();
+    let follow = match (c.video, c.link.and_then(|l| pictures.get(&l))) {
+        (false, Some(&by)) => (rounding(was_start, r) - by) / r.scale(),
+        _ => 0.0,
+    };
     let walk = if c.unretimed() {
-        du_1
+        follow
     } else {
-        c.pace().walk(du_1)
+        c.pace().walk(follow)
     };
     let still = p.clip_media(c).is_some_and(Media::is_still);
     if c.is_generator() || still {
@@ -293,7 +322,7 @@ fn converted<C: BorrowMut<Clip>>(p: &Project, t: &mut Timed<C>, r: Rates) {
         c.phase = 0.0;
     } else {
         let was_pos = c.source_pos();
-        c.set_source_pos((was_pos + walk) * r.scale());
+        c.set_source_pos(at_rate(was_pos + walk, r.to.over(r.from)));
     }
     if let Some(s) = c.speed.as_mut() {
         speed(s, was_start, start, r);
