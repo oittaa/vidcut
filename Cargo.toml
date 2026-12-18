@@ -19,6 +19,7 @@ vidcut-bridge = { path = "crates/vidcut-bridge" }
 vidcut-plan = { path = "crates/vidcut-plan" }
 vidcut-commands = { path = "crates/vidcut-commands" }
 vidcut-edit = { path = "crates/vidcut-edit" }
+vidcut-interop = { path = "crates/vidcut-interop" }
 vidcut-core = { path = "crates/vidcut-core" }
 vidcut-media = { path = "crates/vidcut-media" }
 vidcut-ai = { path = "crates/vidcut-ai" }

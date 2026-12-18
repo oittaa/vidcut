@@ -207,18 +207,20 @@ dep_err=$(
       may["vidcut-plan"] = "base|log|project|system" # system: step 19
       may["vidcut-commands"] = "base|log|project|settings"
       may["vidcut-edit"] = "base|log|project|settings|commands|system" # system: steps 14, 18
+      may["vidcut-interop"] = "base|log|system|project"
       may["vidcut-bridge"] = "base|log|project|settings|commands"
-      may["vidcut-core"] = "base|log|system|project|settings|plan|commands|edit" # crate goes in step 15
+      may["vidcut-core"] = "base|log|system|project|settings|plan|commands|edit|interop" # interop: step 14; crate goes in step 15
       may["vidcut-media"] = "base|log|system|project|plan" # plan: step 24
       may["vidcut-ai"] = "base|log|system|project|plan|media" # plan: step 25
       may["vidcut-draw"] = "base|log|system|project|plan|media"
       may["vidcut-play"] = "base|log|system|project|plan|media|ai|draw" # ai, draw: steps 24, 25
       may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: steps 18, 26
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|core|media|ai|draw|play" # core: step 15
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|core|interop|media|ai|draw|play" # core: step 15
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
       no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal|toml"
       no["vidcut-window"] = "clap|ffmpeg-next|cpal|toml"
       no["vidcut-settings"] = "ffmpeg-next|wgpu|eframe|egui|cpal"
+      no["vidcut-interop"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
     }
     FNR == 1 { split(FILENAME, path, "/"); part = path[2]; dev = 0 }
     /^\[/ { dev = ($0 ~ /dev-dependencies/) }
