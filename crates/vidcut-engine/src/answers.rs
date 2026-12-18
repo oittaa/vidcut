@@ -246,15 +246,15 @@ impl Edits for Answers {
     }
 
     fn title_checked(&self, title: &Title) -> Result<Title> {
-        ops::titles::checked(title)
+        vidcut_project::lookup::titles::checked(title)
     }
 
     fn effect_checked(&self, effect: &Effect) -> Result<Effect> {
-        ops::picture::effect_checked(effect)
+        vidcut_project::lookup::picture::effect_checked(effect)
     }
 
     fn grade_checked(&self, grade: &Grade) -> Result<()> {
-        ops::grade::checked(grade)
+        vidcut_project::lookup::grade::checked(grade)
     }
 
     fn node_added(

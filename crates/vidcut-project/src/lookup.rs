@@ -11,6 +11,7 @@ pub mod grade;
 pub mod grade_masks;
 pub mod grade_mattes;
 pub mod grade_versions;
+pub mod grade_windows;
 pub mod group_versions;
 pub mod implied;
 pub mod index;
@@ -34,10 +35,12 @@ pub mod titles;
 pub mod tracks;
 pub mod transition;
 
+use std::collections::HashSet;
+
 use crate::model::SheetId;
 use crate::model::{
-    Clip, ClipId, Edge, Media, MediaId, MediaUpscaler, Project, Sharpness, Timed, TrackClip,
-    TrackKind, TrackSlot, TrackView, Tracks, Upscaler,
+    Clip, ClipId, Edge, Marker, MarkerId, Media, MediaId, MediaUpscaler, Project, Sharpness, Timed,
+    TrackClip, TrackKind, TrackSlot, TrackView, Tracks, Upscaler,
 };
 use crate::pace::{ClipPlay, Fit, TIME_EPS};
 use crate::time::Rational;
@@ -525,6 +528,73 @@ pub fn clean_keywords(raw: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+pub fn check_clip_color(color: &str) -> Result<()> {
+    if CLIP_COLORS.iter().any(|(c, _)| *c == color) {
+        return Ok(());
+    }
+    let names: Vec<&str> = CLIP_COLORS.iter().map(|(c, _)| *c).collect();
+    Err(Error::invalid(format!(
+        "\"{color}\" isn't a clip color. Use one of these: {}",
+        names.join(", ")
+    )))
+}
+
+pub fn check_marker_color(color: &str) -> Result<()> {
+    check_color(color)
+}
+
+fn check_color(color: &str) -> Result<()> {
+    if MARKER_COLORS.contains(&color) {
+        Ok(())
+    } else {
+        Err(Error::invalid(format!(
+            "unknown marker color {color:?}; use one of {}",
+            MARKER_COLORS.join(", ")
+        )))
+    }
+}
+
+pub fn check_duration(frames: i64) -> Result<()> {
+    if frames < 1 {
+        return Err(Error::invalid("a marker lasts at least one frame"));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewMarker {
+    pub kept: Option<MarkerId>,
+    pub at: i64,
+    pub duration: i64,
+    pub name: String,
+    pub color: Option<String>,
+    pub note: String,
+    pub keywords: Vec<String>,
+}
+
+pub fn new_marker(p: &mut Project, k: NewMarker, taken: &HashSet<MarkerId>) -> Result<Marker> {
+    if k.at < 0 {
+        return Err(Error::invalid("marker before 0"));
+    }
+    check_duration(k.duration)?;
+    if let Some(c) = &k.color {
+        check_color(c)?;
+    }
+    let id = match k.kept.filter(|id| !taken.contains(id)) {
+        Some(id) => id,
+        None => p.alloc_marker_id(),
+    };
+    Ok(Marker {
+        id,
+        at: k.at,
+        duration: k.duration,
+        name: k.name,
+        color: k.color.unwrap_or_else(|| "blue".into()),
+        note: k.note,
+        keywords: clean_keywords(k.keywords),
+    })
 }
 
 pub fn copy_clips(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Result<Vec<TrackClip>> {

@@ -116,20 +116,6 @@ pub(crate) fn checked(t: TrackView<'_>, format: TrackFormat, inserts: &[Insert])
     checked_strip(place.as_str(), format, inserts)
 }
 
-pub(crate) fn strip_problem(inserts: &[Insert]) -> Option<String> {
-    if inserts.len() > INSERTS_MOST {
-        return Some(format!(
-            "{} inserts, more than {INSERTS_MOST}",
-            inserts.len()
-        ));
-    }
-    inserts.iter().find_map(Insert::problem)
-}
-
-pub(crate) fn problem(t: TrackView<'_>) -> Option<String> {
-    strip_problem(&t.inserts)
-}
-
 pub fn add(
     p: &mut Project,
     sheet_id: &SheetId,

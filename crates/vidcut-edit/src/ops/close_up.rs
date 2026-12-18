@@ -105,7 +105,7 @@ pub fn close_up(
         m.id = p.alloc_marker_id();
     }
     let grade = clip.picture.as_ref().and_then(|x| x.grade.clone());
-    clip.picture = super::picture::checked(&Picture {
+    clip.picture = vidcut_project::lookup::picture::checked(&Picture {
         zoom: Some([framing.zoom; 2]),
         position: Some(framing.position),
         grade,

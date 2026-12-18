@@ -277,8 +277,8 @@ pub(super) fn fit_frames(hi: i64, host_fps: Rational, own_fps: Rational) -> i64 
     f
 }
 
-fn kept_or_new(k: ops::NewMarker, keep: bool) -> ops::NewMarker {
-    ops::NewMarker {
+fn kept_or_new(k: lookup::NewMarker, keep: bool) -> lookup::NewMarker {
+    lookup::NewMarker {
         kept: k.kept.filter(|_| keep),
         ..k
     }
@@ -1662,7 +1662,7 @@ fn put_imported(
     from: &otio::ImportedClip,
     clip: Timed,
 ) -> Result<()> {
-    if let Some(why) = vidcut_edit::values::alone(clip.view()) {
+    if let Some(why) = vidcut_project::values::alone(clip.view()) {
         let name = from.label();
         return Err(Error::invalid(format!(
             "clip {name:?} of the OTIO file: {why}"

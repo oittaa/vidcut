@@ -140,11 +140,6 @@ fn named(name: &str) -> Option<String> {
     Some(name.trim().to_string()).filter(|n| !n.is_empty())
 }
 
-fn paths(c: &Clip) -> impl Iterator<Item = &MotionPath> {
-    let patterns = trackers(c).flat_map(|(_, t)| &t.patterns);
-    patterns.filter_map(|x| x.path.as_ref())
-}
-
 pub fn add(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -432,18 +427,6 @@ pub fn list(
         }
     }
     Ok(json!({ "clips": clips }))
-}
-
-pub(crate) fn violation(c: &Clip) -> Option<String> {
-    if paths(c).next().is_some() && !takes(c) {
-        return Some(format!(
-            "{}: motion paths on a clip with no source picture",
-            c.id
-        ));
-    }
-    let why = paths(c)
-        .find_map(|m| motion::samples_problem(&m.samples).or_else(|| motion::parts_problem(m)));
-    why.map(|why| format!("{}: {why}", c.id))
 }
 
 fn of_subject(t: &Tracker, subject: Subject) -> Vec<usize> {

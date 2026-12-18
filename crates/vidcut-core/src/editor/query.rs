@@ -732,7 +732,7 @@ pub(crate) fn query(
             color,
         }) => {
             if let Some(c) = color {
-                ops::check_marker_color(c)?;
+                lookup::check_marker_color(c)?;
             }
             json!(lookup::index::marker_rows(
                 p,
@@ -748,7 +748,7 @@ pub(crate) fn query(
             ..
         }) => {
             if let Some(c) = color {
-                ops::check_marker_color(c)?;
+                lookup::check_marker_color(c)?;
             }
             let c = p
                 .tracks(sheet_id)
@@ -775,7 +775,7 @@ pub(crate) fn query(
             color,
         }) => {
             if let Some(c) = color {
-                ops::check_marker_color(c)?;
+                lookup::check_marker_color(c)?;
             }
             json!(
                 p.markers(sheet_id)
@@ -796,7 +796,7 @@ pub(crate) fn query(
             ..
         }) => {
             if let Some(c) = color {
-                ops::check_marker_color(c)?;
+                lookup::check_marker_color(c)?;
             }
             let m = pool_item(p, *media)?;
             json!(
@@ -828,7 +828,7 @@ pub(crate) fn query(
                 )));
             }
             if let Some(c) = color {
-                ops::check_marker_color(c)?;
+                lookup::check_marker_color(c)?;
             }
             if !overwrite && env.exists(out) {
                 return Err(Error::invalid(format!(

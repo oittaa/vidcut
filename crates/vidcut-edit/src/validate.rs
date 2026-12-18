@@ -3,18 +3,17 @@ use std::ffi::OsStr;
 use std::path::Path;
 use vidcut_project::model::{MediaId, SheetId, Timed, TimelineId};
 
-use crate::values;
 use vidcut_project::edited::{self, Held, Of};
-use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Canvas, Clip, ClipAt, ClipAudio, ClipId, Clips, ColorGroupId, Contents, Copied, CueId, Draft,
-    Edited, Grab, Grade, MarkerId, Media, Project, SharedNode, SubtitleTrack, Timeline, TrackId,
-    TrackKind, TrackView, TransitionId,
+    Canvas, Clip, ClipAt, ClipId, Clips, ColorGroupId, Contents, Copied, CueId, Draft, Edited,
+    Grab, Grade, MarkerId, Media, Project, SharedNode, SubtitleTrack, Timeline, TrackId, TrackKind,
+    TrackView, TransitionId,
 };
 use vidcut_project::nesting;
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
+use vidcut_project::values;
 
 fn sound_on_video(t: TrackView<'_>, v: &mut Vec<String>) {
     if t.kind != TrackKind::Video {
@@ -55,67 +54,6 @@ fn sound_of_video(t: TrackView<'_>, c: &Clip, v: &mut Vec<String>) {
             t.place()
         ));
     }
-}
-
-pub(crate) fn sound_problems(c: &Clip, a: &ClipAudio) -> Vec<String> {
-    let mut v = Vec::new();
-    if !GAIN.contains(&a.gain_db) {
-        v.push(format!(
-            "{}: gain {} dB outside -100..30 dB",
-            c.id, a.gain_db
-        ));
-    }
-    if !PAN.contains(&a.pan) {
-        v.push(format!("{}: pan {} outside -100..100", c.id, a.pan));
-    }
-    if let Some(why) = a
-        .equalizer
-        .as_ref()
-        .and_then(vidcut_project::equalizer::problem)
-    {
-        v.push(format!("{}: {why}", c.id));
-    }
-    if let Some(why) = a
-        .dialogue_leveler
-        .as_ref()
-        .and_then(vidcut_project::leveler::problem)
-    {
-        v.push(format!("{}: {why}", c.id));
-    }
-    if let Some(why) = a
-        .compressor
-        .as_ref()
-        .and_then(vidcut_project::compressor::problem)
-    {
-        v.push(format!("{}: {why}", c.id));
-    }
-    if let Some(why) = a
-        .noise_reduction
-        .as_ref()
-        .and_then(vidcut_project::noise_reduction::problem)
-    {
-        v.push(format!("{}: {why}", c.id));
-    }
-    if let Some(why) = a.reverb.as_ref().and_then(vidcut_project::reverb::problem) {
-        v.push(format!("{}: {why}", c.id));
-    }
-    for plugin in &a.plugins {
-        if let Some(why) = vidcut_project::plugins::problem(plugin) {
-            v.push(format!("{}: {why}", c.id));
-        }
-    }
-    if let Some(why) = vidcut_project::keyframes::problem(&a.gain_keys) {
-        v.push(format!("{}: {why}", c.id));
-    }
-    if let Some(why) = vidcut_project::keyframes::pan_problem(&a.pan_keys) {
-        v.push(format!("{}: {why}", c.id));
-    }
-    for f in a.fade_in.iter().chain(&a.fade_out) {
-        if let Some(why) = vidcut_project::fades::problem(f) {
-            v.push(format!("{}: {why}", c.id));
-        }
-    }
-    v
 }
 
 fn compounds(p: &Project, v: &mut Vec<String>) {
@@ -883,7 +821,7 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
             let Some(grade) = grade.as_ref().map(Copied::raw) else {
                 continue;
             };
-            if let Err(e) = crate::ops::grade::checked(grade) {
+            if let Err(e) = vidcut_project::lookup::grade::checked(grade) {
                 v.push(format!("the {which} grade of {}: {}", g.id, e.message));
             }
             if grade.is_masked() || !grade.layers.is_empty() || !grade.kept_layers.is_empty() {
@@ -999,7 +937,7 @@ fn held(v: &mut Vec<String>, name: &str, picture: &str, grab: &Grab) {
         ));
     }
     for (which, g) in [("clip", grade), ("timeline", timeline_grade)] {
-        if let Some(Err(e)) = g.as_ref().map(crate::ops::grade::checked) {
+        if let Some(Err(e)) = g.as_ref().map(vidcut_project::lookup::grade::checked) {
             v.push(format!("the {which} grade of {name}: {}", e.message));
         }
     }
@@ -1118,7 +1056,7 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         {
             v.push(format!("timeline {}: {why}", t.id));
         }
-        if let Some(Err(e)) = t.grade.as_ref().map(crate::ops::grade::checked) {
+        if let Some(Err(e)) = t.grade.as_ref().map(vidcut_project::lookup::grade::checked) {
             v.push(format!("timeline {}: {}", t.id, e.message));
         }
         if (t.grade.as_ref()).is_some_and(vidcut_project::model::Grade::is_masked) {

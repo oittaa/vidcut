@@ -394,7 +394,7 @@ fn speeds(
 
 fn save(p: &mut Project, sheet_id: &SheetId, ti: usize, ci: usize, mut c: Timed) -> Result<()> {
     c.picture = match &c.picture {
-        Some(x) => super::picture::checked(x)?,
+        Some(x) => vidcut_project::lookup::picture::checked(x)?,
         None => None,
     };
     p.tracks_mut(sheet_id).clip_mut(ti, ci).set(c);

@@ -1,5 +1,5 @@
-use crate::model::SheetId;
-use crate::model::{Clip, ClipId, Project, Tracker};
+use crate::model::{Clip, ClipId, MotionPath, Project, SheetId, Tracker};
+use crate::motion;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathOption {
@@ -40,4 +40,21 @@ pub fn available_paths(p: &Project, sheet_id: &SheetId) -> Vec<PathOption> {
         }
     }
     out
+}
+
+fn paths(c: &Clip) -> impl Iterator<Item = &MotionPath> {
+    let patterns = trackers(c).flat_map(|(_, t)| &t.patterns);
+    patterns.filter_map(|x| x.path.as_ref())
+}
+
+pub fn violation(c: &Clip) -> Option<String> {
+    if paths(c).next().is_some() && !takes(c) {
+        return Some(format!(
+            "{}: motion paths on a clip with no source picture",
+            c.id
+        ));
+    }
+    let why = paths(c)
+        .find_map(|m| motion::samples_problem(&m.samples).or_else(|| motion::parts_problem(m)));
+    why.map(|why| format!("{}: {why}", c.id))
 }

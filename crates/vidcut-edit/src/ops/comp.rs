@@ -14,10 +14,10 @@ use vidcut_project::model::{
 };
 
 use super::effect::{given, kind_applied, take_fields, taken};
-use super::picture::node_checked;
 use vidcut_project::lookup;
 use vidcut_project::lookup::locate;
 use vidcut_project::lookup::picture::takes;
+use vidcut_project::lookup::picture::{checked, node_checked};
 
 fn comp_of<'a>(p: &'a mut Project, sheet_id: &SheetId, id: ClipId) -> Result<&'a mut Composition> {
     let (ti, ci) = locate(p, sheet_id, id)?;
@@ -147,7 +147,7 @@ fn tidied(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<()> {
     let (ti, ci) = locate(p, sheet_id, id)?;
     let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     if let Some(picture) = c.picture.take() {
-        c.picture = super::picture::checked(&picture)?;
+        c.picture = checked(&picture)?;
     }
     Ok(())
 }

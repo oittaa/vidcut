@@ -1240,7 +1240,7 @@ fn from_scroll(all: &[&Value], height: u32) -> Option<Title> {
         upper: None,
         keys: Vec::new(),
     };
-    vidcut_edit::ops::titles::checked(&title).ok()
+    lookup::titles::checked(&title).ok()
 }
 
 fn point(v: &Value) -> Option<[f64; 2]> {
@@ -1363,7 +1363,7 @@ pub(crate) fn read(reference: &Value, height: u32, origin: i64) -> Option<Title>
         read_rich_keys(&mut t, &all, origin);
     }
     read_style_keys(&mut t, &all, origin);
-    vidcut_edit::ops::titles::checked(&t).ok()
+    lookup::titles::checked(&t).ok()
 }
 
 pub(crate) fn with_keys_of(mut t: Title, read: &Title) -> Title {
@@ -1560,5 +1560,5 @@ pub(crate) fn from_editor(reference: &Value, height: u32) -> Option<Title> {
         };
         title.upper = Some(line).filter(|u| *u != title.upper_with_lower());
     }
-    vidcut_edit::ops::titles::checked(&title).ok()
+    lookup::titles::checked(&title).ok()
 }

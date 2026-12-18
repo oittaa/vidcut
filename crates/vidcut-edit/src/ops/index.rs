@@ -22,8 +22,8 @@ pub fn check(p: &Project, sheet_id: &SheetId, f: &IndexFilter, tracks: &[TrackId
     }
     match f {
         IndexFilter::Flags { color: Some(c) } => super::check_flag(c),
-        IndexFilter::ClipColors { color: Some(c) } => super::check_clip_color(c),
-        IndexFilter::Markers { color: Some(c) } => super::check_color(c),
+        IndexFilter::ClipColors { color: Some(c) } => vidcut_project::lookup::check_clip_color(c),
+        IndexFilter::Markers { color: Some(c) } => vidcut_project::lookup::check_marker_color(c),
         _ => Ok(()),
     }
 }

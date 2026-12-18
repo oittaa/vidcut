@@ -4,15 +4,13 @@ use vidcut_project::model::SheetId;
 use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_project::grade_keys::LAST_PROFILE;
-use vidcut_project::model::{
-    Clip, ClipId, GradeKeyKind, InputSizing, Picture, Project, Sizing, Timed,
-};
+use vidcut_project::model::{Clip, ClipId, GradeKeyKind, InputSizing, Project, Sizing, Timed};
 use vidcut_project::shared::Shared;
 
 use super::grade_keys::KindChange;
 use super::keyframes::Pick;
 use vidcut_project::lookup;
+use vidcut_project::lookup::input_sizing::checked;
 use vidcut_project::lookup::locate;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -50,59 +48,6 @@ impl SizingChange {
     }
 }
 
-fn values_checked(s: &Sizing) -> Result<()> {
-    let (lo, hi) = Sizing::SCALE;
-    for (name, v) in [("zoom", s.zoom), ("width", s.width), ("height", s.height)] {
-        if !(lo..=hi).contains(&v) {
-            return Err(Error::invalid(format!(
-                "the Input Sizing {name} goes from {lo} to {hi}, not {v}"
-            )));
-        }
-    }
-    let reach = Sizing::REACH;
-    for (name, v) in [("pan", s.pan), ("tilt", s.tilt)] {
-        if !(-reach..=reach).contains(&v) {
-            return Err(Error::invalid(format!(
-                "the Input Sizing {name} goes from -{reach} to {reach} frames, not {v}"
-            )));
-        }
-    }
-    let turns = Picture::TURNS;
-    if !(-turns..=turns).contains(&s.rotate) {
-        return Err(Error::invalid(format!(
-            "the Input Sizing rotate goes from -{turns} to {turns} degrees, not {}",
-            s.rotate
-        )));
-    }
-    let lean = Picture::LEAN;
-    for (name, v) in [("pitch", s.pitch), ("yaw", s.yaw)] {
-        if !(-lean..=lean).contains(&v) {
-            return Err(Error::invalid(format!(
-                "the Input Sizing {name} goes from -{lean} to {lean}, not {v}"
-            )));
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn checked(s: &InputSizing) -> Result<Option<InputSizing>> {
-    values_checked(&s.values)?;
-    for (i, k) in s.keys.iter().enumerate() {
-        values_checked(&k.values)?;
-        if k.start > LAST_PROFILE || k.end > LAST_PROFILE {
-            return Err(Error::invalid(format!(
-                "the start and the end of a keyframe go from 0 to {LAST_PROFILE}"
-            )));
-        }
-        if i > 0 && s.keys[i - 1].frame >= k.frame {
-            return Err(Error::invalid(
-                "the Input Sizing keyframes go in the order of their frames, one on a frame",
-            ));
-        }
-    }
-    Ok((!s.is_usual()).then(|| s.clone()))
-}
-
 fn edited<T>(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -120,7 +65,7 @@ fn edited<T>(
     let mut s = picture.input_sizing.take().unwrap_or_default();
     let out = edit(c.view(), &mut s)?;
     picture.input_sizing = checked(&s)?;
-    p.tracks_mut(sheet_id).clip_mut(ti, ci).picture = super::picture::checked(&picture)?;
+    p.tracks_mut(sheet_id).clip_mut(ti, ci).picture = lookup::picture::checked(&picture)?;
     Ok(out)
 }
 

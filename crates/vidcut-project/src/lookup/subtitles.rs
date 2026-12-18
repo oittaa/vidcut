@@ -2,8 +2,8 @@ use crate::model::SheetId;
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{
-    Copied, CueId, CueWord, Project, SubtitleBackground, SubtitleOutline, SubtitleStyle,
-    SubtitleWords, TextStroke, Title, TrackCue, size_fits,
+    Copied, Cue, CueId, CueWord, Project, SubtitleBackground, SubtitleOutline, SubtitleStyle,
+    SubtitleTrack, SubtitleWords, Subtitles, TextStroke, Title, TrackCue, size_fits,
 };
 use crate::subtitles;
 use vidcut_base::error::{Error, Result};
@@ -267,4 +267,73 @@ pub fn usual_track(p: &Project, sheet_id: &SheetId) -> Option<usize> {
 
 pub fn default_length(p: &Project) -> i64 {
     p.fps().secs_to_frames(DEFAULT_SECS).max(1)
+}
+
+pub fn checked_words(text: &str, duration: i64, words: &[i64]) -> Result<()> {
+    if words.is_empty() {
+        return Ok(());
+    }
+    let n = subtitles::words(text).len();
+    if words.len() != n {
+        return Err(Error::invalid(format!(
+            "the text has {n} word(s) and {} word time(s)",
+            words.len()
+        )));
+    }
+    if words.iter().any(|&w| w < 0 || w >= duration) || words.windows(2).any(|w| w[1] < w[0]) {
+        return Err(Error::invalid(
+            "word times are frames from the cue's start, in order and inside the cue",
+        ));
+    }
+    Ok(())
+}
+
+pub fn within(tracks: &[SubtitleTrack], (a, b): (i64, i64)) -> Subtitles {
+    let part = |c: &Cue| {
+        let before = match c.end() > b {
+            true => sliced(c, (b, c.end())).0?,
+            false => c.clone(),
+        };
+        let mut part = match before.start < a {
+            true => sliced(&before, (before.start, a)).0?,
+            false => before,
+        };
+        part.start -= a;
+        Some(part)
+    };
+    let cut = |t: &SubtitleTrack| SubtitleTrack {
+        cues: (t.cues.iter())
+            .filter(|c| c.start < b && c.end() > a)
+            .filter_map(part)
+            .collect(),
+        ..t.clone()
+    };
+    tracks.iter().map(cut).collect()
+}
+
+pub fn sliced(c: &Cue, (a, b): (i64, i64)) -> (Option<Cue>, Option<Cue>) {
+    let times = c.times();
+    let piece = |s: i64, e: i64| {
+        let landed = |w: &i64| {
+            let t = match c.start + w {
+                t if (a..b).contains(&t) => b,
+                t => t,
+            };
+            if t < c.end() { t - s } else { e - s - 1 }
+        };
+        (s < e).then(|| {
+            let mut piece = c.clone();
+            piece.start = s;
+            piece.duration = e - s;
+            let landed: Vec<i64> = times.iter().map(landed).collect();
+            piece.words = store_times(&clamped(&landed, 0, e - s), &c.words);
+            piece.move_keys(c.start - s);
+            piece
+        })
+    };
+    let (left, right) = (piece(c.start, a), piece(b, c.end()));
+    match left {
+        Some(_) => (left, right),
+        None => (right, None),
+    }
 }

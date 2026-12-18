@@ -574,7 +574,7 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
         if let Some(why) = sends_problem_of(buses, &b.outputs, &b.sends, Some(i)) {
             return Some(format!("bus {id}: {why}"));
         }
-        if let Some(why) = super::inserts::strip_problem(&b.inserts) {
+        if let Some(why) = vidcut_project::lookup::inserts::strip_problem(&b.inserts) {
             return Some(format!("bus {id}: {why}"));
         }
         if let Some(why) = b

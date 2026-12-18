@@ -386,7 +386,7 @@ impl Reader<'_> {
     fn own(&mut self, item: &Value) -> Option<Timed> {
         let written = item["metadata"][VIDCUT].get("clip")?;
         let read = (Timed::<Clip>::deserialize(written).map_err(|e| e.to_string()))
-            .and_then(|c| values::alone(c.view()).map_or(Ok(c), Err));
+            .and_then(|c| vidcut_project::values::alone(c.view()).map_or(Ok(c), Err));
         match read {
             Ok(c) => Some(c),
             Err(why) => {

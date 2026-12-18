@@ -29,3 +29,27 @@ pub fn able(p: &Project, sheet_id: &SheetId, c: &Clip) -> Result<()> {
     }
     Ok(())
 }
+
+pub fn list_problem(c: &Clip) -> Option<String> {
+    let takes = c.takes.as_ref()?;
+    if !(1..=takes.list.len()).contains(&takes.current) {
+        return Some(format!(
+            "{}: take {} is not in its list",
+            c.id, takes.current
+        ));
+    }
+    if takes.length < 1 {
+        return Some(format!("{}: the take selector has no length", c.id));
+    }
+    for (i, t) in takes.list.iter().enumerate() {
+        let n = i + 1;
+        match (&t.source, n == takes.current) {
+            (Some(_), true) => {
+                return Some(format!("{}: take {n} is in use and has frames", c.id));
+            }
+            (None, false) => return Some(format!("{}: take {n} has no frames", c.id)),
+            (Some(_), false) | (None, true) => {}
+        }
+    }
+    None
+}

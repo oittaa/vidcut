@@ -9,7 +9,7 @@ use vidcut_project::model::{
     GaussianBlur, Glow, GrainPreset, MosaicBlur, Project, Sharpen, TimelineSpace, Vignette,
 };
 
-use super::picture::{checked, effect_checked};
+use vidcut_project::lookup::picture::{checked, effect_checked};
 
 pub fn add(p: &mut Project, sheet_id: &SheetId, ids: &[ClipId], kind: EffectType) -> Result<Value> {
     let mut out = Vec::new();

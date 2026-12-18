@@ -7,8 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_edit::ops::NewMarker;
-use vidcut_edit::values;
+use vidcut_project::lookup::NewMarker;
 use vidcut_project::model::{
     Clip, ClipFilter, ClipId, Compound, Draft, Files, ImageSequence, Kept, Keyframe, Marker, Media,
     MediaPool, NamedProject, NamedTrack, Played, Project, Section, Settings, Sheet, Speed, Strips,
@@ -943,7 +942,7 @@ fn part(
             marks: p.marks(sheet_id).within((a, b)),
             ..Sheet::new(f.fps, f.drop_frame, p.start_tc() + a, Tracks::default())
         },
-        subtitles: vidcut_edit::ops::subtitles::within(p.subtitles(sheet_id), (a, b)),
+        subtitles: vidcut_project::lookup::subtitles::within(p.subtitles(sheet_id), (a, b)),
     };
     let timelines: Vec<Timeline> = std::iter::once(timeline)
         .chain(nested.into_iter().cloned())
@@ -1157,7 +1156,7 @@ fn audio_type_read(s: &str) -> Option<vidcut_project::model::TrackFormat> {
 
 fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
     let own = read_json(&item["metadata"][VIDCUT]["compound"])
-        .filter(|k: &Compound| values::compound(k).is_empty());
+        .filter(|k: &Compound| vidcut_project::values::compound(k).is_empty());
     let fps = (own.as_ref().map(|k| k.sheet.fps))
         .or_else(|| {
             item["metadata"][EDITOR]["Sequence Fps"]
