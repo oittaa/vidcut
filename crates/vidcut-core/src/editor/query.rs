@@ -4,7 +4,7 @@ use vidcut_project::model::SheetId;
 use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{Answer, ColorCommand, EditCommand, Request, TrackNames, WindowCommand};
+use vidcut_commands::{Answer, ColorCommand, EditCommand, Request, TrackNames};
 use vidcut_edit::ops::{self};
 use vidcut_project::model::Project;
 
@@ -56,6 +56,9 @@ pub(crate) fn query(
     }
     if let Some(res) = super::picture::try_query(p, sheet_id, request, playhead) {
         return res.map(|(a, n)| (Answer::Picture(a), n));
+    }
+    if let Some(res) = super::window::try_query(request) {
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
     }
     let value = (|| -> Result<Value> {
         Ok(match request {
@@ -189,17 +192,6 @@ pub(crate) fn query(
                     "{} controls a running vidcut GUI; open the project with `vidcut -p FILE` \
                  (the CLI forwards to it automatically)",
                     live.method()
-                )));
-            }
-            Request::Window(
-                WindowCommand::FrameRender(_)
-                | WindowCommand::FrameScope(_)
-                | WindowCommand::ViewerGuides(_)
-                | WindowCommand::ViewerScopes(_),
-            ) => {
-                return Err(Error::internal(format!(
-                    "{} is answered by the session, not the editor",
-                    request.method()
                 )));
             }
             other => {
