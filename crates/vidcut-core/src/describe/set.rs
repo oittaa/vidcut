@@ -1633,25 +1633,25 @@ pub(super) fn clip_set(w: &Words<'_>, sheet_id: &SheetId, p: ClipSet<'_>) -> Str
     s.f.text()
 }
 
-pub(super) struct MediaSet<'a> {
-    pub(super) media: &'a [MediaId],
-    pub(super) color: Option<&'a str>,
-    pub(super) camera: Option<&'a str>,
-    pub(super) reel: Option<&'a str>,
-    pub(super) created: Option<&'a str>,
-    pub(super) scene: Option<&'a str>,
-    pub(super) shot: Option<&'a str>,
-    pub(super) take: Option<&'a str>,
-    pub(super) comment: Option<&'a str>,
-    pub(super) color_space: Option<ColorSpace>,
-    pub(super) input_lut: Option<&'a std::path::Path>,
-    pub(super) alpha_mode: Option<AlphaMode>,
-    pub(super) upscale: Option<bool>,
-    pub(super) sharpness: Option<Sharpness>,
-    pub(super) upscaler: Option<MediaUpscaler>,
+pub(crate) struct MediaSet<'a> {
+    pub(crate) media: &'a [MediaId],
+    pub(crate) color: Option<&'a str>,
+    pub(crate) camera: Option<&'a str>,
+    pub(crate) reel: Option<&'a str>,
+    pub(crate) created: Option<&'a str>,
+    pub(crate) scene: Option<&'a str>,
+    pub(crate) shot: Option<&'a str>,
+    pub(crate) take: Option<&'a str>,
+    pub(crate) comment: Option<&'a str>,
+    pub(crate) color_space: Option<ColorSpace>,
+    pub(crate) input_lut: Option<&'a std::path::Path>,
+    pub(crate) alpha_mode: Option<AlphaMode>,
+    pub(crate) upscale: Option<bool>,
+    pub(crate) sharpness: Option<Sharpness>,
+    pub(crate) upscaler: Option<MediaUpscaler>,
 }
 
-pub(super) fn media_set(w: &Words<'_>, p: MediaSet<'_>) -> String {
+pub(crate) fn media_set(w: &Words<'_>, p: MediaSet<'_>) -> String {
     let media: Vec<&Media> = match w.project {
         Some(pr) => p.media.iter().filter_map(|id| pr.media(*id)).collect(),
         None => Vec::new(),
@@ -2027,13 +2027,13 @@ pub(super) fn project_set(w: &Words<'_>, p: &ProjectSet) -> String {
     s.f.text()
 }
 
-pub(super) struct MarksSet<'a> {
-    pub(super) mark_in: Option<&'a TimeSpec>,
-    pub(super) out: Option<&'a TimeSpec>,
-    pub(super) duration: Option<&'a DurationSpec>,
+pub(crate) struct MarksSet<'a> {
+    pub(crate) mark_in: Option<&'a TimeSpec>,
+    pub(crate) out: Option<&'a TimeSpec>,
+    pub(crate) duration: Option<&'a DurationSpec>,
 }
 
-pub(super) fn marks_set(
+pub(crate) fn marks_set(
     w: &Words<'_>,
     sheet_id: &SheetId,
     thing: String,

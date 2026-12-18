@@ -4,9 +4,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use vidcut_commands::{
-    AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, MediaCommand,
-    PictureCommand, ProjectCommand, Request, StripRef, SubtitleTrackRef, TimelineCommand,
-    TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide, WindowCommand,
+    AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, PictureCommand,
+    ProjectCommand, Request, StripRef, SubtitleTrackRef, TimelineCommand, TimelineRef,
+    TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide, WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
@@ -33,7 +33,7 @@ pub(crate) fn describe_at(
     let d = Words { project, playhead };
     match request {
         Request::Project(cmd) => describe_project(&d, sheet_id, cmd, request),
-        Request::Media(cmd) => describe_media(&d, sheet_id, cmd, request),
+        Request::Media(cmd) => crate::editor::media_cmd::describe(&d, sheet_id, cmd, request),
         Request::Timeline(cmd) => describe_timeline(&d, sheet_id, cmd, request),
         Request::Edit(cmd) => describe_edit(&d, sheet_id, cmd),
         Request::Picture(cmd) => describe_picture(&d, sheet_id, cmd, request),
@@ -87,265 +87,6 @@ fn describe_project(
             Some(l) => l.clone(),
             None => format!("{} commands as one", commands.len()),
         },
-        _ => fallback(request),
-    }
-}
-
-fn describe_media(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &MediaCommand,
-    request: &Request,
-) -> String {
-    match cmd {
-        MediaCommand::MediaAdd(vidcut_commands::MediaAdd { paths, .. }) => {
-            format!("Import {}", files(paths))
-        }
-        MediaCommand::MediaAddFolder { path, .. } => format!("Import folder {}", file_name(path)),
-        MediaCommand::MediaRemove { media } => format!("Remove {}", d.media(&media.to_vec())),
-        MediaCommand::MediaRelink {
-            media,
-            path: Some(path),
-            ..
-        } => {
-            let ids = media.as_ref().map(|m| m.to_vec()).unwrap_or_default();
-            format!("Relink {} to {}", d.media(&ids), file_name(path))
-        }
-        MediaCommand::MediaRelink { media, search, .. } => {
-            let ids = media.as_ref().map(|m| m.to_vec()).unwrap_or_default();
-            format!(
-                "Relink {} from {}",
-                d.media_or(&ids, "missing media"),
-                files(search)
-            )
-        }
-        MediaCommand::MediaRename { media, name } => {
-            format!("Rename {} to {name}", d.media(&[*media]))
-        }
-        MediaCommand::MediaSubclip(vidcut_commands::MediaSubclip { media, name, .. }) => {
-            format!("Create subclip {name} of {}", d.media(&[*media]))
-        }
-        MediaCommand::MediaSubclipSet { media, .. } => {
-            format!("Change the limits of subclip {}", d.media(&[*media]))
-        }
-        MediaCommand::MediaSet(vidcut_commands::MediaSet {
-            media,
-            color,
-            camera,
-            reel,
-            created,
-            scene,
-            shot,
-            take,
-            comment,
-            color_space,
-            input_lut,
-            alpha_mode,
-            upscale,
-            sharpness,
-            upscaler,
-            ..
-        }) => {
-            let ids = media.to_vec();
-            set::media_set(
-                d,
-                set::MediaSet {
-                    media: &ids,
-                    color: color.as_deref(),
-                    camera: camera.as_deref(),
-                    reel: reel.as_deref(),
-                    created: created.as_deref(),
-                    scene: scene.as_deref(),
-                    shot: shot.as_deref(),
-                    take: take.as_deref(),
-                    comment: comment.as_deref(),
-                    color_space: *color_space,
-                    input_lut: input_lut.as_deref(),
-                    alpha_mode: *alpha_mode,
-                    upscale: *upscale,
-                    sharpness: *sharpness,
-                    upscaler: *upscaler,
-                },
-            )
-        }
-        MediaCommand::MediaMarksSet(vidcut_commands::MediaMarksSet {
-            compound: Some(q),
-            mark_in,
-            out,
-            duration,
-            ..
-        }) => {
-            let marks = d.pooled_compound(q).map(|k| k.contents().marks);
-            set::marks_set(
-                d,
-                sheet_id,
-                format!("Source marks of {}", d.source_compound(q)),
-                marks,
-                None,
-                set::MarksSet {
-                    mark_in: mark_in.as_ref(),
-                    out: out.as_ref(),
-                    duration: duration.as_ref(),
-                },
-            )
-        }
-        MediaCommand::MediaMarksSet(vidcut_commands::MediaMarksSet {
-            timeline: Some(q),
-            mark_in,
-            out,
-            duration,
-            ..
-        }) => {
-            let marks = d.project.and_then(|p| {
-                let id = lookup::timelines::find(p, q).ok()?;
-                p.timeline_contents()
-                    .find(|(t, _)| t.id == id)
-                    .map(|(_, s)| s.marks)
-            });
-            set::marks_set(
-                d,
-                sheet_id,
-                format!("Source marks of {}", d.source_timeline(q)),
-                marks,
-                None,
-                set::MarksSet {
-                    mark_in: mark_in.as_ref(),
-                    out: out.as_ref(),
-                    duration: duration.as_ref(),
-                },
-            )
-        }
-        MediaCommand::MediaMarksSet(vidcut_commands::MediaMarksSet {
-            media,
-            mark_in,
-            out,
-            duration,
-            ..
-        }) => {
-            let ids: Vec<MediaId> = media.iter().copied().collect();
-            let m = media.and_then(|id| d.project?.media(id));
-            set::marks_set(
-                d,
-                sheet_id,
-                format!("Source marks of {}", d.media(&ids)),
-                m.map(|m| &m.marks),
-                m,
-                set::MarksSet {
-                    mark_in: mark_in.as_ref(),
-                    out: out.as_ref(),
-                    duration: duration.as_ref(),
-                },
-            )
-        }
-        MediaCommand::MediaMarksClear {
-            compound: Some(q), ..
-        } => format!("Clear the source marks of {}", d.source_compound(q)),
-        MediaCommand::MediaMarksClear {
-            timeline: Some(q), ..
-        } => format!("Clear the source marks of {}", d.source_timeline(q)),
-        MediaCommand::MediaMarksClear { media, .. } => {
-            let ids: Vec<MediaId> = media.iter().copied().collect();
-            format!("Clear the source marks of {}", d.media(&ids))
-        }
-        MediaCommand::MediaFlagsAdd {
-            media,
-            clips,
-            color,
-        } => {
-            let m = media.as_ref().map(|x| x.to_vec()).unwrap_or_default();
-            let c = clips.as_ref().map(|x| x.to_vec()).unwrap_or_default();
-            format!("Flag {} {color}", d.flagged(sheet_id, &m, &c))
-        }
-        MediaCommand::MediaFlagsClear {
-            media,
-            clips,
-            color,
-        } => {
-            let m = media.as_ref().map(|x| x.to_vec()).unwrap_or_default();
-            let c = clips.as_ref().map(|x| x.to_vec()).unwrap_or_default();
-            match color {
-                Some(color) => format!("Clear the {color} flag of {}", d.flagged(sheet_id, &m, &c)),
-                None => format!("Clear the flags of {}", d.flagged(sheet_id, &m, &c)),
-            }
-        }
-        MediaCommand::MediaMove { media, bin } => {
-            format!(
-                "Move {} to bin {}",
-                d.pool_items(&media.to_vec()),
-                bin_name(Some(bin))
-            )
-        }
-        MediaCommand::StoryboardRender(vidcut_commands::StoryboardRender { out, .. }) => {
-            format!("Storyboard {}", file_name(out))
-        }
-        MediaCommand::RawSet { clips, .. } => {
-            let ids = clips.as_ref().map(|c| c.to_vec()).unwrap_or_default();
-            format!("Change Camera Raw of {}", d.clips(sheet_id, &ids))
-        }
-        MediaCommand::RawReset { clips } => {
-            let ids = clips.as_ref().map(|c| c.to_vec()).unwrap_or_default();
-            format!("Reset Camera Raw of {}", d.clips(sheet_id, &ids))
-        }
-        MediaCommand::RawSidecar { clip, action } => match action {
-            vidcut_commands::SidecarAction::Save => {
-                let ids: Vec<ClipRef> = clip.as_ref().into_iter().cloned().collect();
-                format!("Update Sidecar of {}", d.clips(sheet_id, &ids))
-            }
-            vidcut_commands::SidecarAction::Reload => {
-                let ids: Vec<ClipRef> = clip.as_ref().into_iter().cloned().collect();
-                format!("Reload Sidecar of {}", d.clips(sheet_id, &ids))
-            }
-        },
-        MediaCommand::ProxyGenerate { media, auto, .. } => {
-            let ids = media.as_ref().map(|m| m.to_vec()).unwrap_or_default();
-            if *auto {
-                format!(
-                    "Make proxies by themselves: {}",
-                    d.media_or(&ids, "the pool")
-                )
-            } else {
-                format!("Make proxies: {}", d.media_or(&ids, "every video"))
-            }
-        }
-        MediaCommand::ProxyRemove { media } => {
-            let ids = media.as_ref().map(|m| m.to_vec()).unwrap_or_default();
-            format!("Remove proxies: {}", d.media_or(&ids, "all"))
-        }
-        MediaCommand::BinsAdd { path } => format!("New bin {path}"),
-        MediaCommand::BinsRemove { path } => format!("Delete bin {path}"),
-        MediaCommand::BinsRename { path, to } => format!("Rename bin {path} to {to}"),
-        MediaCommand::MediaCompound { .. } => "Create Compound Clip of In to Out".to_string(),
-        MediaCommand::MediaCompoundRemove { .. } => "Delete Compound Clip".to_string(),
-        MediaCommand::AnalyzeWords(vidcut_commands::AnalyzeWords { range, .. }) => match range {
-            Some(r) => format!("Words in {}", d.range(sheet_id, Some(r))),
-            None => "Words in the speech".into(),
-        },
-        MediaCommand::MediaTranscribe { media, .. } => {
-            format!("Transcribe {}", d.media(&media.to_vec()))
-        }
-        MediaCommand::MediaTranscriptsMain { media, .. } => {
-            format!("Take the words of {} from a transcript", d.media(&[*media]))
-        }
-        MediaCommand::MediaWordsSet(vidcut_commands::MediaWordsSet {
-            media, text, back, ..
-        }) => {
-            if text.is_some() {
-                format!("Correct words of {}", d.media(&[*media]))
-            } else if *back {
-                format!("Bring back words of {}", d.media(&[*media]))
-            } else {
-                format!("Take words of {} from a transcript", d.media(&[*media]))
-            }
-        }
-        MediaCommand::MediaLeaveOut {
-            media, words, back, ..
-        } => format!(
-            "{} {} word(s) of {}",
-            if *back { "Bring back" } else { "Leave out" },
-            words.len(),
-            d.media(&[*media])
-        ),
-        MediaCommand::PoolSet(_) => format!("Media: {}", compact_request(request)),
         _ => fallback(request),
     }
 }
@@ -2536,7 +2277,7 @@ pub(crate) fn fallback(request: &Request) -> String {
     }
 }
 
-fn compact_request(request: &Request) -> String {
+pub(crate) fn compact_request(request: &Request) -> String {
     let Ok(Value::Object(mut m)) = serde_json::to_value(request) else {
         return String::new();
     };
@@ -2747,7 +2488,7 @@ pub(crate) fn file_name(p: &Path) -> String {
     )
 }
 
-fn files(paths: &[std::path::PathBuf]) -> String {
+pub(crate) fn files(paths: &[std::path::PathBuf]) -> String {
     match paths.len() {
         0 => "?".into(),
         1..=3 => paths
@@ -2759,7 +2500,7 @@ fn files(paths: &[std::path::PathBuf]) -> String {
     }
 }
 
-fn bin_name(bin: Option<&str>) -> String {
+pub(crate) fn bin_name(bin: Option<&str>) -> String {
     match bin {
         Some("") | None => "Master".into(),
         Some(b) => b.to_string(),
@@ -2819,7 +2560,7 @@ pub(crate) fn param_title(param: vidcut_project::automation::Param) -> &'static 
 }
 
 pub(crate) struct Words<'a> {
-    project: Option<&'a Project>,
+    pub(crate) project: Option<&'a Project>,
     playhead: Option<i64>,
 }
 
@@ -2925,7 +2666,7 @@ impl Words<'_> {
         }
     }
 
-    fn pool_items(&self, ids: &[PoolItemId]) -> String {
+    pub(crate) fn pool_items(&self, ids: &[PoolItemId]) -> String {
         if ids.is_empty() {
             return "?".into();
         }
@@ -2947,7 +2688,7 @@ impl Words<'_> {
         }
     }
 
-    fn media_or(&self, ids: &[MediaId], all: &str) -> String {
+    pub(crate) fn media_or(&self, ids: &[MediaId], all: &str) -> String {
         if ids.is_empty() {
             all.into()
         } else {
@@ -2955,7 +2696,12 @@ impl Words<'_> {
         }
     }
 
-    fn flagged(&self, sheet_id: &SheetId, media: &[MediaId], clips: &[ClipRef]) -> String {
+    pub(crate) fn flagged(
+        &self,
+        sheet_id: &SheetId,
+        media: &[MediaId],
+        clips: &[ClipRef],
+    ) -> String {
         match media.is_empty() {
             true => self.clips(sheet_id, clips),
             false => self.media(media),
@@ -3144,7 +2890,7 @@ impl Words<'_> {
         }
     }
 
-    fn clips(&self, sheet_id: &SheetId, clips: &[ClipRef]) -> String {
+    pub(crate) fn clips(&self, sheet_id: &SheetId, clips: &[ClipRef]) -> String {
         self.names_of(sheet_id, &self.resolve_clips(sheet_id, clips))
     }
 
@@ -3268,18 +3014,18 @@ impl Words<'_> {
         }
     }
 
-    fn pooled_compound(&self, q: &TimelineRef) -> Option<&Compound> {
+    pub(crate) fn pooled_compound(&self, q: &TimelineRef) -> Option<&Compound> {
         let p = self.project?;
         let id = vidcut_edit::ops::compound::pooled_id(p, q).ok()?;
         p.pooled_compound(id)
     }
 
-    fn source_compound(&self, q: &TimelineRef) -> String {
+    pub(crate) fn source_compound(&self, q: &TimelineRef) -> String {
         self.pooled_compound(q)
             .map_or_else(|| q.to_string(), |k| k.name.clone())
     }
 
-    fn source_timeline(&self, q: &TimelineRef) -> String {
+    pub(crate) fn source_timeline(&self, q: &TimelineRef) -> String {
         self.project
             .and_then(|p| {
                 lookup::timelines::find(p, q)

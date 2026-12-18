@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{ColorCommand, MediaCommand, PictureCommand, Request};
+use vidcut_commands::{ColorCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
 use vidcut_project::model::{Copied, Project};
 
@@ -103,24 +103,6 @@ pub(super) fn try_edit(
                     )?);
                 }
                 json!({ "clips": done })
-            }
-            Request::Media(MediaCommand::RawSet { clips, raw }) => {
-                let ids = raw_targets(p, sheet_id, clips.as_ref(), playhead)?;
-                for id in &ids {
-                    raw_set_clip(p, sheet_id, *id, raw)?;
-                }
-                Value::Null
-            }
-            Request::Media(MediaCommand::RawReset { clips }) => {
-                let ids = raw_targets(p, sheet_id, clips.as_ref(), playhead)?;
-                for id in &ids {
-                    raw_reset_clip(p, sheet_id, *id)?;
-                }
-                Value::Null
-            }
-            Request::Media(MediaCommand::RawSidecar { clip, action }) => {
-                let id = raw_target(p, sheet_id, clip.as_ref(), playhead)?;
-                raw_sidecar(p, sheet_id, id, *action, env, dry_run)?
             }
             Request::Color(ColorCommand::GradeSet(vidcut_commands::GradeSet {
                 target,

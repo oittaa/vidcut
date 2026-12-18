@@ -14,6 +14,7 @@ mod import;
 mod looks;
 mod masks;
 mod media;
+pub(crate) mod media_cmd;
 mod query;
 mod resolve;
 pub(crate) mod sound;
