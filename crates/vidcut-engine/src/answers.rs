@@ -109,6 +109,12 @@ impl Edits for Answers {
         })
     }
 
+    fn subtitle_file(&self, path: &Path) -> Result<vidcut_project::subtitles::Read> {
+        let bytes = std::fs::read(path).map_err(|e| Error::invalid(e.to_string()))?;
+        let (read, ..) = vidcut_interop::subtitles::parse(&bytes, path)?;
+        Ok(read)
+    }
+
     fn compound_kind(&self, k: Played<'_>) -> String {
         vidcut_interop::otio::compound_kind(k)
     }

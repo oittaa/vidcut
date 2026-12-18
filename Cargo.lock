@@ -5708,7 +5708,6 @@ dependencies = [
  "vidcut-bridge",
  "vidcut-commands",
  "vidcut-engine",
- "vidcut-interop",
  "vidcut-log",
  "vidcut-project",
  "vidcut-settings",
