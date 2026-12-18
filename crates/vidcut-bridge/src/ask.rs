@@ -142,6 +142,7 @@ pub trait Edits {
     fn transcript(&self, m: &Media, stream: u32) -> Option<Arc<Speech>>;
     fn transcribed(&self, m: &Media, stream: u32, asked: &Asked) -> bool;
     fn otio_file(&self, path: &Path) -> Result<OtioFile>;
+    fn subtitle_file(&self, path: &Path) -> Result<vidcut_project::subtitles::Read>;
     fn compound_kind(&self, k: Played<'_>) -> String;
     fn saved_layouts(&self) -> Vec<String>;
     fn layout(&self, name: &str) -> Result<LayoutPreset>;
