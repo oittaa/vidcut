@@ -1471,11 +1471,16 @@ fn timeline_list(p: &Project) -> (TimelineAnswer, TrackNames) {
                 t.sheet.start_tc,
                 f.counts_drop_frame(),
             );
-            if let Some(BusOrTrack::Track(id)) = t.monitor.as_ref()
-                && let Some(place) = t.sheet.tracks.place_of(*id)
-            {
-                names.tracks.insert(*id, place);
-            }
+            let monitor = match t.monitor {
+                Some(BusOrTrack::Track(id)) => match t.sheet.tracks.place_of(id) {
+                    Some(place) => {
+                        names.tracks.insert(id, place);
+                        Some(BusOrTrack::Track(id))
+                    }
+                    None => None,
+                },
+                other => other,
+            };
             TimelineRowAnswer {
                 id: t.id,
                 name: t.name.clone(),
@@ -1487,7 +1492,7 @@ fn timeline_list(p: &Project) -> (TimelineAnswer, TrackNames) {
                 frames,
                 own: t.own.is_some(),
                 render: (!t.render.is_entire()).then_some(t.render),
-                monitor: t.monitor,
+                monitor,
                 automation: t.automation,
                 offline_ref: t.offline_ref.clone(),
             }

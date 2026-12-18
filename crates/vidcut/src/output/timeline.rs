@@ -61,6 +61,9 @@ pub(super) fn print(method: &str, r: &Response, answer: &TimelineAnswer) {
         TimelineAnswer::Boring(a) => timeline_boring(a),
         TimelineAnswer::MulticamCreate(a) => {
             mutation_ok(method, r);
+            if !a.bin.is_empty() {
+                println!("  bin      {}", a.bin);
+            }
             if !a.unmatched.is_empty() {
                 let ids: Vec<String> = a.unmatched.iter().map(ToString::to_string).collect();
                 println!("  no match {}", ids.join(" "));
