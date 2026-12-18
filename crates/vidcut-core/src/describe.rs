@@ -4,17 +4,16 @@ use serde::Serialize;
 use serde_json::Value;
 
 use vidcut_commands::{
-    AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, Request, StripRef,
+    AnyTrackRef, ClipRef, ColorCommand, CueRef, HolderRef, Request, StripRef,
     SubtitleTrackRef, TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    AnyTrackId, AudioTransition, BusOrTrack, Clip, ClipId, Compound, Ease, Edge, GeneratorKind,
-    KeyParam, KeyValue, MarkerId, Media, MediaId, PictureTransition, PoolItemId, PrinterColor,
-    Project, SheetId, Strip, SubtitleTrackId, Timed, TrackId, TrackOrVca,
+    AnyTrackId, BusOrTrack, Clip, ClipId, Compound, Ease, Edge, GeneratorKind, KeyParam, KeyValue,
+    MarkerId, Media, MediaId, PoolItemId, PrinterColor, Project, SheetId, Strip, SubtitleTrackId,
+    Timed, TrackId, TrackOrVca,
 };
-use vidcut_project::sound_sets::FadeEnd;
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
 pub(crate) mod set;
@@ -34,7 +33,7 @@ pub(crate) fn describe_at(
         Request::Project(cmd) => crate::editor::project::describe(&d, sheet_id, cmd, request),
         Request::Media(cmd) => crate::editor::media_cmd::describe(&d, sheet_id, cmd),
         Request::Timeline(cmd) => crate::editor::timeline::describe(&d, sheet_id, cmd),
-        Request::Edit(cmd) => describe_edit(&d, sheet_id, cmd),
+        Request::Edit(cmd) => crate::editor::edit_cmd::describe(&d, sheet_id, cmd),
         Request::Picture(cmd) => crate::editor::picture::describe(&d, sheet_id, cmd),
         Request::Color(cmd) => describe_color(&d, sheet_id, cmd, request),
         Request::Sound(cmd) => crate::editor::sound::describe(&d, sheet_id, cmd),
@@ -44,641 +43,6 @@ pub(crate) fn describe_at(
     }
 }
 
-fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String {
-    match cmd {
-        EditCommand::EditAppend { source, .. } => {
-            format!("Append {}", d.source(sheet_id, source))
-        }
-        EditCommand::EditSmartInsert(vidcut_commands::EditSmartInsert { source, .. }) => {
-            format!("Smart Insert {}", d.source(sheet_id, source))
-        }
-        EditCommand::EditInsert(vidcut_commands::EditInsert { source, at, .. }) => {
-            format!(
-                "Insert {} at {}",
-                d.source(sheet_id, source),
-                d.time(sheet_id, Some(at))
-            )
-        }
-        EditCommand::EditOverwrite(vidcut_commands::EditOverwrite { source, at, .. }) => {
-            format!(
-                "Overwrite {} at {}",
-                d.source(sheet_id, source),
-                d.time(sheet_id, at.as_ref())
-            )
-        }
-        EditCommand::EditRippleOverwrite(vidcut_commands::EditRippleOverwrite {
-            source, ..
-        }) => {
-            format!("Ripple Overwrite {}", d.source(sheet_id, source))
-        }
-        EditCommand::EditFitToFill { source, .. } => {
-            format!("Fit to Fill {}", d.source(sheet_id, source))
-        }
-        EditCommand::EditReplaceClip { source, at, .. } => {
-            format!(
-                "Replace {} at {}",
-                d.source(sheet_id, source),
-                d.time(sheet_id, at.as_ref())
-            )
-        }
-        EditCommand::EditPlaceOnTop(vidcut_commands::EditPlaceOnTop { source, at, .. }) => {
-            format!(
-                "Place On Top {} at {}",
-                d.source(sheet_id, source),
-                d.time(sheet_id, at.as_ref())
-            )
-        }
-        EditCommand::EditCloseUp { at, .. } => {
-            format!("Close Up at {}", d.time(sheet_id, at.as_ref()))
-        }
-        EditCommand::EditSourceOverwrite(vidcut_commands::EditSourceOverwrite {
-            source, ..
-        }) => {
-            format!("Source Overwrite {}", d.source(sheet_id, source))
-        }
-        EditCommand::EditSplit { at, clips, .. } => d.split(sheet_id, Some(at), clips),
-        EditCommand::EditJoin { clips, .. } if clips.len() > 1 => {
-            format!("Join {}", d.clips(sheet_id, clips))
-        }
-        EditCommand::EditJoin { at, .. } => {
-            format!("Join the clips at {}", d.time(sheet_id, at.as_ref()))
-        }
-        EditCommand::EditDissolve(vidcut_commands::EditDissolve {
-            all: true,
-            transition,
-            audio_transition,
-            ..
-        }) => {
-            let what = asked(
-                if transition.is_dissolve() {
-                    None
-                } else {
-                    Some(transition)
-                },
-                audio_transition.as_ref(),
-            );
-            format!("Add {} to all edits", what.1)
-        }
-        EditCommand::EditDissolve(vidcut_commands::EditDissolve {
-            clips,
-            transition,
-            audio_transition,
-            ..
-        }) if !clips.is_empty() => {
-            let what = asked(
-                if transition.is_dissolve() {
-                    None
-                } else {
-                    Some(transition)
-                },
-                audio_transition.as_ref(),
-            );
-            format!("Add {} to {}", what.1, d.clips(sheet_id, clips))
-        }
-        EditCommand::EditDissolve(vidcut_commands::EditDissolve {
-            at,
-            track,
-            transition,
-            audio_transition,
-            ..
-        }) => {
-            let what = asked(
-                if transition.is_dissolve() {
-                    None
-                } else {
-                    Some(transition)
-                },
-                audio_transition.as_ref(),
-            );
-            format!(
-                "Add {} at {}{}",
-                what.0,
-                d.time(sheet_id, at.as_ref()),
-                track_or(d, sheet_id, track.as_ref(), "V1")
-            )
-        }
-        EditCommand::EditTransition(vidcut_commands::EditTransition {
-            at,
-            track,
-            transition,
-            audio_transition,
-            ..
-        }) => {
-            let default = if audio_transition.is_some() && transition.is_none() {
-                "A1"
-            } else {
-                "V1"
-            };
-            format!(
-                "Make the transition at {}{} {}",
-                d.time(sheet_id, at.as_ref()),
-                track_or(d, sheet_id, track.as_ref(), default),
-                asked(transition.as_ref(), audio_transition.as_ref()).0
-            )
-        }
-        EditCommand::EditRemoveTransition(vidcut_commands::EditRemoveTransition {
-            all: true,
-            ..
-        }) => "Clear the transitions from all edits".to_string(),
-        EditCommand::EditRemoveTransition(vidcut_commands::EditRemoveTransition {
-            at,
-            track,
-            ..
-        }) => format!(
-            "Make the edit at {}{} a cut",
-            d.time(sheet_id, at.as_ref()),
-            track_or(d, sheet_id, track.as_ref(), "V1")
-        ),
-        EditCommand::EditDelete { clips, lift, .. } => {
-            let ids = clips.to_vec();
-            if *lift {
-                format!(
-                    "Delete {}{}, leaving a gap",
-                    d.clips(sheet_id, &ids),
-                    d.place(sheet_id, &ids, None)
-                )
-            } else {
-                format!(
-                    "Delete {}{}",
-                    d.clips(sheet_id, &ids),
-                    d.place(sheet_id, &ids, None)
-                )
-            }
-        }
-        EditCommand::EditDeleteRange(vidcut_commands::EditDeleteRange { range, .. }) => {
-            format!("Delete {}", d.range(sheet_id, Some(range)))
-        }
-        EditCommand::EditDeleteRanges { .. } => "Delete selected ranges".into(),
-        EditCommand::EditCloseGap { at } => {
-            format!("Close the gap at {}", d.time(sheet_id, Some(at)))
-        }
-        EditCommand::EditDeleteGaps {} => "Delete Gaps".into(),
-        EditCommand::EditMove(vidcut_commands::EditMove {
-            clips, to, track, ..
-        }) => {
-            let ids = clips.to_vec();
-            format!(
-                "Move {} to {}{}",
-                d.clips(sheet_id, &ids),
-                d.time(sheet_id, Some(to)),
-                track
-                    .as_ref()
-                    .map(|t| format!(" on {}", d.track_name(sheet_id, t)))
-                    .or_else(|| d.track_of(sheet_id, &ids))
-                    .unwrap_or_default()
-            )
-        }
-        EditCommand::EditNudge { clips, by, .. } => {
-            let ids = clips.to_vec();
-            format!(
-                "Nudge {} {}",
-                d.clips(sheet_id, &ids),
-                d.by_spec(sheet_id, Some(by), None)
-            )
-        }
-        EditCommand::EditReplace { clip, onto, .. } => format!(
-            "Replace {} with {}",
-            d.clips(sheet_id, std::slice::from_ref(onto)),
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        EditCommand::EditRaise { clip, keep_row, .. } => {
-            let ids = std::slice::from_ref(clip);
-            if *keep_row {
-                format!("Move {} on Its Layer", d.clips(sheet_id, ids))
-            } else {
-                format!("Put {} on Top", d.clips(sheet_id, ids))
-            }
-        }
-        EditCommand::EditFlattenLayers { .. } => "Flatten Audio Track Layers".into(),
-        EditCommand::EditTrim(vidcut_commands::EditTrim {
-            clip, edge, by, to, ..
-        }) => {
-            let c = std::slice::from_ref(clip);
-            format!(
-                "Trim the {} of {} {}{}",
-                edge_word(*edge),
-                d.clips(sheet_id, c),
-                d.by_spec(sheet_id, by.as_ref(), to.as_ref()),
-                d.place(sheet_id, c, Some(*edge))
-            )
-        }
-        EditCommand::EditRoll { clip, edge, by, .. } => {
-            let c = std::slice::from_ref(clip);
-            let side = match edge {
-                Edge::Head => "before",
-                Edge::Tail => "after",
-            };
-            format!(
-                "Roll the cut {side} {} {}{}",
-                d.clips(sheet_id, c),
-                d.by_spec(sheet_id, Some(by), None),
-                d.place(sheet_id, c, Some(*edge))
-            )
-        }
-        EditCommand::EditSlip { clip, by, .. } => {
-            let c = std::slice::from_ref(clip);
-            format!(
-                "Slip {} {}{}",
-                d.clips(sheet_id, c),
-                d.by_spec(sheet_id, Some(by), None),
-                d.place(sheet_id, c, None)
-            )
-        }
-        EditCommand::EditCompound(vidcut_commands::EditCompound { clips, .. }) => {
-            format!(
-                "New Compound Clip of {}",
-                d.clips(sheet_id, &clips.to_vec())
-            )
-        }
-        EditCommand::TakeCreate { clip } => {
-            format!(
-                "Take Selector on {}",
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            )
-        }
-        EditCommand::TakeAdd(vidcut_commands::TakeAdd { clip, .. }) => {
-            format!(
-                "Add a take to {}",
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            )
-        }
-        EditCommand::TakeSelect { clip, take } => format!(
-            "Use take {take} of {}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        EditCommand::TakeRemove { clip, take } => format!(
-            "Delete take {take} of {}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        EditCommand::TakeSlip { clip, by, .. } => format!(
-            "Slip a take of {} {}",
-            d.clips(sheet_id, std::slice::from_ref(clip)),
-            d.by_spec(sheet_id, Some(by), None)
-        ),
-        EditCommand::TakeRipple { clip, on } => {
-            if *on {
-                format!(
-                    "Ripple Take on for {}",
-                    d.clips(sheet_id, std::slice::from_ref(clip))
-                )
-            } else {
-                format!(
-                    "Ripple Take off for {}",
-                    d.clips(sheet_id, std::slice::from_ref(clip))
-                )
-            }
-        }
-        EditCommand::TakeFinalize { clip } => format!(
-            "Finalize Take of {}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        EditCommand::EditCompoundRange { .. } => "New Compound Clip of In to Out".to_string(),
-        EditCommand::EditDecompose { clips } => {
-            format!("Decompose {}", d.clips(sheet_id, &clips.to_vec()))
-        }
-        EditCommand::CompoundOpen { clip, compound } => match compound {
-            None => "Open Compound Clip ?".to_string(),
-            Some(TimelineRef::Name(s)) if s.is_empty() => {
-                format!("Open Compound Clip {}", d.clips(sheet_id, clip.as_slice()))
-            }
-            Some(r) => format!("Open Compound Clip {}", d.source_compound(r)),
-        },
-        EditCommand::CompoundClose { .. } => "Close Compound Clip".to_string(),
-        EditCommand::CompoundSet { name, .. } => match name {
-            Some(name) => format!("Rename Compound Clip to {name}"),
-            None => "Set Compound Clip Starting Timecode".to_string(),
-        },
-        EditCommand::EditSlide { clips, by, .. } => {
-            let ids = clips.to_vec();
-            format!(
-                "Slide {} {}{}",
-                d.clips(sheet_id, &ids),
-                d.by_spec(sheet_id, Some(by), None),
-                d.place(sheet_id, &ids, None)
-            )
-        }
-        EditCommand::EditRippleGap {
-            track, edge, by, ..
-        } => format!(
-            "Ripple the {} of the gap on {} {}",
-            edge_word(*edge),
-            d.track_name(sheet_id, track),
-            d.by_spec(sheet_id, Some(by), None)
-        ),
-        EditCommand::EditAudioRoll { clip, edge, by, .. } => {
-            let c = std::slice::from_ref(clip);
-            format!(
-                "Move the audio cut at the {} of {} {}{}",
-                edge_word(*edge),
-                d.clips(sheet_id, c),
-                d.by_spec(sheet_id, Some(by), None),
-                d.place(sheet_id, c, Some(*edge))
-            )
-        }
-        EditCommand::EditRippleDeleteSilence(vidcut_commands::EditRippleDeleteSilence {
-            clips,
-            ..
-        }) => {
-            format!(
-                "Ripple Delete Silence in {}",
-                d.clips(sheet_id, &clips.to_vec())
-            )
-        }
-        EditCommand::EditRippleDeleteWords { words, .. } => match words.as_slice() {
-            [one] if !one.text.trim().is_empty() => format!("Ripple Delete {}", quoted(&one.text)),
-            words => format!("Ripple Delete {} word(s)", words.len()),
-        },
-        EditCommand::EditDetectSceneCuts(vidcut_commands::EditDetectSceneCuts {
-            clips, ..
-        }) => {
-            format!(
-                "Detect Scene Cuts in {}",
-                d.clips(sheet_id, &clips.to_vec())
-            )
-        }
-        EditCommand::EditTrimToPlayhead(vidcut_commands::EditTrimToPlayhead {
-            clips,
-            edge,
-            ..
-        }) => format!(
-            "Trim the {} of {} to the playhead",
-            edge_word(*edge),
-            d.clips(sheet_id, &clips.to_vec())
-        ),
-        EditCommand::EditRollToPlayhead { clips, edge, .. } => format!(
-            "Roll the {} of {} to the playhead",
-            edge_word(*edge),
-            d.clips(sheet_id, &clips.to_vec())
-        ),
-        EditCommand::EditChangeDuration(vidcut_commands::EditChangeDuration {
-            clips,
-            duration,
-            ..
-        }) => format!(
-            "Change the duration of {} to {}",
-            d.clips(sheet_id, &clips.to_vec()),
-            d.length(sheet_id, duration)
-        ),
-        EditCommand::EditChangeSpeed(vidcut_commands::EditChangeSpeed { clips, speed, .. }) => {
-            format!(
-                "Change the speed of {} to {}",
-                d.clips(sheet_id, &clips.to_vec()),
-                if *speed == 0.0 {
-                    "a freeze frame".to_string()
-                } else {
-                    format!("{}%", vidcut_project::model::Speed::percent(*speed))
-                }
-            )
-        }
-        EditCommand::EditRateStretch(vidcut_commands::EditRateStretch { clip, .. }) => {
-            format!(
-                "Rate stretch {}",
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            )
-        }
-        EditCommand::SpeedSet(vidcut_commands::SpeedSet {
-            clips, at, speed, ..
-        }) => format!(
-            "Speed of {} at {} to {}",
-            d.clips(sheet_id, &clips.to_vec()),
-            d.time(sheet_id, at.as_ref()),
-            if vidcut_project::model::Speed::freezes(*speed) {
-                "a freeze frame".to_string()
-            } else {
-                format!("{}%", vidcut_project::model::Speed::percent(*speed))
-            }
-        ),
-        EditCommand::SpeedFreeze { clips, at, .. } => format!(
-            "Freeze frame in {} at {}",
-            d.clips(sheet_id, &clips.to_vec()),
-            d.time(sheet_id, at.as_ref())
-        ),
-        EditCommand::SpeedReverse(vidcut_commands::SpeedReverse {
-            clips,
-            at,
-            backward,
-        }) => format!(
-            "Play {} {} at {}",
-            d.clips(sheet_id, &clips.to_vec()),
-            if *backward { "backward" } else { "forward" },
-            d.time(sheet_id, at.as_ref())
-        ),
-        EditCommand::SpeedEase { clips, at, ease } => format!(
-            "Ease of {} at {} to {}",
-            d.clips(sheet_id, &clips.to_vec()),
-            d.time(sheet_id, at.as_ref()),
-            ease_name(*ease)
-        ),
-        EditCommand::SpeedMove {
-            clips,
-            at,
-            to,
-            slide,
-        } => format!(
-            "{} speed of {} at {} to {}",
-            if *slide { "Slide" } else { "Move" },
-            d.clips(sheet_id, &clips.to_vec()),
-            d.time(sheet_id, Some(at)),
-            d.time(sheet_id, Some(to))
-        ),
-        EditCommand::SpeedClear { clips } => {
-            format!(
-                "Clear Timing Points of {}",
-                d.clips(sheet_id, &clips.to_vec())
-            )
-        }
-        EditCommand::EditCopy(vidcut_commands::EditCopy {
-            cues: Some(cues), ..
-        }) => format!("Copy {}", d.cues(sheet_id, &cues.to_vec())),
-        EditCommand::EditCopy(vidcut_commands::EditCopy { clips, .. }) => {
-            let ids = clips.as_ref().map(|x| x.to_vec()).unwrap_or_default();
-            format!("Copy {}", d.clips(sheet_id, &ids))
-        }
-        EditCommand::EditCopyRanges { .. } => "Copy selected ranges".into(),
-        EditCommand::EditCut(vidcut_commands::EditCut {
-            range: Some(range), ..
-        }) => format!("Cut {}", d.range(sheet_id, Some(range))),
-        EditCommand::EditCut(vidcut_commands::EditCut {
-            ranges: Some(_), ..
-        }) => "Cut selected ranges".into(),
-        EditCommand::EditCut(vidcut_commands::EditCut {
-            cues: Some(cues), ..
-        }) => format!("Cut {}", d.cues(sheet_id, &cues.to_vec())),
-        EditCommand::EditCut(vidcut_commands::EditCut { clips, .. }) => {
-            let ids = clips.as_ref().map(|x| x.to_vec()).unwrap_or_default();
-            format!("Cut {}", d.clips(sheet_id, &ids))
-        }
-        EditCommand::EditPaste(vidcut_commands::EditPaste { at, .. }) => {
-            format!("Paste at {}", d.time(sheet_id, at.as_ref()))
-        }
-        EditCommand::InsertAdd(vidcut_commands::InsertAdd { track, effect, .. }) => {
-            format!(
-                "Add {} to {}",
-                effect_title(*effect),
-                d.track_or_bus_name(sheet_id, track)
-            )
-        }
-        EditCommand::InsertSet(vidcut_commands::InsertSet {
-            track,
-            insert,
-            on,
-            effect,
-            ..
-        }) => {
-            let t = d.track_or_bus_name(sheet_id, track);
-            match (on, effect) {
-                (_, Some(e)) => {
-                    format!("Replace Effect {insert} on {t} with {}", effect_title(*e))
-                }
-                (Some(true), None) => format!("Enable Effect {insert} on {t}"),
-                (Some(false), None) => format!("Disable Effect {insert} on {t}"),
-                (None, None) => format!("Effect {insert} on {t}"),
-            }
-        }
-        EditCommand::InsertRemove { track, insert } => {
-            format!(
-                "Delete Effect {insert} on {}",
-                d.track_or_bus_name(sheet_id, track)
-            )
-        }
-        EditCommand::InsertMove(vidcut_commands::InsertMove {
-            track,
-            insert,
-            to_track,
-            copy,
-            ..
-        }) => {
-            let verb = if *copy { "Copy" } else { "Move" };
-            let from = d.track_or_bus_name(sheet_id, track);
-            match to_track
-                .as_ref()
-                .map(|r| d.track_or_bus_name(sheet_id, r))
-                .filter(|to| to != &from)
-            {
-                Some(to) => format!("{verb} Effect {insert} of {from} to {to}"),
-                None => format!("{verb} Effect {insert} on {from}"),
-            }
-        }
-        EditCommand::ClipSet(vidcut_commands::ClipSet {
-            clips,
-            enabled,
-            muted,
-            gain_db,
-            gain_by,
-            pan,
-            pan_on,
-            equalizer,
-            dialogue_leveler,
-            compressor,
-            noise_reduction,
-            reverb,
-            fade_in,
-            fade_out,
-            at,
-            name,
-            color,
-            voice_isolation,
-            voice_isolation_on,
-            retime,
-            render_cache,
-            channel,
-            ..
-        }) => {
-            let ids = clips.to_vec();
-            set::clip_set(
-                d,
-                sheet_id,
-                set::ClipSet {
-                    clips: &ids,
-                    enabled: *enabled,
-                    muted: *muted,
-                    gain_db: *gain_db,
-                    gain_by: *gain_by,
-                    pan: *pan,
-                    pan_on: *pan_on,
-                    equalizer,
-                    dialogue_leveler,
-                    compressor,
-                    noise_reduction,
-                    reverb,
-                    fade_in,
-                    fade_out,
-                    at: at.as_ref(),
-                    name: name.as_deref(),
-                    color: color.as_deref(),
-                    voice_isolation: *voice_isolation,
-                    voice_isolation_on: *voice_isolation_on,
-                    retime: *retime,
-                    render_cache: *render_cache,
-                    channel: *channel,
-                },
-            )
-        }
-        EditCommand::ClipNormalize(vidcut_commands::ClipNormalize { clips, .. }) => {
-            format!(
-                "Normalize the audio levels of {}",
-                d.clips(sheet_id, &clips.to_vec())
-            )
-        }
-        EditCommand::ClipLink { clips } => {
-            format!("Link {}", d.clips(sheet_id, &clips.to_vec()))
-        }
-        EditCommand::ClipUnlink { clips } => {
-            format!("Unlink {}", d.clips(sheet_id, &clips.to_vec()))
-        }
-        EditCommand::EditResync { clip, how, .. } => {
-            let ids: Vec<ClipRef> = clip.as_ref().into_iter().cloned().collect();
-            match how {
-                vidcut_commands::Resync::Slip => {
-                    format!("Slip {} into place", d.clips(sheet_id, &ids))
-                }
-                vidcut_commands::Resync::Move => {
-                    format!("Move {} into place", d.clips(sheet_id, &ids))
-                }
-                vidcut_commands::Resync::SlipOthers => format!(
-                    "Slip the clips linked to {} into place",
-                    d.clips(sheet_id, &ids)
-                ),
-                vidcut_commands::Resync::Timecode if ids.is_empty() => "Resync Clip".to_string(),
-                vidcut_commands::Resync::Timecode => {
-                    format!("Resync {}", d.clips(sheet_id, &ids))
-                }
-                vidcut_commands::Resync::MoveOthers => format!(
-                    "Move the clips linked to {} into place",
-                    d.clips(sheet_id, &ids)
-                ),
-            }
-        }
-        EditCommand::ClipFadeToPlayhead { clips, fade, .. } => {
-            let ids = clips.to_vec();
-            match fade {
-                FadeEnd::Out => {
-                    format!("Fade Out to Playhead on {}", d.clips(sheet_id, &ids))
-                }
-                FadeEnd::In => {
-                    format!("Fade In to Playhead on {}", d.clips(sheet_id, &ids))
-                }
-            }
-        }
-        EditCommand::ClipBatchFades { clips, .. } => {
-            format!("Batch Fades on {}", d.clips(sheet_id, &clips.to_vec()))
-        }
-        EditCommand::ClipPasteAttributes(vidcut_commands::ClipPasteAttributes {
-            clips, ..
-        }) => {
-            format!("Paste Attributes to {}", d.clips(sheet_id, &clips.to_vec()))
-        }
-        EditCommand::ClipRemoveAttributes { clips, .. } => {
-            format!(
-                "Remove Attributes of {}",
-                d.clips(sheet_id, &clips.to_vec())
-            )
-        }
-        EditCommand::AdjustmentAdd { at, .. } => {
-            format!("Adjustment clip at {}", d.time(sheet_id, at.as_ref()))
-        }
-    }
-}
 
 fn describe_color(
     d: &Words<'_>,
@@ -1383,22 +747,6 @@ fn compact(params: &Value) -> String {
         .join(", ")
 }
 
-fn asked(
-    transition: Option<&PictureTransition>,
-    audio_transition: Option<&AudioTransition>,
-) -> (&'static str, &'static str) {
-    if matches!(audio_transition, Some(AudioTransition::CrossFade { .. })) && transition.is_none() {
-        return ("a cross fade", "cross fades");
-    }
-    match transition {
-        Some(PictureTransition::Wipe { .. }) => ("a wipe", "wipes"),
-        Some(PictureTransition::Push { .. }) => ("a push", "pushes"),
-        Some(PictureTransition::Slide { .. }) => ("a slide", "slides"),
-        Some(PictureTransition::SmoothCut { .. }) => ("a smooth cut", "smooth cuts"),
-        _ => ("a dissolve", "dissolves"),
-    }
-}
-
 fn group_word(group: Option<GroupGrade>) -> Option<&'static str> {
     match group {
         Some(GroupGrade::Pre) => Some("Pre-Clip"),
@@ -1424,21 +772,7 @@ pub(crate) fn edit_side(side: Option<&TrimSide>) -> &'static str {
     }
 }
 
-fn track_or(d: &Words<'_>, sheet_id: &SheetId, track: Option<&TrackRef>, default: &str) -> String {
-    match track {
-        Some(t) => format!(" on {}", d.track_name(sheet_id, t)),
-        None => format!(" on {default}"),
-    }
-}
-
-fn edge_word(edge: Edge) -> &'static str {
-    match edge {
-        Edge::Head => "start",
-        Edge::Tail => "end",
-    }
-}
-
-fn ease_name(ease: vidcut_project::model::Ease) -> &'static str {
+pub(crate) fn ease_name(ease: vidcut_project::model::Ease) -> &'static str {
     match ease {
         vidcut_project::model::Ease::EaseIn => "Ease In",
         vidcut_project::model::Ease::EaseOut => "Ease Out",
@@ -1573,14 +907,6 @@ pub(crate) fn frames(n: i64) -> String {
     }
 }
 
-fn effect_title(effect: vidcut_project::model::InsertEffect) -> &'static str {
-    match effect {
-        vidcut_project::model::InsertEffect::NoiseReduction => "Noise Reduction",
-        vidcut_project::model::InsertEffect::Reverb => "Reverb",
-        vidcut_project::model::InsertEffect::Plugin => "Effect",
-    }
-}
-
 pub(crate) fn param_title(param: vidcut_project::automation::Param) -> &'static str {
     match param {
         vidcut_project::automation::Param::Pan => "Pan",
@@ -1645,7 +971,7 @@ impl Words<'_> {
         }
     }
 
-    fn length(&self, sheet_id: &SheetId, t: &TimeSpec) -> String {
+    pub(crate) fn length(&self, sheet_id: &SheetId, t: &TimeSpec) -> String {
         let f = match (t, self.project) {
             (TimeSpec::Frames(n), _) => Some(*n),
             (_, Some(p)) => p.time_context(sheet_id, None).duration(t).ok(),
@@ -1928,7 +1254,12 @@ impl Words<'_> {
         self.names_of(sheet_id, &self.resolve_holders(sheet_id, holders))
     }
 
-    fn place(&self, sheet_id: &SheetId, clips: &[ClipRef], edge: Option<Edge>) -> String {
+    pub(crate) fn place(
+        &self,
+        sheet_id: &SheetId,
+        clips: &[ClipRef],
+        edge: Option<Edge>,
+    ) -> String {
         let ids = self.resolve_clips(sheet_id, clips);
         let (Some(p), [id]) = (self.project, ids.as_slice()) else {
             return String::new();
@@ -1948,7 +1279,7 @@ impl Words<'_> {
         )
     }
 
-    fn track_of(&self, sheet_id: &SheetId, clips: &[ClipRef]) -> Option<String> {
+    pub(crate) fn track_of(&self, sheet_id: &SheetId, clips: &[ClipRef]) -> Option<String> {
         let p = self.project?;
         let ids = self.resolve_clips(sheet_id, clips);
         let (t, _) = p.find_clip(sheet_id, clip_of(ids.first()?)?)?;
@@ -1991,7 +1322,7 @@ impl Words<'_> {
             .find(|m| m.markers.iter().any(|k| k.id == id))
     }
 
-    fn split(
+    pub(crate) fn split(
         &self,
         sheet_id: &SheetId,
         at: Option<&vidcut_commands::OneOrMany<TimeSpec>>,
@@ -2102,7 +1433,7 @@ impl Words<'_> {
         }
     }
 
-    fn source(&self, sheet_id: &SheetId, s: &vidcut_commands::SourceParams) -> String {
+    pub(crate) fn source(&self, sheet_id: &SheetId, s: &vidcut_commands::SourceParams) -> String {
         let what = if s.tape {
             "the Source Tape span".to_string()
         } else {
