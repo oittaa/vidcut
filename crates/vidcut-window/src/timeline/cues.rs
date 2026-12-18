@@ -712,7 +712,7 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(i, c)| {
-                let name = bridge::ask().label_request(c, p, sheet_id);
+                let name = bridge::ask().label(c, p, sheet_id);
                 match (i, name.chars().next()) {
                     (0, _) | (_, None) => name,
                     (_, Some(first)) => first.to_lowercase().chain(name.chars().skip(1)).collect(),

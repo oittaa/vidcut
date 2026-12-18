@@ -32,9 +32,6 @@ pub trait Engine: Send + Sync {
     fn send(&self, command: Envelope);
     fn send_drag(&self, command: Envelope);
     fn send_answered(&self, command: Envelope) -> Answer;
-    fn request(&self, method: &str, params: Value);
-    fn request_drag(&self, method: &str, params: Value);
-    fn request_answered(&self, method: &str, params: Value) -> Answer;
     fn preview(&self, preview: Preview);
     fn snapshot(&self) -> Arc<Snapshot>;
     fn shutdown(&self);

@@ -50,14 +50,7 @@ impl Edits for Answers {
         editor::outcome(p, command, &AvEnv::new())
     }
 
-    fn label(&self, method: &str, params: &Value, p: &Project, sheet_id: &SheetId) -> String {
-        let Ok(request) = Request::from_parts(method, Some(params.clone())) else {
-            return method.to_string();
-        };
-        vidcut_core::describe::describe(sheet_id, &request, Some(p))
-    }
-
-    fn label_request(&self, request: &Request, p: &Project, sheet_id: &SheetId) -> String {
+    fn label(&self, request: &Request, p: &Project, sheet_id: &SheetId) -> String {
         vidcut_core::describe::describe(sheet_id, request, Some(p))
     }
 

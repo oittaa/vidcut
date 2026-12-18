@@ -1,6 +1,6 @@
 use crate::env::AvEnv;
 use crate::ipc::Instance;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,21 +40,6 @@ impl Handle {
             project: None,
             reply,
         });
-    }
-
-    fn request_from(&self, method: &str, params: Value, drag: bool, reply: Option<Reply>) {
-        match Envelope::from_json(json!({ "method": method, "params": params })) {
-            Ok(e) => self.send_from(e, drag, reply),
-            Err(e) => {
-                let _ = self.tx.send(Msg::Rejected {
-                    started: std::time::Instant::now(),
-                    method: method.into(),
-                    origin: Origin::Gui { drag },
-                    reply,
-                    error: e,
-                });
-            }
-        }
     }
 }
 
@@ -119,25 +104,6 @@ impl Engine for Handle {
             notice: true,
         };
         self.send_from(command, false, Some(reply));
-        Answer(rx)
-    }
-
-    fn request(&self, method: &str, params: Value) {
-        self.request_from(method, params, false, None);
-    }
-
-    fn request_drag(&self, method: &str, params: Value) {
-        self.request_from(method, params, true, None);
-    }
-
-    fn request_answered(&self, method: &str, params: Value) -> Answer {
-        let (tx, rx) = channel();
-        let reply = Reply {
-            tx,
-            cancel: Arc::new(AtomicBool::new(false)),
-            notice: true,
-        };
-        self.request_from(method, params, false, Some(reply));
         Answer(rx)
     }
 

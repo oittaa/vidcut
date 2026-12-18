@@ -397,13 +397,6 @@ impl Live {
             }
             Msg::Captured { id, result } => self.captured(id, result),
             Msg::TaskDone { job, result } => self.answered(job, result),
-            Msg::Rejected {
-                started,
-                method,
-                origin,
-                reply,
-                error,
-            } => self.rejected(started, &method, origin, reply, error),
             Msg::Made { job, result } => {
                 let result = result.and_then(|(path, warnings)| {
                     self.open_project(&path, None)?;

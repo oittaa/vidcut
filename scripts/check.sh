@@ -718,6 +718,46 @@ if [[ -n "$ipc_value" ]]; then
   exit 1
 fi
 
+step "bridge sends commands without serde_json::Value"
+bridge_json=$(
+  LC_ALL=C awk '
+    FNR == 1 { sig = ""; at = 0 }
+    /^pub trait Engine([:< ]|$)/ { in_engine = 1 }
+    in_engine && /^\}/ { in_engine = 0 }
+    /^[ \t]*fn (request|send)[a-z_]*\(/ { sig = " "; at = FNR }
+    sig != "" { sig = sig $0 }
+    sig != "" && /\)[^{;]*[;{][ \t]*$/ {
+      if (sig ~ /(^|[^A-Za-z0-9_])Value([^A-Za-z0-9_]|$)/ || sig ~ /fn request[a-z_]*\(/) {
+        printf "%s:%d:%s\n", FILENAME, at, sig
+      }
+      sig = ""
+    }
+    in_engine && /^[ \t]*fn send\(/ { seen_send = 1 }
+    END {
+      if (!seen_send) printf "crates/vidcut-bridge/src/lib.rs: missing Engine::send\n"
+    }
+  ' crates/vidcut-bridge/src/*.rs crates/vidcut-engine/src/live/handle.rs
+)
+if [[ -n "$bridge_json" ]]; then
+  echo "bridge request/send must not take serde_json::Value:" >&2
+  printf '%s\n' "$bridge_json" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "window commands name existing tracks by id"
+track_names=$(
+  grep -E '^crates/vidcut-window/src/.*\.rs$' "$tmp_check/rs_files" \
+    | LC_ALL=C xargs awk '
+      /(^|[^A-Za-z0-9_])(TrackRef|SubtitleTrackRef|AnyTrackRef|TrackOrBusRef|TrackOrVcaRef|StripRef|TimelineRef|SlotRef)::Name([^A-Za-z0-9_]|$)/ {
+        printf "%s:%d:%s\n", FILENAME, FNR, $0
+      }'
+)
+if [[ -n "$track_names" ]]; then
+  echo "window commands must name existing tracks and timelines by id, not text:" >&2
+  printf '%s\n' "$track_names" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "docs: names and links"
 scripts/check-docs.sh
 
