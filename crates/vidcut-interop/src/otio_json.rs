@@ -33,15 +33,7 @@ pub fn schema(v: &Value) -> &str {
 }
 
 pub fn stack_id(stack: &Value) -> String {
-    let h = crate::fingerprint::short_digest(stack.to_string().as_bytes());
-    format!(
-        "{{{}-{}-{}-{}-{}}}",
-        &h[..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..]
-    )
+    vidcut_project::fingerprint::uuid_like(stack.to_string().as_bytes())
 }
 
 pub fn is_timeline_stack(v: &Value) -> bool {
@@ -92,22 +84,44 @@ pub fn clean_stack(item: &Value) -> Value {
     stack
 }
 
-pub fn stack_holds_any(v: &Value, ids: &std::collections::HashSet<String>) -> bool {
-    let matched = match v["metadata"][EDITOR]["Sequence ID"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-    {
-        Some(s) => ids.contains(s),
-        None => is_compound_stack(v) && ids.contains(&stack_id(&clean_stack(v))),
-    };
-    if matched {
-        return true;
-    }
+pub fn stack_has_items(v: &Value) -> bool {
     v["children"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|ch| stack_holds_any(ch, ids))
+        .any(node_has_items)
+}
+
+fn node_has_items(v: &Value) -> bool {
+    let s = schema(v);
+    if s.starts_with("Clip.") || s.starts_with("Stack.") {
+        return true;
+    }
+    stack_has_items(v)
+}
+
+pub fn stack_sequence_ids(v: &Value) -> Vec<String> {
+    let mut ids = Vec::new();
+    collect_sequence_ids(v, &mut ids);
+    ids
+}
+
+fn collect_sequence_ids(v: &Value, out: &mut Vec<String>) {
+    let id = match v["metadata"][EDITOR]["Sequence ID"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+    {
+        Some(s) => Some(s.to_string()),
+        None => is_compound_stack(v).then(|| stack_id(&clean_stack(v))),
+    };
+    if let Some(id) = id
+        && !out.contains(&id)
+    {
+        out.push(id);
+    }
+    for ch in v["children"].as_array().into_iter().flatten() {
+        collect_sequence_ids(ch, out);
+    }
 }
 
 pub fn angle_of(item: &Value) -> Option<u32> {

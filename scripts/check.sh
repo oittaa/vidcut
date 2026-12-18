@@ -104,7 +104,7 @@ resolve_refs=$(
   LC_ALL=C xargs awk '
     {
       f = FILENAME; n = FNR; line = $0
-      if (f ~ /^crates\/vidcut-(project|edit|core|interop)\/src\/(otio(\/.*)?|otio_json|clip_effects)\.rs$/ || f == "crates/vidcut-settings/src/key_file.rs") next
+      if (f ~ /^crates\/vidcut-interop\/src\/(otio(\/.*)?|otio_json)\.rs$/ || f == "crates/vidcut-core/src/otio/tests.rs" || f == "crates/vidcut-settings/src/key_file.rs") next
       low = tolower(line)
       if (line ~ /(^|[^A-Za-z0-9_])Resolve([^A-Za-z0-9_]|$)/) {
         printf "%s:%d: forbidden editor name: %s\n", f, n, line

@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use crate::otio_json::{EDITOR, schema};
 pub use vidcut_project::clip_effects::rounded;
 use vidcut_project::equalizer;
 use vidcut_project::fader::{GAIN, PAN};
@@ -9,7 +10,6 @@ use vidcut_project::model::{
     ClipAudio, EffectOp, Effects, EqKind, Equalizer, Handle, KeptEffect, Keyframe, SoundFade,
     USUAL_X_LEVEL, USUAL_X_POINT,
 };
-use vidcut_project::otio_json::{EDITOR, schema};
 
 const VOLUME: &str = "Fairlight Clip Volume and Fades";
 const PAN_EFFECT: &str = "Fairlight Clip Pan";

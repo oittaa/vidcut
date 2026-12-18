@@ -5,13 +5,13 @@ use serde_json::{Value, json};
 
 use super::clip_effects;
 use super::*;
+use crate::otio_json::is_compound_stack;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
     ClipAudio, ClipCache, ClipId, ClipRetime, ClipSource, ElasticWave, Generator, Marker, Timed,
     TimelineId,
 };
-use vidcut_project::otio_json::is_compound_stack;
 
 const SAME: f64 = 1e-6;
 
@@ -19,6 +19,8 @@ const SAME: f64 = 1e-6;
 pub struct ImportedCompound {
     pub own: Option<Compound>,
     pub stack: Kept,
+    pub kept: KeptCompound,
+    pub stack_name: String,
     pub fps: Rational,
     pub frames: i64,
     pub sequence_id: String,
@@ -29,7 +31,7 @@ impl ImportedCompound {
         [
             c.label(),
             self.own.as_ref().map_or("", |k| &k.name),
-            self.stack["name"].as_str().unwrap_or_default(),
+            &self.stack_name,
         ]
         .into_iter()
         .find(|n| !n.trim().is_empty())
@@ -157,7 +159,7 @@ impl Items<'_> {
         }
         if let Some(k) = k {
             let mut k = k.clone();
-            (k.sheet.tracks, k.kept_otio) = (Tracks::default(), None);
+            (k.sheet.tracks, k.kept_otio, k.kept) = (Tracks::default(), None, None);
             meta["compound"] = json!(k);
         }
         let markers = (c.markers.iter())
@@ -431,7 +433,9 @@ impl Reader<'_> {
             unnamed(c, Clip::ADJUSTMENT_CLIP);
         } else if let Some(reference) = plain {
             c.source = ClipSource::Generator(Generator::Carried {
-                reference: reference.into(),
+                name: carried_name(&reference),
+                offline: schema(&reference).starts_with("MissingReference"),
+                reference: Some(reference.into()),
             });
         } else if block && !stack {
             let shown = reference["name"].as_str().unwrap_or_default();
@@ -447,7 +451,9 @@ impl Reader<'_> {
                 c.source = ClipSource::Generator(g);
             } else {
                 c.source = ClipSource::Generator(Generator::Carried {
-                    reference: reference.clone().into(),
+                    name: carried_name(reference),
+                    offline: schema(reference).starts_with("MissingReference"),
+                    reference: Some(reference.clone().into()),
                 });
             }
         } else {
@@ -502,6 +508,17 @@ impl Reader<'_> {
     }
 }
 
+fn carried_name(reference: &Value) -> String {
+    if schema(reference).starts_with("MissingReference") {
+        return "Media Offline".to_string();
+    }
+    [&reference["generator_kind"], &reference["name"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .find(|n| !n.is_empty())
+        .unwrap_or("generator")
+        .to_string()
+}
 fn bare(item: &Value, place: &Place, id: ClipId) -> Timed {
     let name = item["name"].as_str().filter(|n| !n.is_empty());
     Timed {

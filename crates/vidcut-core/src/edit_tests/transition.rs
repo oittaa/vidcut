@@ -346,6 +346,7 @@ fn c2_compound() -> vidcut_project::model::Project {
         frames: 100,
         sheet: vidcut_project::model::Sheet::new(fps, drop_frame, 0, vec![inner].into()),
         kept_otio: None,
+        kept: None,
         multicam: false,
         multicam_audio: Default::default(),
     });

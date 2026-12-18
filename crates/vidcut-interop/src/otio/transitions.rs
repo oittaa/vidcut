@@ -2,13 +2,13 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
+use crate::otio_json::{EDITOR, VIDCUT, gap, rt, schema};
 use vidcut_project::cue_text;
 use vidcut_project::model::{
     AudioTransition, Clip, ClipId, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE,
     MAX_BORDER, Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset,
     SmoothMode, SmoothProcess, TrackView, Transition, TransitionKind, hex,
 };
-use vidcut_project::otio_json::{EDITOR, VIDCUT, gap, rt, schema};
 use vidcut_project::transitions::{curve_of, eased, place};
 
 const WHITE: [u8; 3] = [255, 255, 255];

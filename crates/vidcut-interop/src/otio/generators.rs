@@ -2,9 +2,9 @@ use serde_json::{Value, json};
 
 use super::clip_effects::{key_frames, keyed, plain, ranged};
 use super::picture::read_keys;
+use crate::otio_json::{EDITOR, VIDCUT};
 use vidcut_project::generators::{CENTER, checked_center, name};
 use vidcut_project::model::{EbuLevel, Generator, Gradient, Keyframe, hex};
-use vidcut_project::otio_json::{EDITOR, VIDCUT};
 
 const COLOR: &str = "color";
 const BLACK: &str = "#000000";
@@ -63,7 +63,11 @@ pub(super) fn keep_channels(reference: &mut Value, editor: &Value) {
 }
 
 fn kept<'a>(g: &'a Generator, key: &str) -> Option<&'a Value> {
-    let Generator::Carried { reference } = g else {
+    let Generator::Carried {
+        reference: Some(reference),
+        ..
+    } = g
+    else {
         return None;
     };
     reference["metadata"][VIDCUT].get(key)
@@ -152,13 +156,24 @@ pub(super) fn reference(g: &Generator, origin: i64) -> Value {
                 vec![plain(LEVEL, json!(value), json!(0), "UInt")],
             )
         }
-        Generator::Carried { reference } => {
-            let mut written = (**reference).clone();
-            if let Some(meta) = written["metadata"].as_object_mut() {
-                meta.remove(VIDCUT);
+        Generator::Carried {
+            name, reference, ..
+        } => match reference {
+            Some(reference) => {
+                let mut written = (**reference).clone();
+                if let Some(meta) = written["metadata"].as_object_mut() {
+                    meta.remove(VIDCUT);
+                }
+                written
             }
-            written
-        }
+            None => {
+                let mut written = crate::otio_json::no_media();
+                if !name.is_empty() {
+                    written["name"] = json!(name);
+                }
+                written
+            }
+        },
         other => made(kind_of(other), name(other), NO_VALUES, Vec::new()),
     }
 }

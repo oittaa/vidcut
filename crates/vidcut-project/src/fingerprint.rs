@@ -45,6 +45,18 @@ pub fn short_digest(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes)[..16])
 }
 
+pub fn uuid_like(bytes: &[u8]) -> String {
+    let h = short_digest(bytes);
+    format!(
+        "{{{}-{}-{}-{}-{}}}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Origin {
     pub name: Arc<str>,

@@ -2,12 +2,10 @@ use std::sync::Arc;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use crate::effect_keys::Keyed as _;
 use crate::model::{
-    Clip, ClipRetime, Keyframe, Media, Picture, Project, Retime, Section, Settings, Speed, Timed,
-    Title,
+    Clip, ClipRetime, Keyframe, Media, Picture, Project, Retime, Section, Settings, Timed, Title,
 };
 use crate::renumber::Renumber;
 use crate::time::Rational;
@@ -638,7 +636,7 @@ pub(crate) fn paced(
     }
     let speed = outer * own.and_then(crate::model::Speed::scalar).unwrap_or(1.0);
     (speed != 1.0).then(|| crate::model::Speed {
-        effect: Some(time_effect(own.or(c.speed.as_ref()), speed).into()),
+        effect: own.or(c.speed.as_ref()).and_then(|s| s.effect.clone()),
         skip: if own.is_none() {
             c.pace().after(k).skip
         } else {
@@ -816,27 +814,6 @@ impl FileClock {
     pub fn frame(&self, key: i64) -> i64 {
         ClipPlay::new(self.from, self.phase, self.pace.clone(), self.per_frame())
             .raw_media_frame(key - self.key)
-    }
-}
-
-pub fn time_effect(old: Option<&Speed>, speed: f64) -> serde_json::Value {
-    let schema = if speed == 0.0 {
-        "FreezeFrame.1"
-    } else {
-        "LinearTimeWarp.1"
-    };
-    match old.and_then(|s| s.effect.as_deref()).cloned() {
-        Some(mut e) if e["OTIO_SCHEMA"] == schema => {
-            e["time_scalar"] = json!(speed);
-            e
-        }
-        _ => json!({
-            "OTIO_SCHEMA": schema,
-            "name": "",
-            "effect_name": "",
-            "time_scalar": speed,
-            "metadata": {},
-        }),
     }
 }
 

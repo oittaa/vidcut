@@ -41,7 +41,6 @@ pub mod model;
 pub mod motion;
 pub mod nesting;
 pub mod noise_reduction;
-pub mod otio_json;
 pub mod pace;
 pub mod patch;
 pub mod place;

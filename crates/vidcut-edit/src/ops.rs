@@ -3165,11 +3165,7 @@ pub(super) fn plain_speed_edit(
         n.set_source_pos(from);
     }
     n.speed = (speed != 1.0).then(|| Speed {
-        effect: c
-            .speed
-            .as_ref()
-            .and_then(|s| s.effect.as_ref())
-            .map(|_| vidcut_project::pace::time_effect(c.speed.as_ref(), speed).into()),
+        effect: c.speed.as_ref().and_then(|s| s.effect.clone()),
         ..Speed::constant(speed)
     });
     if fit != Refit::Keep && speed != 0.0 && span != 0.0 {

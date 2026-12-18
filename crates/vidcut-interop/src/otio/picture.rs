@@ -3,11 +3,11 @@ use serde_json::{Map, Value, json};
 use super::clip_effects::{
     effect, group, handle_point, handle_value, keyed, plain, ranged, rounded,
 };
+use crate::otio_json::EDITOR;
 use vidcut_project::model::{
     ClipRetime, ClipScaling, CompositeMode, Crop, DynamicZoom, Ease, Handle, Keyframe, Picture,
     Retime, ZoomBox,
 };
-use vidcut_project::otio_json::EDITOR;
 
 const TRANSFORM: &str = "Transform";
 const CROPPING: &str = "Cropping";
