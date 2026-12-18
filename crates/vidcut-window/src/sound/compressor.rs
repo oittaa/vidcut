@@ -2,11 +2,12 @@ use std::ops::RangeInclusive;
 use vidcut_project::model::SheetId;
 
 use eframe::egui;
-use serde_json::{Value, json};
+use vidcut_commands::{ClipRef, ClipSet, EditCommand, OneOrMany, Request};
 use vidcut_project::compressor::{
     self, ATTACK_MS, HOLD_MS, KNEE, MAKEUP_DB, MIX, RATIO, RELEASE_MS, THRESHOLD_DB,
 };
 use vidcut_project::model::{ClipCompressor, ClipId, Compressor};
+use vidcut_project::sound_sets::CompressorSet;
 
 use super::equalizer::number;
 use crate::dialog;
@@ -19,8 +20,24 @@ pub(super) struct CompressorDialog {
 }
 
 impl CompressorDialog {
-    fn params(&self) -> Value {
-        json!({ "clips": self.clips, "compressor": self.compressor })
+    fn request(&self) -> Request {
+        let c = &self.compressor;
+        let set = CompressorSet {
+            on: Some(c.compressor.on),
+            threshold_db: Some(c.compressor.threshold_db),
+            ratio: Some(c.compressor.ratio),
+            knee: Some(c.compressor.knee),
+            mix: Some(c.compressor.mix),
+            attack_ms: Some(c.compressor.attack_ms),
+            hold_ms: Some(c.compressor.hold_ms),
+            release_ms: Some(c.compressor.release_ms),
+            makeup_db: Some(c.makeup_db),
+        };
+        let clips = OneOrMany::Many(self.clips.iter().copied().map(ClipRef::Id).collect());
+        Request::Edit(EditCommand::ClipSet(ClipSet {
+            compressor: Some(Some(set)),
+            ..ClipSet::new(clips)
+        }))
     }
 }
 
@@ -90,7 +107,7 @@ impl Workspace {
             });
         });
         if apply {
-            self.send("clip.set", d.params());
+            self.send_request(d.request());
         }
         if open && !done && !apply {
             self.sound.compressor = Some(d);

@@ -1,5 +1,8 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, UiBuilder, vec2};
-use serde_json::{Value, json};
+use vidcut_commands::{
+    BusSet, OneOrMany, ProjectCommand, Request, SendAdd, SoundCommand, TimelineCommand,
+    TrackOrBusRef, TrackSet,
+};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Bus, BusId, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST, TrackView,
@@ -110,19 +113,12 @@ pub(super) fn can_assign_track(t: TrackView<'_>, bus: BusId, mode: AssignMode) -
     }
 }
 
-fn remove_send_params(strip: impl serde::Serialize, sends: &[BusSend], bus: BusId) -> Value {
-    let shared = sends.iter().any(|s| s.targets(bus) && s.is_shared());
-    match shared {
-        true => json!({ "track": strip, "bus": bus, "only": true }),
-        false => json!({ "track": strip, "bus": bus }),
-    }
+fn remove_send_command(track: TrackOrBusRef, sends: &[BusSend], bus: BusId) -> Request {
+    let only = sends.iter().any(|s| s.targets(bus) && s.is_shared());
+    Request::Sound(SoundCommand::SendRemove { track, bus, only })
 }
 
-fn toggle_track_command(
-    t: TrackView<'_>,
-    bus: BusId,
-    mode: AssignMode,
-) -> Option<(&'static str, Value)> {
+fn toggle_track_command(t: TrackView<'_>, bus: BusId, mode: AssignMode) -> Option<Request> {
     if !can_assign_track(t, bus, mode) {
         return None;
     }
@@ -130,16 +126,19 @@ fn toggle_track_command(
         AssignMode::Out => {
             let has = t.outputs.contains(&bus);
             let outputs = toggled_outputs(&t.outputs, bus, !has);
-            Some((
-                "track.set",
-                json!({ "track": t.place(), "outputs": outputs }),
-            ))
+            Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                outputs: Some(outputs),
+                ..TrackSet::new(t.id.into())
+            })))
         }
         AssignMode::Send => {
             let has = t.sends.iter().any(|s| s.targets(bus));
             match has {
-                true => Some(("send.remove", remove_send_params(t.place(), &t.sends, bus))),
-                false => Some(("send.add", json!({ "track": t.place(), "bus": bus }))),
+                true => Some(remove_send_command(t.id.into(), &t.sends, bus)),
+                false => Some(Request::Sound(SoundCommand::SendAdd(SendAdd::new(
+                    t.id.into(),
+                    OneOrMany::One(bus),
+                )))),
             }
         }
     }
@@ -150,7 +149,7 @@ fn toggle_bus_command(
     b: &Bus,
     target_bus: BusId,
     mode: AssignMode,
-) -> Option<(&'static str, Value)> {
+) -> Option<Request> {
     let id = b.id;
     match mode {
         AssignMode::Out => {
@@ -159,7 +158,10 @@ fn toggle_bus_command(
             }
             let has = b.outputs.contains(&target_bus);
             let outputs = toggled_outputs(&b.outputs, target_bus, !has);
-            Some(("bus.set", json!({ "bus": id, "outputs": outputs })))
+            Some(Request::Sound(SoundCommand::BusSet(BusSet {
+                outputs: Some(outputs),
+                ..BusSet::new(id)
+            })))
         }
         AssignMode::Send => {
             if !can_assign_bus_send(buses, id, target_bus) {
@@ -167,8 +169,11 @@ fn toggle_bus_command(
             }
             let has = b.sends.iter().any(|s| s.targets(target_bus));
             match has {
-                true => Some(("send.remove", remove_send_params(id, &b.sends, target_bus))),
-                false => Some(("send.add", json!({ "track": id, "bus": target_bus }))),
+                true => Some(remove_send_command(id.into(), &b.sends, target_bus)),
+                false => Some(Request::Sound(SoundCommand::SendAdd(SendAdd::new(
+                    id.into(),
+                    OneOrMany::One(target_bus),
+                )))),
             }
         }
     }
@@ -180,7 +185,7 @@ pub(super) fn assign_all_commands(
     bus: BusId,
     mode: AssignMode,
     assign: bool,
-) -> Vec<Value> {
+) -> Vec<Request> {
     let mut commands = Vec::new();
     for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
         match mode {
@@ -188,30 +193,27 @@ pub(super) fn assign_all_commands(
                 let has = t.outputs.contains(&bus);
                 if assign && !has && can_assign_track(t, bus, mode) {
                     let outputs = toggled_outputs(&t.outputs, bus, true);
-                    commands.push(json!({
-                        "method": "track.set",
-                        "params": { "track": t.place(), "outputs": outputs },
-                    }));
+                    commands.push(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                        outputs: Some(outputs),
+                        ..TrackSet::new(t.id.into())
+                    })));
                 } else if !assign && has {
                     let outputs = toggled_outputs(&t.outputs, bus, false);
-                    commands.push(json!({
-                        "method": "track.set",
-                        "params": { "track": t.place(), "outputs": outputs },
-                    }));
+                    commands.push(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                        outputs: Some(outputs),
+                        ..TrackSet::new(t.id.into())
+                    })));
                 }
             }
             AssignMode::Send => {
                 let has = t.sends.iter().any(|s| s.targets(bus));
                 if assign && !has && can_assign_track(t, bus, mode) {
-                    commands.push(json!({
-                        "method": "send.add",
-                        "params": { "track": t.place(), "bus": bus },
-                    }));
+                    commands.push(Request::Sound(SoundCommand::SendAdd(SendAdd::new(
+                        t.id.into(),
+                        OneOrMany::One(bus),
+                    ))));
                 } else if !assign && has {
-                    commands.push(json!({
-                        "method": "send.remove",
-                        "params": remove_send_params(t.place(), &t.sends, bus),
-                    }));
+                    commands.push(remove_send_command(t.id.into(), &t.sends, bus));
                 }
             }
         }
@@ -225,37 +227,34 @@ pub(super) fn assign_all_commands(
                 if assign && !has && can_assign_bus_output(&buses, id, bus) {
                     let outputs = toggled_outputs(&buses[i].outputs, bus, true);
                     buses[i].outputs = outputs.clone();
-                    commands.push(json!({
-                        "method": "bus.set",
-                        "params": { "bus": id, "outputs": outputs },
-                    }));
+                    commands.push(Request::Sound(SoundCommand::BusSet(BusSet {
+                        outputs: Some(outputs),
+                        ..BusSet::new(id)
+                    })));
                 } else if !assign && has {
                     let outputs = toggled_outputs(&buses[i].outputs, bus, false);
                     buses[i].outputs = outputs.clone();
-                    commands.push(json!({
-                        "method": "bus.set",
-                        "params": { "bus": id, "outputs": outputs },
-                    }));
+                    commands.push(Request::Sound(SoundCommand::BusSet(BusSet {
+                        outputs: Some(outputs),
+                        ..BusSet::new(id)
+                    })));
                 }
             }
             AssignMode::Send => {
                 let has = buses[i].sends.iter().any(|s| s.targets(bus));
                 if assign && !has && can_assign_bus_send(&buses, id, bus) {
                     buses[i].sends.push(BusSend::new(bus));
-                    commands.push(json!({
-                        "method": "send.add",
-                        "params": { "track": id, "bus": bus },
-                    }));
+                    commands.push(Request::Sound(SoundCommand::SendAdd(SendAdd::new(
+                        id.into(),
+                        OneOrMany::One(bus),
+                    ))));
                 } else if !assign && has {
-                    let params = remove_send_params(id, &buses[i].sends, bus);
+                    let req = remove_send_command(id.into(), &buses[i].sends, bus);
                     for s in &mut buses[i].sends {
                         s.buses.retain(|&b| b != bus);
                     }
                     buses[i].sends.retain(|s| !s.buses.is_empty());
-                    commands.push(json!({
-                        "method": "send.remove",
-                        "params": params,
-                    }));
+                    commands.push(req);
                 }
             }
         }
@@ -341,8 +340,8 @@ impl Workspace {
         if Bus::position(&buses, d.bus).is_none() {
             d.bus = FIRST_BUS;
         }
-        let mut asked: Option<(&'static str, Value)> = None;
-        let mut batch: Option<(Vec<Value>, &'static str)> = None;
+        let mut asked: Option<Request> = None;
+        let mut batch: Option<(Vec<Request>, &'static str)> = None;
         let mut open = true;
         let mut done = false;
         dialog::window_of(ctx, "Bus Assign", &mut open, WIDTH, |ui| {
@@ -516,11 +515,14 @@ impl Workspace {
                 }
             });
         });
-        if let Some((method, params)) = asked {
-            self.send(method, params);
+        if let Some(req) = asked {
+            self.send_request(req);
         }
         if let Some((commands, label)) = batch {
-            self.send("apply", json!({ "commands": commands, "label": label }));
+            self.send_request(Request::Project(ProjectCommand::Apply {
+                commands,
+                label: Some(label.into()),
+            }));
         }
         if !open || done {
             return;
@@ -593,10 +595,10 @@ impl Workspace {
             ui.close();
         }
         if let Some(outputs) = chosen {
-            self.send(
-                "track.set",
-                json!({ "track": t.place(), "outputs": outputs }),
-            );
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                outputs: Some(outputs),
+                ..TrackSet::new(t.id.into())
+            })));
         }
     }
 }
@@ -615,6 +617,7 @@ impl crate::sound::SoundUi {
 mod tests {
     use super::*;
     use crate::bridge;
+    use serde_json::json;
     use vidcut_project::model::{Settings, TrackKind, TrackSlot};
 
     fn project_with_buses() -> Project {
@@ -678,35 +681,66 @@ mod tests {
     #[test]
     fn assign_all_and_unassign_all_emit_valid_non_cyclic_batches() {
         let mut p = project_with_buses();
-        let b2 = p.buses()[1].id;
+        let sheet = p.open_sheet();
+        let a1 = p
+            .tracks(&sheet)
+            .id_of_slot(TrackSlot::new(TrackKind::Audio, 1).unwrap())
+            .unwrap();
+        let a2 = p
+            .tracks(&sheet)
+            .id_of_slot(TrackSlot::new(TrackKind::Audio, 2).unwrap())
+            .unwrap();
+        let (b1, b2, b3) = (p.buses()[0].id, p.buses()[1].id, p.buses()[2].id);
         bridge::given(
             &mut p,
             json!([
                 { "method": "send.add", "params": { "track": "A1", "bus": "B2" } },
             ]),
         );
-        let out_cmds = assign_all_commands(&p, &p.open_sheet(), b2, AssignMode::Out, true);
+        let out_cmds = assign_all_commands(&p, &sheet, b2, AssignMode::Out, true);
         assert_eq!(
             out_cmds,
             vec![
-                json!({ "method": "track.set", "params": { "track": "A2", "outputs": ["B1", "B2"] } }),
-                json!({ "method": "bus.set", "params": { "bus": "B1", "outputs": ["B2"] } }),
-                json!({ "method": "bus.set", "params": { "bus": "B3", "outputs": ["B2"] } }),
+                Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                    outputs: Some(vec![b1, b2]),
+                    ..TrackSet::new(a2.into())
+                })),
+                Request::Sound(SoundCommand::BusSet(BusSet {
+                    outputs: Some(vec![b2]),
+                    ..BusSet::new(b1)
+                })),
+                Request::Sound(SoundCommand::BusSet(BusSet {
+                    outputs: Some(vec![b2]),
+                    ..BusSet::new(b3)
+                })),
             ]
         );
-        let send_cmds = assign_all_commands(&p, &p.open_sheet(), b2, AssignMode::Send, true);
+        let send_cmds = assign_all_commands(&p, &sheet, b2, AssignMode::Send, true);
         assert_eq!(
             send_cmds,
             vec![
-                json!({ "method": "send.add", "params": { "track": "A2", "bus": "B2" } }),
-                json!({ "method": "send.add", "params": { "track": "B1", "bus": "B2" } }),
-                json!({ "method": "send.add", "params": { "track": "B3", "bus": "B2" } }),
+                Request::Sound(SoundCommand::SendAdd(SendAdd::new(
+                    a2.into(),
+                    OneOrMany::One(b2),
+                ))),
+                Request::Sound(SoundCommand::SendAdd(SendAdd::new(
+                    b1.into(),
+                    OneOrMany::One(b2),
+                ))),
+                Request::Sound(SoundCommand::SendAdd(SendAdd::new(
+                    b3.into(),
+                    OneOrMany::One(b2),
+                ))),
             ]
         );
-        let clear_sends = assign_all_commands(&p, &p.open_sheet(), b2, AssignMode::Send, false);
+        let clear_sends = assign_all_commands(&p, &sheet, b2, AssignMode::Send, false);
         assert_eq!(
             clear_sends,
-            vec![json!({ "method": "send.remove", "params": { "track": "A1", "bus": "B2" } })]
+            vec![Request::Sound(SoundCommand::SendRemove {
+                track: a1.into(),
+                bus: b2,
+                only: false,
+            })]
         );
     }
 

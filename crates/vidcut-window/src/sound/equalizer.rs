@@ -3,9 +3,10 @@ use std::time::Instant;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, Sense, Shape, Stroke, pos2, vec2};
-use serde_json::{Value, json};
+use vidcut_commands::{ClipRef, ClipSet, EditCommand, OneOrMany, Request};
 use vidcut_project::equalizer::{self, Curve, FREQUENCY, GAIN, Q, kinds, label, response_db};
 use vidcut_project::model::{ClipId, EqBand, EqKind, Equalizer, Project, TrackEqualizer};
+use vidcut_project::sound_sets::{EqBandSet, EqualizerSet};
 
 use crate::inspector::switched_fold;
 use crate::number::Number;
@@ -204,29 +205,18 @@ pub(super) fn band_row(ui: &mut egui::Ui, i: usize, band: &mut EqBand, limits: &
     held
 }
 
-pub(super) fn band_changes(from: &[EqBand; 6], to: &[EqBand; 6]) -> Vec<Value> {
+pub(super) fn band_changes(from: &[EqBand; 6], to: &[EqBand; 6]) -> Vec<EqBandSet> {
     from.iter()
         .zip(to)
         .enumerate()
         .filter(|(_, (a, b))| a != b)
-        .map(|(i, (a, b))| {
-            let mut band = json!({ "band": i + 1 });
-            if a.on != b.on {
-                band["on"] = json!(b.on);
-            }
-            if a.kind != b.kind {
-                band["kind"] = json!(b.kind);
-            }
-            if a.freq != b.freq {
-                band["freq"] = json!(b.freq);
-            }
-            if a.gain != b.gain {
-                band["gain"] = json!(b.gain);
-            }
-            if a.q != b.q {
-                band["q"] = json!(b.q);
-            }
-            band
+        .map(|(i, (a, b))| EqBandSet {
+            band: (i + 1) as u32,
+            on: (a.on != b.on).then_some(b.on),
+            kind: (a.kind != b.kind).then_some(b.kind),
+            freq: (a.freq != b.freq).then_some(b.freq),
+            gain: (a.gain != b.gain).then_some(b.gain),
+            q: (a.q != b.q).then_some(b.q),
         })
         .collect()
 }
@@ -253,30 +243,38 @@ impl CopiedEqualizer {
     }
 }
 
-pub(super) fn full_bands(bands: &[EqBand; 6]) -> Vec<Value> {
+pub(super) fn full_bands(bands: &[EqBand; 6]) -> Vec<EqBandSet> {
     bands
         .iter()
         .enumerate()
-        .map(|(i, b)| {
-            json!({
-                "band": i + 1,
-                "on": b.on,
-                "kind": b.kind,
-                "freq": b.freq,
-                "gain": b.gain,
-                "q": b.q,
-            })
+        .map(|(i, b)| EqBandSet {
+            band: (i + 1) as u32,
+            on: Some(b.on),
+            kind: Some(b.kind),
+            freq: Some(b.freq),
+            gain: Some(b.gain),
+            q: Some(b.q),
         })
         .collect()
 }
 
-pub(super) fn full_clip(eq: &Equalizer) -> Value {
-    json!({ "on": eq.on, "bands": full_bands(&eq.bands) })
+pub(super) fn full_clip(eq: &Equalizer) -> EqualizerSet {
+    EqualizerSet {
+        on: Some(eq.on),
+        bands: full_bands(&eq.bands),
+    }
 }
 
-fn change(from: &Equalizer, to: &Equalizer) -> Option<Value> {
+fn change(from: &Equalizer, to: &Equalizer) -> Option<EqualizerSet> {
     let bands = band_changes(&from.bands, &to.bands);
-    (from.on != to.on || !bands.is_empty()).then(|| json!({ "on": to.on, "bands": bands }))
+    (from.on != to.on || !bands.is_empty()).then_some(EqualizerSet {
+        on: Some(to.on),
+        bands,
+    })
+}
+
+fn clip_refs(clips: &[ClipId]) -> OneOrMany<ClipRef> {
+    OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect())
 }
 
 impl Workspace {
@@ -366,25 +364,36 @@ impl Workspace {
                 .as_ref()
                 .map(CopiedEqualizer::for_clip)
         {
-            self.send(
-                "clip.set",
-                json!({ "clips": clips, "equalizer": full_clip(&target) }),
-            );
+            self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                equalizer: Some(Some(full_clip(&target))),
+                ..ClipSet::new(clip_refs(clips))
+            })));
             self.sound.clip_equalizer = Some(draft_of(stored, target, now));
         } else if reset {
-            let ids: Vec<&ClipId> = clips
+            let ids: Vec<ClipId> = clips
                 .iter()
+                .copied()
                 .filter(|id| stored_of(id) != equalizer::usual())
                 .collect();
-            self.send("clip.set", json!({ "clips": ids, "equalizer": null }));
+            self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                equalizer: Some(None),
+                ..ClipSet::new(clip_refs(&ids))
+            })));
             self.sound.clip_equalizer = Some(draft_of(stored, equalizer::usual(), now));
         } else if let Some(on) = flipped {
-            let ids: Vec<&ClipId> = clips.iter().filter(|id| stored_of(id).on != on).collect();
+            let ids: Vec<ClipId> = clips
+                .iter()
+                .copied()
+                .filter(|id| stored_of(id).on != on)
+                .collect();
             if !ids.is_empty() {
-                self.send(
-                    "clip.set",
-                    json!({ "clips": ids, "equalizer": { "on": on } }),
-                );
+                self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                    equalizer: Some(Some(EqualizerSet {
+                        on: Some(on),
+                        ..EqualizerSet::default()
+                    })),
+                    ..ClipSet::new(clip_refs(&ids))
+                })));
                 let to = Equalizer { on, ..shown };
                 self.sound.clip_equalizer = Some(draft_of(stored, to, now));
             }
@@ -392,7 +401,10 @@ impl Workspace {
             self.sound.clip_equalizer = Some(draft_of(stored, eq, None));
         } else if eq != shown || draft.as_ref().is_some_and(|d| d.since.is_none()) {
             if let Some(change) = change(&stored, &eq) {
-                self.send("clip.set", json!({ "clips": clips, "equalizer": change }));
+                self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                    equalizer: Some(Some(change)),
+                    ..ClipSet::new(clip_refs(clips))
+                })));
                 self.sound.clip_equalizer = Some(draft_of(stored, eq, now));
             }
         } else {
@@ -411,9 +423,7 @@ mod tests {
         clip_eq.bands[3].gain = 18.0;
         let copied = CopiedEqualizer::Clip(clip_eq.clone());
         assert_eq!(copied.for_clip(), clip_eq);
-        let payload = full_clip(&copied.for_clip());
-        let set: vidcut_project::sound_sets::EqualizerSet =
-            serde_json::from_value(payload).unwrap();
+        let set = full_clip(&copied.for_clip());
         assert!(equalizer::check(&set).is_ok());
 
         let tr = copied.for_track(&equalizer::track::first());
