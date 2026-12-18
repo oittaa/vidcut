@@ -16,8 +16,8 @@ vidcut-plan.workspace = true
 vidcut-commands.workspace = true
 vidcut-bridge.workspace = true
 vidcut-edit.workspace = true
-vidcut-core.workspace = true
 vidcut-interop.workspace = true
+vidcut-core.workspace = true
 vidcut-media.workspace = true
 vidcut-ai.workspace = true
 vidcut-draw.workspace = true
@@ -29,8 +29,6 @@ pollster.workspace = true
 profiling.workspace = true
 libc.workspace = true
 notify.workspace = true
-zip.workspace = true
-crc32fast.workspace = true
 keyring.workspace = true
 
 [target.'cfg(windows)'.dependencies]

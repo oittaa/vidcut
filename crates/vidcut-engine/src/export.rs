@@ -39,7 +39,7 @@ use vidcut_project::time::{TimeContext, TimeSpec};
 use vidcut_settings::looks::checked_name;
 use vidcut_settings::presets::{Preset, builtin_presets, format_toml, parse_toml, usual_preset};
 
-use crate::bundle;
+use vidcut_interop::bundle;
 use vidcut_project::lookup;
 use vidcut_project::lookup::titles::default_length;
 

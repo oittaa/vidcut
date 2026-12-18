@@ -6,10 +6,45 @@ use std::sync::{Mutex, PoisonError};
 
 use vidcut_base::lru::Lru;
 use vidcut_base::{Error, ErrorCode, Result};
-use vidcut_core::editor::{TimelineFile, Unpacked};
 use vidcut_project::Project;
 use vidcut_project::model::{ImageSequence, MediaId};
 use zip::write::SimpleFileOptions;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimelineFile {
+    pub text: String,
+    pub base: PathBuf,
+    pub bundle: Option<Unpacked>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Unpacked {
+    pub folder: PathBuf,
+    pub files: usize,
+    pub bytes: u64,
+    pub unpacked: bool,
+}
+
+pub fn read_timeline_file(path: &Path) -> Result<TimelineFile> {
+    let (file, base) = if path.is_dir() {
+        (path.join("content.otio"), path.to_path_buf())
+    } else {
+        let base = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        (path.to_path_buf(), base)
+    };
+    let text = std::fs::read_to_string(&file).map_err(|e| {
+        let message = format!("{}: {e}", file.display());
+        match e.kind() {
+            std::io::ErrorKind::NotFound => Error::not_found(message),
+            _ => Error::usage(message),
+        }
+    })?;
+    Ok(TimelineFile {
+        text,
+        base,
+        bundle: None,
+    })
+}
 
 const CONTENT: &str = "content.otio";
 const VERSION_FILE: &str = "version.txt";
@@ -19,13 +54,13 @@ const CONTENT_MAX: u64 = 512 << 20;
 const MEDIA_MAX: u64 = 64 << 40;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Otioz,
     Otiod,
 }
 
 impl Kind {
-    pub(crate) fn of(path: &Path) -> Option<Self> {
+    pub fn of(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
             "otioz" => Some(Self::Otioz),
@@ -34,7 +69,7 @@ impl Kind {
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Otioz => "otioz",
             Self::Otiod => "otiod",
@@ -98,11 +133,7 @@ fn unique(taken: &mut Vec<String>, name: &str) -> String {
     }
 }
 
-pub(crate) fn plan(
-    p: &Project,
-    ids: &[MediaId],
-    played: &[MediaId],
-) -> Result<(Vec<Item>, Vec<PathBuf>)> {
+pub fn plan(p: &Project, ids: &[MediaId], played: &[MediaId]) -> Result<(Vec<Item>, Vec<PathBuf>)> {
     let mut taken = Vec::new();
     let mut items = Vec::new();
     let (mut missing, mut left_out) = (Vec::new(), Vec::new());
@@ -208,7 +239,7 @@ fn copy(
     }
 }
 
-pub(crate) fn write(
+pub fn write(
     kind: Kind,
     out: &Path,
     text: &str,
@@ -409,7 +440,7 @@ fn holds(path: &Path, meta: &std::fs::Metadata, crc: u32) -> bool {
     same
 }
 
-pub(crate) fn open(path: &Path, unpack: Option<&Path>, write: bool) -> Result<TimelineFile> {
+pub fn open(path: &Path, unpack: Option<&Path>, write: bool) -> Result<TimelineFile> {
     let file = File::open(path).map_err(|e| {
         let message = format!("{}: {e}", path.display());
         match e.kind() {

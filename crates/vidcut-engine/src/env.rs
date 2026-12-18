@@ -1490,11 +1490,11 @@ impl Env for AvEnv {
         path: &Path,
         unpack: Option<&Path>,
         write: bool,
-    ) -> Result<vidcut_core::editor::TimelineFile> {
+    ) -> Result<vidcut_interop::TimelineFile> {
         if vidcut_project::lookup::timelines::is_otioz(path) {
-            crate::bundle::open(path, unpack, write)
+            vidcut_interop::bundle::open(path, unpack, write)
         } else {
-            vidcut_core::editor::read_timeline_file(path)
+            vidcut_interop::read_timeline_file(path)
         }
     }
 }

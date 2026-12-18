@@ -5511,7 +5511,6 @@ dependencies = [
 name = "vidcut-engine"
 version = "0.1.0"
 dependencies = [
- "crc32fast",
  "keyring",
  "libc",
  "notify",
@@ -5541,18 +5540,20 @@ dependencies = [
  "windows",
  "windows-sys 0.101.0",
  "zbus",
- "zip",
 ]
 
 [[package]]
 name = "vidcut-interop"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "serde",
  "serde_json",
+ "tempfile",
  "vidcut-base",
  "vidcut-project",
  "vidcut-system",
+ "zip",
 ]
 
 [[package]]

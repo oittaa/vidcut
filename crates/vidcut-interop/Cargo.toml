@@ -12,6 +12,11 @@ vidcut-system.workspace = true
 vidcut-project.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+zip.workspace = true
+crc32fast.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
