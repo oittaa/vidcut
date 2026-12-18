@@ -1089,11 +1089,7 @@ impl Live {
             for a in self.answers.iter_mut().filter(waiting) {
                 a.save = None;
                 if let (Some(warning), Ok(r)) = (&warning, &mut a.result) {
-                    if let Some(m) = r.result.as_json_mut()
-                        && (m.is_object() || m.is_null())
-                    {
-                        m["saved"] = json!(false);
-                    }
+                    r.saved = Some(false);
                     r.warnings.push(warning.clone());
                 }
                 told = true;
