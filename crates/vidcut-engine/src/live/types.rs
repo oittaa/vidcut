@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
-use serde_json::Value;
 use vidcut_base::Result;
 use vidcut_bridge::{JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
 use vidcut_commands::{Envelope, Request, Response};
@@ -50,7 +49,7 @@ pub(crate) struct Job {
     pub(super) rev: Option<u64>,
     pub(super) dry_run: bool,
     pub(super) said: Option<String>,
-    pub(super) notes: Vec<Value>,
+    pub(super) notes: Vec<vidcut_commands::ExportNote>,
 }
 
 pub(crate) enum Msg {

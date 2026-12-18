@@ -882,6 +882,7 @@ fn render_queue(
                 result: Answer::Export(ExportAnswer::RenderStart(RenderStartAnswer::Rendered {
                     rendered,
                     skipped: plan.skipped,
+                    notes: Vec::new(),
                 })),
                 ..answer(Value::Null)
             };
@@ -915,7 +916,10 @@ pub(crate) fn masks_first<'a>(
     (frames > 0).then_some(Request::Color(ColorCommand::GradeMaskRetrack { download }))
 }
 
-fn tracked_first(store: &Store, first: Option<Request>) -> Result<Option<Value>> {
+fn tracked_first(
+    store: &Store,
+    first: Option<Request>,
+) -> Result<Option<vidcut_commands::ExportNote>> {
     let Some(first) = first else {
         return Ok(None);
     };
@@ -924,24 +928,40 @@ fn tracked_first(store: &Store, first: Option<Request>) -> Result<Option<Value>>
     Ok(masks_note(r.result.as_json()))
 }
 
-pub(crate) fn masks_note(result: &Value) -> Option<Value> {
+pub(crate) fn masks_note(result: &Value) -> Option<vidcut_commands::ExportNote> {
     let frames = result["frames"].as_u64().filter(|f| *f > 0)?;
-    Some(json!({
-        "code": "masks_tracked",
-        "message": format!("tracked {frames} red frames of the Magic Masks first"),
-    }))
+    Some(vidcut_commands::ExportNote {
+        code: "masks_tracked".into(),
+        message: format!("tracked {frames} red frames of the Magic Masks first"),
+        set: Vec::new(),
+    })
 }
 
-pub(crate) fn noted(r: &mut Response, note: Option<Value>) {
-    let (Some(note), Some(m)) = (note, r.result.as_json_mut().and_then(Value::as_object_mut))
-    else {
+pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>) {
+    let Some(note) = note else {
         return;
     };
-    match m.get_mut("notes").and_then(Value::as_array_mut) {
-        Some(notes) => notes.insert(0, note),
-        None => {
-            m.insert("notes".into(), json!([note]));
+    match &mut r.result {
+        Answer::Export(ExportAnswer::Start(a)) => match a.as_mut() {
+            vidcut_commands::ExportStartAnswer::Media(m) => m.notes.insert(0, note),
+            vidcut_commands::ExportStartAnswer::Timeline(t) => t.notes.insert(0, note),
+            vidcut_commands::ExportStartAnswer::Job(_)
+            | vidcut_commands::ExportStartAnswer::Queued { .. } => {}
+        },
+        Answer::Export(ExportAnswer::RenderStart(
+            RenderStartAnswer::Rendered { notes, .. } | RenderStartAnswer::Started { notes, .. },
+        )) => notes.insert(0, note),
+        Answer::Json(Value::Object(m)) => {
+            if let Ok(v) = serde_json::to_value(note) {
+                match m.get_mut("notes").and_then(Value::as_array_mut) {
+                    Some(notes) => notes.insert(0, v),
+                    None => {
+                        m.insert("notes".into(), json!([v]));
+                    }
+                }
+            }
         }
+        _ => {}
     }
 }
 
