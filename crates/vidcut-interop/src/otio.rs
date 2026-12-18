@@ -27,6 +27,7 @@ mod clip;
 mod generators;
 mod picture;
 pub mod titles;
+mod transitions;
 
 pub use clip::{Counted, ImportedClip, ImportedCompound, MediaRef};
 use vidcut_project::lookup;
@@ -1016,7 +1017,7 @@ fn tracks_of(
         .map(|t| (t.id, vidcut_project::layers::rows(t)))
         .collect();
     let mut row = |t: TrackView<'_>| -> Result<Vec<Value>> {
-        let edits = vidcut_project::transitions::Edits::of(t);
+        let edits = transitions::Edits::of(t);
         let mut row = Vec::new();
         let mut end = a;
         for c in &t.clips {
@@ -1027,14 +1028,12 @@ fn tracks_of(
             if s > end {
                 row.push(gap(s - end, rate));
             }
-            row.extend(vidcut_project::transitions::head(
-                p, &edits, &c, s, &row, rate,
-            ));
+            row.extend(transitions::head(p, &edits, &c, s, &row, rate));
             row.push(items.item(c, (s, e), stacks)?);
-            row.extend(vidcut_project::transitions::tail(p, &edits, &c, e, rate));
+            row.extend(transitions::tail(p, &edits, &c, e, rate));
             end = e;
         }
-        vidcut_project::transitions::close(&mut row, rate);
+        transitions::close(&mut row, rate);
         Ok(row)
     };
     for (id, rows) in &over {
@@ -1837,8 +1836,8 @@ fn transitions_of(
                 metadata.remove(VIDCUT);
             }
         }
-        let kind = vidcut_project::transitions::kind_in(&otio, sound);
-        let name = vidcut_project::transitions::otio_name(&otio);
+        let kind = transitions::kind_in(&otio, sound);
+        let name = transitions::otio_name(&otio);
         out.push(ImportedTransition {
             id: TransitionId::deserialize(&b.item["metadata"][VIDCUT]["transition"]).ok(),
             sound,
