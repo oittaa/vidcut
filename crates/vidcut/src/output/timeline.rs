@@ -166,7 +166,7 @@ fn track_list(tracks: &[ListedTrack], names: &TrackNames) {
                     flags.push(format!("{:+} dB", av.volume_db));
                 }
                 println!(
-                    "{:<4} {:>4} clip(s)  {}{}",
+                    "{:<4} {} clip(s)  {}{}",
                     names.track_name(av.id),
                     av.clips,
                     av.name
@@ -182,9 +182,8 @@ fn track_list(tracks: &[ListedTrack], names: &TrackNames) {
                     flags.push("locked".to_string());
                 }
                 println!(
-                    "{:<4} {:>4} clip(s)  {:?}  {}",
+                    "{:<4} null clip(s)  {:?}  {}",
                     names.subtitle_name(sub.id),
-                    "null",
                     sub.name,
                     flags.join(", ")
                 );

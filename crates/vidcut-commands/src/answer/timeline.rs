@@ -801,7 +801,7 @@ fn timeline_get_public_json(a: &TimelineGetAnswer, names: &TrackNames) -> Value 
                     }
                 }
             }
-            if let Some(layers) = tv["layers"].as_array_mut() {
+            if let Some(layers) = tv.get_mut("layers").and_then(Value::as_array_mut) {
                 for (lv, layer) in layers.iter_mut().zip(&t.layers) {
                     if let Some(clips) = lv.as_array_mut() {
                         for (cv, c) in clips.iter_mut().zip(layer) {
