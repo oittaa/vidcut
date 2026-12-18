@@ -328,6 +328,7 @@ pub(super) fn register_imported_compound(
                 ..own.sheet.clone()
             },
             kept_otio: Some(ic.stack.clone()),
+            kept: Some(ic.kept.clone()),
             ..own.clone()
         },
         None => Compound {
@@ -339,6 +340,7 @@ pub(super) fn register_imported_compound(
             frames,
             sheet: Sheet::new(ic.fps, false, 0, vidcut_project::model::Tracks::default()),
             kept_otio: Some(ic.stack.clone()),
+            kept: Some(ic.kept.clone()),
             multicam: false,
             multicam_audio: Default::default(),
         },
@@ -1019,42 +1021,6 @@ pub(super) fn nested_media(
     Ok(ids)
 }
 
-pub(super) fn stack_imported(
-    stack: &Value,
-    video: Option<bool>,
-    base: Option<&Path>,
-    fallback_fps: Rational,
-) -> Result<otio::Imported> {
-    let kind = video.map(|v| if v { "Video" } else { "Audio" });
-    let tracks: Vec<Value> = stack["children"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|t| kind.is_none_or(|k| t["kind"] == k))
-        .cloned()
-        .collect();
-    let doc = json!({
-        "OTIO_SCHEMA": "Timeline.1",
-        "name": stack["name"],
-        "global_start_time": {
-            "OTIO_SCHEMA": "RationalTime.1",
-            "value": 0.0,
-            "rate": fallback_fps.as_f64(),
-        },
-        "tracks": {
-            "OTIO_SCHEMA": "Stack.1",
-            "children": tracks,
-            "markers": stack["markers"],
-        },
-    });
-    let mut t = otio::import(&doc, base)?;
-    if video == Some(true) {
-        t.has_audio_tracks = true;
-        t.clips.retain(|c| c.clip.video);
-    }
-    Ok(t)
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn unpack_compound(
     p: &mut Project,
@@ -1075,7 +1041,7 @@ pub(super) fn unpack_compound(
     let Some(kept) = k.kept_otio.as_ref() else {
         return Ok(());
     };
-    let mut t = stack_imported(kept, None, at.base, k.sheet.fps)?;
+    let mut t = otio::stack_imported(kept, None, at.base, k.sheet.fps)?;
     if t.clips.is_empty() {
         return Ok(());
     }
@@ -1645,7 +1611,7 @@ pub(super) fn compound_media(
 ) -> Result<()> {
     for c in &t.clips {
         let Some(k) = &c.compound else { continue };
-        let inner = stack_imported(&k.stack, Some(c.clip.video), at.base, k.fps)?;
+        let inner = otio::stack_imported(&k.stack, Some(c.clip.video), at.base, k.fps)?;
         let (_, found) = find_media(p, sheet_id, &inner.clips, env, at.dirs, false)?;
         for id in found {
             if !media.contains(&id) {
@@ -1883,7 +1849,7 @@ fn check_imported_no_cycle(p: &Project, clips: &[otio::ImportedClip]) -> Result<
     let hit = clips.iter().filter_map(|c| c.compound.as_ref()).any(|k| {
         (k.own.as_ref()).is_some_and(|own| open_ids.contains(&own.id))
             || open_seq.contains(&k.sequence_id)
-            || vidcut_project::otio_json::stack_holds_any(&k.stack, &open_seq)
+            || k.kept.sequence_ids.iter().any(|id| open_seq.contains(id))
     });
     if hit {
         return Err(Error::invalid("a compound clip cannot hold itself"));

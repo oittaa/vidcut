@@ -1,7 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
 
-use serde_json::json;
-
 use std::collections::HashSet;
 use vidcut_base::error::Result;
 use vidcut_project::lookup;
@@ -77,13 +75,13 @@ pub(crate) fn offline(p: &mut Project, ids: &[TimelineId]) {
             let Some(name) = c.compound().and_then(|id| names.get(&id)) else {
                 return;
             };
-            let mut reference = vidcut_project::otio_json::no_media();
-            reference["name"] = json!(name);
             c.name.get_or_insert_with(|| name.clone());
             c.audio = None;
             c.takes = None;
             c.source = ClipSource::Generator(Generator::Carried {
-                reference: reference.into(),
+                name: name.clone(),
+                offline: true,
+                reference: None,
             });
         });
     };
@@ -111,9 +109,7 @@ pub fn adopted(p: &mut Project, bin: &str) -> BTreeMap<TimelineId, TimelineId> {
     let found: Vec<Compound> = (p.compounds.iter())
         .filter(|k| !k.sheet.tracks.is_empty())
         .filter(|k| !p.compound_path.iter().any(|oc| oc.compound == k.id))
-        .filter(|k| {
-            (k.kept_otio.as_deref()).is_some_and(vidcut_project::otio_json::is_timeline_stack)
-        })
+        .filter(|k| k.kept.as_ref().is_some_and(|kept| kept.is_timeline))
         .cloned()
         .collect();
     let mut ids: BTreeMap<TimelineId, TimelineId> = BTreeMap::new();

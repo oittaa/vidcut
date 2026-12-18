@@ -16,11 +16,11 @@ use vidcut_base::lru::Lru;
 use vidcut_project::change::Change;
 use vidcut_project::model::{
     Album, Bus, BusId, BusOrTrack, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue,
-    CueId, Draft, Duck, Grade, Kept, Marker, Marks, Media, MediaId, MediaPool, Memory, NextIds,
-    OpenCompound, PathSample, Project, RenderJob, RenderRange, Settings, SharedNode, Sheet,
-    Speakers, Still, SubtitleStyle, SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup,
-    TapeMarks, Timed, Timeline, TimelineId, Tool, Track, TrackDynamics, TrackId, TrackKind,
-    TrackView, Tracks, Transition, VcaId, VoiceIsolation,
+    CueId, Draft, Duck, Grade, Kept, KeptCompound, Marker, Marks, Media, MediaId, MediaPool,
+    Memory, NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange, Settings,
+    SharedNode, Sheet, Speakers, Still, SubtitleStyle, SubtitleTrack, SubtitleTrackId, Subtitles,
+    SyncGroup, TapeMarks, Timed, Timeline, TimelineId, Tool, Track, TrackDynamics, TrackId,
+    TrackKind, TrackView, Tracks, Transition, VcaId, VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_system::dirs::windows_absolute;
@@ -357,6 +357,8 @@ struct CompoundRow<'a> {
     marks: Cow<'a, Marks>,
     markers: Cow<'a, [Marker]>,
     kept_otio: Cow<'a, Option<Kept>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept: Cow<'a, Option<KeptCompound>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     multicam: bool,
     #[serde(
@@ -385,6 +387,7 @@ impl<'a> CompoundRow<'a> {
                     markers,
                 },
             kept_otio,
+            kept,
             multicam,
             multicam_audio,
         } = k;
@@ -401,6 +404,7 @@ impl<'a> CompoundRow<'a> {
             marks: Cow::Borrowed(marks),
             markers: Cow::Borrowed(markers.as_slice()),
             kept_otio: Cow::Borrowed(kept_otio),
+            kept: Cow::Borrowed(kept),
             multicam: *multicam,
             multicam_audio: *multicam_audio,
         }
@@ -1418,6 +1422,7 @@ fn load_project_from_conn(
                     markers: kr.markers.into_owned().into(),
                 },
                 kept_otio: kr.kept_otio.into_owned(),
+                kept: kr.kept.into_owned(),
                 multicam: kr.multicam,
                 multicam_audio: kr.multicam_audio,
             });

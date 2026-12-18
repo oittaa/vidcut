@@ -196,6 +196,21 @@ pub struct Track<C = SharedVec<Timed>, R = TrackId, S = BusOrTrack> {
     pub adc: bool,
 }
 
+/// Typed summary of a kept OTIO `Stack`, read once at import so the
+/// project does not open `kept_otio` outside the interop crate.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct KeptCompound {
+    /// Whether the kept stack contains any clips or nested stacks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_clips: bool,
+    /// Whether the kept stack represents an OTIO `Timeline Clip`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_timeline: bool,
+    /// Sequence IDs of this stack and any nested stacks inside it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sequence_ids: Vec<String>,
+}
+
 /// A compound clip definition: its tracks, markers and format live here once,
 /// and clips on timelines refer to it by `id` (`Clip::compound`). Its frame
 /// rate is the rate of the timeline where it was made. Its tracks are empty
@@ -223,6 +238,9 @@ pub struct Compound<T: Default = Tracks> {
     /// full contents while media are offline).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_otio: Option<Kept>,
+    /// Typed summary of `kept_otio`, read once at import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<KeptCompound>,
     /// A multicam clip: angle n is its video track `Vn` and its audio track
     /// `An`, and each of its clips on a timeline shows one angle
     /// (`Clip::angle`). Left out on a compound clip.
@@ -256,6 +274,8 @@ pub(super) struct CompoundOut<'a, T> {
     markers: &'a [Marker],
     #[serde(skip_serializing_if = "Option::is_none")]
     kept_otio: Option<&'a Kept>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kept: Option<&'a KeptCompound>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     multicam: bool,
     #[serde(skip_serializing_if = "MulticamAudio::is_source")]
@@ -280,6 +300,7 @@ impl<'a, T> CompoundOut<'a, T> {
             marks: &k.sheet.marks,
             markers: &k.sheet.markers,
             kept_otio: k.kept_otio.as_ref(),
+            kept: k.kept.as_ref(),
             multicam: k.multicam,
             multicam_audio: k.multicam_audio,
         }
@@ -326,6 +347,7 @@ impl NamedCompound {
                 markers: self.sheet.markers,
             },
             kept_otio: self.kept_otio,
+            kept: self.kept,
             multicam: self.multicam,
             multicam_audio: self.multicam_audio,
         })
@@ -353,6 +375,7 @@ impl Compound {
                 markers: self.sheet.markers.clone(),
             },
             kept_otio: self.kept_otio.clone(),
+            kept: self.kept.clone(),
             multicam: self.multicam,
             multicam_audio: self.multicam_audio,
         }

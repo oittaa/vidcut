@@ -1,5 +1,6 @@
 pub mod bundle;
 pub mod otio;
+pub mod otio_json;
 pub mod still;
 pub mod subtitles;
 

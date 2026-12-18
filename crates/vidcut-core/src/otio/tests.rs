@@ -4,12 +4,12 @@ use std::path::Path;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_interop::otio::{Locations, export, import, used_media};
+use vidcut_interop::otio_json::{EDITOR, VIDCUT};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::{
     AudioInfo, ClipId, EffectValue, Handle, Keyframe, MediaId, MediaInfo, NamedTrack, Project,
     TrackKind,
 };
-use vidcut_project::otio_json::{EDITOR, VIDCUT};
 use vidcut_project::time::Rational;
 
 use crate::test_support::{self, FakeEnv, Fixture, media_info, still_info};

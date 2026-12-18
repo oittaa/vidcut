@@ -73,7 +73,11 @@ pub fn lowered(p: &Project, sheet_id: &SheetId) -> Option<Project> {
 }
 
 pub fn sequence_id(t: &Timeline) -> String {
-    crate::otio_json::stack_id(&json!({ "timeline": t.id, "name": t.name }))
+    crate::fingerprint::uuid_like(
+        json!({ "timeline": t.id, "name": t.name })
+            .to_string()
+            .as_bytes(),
+    )
 }
 
 pub fn as_compound(p: &Project, t: &Timeline) -> Compound {
@@ -93,6 +97,7 @@ fn compound_of(t: &Timeline, frames: i64) -> Compound {
             ..t.sheet.clone()
         },
         kept_otio: None,
+        kept: None,
         multicam: false,
         multicam_audio: Default::default(),
     }

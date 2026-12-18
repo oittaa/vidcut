@@ -8,16 +8,16 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use crate::otio_json::{
+    EDITOR, MULTICAM, TIMELINE_CLIP, VIDCUT, angle_of, clean_stack, gap, is_multicam,
+    is_timeline_stack, range, rt, schema, stack_has_items, stack_id, stack_sequence_ids,
+};
 use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::NewMarker;
 use vidcut_project::model::{
-    Clip, ClipFilter, ClipId, Compound, Draft, Files, ImageSequence, Kept, Keyframe, Marker, Media,
-    MediaPool, NamedProject, NamedTrack, Played, Project, Section, Settings, Sheet, Speed, Strips,
-    Timeline, TimelineSettings, Title, TrackId, TrackKind, TrackView, Tracks, Vca,
-};
-use vidcut_project::otio_json::{
-    EDITOR, MULTICAM, TIMELINE_CLIP, VIDCUT, angle_of, clean_stack, gap, is_multicam, range, rt,
-    schema, stack_id,
+    Clip, ClipFilter, ClipId, Compound, Draft, Files, ImageSequence, Kept, KeptCompound, Keyframe,
+    Marker, Media, MediaPool, NamedProject, NamedTrack, Played, Project, Section, Settings, Sheet,
+    Speed, Strips, Timeline, TimelineSettings, Title, TrackId, TrackKind, TrackView, Tracks, Vca,
 };
 use vidcut_project::renumber::Moved;
 use vidcut_project::time::{MOST_FRAMES, Rational, near};
@@ -530,6 +530,29 @@ fn bundle_nested(
     }
 }
 
+fn time_effect(old: Option<&Value>, speed: f64) -> Value {
+    let schema = if speed == 0.0 {
+        "FreezeFrame.1"
+    } else {
+        "LinearTimeWarp.1"
+    };
+    match old.cloned() {
+        Some(mut e) if e["OTIO_SCHEMA"] == schema => {
+            if e["time_scalar"].as_f64() != Some(speed) {
+                e["time_scalar"] = json!(speed);
+            }
+            e
+        }
+        _ => json!({
+            "OTIO_SCHEMA": schema,
+            "name": "",
+            "effect_name": "",
+            "time_scalar": speed,
+            "metadata": {},
+        }),
+    }
+}
+
 fn speed_of(
     effect: Value,
     item: &Value,
@@ -561,9 +584,7 @@ fn speed_of(
             ),
         }
     }
-    let plain = speed
-        .scalar()
-        .map(|x| vidcut_project::pace::time_effect(None, x));
+    let plain = speed.scalar().map(|x| time_effect(None, x));
     speed.effect = (plain.as_ref() != Some(&effect)).then(|| effect.into());
     speed
 }
@@ -749,8 +770,15 @@ fn media_in(p: &Project, c: Timed<&Clip>, m: Option<&Media>, s: i64) -> Option<f
 fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> Vec<Value> {
     if let Some(speed) = &c.speed {
         let effect = match (speed.scalar(), &speed.effect) {
-            (Some(_), Some(e)) => (**e).clone(),
-            (Some(x), None) => vidcut_project::pace::time_effect(None, x),
+            (Some(x), Some(e))
+                if (e["time_scalar"].as_f64().is_none() && (x - 1.0).abs() < clip::SAME)
+                    || e["time_scalar"]
+                        .as_f64()
+                        .is_some_and(|y| (x - y).abs() < clip::SAME) =>
+            {
+                (**e).clone()
+            }
+            (Some(x), e) => time_effect(e.as_deref(), x),
             (None, Some(e)) if kept_ramp(c, e, fps) => (**e).clone(),
             (None, _) => ramp_effect(c, end, fps),
         };
@@ -1199,13 +1227,57 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string);
     let stack = clean_stack(item);
+    let kept = KeptCompound {
+        has_clips: stack_has_items(&stack),
+        is_timeline: is_timeline_stack(&stack),
+        sequence_ids: stack_sequence_ids(&stack),
+    };
+    let stack_name = stack["name"].as_str().unwrap_or_default().to_string();
     ImportedCompound {
         fps,
         frames: inner.max(source_end),
         sequence_id: sequence_id.unwrap_or_else(|| stack_id(&stack)),
         stack: stack.into(),
+        kept,
+        stack_name,
         own,
     }
+}
+
+pub fn stack_imported(
+    stack: &Kept,
+    video: Option<bool>,
+    base: Option<&Path>,
+    fallback_fps: Rational,
+) -> Result<Imported> {
+    let kind = video.map(|v| if v { "Video" } else { "Audio" });
+    let tracks: Vec<Value> = stack["children"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| kind.is_none_or(|k| t["kind"] == k))
+        .cloned()
+        .collect();
+    let doc = json!({
+        "OTIO_SCHEMA": "Timeline.1",
+        "name": stack["name"],
+        "global_start_time": {
+            "OTIO_SCHEMA": "RationalTime.1",
+            "value": 0.0,
+            "rate": fallback_fps.as_f64(),
+        },
+        "tracks": {
+            "OTIO_SCHEMA": "Stack.1",
+            "children": tracks,
+            "markers": stack["markers"],
+        },
+    });
+    let mut t = import(&doc, base)?;
+    if video == Some(true) {
+        t.has_audio_tracks = true;
+        t.clips.retain(|c| c.clip.video);
+    }
+    Ok(t)
 }
 
 fn stack_for(
@@ -1306,7 +1378,7 @@ fn multicam_name(item: &Value) -> Option<String> {
 fn plain_reference(item: &Value) -> Option<Value> {
     let r = media_reference_of(item);
     let mut plain = if is_multicam(item) {
-        vidcut_project::otio_json::no_media()
+        crate::otio_json::no_media()
     } else if schema(r).starts_with("MissingReference")
         && r["metadata"][EDITOR]["Media Url"].is_null()
     {

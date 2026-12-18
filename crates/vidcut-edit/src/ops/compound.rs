@@ -406,12 +406,16 @@ fn build(
     whole.append(lift(p, sheet_id, ids, TrackKind::Audio, span.0));
     let (picture, sound) = (picture_tracks(&whole), sound_tracks(&whole));
     let cid = p.alloc_compound_id();
-    let seq_id = vidcut_project::otio_json::stack_id(&json!({
-        "id": cid,
-        "name": name,
-        "frames": frames,
-        "tracks": whole,
-    }));
+    let seq_id = vidcut_project::fingerprint::uuid_like(
+        json!({
+            "id": cid,
+            "name": name,
+            "frames": frames,
+            "tracks": whole,
+        })
+        .to_string()
+        .as_bytes(),
+    );
     let mut clips = Vec::new();
     let link = (!picture.is_empty() && !sound.is_empty()).then(|| p.free_link(sheet_id));
     let mut put = |p: &mut Project, ti: usize, video: bool| {
@@ -448,6 +452,7 @@ fn build(
         frames,
         sheet: Sheet::new(fps, drop_frame, start_tc, whole),
         kept_otio: None,
+        kept: None,
         multicam: false,
         multicam_audio: Default::default(),
     });
@@ -1174,22 +1179,6 @@ fn path_json(p: &Project) -> Value {
     })
 }
 
-pub(crate) fn otio_has_items(v: &Value) -> bool {
-    v["children"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(otio_node_has_items)
-}
-
-fn otio_node_has_items(v: &Value) -> bool {
-    let s = v["OTIO_SCHEMA"].as_str().unwrap_or("");
-    if s.starts_with("Clip.") || s.starts_with("Stack.") {
-        return true;
-    }
-    otio_has_items(v)
-}
-
 fn collect_ids(
     p: &Project,
     skip_compound: Option<TimelineId>,
@@ -1297,7 +1286,7 @@ fn push_open(
     if open_sequence_ids(p).contains(&k.sequence_id) {
         return Err(Error::invalid("that compound clip is already open"));
     }
-    if k.sheet.tracks.is_empty() && k.kept_otio.as_ref().is_some_and(|s| otio_has_items(s)) {
+    if k.sheet.tracks.is_empty() && k.kept.as_ref().is_some_and(|kept| kept.has_clips) {
         return Err(Error::invalid(format!("{missing}'s clips weren't found")));
     }
     let (tracks, markers) = prepare_open_tracks(p, cid, k.sheet.tracks, k.sheet.markers);
@@ -1415,6 +1404,7 @@ fn close_one(p: &mut Project) -> Result<()> {
         k.frames = k.frames.max(inner_frames);
         if empty {
             k.kept_otio = None;
+            k.kept = None;
         }
     }
     p.compound_path.pop();

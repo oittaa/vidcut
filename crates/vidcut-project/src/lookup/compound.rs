@@ -64,8 +64,9 @@ fn holds_compound_inner(
     };
     if let Played::Compound(k) = k
         && (open_seq.contains(&k.sequence_id)
-            || (k.kept_otio.as_ref())
-                .is_some_and(|s| crate::otio_json::stack_holds_any(s, open_seq)))
+            || k.kept
+                .as_ref()
+                .is_some_and(|kept| kept.sequence_ids.iter().any(|id| open_seq.contains(id))))
     {
         return true;
     }

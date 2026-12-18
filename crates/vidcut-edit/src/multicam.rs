@@ -789,12 +789,16 @@ pub fn new_clip(
         made.push(t);
     }
     let id = p.alloc_compound_id();
-    let sequence_id = vidcut_project::otio_json::stack_id(&json!({
-        "id": id,
-        "name": name,
-        "frames": lined_up.frames,
-        "tracks": made,
-    }));
+    let sequence_id = vidcut_project::fingerprint::uuid_like(
+        json!({
+            "id": id,
+            "name": name,
+            "frames": lined_up.frames,
+            "tracks": made,
+        })
+        .to_string()
+        .as_bytes(),
+    );
     p.compounds.push(Compound {
         id,
         name,
@@ -804,6 +808,7 @@ pub fn new_clip(
         frames: lined_up.frames,
         sheet: Sheet::new(p.settings.fps, p.settings.drop_frame, lined_up.start, made),
         kept_otio: None,
+        kept: None,
         multicam: true,
         multicam_audio: new.audio,
     });

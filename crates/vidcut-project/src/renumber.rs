@@ -238,7 +238,7 @@ impl Generator {
             | Self::Bt2111PqFull
             | Self::Bt2111PqNarrow
             | Self::Window
-            | Self::Carried { reference: _ } => {}
+            | Self::Carried { .. } => {}
         }
     }
 }

@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use super::clip_effects::{group, handle_point, handle_value, keyed, plain, ranged, rounded};
 use super::picture::{file_curve, merge, read_keys};
+use crate::otio_json::EDITOR;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::lookup;
 use vidcut_project::model::{
@@ -9,7 +10,6 @@ use vidcut_project::model::{
     TextStroke, Title, TitleAlign, TitleAnchor, TitleCase, TitleKind, TitleLine, TitlePart,
     TitleShadow, TitleShape, TitleStyle, hex, size_fits,
 };
-use vidcut_project::otio_json::EDITOR;
 use vidcut_project::rich::{self, Look, Shift, Span};
 
 pub(super) const UNKNOWN_HEIGHT: u32 = 1080;

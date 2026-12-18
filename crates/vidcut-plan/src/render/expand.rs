@@ -505,6 +505,7 @@ pub(super) fn expanded(p: &Project, sheet_id: &SheetId) -> Option<(Project, With
             frames,
             sheet: Sheet::new(fps, drop_frame, start_tc, Tracks::default()),
             kept_otio: None,
+            kept: None,
             multicam: false,
             multicam_audio: Default::default(),
         });

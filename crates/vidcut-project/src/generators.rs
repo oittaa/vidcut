@@ -621,12 +621,9 @@ pub fn name(g: &Generator) -> &str {
         Generator::Bt2111PqFull => Generator::BT2111_PQ_FULL,
         Generator::Bt2111PqNarrow => Generator::BT2111_PQ_NARROW,
         Generator::Window => Generator::WINDOW,
-        Generator::Carried { .. } if g.is_offline() => "Media Offline",
-        Generator::Carried { reference } => [&reference["generator_kind"], &reference["name"]]
-            .into_iter()
-            .filter_map(Value::as_str)
-            .find(|n| !n.is_empty())
-            .unwrap_or("generator"),
+        Generator::Carried { offline: true, .. } => "Media Offline",
+        Generator::Carried { name, .. } if name.is_empty() => "generator",
+        Generator::Carried { name, .. } => name,
     }
 }
 

@@ -134,11 +134,20 @@ pub enum Generator {
     /// gap. On an audio track, a clip with no media stands for its sound
     /// (`video` false).
     Carried {
+        /// Its name, shown in the window and in answers.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
+        /// True when the clip has no media (a `MissingReference`), false
+        /// when it is a generator or title that vidcut doesn't draw.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        offline: bool,
         /// The OTIO media reference as read: a `GeneratorReference`, or a
         /// `MissingReference` for a clip with no media. The `vidcut` metadata
         /// of a `MissingReference` holds the `channels` of its sound and the
-        /// `link` group of the file.
-        reference: Kept,
+        /// `link` group of the file. Left out for an offline nested timeline
+        /// made inside vidcut.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reference: Option<Kept>,
     },
 }
 
@@ -177,10 +186,7 @@ impl Generator {
     }
 
     pub(crate) fn is_offline(&self) -> bool {
-        matches!(self, Self::Carried { reference }
-            if reference["OTIO_SCHEMA"]
-                .as_str()
-                .is_some_and(|s| s.starts_with("MissingReference")))
+        matches!(self, Self::Carried { offline: true, .. })
     }
 }
 
