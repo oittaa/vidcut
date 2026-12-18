@@ -11,9 +11,8 @@ use eframe::egui::Rect;
 use eframe::egui::Sense;
 use eframe::egui::pos2;
 use eframe::egui::vec2;
-use serde_json::json;
 use std::sync::Arc;
-use vidcut_commands::{Page, SourceParams, ViewerMode};
+use vidcut_commands::{Page, Request, SourceParams, ViewerMode, ViewerSet, WindowCommand};
 use vidcut_project::model::{MediaId, SheetId};
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
@@ -225,7 +224,10 @@ impl Workspace {
         (self.viewer.timecode, self.viewer.duration_text) = typing;
         let hit = ui.interact(rect, ui.scope_id().with("wake"), Sense::click_and_drag());
         if hit.hovered() && ui.input(|i| i.pointer.any_pressed()) {
-            self.send("viewer.set", json!({ "mode": mode }));
+            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                mode: Some(mode),
+                ..Default::default()
+            })));
         }
     }
 }

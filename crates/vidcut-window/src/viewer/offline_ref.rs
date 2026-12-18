@@ -2,8 +2,9 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Response, RichText, Sense,
     Stroke, pos2, vec2,
 };
-use serde_json::json;
-use vidcut_commands::{OfflineCompare, Page, ViewerMode};
+use vidcut_commands::{
+    OfflineCompare, Page, Request, TimelineCommand, TimelineRef, TimelineSet, ViewerMode,
+};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Media, MediaId, Project, TimelineId, WipeParams, WipeStyle};
 
@@ -346,7 +347,12 @@ impl Workspace {
             } else {
                 let next = start_off + delta;
                 if next != r.offset {
-                    self.send_drag("timeline.set", json!({ "offline_offset": next }));
+                    self.send_request_drag(Request::Timeline(TimelineCommand::TimelineSet(
+                        TimelineSet {
+                            offline_offset: Some(next),
+                            ..Default::default()
+                        },
+                    )));
                 }
             }
         }
@@ -375,7 +381,12 @@ impl Workspace {
                     )
                     .on_hover_text("Offline Offset");
                 if drag.changed() && !r.offset_locked {
-                    self.send_drag("timeline.set", json!({ "offline_offset": off }));
+                    self.send_request_drag(Request::Timeline(TimelineCommand::TimelineSet(
+                        TimelineSet {
+                            offline_offset: Some(off),
+                            ..Default::default()
+                        },
+                    )));
                 }
                 let lock_icon = match r.offset_locked {
                     true => egui_phosphor::regular::LOCK,
@@ -386,17 +397,24 @@ impl Workspace {
                     .on_hover_text("Lock Offset")
                     .clicked()
                 {
-                    self.send(
-                        "timeline.set",
-                        json!({ "offline_offset_locked": !r.offset_locked }),
-                    );
+                    self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                        TimelineSet {
+                            offline_offset_locked: Some(!r.offset_locked),
+                            ..Default::default()
+                        },
+                    )));
                 }
                 if ui
                     .add_enabled(!r.offset_locked && r.offset != 0, egui::Button::new("0"))
                     .on_hover_text("Reset Offset")
                     .clicked()
                 {
-                    self.send("timeline.set", json!({ "offline_offset": 0 }));
+                    self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                        TimelineSet {
+                            offline_offset: Some(0),
+                            ..Default::default()
+                        },
+                    )));
                 }
                 ui.separator();
                 let mut mode = self.viewer.offline_ref.compare;
@@ -452,7 +470,12 @@ impl Workspace {
             }
             let mut locked = r.offset_locked;
             if ui.checkbox(&mut locked, "Lock Offset").clicked() {
-                self.send("timeline.set", json!({ "offline_offset_locked": locked }));
+                self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                    TimelineSet {
+                        offline_offset_locked: Some(locked),
+                        ..Default::default()
+                    },
+                )));
                 ui.close();
             }
             if ui
@@ -462,7 +485,12 @@ impl Workspace {
                 )
                 .clicked()
             {
-                self.send("timeline.set", json!({ "offline_offset": 0 }));
+                self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                    TimelineSet {
+                        offline_offset: Some(0),
+                        ..Default::default()
+                    },
+                )));
                 ui.close();
             }
         }
@@ -492,10 +520,13 @@ impl Workspace {
             .collect();
         if ui.selectable_label(current.is_none(), "None").clicked() {
             if current.is_some() {
-                self.send(
-                    "timeline.set",
-                    json!({ "timeline": timeline_id, "offline_ref": "" }),
-                );
+                self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                    TimelineSet {
+                        timeline: Some(TimelineRef::Id(timeline_id)),
+                        offline_ref: Some(None),
+                        ..Default::default()
+                    },
+                )));
             }
             ui.close();
         }
@@ -507,10 +538,13 @@ impl Workspace {
         for (id, name) in choices {
             let on = current == Some(id);
             if ui.selectable_label(on, name).clicked() {
-                self.send(
-                    "timeline.set",
-                    json!({ "timeline": timeline_id, "offline_ref": id }),
-                );
+                self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                    TimelineSet {
+                        timeline: Some(TimelineRef::Id(timeline_id)),
+                        offline_ref: Some(Some(id)),
+                        ..Default::default()
+                    },
+                )));
                 ui.close();
             }
         }

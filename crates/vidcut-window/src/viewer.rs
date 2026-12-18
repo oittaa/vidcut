@@ -19,14 +19,15 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Key, Pos2, Rect, RichText, Sense, Stroke,
     pos2, vec2,
 };
-use serde_json::json;
 use vidcut_commands::{
-    Page, TimecodeDisplay, ViewerFrame, ViewerFrameKey, ViewerMode, viewer_frame_after,
+    MediaCommand, MediaMarksSet, Page, Request, TimecodeDisplay, TimelineCommand, ViewerFrame,
+    ViewerFrameKey, ViewerMarksSet, ViewerMode, ViewerSet, WindowCommand, viewer_frame_after,
 };
 use vidcut_project::model::{
     ApplyKeys, MarkPart, Marks, Media, MediaId, Project, TrackId, TrackKind, TrackSlot,
 };
-use vidcut_project::time::{Rational, parse_frame_number};
+use vidcut_project::time::{DurationSpec, Rational, TimeSpec, parse_frame_number};
+use vidcut_settings::preferences::GuidesPatch;
 use vidcut_settings::shortcuts::{Action, Bindings};
 
 use super::pool::elide;
@@ -462,7 +463,18 @@ impl Workspace {
     }
 
     pub(crate) fn send_frame(&self, mode: ViewerFrame) {
-        self.send("viewer.frame", json!({ "mode": mode }));
+        self.send_request(Request::Window(WindowCommand::ViewerFrame { mode }));
+    }
+
+    fn send_viewer_marks(&self, mut params: ViewerMarksSet) {
+        if self.snap.open_timeline_clip().is_some() && !self.linked_selection() {
+            params.alone = true;
+        }
+        let across = matches!(self.trim_ripple(), super::timeline::edits::Ripple::Across);
+        if self.snap.open_timeline_clip().is_some() && across && !params.slip {
+            params.ripple = true;
+        }
+        self.send_request(Request::Window(WindowCommand::ViewerMarksSet(params)));
     }
 
     fn viewer_body(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, idle: bool) {
@@ -580,7 +592,10 @@ impl Workspace {
                     let r = ui.selectable_label(mode == m && !audio && !offline, label);
                     if r.clicked() {
                         ws.pages.source_mode(false, false);
-                        ws.send("viewer.set", json!({ "mode": m }));
+                        ws.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                            mode: Some(m),
+                            ..Default::default()
+                        })));
                     }
                     r
                 }
@@ -603,7 +618,10 @@ impl Workspace {
                     let on = ws.snap.multicam && mode == ViewerMode::Timeline;
                     let r = ui.selectable_label(on, "Multicam");
                     if r.clicked() {
-                        ws.send("viewer.set", json!({ "multicam": !on }));
+                        ws.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                            multicam: Some(!on),
+                            ..Default::default()
+                        })));
                     }
                     r
                 }
@@ -928,7 +946,10 @@ impl Workspace {
                 .put(at, egui::Button::new(egui_phosphor::regular::X_CIRCLE))
                 .on_hover_text("Close Camera");
             if close.clicked() {
-                self.send("viewer.set", json!({ "alone": false }));
+                self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                    alone: Some(false),
+                    ..Default::default()
+                })));
             }
         }
         if mode == ViewerMode::Timeline {
@@ -1015,7 +1036,9 @@ impl Workspace {
             }
             let mut shown = self.snap.stats;
             if ui.checkbox(&mut shown, "Stats for Nerds").clicked() {
-                self.send("player.stats", json!({ "show": shown }));
+                self.send_request(Request::Window(WindowCommand::PlayerStats {
+                    show: Some(shown),
+                }));
                 ui.close();
             }
         });
@@ -1180,10 +1203,11 @@ impl Workspace {
             })
             .collect();
         if let Some(i) = self.camera_grid(ui, area, &p, &cells, speed, None) {
-            self.send(
-                "viewer.set",
-                json!({ "angle": cells[i].media, "alone": true }),
-            );
+            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                angle: cells[i].media,
+                alone: Some(true),
+                ..Default::default()
+            })));
         }
         ui.add_space(4.0);
         self.source_scroll_row(sheet_id, ui);
@@ -1197,7 +1221,10 @@ impl Workspace {
         if self.snap.multi_alone
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
-            self.send("viewer.set", json!({ "alone": false }));
+            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                alone: Some(false),
+                ..Default::default()
+            })));
         }
     }
 
@@ -1216,7 +1243,11 @@ impl Workspace {
             .and_then(|c| c.file_at(at))
             .map(|f| f.media);
         if let Some(media) = file {
-            self.send("viewer.set", json!({ "angle": media, "alone": true }));
+            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                angle: Some(media),
+                alone: Some(true),
+                ..Default::default()
+            })));
         }
     }
 
@@ -2024,12 +2055,15 @@ impl Workspace {
                     frame,
                     part,
                 }) => {
-                    let key = if is_in { "in" } else { "out" };
-                    let mut params = json!({ "media": media, key: frame });
-                    if let Some(part) = part {
-                        params["part"] = json!(part);
-                    }
-                    self.send("media.marks.set", params);
+                    let at = Some(TimeSpec::Frames(frame));
+                    let (mark_in, out) = if is_in { (at, None) } else { (None, at) };
+                    self.send_request(Request::Media(MediaCommand::MediaMarksSet(MediaMarksSet {
+                        media: Some(media),
+                        part,
+                        mark_in,
+                        out,
+                        ..Default::default()
+                    })));
                 }
                 Some(Drag::PreviewMark {
                     media,
@@ -2041,21 +2075,33 @@ impl Workspace {
                         retimed(&p, sheet_id, m, &m.marks, implied.at(frame))
                     });
                     if let Some(set) = set.filter(|_| frame != implied.frame()) {
-                        let key = if set.is_in() { "in" } else { "out" };
-                        self.send("marks.set", json!({ key: set.frame() }));
+                        let at = Some(TimeSpec::Frames(set.frame()));
+                        let (mark_in, out) = if set.is_in() { (at, None) } else { (None, at) };
+                        self.send_request(Request::Timeline(TimelineCommand::MarksSet {
+                            part: None,
+                            mark_in,
+                            out,
+                            duration: None,
+                        }));
                     }
                 }
                 Some(Drag::TapeMark { is_in, frame }) => {
-                    let key = if is_in { "in" } else { "out" };
+                    let at = Some(TimeSpec::Frames(frame));
+                    let (mark_in, out) = if is_in { (at, None) } else { (None, at) };
                     if self.snap.viewer_marks().is_some() {
-                        let mut params = json!({ key: frame });
-                        if slips {
-                            params["slip"] = json!(true);
-                        }
-                        self.set_viewer_marks(params);
+                        self.send_viewer_marks(ViewerMarksSet {
+                            mark_in,
+                            out,
+                            slip: slips,
+                            ..Default::default()
+                        });
                     } else {
                         let order = self.tape_order();
-                        self.send("tape.marks.set", json!({ key: frame, "order": order }));
+                        self.send_request(Request::Timeline(TimelineCommand::TapeMarksSet {
+                            mark_in,
+                            out,
+                            order,
+                        }));
                     }
                 }
                 None => {}
@@ -2158,6 +2204,13 @@ impl Workspace {
     }
 
     fn nudge_mark(&mut self, is_in: bool, by: i64) {
+        let pair = |inn, out| {
+            if is_in {
+                (Some(TimeSpec::Frames(inn)), None)
+            } else {
+                (None, Some(TimeSpec::Frames(out)))
+            }
+        };
         if self.snap.viewer == ViewerMode::SourceTape
             && let Some((inn, out)) = self.crossing_span()
         {
@@ -2170,17 +2223,22 @@ impl Workspace {
             let len = tape_end.max(self.snap.source.frames).max(0);
             let (inn, out) = jogged_mark(is_in, inn, out, by, len);
             let order = self.tape_order();
-            if is_in {
-                self.send("tape.marks.set", json!({ "in": inn, "order": order }));
-            } else {
-                self.send("tape.marks.set", json!({ "out": out, "order": order }));
-            }
+            let (mark_in, out) = pair(inn, out);
+            self.send_request(Request::Timeline(TimelineCommand::TapeMarksSet {
+                mark_in,
+                out,
+                order,
+            }));
             return;
         }
         if let Some((inn, out)) = self.viewer_span() {
             let (inn, out) = jogged_mark(is_in, inn, out, by, self.snap.source.frames);
-            let (key, value) = if is_in { ("in", inn) } else { ("out", out) };
-            self.set_viewer_marks(json!({ key: value }));
+            let (mark_in, out) = pair(inn, out);
+            self.send_viewer_marks(ViewerMarksSet {
+                mark_in,
+                out,
+                ..Default::default()
+            });
             return;
         }
         let Some(media) = self.snap.source_at().map(|(m, _)| m) else {
@@ -2198,11 +2256,13 @@ impl Workspace {
             by,
             len,
         );
-        if is_in {
-            self.send("media.marks.set", json!({ "media": media, "in": inn }));
-        } else {
-            self.send("media.marks.set", json!({ "media": media, "out": out }));
-        }
+        let (mark_in, out) = pair(inn, out);
+        self.send_request(Request::Media(MediaCommand::MediaMarksSet(MediaMarksSet {
+            media: Some(media),
+            mark_in,
+            out,
+            ..Default::default()
+        })));
     }
 
     fn skim(&mut self, ui: &egui::Ui, id: PlayerId, rect: Rect, frames: i64) {
@@ -2234,7 +2294,7 @@ impl Workspace {
         }
         ui.data_mut(|d| d.insert_temp(key, frame));
         if seen.is_none() && self.snap.player(id).playing {
-            self.send("player.pause", json!({}));
+            self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
         }
         self.seek(id, frame, true);
     }
@@ -2370,14 +2430,20 @@ impl Workspace {
                         let on = player.playing && player.speed < 0.0;
                         let r = ui.selectable_label(on, big("◀"));
                         if r.clicked() {
-                            ws.send("player.play", json!({ "speed": -1.0 }));
+                            ws.send_request(Request::Window(WindowCommand::PlayerPlay {
+                                speed: Some(-1.0),
+                                viewer: None,
+                                smooth: false,
+                            }));
                         }
                         r
                     }
                     T::Stop => {
                         let r = ui.button(big("⏹"));
                         if r.clicked() {
-                            ws.send("player.pause", json!({}));
+                            ws.send_request(Request::Window(WindowCommand::PlayerPause {
+                                viewer: None,
+                            }));
                         }
                         r
                     }
@@ -2385,7 +2451,11 @@ impl Workspace {
                         let on = player.playing && player.speed > 0.0;
                         let r = ui.selectable_label(on, big("▶"));
                         if r.clicked() {
-                            ws.send("player.play", json!({ "speed": 1.0 }));
+                            ws.send_request(Request::Window(WindowCommand::PlayerPlay {
+                                speed: Some(1.0),
+                                viewer: None,
+                                smooth: false,
+                            }));
                         }
                         r
                     }
@@ -2400,7 +2470,9 @@ impl Workspace {
                         let looping = ws.snap.looping;
                         let r = ui.selectable_label(looping, big(egui_phosphor::regular::REPEAT));
                         if r.clicked() {
-                            ws.send("player.loop", json!({ "on": !looping }));
+                            ws.send_request(Request::Window(WindowCommand::PlayerLoop {
+                                on: Some(!looping),
+                            }));
                         }
                         r
                     }
@@ -2408,7 +2480,9 @@ impl Workspace {
                         let on = ws.snap.fast_review;
                         let r = ui.selectable_label(on, "Fast Review");
                         if r.clicked() {
-                            ws.send("player.fast_review", json!({ "on": !on }));
+                            ws.send_request(Request::Window(WindowCommand::PlayerFastReview {
+                                on: Some(!on),
+                            }));
                         }
                         r
                     }
@@ -2420,7 +2494,11 @@ impl Workspace {
                                 PlayerId::Timeline => ViewerMode::Timeline,
                                 PlayerId::Source => ViewerMode::SourceClip,
                             };
-                            ws.send("viewer.match_frame", json!({ "viewer": viewer }));
+                            ws.send_request(Request::Window(WindowCommand::ViewerMatchFrame {
+                                clip: None,
+                                viewer: Some(viewer),
+                                inner: false,
+                            }));
                         }
                         r
                     }
@@ -2515,7 +2593,9 @@ impl Workspace {
         let on = self.snap.guides.enabled;
         let r = ui.selectable_label(on, "Safe Area");
         if r.clicked() {
-            self.send("viewer.guides", json!({}));
+            self.send_request(Request::Window(WindowCommand::ViewerGuides(
+                GuidesPatch::default(),
+            )));
         }
         let tip = r.on_hover_text("Framing Guides");
         tip.context_menu(|ui| self.safe_area_menu(ui));
@@ -2535,10 +2615,11 @@ impl Workspace {
             ("16:9", Framing::Social16_9),
         ] {
             if ui.selectable_label(g.framing == framing, label).clicked() {
-                self.send(
-                    "viewer.guides",
-                    json!({ "enabled": true, "framing": framing }),
-                );
+                self.send_request(Request::Window(WindowCommand::ViewerGuides(GuidesPatch {
+                    enabled: Some(true),
+                    framing: Some(framing),
+                    ..Default::default()
+                })));
                 ui.close();
             }
         }
@@ -2553,29 +2634,42 @@ impl Workspace {
             ("2.35", Framing::Broadcast2_35),
         ] {
             if ui.selectable_label(g.framing == framing, label).clicked() {
-                self.send(
-                    "viewer.guides",
-                    json!({ "enabled": true, "framing": framing }),
-                );
+                self.send_request(Request::Window(WindowCommand::ViewerGuides(GuidesPatch {
+                    enabled: Some(true),
+                    framing: Some(framing),
+                    ..Default::default()
+                })));
                 ui.close();
             }
         }
         ui.separator();
         let mut extents = g.extents;
         if ui.checkbox(&mut extents, "Extents").clicked() {
-            self.send("viewer.guides", json!({ "extents": extents }));
+            self.send_request(Request::Window(WindowCommand::ViewerGuides(GuidesPatch {
+                extents: Some(extents),
+                ..Default::default()
+            })));
         }
         let mut action = g.action;
         if ui.checkbox(&mut action, "Action").clicked() {
-            self.send("viewer.guides", json!({ "action": action }));
+            self.send_request(Request::Window(WindowCommand::ViewerGuides(GuidesPatch {
+                action: Some(action),
+                ..Default::default()
+            })));
         }
         let mut title = g.title;
         if ui.checkbox(&mut title, "Title").clicked() {
-            self.send("viewer.guides", json!({ "title": title }));
+            self.send_request(Request::Window(WindowCommand::ViewerGuides(GuidesPatch {
+                title: Some(title),
+                ..Default::default()
+            })));
         }
         let mut center = g.center;
         if ui.checkbox(&mut center, "Center").clicked() {
-            self.send("viewer.guides", json!({ "center": center }));
+            self.send_request(Request::Window(WindowCommand::ViewerGuides(GuidesPatch {
+                center: Some(center),
+                ..Default::default()
+            })));
         }
     }
 
@@ -2664,13 +2758,19 @@ impl Workspace {
             ("Timer 2", Timer2),
         ] {
             if ui.selectable_label(current == display, label).clicked() {
-                self.send("viewer.set", json!({ "display": display }));
+                self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                    display: Some(display),
+                    ..Default::default()
+                })));
                 ui.close();
             }
         }
         ui.separator();
         if ui.button("Reset Timer 1").clicked() {
-            self.send("viewer.set", json!({ "reset_timer1": true }));
+            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                reset_timer1: true,
+                ..Default::default()
+            })));
             ui.close();
         }
         if ui.button("Copy Timecode").clicked() {
@@ -2706,7 +2806,13 @@ impl Workspace {
             } else {
                 format!("-{spec}")
             };
-            self.send("player.seek", json!({ "at": at }));
+            if let Ok(at) = TimeSpec::parse(&at) {
+                self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                    at,
+                    viewer: None,
+                    fast: false,
+                }));
+            }
             return;
         }
         let shown = self.snap.timecode_text(sheet_id);
@@ -2714,7 +2820,13 @@ impl Workspace {
             let Some(spec) = timecode_input(raw, &shown, dropped, digits) else {
                 return;
             };
-            self.send("player.seek", json!({ "at": spec }));
+            if let Ok(at) = TimeSpec::parse(&spec) {
+                self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                    at,
+                    viewer: None,
+                    fast: false,
+                }));
+            }
             return;
         }
         let text = if matches!(
@@ -2722,7 +2834,10 @@ impl Workspace {
             TimecodeDisplay::SourceFrame | TimecodeDisplay::RecordFrame
         ) {
             if parse_frame_number(raw).is_none() {
-                self.send("viewer.set", json!({ "paste": raw }));
+                self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                    paste: Some(raw.to_string()),
+                    ..Default::default()
+                })));
                 return;
             }
             raw.to_string()
@@ -2738,14 +2853,27 @@ impl Workspace {
                 return;
             };
             if !spec.contains([':', ';']) {
-                self.send("player.seek", json!({ "at": spec }));
+                if let Ok(at) = TimeSpec::parse(&spec) {
+                    self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                        at,
+                        viewer: None,
+                        fast: false,
+                    }));
+                }
                 return;
             }
             spec
         };
         match seek_frame(&text, &view) {
-            Ok(frame) => self.send("player.seek", json!({ "at": format!("{frame}f") })),
-            Err(_) => self.send("viewer.set", json!({ "paste": text })),
+            Ok(frame) => self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                at: TimeSpec::Frames(frame),
+                viewer: None,
+                fast: false,
+            })),
+            Err(_) => self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                paste: Some(text),
+                ..Default::default()
+            }))),
         }
     }
 
@@ -2780,12 +2908,38 @@ impl Workspace {
                 let text = self.viewer.duration_text.take().unwrap_or_default();
                 let text = text.trim();
                 if submit && !text.is_empty() {
-                    match media {
-                        _ if multi => self.set_viewer_marks(json!({ "duration": text })),
-                        Some(m) => {
-                            self.send("media.marks.set", json!({ "media": m, "duration": text }))
+                    match DurationSpec::parse(text) {
+                        Ok(duration) => match media {
+                            _ if multi => self.send_viewer_marks(ViewerMarksSet {
+                                duration: Some(duration),
+                                ..Default::default()
+                            }),
+                            Some(m) => self.send_request(Request::Media(
+                                MediaCommand::MediaMarksSet(MediaMarksSet {
+                                    media: Some(m),
+                                    duration: Some(duration),
+                                    ..Default::default()
+                                }),
+                            )),
+                            None => {
+                                self.send_request(Request::Timeline(TimelineCommand::MarksSet {
+                                    part: None,
+                                    mark_in: None,
+                                    out: None,
+                                    duration: Some(duration),
+                                }))
+                            }
+                        },
+                        Err(e) => {
+                            let method = if multi {
+                                "viewer.marks.set"
+                            } else if media.is_some() {
+                                "media.marks.set"
+                            } else {
+                                "marks.set"
+                            };
+                            self.say(format!("{method}: {e}"));
                         }
-                        None => self.send("marks.set", json!({ "duration": text })),
                     }
                 }
             } else if !r.has_focus() && !ui.is_sizing_pass() {
@@ -2849,7 +3003,10 @@ impl Workspace {
             self.viewer.paste_timecode = crate::viewer::PasteWatch::Off;
             let text = text.trim();
             if !text.is_empty() {
-                self.send("viewer.set", json!({ "paste": text }));
+                self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                    paste: Some(text.to_string()),
+                    ..Default::default()
+                })));
             }
             return;
         }

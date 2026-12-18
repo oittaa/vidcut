@@ -812,10 +812,6 @@ impl Workspace {
         }
     }
 
-    pub(super) fn send_drag(&self, method: &str, params: Value) {
-        self.live.request_drag(method, self.linked(method, params));
-    }
-
     pub(super) fn project(&self) -> Option<&Project> {
         self.snap.project()
     }
@@ -910,17 +906,6 @@ impl Workspace {
 
     pub(super) fn multi_on(&self) -> bool {
         self.snap.viewer == ViewerMode::MultiSource && !self.snap.multi_alone
-    }
-
-    pub(super) fn set_viewer_marks(&self, mut params: Value) {
-        if self.snap.open_timeline_clip().is_some() && !self.linked_selection() {
-            params["alone"] = json!(true);
-        }
-        let across = matches!(self.trim_ripple(), super::timeline::edits::Ripple::Across);
-        if self.snap.open_timeline_clip().is_some() && across && params["slip"] != json!(true) {
-            params["ripple"] = json!(true);
-        }
-        self.send("viewer.marks.set", params);
     }
 
     pub(super) fn viewer_span(&self) -> Option<(i64, i64)> {
