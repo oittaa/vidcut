@@ -170,6 +170,10 @@ impl FromStr for CueRef {
 impl Serialize for CueRef {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if let Self::At(on) = self {
+            if let SubtitleTrackRef::Slot(slot) = &on.track {
+                slot.check()
+                    .map_err(|e| serde::ser::Error::custom(e.message))?;
+            }
             on.at.check().map_err(serde::ser::Error::custom)?;
         }
         serializer.collect_str(self)
@@ -279,6 +283,10 @@ impl JsonSchema for HolderRef {
 impl Serialize for ClipRef {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if let Self::At(on) = self {
+            if let TrackRef::Slot(slot) = &on.track {
+                slot.check()
+                    .map_err(|e| serde::ser::Error::custom(e.message))?;
+            }
             on.at.check().map_err(serde::ser::Error::custom)?;
         }
         serializer.collect_str(self)

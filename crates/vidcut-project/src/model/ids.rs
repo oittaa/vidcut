@@ -484,6 +484,16 @@ impl TrackSlot {
         self.number - 1
     }
 
+    pub fn check(self) -> Result<(), Error> {
+        match Self::new(self.kind, self.number).is_some() {
+            true => Ok(()),
+            false => Err(Error::usage(format!(
+                "\"{}\" is not a track (V1, A2…)",
+                self
+            ))),
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Self, Error> {
         number(text, "V")
             .map(|n| (super::TrackKind::Video, n))
@@ -501,12 +511,8 @@ impl fmt::Display for TrackSlot {
 
 impl Serialize for TrackSlot {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if Self::new(self.kind, self.number).is_none() {
-            return Err(serde::ser::Error::custom(format!(
-                "\"{}\" is not a track (V1, A2…)",
-                self
-            )));
-        }
+        self.check()
+            .map_err(|e| serde::ser::Error::custom(e.message))?;
         serializer.collect_str(self)
     }
 }
@@ -554,6 +560,16 @@ impl SubtitleSlot {
         self.number - 1
     }
 
+    pub fn check(self) -> Result<(), Error> {
+        match Self::new(self.number).is_some() {
+            true => Ok(()),
+            false => Err(Error::usage(format!(
+                "\"{}\" is not a subtitle track (S1, S2…)",
+                self
+            ))),
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Self, Error> {
         number(text, "S")
             .and_then(|n| usize::try_from(n).ok())
@@ -570,12 +586,8 @@ impl fmt::Display for SubtitleSlot {
 
 impl Serialize for SubtitleSlot {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if Self::new(self.number).is_none() {
-            return Err(serde::ser::Error::custom(format!(
-                "\"{}\" is not a subtitle track (S1, S2…)",
-                self
-            )));
-        }
+        self.check()
+            .map_err(|e| serde::ser::Error::custom(e.message))?;
         serializer.collect_str(self)
     }
 }

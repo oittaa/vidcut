@@ -72,6 +72,15 @@ impl From<SubtitleSlot> for AnyTrackSlot {
     }
 }
 
+impl Serialize for AnyTrackSlot {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Track(slot) => slot.serialize(serializer),
+            Self::Subtitle(slot) => slot.serialize(serializer),
+        }
+    }
+}
+
 impl ParseRef for TrackId {
     const REF_NAME: &'static str = "TrackRef";
 
@@ -178,9 +187,13 @@ impl<I: fmt::Display, S: fmt::Display> fmt::Display for SlotRef<I, S> {
     }
 }
 
-impl<I: fmt::Display, S: fmt::Display> Serialize for SlotRef<I, S> {
+impl<I: fmt::Display, S: Serialize> Serialize for SlotRef<I, S> {
     fn serialize<Ser: Serializer>(&self, serializer: Ser) -> Result<Ser::Ok, Ser::Error> {
-        serializer.collect_str(self)
+        match self {
+            Self::Id(id) => serializer.collect_str(id),
+            Self::Slot(slot) => slot.serialize(serializer),
+            Self::Name(name) => serializer.serialize_str(name),
+        }
     }
 }
 
