@@ -235,9 +235,12 @@ pub fn qualifier_pick_looks(
     request: &Request,
     playhead: Option<i64>,
 ) -> Vec<RenderPlan> {
-    let Request::Color(ColorCommand::GradeQualifierPick {
-        target, node, at, ..
-    }) = request
+    let Request::Color(ColorCommand::GradeQualifierPick(vidcut_commands::GradeQualifierPick {
+        target,
+        node,
+        at,
+        ..
+    })) = request
     else {
         return Vec::new();
     };
@@ -433,7 +436,7 @@ pub(super) fn find_plan(
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<FindPlan> {
-    let Request::Picture(PictureCommand::MotionFind {
+    let Request::Picture(PictureCommand::MotionFind(vidcut_commands::MotionFind {
         clip,
         node,
         subject,
@@ -447,7 +450,7 @@ pub(super) fn find_plan(
         shortest,
         steady,
         ..
-    }) = request
+    })) = request
     else {
         return Err(Error::invalid("not a motion.find request"));
     };
@@ -502,7 +505,10 @@ pub fn subject_looks(
     request: &Request,
     playhead: Option<i64>,
 ) -> Vec<SubjectLook> {
-    let Request::Picture(PictureCommand::MotionFind { download, .. }) = request else {
+    let Request::Picture(PictureCommand::MotionFind(vidcut_commands::MotionFind {
+        download, ..
+    })) = request
+    else {
         return Vec::new();
     };
     let plan = find_plan(p, sheet_id, request, playhead).ok();
@@ -535,21 +541,23 @@ pub(super) fn smart_switch_asked(
     request: &Request,
     playhead: Option<i64>,
 ) -> Option<Result<SmartSwitchAsked>> {
-    let Request::Timeline(TimelineCommand::MulticamSmartSwitch {
-        clips,
-        at,
-        min_duration,
-        delay,
-        auto_wide,
-        wide_angle,
-        wide_frequency,
-        wide_intro_outro,
-        wide_silence,
-        switch,
-        quality,
-        audio_only,
-        download,
-    }) = request
+    let Request::Timeline(TimelineCommand::MulticamSmartSwitch(
+        vidcut_commands::MulticamSmartSwitch {
+            clips,
+            at,
+            min_duration,
+            delay,
+            auto_wide,
+            wide_angle,
+            wide_frequency,
+            wide_intro_outro,
+            wide_silence,
+            switch,
+            quality,
+            audio_only,
+            download,
+        },
+    )) = request
     else {
         return None;
     };
@@ -600,7 +608,7 @@ pub(super) fn stabilize_plan(
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<StabilizePlan> {
-    let Request::Picture(PictureCommand::PictureStabilize {
+    let Request::Picture(PictureCommand::PictureStabilize(vidcut_commands::PictureStabilize {
         clip,
         mode,
         camera_lock,
@@ -608,7 +616,7 @@ pub(super) fn stabilize_plan(
         cropping_ratio,
         smooth,
         strength,
-    }) = request
+    })) = request
     else {
         return Err(Error::invalid("not a picture.stabilize request"));
     };
@@ -727,7 +735,7 @@ pub(super) fn window_run(
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<WindowRun> {
-    let Request::Color(ColorCommand::GradeWindowTrackRun {
+    let Request::Color(ColorCommand::GradeWindowTrackRun(vidcut_commands::GradeWindowTrackRun {
         clip,
         layer,
         node,
@@ -736,7 +744,7 @@ pub(super) fn window_run(
         way,
         length,
         finds,
-    }) = request
+    })) = request
     else {
         return Err(Error::invalid("not a grade.window.track.run request"));
     };
@@ -927,12 +935,12 @@ pub(super) fn finder_checked(
 }
 
 pub(super) fn reframe_rules(request: &Request) -> Result<vidcut_plan::reframe::Rules> {
-    let Request::Picture(PictureCommand::PictureReframe {
+    let Request::Picture(PictureCommand::PictureReframe(vidcut_commands::PictureReframe {
         mode,
         smooth,
         tolerance,
         ..
-    }) = request
+    })) = request
     else {
         return Err(Error::invalid("not a picture.reframe request"));
     };
@@ -1068,7 +1076,7 @@ pub(super) fn reframe_plans(
     request: &Request,
     playhead: Option<i64>,
 ) -> Result<Vec<ReframePlan>> {
-    let Request::Picture(PictureCommand::PictureReframe {
+    let Request::Picture(PictureCommand::PictureReframe(vidcut_commands::PictureReframe {
         clips,
         reference,
         at,
@@ -1077,7 +1085,7 @@ pub(super) fn reframe_plans(
         size,
         download,
         ..
-    }) = request
+    })) = request
     else {
         return Err(Error::invalid("not a picture.reframe request"));
     };

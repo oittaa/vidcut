@@ -14,7 +14,7 @@ use vidcut_plan::render::{
     with_prepared,
 };
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
-use vidcut_project::model::{Clip, ClipId, CueId, Media, Project, SubtitleTrack, TrackSlot};
+use vidcut_project::model::{Clip, ClipId, CueId, Media, Project, SubtitleTrack};
 use vidcut_project::retime;
 use vidcut_project::speech::{Detect, FindSpeech, HearFrom};
 use vidcut_project::time::TimeSpec;
@@ -46,7 +46,7 @@ pub(super) fn transcribed_range(
 pub(super) fn heard_tracks(
     p: &Project,
     sheet_id: &SheetId,
-    tracks: Option<&[String]>,
+    tracks: Option<&[vidcut_commands::TrackRef]>,
 ) -> Result<Vec<TrackId>> {
     let Some(list) = tracks else {
         let solo = p.any_solo(sheet_id);
@@ -62,11 +62,9 @@ pub(super) fn heard_tracks(
     }
     let mut wanted = std::collections::HashSet::with_capacity(list.len());
     for id in list {
-        let tid = TrackSlot::parse(id)
-            .ok()
-            .and_then(|slot| p.tracks(sheet_id).id_of_slot(slot))
+        let t = super::resolve::track_view(p, sheet_id, id)
             .ok_or_else(|| Error::not_found(format!("tracks: no track {id}")))?;
-        wanted.insert(tid);
+        wanted.insert(t.id);
     }
     Ok(p.tracks(sheet_id)
         .iter()
@@ -997,8 +995,8 @@ pub(super) fn heard_speech(
 
 #[derive(Default)]
 pub(super) struct Retime<'a> {
-    pub(super) track: Option<&'a str>,
-    pub(super) tracks: Option<&'a [String]>,
+    pub(super) track: Option<&'a vidcut_commands::SubtitleTrackRef>,
+    pub(super) tracks: Option<&'a [vidcut_commands::TrackRef]>,
     pub(super) words: bool,
     pub(super) hear: Option<HearFrom>,
     pub(super) language: Option<&'a String>,

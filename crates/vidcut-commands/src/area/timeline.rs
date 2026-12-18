@@ -4,22 +4,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::MediaId;
-use vidcut_project::model::{ClipId, MarkPart, MarkerId, StillId, SubtitleStyle, SyncGroupId};
-use vidcut_project::patch::given;
-use vidcut_project::sound_sets::{
-    DialogueLevelerSet, DuckSet, TrackDynamicsSet, TrackEqualizerSet,
-};
+use vidcut_project::model::{ClipId, MarkPart, MarkerId, SyncGroupId};
 use vidcut_project::time::{DurationSpec, RangeSpec, TimeSpec};
 use vidcut_settings::preferences::IndexColumn;
 
 use crate::OneOrMany;
 use crate::area::{Area, push_clip_refs};
-use crate::defaults::{
-    boring_length, jump_length, one, smart_switch_delay, smart_switch_min_duration, yes,
-};
 use crate::types::{
-    ClipRef, CueRef, ImportMode, IndexFilter, NewTrack, SmartSwitchFrequency, SmartSwitchQuality,
-    SmartSwitchTracks, TimelineNew, TimelineSet, TrimSide,
+    AnyTrackRef, ClipRef, MarkersAdd, MarkersExport, MarkersSet, MulticamClip, MulticamCreate,
+    MulticamSmartSwitch, SelectionSet, TimelineBoring, TimelineImport, TimelineIndex, TimelineNew,
+    TimelineRef, TimelineSet, TrackAdd, TrackSet,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -83,26 +77,7 @@ pub enum TimelineCommand {
     /// Returns the group. By sound, `unmatched` lists the files that match no
     /// other file. Such a file stays in the group, at the group's start.
     #[serde(rename = "multicam.create")]
-    MulticamCreate {
-        media: OneOrMany<MediaId>,
-        /// `timecode`, `in`, `out`, `sound` or `marker`, as in
-        /// `multicam.layout`.
-        #[serde(default)]
-        sync: vidcut_project::model::AngleSync,
-        /// Default: `Media Sync` with the date and the time.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        /// Into this bin (default: the top level).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        bin: Option<String>,
-        /// The rows by hand, as `multicam.set` takes them. A file of `media`
-        /// that no row names is not in the group, and `dropped` lists it. The
-        /// group then starts at 01:00:00:00, and `sync` plays no part. With
-        /// none, `sync` works out the rows, and a row with a file that it lines
-        /// up is `locked`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        rows: Option<Vec<vidcut_project::model::GroupRow>>,
-    },
+    MulticamCreate(MulticamCreate),
     /// Make a multicam clip in the pool from files. Each row of
     /// `multicam.layout` is one angle: the video track `Vn` and the audio
     /// track `An` of the clip, both with the name `Angle n`. The clip starts
@@ -112,26 +87,7 @@ pub enum TimelineCommand {
     /// Returns its `compound` id. By sound, `unmatched` lists the files that
     /// match no other file, if any. Such a file stays at the clip's start.
     #[serde(rename = "multicam.clip")]
-    MulticamClip {
-        media: OneOrMany<MediaId>,
-        /// `timecode`, `in`, `out`, `sound` or `marker`, as in
-        /// `multicam.layout`.
-        #[serde(default)]
-        sync: vidcut_project::model::AngleSync,
-        /// Use each whole file. Its marks only line it up.
-        #[serde(default)]
-        full_extents: bool,
-        /// Default: `Multicam Clip` and a number.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        /// Into this bin (default: the top level).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        bin: Option<String>,
-        /// How the audio tracks of the multicam clip map onto a timeline:
-        /// `source` (default), `reference`, `adaptive` or `all`.
-        #[serde(default)]
-        audio: vidcut_project::model::MulticamAudio,
-    },
+    MulticamClip(MulticamClip),
     /// Cut to an angle at a frame, as a click on an angle in the Multicam
     /// viewer does. Each part of a multicam clip at `at` on an unlocked track
     /// is cut there. The part from `at` to the next cut shows `angle`, and
@@ -170,58 +126,7 @@ pub enum TimelineCommand {
     /// the resulting `clips`, `cuts` count, resolved `wide_angle` if any, and
     /// `segments`.
     #[serde(rename = "multicam.smart_switch")]
-    MulticamSmartSwitch {
-        /// Target multicam clip(s). Without `clips`, uses the multicam clip at
-        /// `at` (default: playhead).
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        clips: Vec<ClipRef>,
-        /// Without `clips`. Default: the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// Shortest allowed edit segment in seconds, from 0.5 to 10.0.
-        /// Default: 1.0.
-        #[serde(default = "smart_switch_min_duration")]
-        min_duration: f64,
-        /// Delay after a speaker change before cutting, in seconds, from 0.0
-        /// to 2.0. Default: 0.3.
-        #[serde(default = "smart_switch_delay")]
-        delay: f64,
-        /// Automatically detect a wide angle from visual framing when
-        /// `wide_angle` is unset and `audio_only` is false. Default: true.
-        #[serde(default = "yes")]
-        auto_wide: bool,
-        /// Explicit wide angle name, media stem without extension, or 1-based
-        /// angle number. Omit or `"None"` for none.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        wide_angle: Option<String>,
-        /// How often to cut to the wide angle: `low`, `medium` (default), or
-        /// `high`.
-        #[serde(default)]
-        wide_frequency: SmartSwitchFrequency,
-        /// Cut to the wide angle during leading intro and trailing outro
-        /// silence. Default: true.
-        #[serde(default = "yes")]
-        wide_intro_outro: bool,
-        /// Cut to the wide angle during silence between speakers. Default:
-        /// true.
-        #[serde(default = "yes")]
-        wide_silence: bool,
-        /// Which tracks to cut and switch: `both` (video and audio, default)
-        /// or `video` (video only).
-        #[serde(default)]
-        switch: SmartSwitchTracks,
-        /// Analysis quality: `better` (default) or `faster`.
-        #[serde(default)]
-        quality: SmartSwitchQuality,
-        /// Audio-only fast analysis, skipping face detection and overriding
-        /// `auto_wide`. Default: false.
-        #[serde(default)]
-        audio_only: bool,
-        /// Download the face detection model if missing when `audio_only` is
-        /// false. Default: false.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        download: bool,
-    },
+    MulticamSmartSwitch(MulticamSmartSwitch),
     /// Set the rows of a synced group. A row has its `camera`, `locked`, the
     /// sync lock, and its `clips`. A clip has its `media`, the frame `at` of
     /// its first visible frame, and `head` and `tail`, the frames that it loses
@@ -338,12 +243,7 @@ pub enum TimelineCommand {
     /// The Boring Detector: clips on video tracks longer than `boring`, and
     /// shorter than `jump` (jump cuts, flash frames).
     #[serde(rename = "timeline.boring")]
-    TimelineBoring {
-        #[serde(default = "boring_length")]
-        boring: TimeSpec,
-        #[serde(default = "jump_length")]
-        jump: TimeSpec,
-    },
+    TimelineBoring(TimelineBoring),
     /// Import an OpenTimelineIO timeline: an `.otio` file, an `.otioz` bundle
     /// (its media are unpacked first) or an `.otiod` bundle folder, as other
     /// editors write them. Its media join the pool, and its tracks go on V1,
@@ -358,35 +258,7 @@ pub enum TimelineCommand {
     /// media of a project vidcut wrote come as it has them, in a bin named
     /// after the file. What can't be imported is listed in `warnings`.
     #[serde(rename = "timeline.import")]
-    TimelineImport {
-        /// The `.otio`, `.otioz` or `.otiod` file, read by the process that
-        /// runs the request.
-        #[serde(default)]
-        path: Option<PathBuf>,
-        /// The OTIO document itself, instead of `path`.
-        #[serde(default)]
-        otio: Option<serde_json::Value>,
-        #[serde(default)]
-        mode: ImportMode,
-        /// With `new`, the bin of the new timeline. Default: the top level.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        bin: Option<String>,
-        /// With `new`, the name of the new timeline. Default: the file's
-        /// name. A name that another timeline has is refused.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        /// Directories to look in, by file name, for media missing at its path.
-        #[serde(default)]
-        search: Vec<PathBuf>,
-        /// Where an `.otioz` bundle's media are unpacked (default: a folder
-        /// named after the bundle, next to it). A dry run doesn't unpack.
-        #[serde(default)]
-        unpack: Option<PathBuf>,
-        /// Decompose the compound clips it holds, and those they hold, into
-        /// their clips (`edit.decompose`).
-        #[serde(default)]
-        flatten: bool,
-    },
+    TimelineImport(TimelineImport),
     /// The timelines of the project, in the order they were made: each
     /// one's `id`, `name`, `bin`, `start` timecode, frame rate, size and
     /// length, `own` when it has its own settings, `render` when the
@@ -402,24 +274,24 @@ pub enum TimelineCommand {
     /// Open a timeline (an id like `t2`, or a name). The requests on the
     /// timeline then act on it.
     #[serde(rename = "timeline.open")]
-    TimelineOpen { timeline: String },
+    TimelineOpen { timeline: TimelineRef },
     /// Rename a timeline. A name that another timeline has is refused.
     #[serde(rename = "timeline.rename")]
-    TimelineRename { timeline: String, name: String },
+    TimelineRename { timeline: TimelineRef, name: String },
     /// Copy a timeline into its bin as `<name> copy`, and open the copy. The
     /// copy keeps the markers, and has no In and Out marks. Default: the
     /// open timeline. Returns the copy's `id`.
     #[serde(rename = "timeline.duplicate")]
     TimelineDuplicate {
         #[serde(default)]
-        timeline: Option<String>,
+        timeline: Option<TimelineRef>,
     },
     /// Delete timelines. When the open one goes, the timeline made before
     /// it opens, else the one after it. After the last one, no timeline is
     /// open. Each nested clip of a deleted timeline stays, offline, with its
     /// name.
     #[serde(rename = "timeline.delete")]
-    TimelineDelete { timeline: OneOrMany<String> },
+    TimelineDelete { timeline: OneOrMany<TimelineRef> },
     /// Change a timeline's settings. Default: the open timeline. A new frame
     /// rate converts the timeline: each part keeps its time, to the nearest
     /// frame. Then it returns `dropped_clips` and `dropped_transitions`, the
@@ -437,19 +309,13 @@ pub enum TimelineCommand {
     /// ids. The first subtitle track is the one shown. A later new subtitle
     /// track is hidden, and the other tracks keep their state.
     #[serde(rename = "track.add")]
-    TrackAdd {
-        kind: NewTrack,
-        /// How many at once: 0 to 99 video tracks, 0 to 999 audio tracks, or
-        /// at least 1 subtitle track.
-        #[serde(default = "one")]
-        count: u32,
-    },
+    TrackAdd(TrackAdd),
     /// Remove a track; one with clips needs `force`. The last video track
     /// and the last audio track stay. Tracks above (or below) it are
     /// renumbered: without V1, V2 becomes V1.
     #[serde(rename = "track.remove")]
     TrackRemove {
-        track: String,
+        track: AnyTrackRef,
         #[serde(default)]
         force: bool,
     },
@@ -457,215 +323,13 @@ pub enum TimelineCommand {
     /// `V1`, `A3` to `A1`, or `S2` to `S1`). Track numbers stay fixed and
     /// take the moved tracks' clips and settings.
     #[serde(rename = "track.move")]
-    TrackMove { track: String, to: String },
+    TrackMove { track: AnyTrackRef, to: AnyTrackRef },
     /// Track header toggles (lock, mute, video on or off, render cache, Sync Lock, Auto Select, Position Lock),
     /// the color, the track type and the mixer (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
     /// Only an audio track takes the sound settings and a type. A subtitle track (`S1`) takes
     /// `locked`, `name`, `shown`, `destination`, `language`, and `style` or a `look`.
     #[serde(rename = "track.set")]
-    TrackSet {
-        track: String,
-        #[serde(default)]
-        locked: Option<bool>,
-        #[serde(default)]
-        muted: Option<bool>,
-        #[serde(default)]
-        solo: Option<bool>,
-        /// Solo Safe: the track is heard also while other tracks are
-        /// soloed.
-        #[serde(default)]
-        solo_safe: Option<bool>,
-        /// Exclusive Solo: with `solo: true`, each other track that is not
-        /// Solo Safe loses its solo.
-        #[serde(default)]
-        exclusive: bool,
-        /// The fader, in dB, from -100 to 10. -100 stands for the fader's
-        /// bottom, minus infinity: the track is silent in playback and
-        /// export.
-        #[serde(default)]
-        volume_db: Option<f64>,
-        /// Voice Isolation's Amount, from 0 to 100: that much of the voice
-        /// the model hears in the sound of the track's clips
-        /// that have none of their own, mixed with the rest of it. At 0 the
-        /// sound equals the source, and the model does not run. Given alone,
-        /// it also turns the switch on. The model runs on this computer and
-        /// is downloaded once, when `download` allows it.
-        #[serde(default)]
-        voice_isolation: Option<f64>,
-        /// Voice Isolation's switch. Off keeps the Amount, and on brings it
-        /// back. The first time on, the Amount is 100.
-        #[serde(default)]
-        voice_isolation_on: Option<bool>,
-        /// The Dialogue Leveler, on the mix of the track's clips, before its
-        /// Dynamics: each field given replaces its own, and null takes it
-        /// off with its settings. `{"on": true}` turns it on, and
-        /// `{"on": false}` turns it off and keeps its settings. It needs a
-        /// track of one or two channels.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        dialogue_leveler: Option<Option<DialogueLevelerSet>>,
-        /// Ducking: the track dips by its Duck Amount where any of its
-        /// sources is active, by speech or by sound level. Each field given
-        /// replaces its own; null takes it off with its settings. `{}`
-        /// turns it on with the usual values. Its source is the other audio
-        /// track when there is only one; else it has none.
-        /// `all_other_tracks` makes every other audio track a source.
-        /// Sources not measured yet are measured first.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        duck: Option<Option<DuckSet>>,
-        /// The track's Dynamics: each field given replaces its own. A track
-        /// starts with none, and its sound plays as with each module off.
-        /// `{}` puts on the usual ones, with each module off. null takes
-        /// them off with their settings.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        dynamics: Option<Option<Box<TrackDynamicsSet>>>,
-        /// The track's equalizer: each field given replaces its own. A
-        /// track starts with none, and its sound plays as with the
-        /// equalizer off. `{}` turns it on, flat. null takes it off with
-        /// the usual values.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        equalizer: Option<Option<TrackEqualizerSet>>,
-        /// The pan, after the equalizer and before the fader, from -100
-        /// (all the way left) to 100 (all the way right). A value past an
-        /// end is set to that end. The pan of each clip adds to it, and the
-        /// sum stops at the ends.
-        #[serde(default)]
-        pan: Option<f64>,
-        /// The switch of the pan. Off keeps the pan, and the sound plays as
-        /// at 0.
-        #[serde(default)]
-        pan_on: Option<bool>,
-        /// Change Track Type: the channels of an audio track. Its clips keep
-        /// their channels. The track plays the first ones of each clip, as
-        /// many as it has.
-        #[serde(default)]
-        format: Option<vidcut_project::model::TrackFormat>,
-        /// Bus Outputs: the buses of the open timeline that an audio track
-        /// outputs to (`B1`), at most 10. An empty list outputs to none,
-        /// and the track is heard only through its sends.
-        #[serde(default)]
-        outputs: Option<Vec<vidcut_project::model::BusId>>,
-        /// Effects In: the inserts of an audio track are heard. Off, each
-        /// one keeps its settings, and the sound passes as it is.
-        #[serde(default)]
-        effects_in: Option<bool>,
-        /// Order of the inserts (`fx`), Dynamics (`dy`) and equalizer (`eq`)
-        /// on an audio track (`fx_dy_eq`, `fx_eq_dy`, `dy_eq_fx`, `dy_fx_eq`,
-        /// `eq_dy_fx`, `eq_fx_dy`).
-        #[serde(default)]
-        effects_order: Option<vidcut_project::model::EffectsOrder>,
-        /// Input Trim gain of an audio track, in dB, from -18 to 24. Runs
-        /// after Dialogue Leveler and before inserts, Dynamics and equalizer.
-        #[serde(default)]
-        trim_db: Option<f64>,
-        /// Input Polarity invert (`Ø`) of an audio track. Runs with Trim.
-        #[serde(default)]
-        polarity: Option<bool>,
-        /// The effects on the inserts of an audio track, in place of the
-        /// ones it has: at most 6, in the order that they run.
-        #[serde(default)]
-        inserts: Option<Vec<vidcut_project::model::Insert>>,
-        /// The automation arm button of an audio track. With Touch off, a
-        /// control of an armed track writes in a pass of automation
-        /// recording, as in Latch.
-        #[serde(default)]
-        automation_armed: Option<bool>,
-        /// Download what this computer doesn't have yet: Voice Isolation's
-        /// model, or the speech detector of ducking by speech, each checked
-        /// against its SHA-256. Without it, a missing file is an error that
-        /// says what would be downloaded.
-        #[serde(default)]
-        download: bool,
-        #[serde(default)]
-        video_enabled: Option<bool>,
-        /// Off, the render cache's User mode renders none of the video
-        /// track's speed changes, Retime Processes, transitions, opacity
-        /// and composite modes.
-        #[serde(default)]
-        render_cache: Option<bool>,
-        /// Empty string clears the name.
-        #[serde(default)]
-        name: Option<String>,
-        /// Sync Lock: the track moves with the ripple of an edit on another
-        /// track.
-        #[serde(default)]
-        sync_lock: Option<bool>,
-        /// Auto Select: the edits of the timeline take the track in. An
-        /// insert or a delete with `across` leaves a track as it is when its
-        /// Sync Lock and its Auto Select are both off and the edit has no
-        /// clip on it.
-        #[serde(default)]
-        auto_select: Option<bool>,
-        /// The color of the track header: orange, apricot, yellow, lime,
-        /// olive, green, teal, navy, blue, purple, violet, pink, tan or
-        /// beige. Empty string gives the default color back: blue for a
-        /// video track, green for an audio track.
-        #[serde(default)]
-        color: Option<String>,
-        /// Position Lock of this track: an edit that moves its clips left,
-        /// right or to another track, or that ripples it, is refused. A
-        /// delete with `across` lifts.
-        #[serde(default)]
-        position_lock: Option<bool>,
-        /// Monitor: show this audio track in the Monitor source list.
-        #[serde(default)]
-        monitor: Option<bool>,
-        /// Automatic Delay Compensation: align latency of this audio track's
-        /// inserts in playback and export.
-        #[serde(default)]
-        adc: Option<bool>,
-        /// A subtitle track's cues show in the viewer. Showing one hides the
-        /// others.
-        #[serde(default)]
-        shown: Option<bool>,
-        /// A subtitle track's destination control (ST1, ST2, …). A paste of
-        /// cues uses the tracks that have it on.
-        #[serde(default)]
-        destination: Option<bool>,
-        /// A subtitle track's language, as a code such as `en` or `pt-BR`.
-        /// Empty string clears it.
-        #[serde(default)]
-        language: Option<String>,
-        /// A subtitle track's look, burned in and written to an IMSC1 file.
-        /// Replaces the track's style; a field left out goes back to the
-        /// usual look. `font` is a family name. `size` is the text height
-        /// as a fraction of the picture height (from 1/1080 to 400/1080).
-        /// Colors are `#rrggbb`, `#rgb` or a name such as `yellow`.
-        /// `outline` is a color, a `size` in pixels of the timeline from 0
-        /// to 16 (`0` draws none), and `outside`, true to leave the letters
-        /// whole. `background` is a color
-        /// and an `opacity` from 0 to 1 (`0` draws no box). `margin` is the
-        /// inset from the left and right, and from the top or bottom, as a
-        /// fraction of the picture (from 0 up to but not including 1/2).
-        /// `bold` takes the
-        /// font's bold face; `case` draws every letter `upper` or `lower`.
-        /// `shadow` is a title's drop shadow. In `background` or `shadow`,
-        /// `off` true draws none and keeps the values. `words` shows the words as
-        /// they are spoken, by the cues' word times: `show` (`highlight`,
-        /// `reveal` or `word`), the spoken word's `color`, and its `pop`,
-        /// how large it starts, from 1 to 2.
-        #[serde(default)]
-        style: Option<SubtitleStyle>,
-        /// A subtitle look's name, built in or yours (`looks.list`), whose
-        /// style replaces the track's. Not with `style`.
-        #[serde(default)]
-        look: Option<String>,
-    },
+    TrackSet(TrackSet),
     /// The timeline's In and Out marks. With `media`, also the source
     /// marks of that media and the preview mark: the fourth point that
     /// three marked points imply, as `timeline_in`, `timeline_out`,
@@ -714,7 +378,7 @@ pub enum TimelineCommand {
         auto_select: bool,
         /// A project timeline, by id or name. Default: the open timeline.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        timeline: Option<String>,
+        timeline: Option<TimelineRef>,
     },
     /// The Edit Index: a row for each clip and each transition of the
     /// timeline, in the order of their numbers. A clip of the Thumbnail
@@ -722,27 +386,7 @@ pub enum TimelineCommand {
     /// with video tracks before audio tracks. With `out`, the rows also go to
     /// a .csv file, or to a .txt file with tabs.
     #[serde(rename = "timeline.index")]
-    TimelineIndex {
-        /// The rows to give. Left out: all.
-        #[serde(default)]
-        filter: IndexFilter,
-        /// Only the rows of these tracks. Left out: all tracks.
-        #[serde(default)]
-        tracks: Vec<String>,
-        /// The file to write: .csv or .txt.
-        #[serde(default)]
-        out: Option<PathBuf>,
-        /// The columns of the file, in their order. Left out: all.
-        #[serde(default)]
-        columns: Vec<IndexColumn>,
-        /// A saved Edit Index column layout name to use for `out` instead of
-        /// `columns`.
-        #[serde(default)]
-        layout: Option<String>,
-        /// Replace `out` when it exists.
-        #[serde(default)]
-        overwrite: bool,
-    },
+    TimelineIndex(TimelineIndex),
     /// Saved Edit Index column layouts and the active layout name.
     #[serde(rename = "index.layouts.list")]
     IndexLayoutsList {},
@@ -786,62 +430,14 @@ pub enum TimelineCommand {
     },
     /// Export timeline and clip markers to a PDF Markers Report.
     #[serde(rename = "markers.export")]
-    MarkersExport {
-        /// Output `.pdf` path.
-        out: PathBuf,
-        /// Only markers of this color. Left out: all colors.
-        #[serde(default)]
-        color: Option<String>,
-        /// Include clip and source markers shown on the timeline. Default on.
-        #[serde(default = "yes")]
-        clips: bool,
-        /// Replace `out` when it exists.
-        #[serde(default)]
-        overwrite: bool,
-    },
+    MarkersExport(MarkersExport),
     #[serde(rename = "markers.add")]
-    MarkersAdd {
-        /// A pool item: the marker goes on this source clip, and `at` is
-        /// its source frame. Default: the timeline.
-        #[serde(default)]
-        media: Option<MediaId>,
-        /// A timeline clip: the marker goes on this clip, and `at` is its
-        /// frame on the timeline (within the clip's range).
-        #[serde(default)]
-        clip: Option<ClipId>,
-        at: TimeSpec,
-        #[serde(default)]
-        name: String,
-        #[serde(default)]
-        color: Option<String>,
-        #[serde(default)]
-        note: String,
-        /// Keywords attached to this marker.
-        #[serde(default)]
-        keywords: Vec<String>,
-        /// Its length (`25f`, `1s`); one frame by default. The timeline
-        /// shows it as a point; OTIO files keep it (spec D40).
-        #[serde(default)]
-        duration: Option<TimeSpec>,
-    },
+    MarkersAdd(MarkersAdd),
     #[serde(rename = "markers.move")]
     MarkersMove { marker: MarkerId, to: TimeSpec },
     /// Change a marker's name, color, note, keywords or length (M on a marker).
     #[serde(rename = "markers.set")]
-    MarkersSet {
-        marker: MarkerId,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        color: Option<String>,
-        #[serde(default)]
-        note: Option<String>,
-        #[serde(default)]
-        keywords: Option<Vec<String>>,
-        /// Its length (`25f`, `1s`).
-        #[serde(default)]
-        duration: Option<TimeSpec>,
-    },
+    MarkersSet(MarkersSet),
     #[serde(rename = "markers.remove")]
     MarkersRemove { marker: MarkerId },
     /// The timeline clips, subtitle cues, pool media and edit points selected,
@@ -858,61 +454,18 @@ pub enum TimelineCommand {
     /// are). `,` and `.`
     /// and Dynamic Trim act on every selected edit, Ctrl+T on `edit`.
     #[serde(rename = "selection.set")]
-    SelectionSet {
-        #[serde(default)]
-        clips: Option<OneOrMany<ClipRef>>,
-        /// Subtitle cues (`q3`, or `S1@15s`). Delete removes them, Ctrl+B
-        /// splits those under the playhead.
-        #[serde(default)]
-        cues: Option<OneOrMany<CueRef>>,
-        #[serde(default)]
-        media: Option<OneOrMany<MediaId>>,
-        /// The clips selected in the Thumbnail timeline of the Color and
-        /// Deliver pages, in the order of the strip. The clip at the
-        /// playhead is selected too, also when this list leaves it out.
-        /// This selection is apart from `clips`, the selection of the
-        /// timeline.
-        #[serde(default)]
-        thumbnails: Option<OneOrMany<ClipRef>>,
-        /// The stills selected in the Gallery of the Color page (`s1`).
-        #[serde(default)]
-        stills: Option<OneOrMany<StillId>>,
-        /// Select the edit point of `track` nearest this time, as V does
-        /// at the playhead (`playhead`) and a click on an edit does.
-        #[serde(default)]
-        edit: Option<TimeSpec>,
-        /// The track of `edit` (default V1; spec D36).
-        #[serde(default)]
-        track: Option<String>,
-        /// What of the edit is selected: `both` (a roll, the default),
-        /// `out`, `in`, or `audio`, its audio edit (the J/L handle,
-        /// decision D20). Without `edit`, changes that of every selected
-        /// edit.
-        #[serde(default)]
-        side: Option<TrimSide>,
-        /// Add the edit to the selected edits, or take it out when it is
-        /// selected, as Ctrl+click does. Goes with `edit`.
-        #[serde(default)]
-        add: bool,
-        /// Deselect the timeline's clips, cues and edits first, as
-        /// Ctrl+Shift+A does.
-        #[serde(default)]
-        clear: bool,
-        /// Selected timeline ranges (`A..B`). Empty clears ranges.
-        #[serde(default)]
-        ranges: Option<Vec<RangeSpec>>,
-    },
+    SelectionSet(SelectionSet),
 }
 
 impl Area for TimelineCommand {
     fn method(&self) -> &'static str {
         match self {
             Self::MulticamLayout { .. } => "multicam.layout",
-            Self::MulticamCreate { .. } => "multicam.create",
-            Self::MulticamClip { .. } => "multicam.clip",
+            Self::MulticamCreate(_) => "multicam.create",
+            Self::MulticamClip(_) => "multicam.clip",
             Self::MulticamCut { .. } => "multicam.cut",
             Self::MulticamSwitch { .. } => "multicam.switch",
-            Self::MulticamSmartSwitch { .. } => "multicam.smart_switch",
+            Self::MulticamSmartSwitch(_) => "multicam.smart_switch",
             Self::MulticamSet { .. } => "multicam.set",
             Self::MulticamPlace { .. } => "multicam.place",
             Self::MulticamList {} => "multicam.list",
@@ -926,8 +479,8 @@ impl Area for TimelineCommand {
             Self::TimelineGet { .. } => "timeline.get",
             Self::TimelineAt { .. } => "timeline.at",
             Self::TimelineEditPoints {} => "timeline.edit_points",
-            Self::TimelineBoring { .. } => "timeline.boring",
-            Self::TimelineImport { .. } => "timeline.import",
+            Self::TimelineBoring(_) => "timeline.boring",
+            Self::TimelineImport(_) => "timeline.import",
             Self::TimelineList {} => "timeline.list",
             Self::TimelineNew(_) => "timeline.new",
             Self::TimelineOpen { .. } => "timeline.open",
@@ -936,32 +489,32 @@ impl Area for TimelineCommand {
             Self::TimelineDelete { .. } => "timeline.delete",
             Self::TimelineSet(_) => "timeline.set",
             Self::TrackList {} => "track.list",
-            Self::TrackAdd { .. } => "track.add",
+            Self::TrackAdd(_) => "track.add",
             Self::TrackRemove { .. } => "track.remove",
             Self::TrackMove { .. } => "track.move",
-            Self::TrackSet { .. } => "track.set",
+            Self::TrackSet(_) => "track.set",
             Self::MarksGet { .. } => "marks.get",
             Self::MarksSet { .. } => "marks.set",
             Self::MarksClear { .. } => "marks.clear",
             Self::MarksClip { .. } => "marks.clip",
-            Self::TimelineIndex { .. } => "timeline.index",
+            Self::TimelineIndex(_) => "timeline.index",
             Self::IndexLayoutsList {} => "index.layouts.list",
             Self::IndexLayoutsSave { .. } => "index.layouts.save",
             Self::IndexLayoutsUse { .. } => "index.layouts.use",
             Self::IndexLayoutsDelete { .. } => "index.layouts.delete",
             Self::MarkersList { .. } => "markers.list",
-            Self::MarkersExport { .. } => "markers.export",
-            Self::MarkersAdd { .. } => "markers.add",
+            Self::MarkersExport(_) => "markers.export",
+            Self::MarkersAdd(_) => "markers.add",
             Self::MarkersMove { .. } => "markers.move",
-            Self::MarkersSet { .. } => "markers.set",
+            Self::MarkersSet(_) => "markers.set",
             Self::MarkersRemove { .. } => "markers.remove",
             Self::SelectionGet {} => "selection.get",
-            Self::SelectionSet { .. } => "selection.set",
+            Self::SelectionSet(_) => "selection.set",
         }
     }
 
     fn is_live(&self) -> bool {
-        matches!(self, Self::SelectionGet {} | Self::SelectionSet { .. })
+        matches!(self, Self::SelectionGet {} | Self::SelectionSet(_))
     }
 
     fn is_projectless(&self) -> bool {
@@ -980,8 +533,8 @@ impl Area for TimelineCommand {
             Self::TrackList {}
                 | Self::MarksGet { .. }
                 | Self::MarkersList { .. }
-                | Self::MarkersExport { .. }
-                | Self::TimelineIndex { .. }
+                | Self::MarkersExport(_)
+                | Self::TimelineIndex(_)
                 | Self::IndexLayoutsList {}
                 | Self::IndexLayoutsSave { .. }
                 | Self::IndexLayoutsUse { .. }
@@ -993,20 +546,20 @@ impl Area for TimelineCommand {
                 | Self::TimelineList {}
                 | Self::TimelineAt { .. }
                 | Self::TimelineEditPoints {}
-                | Self::TimelineBoring { .. }
+                | Self::TimelineBoring(_)
         )
     }
 
     fn paths_mut(&mut self) -> Vec<&mut PathBuf> {
         match self {
-            Self::TimelineIndex { out, .. } => out.iter_mut().collect(),
-            Self::MarkersExport { out, .. } => vec![out],
-            Self::TimelineImport {
+            Self::TimelineIndex(TimelineIndex { out, .. }) => out.iter_mut().collect(),
+            Self::MarkersExport(MarkersExport { out, .. }) => vec![out],
+            Self::TimelineImport(TimelineImport {
                 path,
                 search,
                 unpack,
                 ..
-            } => path
+            }) => path
                 .iter_mut()
                 .chain(search.iter_mut())
                 .chain(unpack.iter_mut())
@@ -1017,18 +570,19 @@ impl Area for TimelineCommand {
 
     fn clip_ids(&self, out: &mut Vec<ClipId>) {
         match self {
-            Self::MulticamSwitch { clips, .. } | Self::MulticamSmartSwitch { clips, .. } => {
+            Self::MulticamSwitch { clips, .. }
+            | Self::MulticamSmartSwitch(MulticamSmartSwitch { clips, .. }) => {
                 push_clip_refs(clips, out);
             }
             Self::MarkersList {
                 clip: Some(clip), ..
             }
-            | Self::MarkersAdd {
+            | Self::MarkersAdd(MarkersAdd {
                 clip: Some(clip), ..
-            } => out.push(*clip),
-            Self::SelectionSet {
+            }) => out.push(*clip),
+            Self::SelectionSet(SelectionSet {
                 clips, thumbnails, ..
-            } => {
+            }) => {
                 if let Some(clips) = clips {
                     push_clip_refs(clips.iter(), out);
                 }

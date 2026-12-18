@@ -14,7 +14,8 @@ use vidcut_project::lookup::{locate, unlocked};
 use vidcut_project::model::{
     Clip, ClipAudio, ClipId, ClipSource, Clips, Compound, CompoundTarget, ElasticWave, MarkPart,
     Marker, MarkerId, Marks, NamedCompound, OpenCompound, Played, Project, Settings, Sheet, Timed,
-    TimelineId, Track, TrackClip, TrackId, TrackKind, TrackView, Tracks, TransitionId, block_clip,
+    TimelineId, TimelineRef, Track, TrackClip, TrackId, TrackKind, TrackView, Tracks, TransitionId,
+    block_clip,
 };
 use vidcut_project::nesting::{end_of, kept, length, plays_track};
 use vidcut_project::shared::SharedVec;
@@ -274,12 +275,16 @@ pub(crate) fn spread_blocks(
     Ok(made)
 }
 
-pub fn pooled_id(p: &Project, query: &str) -> Result<TimelineId> {
-    p.pool_compounds()
-        .find(|x| x.id.to_string() == query)
-        .or_else(|| p.pool_compounds().find(|x| x.name == query))
+pub fn pooled_id(p: &Project, query: &TimelineRef) -> Result<TimelineId> {
+    let found = match query {
+        TimelineRef::Id(id) => p
+            .pooled_compound(*id)
+            .or_else(|| p.pool_compounds().find(|x| id.matches_name(&x.name))),
+        TimelineRef::Name(name) => p.pool_compounds().find(|x| x.name == *name),
+    };
+    found
         .map(|x| x.id)
-        .ok_or_else(|| Error::not_found(format!("no compound clip {query:?}")))
+        .ok_or_else(|| Error::not_found(format!("no compound clip {:?}", query.to_string())))
 }
 
 pub fn set_marks(
@@ -1333,7 +1338,7 @@ pub fn open_alone(p: &mut Project, id: TimelineId) -> Result<Value> {
     push_open(p, id, target, id)
 }
 
-pub fn open_pooled(p: &mut Project, query: &str) -> Result<Value> {
+pub fn open_pooled(p: &mut Project, query: &TimelineRef) -> Result<Value> {
     let id = pooled_id(p, query)?;
     open_pooled_id(p, id)
 }
@@ -1418,7 +1423,7 @@ fn close_one(p: &mut Project) -> Result<()> {
 
 pub enum SetTarget<'a> {
     Open,
-    Pooled(&'a str),
+    Pooled(&'a TimelineRef),
     Clip(ClipId),
 }
 

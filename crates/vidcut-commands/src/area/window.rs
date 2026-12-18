@@ -4,21 +4,15 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use vidcut_project::grade::GradeLevel;
-use vidcut_project::model::MediaId;
-use vidcut_project::model::{
-    AlbumId, ClipId, ColorGroupId, GeneratorKind, KeyParam, RenderJobId, StillId, WindowFind,
-};
-use vidcut_project::time::{DurationSpec, TimeSpec};
+use vidcut_project::model::ClipId;
+use vidcut_project::time::TimeSpec;
 
 use crate::area::{Area, push_clip_ref};
-use crate::defaults::one_frame;
 use crate::types::{
-    AutomationRows, ClipLabel, ClipRef, CurveEdit, CurveHistogram, CurveMode, DynamicTrimMode,
-    EditTool, GeneratorSettings, GradePalette, GuiPanel, KeyframeFilter, NodeZoom, OfflineCompare,
-    Page, PathTool, PrimariesView, ScreenshotTarget, SoftClipEdit, StackedTimelineAction,
-    TimeRulerUnit, TimecodeDisplay, TimelineOptions, TrackOrBusRef, TrimSide, ViewerFrame,
-    ViewerMode, Viewers,
+    AutomationRows, ClipRef, EditTool, FrameRender, FrameScope, GuiDynamicTrim, GuiGallery,
+    GuiKeyframes, GuiNodes, GuiPage, GuiPanel, GuiShow, GuiStackedTimelines, GuiTrimEditor,
+    GuiWindow, GuiWipe, NodeZoom, OfflineCompare, PlayerStep, ScreenshotTarget, TimelineOptions,
+    TrackRef, ViewerFrame, ViewerLoad, ViewerMarksSet, ViewerMode, ViewerSet, Viewers,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -28,43 +22,13 @@ pub enum WindowCommand {
     /// media's frame at `at` (source time), or with `generator` the frame of
     /// that generator as a source of 5 s.
     #[serde(rename = "frame.render")]
-    FrameRender {
-        at: TimeSpec,
-        out: PathBuf,
-        #[serde(default)]
-        media: Option<MediaId>,
-        /// The generator to draw instead of the timeline. The settings below
-        /// go with it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        generator: Option<GeneratorKind>,
-        #[serde(flatten)]
-        settings: GeneratorSettings,
-        /// Output width; height follows the picture's aspect. Default: full size.
-        #[serde(default)]
-        width: Option<u32>,
-        /// Draw the frame as the viewer draws it: the player's decoding and
-        /// the viewer's GPU drawing, with no window. The timeline only.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        viewer: bool,
-    },
+    FrameRender(FrameRender),
     /// Render one scope of the viewer picture as PNG: the timeline at `at`,
     /// drawn as the viewer draws it, with no window. The scope reads the
     /// picture through the Scopes LUT of the project. The answer gives the
     /// timeline color space and the marks of the scale.
     #[serde(rename = "frame.scope")]
-    FrameScope {
-        at: TimeSpec,
-        out: PathBuf,
-        scope: vidcut_settings::preferences::Scope,
-        /// Width of the scope, 16 to 4096. Default: 1024, or 512 for the
-        /// vectorscope.
-        #[serde(default)]
-        width: Option<u32>,
-        /// Height of the scope, 16 to 4096. Default: half the width, or the
-        /// width for the vectorscope.
-        #[serde(default)]
-        height: Option<u32>,
-    },
+    FrameScope(FrameScope),
     /// What the viewer shows, and how its timecode field counts.
     /// `mode` is `source_clip`, `source_tape`, `multi_source`, or `timeline`.
     /// Omitted, the viewer stays.
@@ -75,46 +39,7 @@ pub enum WindowCommand {
     /// Give one of `mode`, `display`, `reset_timer1`, `paste`, `angle`,
     /// `alone`, `multicam`, `tracks`, `multicam_grid` or `multicam_page`.
     #[serde(rename = "viewer.set")]
-    ViewerSet {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mode: Option<ViewerMode>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        display: Option<TimecodeDisplay>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        reset_timer1: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        paste: Option<String>,
-        /// In `multi_source`, the file whose camera plays and that edits use.
-        /// Omitted, the camera stays, or else the first camera.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        angle: Option<MediaId>,
-        /// In `multi_source`, `true` opens the camera alone and `false` shows
-        /// the grid. Opening a camera gives its file the viewer's marks.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        alone: Option<bool>,
-        /// `true` shows the angles of the multicam clip at the playhead,
-        /// and a click on one cuts to it. With two viewers, the Source viewer
-        /// shows them, and the Timeline viewer shows the timeline. With one
-        /// viewer, they take the place of the timeline. `false` ends it, and
-        /// so does `viewer.load`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        multicam: Option<bool>,
-        /// What the cuts and switches of angle in the GUI change: `both`,
-        /// `video` or `audio`, as in `multicam.cut`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tracks: Option<vidcut_project::model::AngleTracks>,
-        /// How many angles the grid in the Source viewer shows at once. The
-        /// grid then shows the page with the first angle that it showed
-        /// before.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        multicam_grid: Option<vidcut_project::model::MulticamGrid>,
-        /// The page of angles in the Source viewer: its number from 1, or
-        /// `next` or `previous`. The pages stop at the first and the last.
-        /// When the playhead reaches another multicam clip, the page goes
-        /// back to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        multicam_page: Option<vidcut_project::model::AngleChoice>,
-    },
+    ViewerSet(ViewerSet),
     /// Set the In and/or Out of the Multi Source viewer, of a generator or a
     /// timeline clip open as the source, or of a compound clip open in the
     /// Source viewer. `out` is exclusive. In the Multi Source viewer they are
@@ -130,29 +55,7 @@ pub enum WindowCommand {
     /// before 0 stops where the earliest of them starts at 0. The answer
     /// gives the marks after the trim.
     #[serde(rename = "viewer.marks.set")]
-    ViewerMarksSet {
-        #[serde(rename = "in", default)]
-        mark_in: Option<TimeSpec>,
-        #[serde(default)]
-        out: Option<TimeSpec>,
-        /// The marked duration, as the viewer's Duration field takes it: the
-        /// Out moves to the In plus it. With no In, the first frame is marked
-        /// In. Not with `out`.
-        #[serde(default)]
-        duration: Option<DurationSpec>,
-        /// With a timeline clip: the trim ripples the clips after it, as the
-        /// Trim tool does: `edit.trim` with `across`. Not with `slip`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        ripple: bool,
-        /// With a timeline clip: both marks move by the change of the one
-        /// given, and the clip slips, as `edit.slip` does. Give `in` or `out`.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        slip: bool,
-        /// With a timeline clip: trim it alone, not the clips linked to it
-        /// (Linked Selection off).
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        alone: bool,
-    },
+    ViewerMarksSet(ViewerMarksSet),
     /// Clear the In and Out of the Multi Source viewer, of a generator open as
     /// the source, or of a compound clip open in the Source viewer. A
     /// timeline clip keeps its marks.
@@ -184,33 +87,7 @@ pub enum WindowCommand {
     /// open a project timeline in the Source Viewer. With `clip`, open
     /// the file of a timeline clip. The open timeline does not change.
     #[serde(rename = "viewer.load")]
-    ViewerLoad {
-        /// Media id (`m1`). Omitted when `generator`, `compound`, `timeline` or `clip` is set.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        media: Option<MediaId>,
-        /// A timeline clip: an id (`c3`), or the clip under a frame of a track
-        /// (`V1@1m`). Its file opens with the source range of the clip as In
-        /// and Out. These marks are the viewer's: the file's own
-        /// marks do not change. Without `at`, the playhead goes to the source
-        /// frame in line with the timeline playhead. When that frame is before
-        /// the start of the file, it goes to the In.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// A compound clip of the Media tab, by id or name.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        compound: Option<String>,
-        /// A project timeline, by id or name.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        timeline: Option<String>,
-        /// The generator to open instead of a media item. The settings below
-        /// go with it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        generator: Option<GeneratorKind>,
-        #[serde(flatten)]
-        settings: GeneratorSettings,
-        #[serde(default)]
-        at: Option<TimeSpec>,
-    },
+    ViewerLoad(ViewerLoad),
     /// Match Frame (F). From the timeline: the file of the clip at the
     /// playhead opens as Source Clip, with the range of the clip as its In
     /// and Out, at the frame in line with the timeline playhead. The clip is
@@ -278,12 +155,7 @@ pub enum WindowCommand {
     },
     /// Step frames (negative: backwards).
     #[serde(rename = "player.step")]
-    PlayerStep {
-        #[serde(default = "one_frame")]
-        frames: i64,
-        #[serde(default)]
-        viewer: Option<ViewerMode>,
-    },
+    PlayerStep(PlayerStep),
     /// Viewer mode, both playheads, the source clip and selection.
     /// `timecode` is the text in the timecode field, or `-`.
     /// `timecode_display` is how that field counts (decision D91).
@@ -380,18 +252,7 @@ pub enum WindowCommand {
     /// (`[w, h]`, `[x, y]`; Wayland can't place a window), minimize (Wayland
     /// can't un-minimize), maximize, fullscreen.
     #[serde(rename = "gui.window")]
-    GuiWindow {
-        #[serde(default)]
-        size: Option<[f32; 2]>,
-        #[serde(default)]
-        position: Option<[f32; 2]>,
-        #[serde(default)]
-        minimized: Option<bool>,
-        #[serde(default)]
-        maximized: Option<bool>,
-        #[serde(default)]
-        fullscreen: Option<bool>,
-    },
+    GuiWindow(GuiWindow),
     /// Close the GUI.
     #[serde(rename = "gui.quit")]
     GuiQuit {},
@@ -423,29 +284,7 @@ pub enum WindowCommand {
     /// `media` and `inspector` are the panels of that page. Answers what
     /// `gui.state` does.
     #[serde(rename = "gui.show")]
-    GuiShow {
-        panel: GuiPanel,
-        /// The track of the `inspector`, `equalizer`, `dynamics`,
-        /// `path_settings`, `bus_sends`, `pan`, `dialogue_leveler` or `insert`
-        /// window. With `inspector`, a track id opens Track mode on that audio
-        /// track, and leaving `track` out or empty switches to Clip mode.
-        /// The `pan` and `dynamics` windows also take a bus.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        track: Option<TrackOrBusRef>,
-        /// The number of the insert of the `insert` window, from 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        insert: Option<usize>,
-        /// The clip of the `plugin` window (`c3`, or `A1@15s`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip: Option<ClipRef>,
-        /// The number of the audio plugin on `clip`, from 0.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        plugin: Option<usize>,
-        /// Open (`true`) or close (`false`) the native plugin window when
-        /// showing a `plugin` or `insert` audio plugin window.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        native: Option<bool>,
-    },
+    GuiShow(GuiShow),
     /// Close a window `gui.show` opens. Answers what `gui.state` does.
     #[serde(rename = "gui.close")]
     GuiClose { panel: GuiPanel },
@@ -466,165 +305,12 @@ pub enum WindowCommand {
     /// `export`, the render settings and the render queue. Answers what
     /// `gui.state` does.
     #[serde(rename = "gui.page")]
-    GuiPage {
-        page: Page,
-        /// The grade that the `color` page shows. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        grade: Option<GradeLevel>,
-        /// The node stack layer of the clip grade that the `color` page
-        /// shows, from 1. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        layer: Option<usize>,
-        /// The palette that the `color` page shows. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        palette: Option<GradePalette>,
-        /// How the Primaries palette shows the values. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        primaries: Option<PrimariesView>,
-        /// The Custom curve that the Curves palette shows, and its link.
-        /// Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        curve: Option<CurveEdit>,
-        /// The curve that the Curves palette shows: the Custom curves or one
-        /// of the Hue and Sat curves. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        curve_mode: Option<CurveMode>,
-        /// Show collinear Bezier handles on the selected anchor of the Custom
-        /// curves (`Editable Splines`). Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        curve_splines: Option<bool>,
-        /// Which histogram the Curves palette draws behind the editor: `off`,
-        /// `input` (default) or `output`. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        curve_histogram: Option<CurveHistogram>,
-        /// Open the Curves palette in its floating window (`Expand`). Left
-        /// out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        curve_expanded: Option<bool>,
-        /// The Soft Clip channel that the Curves palette edits, and its link.
-        /// Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        soft_clip: Option<SoftClipEdit>,
-        /// The window that the Window palette shows, from 0. Left out, it
-        /// stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        window: Option<usize>,
-        /// The boxes of the Tracker palette: the moves that a window track
-        /// finds. They stay from clip to clip, node to node and window to
-        /// window. Left out, they stay.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tracker_finds: Option<Vec<WindowFind>>,
-        /// Frame mode of the Tracker palette: a change of the size, the
-        /// place or the turn of a window goes to a Frame mode keyframe. Off:
-        /// Clip mode. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tracker_frame: Option<bool>,
-        /// The height of the curves of the Tracker graph, from 1 to 50. At
-        /// 1 the largest curve fills the graph. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tracker_height: Option<f64>,
-        /// The zoom in time of the Tracker graph, from 1 to 50. At 1 the
-        /// graph shows the whole clip. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tracker_zoom: Option<f64>,
-        /// Show the Mask Settings of the Magic Mask palette: Quality and
-        /// Matte Finesse. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mask_settings: Option<bool>,
-        /// The Mask Overlay of the Magic Mask palette. While the palette is
-        /// open, the viewer shows the picture of the current node, with its
-        /// key tinted red. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mask_overlay: Option<bool>,
-        /// Show Strokes of the Magic Mask palette. Off, the viewer hides the
-        /// clicks, and a click in the viewer adds none. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        show_strokes: Option<bool>,
-        /// The selected jobs of the render queue (`r1`). Render then renders
-        /// them, and with none, all jobs. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        jobs: Option<Vec<RenderJobId>>,
-        /// Two more lines on each job of the render queue: the size, codec
-        /// and frame rate, and the audio and the length. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        job_details: Option<bool>,
-        /// The Thumbnail timeline of the `export` page: a picture of each
-        /// clip of the video tracks, over the timeline. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clips: Option<bool>,
-        /// The text under each picture of the Thumbnail timeline. Left out,
-        /// it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        clip_label: Option<ClipLabel>,
-        /// The job of the render queue that the Render Settings edit, as its
-        /// pencil does: they get the job's settings, and the timeline gets
-        /// its range. Update Job then changes the job. `""` stops, and the
-        /// job keeps its settings. A job is refused while jobs render. Left
-        /// out, it stays.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            with = "crate::or_blank"
-        )]
-        #[schemars(with = "Option<String>")]
-        edit_job: Option<Option<RenderJobId>>,
-        /// Show render queue jobs from all known projects on the `export`
-        /// page. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        show_all_projects: Option<bool>,
-        /// Pause completed render queue jobs for review before upload. Left
-        /// out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        review_before_upload: Option<bool>,
-        /// Approve a pending Review Before Upload job by id (`r1`), or `""` to
-        /// approve and close all pending reviews. Left out, nothing changes.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            with = "crate::or_blank"
-        )]
-        #[schemars(with = "Option<String>")]
-        approve_review: Option<Option<RenderJobId>>,
-        /// Reload the render queue and other projects' queues from disk.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        refresh_queue: Option<bool>,
-        /// Open Media Storage at this render queue job's output (`r1`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        reveal_job: Option<RenderJobId>,
-        /// The current color group of the `color` page (`cg1`). Add into
-        /// Current Group puts clips in it. A move of the playhead onto a
-        /// clip of another group makes that group current. Left out, it
-        /// stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<ColorGroupId>,
-    },
+    GuiPage(GuiPage),
     /// Select nodes in the node editor of the effects page, by name. The
     /// last one is the active node. An empty list selects none. Answers
     /// what `gui.state` does.
     #[serde(rename = "gui.nodes")]
-    GuiNodes {
-        /// Left out, no node is selected.
-        #[serde(default)]
-        nodes: Vec<String>,
-        /// False: no node is active, and the Inspector shows only the
-        /// header of each node. A box select in the node editor does this.
-        /// Left out, the last node is active.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        active: Option<bool>,
-        /// The shading element of a `text_plus` that the Inspector shows,
-        /// from 1 to 8. Left out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        element: Option<u8>,
-        /// Select the motion path of this pattern of the active `tracker`
-        /// in the viewer, from 1. `0` selects none. Left out, no path is
-        /// selected.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        path: Option<u32>,
-        /// What a click or a drag on the selected motion path does. Left
-        /// out, it stays.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        path_tool: Option<PathTool>,
-    },
+    GuiNodes(GuiNodes),
     /// The node editor of the shown page. Each value left out stays.
     /// Answers what `gui.state` does.
     #[serde(rename = "gui.node_view")]
@@ -645,48 +331,11 @@ pub enum WindowCommand {
     /// Albums list, and `preview_memory` toggles Preview Memory. Each value
     /// left out stays. Answers what `gui.state` does.
     #[serde(rename = "gui.gallery")]
-    GuiGallery {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        album: Option<AlbumId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        albums: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        memories: Option<bool>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        album_sort: Option<vidcut_project::model::AlbumSort>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        album_sort_order: Option<vidcut_project::model::SortOrder>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        preview_memory: Option<bool>,
-    },
+    GuiGallery(GuiGallery),
     /// The Gallery Image Wipe of the Color viewer. Each value left out
     /// stays. Answers what `gui.state` does.
     #[serde(rename = "gui.wipe")]
-    GuiWipe {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        on: Option<bool>,
-        /// The still id (`s1` or `pg1`). Empty string clears it.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            with = "crate::or_blank"
-        )]
-        #[schemars(with = "Option<String>")]
-        still: Option<Option<StillId>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        style: Option<vidcut_project::model::WipeStyle>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        invert: Option<bool>,
-        /// From 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        position: Option<f64>,
-        /// In degrees for `diagonal`, from -180 to 180.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        angle: Option<f64>,
-        /// `[x0, y0, x1, y1]` for `box`, each from 0 to 1.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        box_rect: Option<[f64; 4]>,
-    },
+    GuiWipe(GuiWipe),
     /// Split Screen comparison of the Color viewer. Each value left out
     /// stays. Answers what `gui.state` does.
     #[serde(rename = "gui.split_screen")]
@@ -752,20 +401,7 @@ pub enum WindowCommand {
     /// the Keyframe UI options to their defaults.
     /// Each value left out stays. Answers what `gui.state` does.
     #[serde(rename = "gui.keyframes")]
-    GuiKeyframes {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tab_filter: Option<KeyframeFilter>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tray_filter: Option<KeyframeFilter>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        params: Option<Vec<KeyParam>>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        ruler: Option<TimeRulerUnit>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        legacy_speed_mode: Option<bool>,
-        #[serde(default)]
-        reset: bool,
-    },
+    GuiKeyframes(GuiKeyframes),
     /// What only the GUI keeps: the page, the clip of the effects page, its
     /// nodes selected, its viewers and its playhead (`time`, in frames from
     /// the In), the
@@ -840,7 +476,7 @@ pub enum WindowCommand {
     /// edit functions put clips there (spec D3). Answers what `gui.state`
     /// does.
     #[serde(rename = "gui.target")]
-    GuiTarget { track: String },
+    GuiTarget { track: TrackRef },
     /// The timeline's zoom, Timeline Options and Exclusive Solo, kept
     /// between runs. Answers what `gui.state` does.
     #[serde(rename = "gui.timeline")]
@@ -850,26 +486,12 @@ pub enum WindowCommand {
         /// Heights of single tracks of the open timeline on the Edit page, 22
         /// to 300 points, by track id.
         #[serde(default)]
-        track_heights: std::collections::BTreeMap<String, f32>,
+        track_heights: std::collections::BTreeMap<TrackRef, f32>,
     },
     /// Manage stacked timeline panes, tabs and the read-only Source Timeline
     /// pane on the Edit page. Answers what `gui.state` does.
     #[serde(rename = "gui.stacked_timelines")]
-    GuiStackedTimelines {
-        action: StackedTimelineAction,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pane: Option<usize>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tab: Option<usize>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        timeline: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to_pane: Option<usize>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to_tab: Option<usize>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        source: Option<bool>,
-    },
+    GuiStackedTimelines(GuiStackedTimelines),
     /// How many seconds the Audio Track mode of the Source Viewer shows
     /// around the playhead: 0.5, 1, 2, 5, 10, 30 or 60. Answers what
     /// `gui.state` does.
@@ -959,20 +581,7 @@ pub enum WindowCommand {
     /// a roll (`side`). `close` deselects the edit, closing the editor.
     /// `player.state` says what the two-up shows (`two_up`).
     #[serde(rename = "gui.trim_editor")]
-    GuiTrimEditor {
-        #[serde(default)]
-        at: Option<TimeSpec>,
-        #[serde(default)]
-        track: Option<String>,
-        #[serde(default)]
-        by: Option<i64>,
-        #[serde(default)]
-        side: TrimSide,
-        #[serde(default)]
-        transition: bool,
-        #[serde(default)]
-        close: bool,
-    },
+    GuiTrimEditor(GuiTrimEditor),
     /// Dynamic Trim (W, spec D32). `on` turns it on, on the selected edit
     /// or clips (else the edit nearest the playhead), and moves the
     /// playhead there; off applies what it trimmed and deselects the edit.
@@ -984,18 +593,7 @@ pub enum WindowCommand {
     /// `step` trims that many frames and applies, as K held with a tap of L
     /// or J does. `player.state` says what the two-up shows (`two_up`).
     #[serde(rename = "gui.dynamic_trim")]
-    GuiDynamicTrim {
-        #[serde(default)]
-        on: Option<bool>,
-        #[serde(default)]
-        side: Option<TrimSide>,
-        #[serde(default)]
-        mode: Option<DynamicTrimMode>,
-        #[serde(default)]
-        run: Option<f64>,
-        #[serde(default)]
-        step: Option<i64>,
-    },
+    GuiDynamicTrim(GuiDynamicTrim),
     /// The tool of the Edit page's timeline (A, T, B): what a drag or a
     /// click on a clip does there. Answers what `gui.state` does.
     #[serde(rename = "gui.edit_tool")]
@@ -1005,22 +603,22 @@ pub enum WindowCommand {
 impl Area for WindowCommand {
     fn method(&self) -> &'static str {
         match self {
-            Self::FrameRender { .. } => "frame.render",
-            Self::FrameScope { .. } => "frame.scope",
-            Self::ViewerSet { .. } => "viewer.set",
-            Self::ViewerMarksSet { .. } => "viewer.marks.set",
+            Self::FrameRender(_) => "frame.render",
+            Self::FrameScope(_) => "frame.scope",
+            Self::ViewerSet(_) => "viewer.set",
+            Self::ViewerMarksSet(_) => "viewer.marks.set",
             Self::ViewerMarksClear {} => "viewer.marks.clear",
             Self::ViewerGuides(_) => "viewer.guides",
             Self::ViewerScopes(_) => "viewer.scopes",
             Self::ViewerFrame { .. } => "viewer.frame",
-            Self::ViewerLoad { .. } => "viewer.load",
+            Self::ViewerLoad(_) => "viewer.load",
             Self::ViewerMatchFrame { .. } => "viewer.match_frame",
             Self::ViewerSwap {} => "viewer.swap",
             Self::PlayerPlay { .. } => "player.play",
             Self::PlayerPause { .. } => "player.pause",
             Self::PlayerToggle { .. } => "player.toggle",
             Self::PlayerSeek { .. } => "player.seek",
-            Self::PlayerStep { .. } => "player.step",
+            Self::PlayerStep(_) => "player.step",
             Self::PlayerState {} => "player.state",
             Self::PlayerMute { .. } => "player.mute",
             Self::PlayerStats { .. } => "player.stats",
@@ -1031,21 +629,21 @@ impl Area for WindowCommand {
             Self::PlayerFastReview { .. } => "player.fast_review",
             Self::GuiScreenshot { .. } => "gui.screenshot",
             Self::GuiLog { .. } => "gui.log",
-            Self::GuiWindow { .. } => "gui.window",
+            Self::GuiWindow(_) => "gui.window",
             Self::GuiQuit {} => "gui.quit",
-            Self::GuiShow { .. } => "gui.show",
+            Self::GuiShow(_) => "gui.show",
             Self::GuiClose { .. } => "gui.close",
             Self::GuiViewerOverlay { .. } => "gui.viewer_overlay",
-            Self::GuiPage { .. } => "gui.page",
-            Self::GuiNodes { .. } => "gui.nodes",
+            Self::GuiPage(_) => "gui.page",
+            Self::GuiNodes(_) => "gui.nodes",
             Self::GuiNodeView { .. } => "gui.node_view",
-            Self::GuiGallery { .. } => "gui.gallery",
-            Self::GuiWipe { .. } => "gui.wipe",
+            Self::GuiGallery(_) => "gui.gallery",
+            Self::GuiWipe(_) => "gui.wipe",
             Self::GuiSplitScreen { .. } => "gui.split_screen",
             Self::GuiViewers { .. } => "gui.viewers",
             Self::GuiGradeNodes { .. } => "gui.grade_nodes",
             Self::GuiPageTime { .. } => "gui.page_time",
-            Self::GuiKeyframes { .. } => "gui.keyframes",
+            Self::GuiKeyframes(_) => "gui.keyframes",
             Self::GuiState {} => "gui.state",
             Self::GuiOnly { .. } => "gui.only",
             Self::GuiSourceTracks { .. } => "gui.source_tracks",
@@ -1054,7 +652,7 @@ impl Area for WindowCommand {
             Self::GuiElasticView { .. } => "gui.elastic_view",
             Self::GuiTarget { .. } => "gui.target",
             Self::GuiTimeline { .. } => "gui.timeline",
-            Self::GuiStackedTimelines { .. } => "gui.stacked_timelines",
+            Self::GuiStackedTimelines(_) => "gui.stacked_timelines",
             Self::GuiAudioZoom { .. } => "gui.audio_zoom",
             Self::GuiOfflineRef { .. } => "gui.offline_ref",
             Self::GuiWorkspace { .. } => "gui.workspace",
@@ -1065,8 +663,8 @@ impl Area for WindowCommand {
             Self::GuiLayoutDelete { .. } => "gui.layout.delete",
             Self::GuiLayoutReset {} => "gui.layout.reset",
             Self::GuiInspectorPin { .. } => "gui.inspector.pin",
-            Self::GuiTrimEditor { .. } => "gui.trim_editor",
-            Self::GuiDynamicTrim { .. } => "gui.dynamic_trim",
+            Self::GuiTrimEditor(_) => "gui.trim_editor",
+            Self::GuiDynamicTrim(_) => "gui.dynamic_trim",
             Self::GuiEditTool { .. } => "gui.edit_tool",
         }
     }
@@ -1074,18 +672,18 @@ impl Area for WindowCommand {
     fn is_live(&self) -> bool {
         matches!(
             self,
-            Self::ViewerSet { .. }
-                | Self::ViewerMarksSet { .. }
+            Self::ViewerSet(_)
+                | Self::ViewerMarksSet(_)
                 | Self::ViewerMarksClear {}
                 | Self::ViewerFrame { .. }
-                | Self::ViewerLoad { .. }
+                | Self::ViewerLoad(_)
                 | Self::ViewerMatchFrame { .. }
                 | Self::ViewerSwap {}
                 | Self::PlayerPlay { .. }
                 | Self::PlayerPause { .. }
                 | Self::PlayerToggle { .. }
                 | Self::PlayerSeek { .. }
-                | Self::PlayerStep { .. }
+                | Self::PlayerStep(_)
                 | Self::PlayerState {}
                 | Self::PlayerMute { .. }
                 | Self::PlayerStats { .. }
@@ -1096,21 +694,21 @@ impl Area for WindowCommand {
                 | Self::PlayerFastReview { .. }
                 | Self::GuiScreenshot { .. }
                 | Self::GuiLog { .. }
-                | Self::GuiWindow { .. }
+                | Self::GuiWindow(_)
                 | Self::GuiQuit {}
-                | Self::GuiShow { .. }
+                | Self::GuiShow(_)
                 | Self::GuiClose { .. }
                 | Self::GuiViewerOverlay { .. }
-                | Self::GuiPage { .. }
-                | Self::GuiNodes { .. }
+                | Self::GuiPage(_)
+                | Self::GuiNodes(_)
                 | Self::GuiGradeNodes { .. }
                 | Self::GuiNodeView { .. }
-                | Self::GuiGallery { .. }
-                | Self::GuiWipe { .. }
+                | Self::GuiGallery(_)
+                | Self::GuiWipe(_)
                 | Self::GuiSplitScreen { .. }
                 | Self::GuiViewers { .. }
                 | Self::GuiPageTime { .. }
-                | Self::GuiKeyframes { .. }
+                | Self::GuiKeyframes(_)
                 | Self::GuiState {}
                 | Self::GuiOnly { .. }
                 | Self::GuiAutomation { .. }
@@ -1119,7 +717,7 @@ impl Area for WindowCommand {
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline { .. }
-                | Self::GuiStackedTimelines { .. }
+                | Self::GuiStackedTimelines(_)
                 | Self::GuiAudioZoom { .. }
                 | Self::GuiOfflineRef { .. }
                 | Self::GuiWorkspace { .. }
@@ -1130,8 +728,8 @@ impl Area for WindowCommand {
                 | Self::GuiLayoutDelete { .. }
                 | Self::GuiLayoutReset {}
                 | Self::GuiInspectorPin { .. }
-                | Self::GuiTrimEditor { .. }
-                | Self::GuiDynamicTrim { .. }
+                | Self::GuiTrimEditor(_)
+                | Self::GuiDynamicTrim(_)
                 | Self::GuiEditTool { .. }
         )
     }
@@ -1143,8 +741,8 @@ impl Area for WindowCommand {
     fn reads(&self) -> bool {
         matches!(
             self,
-            Self::FrameRender { .. }
-                | Self::FrameScope { .. }
+            Self::FrameRender(_)
+                | Self::FrameScope(_)
                 | Self::ViewerGuides(_)
                 | Self::ViewerScopes(_)
         )
@@ -1152,22 +750,26 @@ impl Area for WindowCommand {
 
     fn paths_mut(&mut self) -> Vec<&mut PathBuf> {
         match self {
-            Self::FrameRender { out, .. }
-            | Self::FrameScope { out, .. }
-            | Self::GuiScreenshot { out, .. } => vec![out],
+            Self::FrameRender(p) => vec![&mut p.out],
+            Self::FrameScope(p) => vec![&mut p.out],
+            Self::GuiScreenshot { out, .. } => vec![out],
             _ => Vec::new(),
         }
     }
 
     fn clip_ids(&self, out: &mut Vec<ClipId>) {
         match self {
-            Self::ViewerLoad {
-                clip: Some(clip), ..
+            Self::ViewerLoad(p) => {
+                if let Some(clip) = &p.clip {
+                    push_clip_ref(clip, out);
+                }
             }
-            | Self::ViewerMatchFrame {
-                clip: Some(clip), ..
+            Self::GuiShow(p) => {
+                if let Some(clip) = &p.clip {
+                    push_clip_ref(clip, out);
+                }
             }
-            | Self::GuiShow {
+            Self::ViewerMatchFrame {
                 clip: Some(clip), ..
             }
             | Self::GuiElasticView { clip: Some(clip) }

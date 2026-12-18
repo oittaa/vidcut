@@ -563,7 +563,7 @@ pub(super) fn project_for_timeline(p: &Project, id: TimelineId) -> Option<Projec
     }
     let mut view = p.clone();
     let open = Request::Timeline(TimelineCommand::TimelineOpen {
-        timeline: id.to_string(),
+        timeline: id.into(),
     });
     bridge::ask().preview(&mut view, &[open]).ok()?;
     Some(view)
@@ -828,7 +828,7 @@ impl Workspace {
         self.sync_stacked(&p);
         let prev_active = self.timeline.stacked.active_pane;
         self.timeline.save_active_view();
-        let resolve_tl = |q: &str| -> Result<TimelineId, String> {
+        let resolve_tl = |q: &vidcut_commands::TimelineRef| -> Result<TimelineId, String> {
             lookup::timelines::find(&p, q).map_err(|e| e.message)
         };
         let pane = change.pane.unwrap_or(self.timeline.stacked.active_pane);
@@ -842,7 +842,7 @@ impl Workspace {
             StackedTimelineAction::OpenTab => {
                 let q = change
                     .timeline
-                    .as_deref()
+                    .as_ref()
                     .ok_or_else(|| "open_tab needs `timeline`".to_string())?;
                 let id = resolve_tl(q)?;
                 if pane >= self.timeline.stacked.panes.len() {
@@ -917,7 +917,7 @@ impl Workspace {
                 self.sync_open_timeline(want);
             }
             StackedTimelineAction::AddPane => {
-                let id = change.timeline.as_deref().map(resolve_tl).transpose()?;
+                let id = change.timeline.as_ref().map(resolve_tl).transpose()?;
                 let ppf = self.timeline.options.ppf;
                 self.timeline.stacked.add_pane(id, ppf);
                 if !self.timeline.options.stacked_timelines {
@@ -930,7 +930,7 @@ impl Workspace {
                 self.sync_open_timeline(want);
             }
             StackedTimelineAction::FindInPool => {
-                let id = match change.timeline.as_deref() {
+                let id = match change.timeline.as_ref() {
                     Some(q) => resolve_tl(q)?,
                     None => self
                         .timeline
@@ -943,7 +943,7 @@ impl Workspace {
             StackedTimelineAction::SourceTimeline => {
                 let want = change.source.unwrap_or(!self.timeline.stacked.source_open);
                 if want {
-                    if let Some(q) = change.timeline.as_deref() {
+                    if let Some(q) = change.timeline.as_ref() {
                         let id = resolve_tl(q)?;
                         self.open_timeline_with_source_viewer(id);
                     } else if self.snap.loaded_source_timeline().is_some() {

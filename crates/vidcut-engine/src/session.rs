@@ -121,7 +121,8 @@ pub(crate) fn run_with(
     envelope: Envelope,
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
-    let envelope = envelope.normalized();
+    let mut envelope = envelope.normalized();
+    envelope.request.check_and_normalize()?;
     let rev = std::cell::Cell::new(0);
     let open = || -> Result<Store> {
         let path = project
@@ -156,7 +157,7 @@ pub(crate) fn run_with(
             *keep_downloads,
             envelope.dry_run,
         )?),
-        Request::Project(ProjectCommand::ProjectCreate {
+        Request::Project(ProjectCommand::ProjectCreate(vidcut_commands::ProjectCreate {
             path,
             from,
             fps,
@@ -165,7 +166,7 @@ pub(crate) fn run_with(
             sample_rate,
             channels,
             drop_frame,
-        }) => {
+        })) => {
             let format = Format {
                 fps: fps.clone(),
                 size: size(*width, *height)?,
@@ -223,7 +224,7 @@ pub(crate) fn run_with(
                 .ok_or_else(|| Error::not_found(format!("no preset {name:?}")))?;
             answer(serde_json::to_value(p).map_err(|e| Error::internal(e.to_string()))?)
         }
-        Request::Project(ProjectCommand::PresetsSave {
+        Request::Project(ProjectCommand::PresetsSave(vidcut_commands::PresetsSave {
             name,
             title,
             description,
@@ -232,7 +233,7 @@ pub(crate) fn run_with(
             from,
             set,
             overwrite,
-        }) => answer(export::save_preset(&export::PresetSave {
+        })) => answer(export::save_preset(&export::PresetSave {
             name,
             title: title.as_deref(),
             description: description.as_deref(),
@@ -413,7 +414,7 @@ pub(crate) fn run_with(
                 &vidcut_system::dirs::config(),
             )?)
         }
-        Request::Project(ProjectCommand::RegistersSave {
+        Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
             slot,
             scope,
             clip,
@@ -421,7 +422,7 @@ pub(crate) fn run_with(
             attributes,
             keyframes,
             ripple,
-        }) => {
+        })) => {
             let (store, editor) = read()?;
             let Some(clip_ref) = clip.as_ref() else {
                 return Err(Error::usage("headless registers.save requires `clip`"));
@@ -450,14 +451,14 @@ pub(crate) fn run_with(
             r.dry_run = envelope.dry_run;
             r
         }
-        Request::Project(ProjectCommand::RegistersPaste {
+        Request::Project(ProjectCommand::RegistersPaste(vidcut_commands::RegistersPaste {
             slot,
             scope,
             clips,
             attributes,
             keyframes,
             ripple,
-        }) => {
+        })) => {
             let store = open()?;
             let env = AvEnv::for_project(store.path());
             let (next, meta) = crate::registers::paste_envelope(
@@ -649,12 +650,12 @@ pub(crate) fn run_with(
         Request::Export(
             ExportCommand::ExportPlan(_) | ExportCommand::RenderList { all_projects: true },
         )
-        | Request::Window(WindowCommand::FrameRender { .. } | WindowCommand::FrameScope { .. })
+        | Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
         | Request::Media(
-            MediaCommand::StoryboardRender { .. }
-            | MediaCommand::AnalyzeSilence { .. }
-            | MediaCommand::AnalyzeScenes { .. }
-            | MediaCommand::AnalyzeBlack { .. }
+            MediaCommand::StoryboardRender(_)
+            | MediaCommand::AnalyzeSilence(_)
+            | MediaCommand::AnalyzeScenes(_)
+            | MediaCommand::AnalyzeBlack(_)
             | MediaCommand::AnalyzeLoudness { .. }
             | MediaCommand::AnalyzeDucking { .. },
         ) => {
@@ -703,16 +704,16 @@ pub(crate) fn run_with(
                 Request::Media(MediaCommand::ProxyGenerate { .. }) if !envelope.dry_run => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-proxies")?;
                 }
-                Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe { .. })
+                Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(_))
                 | Request::Media(
                     MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
                 ) => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-transcribe")?;
                 }
-                Request::Sound(SoundCommand::SpeakersMatch { .. }) => {
+                Request::Sound(SoundCommand::SpeakersMatch(_)) => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-voices")?;
                 }
-                Request::Subtitles(SubtitlesCommand::SubtitlesRetime { .. }) => {
+                Request::Subtitles(SubtitlesCommand::SubtitlesRetime(_)) => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-retime")?;
                 }
                 Request::Picture(
@@ -735,24 +736,22 @@ pub(crate) fn run_with(
                 Request::Picture(PictureCommand::PictureReframe { .. }) if !envelope.dry_run => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-subjects")?;
                 }
-                Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords { .. }) => {
+                Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(_)) => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-transcribe")?;
                 }
                 Request::Timeline(
-                    TimelineCommand::MulticamCreate {
+                    TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
                         sync: vidcut_project::model::AngleSync::Sound,
                         ..
-                    }
-                    | TimelineCommand::MulticamClip {
+                    })
+                    | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
                         sync: vidcut_project::model::AngleSync::Sound,
                         ..
-                    },
+                    }),
                 ) => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-sound-sync")?;
                 }
-                Request::Timeline(TimelineCommand::MulticamSmartSwitch { .. })
-                    if !envelope.dry_run =>
-                {
+                Request::Timeline(TimelineCommand::MulticamSmartSwitch(_)) if !envelope.dry_run => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-smart-switch")?;
                 }
                 Request::Project(ProjectCommand::Apply { ref commands, .. })
@@ -1000,7 +999,7 @@ pub(crate) fn render(
         Request::Export(ExportCommand::RenderList { all_projects: true }) => {
             answer(crate::queue::list_all(project, path))
         }
-        Request::Window(WindowCommand::FrameRender {
+        Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
             at,
             out,
             media,
@@ -1008,7 +1007,7 @@ pub(crate) fn render(
             settings,
             width,
             viewer: true,
-        }) => {
+        })) => {
             if media.is_some() {
                 return Err(Error::invalid(
                     "the viewer draws the timeline: leave out media",
@@ -1024,7 +1023,7 @@ pub(crate) fn render(
                 &p, sheet_id, at, out, *width, None,
             )?)
         }
-        Request::Window(WindowCommand::FrameRender {
+        Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
             at,
             out,
             media,
@@ -1032,7 +1031,7 @@ pub(crate) fn render(
             settings,
             width,
             viewer: false,
-        }) => {
+        })) => {
             let generator = vidcut_edit::ops::generators::source_of(*generator, settings)?;
             let p = masks_made(project, sheet_id, path)?;
             answer(export::frame(
@@ -1046,13 +1045,13 @@ pub(crate) fn render(
                 None,
             )?)
         }
-        Request::Window(WindowCommand::FrameScope {
+        Request::Window(WindowCommand::FrameScope(vidcut_commands::FrameScope {
             at,
             out,
             scope,
             width,
             height,
-        }) => answer(crate::live::draw::scope(
+        })) => answer(crate::live::draw::scope(
             &masks_made(project, sheet_id, path)?,
             sheet_id,
             at,
@@ -1060,13 +1059,13 @@ pub(crate) fn render(
             *scope,
             (*width, *height),
         )?),
-        Request::Media(MediaCommand::StoryboardRender {
+        Request::Media(MediaCommand::StoryboardRender(vidcut_commands::StoryboardRender {
             out,
             columns,
             width,
             every,
             range,
-        }) => answer(crate::storyboard::render(
+        })) => answer(crate::storyboard::render(
             project,
             sheet_id,
             out,
@@ -1368,12 +1367,12 @@ fn masks_made(project: &Project, sheet_id: &SheetId, path: &Path) -> Result<Proj
 fn watches_cancel(request: &Request) -> bool {
     matches!(
         request,
-        Request::Window(WindowCommand::FrameRender { .. } | WindowCommand::FrameScope { .. })
+        Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
             | Request::Media(
-                MediaCommand::StoryboardRender { .. }
-                    | MediaCommand::AnalyzeSilence { .. }
-                    | MediaCommand::AnalyzeScenes { .. }
-                    | MediaCommand::AnalyzeBlack { .. }
+                MediaCommand::StoryboardRender(_)
+                    | MediaCommand::AnalyzeSilence(_)
+                    | MediaCommand::AnalyzeScenes(_)
+                    | MediaCommand::AnalyzeBlack(_)
                     | MediaCommand::AnalyzeLoudness { .. }
                     | MediaCommand::AnalyzeDucking { .. }
             )

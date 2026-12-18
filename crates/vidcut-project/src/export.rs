@@ -514,16 +514,36 @@ pub struct ManualHdr {
     pub max_fall: Option<u32>,
 }
 
+fn finite_luminance(v: f64) -> Result<f64> {
+    match v.is_finite() {
+        true => Ok(v),
+        false => Err(Error::usage("a luminance is a finite number")),
+    }
+}
+
+fn clamp_peak(v: u32) -> u32 {
+    v.clamp(*MASTERING_PEAKS.start(), *MASTERING_PEAKS.end())
+}
+
+fn clamp_black(v: f64) -> Result<f64> {
+    Ok(finite_luminance(v)?.clamp(*MASTERING_BLACKS.start(), *MASTERING_BLACKS.end()))
+}
+
+fn clamp_light(v: u32) -> u32 {
+    v.clamp(*LIGHT_LEVELS.start(), *LIGHT_LEVELS.end())
+}
+
 fn typed<'de, D: serde::Deserializer<'de>>(
     d: D,
     range: std::ops::RangeInclusive<f64>,
 ) -> std::result::Result<Option<f64>, D::Error> {
-    match Option::<f64>::deserialize(d)? {
-        Some(v) if !v.is_finite() => {
-            Err(serde::de::Error::custom("a luminance is a finite number"))
-        }
-        v => Ok(v.map(|v| v.clamp(*range.start(), *range.end()))),
-    }
+    Option::<f64>::deserialize(d)?
+        .map(|v| {
+            finite_luminance(v)
+                .map(|v| v.clamp(*range.start(), *range.end()))
+                .map_err(|e| serde::de::Error::custom(e.message))
+        })
+        .transpose()
 }
 
 fn whole(range: &std::ops::RangeInclusive<u32>) -> std::ops::RangeInclusive<f64> {
@@ -581,6 +601,14 @@ impl ManualHdr {
 
     pub fn max_fall(&self) -> u32 {
         self.max_fall.unwrap_or(Self::MAX_FALL).min(self.max_cll())
+    }
+
+    pub fn clamp_in_place(&mut self) -> Result<()> {
+        self.min_nits = self.min_nits.map(clamp_black).transpose()?;
+        self.max_nits = self.max_nits.map(clamp_peak);
+        self.max_cll = self.max_cll.map(clamp_light);
+        self.max_fall = self.max_fall.map(clamp_light);
+        Ok(())
     }
 }
 
@@ -1897,6 +1925,28 @@ impl FromStr for ExportOverride {
     }
 }
 
+impl ExportOverride {
+    pub fn clamp_hdr(&mut self) -> Result<()> {
+        match self {
+            Self::Video(Some(v)) => v.manual_hdr.clamp_in_place(),
+            Self::VideoManualHdr(m) => m.clamp_in_place(),
+            Self::VideoManualHdrMaxNits(Some(n)) => {
+                *n = clamp_peak(*n);
+                Ok(())
+            }
+            Self::VideoManualHdrMinNits(Some(n)) => {
+                *n = clamp_black(*n)?;
+                Ok(())
+            }
+            Self::VideoManualHdrMaxCll(Some(n)) | Self::VideoManualHdrMaxFall(Some(n)) => {
+                *n = clamp_light(*n);
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 impl Serialize for ExportOverride {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -2127,12 +2177,18 @@ pub fn apply_overrides(settings: &mut ExportSettings, sets: &[ExportOverride]) -
     if video_missing_codec || audio_missing_codec {
         return Err(Error::usage("invalid --set: missing field `codec`"));
     }
+    if let Some(v) = &mut next.video {
+        v.manual_hdr.clamp_in_place()?;
+    }
     *settings = next;
     Ok(())
 }
 
 fn validate_manual_hdr(v: &VideoSettings) -> Result<()> {
     let m = &v.manual_hdr;
+    if let Some(n) = m.min_nits {
+        finite_luminance(n)?;
+    }
     if v.hdr_values == HdrValues::Automatic {
         return match m.is_default() {
             true => Ok(()),
@@ -2385,7 +2441,7 @@ pub fn validate(s: &ExportSettings) -> Result<()> {
 }
 
 /// What to export and how.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ExportParams {
     /// Output file; for `per_clip`, a directory. A timeline for other editors
     /// instead of media: `.otio` (the edit), `.otioz` (a zip bundle of the edit
@@ -2531,7 +2587,7 @@ pub struct ExportParams {
     /// none beside media and every track with cues beside a timeline file;
     /// as a stream or burned in, the shown track.
     #[serde(default)]
-    pub subtitles: Option<Vec<String>>,
+    pub subtitles: Option<Vec<crate::model::SubtitleTrackRef>>,
     /// How `subtitles` go out with media. Default: `file`.
     #[serde(default)]
     pub subtitles_as: Option<SubtitlesAs>,
@@ -2550,6 +2606,25 @@ pub struct ExportParams {
     /// `video.bypass_reencode` or two passes of a CPU encoder.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more_outputs: Vec<crate::export::MoreOutput>,
+}
+
+impl ExportParams {
+    pub fn new(output: PathBuf) -> Self {
+        Self {
+            output,
+            ..Self::default()
+        }
+    }
+
+    pub fn clamp_hdr(&mut self) -> Result<()> {
+        if let Some(v) = self.settings.as_mut().and_then(|s| s.video.as_mut()) {
+            v.manual_hdr.clamp_in_place()?;
+        }
+        for o in &mut self.set {
+            o.clamp_hdr()?;
+        }
+        Ok(())
+    }
 }
 
 /// Where `unique` puts the track and the place of a clip.

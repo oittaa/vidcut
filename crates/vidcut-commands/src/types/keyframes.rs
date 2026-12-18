@@ -18,6 +18,17 @@ pub struct KeyframesPick {
     pub at: Option<OneOrMany<TimeSpec>>,
 }
 
+impl KeyframesPick {
+    pub fn new(clips: OneOrMany<HolderRef>) -> Self {
+        Self {
+            clips,
+            param: KeyParam::default(),
+            frames: None,
+            at: None,
+        }
+    }
+}
+
 /// What Clear Track Automation gives the controls that had points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

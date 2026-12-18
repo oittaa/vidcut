@@ -531,6 +531,17 @@ impl TimeSpec {
     pub fn is_relative(&self) -> bool {
         matches!(self, Self::Relative(..))
     }
+
+    pub fn check(&self) -> Result<(), TimeError> {
+        match self {
+            Self::Seconds(s) if !s.is_finite() => Err(TimeError::Parse(
+                format!("{s}s"),
+                "a time is a finite number",
+            )),
+            Self::Relative(_, inner) => inner.check(),
+            _ => Ok(()),
+        }
+    }
 }
 
 impl fmt::Display for TimeSpec {
@@ -565,6 +576,7 @@ impl FromStr for TimeSpec {
 
 impl serde::Serialize for TimeSpec {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.check().map_err(serde::ser::Error::custom)?;
         match self {
             Self::Frames(n) => s.serialize_i64(*n),
             other => s.collect_str(other),
@@ -720,6 +732,12 @@ impl FromStr for RangeSpec {
 
 impl serde::Serialize for RangeSpec {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.start.check().map_err(serde::ser::Error::custom)?;
+        match &self.end {
+            RangeEnd::At(t) | RangeEnd::Length(t) => {
+                t.check().map_err(serde::ser::Error::custom)?;
+            }
+        }
         s.collect_str(self)
     }
 }
@@ -772,6 +790,7 @@ impl TimeContext {
     }
 
     pub fn duration(&self, spec: &TimeSpec) -> Result<i64, TimeError> {
+        spec.check()?;
         match spec {
             TimeSpec::Frames(n) => near(*n),
             TimeSpec::Seconds(s) => near(self.fps.secs_to_frames(*s)),
@@ -785,6 +804,7 @@ impl TimeContext {
     }
 
     fn resolve_inner(&self, spec: &TimeSpec) -> Result<i64, TimeError> {
+        spec.check()?;
         near(match spec {
             TimeSpec::Frames(n) => *n,
             TimeSpec::Seconds(s) => self.fps.secs_to_frames(*s),

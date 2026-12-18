@@ -189,12 +189,12 @@ fn far(frames: impl IntoIterator<Item = i64>) -> Option<String> {
 
 pub fn requested(request: &Request) -> Result<()> {
     let why = match request {
-        Request::Edit(EditCommand::EditPaste {
+        Request::Edit(EditCommand::EditPaste(vidcut_commands::EditPaste {
             clips,
             compounds,
             cues,
             ..
-        }) => {
+        })) => {
             let clips = clips.iter().flatten().filter_map(copied);
             let cues = cues.iter().flatten().flat_map(|c| cue(&c.cue));
             clips
@@ -202,9 +202,10 @@ pub fn requested(request: &Request) -> Result<()> {
                 .chain(cues)
                 .next()
         }
-        Request::Edit(EditCommand::ClipPasteAttributes { copied: given, .. }) => {
-            given.iter().flatten().find_map(copied)
-        }
+        Request::Edit(EditCommand::ClipPasteAttributes(vidcut_commands::ClipPasteAttributes {
+            copied: given,
+            ..
+        })) => given.iter().flatten().find_map(copied),
         _ => None,
     };
     match why {

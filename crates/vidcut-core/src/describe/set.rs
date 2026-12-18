@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::Words;
 use vidcut_commands::{
-    ClipRef, CueRef, OneOrMany, PictureChange, ProjectSet, TitlesChange, TrackOrBusRef,
+    AnyTrackRef, ClipRef, CueRef, OneOrMany, PictureChange, ProjectSet, TitlesChange, TrackOrBusRef,
 };
 use vidcut_project::duck::{AMOUNT_DB, HOLD_MS, LOOKAHEAD_MS, RECOVERY_MS, RISE_MS, THRESHOLD_DB};
 use vidcut_project::lookup;
@@ -1134,7 +1134,7 @@ pub(super) fn picture_set(
 }
 
 pub(super) struct TrackSet<'a> {
-    pub(super) track: &'a str,
+    pub(super) track: &'a AnyTrackRef,
     pub(super) locked: Option<bool>,
     pub(super) position_lock: Option<bool>,
     pub(super) sync_lock: Option<bool>,
@@ -1193,17 +1193,27 @@ impl<'a> OldTrack<'a> {
 }
 
 pub(super) fn track_set(w: &Words<'_>, sheet_id: &SheetId, p: TrackSet<'_>) -> String {
-    let old = w.project.and_then(|pr| {
-        match (
-            crate::editor::track_view(pr, sheet_id, p.track),
-            crate::editor::subtitle_view(pr, sheet_id, p.track),
-        ) {
-            (Some(t), _) => Some(OldTrack::Av(pr, sheet_id, t)),
-            (None, Some(t)) => Some(OldTrack::Sub(t)),
-            _ => None,
+    let old = w.project.and_then(|pr| match p.track {
+        AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Track(id)) => pr
+            .tracks(sheet_id)
+            .by_id(*id)
+            .map(|t| OldTrack::Av(pr, sheet_id, t)),
+        AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Subtitle(id)) => pr
+            .subtitles(sheet_id)
+            .iter()
+            .find(|t| t.id == *id)
+            .map(OldTrack::Sub),
+        AnyTrackRef::Slot(vidcut_project::model::AnyTrackSlot::Subtitle(slot)) => {
+            pr.subtitles(sheet_id).get(slot.index()).map(OldTrack::Sub)
         }
+        AnyTrackRef::Slot(vidcut_project::model::AnyTrackSlot::Track(slot)) => pr
+            .tracks(sheet_id)
+            .by_slot(*slot)
+            .map(|t| OldTrack::Av(pr, sheet_id, t)),
+        AnyTrackRef::Name(_) => None,
     });
-    let mut s = Set::new(Fields::new(p.track, "Track"), old.iter().collect());
+    let place = w.any_track_name(sheet_id, p.track);
+    let mut s = Set::new(Fields::new(place, "Track"), old.iter().collect());
     s.put_bool("Lock", p.locked, None, on_str, |t| match t {
         OldTrack::Av(_, _, a) => Some(a.locked),
         OldTrack::Sub(st) => Some(st.locked),
@@ -1217,10 +1227,10 @@ pub(super) fn track_set(w: &Words<'_>, sheet_id: &SheetId, p: TrackSet<'_>) -> S
     s.put_bool("Auto Select", p.auto_select, None, on_str, |t| {
         Some(t.as_av()?.2.auto_select)
     });
-    let usual = w
-        .project
-        .and_then(|pr| crate::editor::track_view(pr, sheet_id, p.track))
-        .map(|t| lookup::usual_track_color(t.kind));
+    let usual = old
+        .as_ref()
+        .and_then(OldTrack::as_av)
+        .map(|(_, _, t)| lookup::usual_track_color(t.kind));
     s.put_str("Color", p.color, usual, raw_str, |t| {
         Some(lookup::track_color(t.as_av()?.2))
     });
@@ -1253,18 +1263,20 @@ pub(super) fn track_set(w: &Words<'_>, sheet_id: &SheetId, p: TrackSet<'_>) -> S
                 .and_then(|v| serde_json::to_value(v).ok())
         },
     );
-    s.put_serde(
-        "Dynamics",
-        p.dynamics.as_ref().and_then(Option::as_deref),
-        raw_value,
-        |t| {
-            let (pr, sh, tr) = t.as_av()?;
-            tr.dynamics
-                .as_ref()
-                .map(|d| pr.tracks(sh).write_dynamics(d))
-                .and_then(|d| serde_json::to_value(d).ok())
-        },
-    );
+    let dyn_set = p.dynamics.as_ref().and_then(Option::as_deref).map(|d| {
+        let mut copy = d.clone();
+        if let Some(Some(src)) = copy.sidechain.as_mut().and_then(|c| c.source.as_mut()) {
+            *src = TrackOrBusRef::Name(w.track_or_bus_name(sheet_id, src));
+        }
+        copy
+    });
+    s.put_serde("Dynamics", dyn_set.as_ref(), raw_value, |t| {
+        let (pr, sh, tr) = t.as_av()?;
+        tr.dynamics
+            .as_ref()
+            .map(|d| pr.tracks(sh).write_dynamics(d))
+            .and_then(|d| serde_json::to_value(d).ok())
+    });
     s.put_serde(
         "Equalizer",
         p.equalizer.as_ref().and_then(Option::as_ref),
@@ -1329,7 +1341,7 @@ pub(super) fn track_set(w: &Words<'_>, sheet_id: &SheetId, p: TrackSet<'_>) -> S
                     tr.duck.as_ref().map(|d| pr.tracks(sh).write_duck(d))
                 })
                 .collect();
-        ducking(&mut s.f, &before, duck.as_ref());
+        ducking(w, sheet_id, &mut s.f, &before, duck.as_ref());
     }
     s.put_str("Name", p.name, None, quote_text, |t| match t {
         OldTrack::Av(_, _, a) => a.name.as_deref(),
@@ -1376,7 +1388,7 @@ pub(super) struct BusSet<'a> {
     pub(super) dynamics: &'a Option<Option<Box<TrackDynamicsSet>>>,
 }
 
-pub(super) fn bus_set(w: &Words<'_>, p: BusSet<'_>) -> String {
+pub(super) fn bus_set(w: &Words<'_>, sheet_id: &SheetId, p: BusSet<'_>) -> String {
     let old = w.project.and_then(|pr| pr.bus(p.bus));
     let mut s = Set::new(Fields::new(p.bus.to_string(), "Bus"), old.iter().collect());
     s.put_str("Name", p.name, None, quote_text, |b| Some(b.name.as_str()));
@@ -1403,18 +1415,20 @@ pub(super) fn bus_set(w: &Words<'_>, p: BusSet<'_>) -> String {
     s.put_slice("Effects", p.inserts, None, effect_names, |b| {
         Some(b.inserts.as_slice())
     });
-    s.put_serde(
-        "Dynamics",
-        p.dynamics.as_ref().and_then(Option::as_deref),
-        raw_value,
-        |b| {
-            let pr = w.project?;
-            b.dynamics
-                .as_ref()
-                .map(|d| pr.tracks(&pr.open_sheet()).write_dynamics(d))
-                .and_then(|d| serde_json::to_value(d).ok())
-        },
-    );
+    let dyn_set = p.dynamics.as_ref().and_then(Option::as_deref).map(|d| {
+        let mut copy = d.clone();
+        if let Some(Some(src)) = copy.sidechain.as_mut().and_then(|c| c.source.as_mut()) {
+            *src = TrackOrBusRef::Name(w.track_or_bus_name(sheet_id, src));
+        }
+        copy
+    });
+    s.put_serde("Dynamics", dyn_set.as_ref(), raw_value, |b| {
+        let pr = w.project?;
+        b.dynamics
+            .as_ref()
+            .map(|d| pr.tracks(sheet_id).write_dynamics(d))
+            .and_then(|d| serde_json::to_value(d).ok())
+    });
     s.f.text()
 }
 
@@ -2061,6 +2075,8 @@ pub(super) fn marks_set(
 }
 
 fn ducking(
+    w: &Words<'_>,
+    sheet_id: &SheetId,
     f: &mut Fields,
     before: &[Option<vidcut_project::model::Duck<String>>],
     duck: Option<&DuckSet>,
@@ -2082,7 +2098,10 @@ fn ducking(
         a => Shown::of(a.join(", ")),
     };
     let new = match &duck.sources {
-        Some(a) => Some(names(a)),
+        Some(a) => {
+            let resolved: Vec<String> = a.iter().map(|r| w.track_name(sheet_id, r)).collect();
+            Some(names(&resolved))
+        }
         None => duck.all_other_tracks.then(|| Shown::of("all other tracks")),
     };
     if let Some(new) = new {
@@ -2170,11 +2189,4 @@ fn duck_num(
 
 fn db(n: f64) -> String {
     format!("{n:+.1} dB")
-}
-
-pub(super) fn track_or_bus_text(r: &TrackOrBusRef) -> String {
-    match r {
-        TrackOrBusRef::Bus(b) => b.to_string(),
-        TrackOrBusRef::Track(t) => t.clone(),
-    }
 }

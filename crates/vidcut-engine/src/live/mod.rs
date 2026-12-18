@@ -1247,6 +1247,7 @@ impl Live {
         expected: Option<PathBuf>,
         reply: Option<Reply>,
     ) {
+        let started = std::time::Instant::now();
         let sheet_id = &self.sheet();
         let mut envelope = envelope.normalized();
         if envelope.client.is_none() {
@@ -1256,13 +1257,17 @@ impl Live {
             };
             envelope.client = Some(Client::new(kind, None));
         }
+        if let Err(e) = envelope.request.check_and_normalize() {
+            let method = envelope.request.method();
+            return self.rejected(started, &method, origin, reply, e);
+        }
         let before = self.project.as_ref().map(|o| o.project());
         let said = envelope
             .request
             .is_mutation()
             .then(|| vidcut_core::describe::describe(sheet_id, &envelope.request, before));
         let job = Job {
-            started: std::time::Instant::now(),
+            started,
             request: envelope.request.clone(),
             origin,
             reply,

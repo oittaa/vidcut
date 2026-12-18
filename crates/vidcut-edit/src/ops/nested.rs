@@ -8,12 +8,12 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::nested::shown_subtitles_in;
 use vidcut_project::model::{
     Clip, ClipSource, Compound, Cue, Generator, Project, SubtitleStyle, Timed, TimelineId,
-    TimelineSettings, TrackKind, Tracks,
+    TimelineRef, TimelineSettings, TrackKind, Tracks,
 };
 use vidcut_project::nesting::{end_of, is_nested};
 use vidcut_project::time::{Rational, rescale};
 
-pub fn id_of(p: &Project, query: &str) -> Result<TimelineId> {
+pub fn id_of(p: &Project, query: &TimelineRef) -> Result<TimelineId> {
     lookup::timelines::find(p, query)
 }
 

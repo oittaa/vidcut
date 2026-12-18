@@ -33,7 +33,7 @@ pub(super) fn try_edit(
     let mut matched = true;
     let out = (|| -> Result<Value> {
         Ok(match request {
-            Request::Subtitles(SubtitlesCommand::SubtitlesSet {
+            Request::Subtitles(SubtitlesCommand::SubtitlesSet(vidcut_commands::SubtitlesSet {
                 cue,
                 text,
                 start,
@@ -43,7 +43,7 @@ pub(super) fn try_edit(
                 speaker,
                 color,
                 style,
-            }) => {
+            })) => {
                 let id = resolve_cue(p, sheet_id, cue, playhead)?;
                 let start = start
                     .as_ref()
@@ -94,7 +94,7 @@ pub(super) fn try_edit(
                     .map(|t| resolve(p, sheet_id, t, playhead))
                     .transpose()?;
                 let dest = track
-                    .as_deref()
+                    .as_ref()
                     .map(|t| resolve_subtitle_track(p, sheet_id, t))
                     .transpose()?;
                 ops::subtitles::move_cues(p, sheet_id, &ids, by, to, dest)?;
@@ -117,14 +117,16 @@ pub(super) fn try_edit(
                 let ids = resolve_cues(p, sheet_id, &cues.to_vec(), playhead)?;
                 json!({ "cue": ops::subtitles::join_cues(p, sheet_id, &ids)? })
             }
-            Request::Subtitles(SubtitlesCommand::SubtitlesImport {
-                path,
-                media,
-                track,
-                at,
-                timecode,
-                time_base,
-            }) => {
+            Request::Subtitles(SubtitlesCommand::SubtitlesImport(
+                vidcut_commands::SubtitlesImport {
+                    path,
+                    media,
+                    track,
+                    at,
+                    timecode,
+                    time_base,
+                },
+            )) => {
                 let path = match (path, media) {
                     (Some(path), None) => path.clone(),
                     (None, Some(id)) => {
@@ -144,7 +146,7 @@ pub(super) fn try_edit(
                     .transpose()?;
                 let mut warnings = read.warnings.clone();
                 let slot = track
-                    .as_deref()
+                    .as_ref()
                     .map(|t| resolve_subtitle_slot(p, sheet_id, t))
                     .transpose()?;
                 let placed =
@@ -175,17 +177,19 @@ pub(super) fn try_edit(
                 }
                 v
             }
-            Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe {
-                range,
-                tracks,
-                track,
-                look,
-                chars,
-                lines,
-                gap,
-                hear,
-                speech,
-            }) => {
+            Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(
+                vidcut_commands::SubtitlesTranscribe {
+                    range,
+                    tracks,
+                    track,
+                    look,
+                    chars,
+                    lines,
+                    gap,
+                    hear,
+                    speech,
+                },
+            )) => {
                 let looked = look
                     .as_deref()
                     .map(|l| {
@@ -381,17 +385,19 @@ pub(super) fn try_edit(
                 }
                 v
             }
-            Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords {
-                track,
-                cues,
-                range,
-                tracks,
-                hear,
-                language,
-                download,
-                find,
-                sound_db,
-            }) => {
+            Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(
+                vidcut_commands::SubtitlesTimeWords {
+                    track,
+                    cues,
+                    range,
+                    tracks,
+                    hear,
+                    language,
+                    download,
+                    find,
+                    sound_db,
+                },
+            )) => {
                 let named = match cues {
                     Some(c) => {
                         let ids = resolve_cues(p, sheet_id, &c.to_vec(), playhead)?;
@@ -408,7 +414,10 @@ pub(super) fn try_edit(
                         let at = lookup::subtitles::places(p, sheet_id, ids);
                         let on = |id: &&CueId| at.get(id).is_some_and(|x| x.0 == ti);
                         if let Some(other) = ids.iter().find(|id| !on(id)) {
-                            return Err(Error::invalid(format!("{other} is not on {id}")));
+                            return Err(Error::invalid(format!(
+                                "{other} is not on {}",
+                                SubtitleTrack::place(ti)
+                            )));
                         }
                         ti
                     }
@@ -502,22 +511,24 @@ pub(super) fn try_edit(
                     "frames": removed.iter().map(|(s, e)| e - s).sum::<i64>(),
                 })
             }
-            Request::Subtitles(SubtitlesCommand::SubtitlesRetime {
-                track,
-                tracks,
-                words,
-                hear,
-                language,
-                max_offset,
-                download,
-                find,
-                sound_db,
-            }) => retime_subtitles(
+            Request::Subtitles(SubtitlesCommand::SubtitlesRetime(
+                vidcut_commands::SubtitlesRetime {
+                    track,
+                    tracks,
+                    words,
+                    hear,
+                    language,
+                    max_offset,
+                    download,
+                    find,
+                    sound_db,
+                },
+            )) => retime_subtitles(
                 p,
                 sheet_id,
                 env,
                 &Retime {
-                    track: track.as_deref(),
+                    track: track.as_ref(),
                     tracks: tracks.as_deref(),
                     words: *words,
                     hear: *hear,
@@ -528,16 +539,18 @@ pub(super) fn try_edit(
                     sound_db: *sound_db,
                 },
             )?,
-            Request::Timeline(TimelineCommand::TimelineImport {
-                path,
-                otio,
-                mode,
-                bin,
-                name,
-                search,
-                unpack,
-                flatten,
-            }) => import_timeline(
+            Request::Timeline(TimelineCommand::TimelineImport(
+                vidcut_commands::TimelineImport {
+                    path,
+                    otio,
+                    mode,
+                    bin,
+                    name,
+                    search,
+                    unpack,
+                    flatten,
+                },
+            )) => import_timeline(
                 p,
                 sheet_id,
                 &Import {
@@ -554,13 +567,13 @@ pub(super) fn try_edit(
                 },
                 env,
             )?,
-            Request::Edit(EditCommand::EditCompound {
+            Request::Edit(EditCommand::EditCompound(vidcut_commands::EditCompound {
                 clips,
                 name,
                 bin,
                 start_tc,
                 alone,
-            }) => {
+            })) => {
                 let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
                 let start_tc = match start_tc {
                     Some(tc) => p.flat_settings().start_frames(tc)?,
@@ -738,13 +751,13 @@ pub(super) fn try_edit(
                 };
                 json!({ "voice": voice, "person": p.speakers.links.get(&voice) })
             }
-            Request::Sound(SoundCommand::SpeakersAssign {
+            Request::Sound(SoundCommand::SpeakersAssign(vidcut_commands::SpeakersAssign {
                 media,
                 stream,
                 start,
                 end,
                 person,
-            }) => {
+            })) => {
                 pool_item(p, *media)?;
                 if !(start.is_finite() && end.is_finite() && end > start) {
                     return Err(Error::usage("start and end: seconds, end after start"));
@@ -759,14 +772,14 @@ pub(super) fn try_edit(
                 });
                 json!({ "media": media, "stream": stream, "start": start, "end": end, "person": person })
             }
-            Request::Sound(SoundCommand::SpeakersMatch {
+            Request::Sound(SoundCommand::SpeakersMatch(vidcut_commands::SpeakersMatch {
                 media,
                 threshold,
                 known,
                 clips,
                 replace,
                 download,
-            }) => {
+            })) => {
                 let threshold = threshold.unwrap_or(vidcut_project::voices::MATCH_THRESHOLD);
                 if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
                     return Err(Error::usage("threshold: a number from 0 to 1"));

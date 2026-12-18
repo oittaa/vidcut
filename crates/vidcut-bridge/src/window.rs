@@ -7,7 +7,7 @@ use serde_json::Value;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
     DynamicTrimMode, GradePalette, GuiPanel, Page, PrimariesView, Response, TimelineOptions,
-    TrimSide,
+    TimelineRef, TrimSide,
 };
 use vidcut_project::Project;
 use vidcut_project::grade::GradeLevel;
@@ -245,7 +245,7 @@ pub struct StackedTimelinesChange {
     pub action: vidcut_commands::StackedTimelineAction,
     pub pane: Option<usize>,
     pub tab: Option<usize>,
-    pub timeline: Option<String>,
+    pub timeline: Option<TimelineRef>,
     pub to_pane: Option<usize>,
     pub to_tab: Option<usize>,
     pub source: Option<bool>,

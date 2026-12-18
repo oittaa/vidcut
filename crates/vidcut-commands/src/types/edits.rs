@@ -9,185 +9,15 @@ use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use vidcut_project::model::{BusId, ClipId, CueId, TrackKind, VcaId};
+pub use vidcut_project::model::{
+    AnyTrackRef, ClipId, CueId, StripRef, SubtitleTrackRef, TimelineRef, TrackKind, TrackOrBusRef,
+    TrackOrVcaRef, TrackRef,
+};
 use vidcut_project::time::TimeSpec;
 
 fn parse_id<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
     T::deserialize(de::value::StrDeserializer::<de::value::Error>::new(text))
         .map_err(|e| e.to_string())
-}
-
-/// Command parameter naming an audio track (`A1`) or a bus (`B1`).
-#[derive(Debug, Clone, PartialEq)]
-pub enum TrackOrBusRef {
-    Bus(BusId),
-    Track(String),
-}
-
-impl TrackOrBusRef {
-    pub fn is_bus(&self) -> bool {
-        matches!(self, Self::Bus(_))
-    }
-}
-
-impl From<BusId> for TrackOrBusRef {
-    fn from(id: BusId) -> Self {
-        Self::Bus(id)
-    }
-}
-
-impl fmt::Display for TrackOrBusRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Bus(id) => id.fmt(f),
-            Self::Track(name) => f.write_str(name),
-        }
-    }
-}
-
-impl Serialize for TrackOrBusRef {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for TrackOrBusRef {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = Cow::<str>::deserialize(deserializer)?;
-        Ok(match parse_id::<BusId>(&text) {
-            Ok(id) => Self::Bus(id),
-            Err(_) => Self::Track(text.into_owned()),
-        })
-    }
-}
-
-impl JsonSchema for TrackOrBusRef {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "TrackOrBusRef".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({ "type": "string" })
-    }
-}
-
-/// Command parameter naming an audio track (`A1`) or a VCA (`VCA1`).
-#[derive(Debug, Clone, PartialEq)]
-pub enum TrackOrVcaRef {
-    Track(String),
-    Vca(VcaId),
-}
-
-impl From<VcaId> for TrackOrVcaRef {
-    fn from(id: VcaId) -> Self {
-        Self::Vca(id)
-    }
-}
-
-impl fmt::Display for TrackOrVcaRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Track(name) => f.write_str(name),
-            Self::Vca(id) => id.fmt(f),
-        }
-    }
-}
-
-impl Serialize for TrackOrVcaRef {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for TrackOrVcaRef {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = Cow::<str>::deserialize(deserializer)?;
-        Ok(match parse_id::<VcaId>(&text) {
-            Ok(id) => Self::Vca(id),
-            Err(_) => Self::Track(text.into_owned()),
-        })
-    }
-}
-
-impl JsonSchema for TrackOrVcaRef {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "TrackOrVcaRef".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({ "type": "string" })
-    }
-}
-
-/// Command parameter naming an audio track (`A1`), a bus (`B1`), or a VCA (`VCA1`).
-#[derive(Debug, Clone, PartialEq)]
-pub enum StripRef {
-    Track(String),
-    Bus(BusId),
-    Vca(VcaId),
-}
-
-impl From<BusId> for StripRef {
-    fn from(id: BusId) -> Self {
-        Self::Bus(id)
-    }
-}
-
-impl From<VcaId> for StripRef {
-    fn from(id: VcaId) -> Self {
-        Self::Vca(id)
-    }
-}
-
-impl fmt::Display for StripRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Track(name) => f.write_str(name),
-            Self::Bus(id) => id.fmt(f),
-            Self::Vca(id) => id.fmt(f),
-        }
-    }
-}
-
-impl Serialize for StripRef {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl<'de> Deserialize<'de> for StripRef {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let text = Cow::<str>::deserialize(deserializer)?;
-        if let Ok(id) = parse_id::<VcaId>(&text) {
-            return Ok(Self::Vca(id));
-        }
-        if let Ok(id) = parse_id::<BusId>(&text) {
-            return Ok(Self::Bus(id));
-        }
-        Ok(Self::Track(text.into_owned()))
-    }
-}
-
-impl JsonSchema for StripRef {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> Cow<'static, str> {
-        "StripRef".into()
-    }
-
-    fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({ "type": "string" })
-    }
 }
 
 /// Command parameter mapping audio track (`A1`) or VCA (`VCA1`) names to automation rows.
@@ -273,7 +103,13 @@ pub enum ClipRef {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackAt {
-    pub track: String,
+    pub track: TrackRef,
+    pub at: TimeSpec,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubtitleTrackAt {
+    pub track: SubtitleTrackRef,
     pub at: TimeSpec,
 }
 
@@ -292,7 +128,7 @@ impl FromStr for ClipRef {
     fn from_str(text: &str) -> Result<Self, String> {
         match text.split_once('@') {
             Some((track, at)) => Ok(Self::At(Box::new(TrackAt {
-                track: track.to_string(),
+                track: parse_id(track)?,
                 at: at.parse().map_err(|e| format!("{e}"))?,
             }))),
             None => parse_id(text).map(Self::Id),
@@ -305,7 +141,7 @@ impl FromStr for ClipRef {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CueRef {
     Id(CueId),
-    At(Box<TrackAt>),
+    At(Box<SubtitleTrackAt>),
 }
 
 impl fmt::Display for CueRef {
@@ -322,8 +158,8 @@ impl FromStr for CueRef {
 
     fn from_str(text: &str) -> Result<Self, String> {
         match text.split_once('@') {
-            Some((track, at)) => Ok(Self::At(Box::new(TrackAt {
-                track: track.to_string(),
+            Some((track, at)) => Ok(Self::At(Box::new(SubtitleTrackAt {
+                track: parse_id(track)?,
                 at: at.parse().map_err(|e| format!("{e}"))?,
             }))),
             None => parse_id(text).map(Self::Id),
@@ -333,6 +169,13 @@ impl FromStr for CueRef {
 
 impl Serialize for CueRef {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Self::At(on) = self {
+            if let SubtitleTrackRef::Slot(slot) = &on.track {
+                slot.check()
+                    .map_err(|e| serde::ser::Error::custom(e.message))?;
+            }
+            on.at.check().map_err(serde::ser::Error::custom)?;
+        }
         serializer.collect_str(self)
     }
 }
@@ -362,18 +205,18 @@ impl JsonSchema for CueRef {
     }
 }
 
-/// A keyframe holder: a clip reference, or a subtitle cue (`q3`).
+/// A keyframe holder: a clip reference, or a subtitle cue (`q3` or `S1@00:01:00:00`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum HolderRef {
     Clip(ClipRef),
-    Cue(CueId),
+    Cue(CueRef),
 }
 
 impl fmt::Display for HolderRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Clip(r) => r.fmt(f),
-            Self::Cue(id) => id.fmt(f),
+            Self::Cue(r) => r.fmt(f),
         }
     }
 }
@@ -382,16 +225,33 @@ impl FromStr for HolderRef {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, String> {
-        match text.starts_with('q') {
-            true => parse_id(text).map(Self::Cue),
-            false => text.parse().map(Self::Clip),
+        if text.starts_with('q') {
+            return parse_id(text).map(CueRef::Id).map(Self::Cue);
         }
+        if let Some((track, at)) = text.split_once('@')
+            && matches!(
+                parse_id::<AnyTrackRef>(track),
+                Ok(
+                    AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Subtitle(_))
+                        | AnyTrackRef::Slot(vidcut_project::model::AnyTrackSlot::Subtitle(_))
+                )
+            )
+        {
+            return Ok(Self::Cue(CueRef::At(Box::new(SubtitleTrackAt {
+                track: parse_id(track)?,
+                at: at.parse().map_err(|e| format!("{e}"))?,
+            }))));
+        }
+        text.parse().map(Self::Clip)
     }
 }
 
 impl Serialize for HolderRef {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
+        match self {
+            Self::Clip(r) => r.serialize(serializer),
+            Self::Cue(r) => r.serialize(serializer),
+        }
     }
 }
 
@@ -422,6 +282,13 @@ impl JsonSchema for HolderRef {
 
 impl Serialize for ClipRef {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Self::At(on) = self {
+            if let TrackRef::Slot(slot) = &on.track {
+                slot.check()
+                    .map_err(|e| serde::ser::Error::custom(e.message))?;
+            }
+            on.at.check().map_err(serde::ser::Error::custom)?;
+        }
         serializer.collect_str(self)
     }
 }

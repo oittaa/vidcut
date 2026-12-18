@@ -30,6 +30,8 @@ pub trait Engine: Send + Sync {
         progress: &mut dyn FnMut(Option<Value>) -> bool,
     ) -> Result<Response>;
     fn send(&self, command: Envelope);
+    fn send_drag(&self, command: Envelope);
+    fn send_answered(&self, command: Envelope) -> Answer;
     fn request(&self, method: &str, params: Value);
     fn request_drag(&self, method: &str, params: Value);
     fn request_answered(&self, method: &str, params: Value) -> Answer;

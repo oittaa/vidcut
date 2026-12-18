@@ -64,8 +64,8 @@ pub(super) fn batch(
         if matches!(
             cmd,
             Request::Project(
-                ProjectCommand::HistoryUndo { .. }
-                    | ProjectCommand::HistoryRedo { .. }
+                ProjectCommand::HistoryUndo(_)
+                    | ProjectCommand::HistoryRedo(_)
                     | ProjectCommand::HistoryGo { .. }
                     | ProjectCommand::HistoryMark { .. }
                     | ProjectCommand::HistoryUnmark { .. }
@@ -108,17 +108,19 @@ pub(super) fn batch(
 
 pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<()> {
     for request in requests {
-        if let Request::Project(ProjectCommand::Apply { commands, .. }) = request {
+        let mut normalized = request.clone();
+        normalized.check_and_normalize()?;
+        if let Request::Project(ProjectCommand::Apply { commands, .. }) = &normalized {
             preview(p, commands, env)?;
             continue;
         }
-        vidcut_edit::values::requested(request)?;
+        vidcut_edit::values::requested(&normalized)?;
         let sheet_id = &p.open_sheet();
         on_layer(
             p,
             sheet_id,
             &mut PowerGrades::default(),
-            request,
+            &normalized,
             env,
             None,
             true,
@@ -129,8 +131,10 @@ pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<(
 }
 
 pub fn outcome(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
+    let mut normalized = request.clone();
+    normalized.check_and_normalize()?;
     let mut q = p.clone();
-    let commands = match request {
+    let commands = match &normalized {
         Request::Project(ProjectCommand::Apply { commands, .. }) => commands.as_slice(),
         one => std::slice::from_ref(one),
     };
@@ -151,7 +155,7 @@ pub(super) fn mutate(
     vidcut_edit::values::requested(request)?;
     let sheet_id = &p.open_sheet();
     let before = match request {
-        Request::Edit(EditCommand::EditPaste { .. }) => None,
+        Request::Edit(EditCommand::EditPaste(_)) => None,
         _ => ops::automation::Before::of(p, sheet_id),
     };
     let out = on_layer(p, sheet_id, pg, request, env, playhead, dry_run)?;

@@ -127,6 +127,7 @@ macro_rules! numbered {
                 }
             }
 
+            #[allow(dead_code)]
             pub(crate) fn parse(text: &str) -> Result<Self, Error> {
                 let ok: fn(u64) -> bool = $ok;
                 number(text, $prefix)
@@ -135,6 +136,11 @@ macro_rules! numbered {
                     .ok_or_else(|| {
                         Error::not_found(format!(concat!($missing, "{}", $suffix), text))
                     })
+            }
+
+            #[allow(dead_code)]
+            pub fn matches_name(self, name: &str) -> bool {
+                Self::parse(name).ok() == Some(self)
             }
         }
 
@@ -356,6 +362,15 @@ impl TrackOrVca {
     }
 }
 
+impl fmt::Display for TrackOrVca {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Track(id) => id.fmt(f),
+            Self::Vca(id) => id.fmt(f),
+        }
+    }
+}
+
 impl From<TrackId> for TrackOrVca {
     fn from(id: TrackId) -> Self {
         Self::Track(id)
@@ -403,6 +418,16 @@ impl Strip {
             Self::Track(id) => tracks.place_of(id).unwrap_or_else(|| id.to_string()),
             Self::Bus(id) => id.to_string(),
             Self::Vca(id) => id.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for Strip {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Track(id) => id.fmt(f),
+            Self::Bus(id) => id.fmt(f),
+            Self::Vca(id) => id.fmt(f),
         }
     }
 }
@@ -459,6 +484,16 @@ impl TrackSlot {
         self.number - 1
     }
 
+    pub fn check(self) -> Result<(), Error> {
+        match Self::new(self.kind, self.number).is_some() {
+            true => Ok(()),
+            false => Err(Error::usage(format!(
+                "\"{}\" is not a track (V1, A2…)",
+                self
+            ))),
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Self, Error> {
         number(text, "V")
             .map(|n| (super::TrackKind::Video, n))
@@ -476,6 +511,8 @@ impl fmt::Display for TrackSlot {
 
 impl Serialize for TrackSlot {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.check()
+            .map_err(|e| serde::ser::Error::custom(e.message))?;
         serializer.collect_str(self)
     }
 }
@@ -523,6 +560,16 @@ impl SubtitleSlot {
         self.number - 1
     }
 
+    pub fn check(self) -> Result<(), Error> {
+        match Self::new(self.number).is_some() {
+            true => Ok(()),
+            false => Err(Error::usage(format!(
+                "\"{}\" is not a subtitle track (S1, S2…)",
+                self
+            ))),
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Self, Error> {
         number(text, "S")
             .and_then(|n| usize::try_from(n).ok())
@@ -539,6 +586,8 @@ impl fmt::Display for SubtitleSlot {
 
 impl Serialize for SubtitleSlot {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.check()
+            .map_err(|e| serde::ser::Error::custom(e.message))?;
         serializer.collect_str(self)
     }
 }

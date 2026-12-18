@@ -575,17 +575,11 @@ fn slip_heard(
         false => (model::Edge::Tail, 1),
     };
     let trim = |q: &mut Project, k: i64| {
-        let command = Request::Edit(EditCommand::EditTrim {
-            clip: ClipRef::Id(c.id),
-            edge,
+        let command = Request::Edit(EditCommand::EditTrim(vidcut_commands::EditTrim {
             by: Some(TimeSpec::Frames(dir * k)),
-            to: None,
             ripple: Some(false),
-            alone: false,
-            across: false,
-            with: Vec::new(),
-            layered: false,
-        });
+            ..vidcut_commands::EditTrim::new(ClipRef::Id(c.id), edge)
+        }));
         bridge::ask().preview(q, &[command])
     };
     let k = furthest(0, 1, |k| trim(&mut q.clone(), k).is_ok());

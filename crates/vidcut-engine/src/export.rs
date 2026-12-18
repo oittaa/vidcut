@@ -495,7 +495,7 @@ pub(crate) fn write_subtitles(files: &[vidcut_project::subtitles::Beside]) -> Re
 fn resolve_subtitle_ids(
     p: &Project,
     sheet_id: &SheetId,
-    ids: Option<&[String]>,
+    ids: Option<&[vidcut_project::model::SubtitleTrackRef]>,
 ) -> Result<Option<Vec<vidcut_project::model::SubtitleTrackId>>> {
     ids.map(|ids| {
         ids.iter()

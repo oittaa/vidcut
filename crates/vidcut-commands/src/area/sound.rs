@@ -2,14 +2,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::{BusId, VcaId};
-use vidcut_project::patch::given;
 use vidcut_project::sound_sets::TrackDynamicsSet;
-use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
+use vidcut_project::time::{RangeSpec, TimeSpec};
 
 use crate::OneOrMany;
 use crate::area::Area;
-use crate::defaults::yes;
-use crate::types::{AutomationClear, StripRef, TrackOrBusRef, TrackOrVcaRef};
+use crate::types::{
+    AutomationClear, AutomationPaste, AutomationRemove, AutomationSet, AutomationTrim, BusSet,
+    SendAdd, SendSet, SpeakersAssign, SpeakersMatch, StripRef, TrackOrBusRef, TrackOrVcaRef,
+    VcaSet,
+};
 use vidcut_project::model::MediaId;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -56,43 +58,12 @@ pub enum SoundCommand {
     /// `file_time`), to a person. Without `person`, they are again their
     /// speaker's.
     #[serde(rename = "speakers.assign")]
-    SpeakersAssign {
-        media: MediaId,
-        #[serde(default)]
-        stream: u32,
-        start: f64,
-        end: f64,
-        #[serde(default)]
-        person: Option<String>,
-    },
+    SpeakersAssign(SpeakersAssign),
     /// Match speakers by their voice signatures against known voices across
     /// projects and one-to-one across clips in this project. Updates
     /// `speakers.links`, names, colors and unlocked subtitle cues.
     #[serde(rename = "speakers.match")]
-    SpeakersMatch {
-        /// Match only these pool items' speakers; without it, every
-        /// transcribed item with speakers.
-        #[serde(default)]
-        media: Option<OneOrMany<MediaId>>,
-        /// Minimum cosine similarity (0 to 1) required to match two voices.
-        #[serde(default)]
-        threshold: Option<f32>,
-        /// Match against saved known voices across projects (`voices.list`).
-        /// Default: true.
-        #[serde(default = "yes")]
-        known: bool,
-        /// Match recurring speakers one-to-one across clips in this project.
-        /// Default: true.
-        #[serde(default = "yes")]
-        clips: bool,
-        /// Replace existing speaker links on the targeted media instead of
-        /// keeping them.
-        #[serde(default)]
-        replace: bool,
-        /// Download the voice signature model if it isn't on this computer yet.
-        #[serde(default)]
-        download: bool,
-    },
+    SpeakersMatch(SpeakersMatch),
     /// Reset Speaker Data: forget all speaker names, colors, links and word
     /// assignments in this project.
     #[serde(rename = "speakers.reset")]
@@ -126,56 +97,7 @@ pub enum SoundCommand {
     /// its mute, the buses it outputs to, its pan into them, its inserts,
     /// its Effects In switch, its Effects Order, its Dynamics, and its color.
     #[serde(rename = "bus.set")]
-    BusSet {
-        /// The id of the bus (`B1`).
-        bus: BusId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        /// Its channels, as the type of an audio track.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        format: Option<vidcut_project::model::TrackFormat>,
-        /// The fader, in dB, from -100 to 10. -100 stands for the fader's
-        /// bottom, minus infinity: the bus is silent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        volume_db: Option<f64>,
-        /// The bus is silent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        muted: Option<bool>,
-        /// The buses it outputs to (`B2`), at most 10, never itself. A bus
-        /// may not reach itself through other buses. An empty list outputs
-        /// to none.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        outputs: Option<Vec<BusId>>,
-        /// The pan of what it gives to its outputs, from -100 (all the way
-        /// left) to 100 (all the way right), as the pan of a track of its
-        /// format. It does not act on its own sound or on a Mono bus.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pan: Option<f64>,
-        /// Effects In: the inserts of the bus are heard. Off, each insert
-        /// keeps its settings and the sound passes as it is.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        effects_in: Option<bool>,
-        /// Order of the inserts (`fx`) and Dynamics (`dy`) on the bus.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        effects_order: Option<vidcut_project::model::EffectsOrder>,
-        /// The effects on the inserts of the bus, replacing the current ones:
-        /// at most 6, in the order that they run.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        inserts: Option<Vec<vidcut_project::model::Insert>>,
-        /// The bus's Dynamics: each field given replaces its own. Expander or
-        /// Gate is unavailable on a bus. `{}` turns them on with each module
-        /// off; null takes them off with their settings.
-        #[serde(
-            default,
-            deserialize_with = "given",
-            skip_serializing_if = "Option::is_none"
-        )]
-        dynamics: Option<Option<Box<TrackDynamicsSet>>>,
-        /// The color of the bus: one of the track colors, such as `teal`.
-        /// `""` puts back the usual bus color (`orange`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        color: Option<String>,
-    },
+    BusSet(BusSet),
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
     /// that output to it lose that output, and the tracks and buses that send
     /// to it drop it from their sends (a shared send keeps its other buses).
@@ -191,51 +113,11 @@ pub enum SoundCommand {
     /// itself or a bus that it outputs to. A new send is at -inf, at the
     /// middle, after the fader, not muted.
     #[serde(rename = "send.add")]
-    SendAdd {
-        /// The audio track (`A1`) or bus (`B1`).
-        track: TrackOrBusRef,
-        /// The bus (`B2`) or buses (`["B3", "B4"]`) that one shared send goes
-        /// to.
-        bus: OneOrMany<BusId>,
-        /// The level, in dB, from -100 to 10. -100 is -inf: the send is
-        /// silent. Left out, -100.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        level_db: Option<f64>,
-        /// The pan, from -100 (all the way left) to 100 (all the way
-        /// right). Only a send of a Mono track or Mono bus has a pan. Left
-        /// out, 0.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pan: Option<f64>,
-        /// Pre: the send takes the sound before the fader and the mute of
-        /// the strip. Left out, it takes the sound after them.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pre: Option<bool>,
-    },
+    SendAdd(SendAdd),
     /// Change a Bus Send of an audio track (`A1`) or bus (`B1`): its level,
     /// its pan, Pre and Mute.
     #[serde(rename = "send.set")]
-    SendSet {
-        /// The audio track (`A1`) or bus (`B1`).
-        track: TrackOrBusRef,
-        /// A bus targeted by the send (`B2`). For a shared send, the change
-        /// applies to all of its buses.
-        bus: BusId,
-        /// The level, in dB, from -100 to 10. -100 is -inf: the send is
-        /// silent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        level_db: Option<f64>,
-        /// The pan, from -100 (all the way left) to 100 (all the way
-        /// right). Only a send of a Mono track or Mono bus has a pan.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pan: Option<f64>,
-        /// Pre: the send takes the sound before the fader and the mute of
-        /// the strip. On a track, a solo of another track does not silence it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pre: Option<bool>,
-        /// Mute: the send is silent.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mute: Option<bool>,
-    },
+    SendSet(SendSet),
     /// Remove a Bus Send of an audio track (`A1`) or bus (`B1`).
     #[serde(rename = "send.remove")]
     SendRemove {
@@ -297,55 +179,12 @@ pub enum SoundCommand {
     /// the control, or move them `shift` frames, or move one point `to` a
     /// time between the points before and after it.
     #[serde(rename = "automation.set")]
-    AutomationSet {
-        /// The audio track (`A1`) or VCA (`VCA1`).
-        track: TrackOrVcaRef,
-        /// The control.
-        param: vidcut_project::automation::Param,
-        /// The times of the points.
-        at: OneOrMany<TimeSpec>,
-        /// The new value.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        value: Option<f64>,
-        /// Added to each value. The fader stops at -100 and 10 dB, and
-        /// the pan at -100 and 100.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by: Option<f64>,
-        /// Moves each point the same distance on the scale of the control,
-        /// as a drag of several points does: a share of the height of the
-        /// scale, positive up. 1 is from the bottom to the top.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        travel: Option<f64>,
-        /// The new time of the point.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<TimeSpec>,
-        /// Moves the points by this many frames, later when positive. A
-        /// shift that puts a point before frame 0 or past a point that
-        /// does not move is refused.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        shift: Option<i64>,
-    },
+    AutomationSet(AutomationSet),
     /// Remove points of automation of an audio track or VCA: those at the
     /// times `at`, those in `range`, or all points of the control. Without
     /// points, the control has its own value again.
     #[serde(rename = "automation.remove")]
-    AutomationRemove {
-        /// The audio track (`A1`) or VCA (`VCA1`).
-        track: TrackOrVcaRef,
-        /// The control.
-        param: vidcut_project::automation::Param,
-        /// The times of the points.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<OneOrMany<TimeSpec>>,
-        /// A range: its points go, its edges too, as Backspace of a range
-        /// selection removes them. The line joins the points that stay.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        range: Option<RangeSpec>,
-        /// With `range`, the points after it also move back by its length,
-        /// as Delete of a range selection does. The clips stay.
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        ripple: bool,
-    },
+    AutomationRemove(AutomationRemove),
     /// Nudge a range of the automation of an audio track or VCA and the
     /// points in it, as , and . do. A point that the range gets to moves
     /// with it from the next frame. A point never lands on another point: it
@@ -368,24 +207,7 @@ pub enum SoundCommand {
     /// start and its end keep the values of the line there, and points one
     /// frame inside them take the change.
     #[serde(rename = "automation.trim")]
-    AutomationTrim {
-        /// The audio track (`A1`) or VCA (`VCA1`).
-        track: TrackOrVcaRef,
-        /// The control: `fader` or `pan`.
-        param: vidcut_project::automation::Param,
-        /// The range. Left out, the In and Out marks.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        range: Option<RangeSpec>,
-        /// Added to the values in the range: dB for the fader. The fader
-        /// stops at -100 and 10 dB, and the pan at -100 and 100.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by: Option<f64>,
-        /// Moves each point in the range the same distance on the scale of
-        /// the control, as a drag of the line in a range selection does: a
-        /// share of the height of the scale, positive up.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        travel: Option<f64>,
-    },
+    AutomationTrim(AutomationTrim),
     /// Draw points of automation of an audio track or VCA, as the Pencil
     /// does. The points from the first to the last drawn frame go, and the
     /// drawn points take their place.
@@ -441,25 +263,7 @@ pub enum SoundCommand {
     /// frame after them keeps the line there. Returns the first and the
     /// last pasted frame.
     #[serde(rename = "automation.paste")]
-    AutomationPaste {
-        /// The audio track (`A1`) or VCA (`VCA1`).
-        track: TrackOrVcaRef,
-        /// The time of the start of the copy. Left out, the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// The control to write. Left out, the control that the row
-        /// showed at the copy. A copy with no points of it is refused.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        param: Option<vidcut_project::automation::Param>,
-        /// The copy, as `automation.copy` gives it. Left out, the GUI's
-        /// clipboard.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        automation: Option<vidcut_project::automation::CopiedLine>,
-        /// The frame rate that `automation` counts its frames at, as `automation.copy`
-        /// returns it. Default: the rate of the timeline.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fps: Option<Rational>,
-    },
+    AutomationPaste(AutomationPaste),
     /// Record a pass of automation: the moves of the controls of audio
     /// tracks or VCAs while the timeline played, as the project's Mode,
     /// Touch, On Stop and Enables write them. The Automation button must be
@@ -510,25 +314,7 @@ pub enum SoundCommand {
     /// Change a VCA of the open timeline: its fader, its mute, its solo and
     /// its automation arm button.
     #[serde(rename = "vca.set")]
-    VcaSet {
-        /// The id of the VCA (`VCA1`).
-        vca: VcaId,
-        /// The fader, in dB, from -100 to 10. It adds to the fader of each
-        /// member, and -100 adds as -100. A member is silent where the sum
-        /// is -100 or less.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        volume_db: Option<f64>,
-        /// Mute all its members.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        muted: Option<bool>,
-        /// Solo all its members.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        solo: Option<bool>,
-        /// The automation arm button of the VCA. With Touch off, a control of
-        /// an armed VCA writes in a pass of automation recording.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        automation_armed: Option<bool>,
-    },
+    VcaSet(VcaSet),
     /// List the built-in and user Dynamics presets.
     #[serde(rename = "dynamics.presets.list")]
     DynamicsPresetsList {},
@@ -606,32 +392,32 @@ impl Area for SoundCommand {
             Self::SpeakersSet { .. } => "speakers.set",
             Self::SpeakersJoin { .. } => "speakers.join",
             Self::SpeakersLink { .. } => "speakers.link",
-            Self::SpeakersAssign { .. } => "speakers.assign",
-            Self::SpeakersMatch { .. } => "speakers.match",
+            Self::SpeakersAssign(_) => "speakers.assign",
+            Self::SpeakersMatch(_) => "speakers.match",
             Self::SpeakersReset {} => "speakers.reset",
             Self::BusList {} => "bus.list",
             Self::BusAdd { .. } => "bus.add",
-            Self::BusSet { .. } => "bus.set",
+            Self::BusSet(_) => "bus.set",
             Self::BusRemove { .. } => "bus.remove",
-            Self::SendAdd { .. } => "send.add",
-            Self::SendSet { .. } => "send.set",
+            Self::SendAdd(_) => "send.add",
+            Self::SendSet(_) => "send.set",
             Self::SendRemove { .. } => "send.remove",
             Self::AutomationList { .. } => "automation.list",
             Self::AutomationButton { .. } => "automation.button",
             Self::AutomationAdd { .. } => "automation.add",
-            Self::AutomationSet { .. } => "automation.set",
-            Self::AutomationRemove { .. } => "automation.remove",
+            Self::AutomationSet(_) => "automation.set",
+            Self::AutomationRemove(_) => "automation.remove",
             Self::AutomationNudge { .. } => "automation.nudge",
-            Self::AutomationTrim { .. } => "automation.trim",
+            Self::AutomationTrim(_) => "automation.trim",
             Self::AutomationDraw { .. } => "automation.draw",
             Self::AutomationCopy { .. } => "automation.copy",
             Self::AutomationCut { .. } => "automation.cut",
-            Self::AutomationPaste { .. } => "automation.paste",
+            Self::AutomationPaste(_) => "automation.paste",
             Self::AutomationRecord { .. } => "automation.record",
             Self::AutomationClear { .. } => "automation.clear",
             Self::VcaList {} => "vca.list",
             Self::VcaAssign { .. } => "vca.assign",
-            Self::VcaSet { .. } => "vca.set",
+            Self::VcaSet(_) => "vca.set",
             Self::DynamicsPresetsList {} => "dynamics.presets.list",
             Self::DynamicsPresetsSave { .. } => "dynamics.presets.save",
             Self::DynamicsPresetsDelete { .. } => "dynamics.presets.delete",

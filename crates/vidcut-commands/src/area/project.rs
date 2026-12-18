@@ -3,14 +3,13 @@ use std::path::PathBuf;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use vidcut_project::export::{ExportOverride, ExportSettings};
 use vidcut_project::model::ClipId;
 use vidcut_project::speech::SpeechService;
 
 use crate::area::{Area, push_clip_ref, push_clip_refs};
-use crate::defaults::one;
 use crate::types::{
-    CacheDelete, ClipAttribute, ClipRef, PasteKeyTiming, ProjectSet, RegisterScope,
+    CacheDelete, ClipRef, HistoryRedo, HistoryUndo, PresetsSave, ProjectCreate, ProjectOpen,
+    ProjectSet, RegisterScope, RegistersPaste, RegistersSave,
 };
 use crate::{OneOrMany, Request};
 
@@ -34,38 +33,7 @@ pub enum ProjectCommand {
     /// Create a project file. Without `fps` and a size, the first video
     /// added sets the project's format.
     #[serde(rename = "project.create")]
-    ProjectCreate {
-        /// The new `.vidcut` file.
-        path: PathBuf,
-        /// An OpenTimelineIO file to make the project from: `.otio`, an
-        /// `.otioz` bundle (its media are unpacked next to it) or an `.otiod`
-        /// bundle folder. A file vidcut wrote gives the project it holds,
-        /// and takes no format. Another editor's timeline is imported. Without a format, the project then takes the file's
-        /// frame rate and its first video's size. The new timeline takes
-        /// the file's start timecode.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<PathBuf>,
-        /// Frame rate, like `25`, `29.97` or `30000/1001`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fps: Option<String>,
-        /// Frame width, from 256 to 32768; give the height too. A side under
-        /// 256 sets both sides to 256. Else a side over 32768 sets both to
-        /// 32768.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        width: Option<u32>,
-        /// Frame height, from 256 to 32768; give the width too. A side under
-        /// 256 sets both sides to 256. Else a side over 32768 sets both to
-        /// 32768.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        height: Option<u32>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        sample_rate: Option<u32>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        channels: Option<u16>,
-        /// Count record timecode drop-frame (29.97, 59.94 and 119.88; decision D47).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        drop_frame: Option<bool>,
-    },
+    ProjectCreate(ProjectCreate),
     /// The render cache of the timeline in the running GUI (`project.set`
     /// `render_cache`): the `mode`, each `part` that the mode renders with
     /// its `reasons` and the frames of it in the cache, whether the
@@ -116,36 +84,11 @@ pub enum ProjectCommand {
     /// Save attributes from a clip into persistent register `slot` (`1` to `5`).
     /// In the running GUI, `clip` defaults to the first selected clip.
     #[serde(rename = "registers.save")]
-    RegistersSave {
-        slot: u8,
-        #[serde(default)]
-        scope: RegisterScope,
-        #[serde(default)]
-        clip: Option<ClipRef>,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(default)]
-        attributes: Option<Vec<ClipAttribute>>,
-        #[serde(default)]
-        keyframes: Option<PasteKeyTiming>,
-        #[serde(default)]
-        ripple: Option<bool>,
-    },
+    RegistersSave(RegistersSave),
     /// Paste attributes from persistent register `slot` (`1` to `5`) onto
     /// `clips`, optionally overriding `attributes`, `keyframes`, or `ripple`.
     #[serde(rename = "registers.paste")]
-    RegistersPaste {
-        slot: u8,
-        #[serde(default)]
-        scope: RegisterScope,
-        clips: OneOrMany<ClipRef>,
-        #[serde(default)]
-        attributes: Option<Vec<ClipAttribute>>,
-        #[serde(default)]
-        keyframes: Option<PasteKeyTiming>,
-        #[serde(default)]
-        ripple: Option<bool>,
-    },
+    RegistersPaste(RegistersPaste),
     /// Clear persistent register `slot` (`1` to `5`).
     #[serde(rename = "registers.clear")]
     RegistersClear {
@@ -163,27 +106,7 @@ pub enum ProjectCommand {
     /// Support/vidcut`): `settings`, or preset `from` with `set` overrides.
     /// `quick_export` puts it in Quick Export.
     #[serde(rename = "presets.save")]
-    PresetsSave {
-        /// Any text but an empty one.
-        name: String,
-        #[serde(default)]
-        title: Option<String>,
-        #[serde(default)]
-        description: Option<String>,
-        #[serde(default)]
-        quick_export: bool,
-        #[serde(default)]
-        settings: Option<ExportSettings>,
-        /// Start from this preset's settings.
-        #[serde(default)]
-        from: Option<String>,
-        /// Overrides like `video.quality=20`.
-        #[serde(default)]
-        set: Vec<ExportOverride>,
-        /// Replace a user preset of that name (or shadow a built-in one).
-        #[serde(default)]
-        overwrite: bool,
-    },
+    PresetsSave(PresetsSave),
     /// Delete a user preset.
     #[serde(rename = "presets.delete")]
     PresetsDelete { name: String },
@@ -391,18 +314,12 @@ pub enum ProjectCommand {
     /// `playhead` is where it was before the oldest of those. The GUI puts
     /// the playhead there.
     #[serde(rename = "history.undo")]
-    HistoryUndo {
-        #[serde(default = "one")]
-        steps: u32,
-    },
+    HistoryUndo(HistoryUndo),
     /// Redo the next `steps` steps. When some of them moved the playhead,
     /// `playhead` is where the newest of those put it. The GUI puts the
     /// playhead there.
     #[serde(rename = "history.redo")]
-    HistoryRedo {
-        #[serde(default = "one")]
-        steps: u32,
-    },
+    HistoryRedo(HistoryRedo),
     /// Go to a step of the undo history as one action: undo or redo until
     /// `step` steps are done. 0 is the project before them all;
     /// `history.get` numbers the steps. The result gives `playhead` as
@@ -482,36 +399,7 @@ pub enum ProjectCommand {
     /// OpenTimelineIO file opens as a new project file made from it, as
     /// `project.create` with `from` makes it.
     #[serde(rename = "project.open")]
-    ProjectOpen {
-        path: PathBuf,
-        #[serde(default)]
-        create: bool,
-        /// With `create`, replace a file already there with the new project
-        /// (and fresh history) instead of opening it.
-        #[serde(default)]
-        force: bool,
-        /// For an OpenTimelineIO file: the project file to make (default:
-        /// next to it, named alike, like `cut.vidcut` for `cut.otio`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        save_as: Option<PathBuf>,
-        /// With `create` or an OpenTimelineIO file, the new project's frame
-        /// rate, like `25`, `29.97` or `30000/1001`. Without a rate and a
-        /// size, the first video added sets the format.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        fps: Option<String>,
-        /// With `create` or an OpenTimelineIO file, the new project's frame
-        /// width; give the height too.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        width: Option<u32>,
-        /// With `create` or an OpenTimelineIO file, the new project's frame
-        /// height; give the width too.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        height: Option<u32>,
-        /// With `create` or an OpenTimelineIO file, count record timecode
-        /// drop-frame (29.97, 59.94 and 119.88; decision D47).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        drop_frame: Option<bool>,
-    },
+    ProjectOpen(ProjectOpen),
     /// JSON Schema of the protocol, or of one method's params.
     #[serde(rename = "schema")]
     Schema {
@@ -550,7 +438,7 @@ impl Area for ProjectCommand {
             Self::ProjectGet {} => "project.get",
             Self::ProjectSummary {} => "project.summary",
             Self::ProjectSet(_) => "project.set",
-            Self::ProjectCreate { .. } => "project.create",
+            Self::ProjectCreate(_) => "project.create",
             Self::CacheStatus {} => "cache.status",
             Self::CacheRender {} => "cache.render",
             Self::CacheDelete { .. } => "cache.delete",
@@ -558,12 +446,12 @@ impl Area for ProjectCommand {
             Self::CacheClear { .. } => "cache.clear",
             Self::Probe { .. } => "probe",
             Self::RegistersList { .. } => "registers.list",
-            Self::RegistersSave { .. } => "registers.save",
-            Self::RegistersPaste { .. } => "registers.paste",
+            Self::RegistersSave(_) => "registers.save",
+            Self::RegistersPaste(_) => "registers.paste",
             Self::RegistersClear { .. } => "registers.clear",
             Self::PresetsList {} => "presets.list",
             Self::PresetsGet { .. } => "presets.get",
-            Self::PresetsSave { .. } => "presets.save",
+            Self::PresetsSave(_) => "presets.save",
             Self::PresetsDelete { .. } => "presets.delete",
             Self::PresetsExport { .. } => "presets.export",
             Self::PresetsImport { .. } => "presets.import",
@@ -586,15 +474,15 @@ impl Area for ProjectCommand {
             Self::KeysImport { .. } => "keys.import",
             Self::ServicesSetKey { .. } => "services.set_key",
             Self::ServicesRemoveKey { .. } => "services.remove_key",
-            Self::HistoryUndo { .. } => "history.undo",
-            Self::HistoryRedo { .. } => "history.redo",
+            Self::HistoryUndo(_) => "history.undo",
+            Self::HistoryRedo(_) => "history.redo",
             Self::HistoryGo { .. } => "history.go",
             Self::HistoryMark { .. } => "history.mark",
             Self::HistoryUnmark { .. } => "history.unmark",
             Self::HistoryRestore { .. } => "history.restore",
             Self::HistoryGet { .. } => "history.get",
             Self::Apply { .. } => "apply",
-            Self::ProjectOpen { .. } => "project.open",
+            Self::ProjectOpen(_) => "project.open",
             Self::Schema { .. } => "schema",
             Self::Doctor {} => "doctor",
             Self::Reset { .. } => "reset",
@@ -604,7 +492,7 @@ impl Area for ProjectCommand {
     fn is_live(&self) -> bool {
         matches!(
             self,
-            Self::ProjectOpen { .. } | Self::CacheStatus {} | Self::CacheDelete { .. }
+            Self::ProjectOpen(_) | Self::CacheStatus {} | Self::CacheDelete { .. }
         )
     }
 
@@ -615,10 +503,10 @@ impl Area for ProjectCommand {
                 | Self::Doctor {}
                 | Self::Reset { .. }
                 | Self::Probe { .. }
-                | Self::ProjectCreate { .. }
+                | Self::ProjectCreate(_)
                 | Self::PresetsList {}
                 | Self::PresetsGet { .. }
-                | Self::PresetsSave { .. }
+                | Self::PresetsSave(_)
                 | Self::PresetsDelete { .. }
                 | Self::PresetsExport { .. }
                 | Self::PresetsImport { .. }
@@ -658,7 +546,7 @@ impl Area for ProjectCommand {
             self,
             Self::ProjectGet {}
                 | Self::ProjectSummary {}
-                | Self::ProjectCreate { .. }
+                | Self::ProjectCreate(_)
                 | Self::Probe { .. }
                 | Self::HistoryGet { .. }
                 | Self::Schema { .. }
@@ -668,7 +556,7 @@ impl Area for ProjectCommand {
                 | Self::ModelsCheck { .. }
                 | Self::PresetsList {}
                 | Self::PresetsGet { .. }
-                | Self::PresetsSave { .. }
+                | Self::PresetsSave(_)
                 | Self::PresetsDelete { .. }
                 | Self::PresetsExport { .. }
                 | Self::PresetsImport { .. }
@@ -692,7 +580,7 @@ impl Area for ProjectCommand {
                 | Self::CacheList {}
                 | Self::CacheClear { .. }
                 | Self::RegistersList { .. }
-                | Self::RegistersSave { .. }
+                | Self::RegistersSave(_)
                 | Self::RegistersClear { .. }
         )
     }
@@ -705,12 +593,12 @@ impl Area for ProjectCommand {
             | Self::PresetsExport { path, .. }
             | Self::PresetsImport { path, .. } => vec![path],
             Self::CacheClear { projects } => projects.iter_mut().collect(),
-            Self::ProjectOpen { path, save_as, .. } => {
-                std::iter::once(path).chain(save_as.iter_mut()).collect()
-            }
-            Self::ProjectCreate { path, from, .. } => {
-                std::iter::once(path).chain(from.iter_mut()).collect()
-            }
+            Self::ProjectOpen(p) => std::iter::once(&mut p.path)
+                .chain(p.save_as.iter_mut())
+                .collect(),
+            Self::ProjectCreate(p) => std::iter::once(&mut p.path)
+                .chain(p.from.iter_mut())
+                .collect(),
             Self::Apply { commands, .. } => {
                 commands.iter_mut().flat_map(Request::paths_mut).collect()
             }
@@ -732,10 +620,12 @@ impl Area for ProjectCommand {
             Self::CacheDelete {
                 clips: Some(clips), ..
             } => push_clip_refs(clips.iter(), out),
-            Self::RegistersSave {
-                clip: Some(clip), ..
-            } => push_clip_ref(clip, out),
-            Self::RegistersPaste { clips, .. } => push_clip_refs(clips.iter(), out),
+            Self::RegistersSave(p) => {
+                if let Some(clip) = &p.clip {
+                    push_clip_ref(clip, out);
+                }
+            }
+            Self::RegistersPaste(p) => push_clip_refs(p.clips.iter(), out),
             Self::Apply { commands, .. } => {
                 for command in commands {
                     command.area().clip_ids(out);

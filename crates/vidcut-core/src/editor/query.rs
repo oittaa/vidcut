@@ -28,7 +28,7 @@ use vidcut_project::lookup;
 fn own_pictures(
     p: &Project,
     sheet_id: &SheetId,
-    track: Option<&str>,
+    track: Option<&vidcut_commands::TrackRef>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
     shown: impl Fn(&Clip) -> Option<(&'static str, Value)>,
@@ -73,7 +73,7 @@ fn own_pictures(
 
 fn shown_timeline<'a>(
     p: &'a Project,
-    timeline: Option<&str>,
+    timeline: Option<&vidcut_commands::TimelineRef>,
     playhead: Option<i64>,
 ) -> Result<(Cow<'a, Project>, Option<i64>)> {
     let Some(q) = timeline else {
@@ -237,7 +237,7 @@ pub(crate) fn query(
             let id = resolve_shown_automation(p, sheet_id, track)?;
             let copied = ops::automation::copy(p, sheet_id, id, *param, &pick)?;
             let mut out = copied.reply("automation");
-            out["track"] = json!(track);
+            out["track"] = json!(id.place(p.tracks(sheet_id)));
             out
         }
         Request::Picture(PictureCommand::KeyframesCopy { clip, keys }) => {
@@ -380,7 +380,7 @@ pub(crate) fn query(
             let pg = env.load_powergrades()?;
             ops::gallery::get(p, &pg, &env.stills_dir(), &env.powergrades_dir())
         }
-        Request::Color(ColorCommand::GalleryExport {
+        Request::Color(ColorCommand::GalleryExport(vidcut_commands::GalleryExport {
             stills,
             album,
             path,
@@ -388,7 +388,7 @@ pub(crate) fn query(
             prefix,
             use_labels,
             with_display_lut,
-        }) => {
+        })) => {
             let pg = env.load_powergrades()?;
             let ids = stills.as_ref().map(|s| s.to_vec()).unwrap_or_default();
             ops::gallery::export_stills(
@@ -432,28 +432,14 @@ pub(crate) fn query(
         }
         Request::Picture(PictureCommand::TitlesList { track, range }) => {
             let title = |c: &Clip| Some(("title", json!(c.title()?)));
-            own_pictures(
-                p,
-                sheet_id,
-                track.as_deref(),
-                range.as_ref(),
-                playhead,
-                title,
-            )?
+            own_pictures(p, sheet_id, track.as_ref(), range.as_ref(), playhead, title)?
         }
         Request::Picture(PictureCommand::GeneratorsList { track, range }) => {
             let made = |c: &Clip| {
                 let g = c.generator()?;
                 Some(("generator", json!(vidcut_project::generators::shown(g))))
             };
-            own_pictures(
-                p,
-                sheet_id,
-                track.as_deref(),
-                range.as_ref(),
-                playhead,
-                made,
-            )?
+            own_pictures(p, sheet_id, track.as_ref(), range.as_ref(), playhead, made)?
         }
         Request::Subtitles(SubtitlesCommand::SubtitlesList { track, range }) => {
             let (a, b) = match range {
@@ -503,14 +489,14 @@ pub(crate) fn query(
             };
             run_media_transcribe(p, None, env, &ask)?
         }
-        Request::Media(MediaCommand::AnalyzeWords {
+        Request::Media(MediaCommand::AnalyzeWords(vidcut_commands::AnalyzeWords {
             media,
             stream,
             clips,
             range,
             tracks,
             speech,
-        }) => {
+        })) => {
             if media.is_some() || clips.is_some() {
                 if range.is_some() || tracks.is_some() {
                     return Err(Error::usage(
@@ -633,14 +619,16 @@ pub(crate) fn query(
                 "notes": speech.notes,
             })
         }
-        Request::Subtitles(SubtitlesCommand::SubtitlesExport {
-            out,
-            track,
-            format,
-            range,
-            timecode,
-            overwrite,
-        }) => {
+        Request::Subtitles(SubtitlesCommand::SubtitlesExport(
+            vidcut_commands::SubtitlesExport {
+                out,
+                track,
+                format,
+                range,
+                timecode,
+                overwrite,
+            },
+        )) => {
             let ti = match track {
                 Some(id) => resolve_subtitle_index(p, sheet_id, id)?,
                 None => lookup::subtitles::shown(p, sheet_id)?,
@@ -688,14 +676,14 @@ pub(crate) fn query(
             }
             answer
         }
-        Request::Timeline(TimelineCommand::TimelineIndex {
+        Request::Timeline(TimelineCommand::TimelineIndex(vidcut_commands::TimelineIndex {
             filter,
             tracks,
             out,
             columns,
             layout,
             overwrite,
-        }) => {
+        })) => {
             let track_ids: Vec<vidcut_project::model::TrackId> = tracks
                 .iter()
                 .map(|t| resolve_track(p, sheet_id, t))
@@ -823,12 +811,12 @@ pub(crate) fn query(
                     .collect::<Vec<_>>()
             )
         }
-        Request::Timeline(TimelineCommand::MarkersExport {
+        Request::Timeline(TimelineCommand::MarkersExport(vidcut_commands::MarkersExport {
             out,
             color,
             clips,
             overwrite,
-        }) => {
+        })) => {
             let ext = out
                 .extension()
                 .and_then(|e| e.to_str())
@@ -896,14 +884,14 @@ pub(crate) fn query(
             "undo": history.undo.iter().rev().collect::<Vec<_>>(),
             "redo": history.redo.iter().rev().collect::<Vec<_>>(),
         }),
-        Request::Edit(EditCommand::EditCopy {
+        Request::Edit(EditCommand::EditCopy(vidcut_commands::EditCopy {
             clips,
             range,
             cues,
             timeline,
             auto_select,
-        }) => {
-            let (src, at) = &shown_timeline(p, timeline.as_deref(), playhead)?;
+        })) => {
+            let (src, at) = &shown_timeline(p, timeline.as_ref(), playhead)?;
             let at = *at;
             let sheet_id = &src.open_sheet();
             match (clips, range, cues) {
@@ -931,7 +919,7 @@ pub(crate) fn query(
             timeline,
             auto_select,
         }) => {
-            let (src, at) = &shown_timeline(p, timeline.as_deref(), playhead)?;
+            let (src, at) = &shown_timeline(p, timeline.as_ref(), playhead)?;
             let at = *at;
             let sheet_id = &src.open_sheet();
             let c = ctx(src, sheet_id, at);
@@ -951,7 +939,10 @@ pub(crate) fn query(
                 live.method()
             )));
         }
-        Request::Timeline(TimelineCommand::TimelineBoring { boring, jump }) => {
+        Request::Timeline(TimelineCommand::TimelineBoring(vidcut_commands::TimelineBoring {
+            boring,
+            jump,
+        })) => {
             let (long, short) = analysis::boring(
                 p,
                 sheet_id,
@@ -969,7 +960,7 @@ pub(crate) fn query(
                 "jump": short.into_iter().map(item).collect::<Vec<_>>(),
             })
         }
-        Request::Media(MediaCommand::AnalyzeSilence {
+        Request::Media(MediaCommand::AnalyzeSilence(vidcut_commands::AnalyzeSilence {
             media,
             clips,
             detect,
@@ -978,7 +969,7 @@ pub(crate) fn query(
             min_speech,
             min,
             download,
-        }) => {
+        })) => {
             let least = match (min, *detect) {
                 (Some(t), _) => length(p, sheet_id, t)?.max(1),
                 (None, Detect::Level) => analysis::SILENCE_MIN,
@@ -1008,11 +999,11 @@ pub(crate) fn query(
             }
             json!(out)
         }
-        Request::Media(MediaCommand::AnalyzeScenes {
+        Request::Media(MediaCommand::AnalyzeScenes(vidcut_commands::AnalyzeScenes {
             media,
             clips,
             threshold,
-        }) => {
+        })) => {
             let mut out = Vec::new();
             for target in targets(p, sheet_id, *media, clips, playhead, Needs::Picture)? {
                 let cuts: Vec<Value> = scene_cuts(p, env, &target, *threshold)?
@@ -1023,12 +1014,12 @@ pub(crate) fn query(
             }
             json!(out)
         }
-        Request::Media(MediaCommand::AnalyzeBlack {
+        Request::Media(MediaCommand::AnalyzeBlack(vidcut_commands::AnalyzeBlack {
             media,
             clips,
             share,
             min,
-        }) => {
+        })) => {
             let min = length(p, sheet_id, min)?.max(1);
             let mut out = Vec::new();
             for target in targets(p, sheet_id, *media, clips, playhead, Needs::Picture)? {
@@ -1056,10 +1047,14 @@ pub(crate) fn query(
         Request::Media(MediaCommand::AnalyzeDucking { track, range, duck }) => {
             let (a, b) = measured_range(p, sheet_id, playhead, range.as_ref())?;
             let id = resolve_track(p, sheet_id, track)?;
+            let place = p
+                .tracks(sheet_id)
+                .place_of(id)
+                .unwrap_or_else(|| id.to_string());
             let d = patch_duck(p, sheet_id, id, &duck.clone().unwrap_or_default())?;
             let g = vidcut_plan::render::ducking::graph(p, sheet_id, id, &d, (a, b), env)?;
             json!({
-                "track": track, "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
+                "track": place, "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
                 "per_second": vidcut_plan::render::ducking::GRAPH_POINTS_PER_SECOND,
                 "duck": d.shown(p.tracks(sheet_id)), "source_db": g.source_db, "duck_db": g.duck_db,
             })
@@ -1071,12 +1066,12 @@ pub(crate) fn query(
             | ExportCommand::RenderList { all_projects: true }
             | ExportCommand::RenderStart { .. },
         )
-        | Request::Window(WindowCommand::FrameRender { .. } | WindowCommand::FrameScope { .. })
-        | Request::Media(MediaCommand::StoryboardRender { .. })
+        | Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
+        | Request::Media(MediaCommand::StoryboardRender(_))
         | Request::Project(
             ProjectCommand::PresetsList {}
             | ProjectCommand::PresetsGet { .. }
-            | ProjectCommand::PresetsSave { .. }
+            | ProjectCommand::PresetsSave(_)
             | ProjectCommand::PresetsDelete { .. }
             | ProjectCommand::PresetsExport { .. }
             | ProjectCommand::PresetsImport { .. },
@@ -1121,24 +1116,31 @@ pub(crate) fn query(
                     "dynamics.presets.save takes `track` or `dynamics`, not both",
                 ));
             }
+            let track_dynamics = |t: Option<vidcut_project::model::TrackView<'_>>| {
+                let t = t.ok_or_else(|| Error::not_found(format!("no track or bus {target}")))?;
+                if !t.has_sound() {
+                    return Err(Error::invalid(format!(
+                        "{} is a video track: it has no Dynamics",
+                        t.place()
+                    )));
+                }
+                Ok(t.dynamics
+                    .clone()
+                    .unwrap_or_else(vidcut_project::dynamics::first))
+            };
             let current = match target {
-                vidcut_commands::TrackOrBusRef::Bus(id) => p
+                vidcut_commands::TrackOrBusRef::Id(vidcut_project::model::BusOrTrack::Bus(id)) => p
                     .bus(*id)
                     .ok_or_else(|| Error::not_found(format!("no track or bus {id}")))?
                     .dynamics
                     .unwrap_or_else(vidcut_project::dynamics::first),
-                vidcut_commands::TrackOrBusRef::Track(name) => {
-                    let t = track_view(p, sheet_id, name)
-                        .ok_or_else(|| Error::not_found(format!("no track or bus {name}")))?;
-                    if !t.has_sound() {
-                        return Err(Error::invalid(format!(
-                            "{name} is a video track: it has no Dynamics"
-                        )));
-                    }
-                    t.dynamics
-                        .clone()
-                        .unwrap_or_else(vidcut_project::dynamics::first)
+                vidcut_commands::TrackOrBusRef::Id(vidcut_project::model::BusOrTrack::Track(
+                    id,
+                )) => track_dynamics(p.tracks(sheet_id).by_id(*id))?,
+                vidcut_commands::TrackOrBusRef::Slot(slot) => {
+                    track_dynamics(p.tracks(sheet_id).by_slot(*slot))?
                 }
+                vidcut_commands::TrackOrBusRef::Name(_) => track_dynamics(None)?,
             };
             let (preset, path) = vidcut_settings::dynamics::save_user_preset(
                 &vidcut_settings::dynamics::presets_dir(),
@@ -1149,7 +1151,7 @@ pub(crate) fn query(
             )?;
             json!({ "preset": preset, "path": path })
         }
-        Request::Media(MediaCommand::VoicesSave {
+        Request::Media(MediaCommand::VoicesSave(vidcut_commands::VoicesSave {
             person,
             media,
             stream,
@@ -1160,7 +1162,7 @@ pub(crate) fn query(
             name,
             color,
             download,
-        }) => {
+        })) => {
             let color_checked = match color.as_deref().map(str::trim) {
                 None => None,
                 Some("") => Some(String::new()),

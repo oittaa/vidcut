@@ -47,13 +47,13 @@ pub(super) fn try_edit(
                 }
                 rate_answer(p, open, retimed, playhead)
             }
-            Request::Media(MediaCommand::MediaAdd {
+            Request::Media(MediaCommand::MediaAdd(vidcut_commands::MediaAdd {
                 paths,
                 bin,
                 sequence,
                 fps,
                 matte,
-            }) => {
+            })) => {
                 if fps.is_some() && !sequence {
                     return Err(Error::usage(
                         "fps is the frame rate of image sequences: add them with sequence",
@@ -143,7 +143,7 @@ pub(super) fn try_edit(
                 Value::Null
             }
             Request::Timeline(TimelineCommand::TimelineDuplicate { timeline }) => {
-                json!({ "id": ops::timelines::duplicate(p, timeline.as_deref())? })
+                json!({ "id": ops::timelines::duplicate(p, timeline.as_ref())? })
             }
             Request::Timeline(TimelineCommand::TimelineDelete { timeline }) => {
                 let gone = ops::timelines::delete(p, &timeline.to_vec())?;
@@ -151,25 +151,37 @@ pub(super) fn try_edit(
             }
             Request::Timeline(TimelineCommand::TimelineSet(set)) => {
                 let open = (p.open_sheet(), p.fps());
-                let id = ops::timelines::chosen(p, set.timeline.as_deref())?;
+                let id = ops::timelines::chosen(p, set.timeline.as_ref())?;
                 let monitor = set
                     .monitor
                     .as_ref()
                     .map(|m| match m {
-                        vidcut_commands::TrackOrBusRef::Bus(id) => {
-                            Ok(vidcut_project::model::BusOrTrack::Bus(*id))
-                        }
-                        vidcut_commands::TrackOrBusRef::Track(name) => p
+                        vidcut_commands::TrackOrBusRef::Id(
+                            vidcut_project::model::BusOrTrack::Bus(bus),
+                        ) => Ok(vidcut_project::model::BusOrTrack::Bus(*bus)),
+                        vidcut_commands::TrackOrBusRef::Id(
+                            vidcut_project::model::BusOrTrack::Track(track),
+                        ) => p
                             .whole_timeline(id)
                             .and_then(|t| {
-                                vidcut_project::model::TrackSlot::parse(name)
-                                    .ok()
-                                    .and_then(|slot| t.sheet.tracks.id_of_slot(slot))
+                                t.sheet
+                                    .tracks
+                                    .by_id(*track)
+                                    .map(|tr| vidcut_project::model::BusOrTrack::Track(tr.id))
                             })
+                            .ok_or_else(|| {
+                                Error::not_found(format!("no bus or monitored track {m}"))
+                            }),
+                        vidcut_commands::TrackOrBusRef::Slot(slot) => p
+                            .whole_timeline(id)
+                            .and_then(|t| t.sheet.tracks.id_of_slot(*slot))
                             .map(vidcut_project::model::BusOrTrack::Track)
                             .ok_or_else(|| {
                                 Error::not_found(format!("no bus or monitored track {m}"))
                             }),
+                        vidcut_commands::TrackOrBusRef::Name(_) => {
+                            Err(Error::not_found(format!("no bus or monitored track {m}")))
+                        }
                     })
                     .transpose()?;
                 let retimed = ops::timelines::set(p, id, set, monitor, playhead)?;
@@ -242,13 +254,15 @@ pub(super) fn try_edit(
                 ops::rename_bin(p, path, to)?;
                 Value::Null
             }
-            Request::Timeline(TimelineCommand::MulticamCreate {
-                media,
-                sync,
-                name,
-                bin,
-                rows,
-            }) => {
+            Request::Timeline(TimelineCommand::MulticamCreate(
+                vidcut_commands::MulticamCreate {
+                    media,
+                    sync,
+                    name,
+                    bin,
+                    rows,
+                },
+            )) => {
                 let new = vidcut_edit::multicam::NewGroup {
                     sync: *sync,
                     rows: rows.as_deref(),
@@ -265,14 +279,14 @@ pub(super) fn try_edit(
                 }
                 v
             }
-            Request::Timeline(TimelineCommand::MulticamClip {
+            Request::Timeline(TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
                 media,
                 sync,
                 full_extents,
                 name,
                 bin,
                 audio,
-            }) => {
+            })) => {
                 let new = vidcut_edit::multicam::NewClip {
                     sync: *sync,
                     full_extents: *full_extents,
@@ -310,7 +324,7 @@ pub(super) fn try_edit(
                 };
                 json!({ "clips": vidcut_edit::multicam::switch(p, sheet_id, *angle, ids, *tracks)? })
             }
-            Request::Timeline(TimelineCommand::MulticamSmartSwitch { .. }) => {
+            Request::Timeline(TimelineCommand::MulticamSmartSwitch(_)) => {
                 let asked = super::looks::smart_switch_asked(p, sheet_id, request, playhead);
                 let (ids, at, settings) = asked.expect("matched")?;
                 json!(ops::smart_switch::apply(
@@ -379,7 +393,7 @@ pub(super) fn try_edit(
             Request::Media(MediaCommand::ProxyRemove { media }) => {
                 proxy_remove(p, env, media.as_ref(), dry_run)?
             }
-            Request::Media(MediaCommand::MediaMarksSet {
+            Request::Media(MediaCommand::MediaMarksSet(vidcut_commands::MediaMarksSet {
                 media,
                 compound,
                 timeline,
@@ -387,8 +401,8 @@ pub(super) fn try_edit(
                 mark_in,
                 out,
                 duration,
-            }) => {
-                let target = mark_target(p, *media, compound.as_deref(), timeline.as_deref())?;
+            })) => {
+                let target = mark_target(p, *media, compound.as_ref(), timeline.as_ref())?;
                 let (c, held) = match target {
                     MarkTarget::Compound(id) => {
                         let k = p.pooled_compound(id).expect("found above");
@@ -443,7 +457,7 @@ pub(super) fn try_edit(
                 timeline,
                 part,
             }) => {
-                match mark_target(p, *media, compound.as_deref(), timeline.as_deref())? {
+                match mark_target(p, *media, compound.as_ref(), timeline.as_ref())? {
                     MarkTarget::Compound(id) => {
                         ops::compound::set_marks(p, sheet_id, id, *part, Some(None), Some(None))?;
                     }
@@ -521,13 +535,13 @@ pub(super) fn try_edit(
                 m.name = name.clone();
                 Value::Null
             }
-            Request::Media(MediaCommand::MediaSubclip {
+            Request::Media(MediaCommand::MediaSubclip(vidcut_commands::MediaSubclip {
                 media,
                 range,
                 name,
                 bin,
                 full_extents,
-            }) => {
+            })) => {
                 if range.is_some() && *full_extents {
                     return Err(Error::usage("give range or full_extents, not both"));
                 }
@@ -573,7 +587,7 @@ pub(super) fn try_edit(
                 forget_tape_marks(p, *media);
                 Value::Null
             }
-            Request::Media(MediaCommand::MediaSet {
+            Request::Media(MediaCommand::MediaSet(vidcut_commands::MediaSet {
                 media,
                 color,
                 camera,
@@ -590,7 +604,7 @@ pub(super) fn try_edit(
                 sharpness,
                 upscaler,
                 download,
-            }) => {
+            })) => {
                 let set = lookup::UpscaleSet {
                     on: *upscale,
                     sharpness: *sharpness,
@@ -689,7 +703,7 @@ pub(super) fn try_edit(
                 let main = transcripts::main(&kept, transcripts::choice(m, *stream));
                 json!({ "media": media, "stream": stream, "transcript": main.map(|k| &k.key) })
             }
-            Request::Media(MediaCommand::MediaWordsSet {
+            Request::Media(MediaCommand::MediaWordsSet(vidcut_commands::MediaWordsSet {
                 media,
                 stream,
                 start,
@@ -697,7 +711,7 @@ pub(super) fn try_edit(
                 from,
                 text,
                 back,
-            }) => {
+            })) => {
                 if !(start.is_finite() && end.is_finite() && end > start) {
                     return Err(Error::usage(
                         "end must be after start, in seconds of the sound",
