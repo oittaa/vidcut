@@ -568,10 +568,7 @@ impl Workspace {
                 new.use_marks = Some(n.use_marks);
             }
             if !n.use_project {
-                new.own = n
-                    .format
-                    .own()
-                    .and_then(|v| serde_json::from_value::<TimelineFormat>(v).ok());
+                new.own = n.format.own_format();
             }
             self.send_request(Request::Timeline(TimelineCommand::TimelineNew(new)));
         } else if open && !cancel {
@@ -710,12 +707,12 @@ fn changes(e: &EditTimeline) -> Option<TimelineSet> {
         set.use_project = Some(e.use_project);
         changed = true;
     }
-    if !e.use_project
-        && let Ok(own) = serde_json::from_value::<TimelineFormat>(e.format.own_changes(was))
-        && own != TimelineFormat::default()
-    {
-        set.own = Some(own);
-        changed = true;
+    if !e.use_project {
+        let own = e.format.own_format_changes(was);
+        if own != TimelineFormat::default() {
+            set.own = Some(own);
+            changed = true;
+        }
     }
     if e.offline_ref != *was_offline {
         set.offline_ref = Some(e.offline_ref);

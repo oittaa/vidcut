@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use eframe::egui::{self, RichText};
-use serde_json::{Value, json};
+use serde_json::Value;
+use vidcut_commands::{OneOrMany, ProjectCommand, Request};
 
 use crate::export::Ask;
 use crate::pool::clip_info::bytes;
@@ -246,8 +247,11 @@ impl Workspace {
     }
 
     fn ask_cache_list(&mut self, ctx: &egui::Context) {
-        self.dialogs.cache_manager.asked =
-            Some(Ask::send(&self.live, ctx, "cache.list", json!({})));
+        self.dialogs.cache_manager.asked = Some(Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Project(ProjectCommand::CacheList {}),
+        ));
     }
 
     pub(crate) fn cache_manager_window(&mut self, ctx: &egui::Context) {
@@ -321,8 +325,13 @@ impl Workspace {
                 .collect();
             m.checked.clear();
             m.error = None;
-            let params = json!({ "projects": projects });
-            m.clearing = Some(Ask::send(&self.live, ctx, "cache.clear", params));
+            m.clearing = Some(Ask::send_request(
+                &self.live,
+                ctx,
+                Request::Project(ProjectCommand::CacheClear {
+                    projects: OneOrMany::Many(projects),
+                }),
+            ));
         }
         if !open || close {
             self.dialogs.cache_manager.open = false;

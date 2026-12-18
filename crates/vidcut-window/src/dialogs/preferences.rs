@@ -3,7 +3,17 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as icon;
-use serde_json::{Value, json};
+use serde_json::Value;
+use vidcut_commands::{ProjectCommand, Request};
+use vidcut_project::render_cache::{CacheCodec, ProxyCodec};
+use vidcut_project::speech::SpeechService;
+use vidcut_project::time::TimeSpec;
+use vidcut_settings::preferences::{
+    AppearancePatch, AudioPluginPrefsPatch, CacheLimit, CachePatch, CameraRawPrefsPatch,
+    ColorPrefsPatch, EditingPatch, GpuPatch, LutPrefsPatch, PlaybackFilesPatch, PlayerPatch,
+    PreferencesPatch, ProxiesPatch, RenderCachePatch, ServicesPatch, SwitchingClips,
+    ThumbnailsPatch,
+};
 use vidcut_settings::shortcuts::{
     Action, Bindings, Combo, Custom, Group, Keys, Panel, SHORTCUTS, Shortcut,
 };
@@ -58,7 +68,7 @@ pub(super) struct PreferencesUi {
     reset_saved: bool,
     reset_keep: bool,
     keys: [String; 2],
-    keyed: Option<(&'static str, Value)>,
+    keyed: Option<Request>,
     resetting: Option<Ask>,
     forgotten: Option<crate::workspace::ViewState>,
     fillers: crate::text::fillers::FillerEditor,
@@ -100,8 +110,21 @@ impl Folder {
             .unwrap_or_default()
     }
 
-    fn patch(self, path: &Path) -> Value {
-        json!({ "playback_files": { self.key(): path } })
+    fn patch(self, path: &Path) -> PreferencesPatch {
+        let playback_files = match self {
+            Self::Files => PlaybackFilesPatch {
+                folder: Some(path.to_path_buf()),
+                ..Default::default()
+            },
+            Self::RenderCache => PlaybackFilesPatch {
+                render_cache: Some(path.to_path_buf()),
+                ..Default::default()
+            },
+        };
+        PreferencesPatch {
+            playback_files: Some(playback_files),
+            ..Default::default()
+        }
     }
 }
 
@@ -541,16 +564,22 @@ fn default_keys_button(
 impl Workspace {
     pub(crate) fn open_preferences(&mut self, ctx: &egui::Context) {
         self.dialogs.preferences.open = true;
-        self.dialogs.preferences.ask =
-            Some(Ask::send(&self.live, ctx, "preferences.get", json!({})));
+        self.dialogs.preferences.ask = Some(Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Project(ProjectCommand::PreferencesGet {}),
+        ));
         self.dialogs.preferences.listing =
             Some(bridge::ask().audio_outputs(crate::workspace::wake(ctx)));
     }
 
     pub(crate) fn reread_preferences(&mut self, ctx: &egui::Context) {
         if self.dialogs.preferences.open && self.dialogs.preferences.ask.is_none() {
-            self.dialogs.preferences.ask =
-                Some(Ask::send(&self.live, ctx, "preferences.get", json!({})));
+            self.dialogs.preferences.ask = Some(Ask::send_request(
+                &self.live,
+                ctx,
+                Request::Project(ProjectCommand::PreferencesGet {}),
+            ));
         }
     }
 
@@ -611,17 +640,18 @@ impl Workspace {
                 self.pages.capture_failed(why);
                 return true;
             }
-            let mut keys: Vec<String> = in_force.keys(action).iter().map(Combo::shown).collect();
-            let shown = combo.shown();
+            let mut keys = in_force.keys(action).to_vec();
             if keys.is_empty() {
-                keys.push(shown);
+                keys.push(combo);
             } else {
-                keys[0] = shown;
+                keys[0] = combo;
             }
             keys.dedup();
-            let set = json!({ "action": action, "keys": keys });
-            self.pages
-                .end_capture(Some(Ask::send(&self.live, ctx, "keys.set", set)));
+            self.pages.end_capture(Some(Ask::send_request(
+                &self.live,
+                ctx,
+                Request::Project(ProjectCommand::KeysSet { action, keys }),
+            )));
             return true;
         }
         if self.dialogs.preferences.capture.is_none() {
@@ -784,11 +814,17 @@ impl Workspace {
             }
         }
         let mut open = true;
-        let mut patch = None;
+        let mut patch: Option<PreferencesPatch> = None;
         if let Some(picked) = ui_state.importing.as_ref().and_then(Picked::take) {
             ui_state.importing = None;
             if let Some(path) = picked {
-                patch = Some(json!({ "appearance": { "theme": path } }));
+                patch = Some(PreferencesPatch {
+                    appearance: Some(AppearancePatch {
+                        theme: Some(path.to_string_lossy().into_owned()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
         }
         if let Some((which, picked)) = ui_state
@@ -806,7 +842,12 @@ impl Workspace {
             let mut folders = lut_folders(ui_state.state.as_ref().unwrap_or(&Value::Null));
             if let Some(path) = picked.filter(|p| !folders.contains(p)) {
                 folders.push(path);
-                patch = Some(json!({ "luts": { "folders": folders } }));
+                patch = Some(PreferencesPatch {
+                    luts: Some(LutPrefsPatch {
+                        folders: Some(folders),
+                    }),
+                    ..Default::default()
+                });
             }
         }
         if let Some(picked) = ui_state
@@ -818,7 +859,13 @@ impl Workspace {
             let mut folders = plugin_folders(ui_state.state.as_ref().unwrap_or(&Value::Null));
             if let Some(path) = picked.filter(|p| !folders.contains(p)) {
                 folders.push(path);
-                patch = Some(json!({ "audio_plugins": { "folders": folders } }));
+                patch = Some(PreferencesPatch {
+                    audio_plugins: Some(AudioPluginPrefsPatch {
+                        folders: Some(folders),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
         }
         let sound_ui = &mut self.sound;
@@ -930,15 +977,26 @@ impl Workspace {
             });
         ui_state.open = open;
         if reset {
-            ui_state.ask = Some(Ask::send(&self.live, ctx, "preferences.reset", json!({})));
+            ui_state.ask = Some(Ask::send_request(
+                &self.live,
+                ctx,
+                Request::Project(ProjectCommand::PreferencesReset {}),
+            ));
         }
         if let Some(p) = patch {
-            ui_state.ask = Some(Ask::send(&self.live, ctx, "preferences.set", p));
+            ui_state.ask = Some(Ask::send_request(
+                &self.live,
+                ctx,
+                Request::Project(ProjectCommand::PreferencesSet(p)),
+            ));
         }
-        if let Some((method, params)) = ui_state.keyed.take() {
-            self.send(method, params);
-            self.dialogs.preferences.ask =
-                Some(Ask::send(&self.live, ctx, "preferences.get", json!({})));
+        if let Some(request) = ui_state.keyed.take() {
+            self.send_request(request);
+            self.dialogs.preferences.ask = Some(Ask::send_request(
+                &self.live,
+                ctx,
+                Request::Project(ProjectCommand::PreferencesGet {}),
+            ));
         }
     }
 
@@ -993,9 +1051,14 @@ impl Workspace {
                 ui_state.confirm_reset = false;
                 let forgotten = self.forget_view_state();
                 self.dialogs.preferences.forgotten = Some(forgotten);
-                let params = json!({ "saved": saved, "keep_downloads": keep });
-                self.dialogs.preferences.resetting =
-                    Some(Ask::send(&self.live, ctx, "reset", params));
+                self.dialogs.preferences.resetting = Some(Ask::send_request(
+                    &self.live,
+                    ctx,
+                    Request::Project(ProjectCommand::Reset {
+                        saved,
+                        keep_downloads: keep,
+                    }),
+                ));
             }
             Some(false) => ui_state.confirm_reset = false,
             None => {}
@@ -1021,8 +1084,11 @@ impl Workspace {
                 self.update_luts();
                 self.say(format!("Reset: {n} files and folders removed"));
                 if self.dialogs.preferences.open {
-                    self.dialogs.preferences.ask =
-                        Some(Ask::send(&self.live, ctx, "preferences.get", json!({})));
+                    self.dialogs.preferences.ask = Some(Ask::send_request(
+                        &self.live,
+                        ctx,
+                        Request::Project(ProjectCommand::PreferencesGet {}),
+                    ));
                 }
             }
             Err(e) => {
@@ -1041,7 +1107,7 @@ fn general(
     busy: bool,
     ui_state: &mut PreferencesUi,
     dialogs: &std::sync::Arc<dyn crate::export::Dialogs>,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     page(ui, "General", "", |ui| {
         grid(ui, "preferences-general", |ui| {
@@ -1095,7 +1161,13 @@ fn general(
                 }
             });
             if pick != chosen {
-                *patch = Some(json!({ "appearance": { "theme": pick } }));
+                *patch = Some(PreferencesPatch {
+                    appearance: Some(AppearancePatch {
+                        theme: Some(pick),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
             ui.end_row();
             lut_folders_row(ui, state, busy, ui_state, dialogs, patch);
@@ -1149,7 +1221,7 @@ fn lut_folders_row(
     busy: bool,
     ui_state: &mut PreferencesUi,
     dialogs: &std::sync::Arc<dyn crate::export::Dialogs>,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let folders = lut_folders(state);
     dialog::tall_row(ui, "LUT Locations", |ui| {
@@ -1178,11 +1250,16 @@ fn lut_folders_row(
                 .add_enabled(remove, egui::Button::new("Remove"))
                 .clicked()
             {
-                let rest: Vec<&PathBuf> = folders
-                    .iter()
-                    .filter(|f| Some(*f) != chosen.as_ref())
+                let rest: Vec<PathBuf> = folders
+                    .into_iter()
+                    .filter(|f| Some(f) != chosen.as_ref())
                     .collect();
-                *patch = Some(json!({ "luts": { "folders": rest } }));
+                *patch = Some(PreferencesPatch {
+                    luts: Some(LutPrefsPatch {
+                        folders: Some(rest),
+                    }),
+                    ..Default::default()
+                });
                 ui_state.lut_folder = None;
             }
         });
@@ -1201,7 +1278,7 @@ fn editing(
     state: &Value,
     busy: bool,
     ui_state: &mut PreferencesUi,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let p = &state["preferences"];
     let saved = p["editing"]["still_duration"].as_str().unwrap_or_default();
@@ -1224,7 +1301,23 @@ fn editing(
                 let unit = if frames { "f" } else { "s" };
                 let typed = format!("{}{unit}", ui_state.still);
                 if r.lost_focus() && typed != saved {
-                    *patch = Some(json!({ "editing": { "still_duration": typed } }));
+                    match TimeSpec::parse(&typed) {
+                        Ok(d) => {
+                            *patch = Some(PreferencesPatch {
+                                editing: Some(EditingPatch {
+                                    still_duration: Some(d),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            });
+                        }
+                        Err(_) => {
+                            ui_state.error = Some(
+                                "editing.still_duration: seconds or frames, from a frame to 17 h 40 min"
+                                    .into(),
+                            );
+                        }
+                    }
                 }
                 dialog::switch(ui, |ui| {
                     for (to_frames, name) in [(false, "Seconds"), (true, "Frames")] {
@@ -1235,10 +1328,16 @@ fn editing(
                         {
                             let n: f64 = still_number(p).parse().unwrap_or(1.0);
                             let value = match to_frames {
-                                true => format!("{}f", n.round().max(1.0)),
-                                false => format!("{n}s"),
+                                true => TimeSpec::Frames(n.round().max(1.0) as i64),
+                                false => TimeSpec::Seconds(n),
                             };
-                            *patch = Some(json!({ "editing": { "still_duration": value } }));
+                            *patch = Some(PreferencesPatch {
+                                editing: Some(EditingPatch {
+                                    still_duration: Some(value),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            });
                         }
                     }
                 });
@@ -1256,7 +1355,13 @@ fn editing(
                     refusal: "The time is 0 to 10000 ms",
                 };
                 if let Some(n) = field.show(ui, &mut ui_state.glide, &mut ui_state.error) {
-                    *patch = Some(json!({ "editing": { "automation_glide_ms": n } }));
+                    *patch = Some(PreferencesPatch {
+                        editing: Some(EditingPatch {
+                            automation_glide_ms: Some(n as u32),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.label("ms");
             });
@@ -1271,7 +1376,13 @@ fn editing(
                     refusal: "The time is 0 to 60 s",
                 };
                 if let Some(s) = field.show(ui, &mut ui_state.pre_roll, &mut ui_state.error) {
-                    *patch = Some(json!({ "editing": { "pre_roll_secs": s } }));
+                    *patch = Some(PreferencesPatch {
+                        editing: Some(EditingPatch {
+                            pre_roll_secs: Some(s),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.label("s");
             });
@@ -1286,7 +1397,13 @@ fn editing(
                     refusal: "The time is 0 to 60 s",
                 };
                 if let Some(s) = field.show(ui, &mut ui_state.post_roll, &mut ui_state.error) {
-                    *patch = Some(json!({ "editing": { "post_roll_secs": s } }));
+                    *patch = Some(PreferencesPatch {
+                        editing: Some(EditingPatch {
+                            post_roll_secs: Some(s),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.label("s");
             });
@@ -1303,7 +1420,13 @@ fn editing(
                     refusal: "The length is 1 to 1000 frames",
                 };
                 if let Some(n) = field.show(ui, &mut ui_state.fast_nudge, &mut ui_state.error) {
-                    *patch = Some(json!({ "editing": { "fast_nudge_frames": n } }));
+                    *patch = Some(PreferencesPatch {
+                        editing: Some(EditingPatch {
+                            fast_nudge_frames: Some(n as u32),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.label("frames");
             });
@@ -1317,7 +1440,13 @@ fn editing(
                 )
                 .changed()
             {
-                *patch = Some(json!({ "editing": { "show_playhead_shadow": show_shadow } }));
+                *patch = Some(PreferencesPatch {
+                    editing: Some(EditingPatch {
+                        show_playhead_shadow: Some(show_shadow),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
             ui.end_row();
             let shadow_most = u64::from(vidcut_settings::preferences::PLAYHEAD_SHADOW_MOST);
@@ -1334,7 +1463,13 @@ fn editing(
                     refusal: "The shadow is 0 to 1000 frames",
                 };
                 if let Some(n) = field.show(ui, &mut ui_state.pre_shadow, &mut ui_state.error) {
-                    *patch = Some(json!({ "editing": { "pre_playhead_shadow_frames": n } }));
+                    *patch = Some(PreferencesPatch {
+                        editing: Some(EditingPatch {
+                            pre_playhead_shadow_frames: Some(n as u32),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.label("frames");
             });
@@ -1352,7 +1487,13 @@ fn editing(
                     refusal: "The shadow is 0 to 1000 frames",
                 };
                 if let Some(n) = field.show(ui, &mut ui_state.post_shadow, &mut ui_state.error) {
-                    *patch = Some(json!({ "editing": { "post_playhead_shadow_frames": n } }));
+                    *patch = Some(PreferencesPatch {
+                        editing: Some(EditingPatch {
+                            post_playhead_shadow_frames: Some(n as u32),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.label("frames");
             });
@@ -1368,7 +1509,13 @@ fn editing(
                 )
                 .changed()
             {
-                *patch = Some(json!({ "editing": { "trim_editor_single_viewer": single } }));
+                *patch = Some(PreferencesPatch {
+                    editing: Some(EditingPatch {
+                        trim_editor_single_viewer: Some(single),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
             ui.end_row();
             let mut prioritize = p["editing"]["prioritize_in_out_paste"] == true;
@@ -1380,7 +1527,13 @@ fn editing(
                 )
                 .changed()
             {
-                *patch = Some(json!({ "editing": { "prioritize_in_out_paste": prioritize } }));
+                *patch = Some(PreferencesPatch {
+                    editing: Some(EditingPatch {
+                        prioritize_in_out_paste: Some(prioritize),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
             ui.end_row();
         });
@@ -1392,25 +1545,29 @@ fn color(
     state: &Value,
     busy: bool,
     ui_state: &mut PreferencesUi,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let p = &state["preferences"]["color"];
     page(ui, "Color", "", |ui| {
         grid(ui, "preferences-color", |ui| {
-            let current = &p["switching_clips"];
+            let current: Option<SwitchingClips> =
+                serde_json::from_value(p["switching_clips"].clone()).ok();
             let choices = crate::color::color_page::SWITCHING;
-            let shown = choices.iter().find(|(v, _)| json!(v) == *current);
+            let shown = choices.iter().find(|(v, _)| Some(*v) == current);
             label(ui, "Switching Clips Selects");
             ui.add_enabled_ui(!busy, |ui| {
                 egui::ComboBox::from_id_salt("preferences-switching-clips")
                     .selected_text(shown.map_or("", |(_, name)| *name))
                     .show_ui(ui, |ui| {
                         for (value, name) in choices {
-                            if ui
-                                .selectable_label(json!(value) == *current, name)
-                                .clicked()
-                            {
-                                *patch = Some(json!({ "color": { "switching_clips": value } }));
+                            if ui.selectable_label(Some(value) == current, name).clicked() {
+                                *patch = Some(PreferencesPatch {
+                                    color: Some(ColorPrefsPatch {
+                                        switching_clips: Some(value),
+                                        ..Default::default()
+                                    }),
+                                    ..Default::default()
+                                });
                             }
                         }
                     });
@@ -1425,7 +1582,13 @@ fn color(
                 )
                 .changed()
             {
-                *patch = Some(json!({ "color": { "use_legacy_auto_color": legacy } }));
+                *patch = Some(PreferencesPatch {
+                    color: Some(ColorPrefsPatch {
+                        use_legacy_auto_color: Some(legacy),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
             ui.end_row();
         });
@@ -1441,10 +1604,13 @@ fn color(
                     ui.label(dim(name));
                 }
                 ui.end_row();
-                for (key, name) in [
+                for (i, (key, name)) in [
                     ("printer_density", "Density Increment"),
                     ("printer_step", "Step Size"),
-                ] {
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     label(ui, name);
                     let mut values: [f64; 3] =
                         std::array::from_fn(|i| p[key][i].as_f64().unwrap_or(1.0));
@@ -1460,7 +1626,21 @@ fn color(
                         changed |= r.changed();
                     }
                     if changed {
-                        *patch = Some(json!({ "color": { key: values } }));
+                        let c = if i == 0 {
+                            ColorPrefsPatch {
+                                printer_density: Some(values),
+                                ..Default::default()
+                            }
+                        } else {
+                            ColorPrefsPatch {
+                                printer_step: Some(values),
+                                ..Default::default()
+                            }
+                        };
+                        *patch = Some(PreferencesPatch {
+                            color: Some(c),
+                            ..Default::default()
+                        });
                     }
                     ui.end_row();
                 }
@@ -1484,14 +1664,24 @@ fn color(
                     .add_enabled(!busy && dirty, egui::Button::new("Apply"))
                     .clicked()
                 {
-                    *patch = Some(json!({ "camera_raw": { "braw_sdk": ui_state.braw_sdk } }));
+                    *patch = Some(PreferencesPatch {
+                        camera_raw: Some(CameraRawPrefsPatch {
+                            braw_sdk: Some(PathBuf::from(&ui_state.braw_sdk)),
+                        }),
+                        ..Default::default()
+                    });
                 }
                 if ui
                     .add_enabled(!busy && !saved.is_empty(), egui::Button::new("Clear"))
                     .clicked()
                 {
                     ui_state.braw_sdk.clear();
-                    *patch = Some(json!({ "camera_raw": { "braw_sdk": "" } }));
+                    *patch = Some(PreferencesPatch {
+                        camera_raw: Some(CameraRawPrefsPatch {
+                            braw_sdk: Some(PathBuf::new()),
+                        }),
+                        ..Default::default()
+                    });
                 }
             });
             ui.end_row();
@@ -1504,7 +1694,7 @@ fn gpu(
     state: &Value,
     busy: bool,
     display: Option<&str>,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     page(
         ui,
@@ -1521,7 +1711,13 @@ fn gpu(
                     )
                     .changed()
                 {
-                    *patch = Some(json!({ "gpu": { "acceleration": on } }));
+                    *patch = Some(PreferencesPatch {
+                        gpu: Some(GpuPatch {
+                            acceleration: Some(on),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.end_row();
                 let mut decoding = state["preferences"]["gpu"]["decoding"] != false;
@@ -1533,7 +1729,13 @@ fn gpu(
                     )
                     .changed()
                 {
-                    *patch = Some(json!({ "gpu": { "decoding": decoding } }));
+                    *patch = Some(PreferencesPatch {
+                        gpu: Some(GpuPatch {
+                            decoding: Some(decoding),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.end_row();
                 label(ui, "GPU in Use");
@@ -1559,7 +1761,7 @@ fn gpu_choice(
     state: &Value,
     busy: bool,
     gpus: &[Value],
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let name = |g: &Value| g["name"].as_str().unwrap_or_default().to_string();
     let automatic = match state["gpu_automatic"].is_object() {
@@ -1595,7 +1797,13 @@ fn gpu_choice(
             });
     });
     if pick != current {
-        *patch = Some(json!({ "gpu": { "device": pick } }));
+        *patch = Some(PreferencesPatch {
+            gpu: Some(GpuPatch {
+                device: Some(pick),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
     }
 }
 
@@ -1604,7 +1812,7 @@ fn memory(
     state: &Value,
     busy: bool,
     ui_state: &mut PreferencesUi,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     page(
         ui,
@@ -1668,8 +1876,9 @@ fn memory(
                 } else {
                     Some("Not used while the CPU decodes".to_string())
                 };
-                for (key, name, text, auto, about) in [
+                for (is_video, key, name, text, auto, about) in [
                     (
+                        false,
                         "memory_mb",
                         "Viewer Pictures",
                         &mut ui_state.player_memory,
@@ -1677,6 +1886,7 @@ fn memory(
                         viewer_about,
                     ),
                     (
+                        true,
                         "video_memory_mb",
                         "Pictures on the GPU",
                         &mut ui_state.video_memory,
@@ -1684,6 +1894,23 @@ fn memory(
                         video_about,
                     ),
                 ] {
+                    let set_mb = |mb: u64| {
+                        let p = if is_video {
+                            PlayerPatch {
+                                video_memory_mb: Some(mb),
+                                ..Default::default()
+                            }
+                        } else {
+                            PlayerPatch {
+                                memory_mb: Some(mb),
+                                ..Default::default()
+                            }
+                        };
+                        PreferencesPatch {
+                            player: Some(p),
+                            ..Default::default()
+                        }
+                    };
                     let saved = player[key].as_u64().unwrap_or(0);
                     let label = label(ui, name);
                     ui.horizontal(|ui| {
@@ -1694,7 +1921,7 @@ fn memory(
                                 .clicked()
                                 && custom
                             {
-                                *patch = Some(json!({ "player": { key: 0 } }));
+                                *patch = Some(set_mb(0));
                             }
                             if ui
                                 .add_enabled(!busy, egui::Button::selectable(custom, "Custom"))
@@ -1702,7 +1929,7 @@ fn memory(
                                 && !custom
                                 && let Some(mb) = mb_of(text)
                             {
-                                *patch = Some(json!({ "player": { key: mb.max(64) } }));
+                                *patch = Some(set_mb(mb.max(64)));
                             }
                         });
                         if custom {
@@ -1715,7 +1942,7 @@ fn memory(
                                 refusal: "Custom memory is at least 0.0625 GB (64 MB)",
                             };
                             if let Some(mb) = field.show(ui, text, &mut ui_state.error) {
-                                *patch = Some(json!({ "player": { key: mb } }));
+                                *patch = Some(set_mb(mb));
                             }
                             ui.label("GB");
                         } else {
@@ -1768,7 +1995,7 @@ fn audio_plugins(
     ui_state: &mut PreferencesUi,
     sound: &mut crate::sound::SoundUi,
     dialogs: &std::sync::Arc<dyn crate::export::Dialogs>,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let ap = &state["preferences"]["audio_plugins"];
     let vst3 = ap["vst3"].as_bool().unwrap_or(true);
@@ -1787,7 +2014,13 @@ fn audio_plugins(
                     .add_enabled(!busy, egui::Checkbox::new(&mut v, "VST3"))
                     .changed()
                 {
-                    *patch = Some(json!({ "audio_plugins": { "vst3": v } }));
+                    *patch = Some(PreferencesPatch {
+                        audio_plugins: Some(AudioPluginPrefsPatch {
+                            vst3: Some(v),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 if cfg!(target_os = "macos") {
                     let mut a = au;
@@ -1795,7 +2028,13 @@ fn audio_plugins(
                         .add_enabled(!busy, egui::Checkbox::new(&mut a, "Audio Units"))
                         .changed()
                     {
-                        *patch = Some(json!({ "audio_plugins": { "au": a } }));
+                        *patch = Some(PreferencesPatch {
+                            audio_plugins: Some(AudioPluginPrefsPatch {
+                                au: Some(a),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
                     }
                 }
                 let mut c = clap;
@@ -1803,7 +2042,13 @@ fn audio_plugins(
                     .add_enabled(!busy, egui::Checkbox::new(&mut c, "CLAP"))
                     .changed()
                 {
-                    *patch = Some(json!({ "audio_plugins": { "clap": c } }));
+                    *patch = Some(PreferencesPatch {
+                        audio_plugins: Some(AudioPluginPrefsPatch {
+                            clap: Some(c),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
             });
             ui.end_row();
@@ -1836,11 +2081,18 @@ fn audio_plugins(
                         .add_enabled(remove, egui::Button::new("Remove"))
                         .clicked()
                     {
-                        let rest: Vec<&PathBuf> = folders
+                        let rest: Vec<PathBuf> = folders
                             .iter()
                             .filter(|f| Some(*f) != chosen.as_ref())
+                            .cloned()
                             .collect();
-                        *patch = Some(json!({ "audio_plugins": { "folders": rest } }));
+                        *patch = Some(PreferencesPatch {
+                            audio_plugins: Some(AudioPluginPrefsPatch {
+                                folders: Some(rest),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
                         ui_state.plugin_folder = None;
                     }
                 });
@@ -1877,7 +2129,13 @@ fn audio_plugins(
                 )
                 .clicked()
             {
-                *patch = Some(json!({ "audio_plugins": { "disabled": [] } }));
+                *patch = Some(PreferencesPatch {
+                    audio_plugins: Some(AudioPluginPrefsPatch {
+                        disabled: Some(Vec::new()),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
             if ui
                 .add_enabled(
@@ -1886,7 +2144,13 @@ fn audio_plugins(
                 )
                 .clicked()
             {
-                *patch = Some(json!({ "audio_plugins": { "disabled": all_ids } }));
+                *patch = Some(PreferencesPatch {
+                    audio_plugins: Some(AudioPluginPrefsPatch {
+                        disabled: Some(all_ids),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
         });
 
@@ -1927,7 +2191,13 @@ fn audio_plugins(
                         if !enabled {
                             next.push(info.id.clone());
                         }
-                        *patch = Some(json!({ "audio_plugins": { "disabled": next } }));
+                        *patch = Some(PreferencesPatch {
+                            audio_plugins: Some(AudioPluginPrefsPatch {
+                                disabled: Some(next),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
                     }
                     ui.add(egui::Label::new(&info.name).truncate())
                         .on_hover_text(info.path.display().to_string());
@@ -1950,8 +2220,13 @@ fn audio_plugins(
                                 {
                                     let mut next = categories.clone();
                                     next.insert(info.id.clone(), cat_name.to_string());
-                                    *patch =
-                                        Some(json!({ "audio_plugins": { "categories": next } }));
+                                    *patch = Some(PreferencesPatch {
+                                        audio_plugins: Some(AudioPluginPrefsPatch {
+                                            categories: Some(next),
+                                            ..Default::default()
+                                        }),
+                                        ..Default::default()
+                                    });
                                 }
                             }
                         });
@@ -1976,7 +2251,7 @@ fn sound(
     state: &Value,
     busy: bool,
     ui_state: &mut PreferencesUi,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     page(ui, "Sound", "Where the viewer's sound plays", |ui| {
         grid(ui, "preferences-sound", |ui| {
@@ -2019,7 +2294,13 @@ fn sound(
                             });
                     });
                     if pick != chosen {
-                        *patch = Some(json!({ "player": { "audio_device": pick } }));
+                        *patch = Some(PreferencesPatch {
+                            player: Some(PlayerPatch {
+                                audio_device: Some(pick),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
                     }
                 }
             }
@@ -2039,7 +2320,13 @@ fn sound(
                     });
             });
             if next_mode != audio_mode {
-                *patch = Some(json!({ "player": { "shuttle_audio": next_mode } }));
+                *patch = Some(PreferencesPatch {
+                    player: Some(PlayerPatch {
+                        shuttle_audio: Some(next_mode),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
             ui.end_row();
             let mut ramp = state["preferences"]["player"]["shuttle_ramp"]
@@ -2050,7 +2337,13 @@ fn sound(
                 .add_enabled(!busy, egui::Checkbox::new(&mut ramp, "Ramp Speed on Hold"))
                 .changed()
             {
-                *patch = Some(json!({ "player": { "shuttle_ramp": ramp } }));
+                *patch = Some(PreferencesPatch {
+                    player: Some(PlayerPatch {
+                        shuttle_ramp: Some(ramp),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
             ui.end_row();
             let named = label(ui, "Shuttle Step");
@@ -2066,7 +2359,13 @@ fn sound(
                     refusal: "Shuttle step is 1.25 to 8",
                 };
                 if let Some(v) = field.show(ui, &mut ui_state.shuttle_step, &mut ui_state.error) {
-                    *patch = Some(json!({ "player": { "shuttle_step": v } }));
+                    *patch = Some(PreferencesPatch {
+                        player: Some(PlayerPatch {
+                            shuttle_step: Some(v),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.label("×");
             });
@@ -2094,7 +2393,7 @@ fn cache(
     state: &Value,
     busy: bool,
     ui_state: &mut PreferencesUi,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let saved = &state["preferences"]["cache"];
     let held = &state["cache"];
@@ -2116,7 +2415,13 @@ fn cache(
                             .clicked()
                             && fixed
                         {
-                            *patch = Some(json!({ "cache": { "limit": "percent" } }));
+                            *patch = Some(PreferencesPatch {
+                                cache: Some(CachePatch {
+                                    limit: Some(CacheLimit::Percent),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            });
                         }
                         if ui
                             .add_enabled(!busy, egui::Button::selectable(fixed, "Fixed Size"))
@@ -2126,7 +2431,14 @@ fn cache(
                             let gb = saved["gb"].as_u64().unwrap_or_else(|| {
                                 (held["chosen_mb"].as_u64().unwrap_or(0) / 1024).max(1)
                             });
-                            *patch = Some(json!({ "cache": { "limit": "gb", "gb": gb } }));
+                            *patch = Some(PreferencesPatch {
+                                cache: Some(CachePatch {
+                                    limit: Some(CacheLimit::Gb),
+                                    gb: Some(gb),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            });
                         }
                     });
                     let (key, range, unit, refusal) = if fixed {
@@ -2143,7 +2455,21 @@ fn cache(
                         refusal,
                     };
                     if let Some(n) = field.show(ui, &mut ui_state.limit, &mut ui_state.error) {
-                        *patch = Some(json!({ "cache": { key: n } }));
+                        let c = if fixed {
+                            CachePatch {
+                                gb: Some(n),
+                                ..Default::default()
+                            }
+                        } else {
+                            CachePatch {
+                                percent: Some(n as u32),
+                                ..Default::default()
+                            }
+                        };
+                        *patch = Some(PreferencesPatch {
+                            cache: Some(c),
+                            ..Default::default()
+                        });
                     }
                     ui.label(unit);
                 });
@@ -2170,7 +2496,12 @@ fn cache(
                     .add_enabled(!busy, egui::Checkbox::new(&mut disk, "Keep them on disk"))
                     .changed()
                 {
-                    *patch = Some(json!({ "thumbnails": { "disk_cache": disk } }));
+                    *patch = Some(PreferencesPatch {
+                        thumbnails: Some(ThumbnailsPatch {
+                            disk_cache: Some(disk),
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.end_row();
             });
@@ -2183,7 +2514,7 @@ fn services(
     state: &Value,
     busy: bool,
     ui_state: &mut PreferencesUi,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let saved = &state["preferences"]["services"];
     page(
@@ -2191,9 +2522,12 @@ fn services(
         "Services",
         "Paid speech recognition: xAI and Google",
         |ui| {
-            for (i, (service, name)) in [("xai", "xAI"), ("google", "Google")]
-                .into_iter()
-                .enumerate()
+            for (i, (svc, service, name)) in [
+                (SpeechService::Xai, "xai", "xAI"),
+                (SpeechService::Google, "google", "Google"),
+            ]
+            .into_iter()
+            .enumerate()
             {
                 ui.add_space(4.0);
                 ui.label(RichText::new(name).strong());
@@ -2221,16 +2555,19 @@ fn services(
                             .clicked()
                         {
                             let key = std::mem::take(&mut ui_state.keys[i]);
-                            ui_state.keyed = Some((
-                                "services.set_key",
-                                json!({ "service": service, "key": key.trim() }),
-                            ));
+                            ui_state.keyed =
+                                Some(Request::Project(ProjectCommand::ServicesSetKey {
+                                    service: svc,
+                                    key: Some(key.trim().to_string()),
+                                }));
                         }
                         if info["key"] == "keychain"
                             && ui.add_enabled(!busy, egui::Button::new("Remove")).clicked()
                         {
                             ui_state.keyed =
-                                Some(("services.remove_key", json!({ "service": service })));
+                                Some(Request::Project(ProjectCommand::ServicesRemoveKey {
+                                    service: svc,
+                                }));
                         }
                     });
                     ui.end_row();
@@ -2241,7 +2578,20 @@ fn services(
                         .add_enabled(!busy, egui::Checkbox::new(&mut on, "Ask"))
                         .changed()
                     {
-                        *patch = Some(json!({ "services": { ask: on } }));
+                        let s = match svc {
+                            SpeechService::Xai => ServicesPatch {
+                                ask_xai: Some(on),
+                                ..Default::default()
+                            },
+                            SpeechService::Google => ServicesPatch {
+                                ask_google: Some(on),
+                                ..Default::default()
+                            },
+                        };
+                        *patch = Some(PreferencesPatch {
+                            services: Some(s),
+                            ..Default::default()
+                        });
                     }
                     ui.end_row();
                 });
@@ -2258,7 +2608,7 @@ fn fillers(
     state: &Value,
     busy: bool,
     ui_state: &mut PreferencesUi,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let lists: crate::text::fillers::Lists =
         serde_json::from_value(state["preferences"]["transcripts"]["fillers"].clone())
@@ -2272,7 +2622,7 @@ fn fillers(
             if let Some(change) =
                 crate::text::fillers::editor(ui, &mut ui_state.fillers, None, &lists, busy)
             {
-                *patch = Some(change.request().1);
+                *patch = Some(change.preferences_patch());
             }
         },
     );
@@ -2289,7 +2639,7 @@ fn proxies(
     busy: bool,
     ui_state: &mut PreferencesUi,
     folders: &Folders,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let proxies = &state["preferences"]["proxies"];
     page(
@@ -2311,7 +2661,13 @@ fn proxies(
                     };
                     if let Some(n) = field.show(ui, &mut ui_state.size, &mut ui_state.error) {
                         if n.is_multiple_of(2) {
-                            *patch = Some(json!({ "proxies": { "size": n } }));
+                            *patch = Some(PreferencesPatch {
+                                proxies: Some(ProxiesPatch {
+                                    size: Some(n as u32),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            });
                         } else {
                             ui_state.error = Some("The proxy size is even, from 16 to 7680".into());
                             ui_state.size = saved.to_string();
@@ -2331,7 +2687,13 @@ fn proxies(
                     )
                     .changed()
                 {
-                    *patch = Some(json!({ "proxies": { "auto": auto } }));
+                    *patch = Some(PreferencesPatch {
+                        proxies: Some(ProxiesPatch {
+                            auto: Some(auto),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    });
                 }
                 ui.end_row();
                 let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
@@ -2346,7 +2708,13 @@ fn proxies(
                         )
                         .changed()
                     {
-                        *patch = Some(json!({ "proxies": { "image_sequences": seq } }));
+                        *patch = Some(PreferencesPatch {
+                            proxies: Some(ProxiesPatch {
+                                image_sequences: Some(seq),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
                     }
                 });
                 ui.end_row();
@@ -2367,8 +2735,14 @@ fn proxies(
                     ui.label("×");
                     let h = field(1).show(ui, &mut ui_state.larger_h, &mut ui_state.error);
                     if w.is_some() || h.is_some() {
-                        let size = [w.unwrap_or(saved(0)), h.unwrap_or(saved(1))];
-                        *patch = Some(json!({ "proxies": { "larger_than": size } }));
+                        let size = [w.unwrap_or(saved(0)) as u32, h.unwrap_or(saved(1)) as u32];
+                        *patch = Some(PreferencesPatch {
+                            proxies: Some(ProxiesPatch {
+                                larger_than: Some(size),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
                     }
                 });
                 ui.end_row();
@@ -2385,7 +2759,13 @@ fn proxies(
                         refusal: "The bitrate is at least 1 Mb/s",
                     };
                     if let Some(n) = field.show(ui, &mut ui_state.mbps, &mut ui_state.error) {
-                        *patch = Some(json!({ "proxies": { "above_mbps": n } }));
+                        *patch = Some(PreferencesPatch {
+                            proxies: Some(ProxiesPatch {
+                                above_mbps: Some(n as u32),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
                     }
                     ui.label("Mb/s");
                 });
@@ -2404,7 +2784,7 @@ fn render_cache(
     busy: bool,
     ui_state: &mut PreferencesUi,
     folders: &Folders,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let saved = &state["preferences"]["render_cache"];
     grid(ui, "preferences-render-cache", |ui| {
@@ -2415,7 +2795,13 @@ fn render_cache(
                 .add_enabled(!busy, egui::Checkbox::new(&mut on, "After"))
                 .changed()
             {
-                *patch = Some(json!({ "render_cache": { "background": on } }));
+                *patch = Some(PreferencesPatch {
+                    render_cache: Some(RenderCachePatch {
+                        background: Some(on),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
             let field = NumberField {
                 label: named.id,
@@ -2426,24 +2812,50 @@ fn render_cache(
                 refusal: "The time is 1 to 30 seconds",
             };
             if let Some(n) = field.show(ui, &mut ui_state.after_secs, &mut ui_state.error) {
-                *patch = Some(json!({ "render_cache": { "after_secs": n } }));
+                *patch = Some(PreferencesPatch {
+                    render_cache: Some(RenderCachePatch {
+                        after_secs: Some(n as u32),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
             }
             ui.label("seconds without activity");
         });
         ui.end_row();
         label(ui, "User Mode");
         ui.horizontal(|ui| {
-            for (key, text) in [
+            for (i, (key, text)) in [
                 ("transitions", "Transitions"),
                 ("composites", "Composites"),
                 ("ai", "AI"),
-            ] {
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let mut on = saved[key] == true;
                 if ui
                     .add_enabled(!busy, egui::Checkbox::new(&mut on, text))
                     .changed()
                 {
-                    *patch = Some(json!({ "render_cache": { key: on } }));
+                    let rc = match i {
+                        0 => RenderCachePatch {
+                            transitions: Some(on),
+                            ..Default::default()
+                        },
+                        1 => RenderCachePatch {
+                            composites: Some(on),
+                            ..Default::default()
+                        },
+                        _ => RenderCachePatch {
+                            ai: Some(on),
+                            ..Default::default()
+                        },
+                    };
+                    *patch = Some(PreferencesPatch {
+                        render_cache: Some(rc),
+                        ..Default::default()
+                    });
                 }
             }
         });
@@ -2472,7 +2884,7 @@ fn render_cache(
     );
 }
 
-fn cache_codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<Value>) {
+fn cache_codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<PreferencesPatch>) {
     let current = state["preferences"]["render_cache"]["codec"]
         .as_str()
         .unwrap_or("auto");
@@ -2491,8 +2903,15 @@ fn cache_codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<
                     if ui
                         .selectable_label(c["codec"] == current, name(c))
                         .clicked()
+                        && let Ok(codec) = serde_json::from_value::<CacheCodec>(c["codec"].clone())
                     {
-                        *patch = Some(json!({ "render_cache": { "codec": c["codec"] } }));
+                        *patch = Some(PreferencesPatch {
+                            render_cache: Some(RenderCachePatch {
+                                codec: Some(codec),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
                     }
                 }
             });
@@ -2524,7 +2943,7 @@ fn folder(
     busy: bool,
     ui_state: &mut PreferencesUi,
     folders: &Folders,
-    patch: &mut Option<Value>,
+    patch: &mut Option<PreferencesPatch>,
 ) {
     let saved = which.saved(&state["preferences"]);
     let own = !Folder::RenderCache.saved(&state["preferences"]).is_empty();
@@ -2597,7 +3016,7 @@ fn folder(
     ui.end_row();
 }
 
-fn codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<Value>) {
+fn codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<PreferencesPatch>) {
     let current = state["preferences"]["proxies"]["codec"]
         .as_str()
         .unwrap_or("auto");
@@ -2640,8 +3059,15 @@ fn codec(ui: &mut egui::Ui, state: &Value, busy: bool, patch: &mut Option<Value>
                     if ui
                         .selectable_label(c["codec"] == current, name(c))
                         .clicked()
+                        && let Ok(codec) = serde_json::from_value::<ProxyCodec>(c["codec"].clone())
                     {
-                        *patch = Some(json!({ "proxies": { "codec": c["codec"] } }));
+                        *patch = Some(PreferencesPatch {
+                            proxies: Some(ProxiesPatch {
+                                codec: Some(codec),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        });
                     }
                 }
             });

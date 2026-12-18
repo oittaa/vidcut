@@ -11,7 +11,10 @@ use vidcut_project::model::SheetId;
 use eframe::egui::{self, RichText};
 use serde_json::{Value, json};
 use vidcut_base::Error;
-use vidcut_commands::{Envelope, ImportMode, Response};
+use vidcut_commands::{
+    Envelope, ExportCommand, ImportMode, MediaAdd, MediaCommand, PresetsSave, ProjectCommand,
+    Request, Response, TimelineCommand, TimelineImport,
+};
 use vidcut_project::export::notes::SpeechNote;
 use vidcut_project::export::{
     AAC_BITRATE, AAC_BITRATES, AudioCodec, AudioSettings, Container, DataBurnIn, EncoderChoice,
@@ -21,6 +24,7 @@ use vidcut_project::export::{
 };
 use vidcut_project::model::{Bus, RenderJobId, SubtitleTrackRef, TrackView};
 use vidcut_project::speech::{FindSpeech, SubtitleFormat};
+use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
 use super::folders::Kind;
 use super::theme;
@@ -44,11 +48,6 @@ impl Ask {
         params: Value,
     ) -> Self {
         Self::send_json(live, ctx, json!({ "method": method, "params": params }))
-    }
-
-    fn send_dry(live: &bridge::Bridge, ctx: &egui::Context, method: &str, params: Value) -> Self {
-        let envelope = json!({ "method": method, "params": params, "dry_run": true });
-        Self::send_json(live, ctx, envelope)
     }
 
     pub(crate) fn send_request(
@@ -481,7 +480,7 @@ enum From {
 }
 
 struct Starting {
-    params: Value,
+    params: ExportParams,
     from: From,
     update: Option<Update>,
     picking: Option<Picked>,
@@ -499,11 +498,14 @@ pub(super) struct Update {
 }
 
 impl Starting {
-    fn method(&self) -> &'static str {
+    fn request(&self) -> Request {
         match (self.from, &self.update) {
-            (From::Quick, _) => "export.start",
-            (From::Page, None) => "render.add",
-            (From::Page, Some(_)) => "render.update",
+            (From::Quick, _) => Request::Export(ExportCommand::ExportStart(self.params.clone())),
+            (From::Page, None) => Request::Export(ExportCommand::RenderAdd(self.params.clone())),
+            (From::Page, Some(u)) => Request::Export(ExportCommand::RenderUpdate {
+                job: u.job,
+                export: self.params.clone(),
+            }),
         }
     }
 }
@@ -571,7 +573,7 @@ pub(super) struct Render {
     pub(super) overwrite: bool,
     pub(super) picking: Option<Picked>,
     plan: Option<Ask>,
-    planned: Option<(Value, u64)>,
+    planned: Option<(std::result::Result<ExportParams, String>, u64)>,
     pub(super) plan_result: Option<std::result::Result<Value, String>>,
     pub(super) error: Option<String>,
     pub(super) save: Option<SavePreset>,
@@ -809,13 +811,13 @@ fn overrides(base: &ExportSettings, settings: &ExportSettings) -> Vec<String> {
     out
 }
 
-fn command(project: &Path, p: &Value) -> String {
-    let mut p = p.clone();
-    if let Some(m) = p.as_object_mut() {
+fn command(project: &Path, p: &ExportParams) -> String {
+    let mut val = serde_json::to_value(p).unwrap_or_default();
+    if let Some(m) = val.as_object_mut() {
         m.remove("background");
     }
     bridge::ask()
-        .command_line(project, "export.start", &p)
+        .command_line(project, "export.start", &val)
         .unwrap_or_default()
 }
 
@@ -1090,71 +1092,56 @@ impl Render {
         }
     }
 
-    fn clip_names(&self, p: &mut Value) {
-        p["per_clip"] = json!(true);
+    fn clip_names(&self, p: &mut ExportParams) -> std::result::Result<(), String> {
+        p.per_clip = true;
         if self.source_names {
-            p["source_names"] = json!(true);
+            p.source_names = true;
         } else {
             if self.template != CLIP_NAME {
-                p["name"] = json!(self.template);
+                p.name = Some(self.template.clone());
             }
             if !self.suffix.is_empty() {
-                p["suffix"] = json!(self.suffix);
+                p.suffix = Some(self.suffix.clone());
             }
             if !self.frame_count {
-                p["no_frame_count"] = json!(true);
+                p.no_frame_count = true;
             }
         }
-        if let Some(how) = self.unique {
-            p["unique"] = json!(how);
-        }
+        p.unique = self.unique;
         if !self.subfolder.trim().is_empty() {
-            p["subfolder"] = json!(self.subfolder.trim());
+            p.subfolder = Some(self.subfolder.trim().to_string());
         }
-        if self.timeline_effects {
-            p["timeline_effects"] = json!(true);
-        }
-        if self.source_resolution {
-            p["source_resolution"] = json!(true);
-        }
-        if self.separate_folders && !self.commercial {
-            p["separate_folders"] = json!(true);
-        }
+        p.timeline_effects = self.timeline_effects;
+        p.source_resolution = self.source_resolution;
+        p.separate_folders = self.separate_folders && !self.commercial;
         if self.commercial {
-            p["commercial"] = json!(true);
+            p.commercial = true;
             if !self.alt_offset.trim().is_empty() {
-                p["alt_offset"] = json!(self.alt_offset.trim());
+                p.alt_offset =
+                    Some(DurationSpec::parse(self.alt_offset.trim()).map_err(|e| e.to_string())?);
             }
-            if self.reel_folders {
-                p["reel_folders"] = json!(true);
-            }
-            if self.clip_folders {
-                p["clip_folders"] = json!(true);
-            }
-            if self.version_folders {
-                p["version_folders"] = json!(true);
-            }
+            p.reel_folders = self.reel_folders;
+            p.clip_folders = self.clip_folders;
+            p.version_folders = self.version_folders;
         }
         if self.source_levels > 0 {
-            p["source_levels"] = json!(self.source_levels);
-            if self.levels_from != LevelsFrom::Tail {
-                p["levels_from"] = json!(self.levels_from);
-            }
+            p.source_levels = self.source_levels;
+            p.levels_from = self.levels_from;
         }
+        Ok(())
     }
 
-    fn params(&self) -> Value {
+    fn try_params(&self) -> std::result::Result<ExportParams, String> {
         let path = self.output();
-        let output = path.to_string_lossy();
-        let output = output.as_ref();
-        let mut p = json!({ "output": output, "preset": self.preset });
+        let mut p = ExportParams::new(path.clone());
+        p.preset = Some(self.preset.clone());
         let (mut base, mut settings) = (self.base.clone(), self.settings.clone());
         if settings.video.is_none() && base.video.is_some() {
-            p["audio_only"] = json!(true);
+            p.audio_only = true;
             base.video = None;
             settings.video = None;
         }
-        let ext = Path::new(output)
+        let ext = path
             .extension()
             .and_then(|e| e.to_str())
             .and_then(Container::from_extension);
@@ -1174,52 +1161,50 @@ impl Render {
             v.width = base.video.as_ref().and_then(|b| b.width);
             v.height = base.video.as_ref().and_then(|b| b.height);
         }
-        let set = overrides(&base, &settings);
-        if !set.is_empty() {
-            p["set"] = json!(set);
+        p.set = overrides(&base, &settings)
+            .into_iter()
+            .filter_map(|s| s.parse().ok())
+            .collect();
+        if !self.range.is_empty() {
+            p.range = Some(RangeSpec::parse(&self.range).map_err(|e| e.to_string())?);
         }
-        p["range"] = json!(self.range);
         if self.per_clip {
-            self.clip_names(&mut p);
-            if let Some(f) = &self.filter {
-                p["clip_filter"] = json!(f);
-            }
+            self.clip_names(&mut p)?;
+            p.clip_filter = self.filter.clone();
         } else {
-            if self.timeline_name {
-                p["timeline_name"] = json!(true);
-            }
+            p.timeline_name = self.timeline_name;
             if !self.suffix.is_empty() {
-                p["suffix"] = json!(self.suffix);
+                p.suffix = Some(self.suffix.clone());
             }
             if !self.subfolder.trim().is_empty() {
-                p["subfolder"] = json!(self.subfolder.trim());
+                p.subfolder = Some(self.subfolder.trim().to_string());
             }
-            if self.no_timecode {
-                p["no_timecode"] = json!(true);
-            }
+            p.no_timecode = self.no_timecode;
             if self.start_tc_on && !self.start_tc.trim().is_empty() {
-                p["start_tc"] = json!(self.start_tc.trim());
+                p.start_tc =
+                    Some(TimeSpec::parse(self.start_tc.trim()).map_err(|e| e.to_string())?);
             }
         }
-        if self.overwrite {
-            p["overwrite"] = json!(true);
-        }
+        p.overwrite = self.overwrite;
         if let Some(how) = self.subtitles {
             if !self.subtitle_tracks.is_empty() {
-                p["subtitles"] = json!(self.subtitle_tracks);
+                p.subtitles = Some(self.subtitle_tracks.clone());
                 if how != SubtitlesAs::File {
-                    p["subtitles_as"] = json!(how);
+                    p.subtitles_as = Some(how);
                 } else if self.subtitle_format != SubtitleFormat::Srt {
-                    p["subtitle_format"] = json!(self.subtitle_format);
+                    p.subtitle_format = Some(self.subtitle_format);
                 }
             } else if how == SubtitlesAs::Burn {
-                p["subtitles_as"] = json!(how);
+                p.subtitles_as = Some(how);
             }
         }
-        if !self.more.is_empty() {
-            p["more_outputs"] = json!(self.more);
-        }
-        p
+        p.more_outputs = self.more.clone();
+        Ok(p)
+    }
+
+    #[cfg(test)]
+    fn params(&self) -> ExportParams {
+        self.try_params().expect("valid render params")
     }
 }
 
@@ -1250,8 +1235,16 @@ impl Workspace {
     }
 
     fn refresh_presets(&mut self, ctx: &egui::Context) {
-        self.export.presets_ask = Some(Ask::send(&self.live, ctx, "presets.list", json!({})));
-        self.export.encodable_ask = Some(Ask::send(&self.live, ctx, "encoders.list", json!({})));
+        self.export.presets_ask = Some(Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Project(ProjectCommand::PresetsList {}),
+        ));
+        self.export.encodable_ask = Some(Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Project(ProjectCommand::EncodersList { refresh: false }),
+        ));
     }
 
     pub(crate) fn export_folder(&self) -> PathBuf {
@@ -1357,11 +1350,10 @@ impl Workspace {
 
     fn refresh_render_queue(&mut self, ctx: &egui::Context) {
         if self.export.show_all_projects && self.project().is_some() {
-            self.export.other_queues_ask = Some(Ask::send(
+            self.export.other_queues_ask = Some(Ask::send_request(
                 &self.live,
                 ctx,
-                "render.list",
-                json!({ "all_projects": true }),
+                Request::Export(ExportCommand::RenderList { all_projects: true }),
             ));
         } else {
             self.export.other_queues.clear();
@@ -1572,7 +1564,9 @@ impl Workspace {
             });
         });
         if let Some(path) = add_path {
-            self.send("media.add", json!({ "paths": [path] }));
+            self.send_request(Request::Media(MediaCommand::MediaAdd(MediaAdd::new(vec![
+                path,
+            ]))));
         }
         if open && !close {
             self.export.media_storage = Some(ms);
@@ -1712,10 +1706,13 @@ impl Workspace {
                 dialogs.save_file("Quick Export", &folder, &file, &[ext])
             });
             q.error = None;
-            let mut params = json!({ "preset": name, "overwrite": true, "background": true });
-            if animated.is_some() {
-                params["subtitles_as"] = json!(SubtitlesAs::Burn);
-            }
+            let params = ExportParams {
+                preset: Some(name),
+                overwrite: true,
+                background: true,
+                subtitles_as: animated.as_ref().map(|_| SubtitlesAs::Burn),
+                ..Default::default()
+            };
             self.export.starting = Some(Starting {
                 params,
                 from: From::Quick,
@@ -1746,7 +1743,7 @@ impl Workspace {
                 None => return,
                 Some(path) => {
                     self.desk.folders.remember(Kind::Exports, &path);
-                    s.params["output"] = json!(path);
+                    s.params.output = path;
                     self.send_start(sheet_id, ctx, &mut s);
                 }
             }
@@ -1782,16 +1779,16 @@ impl Workspace {
             }
         }
         if !s.existing.is_empty() {
-            let rename = !s.params["per_clip"].as_bool().unwrap_or(false);
+            let rename = !s.params.per_clip;
             match crate::export::export_page::ask_add_replace(ctx, &s.existing, rename) {
                 Some(AddChoice::Replace) => {
                     s.existing.clear();
-                    s.params["overwrite"] = json!(true);
+                    s.params.overwrite = true;
                     self.send_now(sheet_id, ctx, &mut s);
                 }
                 Some(AddChoice::Rename) => {
                     s.existing.clear();
-                    let output = PathBuf::from(s.params["output"].as_str().unwrap_or_default());
+                    let output = &s.params.output;
                     let folder = output.parent().map(Path::to_path_buf).unwrap_or_default();
                     let file = output.file_name().map(|f| f.to_string_lossy().to_string());
                     let ext = output.extension().map(|e| e.to_string_lossy().to_string());
@@ -1812,8 +1809,8 @@ impl Workspace {
             let Some(path) = choice else {
                 return;
             };
-            s.params["output"] = json!(path);
-            s.params["overwrite"] = json!(path.exists());
+            s.params.overwrite = path.exists();
+            s.params.output = path.clone();
             if let Some(d) = &mut self.export.render {
                 if let Some(stem) = path.file_stem() {
                     d.name = stem.to_string_lossy().to_string();
@@ -1835,9 +1832,9 @@ impl Workspace {
             if let Some(download) = answer {
                 s.weights = false;
                 if download {
-                    s.params["download"] = json!(true);
+                    s.params.download = true;
                 }
-                s.ask = Some(Ask::send(&self.live, ctx, s.method(), s.params.clone()));
+                s.ask = Some(Ask::send_request(&self.live, ctx, s.request()));
             }
         }
         if let Some(ask) = &s.ask
@@ -1904,8 +1901,8 @@ impl Workspace {
     }
 
     fn send_checked(&self, sheet_id: &SheetId, ctx: &egui::Context, s: &mut Starting) {
-        if s.from == From::Page && s.params["overwrite"] != json!(true) {
-            s.check = Some(Ask::send_dry(&self.live, ctx, s.method(), s.params.clone()));
+        if s.from == From::Page && !s.params.overwrite {
+            s.check = Some(Ask::send_request_dry(&self.live, ctx, s.request()));
             return;
         }
         self.send_now(sheet_id, ctx, s);
@@ -1916,7 +1913,7 @@ impl Workspace {
         if !crate::inspector::upscale::needed(&retimes, &upscalers).is_empty() {
             s.weights = true;
         } else {
-            s.ask = Some(Ask::send(&self.live, ctx, s.method(), s.params.clone()));
+            s.ask = Some(Ask::send_request(&self.live, ctx, s.request()));
         }
     }
 
@@ -1932,10 +1929,13 @@ impl Workspace {
             self.export.duplicate_paths = true;
             return;
         }
-        let mut params = d.params();
-        if let Some(u) = &update {
-            params["job"] = json!(u.job);
-        }
+        let params = match d.try_params() {
+            Ok(p) => p,
+            Err(e) => {
+                d.error = Some(e);
+                return;
+            }
+        };
         d.error = None;
         self.desk.folders.remember(Kind::Exports, &d.output());
         let mut s = Starting {
@@ -1964,11 +1964,17 @@ impl Workspace {
         if d.plan.is_some() {
             return;
         }
-        let params = d.params();
+        let params = d.try_params();
         let rev = self.project().map_or(0, |p| p.rev);
         if d.planned.as_ref() == Some(&(params.clone(), rev)) {
             return;
         }
+        let Ok(export_params) = params else {
+            let err = params.unwrap_err();
+            d.planned = Some((Err(err.clone()), rev));
+            d.plan_result = Some(Err(err));
+            return;
+        };
         let local = if d.folder.trim().is_empty() {
             Err("Choose a location".to_string())
         } else if !d.per_clip && !d.timeline_name && d.name.trim().is_empty() {
@@ -1981,19 +1987,23 @@ impl Workspace {
         } else {
             validate(&d.settings).map_err(|e| e.message)
         };
-        d.planned = Some((params.clone(), rev));
+        d.planned = Some((Ok(export_params.clone()), rev));
         match local {
             Err(e) => d.plan_result = Some(Err(e)),
             Ok(()) => {
                 d.plan_result = None;
-                d.plan = Some(Ask::send(&self.live, ctx, "export.plan", params));
+                d.plan = Some(Ask::send_request(
+                    &self.live,
+                    ctx,
+                    Request::Export(ExportCommand::ExportPlan(export_params)),
+                ));
             }
         }
     }
 
     fn plan_fresh(&self, d: &Render) -> bool {
         d.plan.is_none()
-            && d.planned.as_ref() == Some(&(d.params(), self.project().map_or(0, |p| p.rev)))
+            && d.planned.as_ref() == Some(&(d.try_params(), self.project().map_or(0, |p| p.rev)))
     }
 
     fn plan_ready(&self, d: &Render) -> bool {
@@ -2053,18 +2063,20 @@ impl Workspace {
                 {
                     let settings = d.settings.clone();
                     let title = s.title.trim();
+                    let mut save = PresetsSave::new(s.name.trim());
+                    save.title = Some(if title.is_empty() {
+                        s.name.trim().to_string()
+                    } else {
+                        title.to_string()
+                    });
+                    save.quick_export = s.quick_export;
+                    save.settings = Some(settings);
+                    save.overwrite = s.overwrite;
                     s.error = None;
-                    s.ask = Some(Ask::send(
+                    s.ask = Some(Ask::send_request(
                         &self.live,
                         ctx,
-                        "presets.save",
-                        json!({
-                            "name": s.name.trim(),
-                            "title": if title.is_empty() { s.name.trim() } else { title },
-                            "quick_export": s.quick_export,
-                            "settings": settings,
-                            "overwrite": s.overwrite,
-                        }),
+                        Request::Project(ProjectCommand::PresetsSave(save)),
                     ));
                 }
                 if ui.button("Cancel").clicked() {
@@ -2089,7 +2101,15 @@ impl Workspace {
                 None => Some(PresetTransfer::PickImport(p)),
                 Some(None) => None,
                 Some(Some(path)) => Some(PresetTransfer::Importing {
-                    ask: Ask::send(&self.live, ctx, "presets.import", json!({ "path": path })),
+                    ask: Ask::send_request(
+                        &self.live,
+                        ctx,
+                        Request::Project(ProjectCommand::PresetsImport {
+                            path: path.clone(),
+                            name: None,
+                            overwrite: false,
+                        }),
+                    ),
                     path,
                 }),
             },
@@ -2139,11 +2159,14 @@ impl Workspace {
                     None => Some(PresetTransfer::ConfirmOverwrite { path, message }),
                     Some(false) => None,
                     Some(true) => Some(PresetTransfer::Importing {
-                        ask: Ask::send(
+                        ask: Ask::send_request(
                             &self.live,
                             ctx,
-                            "presets.import",
-                            json!({ "path": path, "overwrite": true }),
+                            Request::Project(ProjectCommand::PresetsImport {
+                                path: path.clone(),
+                                name: None,
+                                overwrite: true,
+                            }),
                         ),
                         path,
                     }),
@@ -2156,11 +2179,14 @@ impl Workspace {
                     if path.extension().is_none() {
                         path.set_extension("toml");
                     }
-                    Some(PresetTransfer::Exporting(Ask::send(
+                    Some(PresetTransfer::Exporting(Ask::send_request(
                         &self.live,
                         ctx,
-                        "presets.export",
-                        json!({ "name": name, "path": path, "overwrite": true }),
+                        Request::Project(ProjectCommand::PresetsExport {
+                            name,
+                            path,
+                            overwrite: true,
+                        }),
                     )))
                 }
             },
@@ -2310,9 +2336,7 @@ impl Workspace {
                             ui.add(egui::Label::new(dim(n)).wrap());
                         }
                         let can_rewind = self.can_rewind_job(j);
-                        job_view(ui, j, can_rewind, |method, params| {
-                            self.send(method, params)
-                        });
+                        job_view(ui, j, can_rewind, |request| self.send_request(request));
                         egui::CollapsingHeader::new("Details")
                             .id_salt(("job-details", &j.id))
                             .show(ui, |ui| job_details(ui, j, rate, project.as_deref()));
@@ -2385,19 +2409,23 @@ impl Workspace {
                         .map_or(String::new(), |n| n.to_string_lossy().into_owned())
                 ));
             }
-            let mut params = json!({ "path": path, "mode": mode });
-            if let Some(dir) = search {
-                params["search"] = json!([dir]);
-            }
-            if ws.export.flatten {
-                params["flatten"] = json!(true);
-            }
+            let mut params = TimelineImport {
+                path: Some(path.clone()),
+                mode,
+                search: search.into_iter().collect(),
+                flatten: ws.export.flatten,
+                ..Default::default()
+            };
             if mode == ImportMode::New {
-                params["name"] = json!(ws.export.import_name.trim());
-                params["bin"] = json!(ws.snap.pool.bin);
+                params.name = Some(ws.export.import_name.trim().to_string());
+                params.bin = Some(ws.snap.pool.bin.clone());
             }
             Otio::Importing {
-                ask: Ask::send(&ws.live, ctx, "timeline.import", params),
+                ask: Ask::send_request(
+                    &ws.live,
+                    ctx,
+                    Request::Timeline(TimelineCommand::TimelineImport(params)),
+                ),
                 path,
                 mode,
             }
@@ -2557,11 +2585,13 @@ impl Workspace {
                     }
                     self.desk.folders.remember(Kind::Exports, &path);
                     let background = !vidcut_project::export::is_otio(&path);
-                    Some(Otio::Exporting(Ask::send(
+                    let mut params = ExportParams::new(path);
+                    params.overwrite = true;
+                    params.background = background;
+                    Some(Otio::Exporting(Ask::send_request(
                         &self.live,
                         ctx,
-                        "export.start",
-                        json!({ "output": path, "overwrite": true, "background": background }),
+                        Request::Export(ExportCommand::ExportStart(params)),
                     )))
                 }
             },
@@ -2823,12 +2853,14 @@ fn bpp_from_bitrate(width: u32, height: u32, fps: f64, bitrate: u64) -> f64 {
     bitrate as f64 / (pixels * rate)
 }
 
-fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: impl Fn(&str, Value)) {
+pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: impl Fn(Request)) {
     match j.state {
         JobState::Queued => {
             ui.label(dim("Waiting for the jobs before it"));
             if ui.button("Cancel").clicked() {
-                send("jobs.cancel", json!({ "job": j.id }));
+                send(Request::Export(ExportCommand::JobsCancel {
+                    job: j.id.clone(),
+                }));
             }
         }
         JobState::Running => {
@@ -2883,17 +2915,24 @@ fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: impl Fn(&str
             ui.horizontal(|ui| {
                 if j.kind == "export" {
                     if ui.button("Pause").clicked() {
-                        send("jobs.pause", json!({ "job": j.id }));
+                        send(Request::Export(ExportCommand::JobsPause {
+                            job: j.id.clone(),
+                        }));
                     }
                     if ui
                         .add_enabled(can_rewind, egui::Button::new("Rewind"))
                         .clicked()
                     {
-                        send("jobs.rewind", json!({ "job": j.id, "to": "playhead" }));
+                        send(Request::Export(ExportCommand::JobsRewind {
+                            job: j.id.clone(),
+                            to: TimeSpec::Keyword(Keyword::Playhead),
+                        }));
                     }
                 }
                 if ui.button("Cancel").clicked() {
-                    send("jobs.cancel", json!({ "job": j.id }));
+                    send(Request::Export(ExportCommand::JobsCancel {
+                        job: j.id.clone(),
+                    }));
                 }
             });
         }
@@ -2906,16 +2945,23 @@ fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: impl Fn(&str
             );
             ui.horizontal(|ui| {
                 if ui.button("Resume").clicked() {
-                    send("jobs.resume", json!({ "job": j.id }));
+                    send(Request::Export(ExportCommand::JobsResume {
+                        job: j.id.clone(),
+                    }));
                 }
                 if ui
                     .add_enabled(can_rewind, egui::Button::new("Rewind"))
                     .clicked()
                 {
-                    send("jobs.rewind", json!({ "job": j.id, "to": "playhead" }));
+                    send(Request::Export(ExportCommand::JobsRewind {
+                        job: j.id.clone(),
+                        to: TimeSpec::Keyword(Keyword::Playhead),
+                    }));
                 }
                 if ui.button("Cancel").clicked() {
-                    send("jobs.cancel", json!({ "job": j.id }));
+                    send(Request::Export(ExportCommand::JobsCancel {
+                        job: j.id.clone(),
+                    }));
                 }
             });
         }
@@ -2951,11 +2997,12 @@ fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: impl Fn(&str
     }
 }
 
-fn run_again(ui: &mut egui::Ui, j: &JobInfo, send: &impl Fn(&str, Value)) {
+fn run_again(ui: &mut egui::Ui, j: &JobInfo, send: &impl Fn(Request)) {
     if let Some(method) = job_method(j)
         && ui.small_button("Run Again").clicked()
+        && let Ok(env) = Envelope::from_rpc(method, Some(&j.params.to_string()))
     {
-        send(method, j.params.clone());
+        send(env.request);
     }
 }
 
@@ -4860,7 +4907,10 @@ fn plan_and_command(ui: &mut egui::Ui, d: &mut Render, project: Option<&Path>) {
     let Some(project) = project else {
         return;
     };
-    let cmd = command(project, &d.params());
+    let Ok(params) = d.try_params() else {
+        return;
+    };
+    let cmd = command(project, &params);
     egui::CollapsingHeader::new("Command")
         .id_salt("export-command")
         .default_open(false)
@@ -5144,11 +5194,14 @@ mod tests {
         .unwrap();
         r.load_job(&preset, &single, None).unwrap();
         let out = r.params();
-        assert_eq!(out["timeline_name"], json!(true));
-        assert_eq!(out["suffix"], json!("_v2"));
-        assert_eq!(out["subfolder"], json!("sub_a/sub_b"));
-        assert_eq!(out["no_timecode"], json!(true));
-        assert_eq!(out["start_tc"], json!("02:00:00:00"));
+        assert!(out.timeline_name);
+        assert_eq!(out.suffix.as_deref(), Some("_v2"));
+        assert_eq!(out.subfolder.as_deref(), Some("sub_a/sub_b"));
+        assert!(out.no_timecode);
+        assert_eq!(
+            out.start_tc,
+            Some(vidcut_project::time::TimeSpec::parse("02:00:00:00").unwrap())
+        );
 
         let per_clip: vidcut_project::export::ExportParams = serde_json::from_value(json!({
             "output": "renders",
@@ -5162,11 +5215,11 @@ mod tests {
         .unwrap();
         r.load_job(&preset, &per_clip, None).unwrap();
         let out = r.params();
-        assert_eq!(out["per_clip"], json!(true));
-        assert_eq!(out["timeline_effects"], json!(true));
-        assert_eq!(out["source_resolution"], json!(true));
-        assert_eq!(out["commercial"], json!(true));
-        assert_eq!(out["reel_folders"], json!(true));
+        assert!(out.per_clip);
+        assert!(out.timeline_effects);
+        assert!(out.source_resolution);
+        assert!(out.commercial);
+        assert!(out.reel_folders);
     }
 
     #[test]

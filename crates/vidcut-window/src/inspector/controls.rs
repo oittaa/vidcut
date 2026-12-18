@@ -263,10 +263,7 @@ pub(crate) struct Inspector {
     pub(super) pinned: Option<ClipId>,
     pub(super) looks: crate::inspector::looks::Looks,
     pub(super) isolation: crate::inspector::isolation::IsolationUi,
-    pub(super) models_asking: Option<(
-        crate::inspector::upscale::AskingCommand,
-        Vec<vidcut_project::catalog::Need>,
-    )>,
+    pub(super) models_asking: Option<(Box<Request>, Vec<vidcut_project::catalog::Need>)>,
     pub(super) path_settings: crate::inspector::path_settings::PathSettingsUi,
     pub(super) leveler: Option<crate::inspector::leveler::GainDrag>,
     pub(super) steady: Option<crate::inspector::stabilize::Drag>,

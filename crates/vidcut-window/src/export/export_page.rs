@@ -3,13 +3,15 @@ use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular::PENCIL_SIMPLE;
-use serde_json::json;
-use vidcut_commands::ViewerMode;
+use vidcut_commands::{
+    Envelope, ExportCommand, OneOrMany, PresetsSave, ProjectCommand, ProjectOpen, Request,
+    TimelineCommand, TimelineRef, TimelineSet, ViewerMode, ViewerSet, WindowCommand,
+};
 use vidcut_project::model::{
     ClipFilter, RenderJob, RenderJobId, RenderRange, RenderStatus, SubtitleTrackRef, TimelineId,
     TrackKind,
 };
-use vidcut_project::time::{RangeEnd, TimeSpec};
+use vidcut_project::time::{Keyword, RangeEnd, TimeSpec};
 
 use crate::bridge::JobInfo;
 use crate::export::{
@@ -24,13 +26,19 @@ impl Workspace {
     pub(crate) fn hold_timeline_viewer(&mut self) {
         if self.snap.viewer != ViewerMode::Timeline {
             self.export.viewer_before = Some(self.snap.viewer);
-            self.send("viewer.set", json!({ "mode": ViewerMode::Timeline }));
+            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                mode: Some(ViewerMode::Timeline),
+                ..Default::default()
+            })));
         }
     }
 
     pub(crate) fn free_viewer(&mut self) {
         if let Some(mode) = self.export.viewer_before.take() {
-            self.send("viewer.set", json!({ "mode": mode }));
+            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                mode: Some(mode),
+                ..Default::default()
+            })));
         }
     }
 
@@ -172,17 +180,17 @@ impl Workspace {
     pub(crate) fn export_mark(&self, is_in: bool) {
         let frame = self.snap.timeline.position;
         let per_clip = self.export.render.as_ref().is_some_and(|d| d.per_clip);
-        let (key, value) = match (per_clip, is_in) {
-            (false, true) => ("in", frame),
-            (false, false) => ("out", frame + 1),
+        let (mark_in, value) = match (per_clip, is_in) {
+            (false, true) => (true, frame),
+            (false, false) => (false, frame + 1),
             (true, _) => {
                 let Some((a, b)) = self.clip_under(frame) else {
                     return;
                 };
-                if is_in { ("in", a) } else { ("out", b) }
+                if is_in { (true, a) } else { (false, b) }
             }
         };
-        self.mark_in_out(key, value);
+        self.mark_in_out_frame(mark_in, value);
     }
 
     fn clip_under(&self, frame: i64) -> Option<(i64, i64)> {
@@ -194,20 +202,39 @@ impl Workspace {
         })
     }
 
-    pub(crate) fn mark_in_out(&self, key: &str, value: i64) {
-        self.marks_set(json!({ key: value }));
+    pub(crate) fn mark_in_out_frame(&self, is_in: bool, value: i64) {
+        let mark = Some(TimeSpec::Frames(value));
+        self.set_marks_request(TimelineCommand::MarksSet {
+            part: None,
+            mark_in: if is_in { mark.clone() } else { None },
+            out: if is_in { None } else { mark },
+            duration: None,
+        });
+    }
+
+    pub(crate) fn set_marks_request(&self, marks: TimelineCommand) {
+        if self.render_mode() == RenderRange::InOut {
+            self.send_request(Request::Timeline(marks));
+            return;
+        }
+        self.send_requests(
+            vec![
+                Request::Timeline(marks),
+                Request::Timeline(TimelineCommand::TimelineSet(TimelineSet {
+                    render: Some(RenderRange::InOut),
+                    ..Default::default()
+                })),
+            ],
+            None,
+        );
     }
 
     pub(crate) fn marks_set(&self, params: serde_json::Value) {
-        if self.render_mode() == RenderRange::InOut {
-            self.send("marks.set", params);
-            return;
+        if let Ok(env) = Envelope::from_rpc("marks.set", Some(&params.to_string()))
+            && let Request::Timeline(marks) = env.request
+        {
+            self.set_marks_request(marks);
         }
-        let commands = json!([
-            { "method": "marks.set", "params": params },
-            { "method": "timeline.set", "params": { "render": RenderRange::InOut } },
-        ]);
-        self.send("apply", json!({ "commands": commands }));
     }
 
     pub(crate) fn export_clear_marks(&self, sheet_id: &SheetId) {
@@ -218,7 +245,12 @@ impl Workspace {
         {
             return;
         }
-        self.send("timeline.set", json!({ "render": RenderRange::Entire }));
+        self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+            TimelineSet {
+                render: Some(RenderRange::Entire),
+                ..Default::default()
+            },
+        )));
     }
 
     pub(crate) fn render_range_menu(&mut self, ui: &mut egui::Ui) -> egui::Response {
@@ -250,7 +282,12 @@ impl Workspace {
             })
             .response;
         if let Some(r) = picked {
-            self.send("timeline.set", json!({ "render": r }));
+            self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                TimelineSet {
+                    render: Some(r),
+                    ..Default::default()
+                },
+            )));
             if r == RenderRange::Filtered
                 && let Some(d) = self.export.render.as_mut()
             {
@@ -338,18 +375,16 @@ impl Workspace {
                         let (desc, quick) = active_preset
                             .map(|p| (p.description.clone(), p.quick_export))
                             .unwrap_or_default();
-                        d.preset_io = Some(PresetTransfer::Updating(Ask::send(
+                        let mut save = PresetsSave::new(&d.preset);
+                        save.title = Some(title.clone());
+                        save.description = Some(desc);
+                        save.quick_export = quick;
+                        save.settings = Some(d.settings.clone());
+                        save.overwrite = true;
+                        d.preset_io = Some(PresetTransfer::Updating(Ask::send_request(
                             &self.live,
                             &ctx,
-                            "presets.save",
-                            json!({
-                                "name": d.preset,
-                                "title": title,
-                                "description": desc,
-                                "quick_export": quick,
-                                "settings": d.settings,
-                                "overwrite": true,
-                            }),
+                            Request::Project(ProjectCommand::PresetsSave(save)),
                         )));
                         ui.close();
                     }
@@ -377,7 +412,9 @@ impl Workspace {
                         .add_enabled(user, egui::Button::new("Delete Preset"))
                         .clicked()
                     {
-                        self.send("presets.delete", json!({ "name": d.preset }));
+                        self.send_request(Request::Project(ProjectCommand::PresetsDelete {
+                            name: d.preset.clone(),
+                        }));
                         self.refresh_presets(&ctx);
                         ui.close();
                     }
@@ -706,36 +743,42 @@ impl Workspace {
             None => (0, end),
         };
         let mut commands = Vec::new();
-        let command =
-            |method: &str, params: serde_json::Value| json!({ "method": method, "params": params });
         if !opened {
-            commands.push(command(
-                "timeline.open",
-                json!({ "timeline": job.timeline }),
-            ));
+            commands.push(Request::Timeline(TimelineCommand::TimelineOpen {
+                timeline: TimelineRef::Id(job.timeline),
+            }));
         }
         let entire = (source.timeline()).is_none_or(|t| t.render == RenderRange::Entire);
         let marks = source.marks(&source.open_sheet());
         if a == 0 && b == end {
             if !entire || marks.mark_in.is_some() || marks.mark_out.is_some() {
-                commands.push(command(
-                    "timeline.set",
-                    json!({ "render": RenderRange::Entire }),
-                ));
+                commands.push(Request::Timeline(TimelineCommand::TimelineSet(
+                    TimelineSet {
+                        render: Some(RenderRange::Entire),
+                        ..Default::default()
+                    },
+                )));
             }
         } else {
             if marks.mark_in != Some(a) || marks.mark_out != Some(b) {
-                commands.push(command("marks.set", json!({ "in": a, "out": b })));
+                commands.push(Request::Timeline(TimelineCommand::MarksSet {
+                    part: None,
+                    mark_in: Some(TimeSpec::Frames(a)),
+                    out: Some(TimeSpec::Frames(b)),
+                    duration: None,
+                }));
             }
             if entire {
-                commands.push(command(
-                    "timeline.set",
-                    json!({ "render": RenderRange::InOut }),
-                ));
+                commands.push(Request::Timeline(TimelineCommand::TimelineSet(
+                    TimelineSet {
+                        render: Some(RenderRange::InOut),
+                        ..Default::default()
+                    },
+                )));
             }
         }
         if !commands.is_empty() {
-            self.send("apply", json!({ "commands": commands }));
+            self.send_requests(commands, None);
         }
         self.export.editing = Some(job.id);
         self.export.selected = vec![job.id];
@@ -919,14 +962,18 @@ impl Workspace {
                     );
                     ui.separator();
                     if ui.button("Clear Rendered").clicked() {
-                        self.send("render.clear", json!({}));
+                        self.send_request(Request::Export(ExportCommand::RenderClear {
+                            all: false,
+                        }));
                         ui.close();
                     }
                     if ui
                         .add_enabled(!rendering, egui::Button::new("Clear All"))
                         .clicked()
                     {
-                        self.send("render.clear", json!({ "all": true }));
+                        self.send_request(Request::Export(ExportCommand::RenderClear {
+                            all: true,
+                        }));
                         ui.close();
                     }
                 });
@@ -1028,7 +1075,7 @@ impl Workspace {
         } else {
             None
         };
-        let mut pause_resume: Option<(&'static str, String)> = None;
+        let mut pause_resume: Option<ExportCommand> = None;
         let mut rewind_id: Option<String> = None;
         egui::Panel::bottom("render-queue-footer")
             .frame(egui::Frame::NONE)
@@ -1064,12 +1111,14 @@ impl Workspace {
                                     crate::bridge::JobState::Running
                                         if ui.button("Pause").clicked() =>
                                     {
-                                        pause_resume = Some(("jobs.pause", j.id.clone()));
+                                        pause_resume =
+                                            Some(ExportCommand::JobsPause { job: j.id.clone() });
                                     }
                                     crate::bridge::JobState::Paused
                                         if ui.button("Resume").clicked() =>
                                     {
-                                        pause_resume = Some(("jobs.resume", j.id.clone()));
+                                        pause_resume =
+                                            Some(ExportCommand::JobsResume { job: j.id.clone() });
                                     }
                                     _ => {}
                                 }
@@ -1101,11 +1150,14 @@ impl Workspace {
                     }),
                 }
             });
-        if let Some((method, id)) = pause_resume {
-            self.send(method, json!({ "job": id }));
+        if let Some(cmd) = pause_resume {
+            self.send_request(Request::Export(cmd));
         }
         if let Some(id) = rewind_id {
-            self.send("jobs.rewind", json!({ "job": id, "to": "playhead" }));
+            self.send_request(Request::Export(ExportCommand::JobsRewind {
+                job: id,
+                to: TimeSpec::Keyword(Keyword::Playhead),
+            }));
         }
         let has_others = self.export.show_all_projects && !self.export.other_queues.is_empty();
         if queue.is_empty() && !has_others {
@@ -1116,7 +1168,9 @@ impl Workspace {
         if stop {
             for j in self.snap.jobs.iter().filter(|j| self.own_render_job(j)) {
                 if j.unfinished() {
-                    self.send("jobs.cancel", json!({ "job": j.id }));
+                    self.send_request(Request::Export(ExportCommand::JobsCancel {
+                        job: j.id.clone(),
+                    }));
                 }
             }
         }
@@ -1274,8 +1328,8 @@ impl Workspace {
                             match (&live, &j.status) {
                                 (Some(k), _) => {
                                     let can_rewind = self.can_rewind_job(k);
-                                    export::job_view(ui, k, can_rewind, |method, params| {
-                                        self.send(method, params)
+                                    export::job_view(ui, k, can_rewind, |request| {
+                                        self.send_request(request)
                                     });
                                 }
                                 (None, Some(RenderStatus::Completed { seconds })) => {
@@ -1416,7 +1470,9 @@ impl Workspace {
                     self.export.selected.clear();
                 }
                 if let Some(path) = open_project {
-                    self.send("project.open", json!({ "path": path }));
+                    self.send_request(Request::Project(ProjectCommand::ProjectOpen(
+                        ProjectOpen::new(path),
+                    )));
                 }
                 if let Some((path, is_dir)) = other_reveal {
                     self.reveal_target(&path, is_dir);
@@ -1429,14 +1485,16 @@ impl Workspace {
             self.export.pick_queue_job(queue, i, keys);
         }
         if let Some((job, to)) = moved {
-            self.send("render.move", json!({ "job": job, "to": to }));
+            self.send_request(Request::Export(ExportCommand::RenderMove { job, to }));
         }
         if let Some((job, name)) = renamed {
-            self.send("render.rename", json!({ "job": job, "name": name }));
+            self.send_request(Request::Export(ExportCommand::RenderRename { job, name }));
         }
         match menu {
             Some((job, QueueAction::Remove)) => {
-                self.send("render.remove", json!({ "jobs": [job] }))
+                self.send_request(Request::Export(ExportCommand::RenderRemove {
+                    jobs: OneOrMany::Many(vec![job]),
+                }))
             }
             Some((job, QueueAction::Edit)) => self.pencil(job),
             Some((job, QueueAction::Reveal)) => {
@@ -1456,7 +1514,9 @@ impl Workspace {
                     true => self.export.selected.clone(),
                     false => vec![job],
                 };
-                self.send("render.clear_status", json!({ "jobs": jobs }));
+                self.send_request(Request::Export(ExportCommand::RenderClearStatus {
+                    jobs: Some(OneOrMany::Many(jobs)),
+                }));
             }
             None => {}
         }
@@ -1537,8 +1597,15 @@ impl Workspace {
         jobs: Option<Vec<RenderJobId>>,
         again: Option<bool>,
     ) -> QueueStep {
-        let params = json!({ "jobs": jobs, "again": again });
-        let ask = Ask::send_dry(&self.live, ctx, "render.start", params);
+        let ask = Ask::send_request_dry(
+            &self.live,
+            ctx,
+            Request::Export(ExportCommand::RenderStart {
+                jobs: jobs.clone().map(OneOrMany::Many),
+                again,
+                replace: false,
+            }),
+        );
         QueueStep::Checking { jobs, again, ask }
     }
 
@@ -1549,8 +1616,15 @@ impl Workspace {
         again: Option<bool>,
         replace: bool,
     ) -> QueueStep {
-        let params = json!({ "jobs": jobs, "again": again, "replace": replace });
-        QueueStep::Starting(Ask::send(&self.live, ctx, "render.start", params))
+        QueueStep::Starting(Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Export(ExportCommand::RenderStart {
+                jobs: jobs.map(OneOrMany::Many),
+                again,
+                replace,
+            }),
+        ))
     }
 
     fn queue_prompts(&mut self, ctx: &egui::Context) {

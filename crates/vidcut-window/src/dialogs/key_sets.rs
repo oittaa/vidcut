@@ -2,7 +2,8 @@ use std::collections::VecDeque;
 
 use eframe::egui;
 use egui_phosphor::regular as icon;
-use serde_json::{Value, json};
+use serde_json::Value;
+use vidcut_commands::{ProjectCommand, Request};
 use vidcut_settings::key_sets::{self, OWN, same};
 use vidcut_settings::shortcuts::{Bindings, Custom};
 
@@ -362,15 +363,22 @@ impl Workspace {
         }
         if !s.listed && s.listing.is_none() {
             s.listed = true;
-            s.listing = Some(Ask::send(&live, ctx, "keys.sets", json!({})));
+            s.listing = Some(Ask::send_request(
+                &live,
+                ctx,
+                Request::Project(ProjectCommand::KeysSets {}),
+            ));
         }
         if let Some((name, picked)) = s.exporting.take() {
             match picked.take() {
                 None => s.exporting = Some((name, picked)),
                 Some(None) => {}
                 Some(Some(path)) => {
-                    let params = json!({ "set": name, "path": path });
-                    s.doing = Some(Ask::send(&live, ctx, "keys.export", params));
+                    s.doing = Some(Ask::send_request(
+                        &live,
+                        ctx,
+                        Request::Project(ProjectCommand::KeysExport { set: name, path }),
+                    ));
                     s.sent = Some(Sent::Export);
                 }
             }
@@ -380,8 +388,15 @@ impl Workspace {
                 None => s.importing = Some(picked),
                 Some(None) => {}
                 Some(Some(path)) => {
-                    let params = json!({ "path": path });
-                    s.doing = Some(Ask::send(&live, ctx, "keys.import", params));
+                    s.doing = Some(Ask::send_request(
+                        &live,
+                        ctx,
+                        Request::Project(ProjectCommand::KeysImport {
+                            path,
+                            name: None,
+                            overwrite: false,
+                        }),
+                    ));
                     s.sent = Some(Sent::InForce);
                 }
             }
@@ -389,17 +404,29 @@ impl Workspace {
         let Some(want) = s.want.take() else {
             return;
         };
-        let (method, params, sent) = match want {
-            Want::Use(set) => ("keys.use", json!({ "set": set }), Sent::InForce),
+        let (request, sent) = match want {
+            Want::Use(set) => (
+                Request::Project(ProjectCommand::KeysUse { set }),
+                Sent::InForce,
+            ),
             Want::Save(name, overwrite) => {
                 let shown = s.shown(&in_force);
                 let keys = shown.changes();
-                let from = shown.set_name().unwrap_or(OWN);
-                let params =
-                    json!({ "name": name, "overwrite": overwrite, "keys": keys, "from": from });
-                ("keys.save", params, Sent::InForce)
+                let from = shown.set_name().unwrap_or(OWN).to_string();
+                (
+                    Request::Project(ProjectCommand::KeysSave {
+                        name,
+                        overwrite,
+                        keys: Some(keys),
+                        from: Some(from),
+                    }),
+                    Sent::InForce,
+                )
             }
-            Want::Delete(name) => ("keys.delete", json!({ "name": name }), Sent::Delete(name)),
+            Want::Delete(name) => (
+                Request::Project(ProjectCommand::KeysDelete { name: name.clone() }),
+                Sent::Delete(name),
+            ),
             Want::Export(name) => {
                 let file = format!("{} Keys.txt", name.replace(['/', '\\'], "-"));
                 let picked = Picked::ask(ctx, move || {
@@ -416,7 +443,7 @@ impl Workspace {
                 return;
             }
         };
-        s.doing = Some(Ask::send(&live, ctx, method, params));
+        s.doing = Some(Ask::send_request(&live, ctx, request));
         s.sent = Some(sent);
     }
 }

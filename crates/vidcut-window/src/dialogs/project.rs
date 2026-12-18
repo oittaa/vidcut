@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
-use serde_json::{Value, json};
+use vidcut_commands::{Envelope, ProjectCommand, ProjectOpen, ProjectSet, Request, TimelineFormat};
 use vidcut_project::Project;
 use vidcut_project::luts::LutList;
 use vidcut_project::model::{
@@ -212,45 +212,45 @@ impl Format {
         }
     }
 
-    pub(crate) fn own(&self) -> Option<Value> {
+    pub(crate) fn own_format(&self) -> Option<TimelineFormat> {
         let fps = self.fps()?;
-        Some(json!({
-            "fps": rate_text(fps),
-            "width": self.width,
-            "height": self.height,
-            "drop_frame": self.drop_frame(),
-            "timeline_colors": self.colors,
-            "output_colors": self.output_colors,
-            "scaling": self.scaling,
-            "resize_filter": self.resize_filter,
-        }))
+        Some(TimelineFormat {
+            fps: Some(fps),
+            width: Some(self.width),
+            height: Some(self.height),
+            drop_frame: Some(self.drop_frame()),
+            timeline_colors: Some(self.colors),
+            output_colors: Some(self.output_colors),
+            scaling: Some(self.scaling),
+            resize_filter: Some(self.resize_filter),
+        })
     }
 
-    pub(crate) fn own_changes(&self, was: &Self) -> Value {
-        let mut set = serde_json::Map::new();
+    pub(crate) fn own_format_changes(&self, was: &Self) -> TimelineFormat {
+        let mut set = TimelineFormat::default();
         if (self.width, self.height) != (was.width, was.height) {
-            set.insert("width".into(), json!(self.width));
-            set.insert("height".into(), json!(self.height));
+            set.width = Some(self.width);
+            set.height = Some(self.height);
         }
         if let Some(f) = self.fps().filter(|&f| Some(f) != was.fps()) {
-            set.insert("fps".into(), json!(rate_text(f)));
+            set.fps = Some(f);
         }
         if self.drop_frame() != was.drop_frame() {
-            set.insert("drop_frame".into(), json!(self.drop_frame()));
+            set.drop_frame = Some(self.drop_frame());
         }
         if self.colors != was.colors {
-            set.insert("timeline_colors".into(), json!(self.colors));
+            set.timeline_colors = Some(self.colors);
         }
         if self.output_colors != was.output_colors {
-            set.insert("output_colors".into(), json!(self.output_colors));
+            set.output_colors = Some(self.output_colors);
         }
         if self.scaling != was.scaling {
-            set.insert("scaling".into(), json!(self.scaling));
+            set.scaling = Some(self.scaling);
         }
         if self.resize_filter != was.resize_filter {
-            set.insert("resize_filter".into(), json!(self.resize_filter));
+            set.resize_filter = Some(self.resize_filter);
         }
-        Value::Object(set)
+        set
     }
 
     pub(crate) fn edit_scaling(&mut self, ui: &mut egui::Ui) {
@@ -737,6 +737,14 @@ impl OtioFile {
 
 pub(super) type Found = Arc<Mutex<Option<Result<OtioFile, String>>>>;
 
+#[derive(Clone, Default)]
+pub(crate) struct NewFormat {
+    fps: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    drop_frame: Option<bool>,
+}
+
 enum OpenOtio {
     Taken(OtioFile),
     SaveAs(OtioFile, Picked),
@@ -762,7 +770,7 @@ impl Workspace {
         if f.target.exists() {
             self.dialogs.project.otio = Some(OpenOtio::Taken(f));
         } else if f.ours {
-            self.open_otio(ctx, f, json!({}));
+            self.open_otio(ctx, f, NewFormat::default());
         } else {
             self.dialogs.project.new = Some(NewProject {
                 choose: false,
@@ -772,13 +780,19 @@ impl Workspace {
         }
     }
 
-    fn open_otio(&mut self, ctx: &egui::Context, f: OtioFile, format: Value) {
-        let mut params = json!({ "path": f.otio, "save_as": f.target });
-        if let (Some(p), Some(more)) = (params.as_object_mut(), format.as_object()) {
-            p.extend(more.clone());
-        }
+    fn open_otio(&mut self, ctx: &egui::Context, f: OtioFile, format: NewFormat) {
+        let mut open = ProjectOpen::new(f.otio.clone());
+        open.save_as = Some(f.target.clone());
+        open.fps = format.fps;
+        open.width = format.width;
+        open.height = format.height;
+        open.drop_frame = format.drop_frame;
         self.say(format!("Opening {}…", file_name(&f.otio)));
-        let ask = Ask::send(&self.live, ctx, "project.open", params);
+        let ask = Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Project(ProjectCommand::ProjectOpen(open)),
+        );
         self.dialogs.project.otio = Some(OpenOtio::Opening(f, ask));
     }
 
@@ -826,7 +840,9 @@ impl Workspace {
                     None => Some(OpenOtio::Taken(f)),
                     Some(None) => None,
                     Some(Some(true)) => {
-                        self.send("project.open", json!({ "path": f.target }));
+                        self.send_request(Request::Project(ProjectCommand::ProjectOpen(
+                            ProjectOpen::new(f.target),
+                        )));
                         None
                     }
                     Some(Some(false)) => {
@@ -931,17 +947,14 @@ impl Workspace {
                     if ui.add_enabled(ok, egui::Button::new(button)).clicked() {
                         let format = if new.choose {
                             let fps = new.format.fps().expect("checked");
-                            let mut format = json!({
-                                "fps": rate_text(fps),
-                                "width": new.format.width,
-                                "height": new.format.height,
-                            });
-                            if new.format.drop_frame() {
-                                format["drop_frame"] = json!(true);
+                            NewFormat {
+                                fps: Some(rate_text(fps)),
+                                width: Some(new.format.width),
+                                height: Some(new.format.height),
+                                drop_frame: new.format.drop_frame().then_some(true),
                             }
-                            format
                         } else {
-                            json!({})
+                            NewFormat::default()
                         };
                         create = Some(format);
                     }
@@ -1007,7 +1020,7 @@ impl Workspace {
                     let changes = changes(&format, &was);
                     let ok = format.fps().is_some()
                         && format.layers.iter().all(|n| !n.trim().is_empty())
-                        && changes.as_object().is_some_and(|c| !c.is_empty());
+                        && changes != ProjectSet::default();
                     if ui.add_enabled(ok, egui::Button::new("Apply")).clicked() {
                         apply = Some(changes);
                     }
@@ -1023,7 +1036,10 @@ impl Workspace {
             None => {}
         }
         if let Some(changes) = apply {
-            self.send_asking(sheet_id, "project.set", changes);
+            self.send_asking_request(
+                sheet_id,
+                Request::Project(ProjectCommand::ProjectSet(changes)),
+            );
         } else if open && !cancel {
             self.dialogs.project.settings = Some((format, was));
         }
@@ -1049,14 +1065,16 @@ impl Workspace {
                 ui.label(RichText::new("Recent").color(theme::colors().text_dim));
                 for p in self.dialogs.recent.clone() {
                     if ui.link(p.display().to_string()).clicked() {
-                        self.send("project.open", json!({ "path": p }));
+                        self.send_request(Request::Project(ProjectCommand::ProjectOpen(
+                            ProjectOpen::new(p),
+                        )));
                     }
                 }
             }
         });
     }
 
-    pub(crate) fn pick_project(&self, ctx: &egui::Context, new: Option<Value>) {
+    pub(crate) fn pick_project(&self, ctx: &egui::Context, new: Option<NewFormat>) {
         use crate::folders::Kind;
         let (live, dialogs, folders) = (
             self.live.clone(),
@@ -1091,19 +1109,26 @@ impl Workspace {
                     *found.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
                     ctx.request_repaint();
                 } else if let Some(mut path) = path {
-                    let mut params = json!({ "path": path });
-                    if let Some(format) = new {
+                    let open = if let Some(format) = new {
                         let force = path.extension().is_some();
                         if path.extension().is_none() {
                             path.set_extension("vidcut");
                         }
-                        params = json!({ "path": path, "create": true, "force": force });
-                        if let (Some(p), Some(f)) = (params.as_object_mut(), format.as_object()) {
-                            p.extend(f.clone());
-                        }
-                    }
+                        let mut open = ProjectOpen::new(path.clone());
+                        open.create = true;
+                        open.force = force;
+                        open.fps = format.fps;
+                        open.width = format.width;
+                        open.height = format.height;
+                        open.drop_frame = format.drop_frame;
+                        open
+                    } else {
+                        ProjectOpen::new(path.clone())
+                    };
                     folders.remember(Kind::Projects, &path);
-                    live.request("project.open", params);
+                    live.send(Envelope::new(Request::Project(
+                        ProjectCommand::ProjectOpen(open),
+                    )));
                 }
             },
         );
@@ -1116,90 +1141,81 @@ fn version_fields(names: &[String]) -> Vec<String> {
     out
 }
 
-fn changes(now: &Format, was: &Format) -> Value {
-    let mut set = serde_json::Map::new();
+fn changes(now: &Format, was: &Format) -> ProjectSet {
+    let mut set = ProjectSet::default();
     if (now.width, now.height) != (was.width, was.height) {
-        set.insert("width".into(), json!(now.width));
-        set.insert("height".into(), json!(now.height));
+        set.width = Some(now.width);
+        set.height = Some(now.height);
     }
     if let Some(f) = now.fps().filter(|&f| Some(f) != was.fps()) {
-        set.insert("fps".into(), json!(f.to_string()));
+        set.fps = Some(f);
     }
     if now.drop_frame() != was.drop_frame() {
-        set.insert("drop_frame".into(), json!(now.drop_frame()));
+        set.drop_frame = Some(now.drop_frame());
     }
     if now.colors != was.colors {
-        set.insert("timeline_colors".into(), json!(now.colors));
+        set.timeline_colors = Some(now.colors);
     }
     if now.output_colors != was.output_colors {
-        set.insert("output_colors".into(), json!(now.output_colors));
+        set.output_colors = Some(now.output_colors);
     }
     if now.scaling != was.scaling {
-        set.insert("scaling".into(), json!(now.scaling));
+        set.scaling = Some(now.scaling);
     }
     if now.resize_filter != was.resize_filter {
-        set.insert("resize_filter".into(), json!(now.resize_filter));
+        set.resize_filter = Some(now.resize_filter);
     }
     if now.retime != was.retime {
-        set.insert("retime".into(), json!(now.retime));
+        set.retime = Some(now.retime);
     }
     if now.upscaler != was.upscaler {
-        set.insert("upscaler".into(), json!(now.upscaler));
+        set.upscaler = Some(now.upscaler);
     }
     if now.input_lut != was.input_lut {
-        let path = now.input_lut.clone().unwrap_or_default();
-        set.insert("input_lut".into(), json!(path));
+        set.input_lut = Some(now.input_lut.clone().unwrap_or_default());
     }
     if now.output_lut != was.output_lut {
-        let path = now.output_lut.clone().unwrap_or_default();
-        set.insert("output_lut".into(), json!(path));
+        set.output_lut = Some(now.output_lut.clone().unwrap_or_default());
     }
     if now.video_monitor_lut != was.video_monitor_lut {
-        let path = now.video_monitor_lut.clone().unwrap_or_default();
-        set.insert("video_monitor_lut".into(), json!(path));
+        set.video_monitor_lut = Some(now.video_monitor_lut.clone().unwrap_or_default());
     }
-    let monitors = [
-        (
-            (&now.color_viewer_lut, &was.color_viewer_lut),
-            ("color_viewer_lut", "color_viewer_follows"),
-        ),
-        (
-            (&now.scopes_lut, &was.scopes_lut),
-            ("scopes_lut", "scopes_follow"),
-        ),
-    ];
-    for ((now, was), (lut, follows)) in monitors {
-        if now == was {
-            continue;
+    if now.color_viewer_lut != was.color_viewer_lut {
+        match &now.color_viewer_lut {
+            MonitorLut::VideoMonitor => set.color_viewer_follows = true,
+            MonitorLut::None => set.color_viewer_lut = Some(PathBuf::new()),
+            MonitorLut::File(path) => set.color_viewer_lut = Some(path.clone()),
         }
-        match now {
-            MonitorLut::VideoMonitor => set.insert(follows.into(), json!(true)),
-            MonitorLut::None => set.insert(lut.into(), json!("")),
-            MonitorLut::File(path) => set.insert(lut.into(), json!(path)),
-        };
+    }
+    if now.scopes_lut != was.scopes_lut {
+        match &now.scopes_lut {
+            MonitorLut::VideoMonitor => set.scopes_follow = true,
+            MonitorLut::None => set.scopes_lut = Some(PathBuf::new()),
+            MonitorLut::File(path) => set.scopes_lut = Some(path.clone()),
+        }
     }
     if now.dynamics != was.dynamics {
-        set.insert("dynamics_profile".into(), json!(now.dynamics));
+        set.dynamics_profile = Some(now.dynamics);
     }
     if now.layers != was.layers {
-        set.insert("node_stack_layers".into(), json!(now.layers));
+        set.node_stack_layers = Some(now.layers.clone());
     }
     if now.target_loudness != was.target_loudness {
-        set.insert("target_loudness".into(), json!(now.target_loudness));
+        set.target_loudness = Some(now.target_loudness);
     }
     if now.loudness_scale != was.loudness_scale {
-        set.insert("loudness_scale".into(), json!(now.loudness_scale));
+        set.loudness_scale = Some(now.loudness_scale);
     }
     if now.version_names != was.version_names {
-        set.insert("version_names".into(), json!(now.version_names));
+        set.version_names = Some(now.version_names.clone());
     }
     if now.remote_versions != was.remote_versions {
-        set.insert("remote_versions".into(), json!(now.remote_versions));
+        set.remote_versions = Some(now.remote_versions);
     }
     if now.camera_raw != was.camera_raw {
-        set.insert("camera_raw".into(), json!(now.camera_raw.whole()));
+        set.camera_raw = Some(Box::new(now.camera_raw.whole()));
     }
-    Value::Object(set)
+    set
 }
 
 impl crate::dialogs::DialogsUi {
