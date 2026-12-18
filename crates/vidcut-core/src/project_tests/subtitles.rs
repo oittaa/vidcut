@@ -2,7 +2,7 @@ use crate::test_support::Fixture;
 use serde_json::json;
 use std::path::Path;
 use vidcut_edit::ops::subtitles::import;
-use vidcut_project::subtitles::parse;
+use vidcut_interop::subtitles::parse;
 
 #[test]
 fn importing_srtx_sets_each_cues_speaker() {

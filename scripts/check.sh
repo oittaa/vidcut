@@ -214,7 +214,7 @@ dep_err=$(
       may["vidcut-ai"] = "base|log|system|project|plan|media" # plan: step 25
       may["vidcut-draw"] = "base|log|system|project|plan|media"
       may["vidcut-play"] = "base|log|system|project|plan|media|ai|draw" # ai, draw: steps 24, 25
-      may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: steps 18, 26
+      may["vidcut-window"] = "base|log|project|settings|commands|bridge|system|interop" # system: steps 18, 26; interop: step 11 PR 8
       may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|core|interop|media|ai|draw|play" # core: step 15
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
       no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal|toml"

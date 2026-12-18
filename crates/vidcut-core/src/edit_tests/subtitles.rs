@@ -9,7 +9,7 @@ const TC: &str = "1\n01:00:01,000 --> 01:00:02,000\nT1\n\n2\n01:00:03,000 --> 01
 const MIXED: &str = "1\n00:59:58,000 --> 00:59:59,000\nM1\n\n2\n01:00:03,000 --> 01:00:04,000\nM2\n\n3\n01:00:05,000 --> 01:00:06,000\nM3\n";
 
 fn read(text: &str) -> Read {
-    vidcut_project::subtitles::parse(text.as_bytes(), std::path::Path::new("t.srt"))
+    vidcut_interop::subtitles::parse(text.as_bytes(), std::path::Path::new("t.srt"))
         .unwrap()
         .0
 }

@@ -52,7 +52,7 @@ fn zeros_at(bytes: &[u8], odd: bool) -> usize {
         .count()
 }
 
-pub(crate) fn decode(bytes: &[u8]) -> (String, Encoding) {
+pub fn decode(bytes: &[u8]) -> (String, Encoding) {
     let (text, encoding) = if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         (String::from_utf8_lossy(rest).into_owned(), Encoding::Utf8)
     } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
@@ -126,7 +126,7 @@ const NAMED: &[(&str, &str)] = &[
     ("orange", "#ffa500"),
 ];
 
-pub(crate) const PALETTE: &[(&str, &str)] = &[
+pub const PALETTE: &[(&str, &str)] = &[
     ("white", "#ffffff"),
     ("lime", "#00ff00"),
     ("cyan", "#00ffff"),
@@ -209,7 +209,7 @@ impl Tag {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Dialect {
+pub enum Dialect {
     Srt,
     Vtt,
 }
@@ -263,7 +263,7 @@ fn ass_place(block: &str) -> Option<Place> {
     }
 }
 
-pub(crate) fn voice(raw: &str) -> Option<String> {
+pub fn voice(raw: &str) -> Option<String> {
     let mut rest = raw;
     while let Some(at) = rest.find('<') {
         rest = &rest[at..];
@@ -283,7 +283,7 @@ pub(crate) fn voice(raw: &str) -> Option<String> {
     None
 }
 
-pub(crate) fn markup(
+pub fn markup(
     raw: &str,
     dialect: Dialect,
     classes: &[(String, String)],
@@ -385,7 +385,7 @@ pub(crate) fn markup(
     (render(&balance(tokens)), place)
 }
 
-pub(crate) fn balance(tokens: Vec<Token>) -> Vec<Token> {
+pub fn balance(tokens: Vec<Token>) -> Vec<Token> {
     let mut out = Vec::new();
     let mut open: Vec<Tag> = Vec::new();
     for t in tokens {
@@ -426,7 +426,7 @@ pub(crate) fn balance(tokens: Vec<Token>) -> Vec<Token> {
     cleaned
 }
 
-pub(crate) fn render(tokens: &[Token]) -> String {
+pub fn render(tokens: &[Token]) -> String {
     let mut s = String::new();
     for t in tokens {
         match t {
@@ -488,7 +488,7 @@ pub fn plain(text: &str) -> String {
         .collect()
 }
 
-pub(crate) fn clean(text: &str) -> String {
+pub fn clean(text: &str) -> String {
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     let first = lines.iter().position(|l| !l.trim().is_empty());
     let last = lines.iter().rposition(|l| !l.trim().is_empty());
@@ -498,7 +498,7 @@ pub(crate) fn clean(text: &str) -> String {
     }
 }
 
-pub(crate) fn escape_xml(s: &str) -> String {
+pub fn escape_xml(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {

@@ -4,13 +4,14 @@ use crate::test_support::Fixture;
 use vidcut_edit::ops::subtitles::{
     TrackProps, add_cue, add_track, set_style, set_track, set_word_style,
 };
+use vidcut_interop::subtitles::{Writing, write};
 use vidcut_project::lookup::subtitles::checked_style;
 use vidcut_project::model::{
     LetterCase, Place, Project, Settings, SubtitleAlign, SubtitleBackground, SubtitleOutline,
     SubtitleStyle,
 };
 use vidcut_project::speech::SubtitleFormat;
-use vidcut_project::subtitles::{Timed, Writing, write};
+use vidcut_project::subtitles::Timed;
 
 fn style() -> SubtitleStyle {
     SubtitleStyle {
@@ -170,7 +171,7 @@ fn an_imsc1_file_writes_the_track_style() {
             word_styles: Vec::new(),
         }],
         SubtitleFormat::Ttml,
-        &vidcut_project::subtitles::Writing {
+        &vidcut_interop::subtitles::Writing {
             language: Some("en"),
             frame_rate: Some(25.0),
             positions: true,
@@ -250,7 +251,7 @@ fn a_styled_file_keeps_each_cues_place() {
             },
         ],
         SubtitleFormat::Ttml,
-        &vidcut_project::subtitles::Writing {
+        &vidcut_interop::subtitles::Writing {
             language: Some("en"),
             frame_rate: Some(25.0),
             positions: true,
@@ -260,7 +261,7 @@ fn a_styled_file_keeps_each_cues_place() {
     )
     .text;
     let (read, _, _) =
-        vidcut_project::subtitles::parse(text.as_bytes(), std::path::Path::new("cues.ttml"))
+        vidcut_interop::subtitles::parse(text.as_bytes(), std::path::Path::new("cues.ttml"))
             .unwrap();
     assert_eq!(
         read.cues.iter().map(|c| c.place).collect::<Vec<_>>(),

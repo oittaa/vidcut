@@ -5547,6 +5547,7 @@ name = "vidcut-interop"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "tempfile",
@@ -5707,6 +5708,7 @@ dependencies = [
  "vidcut-bridge",
  "vidcut-commands",
  "vidcut-engine",
+ "vidcut-interop",
  "vidcut-log",
  "vidcut-project",
  "vidcut-settings",

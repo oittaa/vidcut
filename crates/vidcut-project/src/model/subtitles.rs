@@ -256,7 +256,7 @@ pub struct TextStroke {
 impl TextStroke {
     pub const MOST: f64 = 16.0;
 
-    pub(crate) fn past_letter(&self) -> f64 {
+    pub fn past_letter(&self) -> f64 {
         self.width / 2.0
     }
 }
@@ -373,7 +373,7 @@ impl SubtitleStyle {
         (opacity > 0.0).then_some((ink, opacity))
     }
 
-    pub(crate) fn inset(&self) -> f64 {
+    pub fn inset(&self) -> f64 {
         self.margin.unwrap_or(0.05)
     }
 
@@ -381,7 +381,7 @@ impl SubtitleStyle {
         (picture_width * (1.0 - 2.0 * self.inset())).max(self.text_fraction() * picture_height)
     }
 
-    pub(crate) fn anchor(&self, place: Place) -> (f64, f64) {
+    pub fn anchor(&self, place: Place) -> (f64, f64) {
         let (at, above) = match (self.margin, place) {
             (Some(m), Place::Top) => (m, 0.0),
             (Some(m), Place::Bottom) => (1.0 - m, 1.0),
@@ -392,7 +392,7 @@ impl SubtitleStyle {
         (at, self.anchor.map_or(above, |a| a.fractions()[1]))
     }
 
-    pub(crate) fn anchor_across(&self) -> f64 {
+    pub fn anchor_across(&self) -> f64 {
         self.anchor.map_or(0.5, |a| a.fractions()[0])
     }
 

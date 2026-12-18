@@ -1,7 +1,8 @@
+use vidcut_interop::subtitles::{Writing, write};
 use vidcut_project::lookup::subtitles::checked_style;
 use vidcut_project::model::{LetterCase, Place, SubtitleStyle, SubtitleWords, WordsShow};
 use vidcut_project::speech::SubtitleFormat;
-use vidcut_project::subtitles::{Piece, Timed, Writing, shown, write};
+use vidcut_project::subtitles::{Piece, Timed, shown};
 
 const TEXT: &str = "one two three";
 const WORDS: [i64; 3] = [0, 10, 20];

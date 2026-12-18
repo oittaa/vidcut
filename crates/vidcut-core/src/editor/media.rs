@@ -227,7 +227,7 @@ pub(super) fn add_folder(
             continue;
         }
         if !vidcut_project::folder::is_media(file)
-            && !vidcut_project::subtitles::is_file(file)
+            && !vidcut_interop::subtitles::is_file(file)
             && !vidcut_project::folder::is_font(file)
         {
             out.skip(file, vidcut_project::folder::NOT_MEDIA);

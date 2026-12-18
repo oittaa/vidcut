@@ -1,6 +1,6 @@
-use super::{Read, Timed, clock};
-use crate::cue_text::{self as text, Dialect};
-use crate::model::{Place, SubtitleStyle};
+use vidcut_project::cue_text::{self as text, Dialect};
+use vidcut_project::model::{Place, SubtitleStyle};
+use vidcut_project::subtitles::{Read, Timed, ass_tag, clock, marked};
 
 pub(crate) fn time(s: &str) -> Option<f64> {
     let s = s.trim();
@@ -167,7 +167,7 @@ pub(crate) fn write(cues: &[Timed], positions: bool, style: &SubtitleStyle) -> S
     for (n, c) in cues.iter().enumerate() {
         let look = style.for_cue(c.style.as_ref());
         let prefix = match positions {
-            true => super::ass_tag(c.place).unwrap_or(""),
+            true => ass_tag(c.place).unwrap_or(""),
             false => "",
         };
         out.push_str(&format!(
@@ -175,7 +175,7 @@ pub(crate) fn write(cues: &[Timed], positions: bool, style: &SubtitleStyle) -> S
             n + 1,
             clock(c.start, ','),
             clock(c.end, ','),
-            super::marked(&c.text, &look, &c.word_styles).replace('\n', "\r\n")
+            marked(&c.text, &look, &c.word_styles).replace('\n', "\r\n")
         ));
     }
     out

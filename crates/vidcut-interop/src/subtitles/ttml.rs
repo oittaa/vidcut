@@ -2,11 +2,10 @@ use std::collections::HashMap;
 
 use roxmltree::{Document, Node, ParsingOptions};
 
-use super::{Read, Timed, clock};
-use crate::cue_text::{self as text, Tag, Token, escape_xml};
-use crate::model::hex;
-use crate::model::{Place, SubtitleAlign, SubtitleStyle, Title, TitleAnchor};
 use vidcut_base::error::{Error, Result};
+use vidcut_project::cue_text::{self as text, Tag, Token, escape_xml};
+use vidcut_project::model::{Place, SubtitleAlign, SubtitleStyle, Title, TitleAnchor, hex};
+use vidcut_project::subtitles::{Read, Timed, cased, cased_markup, clock, close, parts};
 
 const TTP: &str = "http://www.w3.org/ns/ttml#parameter";
 const TTS: &str = "http://www.w3.org/ns/ttml#styling";
@@ -235,7 +234,7 @@ impl<'a> Sheet<'a> {
         };
         let (width, height) = (size(0), size(1));
         let middle = [left + width / 2.0, top + height / 2.0].map(|v| v / 100.0);
-        if super::close(middle, SubtitleStyle::default().usual_position(place)) {
+        if close(middle, SubtitleStyle::default().usual_position(place)) {
             return None;
         }
         let down = match attr("displayAlign") {
@@ -602,12 +601,12 @@ fn word_open(cue: &SubtitleStyle, word: &SubtitleStyle) -> String {
 
 fn styled_body(text: &str, cue: &SubtitleStyle, words: &[Option<SubtitleStyle>]) -> String {
     if words.iter().all(|s| s.is_none()) {
-        return paragraph(&super::cased_markup(text, cue.case));
+        return paragraph(&cased_markup(text, cue.case));
     }
     let mut out = String::new();
     let mut open = false;
     let mut current = None;
-    for (piece, word) in super::parts(text) {
+    for (piece, word) in parts(text) {
         let over = word.and_then(|i| words.get(i)).and_then(|s| s.as_ref());
         if word != current {
             if open {
@@ -621,7 +620,7 @@ fn styled_body(text: &str, cue: &SubtitleStyle, words: &[Option<SubtitleStyle>])
             }
         }
         let case = over.and_then(|s| s.case).or(cue.case);
-        out.push_str(&escape_xml(&super::cased(&piece.text, case)));
+        out.push_str(&escape_xml(&cased(&piece.text, case)));
     }
     if open {
         out.push_str("</span>");

@@ -338,7 +338,7 @@ pub(crate) fn timeline(
         return Err(Error::invalid("nothing to export: the range is empty"));
     }
     let sub_ids = resolve_subtitle_ids(p, sheet_id, params.subtitles.as_deref())?;
-    let subtitles = vidcut_project::subtitles::beside(
+    let subtitles = vidcut_interop::subtitles::beside(
         p,
         sheet_id,
         &params.output,
@@ -442,7 +442,7 @@ pub(crate) fn timeline(
 }
 
 pub(crate) fn refuse_existing(
-    files: &[vidcut_project::subtitles::Beside],
+    files: &[vidcut_interop::subtitles::Beside],
     overwrite: bool,
 ) -> Result<()> {
     match files.iter().find(|f| f.path.exists()) {
@@ -454,7 +454,7 @@ pub(crate) fn refuse_existing(
     }
 }
 
-pub(crate) fn subtitle_files(files: &[vidcut_project::subtitles::Beside]) -> Value {
+pub(crate) fn subtitle_files(files: &[vidcut_interop::subtitles::Beside]) -> Value {
     json!(
         files
             .iter()
@@ -469,7 +469,7 @@ pub(crate) fn subtitle_files(files: &[vidcut_project::subtitles::Beside]) -> Val
     )
 }
 
-pub(crate) fn subtitle_notes(files: &[vidcut_project::subtitles::Beside]) -> Vec<Value> {
+pub(crate) fn subtitle_notes(files: &[vidcut_interop::subtitles::Beside]) -> Vec<Value> {
     files
         .iter()
         .flat_map(|f| {
@@ -484,7 +484,7 @@ pub(crate) fn subtitle_notes(files: &[vidcut_project::subtitles::Beside]) -> Vec
         .collect()
 }
 
-pub(crate) fn write_subtitles(files: &[vidcut_project::subtitles::Beside]) -> Result<()> {
+pub(crate) fn write_subtitles(files: &[vidcut_interop::subtitles::Beside]) -> Result<()> {
     for f in files {
         vidcut_system::temp::write(&f.path, f.text.as_bytes())
             .map_err(|e| Error::usage(format!("{}: {e}", f.path.display())))?;
@@ -510,7 +510,7 @@ pub(crate) fn subtitles_beside(
     sheet_id: &SheetId,
     prepared: &Prepared,
     params: &ExportParams,
-) -> Result<Vec<vidcut_project::subtitles::Beside>> {
+) -> Result<Vec<vidcut_interop::subtitles::Beside>> {
     let mut all = Vec::new();
     if params
         .subtitles_as
@@ -520,7 +520,7 @@ pub(crate) fn subtitles_beside(
     }
     let sub_ids = resolve_subtitle_ids(p, sheet_id, params.subtitles.as_deref())?;
     for o in &prepared.outputs {
-        all.extend(vidcut_project::subtitles::beside(
+        all.extend(vidcut_interop::subtitles::beside(
             p,
             sheet_id,
             &o.path,
