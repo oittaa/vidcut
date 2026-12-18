@@ -265,7 +265,10 @@ impl Live {
                             rev: self.project.as_ref().map_or(0, |p| p.project().rev),
                             result: vidcut_commands::Answer::Project(
                                 vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
-                                    vidcut_commands::ProjectOpenAnswer::State(self.state_json()),
+                                    vidcut_commands::ProjectOpenAnswer::State {
+                                        state: self.state_json(),
+                                        warnings: Vec::new(),
+                                    },
                                 )),
                             ),
                             ..Response::default()

@@ -1663,6 +1663,10 @@ impl Live {
                         Some(retimed),
                     )) => (retimed.dropped_clips, retimed.dropped_transitions),
                     vidcut_commands::Answer::Timeline(_) => return,
+                    vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::Set(
+                        Some(retimed),
+                    )) => (retimed.dropped_clips, retimed.dropped_transitions),
+                    vidcut_commands::Answer::Project(_) => return,
                     _ => (
                         v["dropped_clips"].as_u64().unwrap_or(0) as usize,
                         v["dropped_transitions"].as_u64().unwrap_or(0) as usize,

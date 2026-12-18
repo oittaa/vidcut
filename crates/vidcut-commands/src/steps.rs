@@ -912,34 +912,46 @@ fn transitions(
         .map(|x| (x.id, x))
 }
 
-pub fn span_track_name(p: &Project, track: AnyTrackId) -> String {
-    let sheet_id = p.open_sheet();
-    match track {
-        AnyTrackId::Track(id) => p
-            .tracks(&sheet_id)
-            .place_of(id)
-            .unwrap_or_else(|| id.to_string()),
+fn lookup_track_name(p: &Project, track: AnyTrackId) -> Option<String> {
+    let find_in = |sheet_id: &SheetId| match track {
+        AnyTrackId::Track(id) => p.tracks(sheet_id).place_of(id),
         AnyTrackId::Subtitle(id) => p
-            .subtitles(&sheet_id)
+            .subtitles(sheet_id)
             .iter()
             .position(|t| t.id == id)
-            .map(SubtitleTrack::place)
-            .unwrap_or_else(|| id.to_string()),
+            .map(SubtitleTrack::place),
+    };
+    let open = p.open_sheet();
+    if let Some(name) = find_in(&open) {
+        return Some(name);
     }
+    p.timelines
+        .iter()
+        .map(|t| SheetId::Timeline(t.id))
+        .chain(p.compounds.iter().map(|c| SheetId::Compound(c.id)))
+        .filter(|s| *s != open)
+        .find_map(|s| find_in(&s))
+}
+
+pub fn span_track_name(p: &Project, track: AnyTrackId) -> String {
+    lookup_track_name(p, track).unwrap_or_else(|| track.to_string())
 }
 
 pub fn note_span_tracks(p: &Project, names: &mut crate::TrackNames, spans: &[Span]) {
-    let sheet_id = p.open_sheet();
     for s in spans {
         match s.track {
             Some(AnyTrackId::Track(id)) => {
-                if let Some(name) = p.tracks(&sheet_id).place_of(id) {
+                if !names.tracks.contains_key(&id)
+                    && let Some(name) = lookup_track_name(p, AnyTrackId::Track(id))
+                {
                     names.tracks.insert(id, name);
                 }
             }
             Some(AnyTrackId::Subtitle(id)) => {
-                if let Some(pos) = p.subtitles(&sheet_id).iter().position(|t| t.id == id) {
-                    names.subtitles.insert(id, SubtitleTrack::place(pos));
+                if !names.subtitles.contains_key(&id)
+                    && let Some(name) = lookup_track_name(p, AnyTrackId::Subtitle(id))
+                {
+                    names.subtitles.insert(id, name);
                 }
             }
             None => {}

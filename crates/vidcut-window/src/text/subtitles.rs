@@ -1308,6 +1308,14 @@ impl Workspace {
                         vidcut_commands::Answer::Subtitles(
                             vidcut_commands::SubtitlesAnswer::Add(a),
                         ) => Some(a.cue),
+                        vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::Apply(a),
+                        ) => a.results.first().and_then(|entry| match &entry.result {
+                            vidcut_commands::Answer::Subtitles(
+                                vidcut_commands::SubtitlesAnswer::Add(add),
+                            ) => Some(add.cue),
+                            _ => None,
+                        }),
                         vidcut_commands::Answer::Json(v) => {
                             v["results"][0]["cue"].as_str().and_then(|text| {
                                 self.live.snapshot().project().and_then(|p| {

@@ -27,11 +27,11 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
             let verb = if r.dry_run { "would create" } else { "created" };
             println!("{verb} {}", c.project.display());
             for w in &c.warnings {
-                eprintln!("vidcut: warning: {w}");
+                println!("  warning: {w}");
             }
         }
         ProjectAnswer::ProjectOpen(open) => match &**open {
-            ProjectOpenAnswer::State(v) => println!("{}", state_line(v)),
+            ProjectOpenAnswer::State { state, .. } => println!("{}", state_line(state)),
             ProjectOpenAnswer::Created(c) => pretty(&serde_json::to_value(c).unwrap_or_default()),
         },
         ProjectAnswer::Apply(_)
@@ -232,6 +232,9 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
                 .collect();
             let width = |c: usize| rows.iter().map(|r| r[c].len()).max().unwrap_or(0);
             let (w0, w1) = (width(0), width(1));
+            if rows.is_empty() {
+                println!("no GPU decoder here");
+            }
             for [decoder, codec, ok] in &rows {
                 println!("{decoder:<w0$}  {codec:<w1$}  {ok}");
             }

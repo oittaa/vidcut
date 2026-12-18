@@ -970,6 +970,7 @@ impl Editor {
             .map(|[before, after]| if undo { before } else { after });
         let mut track_names = TrackNames::default();
         vidcut_commands::steps::note_span_tracks(&project, &mut track_names, &spans);
+        vidcut_commands::steps::note_span_tracks(&self.project, &mut track_names, &spans);
         let result = Answer::Project(if undo {
             vidcut_commands::ProjectAnswer::HistoryUndo(Box::new(
                 vidcut_commands::HistoryUndoAnswer {

@@ -704,7 +704,12 @@ pub struct ApplyAnswer {
 #[serde(untagged)]
 pub enum ProjectOpenAnswer {
     Created(Box<ProjectCreateAnswer>),
-    State(Value),
+    State {
+        #[serde(flatten)]
+        state: Value,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -904,7 +909,7 @@ impl ProjectAnswer {
             Self::Create(a) => &a.warnings,
             Self::ProjectOpen(open) => match &**open {
                 ProjectOpenAnswer::Created(a) => &a.warnings,
-                ProjectOpenAnswer::State(_) => &[],
+                ProjectOpenAnswer::State { warnings, .. } => warnings,
             },
             _ => &[],
         }
