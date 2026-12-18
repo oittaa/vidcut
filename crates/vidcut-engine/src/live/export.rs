@@ -1602,13 +1602,20 @@ impl Live {
             return;
         }
         let v = r.result.as_json();
-        let count = |key: &str| v[key].as_array().map_or(0, Vec::len);
         let text = match &job.request {
-            Request::Edit(EditCommand::EditDetectSceneCuts { .. }) => match count("cuts") {
-                0 => "Detect Scene Cuts: no shot changes in the selected clips".to_string(),
-                1 => "Detect Scene Cuts: split at 1 shot change".to_string(),
-                n => format!("Detect Scene Cuts: split at {n} shot changes"),
-            },
+            Request::Edit(EditCommand::EditDetectSceneCuts { .. }) => {
+                let vidcut_commands::Answer::Edit(
+                    vidcut_commands::EditAnswer::EditDetectSceneCuts(a),
+                ) = &r.result
+                else {
+                    return;
+                };
+                match a.cuts.len() {
+                    0 => "Detect Scene Cuts: no shot changes in the selected clips".to_string(),
+                    1 => "Detect Scene Cuts: split at 1 shot change".to_string(),
+                    n => format!("Detect Scene Cuts: split at {n} shot changes"),
+                }
+            }
             Request::Picture(PictureCommand::MotionFind { .. }) => {
                 let vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::MotionFind(a)) =
                     &r.result
@@ -1707,17 +1714,25 @@ impl Live {
                 }
                 format!("Frame Rate: removed {}", gone.join(" and "))
             }
-            Request::Edit(EditCommand::EditRippleDeleteSilence { .. }) => match count("removed") {
-                0 => "Ripple Delete Silence: no silences in the selected clips".to_string(),
-                n => {
-                    let secs = v["frames"].as_f64().unwrap_or(0.0)
-                        / self
-                            .project
-                            .as_ref()
-                            .map_or(1.0, |p| p.project().fps().as_f64());
-                    format!("Ripple Delete Silence: cut {n} silence(s), {secs:.1} s")
+            Request::Edit(EditCommand::EditRippleDeleteSilence { .. }) => {
+                let vidcut_commands::Answer::Edit(
+                    vidcut_commands::EditAnswer::EditRippleDeleteSilence(a),
+                ) = &r.result
+                else {
+                    return;
+                };
+                match a.removed.len() {
+                    0 => "Ripple Delete Silence: no silences in the selected clips".to_string(),
+                    n => {
+                        let secs = a.frames as f64
+                            / self
+                                .project
+                                .as_ref()
+                                .map_or(1.0, |p| p.project().fps().as_f64());
+                        format!("Ripple Delete Silence: cut {n} silence(s), {secs:.1} s")
+                    }
                 }
-            },
+            }
             _ => return,
         };
         self.notice(text, false);

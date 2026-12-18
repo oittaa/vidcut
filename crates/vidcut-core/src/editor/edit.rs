@@ -227,7 +227,7 @@ pub(super) fn edited(
         return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
     if let Some(res) = super::edit_cmd::try_edit(p, sheet_id, request, env, playhead, dry_run) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Edit(a), n));
     }
     if let Some(res) = super::picture::try_edit(p, sheet_id, request, env, playhead) {
         return res.map(|(a, n)| (Answer::Picture(a), n));

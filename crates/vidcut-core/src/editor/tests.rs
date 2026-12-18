@@ -216,7 +216,10 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
     .unwrap();
     let copied = f.editor.apply(copy, &f.env, None).unwrap();
     assert_eq!(
-        copied.result.as_json()["clips"].as_array().unwrap().len(),
+        copied.result_public_json()["clips"]
+            .as_array()
+            .unwrap()
+            .len(),
         2
     );
     assert_eq!(f.editor.project().open_id(), Some(t1));
@@ -304,7 +307,12 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
         "params": { "clips": [c] }
     }))
     .unwrap();
-    let mut clips = f.editor.apply(copy, &f.env, None).unwrap().result.as_json()["clips"].clone();
+    let mut clips = f
+        .editor
+        .apply(copy, &f.env, None)
+        .unwrap()
+        .result_public_json()["clips"]
+        .clone();
     clips[0]["track"] = json!("V2");
     let paste = Envelope::from_json(json!({
         "method": "edit.paste",
@@ -317,7 +325,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     }))
     .unwrap();
     let pasted = f.editor.apply(paste, &f.env, None).unwrap();
-    let id = ClipId::deserialize(&pasted.result.as_json()["clips"][0]).unwrap();
+    let id = ClipId::deserialize(&pasted.result_public_json()["clips"][0]).unwrap();
     let (ti, _) = f.editor.project().find_clip(&f.sheet(), id).unwrap();
     assert_eq!(f.editor.project().tracks(&f.sheet()).at(ti).place(), "V2");
 }
@@ -441,7 +449,7 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
     }))
     .unwrap();
     let cut = f.editor.apply(req, &f.env, Some(50)).unwrap();
-    assert!(cut.result.as_json().get("playhead").is_none());
+    assert!(cut.result_public_json().get("playhead").is_none());
     let v1: Vec<(i64, i64)> = crate::test_support::track(f.editor.project(), &f.sheet(), "V1")
         .unwrap()
         .clips
@@ -463,7 +471,7 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
     }))
     .unwrap();
     let cut = f2.editor.apply(req, &f2.env, Some(50)).unwrap();
-    assert!(cut.result.as_json().get("playhead").is_none());
+    assert!(cut.result_public_json().get("playhead").is_none());
     let v1: Vec<(i64, i64)> = crate::test_support::track(f2.editor.project(), &f2.sheet(), "V1")
         .unwrap()
         .clips

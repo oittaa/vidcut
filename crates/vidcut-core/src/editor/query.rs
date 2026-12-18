@@ -1,19 +1,12 @@
-use vidcut_base::error::{Error, Result};
-use vidcut_commands::{Answer, ColorCommand, PictureCommand, Request, TrackNames, WindowCommand};
-use vidcut_project::model::SheetId;
-
 use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{Answer, ColorCommand, Request, TrackNames};
 use vidcut_edit::ops::{self};
-use vidcut_project::model::Project;
+use vidcut_project::lookup;
+use vidcut_project::model::{Project, SheetId};
 
 use super::resolve::*;
 use super::*;
-use vidcut_project::lookup;
-
-}
 
 pub(crate) fn query(
     p: &Project,
@@ -45,7 +38,7 @@ pub(crate) fn query(
         return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
     if let Some(res) = super::edit_cmd::try_query(p, request, playhead) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Edit(a), n));
     }
     if let Some(res) = super::picture::try_query(p, sheet_id, request, playhead) {
         return res.map(|(a, n)| (Answer::Picture(a), n));

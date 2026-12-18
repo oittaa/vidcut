@@ -4,8 +4,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use vidcut_commands::{
-    AnyTrackRef, ClipRef, ColorCommand, CueRef, HolderRef, Request, StripRef,
-    SubtitleTrackRef, TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide,
+    AnyTrackRef, ClipRef, ColorCommand, CueRef, HolderRef, Request, StripRef, SubtitleTrackRef,
+    TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
@@ -42,7 +42,6 @@ pub(crate) fn describe_at(
         Request::Export(cmd) => crate::editor::export::describe(&d, sheet_id, cmd),
     }
 }
-
 
 fn describe_color(
     d: &Words<'_>,

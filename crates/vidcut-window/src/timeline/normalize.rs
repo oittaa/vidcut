@@ -1,6 +1,7 @@
 use eframe::egui;
-use serde_json::Value;
-use vidcut_commands::{ClipNormalize, ClipRef, EditCommand, OneOrMany, Request};
+use vidcut_commands::{
+    Answer, ClipNormalize, ClipRef, EditAnswer, EditCommand, OneOrMany, Request,
+};
 
 use crate::dialog;
 use crate::export::Ask;
@@ -85,10 +86,14 @@ impl NormalizeDialog {
     }
 }
 
-fn count(result: &Value, key: &str) -> usize {
-    result["clips"]
-        .as_array()
-        .map_or(0, |c| c.iter().filter(|c| c[key] == true).count())
+fn counts(answer: &Answer) -> (usize, usize) {
+    let Answer::Edit(EditAnswer::ClipNormalize(a)) = answer else {
+        return (0, 0);
+    };
+    (
+        a.clips.iter().filter(|c| c.held).count(),
+        a.clips.iter().filter(|c| c.limited).count(),
+    )
 }
 
 fn level(
@@ -120,10 +125,7 @@ impl Workspace {
             match result {
                 Ok(r) => {
                     self.timeline.normalize_last = Some(d.choice);
-                    let (held, limited) = (
-                        count(r.result.as_json(), "held"),
-                        count(r.result.as_json(), "limited"),
-                    );
+                    let (held, limited) = counts(&r.result);
                     let text = match (held, limited) {
                         (0, 0) => None,
                         (n, 0) => Some(format!("{n} of the clips stopped at the volume limit")),

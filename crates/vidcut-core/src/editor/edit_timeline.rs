@@ -8,6 +8,7 @@ use super::*;
 pub(super) fn try_edit(
     _p: &mut Project,
     _sheet_id: &SheetId,
+    _pg: &mut vidcut_project::model::PowerGrades,
     _request: &Request,
     _env: &dyn Env,
     _playhead: Option<i64>,

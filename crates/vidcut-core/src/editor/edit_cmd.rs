@@ -1,15 +1,24 @@
 use std::borrow::Cow;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    ClipRef, EditCommand, MoveMode, Request, SourceParams, TimelineRef, TrackRef,
+    BatchFadeSkippedAnswer, BatchFadesAnswer, ClipIdAnswer, ClipRef, ClipsAnswer,
+    ClipsWarningsAnswer, CompoundCloseAnswer, CompoundPathAnswer, CompoundSetAnswer, CopiedAnswer,
+    CopiedClipsAnswer, CopiedCuesAnswer, CutAnswer, CutClipsAnswer, DetectSceneCutsAnswer,
+    DetectedSceneCut, EditAnswer, EditCommand, FrameRange, JoinedAnswer, MadeTransitionAnswer,
+    MoveMode, NormalizeAnswer, NormalizedClipAnswer, PasteAnswer, PlaceOnTopAnswer,
+    PlacedClipTrackAnswer, PlacedClipsAnswer, PlacedEditAnswer, PlayheadAnswer, RemovedSilencePart,
+    RemovedTransitionsAnswer, Request, RippleDeleteSilenceAnswer, RippleDeleteWordsAnswer,
+    SmartInsertAnswer, SourceParams, SplitAnswer, TakeAddAnswer, TimelineRef, TrackAnswer,
+    TrackNames, TrackRef, TracksAnswer, TransitionAnswer, TransitionsAnswer,
 };
 use vidcut_edit::ops::{self, ClipProps, Source};
 use vidcut_project::lookup;
 use vidcut_project::model::{
     self, AudioTransition, ClipId, Copied, Edge, PictureTransition, Project, SheetId, Timed,
+    TrackId,
 };
 use vidcut_project::sound_sets::FadeEnd;
 use vidcut_project::time::TimeSpec;
@@ -23,6 +32,68 @@ use super::resolve::*;
 use super::speech::*;
 use super::*;
 
+fn plain(answer: EditAnswer) -> (EditAnswer, TrackNames) {
+    (answer, TrackNames::default())
+}
+
+fn note_track(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: TrackId) {
+    if let Some(t) = p.tracks(sheet_id).by_id(id) {
+        names.tracks.insert(id, t.place());
+    }
+}
+
+fn track_id_of_place(p: &Project, sheet_id: &SheetId, place: &str) -> Result<TrackId> {
+    p.tracks(sheet_id)
+        .iter()
+        .find(|t| t.place() == place)
+        .map(|t| t.id)
+        .ok_or_else(|| Error::internal(format!("no track {place}")))
+}
+
+fn moved_playhead(playhead: Option<i64>, to: impl FnOnce(i64) -> i64) -> Option<PlayheadAnswer> {
+    match playhead.map(|t| (t, to(t))) {
+        Some((t, to)) if to != t => Some(PlayheadAnswer { playhead: to }),
+        _ => None,
+    }
+}
+
+fn deleted_playhead_ans(
+    playhead: Option<i64>,
+    taken: &[(i64, i64)],
+    held: bool,
+) -> Option<PlayheadAnswer> {
+    match held {
+        true => moved_playhead(playhead, |t| {
+            (taken.iter())
+                .find(|&&(a, b)| a <= t && t < b)
+                .map_or(t, |&(a, _)| a)
+        }),
+        false => past_cuts_ans(playhead, taken),
+    }
+}
+
+fn past_cuts_ans(playhead: Option<i64>, taken: &[(i64, i64)]) -> Option<PlayheadAnswer> {
+    moved_playhead(playhead, |t| ops::past_cuts(t, taken))
+}
+
+fn make_transition_ans(
+    p: &Project,
+    sheet_id: &SheetId,
+    made: ops::Made,
+    names: &mut TrackNames,
+) -> Result<MadeTransitionAnswer> {
+    let track = track_id_of_place(p, sheet_id, &made.track)?;
+    names.tracks.insert(track, made.track);
+    Ok(MadeTransitionAnswer {
+        id: made.id,
+        track,
+        sound: made.sound,
+        cut: made.cut,
+        before: made.before,
+        after: made.after,
+    })
+}
+
 pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -30,7 +101,7 @@ pub(super) fn try_edit(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<Value>> {
+) -> Option<Result<(EditAnswer, TrackNames)>> {
     let Request::Edit(cmd) = request else {
         return None;
     };
@@ -296,7 +367,7 @@ pub(super) fn try_query(
     p: &Project,
     request: &Request,
     playhead: Option<i64>,
-) -> Option<Result<Value>> {
+) -> Option<Result<(EditAnswer, TrackNames)>> {
     let Request::Edit(cmd) = request else {
         return None;
     };
@@ -334,8 +405,8 @@ fn compound_open(
     compound: Option<&TimelineRef>,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
-    match (clip, compound) {
+) -> Result<(EditAnswer, TrackNames)> {
+    let v = match (clip, compound) {
         (Some(clip), None) => {
             let id = resolve_any_clip(p, sheet_id, clip, playhead)?;
             if let Some(cid) = p.any_clip(sheet_id, id).and_then(|c| c.compound())
@@ -346,16 +417,22 @@ fn compound_open(
                 let mut joined = Joined::kept(p);
                 let _ = unpack_compound(p, sheet_id, cid, env, at, 8, &mut joined, &mut Vec::new());
             }
-            ops::compound::open_clip(p, sheet_id, id)
+            ops::compound::open_clip(p, sheet_id, id)?
         }
-        (None, Some(compound)) => ops::compound::open_pooled(p, compound),
-        (None, None) => Err(Error::usage("give `clip` or `compound`")),
-        (Some(_), Some(_)) => Err(Error::usage("give `clip` or `compound`, not both")),
-    }
+        (None, Some(compound)) => ops::compound::open_pooled(p, compound)?,
+        (None, None) => return Err(Error::usage("give `clip` or `compound`")),
+        (Some(_), Some(_)) => return Err(Error::usage("give `clip` or `compound`, not both")),
+    };
+    let ans: CompoundPathAnswer =
+        serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?;
+    Ok(plain(EditAnswer::CompoundOpen(Box::new(ans))))
 }
 
-fn compound_close(p: &mut Project, to: Option<usize>) -> Result<Value> {
-    ops::compound::close(p, to)
+fn compound_close(p: &mut Project, to: Option<usize>) -> Result<(EditAnswer, TrackNames)> {
+    let v = ops::compound::close(p, to)?;
+    let ans: CompoundCloseAnswer =
+        serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?;
+    Ok(plain(EditAnswer::CompoundClose(Box::new(ans))))
 }
 
 fn compound_set(
@@ -366,7 +443,7 @@ fn compound_set(
     name: Option<&str>,
     start_tc: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     if clip.is_some() && compound.is_some() {
         return Err(Error::usage("give `clip` or `compound`, not both"));
     }
@@ -379,7 +456,10 @@ fn compound_set(
         (None, Some(compound)) => ops::compound::SetTarget::Pooled(compound),
         (None, None) => ops::compound::SetTarget::Open,
     };
-    ops::compound::set(p, sheet_id, target, name, start_tc)
+    let v = ops::compound::set(p, sheet_id, target, name, start_tc)?;
+    let ans: CompoundSetAnswer =
+        serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?;
+    Ok(plain(EditAnswer::CompoundSet(ans)))
 }
 
 fn edit_append(
@@ -389,7 +469,7 @@ fn edit_append(
     keep_marks: bool,
     across: bool,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let sources = resolve_sources(p, sheet_id, src, env)?;
     let lead = src.lead.unwrap_or(0);
     let ids = by_parts(p, sheet_id, &sources, false, |p| {
@@ -398,7 +478,7 @@ fn edit_append(
     if !keep_marks {
         *p.marks_mut(sheet_id) = Default::default();
     }
-    Ok(clip_ids(&ids))
+    Ok(plain(EditAnswer::EditAppend(PlacedClipsAnswer::of(ids))))
 }
 
 fn edit_smart_insert(
@@ -407,7 +487,7 @@ fn edit_smart_insert(
     params: &vidcut_commands::EditSmartInsert,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditSmartInsert {
         source: src,
         playhead: at,
@@ -437,9 +517,9 @@ fn edit_smart_insert(
         .map(|c| c.start - lead.max(0))
         .min()
         .unwrap_or(start);
-    let mut v = clip_ids(&ids);
-    v["at"] = json!(edit);
-    Ok(v)
+    Ok(plain(EditAnswer::EditSmartInsert(SmartInsertAnswer::of(
+        ids, edit,
+    ))))
 }
 
 fn edit_insert(
@@ -448,7 +528,7 @@ fn edit_insert(
     params: &vidcut_commands::EditInsert,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditInsert {
         source: src,
         at,
@@ -474,7 +554,7 @@ fn edit_insert(
     if *use_marks {
         *p.marks_mut(sheet_id) = Default::default();
     }
-    Ok(clip_ids(&ids))
+    Ok(plain(EditAnswer::EditInsert(PlacedClipsAnswer::of(ids))))
 }
 
 fn edit_fit_to_fill(
@@ -484,7 +564,7 @@ fn edit_fit_to_fill(
     at: Option<&TimeSpec>,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let at = match at {
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
@@ -502,7 +582,7 @@ fn edit_fit_to_fill(
         ops::fit_to_fill_block(p, sheet_id, &sources, at)
     })?;
     *p.marks_mut(sheet_id) = Default::default();
-    Ok(clip_ids(&ids))
+    Ok(plain(EditAnswer::EditFitToFill(PlacedClipsAnswer::of(ids))))
 }
 
 fn edit_replace_clip(
@@ -513,7 +593,7 @@ fn edit_replace_clip(
     source_at: &TimeSpec,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     if src.media.is_none()
         || src.tape
         || src.compound.is_some()
@@ -544,7 +624,9 @@ fn edit_replace_clip(
     s.range = (lo, hi.min(p.media_limit(media)));
     s.phase = phase;
     let ids = ops::replace_clip(p, sheet_id, &s, at, aligned)?;
-    Ok(clip_ids(&ids))
+    Ok(plain(EditAnswer::EditReplaceClip(PlacedClipsAnswer::of(
+        ids,
+    ))))
 }
 
 fn edit_overwrite(
@@ -553,7 +635,7 @@ fn edit_overwrite(
     params: &vidcut_commands::EditOverwrite,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditOverwrite {
         source: src,
         at,
@@ -581,7 +663,7 @@ fn edit_overwrite(
     if *use_marks {
         *p.marks_mut(sheet_id) = Default::default();
     }
-    Ok(clip_ids(&ids))
+    Ok(plain(EditAnswer::EditOverwrite(PlacedClipsAnswer::of(ids))))
 }
 
 fn edit_ripple_overwrite(
@@ -590,7 +672,7 @@ fn edit_ripple_overwrite(
     params: &vidcut_commands::EditRippleOverwrite,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditRippleOverwrite {
         source: src,
         at,
@@ -616,7 +698,9 @@ fn edit_ripple_overwrite(
     if *use_marks && !keep_marks {
         *p.marks_mut(sheet_id) = Default::default();
     }
-    Ok(clip_ids(&ids))
+    Ok(plain(EditAnswer::EditRippleOverwrite(
+        PlacedClipsAnswer::of(ids),
+    )))
 }
 
 fn edit_place_on_top(
@@ -625,7 +709,7 @@ fn edit_place_on_top(
     params: &vidcut_commands::EditPlaceOnTop,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditPlaceOnTop {
         source: src,
         at,
@@ -657,9 +741,19 @@ fn edit_place_on_top(
     if *use_marks {
         *p.marks_mut(sheet_id) = Default::default();
     }
-    let mut v = clip_ids(&ids);
-    v["track"] = json!(track);
-    Ok(v)
+    let mut names = TrackNames::default();
+    let track_id = match track {
+        Some(place) => {
+            let id = track_id_of_place(p, sheet_id, &place)?;
+            names.tracks.insert(id, place);
+            Some(id)
+        }
+        None => None,
+    };
+    Ok((
+        EditAnswer::EditPlaceOnTop(PlaceOnTopAnswer::of(ids, track_id)),
+        names,
+    ))
 }
 
 fn edit_close_up(
@@ -670,7 +764,7 @@ fn edit_close_up(
     download: bool,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let zoom = zoom.unwrap_or(ops::close_up::FACE_ZOOM);
     if !(1.0..=100.0).contains(&zoom) {
         return Err(Error::usage("zoom (--zoom) is from 1 to 100"));
@@ -680,14 +774,20 @@ fn edit_close_up(
         Some(clip) => {
             let framing = close_up_framing(env, p, clip.view(), zoom, download)?;
             let placed = ops::close_up(p, sheet_id, clip, framing)?;
-            Ok(json!({
-                "clip": placed.clip,
-                "track": placed.track,
-                "reference": placed.reference,
-                "playhead": placed.playhead,
-            }))
+            let mut names = TrackNames::default();
+            let track = track_id_of_place(p, sheet_id, &placed.track)?;
+            names.tracks.insert(track, placed.track);
+            Ok((
+                EditAnswer::EditCloseUp(Some(PlacedEditAnswer {
+                    clip: placed.clip,
+                    track,
+                    reference: placed.reference,
+                    playhead: placed.playhead,
+                })),
+                names,
+            ))
         }
-        None => Ok(json!({})),
+        None => Ok(plain(EditAnswer::EditCloseUp(None))),
     }
 }
 
@@ -697,7 +797,7 @@ fn edit_source_overwrite(
     params: &vidcut_commands::EditSourceOverwrite,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditSourceOverwrite {
         source: src,
         at,
@@ -752,12 +852,18 @@ fn edit_source_overwrite(
     let placed = landed
         .pop()
         .ok_or_else(|| Error::invalid("nothing to edit in"))?;
-    Ok(json!({
-        "clip": placed.clip,
-        "track": placed.track,
-        "reference": placed.reference,
-        "playhead": placed.playhead,
-    }))
+    let mut names = TrackNames::default();
+    let track = track_id_of_place(p, sheet_id, &placed.track)?;
+    names.tracks.insert(track, placed.track);
+    Ok((
+        EditAnswer::EditSourceOverwrite(PlacedEditAnswer {
+            clip: placed.clip,
+            track,
+            reference: placed.reference,
+            playhead: placed.playhead,
+        }),
+        names,
+    ))
 }
 
 fn edit_split(
@@ -767,7 +873,7 @@ fn edit_split(
     clips: &[ClipRef],
     alone: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let points = at
         .to_vec()
         .iter()
@@ -777,7 +883,7 @@ fn edit_split(
     let created = ops::linked::apart(p, sheet_id, alone, &selected, |p| {
         ops::split(p, sheet_id, &points, &selected)
     })?;
-    Ok(json!({ "created": created }))
+    Ok(plain(EditAnswer::EditSplit(SplitAnswer { created })))
 }
 
 fn edit_join(
@@ -786,13 +892,15 @@ fn edit_join(
     at: Option<&TimeSpec>,
     clips: &[ClipRef],
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let at = match at {
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
     let selected = resolve_clips(p, sheet_id, clips, playhead)?;
-    Ok(json!({ "joined": ops::join(p, sheet_id, at, &selected)? }))
+    Ok(plain(EditAnswer::EditJoin(JoinedAnswer {
+        joined: ops::join(p, sheet_id, at, &selected)?,
+    })))
 }
 
 fn edit_dissolve(
@@ -802,7 +910,7 @@ fn edit_dissolve(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditDissolve {
         at,
         track,
@@ -888,7 +996,15 @@ fn edit_dissolve(
     if *download && !dry_run && *picture {
         ready_smooth(env, transition)?;
     }
-    Ok(json!({ "transitions": made }))
+    let mut names = TrackNames::default();
+    let transitions = made
+        .into_iter()
+        .map(|m| make_transition_ans(p, sheet_id, m, &mut names))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((
+        EditAnswer::EditDissolve(TransitionsAnswer { transitions }),
+        names,
+    ))
 }
 
 fn edit_transition(
@@ -898,7 +1014,7 @@ fn edit_transition(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditTransition {
         at,
         track,
@@ -939,7 +1055,12 @@ fn edit_transition(
             ));
         }
     };
-    Ok(json!({ "transition": made }))
+    let mut names = TrackNames::default();
+    let transition = make_transition_ans(p, sheet_id, made, &mut names)?;
+    Ok((
+        EditAnswer::EditTransition(TransitionAnswer { transition }),
+        names,
+    ))
 }
 
 fn edit_remove_transition(
@@ -947,7 +1068,7 @@ fn edit_remove_transition(
     sheet_id: &SheetId,
     params: &vidcut_commands::EditRemoveTransition,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditRemoveTransition {
         at,
         track,
@@ -962,7 +1083,11 @@ fn edit_remove_transition(
     let main = TrackRef::Slot(model::TrackSlot::MAIN);
     let track = track.as_ref().unwrap_or(&main);
     let id = resolve_track(p, sheet_id, track)?;
-    Ok(json!({ "removed": ops::to_cut(p, sheet_id, id, at, *picture, *sound, *all)? }))
+    Ok(plain(EditAnswer::EditRemoveTransition(
+        RemovedTransitionsAnswer {
+            removed: ops::to_cut(p, sheet_id, id, at, *picture, *sound, *all)?,
+        },
+    )))
 }
 
 fn edit_delete(
@@ -973,7 +1098,7 @@ fn edit_delete(
     alone: bool,
     across: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = (clips.to_vec().iter())
         .map(|r| resolve_any_clip(p, sheet_id, r, playhead))
         .collect::<Result<Vec<_>>>()?;
@@ -982,10 +1107,11 @@ fn edit_delete(
     let taken = ops::linked::apart(p, sheet_id, alone, &ids, |p| {
         ops::delete(p, sheet_id, &ids, lift, across)
     })?;
-    Ok(match across {
-        true => deleted_playhead(playhead, &taken, held),
-        false => moved(playhead, |t| ops::back_by(t, &taken, first)),
-    })
+    let to = match across {
+        true => deleted_playhead_ans(playhead, &taken, held),
+        false => moved_playhead(playhead, |t| ops::back_by(t, &taken, first)),
+    };
+    Ok(plain(EditAnswer::EditDelete(to)))
 }
 
 fn edit_delete_range(
@@ -993,7 +1119,7 @@ fn edit_delete_range(
     sheet_id: &SheetId,
     params: &vidcut_commands::EditDeleteRange,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditDeleteRange {
         range,
         lift,
@@ -1013,10 +1139,11 @@ fn edit_delete_range(
         p.marks_mut(sheet_id).mark_in = None;
         p.marks_mut(sheet_id).mark_out = None;
     }
-    Ok(match ripple && moved {
-        true => past_cuts(playhead, &[(a, b)]),
-        false => Value::Null,
-    })
+    let to = match ripple && moved {
+        true => past_cuts_ans(playhead, &[(a, b)]),
+        false => None,
+    };
+    Ok(plain(EditAnswer::EditDeleteRange(to)))
 }
 
 fn edit_delete_ranges(
@@ -1027,21 +1154,22 @@ fn edit_delete_ranges(
     across: bool,
     auto_select: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let c = ctx(p, sheet_id, playhead);
     let mut resolved = Vec::with_capacity(ranges.len());
     for r in ranges {
         let (a, b) = c.range(r)?;
-        resolved.push(vidcut_commands::FrameRange { start: a, end: b });
+        resolved.push(FrameRange { start: a, end: b });
     }
     let held = across && !lift && ops::position_held(p, sheet_id);
     let ripple = !lift && (across || p.settings.ripple_on) && !held;
     let (moved, cuts) =
         ops::delete_ranges_tracks(p, sheet_id, &resolved, ripple, across, auto_select)?;
-    Ok(match ripple && moved {
-        true => past_cuts(playhead, &cuts),
-        false => Value::Null,
-    })
+    let to = match ripple && moved {
+        true => past_cuts_ans(playhead, &cuts),
+        false => None,
+    };
+    Ok(plain(EditAnswer::EditDeleteRanges(to)))
 }
 
 fn edit_close_gap(
@@ -1049,10 +1177,13 @@ fn edit_close_gap(
     sheet_id: &SheetId,
     at: &TimeSpec,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let at = resolve(p, sheet_id, at, playhead)?;
     let gap = ops::close_gap(p, sheet_id, at)?;
-    Ok(past_cuts(playhead, &[gap]))
+    Ok(plain(EditAnswer::EditCloseGap(past_cuts_ans(
+        playhead,
+        &[gap],
+    ))))
 }
 
 fn edit_ripple_gap(
@@ -1063,17 +1194,23 @@ fn edit_ripple_gap(
     edge: Edge,
     by: &TimeSpec,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let at = resolve(p, sheet_id, at, playhead)?;
     let by = length(p, sheet_id, by)?;
     let id = resolve_track_there(p, sheet_id, track)?;
     ops::ripple_gap(p, sheet_id, id, at, edge, by)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditRippleGap))
 }
 
-fn edit_delete_gaps(p: &mut Project, sheet_id: &SheetId, playhead: Option<i64>) -> Result<Value> {
+fn edit_delete_gaps(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    playhead: Option<i64>,
+) -> Result<(EditAnswer, TrackNames)> {
     let gaps = ops::delete_gaps(p, sheet_id)?;
-    Ok(past_cuts(playhead, &gaps))
+    Ok(plain(EditAnswer::EditDeleteGaps(past_cuts_ans(
+        playhead, &gaps,
+    ))))
 }
 
 fn edit_move(
@@ -1081,7 +1218,7 @@ fn edit_move(
     sheet_id: &SheetId,
     params: &vidcut_commands::EditMove,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditMove {
         clips,
         to,
@@ -1104,7 +1241,7 @@ fn edit_move(
     ops::linked::apart(p, sheet_id, *alone, &ids, |p| {
         ops::move_clips(p, sheet_id, &ids, to, *mode, slot, *gap)
     })?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditMove))
 }
 
 fn edit_nudge(
@@ -1115,13 +1252,13 @@ fn edit_nudge(
     attached: bool,
     alone: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let by = length(p, sheet_id, by)?;
     ops::linked::apart(p, sheet_id, alone, &ids, |p| {
         ops::nudge(p, sheet_id, &ids, by, attached)
     })?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditNudge))
 }
 
 fn edit_replace(
@@ -1130,11 +1267,11 @@ fn edit_replace(
     clip: &ClipRef,
     onto: &ClipRef,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let onto = resolve_clip(p, sheet_id, onto, playhead)?;
     ops::move_replace(p, sheet_id, id, onto)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditReplace))
 }
 
 fn edit_raise(
@@ -1144,14 +1281,32 @@ fn edit_raise(
     at: Option<&TimeSpec>,
     keep_row: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_any_clip(p, sheet_id, clip, playhead)?;
     let at = at.map(|t| resolve(p, sheet_id, t, playhead)).transpose()?;
-    Ok(json!({ "track": ops::layers::raise(p, sheet_id, id, at, keep_row)? }))
+    let place = ops::layers::raise(p, sheet_id, id, at, keep_row)?;
+    let mut names = TrackNames::default();
+    let track = track_id_of_place(p, sheet_id, &place)?;
+    names.tracks.insert(track, place);
+    Ok((EditAnswer::EditRaise(TrackAnswer { track }), names))
 }
 
-fn edit_flatten_layers(p: &mut Project, sheet_id: &SheetId) -> Result<Value> {
-    Ok(json!({ "tracks": ops::layers::flatten(p, sheet_id)? }))
+fn edit_flatten_layers(p: &mut Project, sheet_id: &SheetId) -> Result<(EditAnswer, TrackNames)> {
+    let tracks: Vec<TrackId> = p
+        .tracks(sheet_id)
+        .iter()
+        .filter(|t| !t.layers.is_empty())
+        .map(|t| t.id)
+        .collect();
+    let _ = ops::layers::flatten(p, sheet_id)?;
+    let mut names = TrackNames::default();
+    for &id in &tracks {
+        note_track(&mut names, p, sheet_id, id);
+    }
+    Ok((
+        EditAnswer::EditFlattenLayers(TracksAnswer { tracks }),
+        names,
+    ))
 }
 
 fn edit_trim(
@@ -1159,7 +1314,7 @@ fn edit_trim(
     sheet_id: &SheetId,
     params: &vidcut_commands::EditTrim,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditTrim {
         clip,
         edge,
@@ -1207,7 +1362,7 @@ fn edit_trim(
     if let Some(before) = before {
         ops::layers::trimmed(p, sheet_id, before);
     }
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditTrim))
 }
 
 fn edit_roll(
@@ -1218,14 +1373,14 @@ fn edit_roll(
     by: &TimeSpec,
     alone: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let delta = length(p, sheet_id, by)?;
     let near = lookup::linked::touching(p, sheet_id, id);
     ops::linked::apart(p, sheet_id, alone, &near, |p| {
         ops::roll(p, sheet_id, id, edge, delta)
     })?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditRoll))
 }
 
 fn edit_slip(
@@ -1235,14 +1390,14 @@ fn edit_slip(
     by: &TimeSpec,
     alone: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let delta = length(p, sheet_id, by)?;
     let one = [id];
     ops::linked::apart(p, sheet_id, alone, &one, |p| {
         ops::slip(p, sheet_id, id, delta)
     })?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditSlip))
 }
 
 fn take_create(
@@ -1250,10 +1405,10 @@ fn take_create(
     sheet_id: &SheetId,
     clip: &ClipRef,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::takes::create(p, sheet_id, id)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::TakeCreate))
 }
 
 fn take_add(
@@ -1261,7 +1416,7 @@ fn take_add(
     sheet_id: &SheetId,
     params: &vidcut_commands::TakeAdd,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::TakeAdd {
         clip,
         media,
@@ -1278,8 +1433,8 @@ fn take_add(
     }))
     .map_err(|e| Error::usage(e.to_string()))?;
     let src = source(p, sheet_id, &params)?;
-    let n = ops::takes::add(p, sheet_id, id, &src)?;
-    Ok(json!({ "take": n }))
+    let take = ops::takes::add(p, sheet_id, id, &src)?;
+    Ok(plain(EditAnswer::TakeAdd(TakeAddAnswer { take })))
 }
 
 fn take_select(
@@ -1288,10 +1443,10 @@ fn take_select(
     clip: &ClipRef,
     take: usize,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::takes::select(p, sheet_id, id, take)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::TakeSelect))
 }
 
 fn take_remove(
@@ -1300,10 +1455,10 @@ fn take_remove(
     clip: &ClipRef,
     take: usize,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::takes::remove(p, sheet_id, id, take)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::TakeRemove))
 }
 
 fn take_slip(
@@ -1313,7 +1468,7 @@ fn take_slip(
     take: Option<usize>,
     by: &TimeSpec,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let n = match take {
         Some(n) => n,
@@ -1324,7 +1479,7 @@ fn take_slip(
     };
     let delta = length(p, sheet_id, by)?;
     ops::takes::slip(p, sheet_id, id, n, delta)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::TakeSlip))
 }
 
 fn take_ripple(
@@ -1333,10 +1488,10 @@ fn take_ripple(
     clip: &ClipRef,
     on: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::takes::set_ripple(p, sheet_id, id, on)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::TakeRipple))
 }
 
 fn take_finalize(
@@ -1344,10 +1499,10 @@ fn take_finalize(
     sheet_id: &SheetId,
     clip: &ClipRef,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::takes::finalize(p, sheet_id, id)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::TakeFinalize))
 }
 
 fn edit_compound(
@@ -1355,7 +1510,7 @@ fn edit_compound(
     sheet_id: &SheetId,
     params: &vidcut_commands::EditCompound,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditCompound {
         clips,
         name,
@@ -1378,7 +1533,10 @@ fn edit_compound(
             start_tc,
         )
     })?;
-    Ok(json!({ "clips": nested.clips, "warnings": nested.warnings }))
+    Ok(plain(EditAnswer::EditCompound(ClipsWarningsAnswer {
+        clips: nested.clips,
+        warnings: nested.warnings,
+    })))
 }
 
 fn edit_compound_range(
@@ -1389,7 +1547,7 @@ fn edit_compound_range(
     bin: Option<&str>,
     start_tc: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let span = marked_span(p, sheet_id, playhead, range)?;
     let bin = bin.unwrap_or("");
     let start_tc = match start_tc {
@@ -1397,7 +1555,10 @@ fn edit_compound_range(
         None => 0,
     };
     let nested = ops::compound::nest_range(p, sheet_id, span, name, bin, start_tc)?;
-    Ok(json!({ "clips": nested.clips, "warnings": nested.warnings }))
+    Ok(plain(EditAnswer::EditCompoundRange(ClipsWarningsAnswer {
+        clips: nested.clips,
+        warnings: nested.warnings,
+    })))
 }
 
 fn edit_decompose(
@@ -1406,7 +1567,7 @@ fn edit_decompose(
     clips: &vidcut_commands::OneOrMany<ClipRef>,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let ids = ops::compound::leads(p, sheet_id, &ids);
     let (mut made, mut warnings, mut played) = (Vec::new(), Vec::new(), Vec::new());
@@ -1430,7 +1591,10 @@ fn edit_decompose(
         ..Lookup::default()
     };
     fill_contents(p, sheet_id, &made, env, at, &mut joined, &mut warnings);
-    Ok(json!({ "clips": made, "warnings": warnings }))
+    Ok(plain(EditAnswer::EditDecompose(ClipsWarningsAnswer {
+        clips: made,
+        warnings,
+    })))
 }
 
 fn edit_slide(
@@ -1441,7 +1605,7 @@ fn edit_slide(
     alone: bool,
     attached: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let delta = length(p, sheet_id, by)?;
     let near: Vec<ClipId> = (ids.iter())
@@ -1450,7 +1614,7 @@ fn edit_slide(
     ops::linked::apart(p, sheet_id, alone, &near, |p| {
         ops::slide(p, sheet_id, &ids, delta, attached)
     })?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditSlide))
 }
 
 fn edit_ripple_delete_silence(
@@ -1459,7 +1623,7 @@ fn edit_ripple_delete_silence(
     params: &vidcut_commands::EditRippleDeleteSilence,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditRippleDeleteSilence {
         clips,
         parts: given,
@@ -1512,14 +1676,15 @@ fn edit_ripple_delete_silence(
     };
     let (fps, start, drop) = (p.fps(), p.start_tc(), p.counts_drop_frame());
     let tc = move |f: i64| vidcut_project::time::format_timecode(f, fps, start, drop);
-    let removed: Vec<Value> = parts
+    let removed: Vec<RemovedSilencePart> = parts
         .iter()
-        .flat_map(|(id, spans)| spans.iter().map(move |&(a, b)| (id, a, b)))
-        .map(|(id, a, b)| {
-            json!({
-                "clip": id, "start": a, "end": b,
-                "start_tc": tc(a), "end_tc": tc(b),
-            })
+        .flat_map(|(id, spans)| spans.iter().map(move |&(a, b)| (*id, a, b)))
+        .map(|(clip, a, b)| RemovedSilencePart {
+            clip,
+            start: a,
+            end: b,
+            start_tc: tc(a),
+            end_tc: tc(b),
         })
         .collect();
     let frames: i64 = parts
@@ -1527,12 +1692,18 @@ fn edit_ripple_delete_silence(
         .flat_map(|(_, spans)| spans.iter().map(|(a, b)| b - a))
         .sum();
     let joins = ops::remove_parts(p, sheet_id, &parts)?;
-    let faded = if *cross_fade {
+    let cross_fades = if *cross_fade {
         ops::cross_fade_joins(p, sheet_id, &joins).len()
     } else {
         0
     };
-    Ok(json!({ "removed": removed, "frames": frames, "cross_fades": faded }))
+    Ok(plain(EditAnswer::EditRippleDeleteSilence(
+        RippleDeleteSilenceAnswer {
+            removed,
+            frames,
+            cross_fades,
+        },
+    )))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1545,7 +1716,7 @@ fn edit_ripple_delete_words(
     lift: bool,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     if words.is_empty() {
         return Err(Error::usage("name the words to cut"));
     }
@@ -1564,13 +1735,14 @@ fn edit_ripple_delete_words(
         p.marks_mut(sheet_id).mark_in = None;
         p.marks_mut(sheet_id).mark_out = None;
     }
-    Ok(json!({
-        "removed": removed
-            .iter()
-            .map(|(s, e)| json!({"start": s, "end": e}))
-            .collect::<Vec<_>>(),
-        "frames": removed.iter().map(|(s, e)| e - s).sum::<i64>(),
-    }))
+    let frames = removed.iter().map(|(s, e)| e - s).sum();
+    let removed = removed
+        .into_iter()
+        .map(|(start, end)| FrameRange { start, end })
+        .collect();
+    Ok(plain(EditAnswer::EditRippleDeleteWords(
+        RippleDeleteWordsAnswer { removed, frames },
+    )))
 }
 
 fn edit_detect_scene_cuts(
@@ -1579,7 +1751,7 @@ fn edit_detect_scene_cuts(
     params: &vidcut_commands::EditDetectSceneCuts,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditDetectSceneCuts { clips, threshold } = params;
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let (fps, start, drop) = (p.fps(), p.start_tc(), p.counts_drop_frame());
@@ -1592,15 +1764,18 @@ fn edit_detect_scene_cuts(
             continue;
         }
         let found = scene_cuts(p, env, &Target::Clip(c), *threshold)?;
-        cuts.extend(
-            found
-                .iter()
-                .map(|&(f, score)| json!({ "clip": id, "frame": f, "tc": tc(f), "score": score })),
-        );
+        cuts.extend(found.iter().map(|&(frame, score)| DetectedSceneCut {
+            clip: *id,
+            frame,
+            tc: tc(frame),
+            score,
+        }));
         let at: Vec<i64> = found.iter().map(|c| c.0).collect();
         created.extend(ops::split_clip(p, sheet_id, *id, &at)?);
     }
-    Ok(json!({ "cuts": cuts, "created": created }))
+    Ok(plain(EditAnswer::EditDetectSceneCuts(
+        DetectSceneCutsAnswer { cuts, created },
+    )))
 }
 
 fn edit_audio_roll(
@@ -1610,11 +1785,11 @@ fn edit_audio_roll(
     edge: Edge,
     by: &TimeSpec,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let delta = length(p, sheet_id, by)?;
     ops::audio_roll(p, sheet_id, id, edge, delta)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditAudioRoll))
 }
 
 fn edit_resync(
@@ -1625,7 +1800,7 @@ fn edit_resync(
     at: Option<&TimeSpec>,
     gap: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let id = match clip {
         Some(_) if at.is_some() => {
             return Err(Error::usage("edit.resync takes `clip` or `at`, not both"));
@@ -1638,7 +1813,7 @@ fn edit_resync(
         None => return Err(Error::usage("edit.resync needs `clip` for this `how`")),
     };
     ops::linked::resync(p, sheet_id, id, how, gap)?;
-    Ok(json!({ "clip": id }))
+    Ok(plain(EditAnswer::EditResync(ClipIdAnswer { clip: id })))
 }
 
 fn edit_trim_to_playhead(
@@ -1646,7 +1821,7 @@ fn edit_trim_to_playhead(
     sheet_id: &SheetId,
     params: &vidcut_commands::EditTrimToPlayhead,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditTrimToPlayhead {
         edge,
         at,
@@ -1656,16 +1831,15 @@ fn edit_trim_to_playhead(
     } = params;
     let at = resolve(p, sheet_id, at, playhead)?;
     let ids = resolve_clips(p, sheet_id, clips, playhead)?;
-    Ok(match across {
-        true => match ops::trim_to_across(p, sheet_id, *edge, at, &ids, *ripple == Some(true))? {
-            Some(to) => json!({ "playhead": to }),
-            None => Value::Null,
-        },
+    let to = match across {
+        true => ops::trim_to_across(p, sheet_id, *edge, at, &ids, *ripple == Some(true))?
+            .map(|playhead| PlayheadAnswer { playhead }),
         false => {
             ops::trim_to(p, sheet_id, *edge, at, &ids, *ripple)?;
-            Value::Null
+            None
         }
-    })
+    };
+    Ok(plain(EditAnswer::EditTrimToPlayhead(to)))
 }
 
 fn edit_roll_to_playhead(
@@ -1676,7 +1850,7 @@ fn edit_roll_to_playhead(
     clips: &[ClipRef],
     alone: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let at = resolve(p, sheet_id, at, playhead)?;
     let ids = resolve_clips(p, sheet_id, clips, playhead)?;
     let near: Vec<ClipId> = ids
@@ -1690,7 +1864,7 @@ fn edit_roll_to_playhead(
     ops::linked::apart(p, sheet_id, alone, &near, |p| {
         ops::roll_to(p, sheet_id, edge, at, &ids)
     })?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditRollToPlayhead))
 }
 
 fn edit_change_duration(
@@ -1698,7 +1872,7 @@ fn edit_change_duration(
     sheet_id: &SheetId,
     params: &vidcut_commands::EditChangeDuration,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditChangeDuration {
         clips,
         duration,
@@ -1717,7 +1891,7 @@ fn edit_change_duration(
         let frames = length(p, sheet_id, duration)?;
         ops::change_duration(p, sheet_id, &ids, frames, ripple, *extend, *across)?;
     }
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditChangeDuration))
 }
 
 fn edit_change_speed(
@@ -1727,7 +1901,7 @@ fn edit_change_speed(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditChangeSpeed {
         clips,
         speed,
@@ -1753,7 +1927,7 @@ fn edit_change_speed(
     if *download && !dry_run {
         ready_retimes(env, p, sheet_id, &ids)?;
     }
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditChangeSpeed))
 }
 
 fn edit_rate_stretch(
@@ -1761,7 +1935,7 @@ fn edit_rate_stretch(
     sheet_id: &SheetId,
     params: &vidcut_commands::EditRateStretch,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditRateStretch {
         clip,
         edge,
@@ -1786,7 +1960,7 @@ fn edit_rate_stretch(
     ops::linked::apart(p, sheet_id, *alone, std::slice::from_ref(&id), |p| {
         ops::speed::rate_stretch(p, sheet_id, id, *edge, to, fit, *keyframes)
     })?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::EditRateStretch))
 }
 
 fn speed_set(
@@ -1796,7 +1970,7 @@ fn speed_set(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::SpeedSet {
         clips,
         at,
@@ -1821,7 +1995,7 @@ fn speed_set(
     if *download && !dry_run {
         ready_retimes(env, p, sheet_id, &ids)?;
     }
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::SpeedSet))
 }
 
 fn speed_freeze(
@@ -1832,11 +2006,11 @@ fn speed_freeze(
     ripple: Option<bool>,
     across: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let at = speed_at(p, sheet_id, at, playhead, "speed.freeze")?;
     ops::speed::freeze(p, sheet_id, &ids, at, ripple, across)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::SpeedFreeze))
 }
 
 fn speed_reverse(
@@ -1844,7 +2018,7 @@ fn speed_reverse(
     sheet_id: &SheetId,
     params: &vidcut_commands::SpeedReverse,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::SpeedReverse {
         clips,
         at,
@@ -1853,7 +2027,7 @@ fn speed_reverse(
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let at = speed_at(p, sheet_id, at.as_ref(), playhead, "speed.reverse")?;
     ops::speed::reverse(p, sheet_id, &ids, at, *backward)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::SpeedReverse))
 }
 
 fn speed_ease(
@@ -1863,11 +2037,11 @@ fn speed_ease(
     at: Option<&TimeSpec>,
     ease: model::Ease,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let at = speed_at(p, sheet_id, at, playhead, "speed.ease")?;
     ops::speed::ease(p, sheet_id, &ids, at, ease)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::SpeedEase))
 }
 
 fn speed_move(
@@ -1878,12 +2052,12 @@ fn speed_move(
     to: &TimeSpec,
     slide: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let at = resolve(p, sheet_id, at, playhead)?;
     let to = resolve(p, sheet_id, to, playhead)?;
     ops::speed::move_keyframe(p, sheet_id, &ids, at, to, slide)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::SpeedMove))
 }
 
 fn speed_clear(
@@ -1891,17 +2065,17 @@ fn speed_clear(
     sheet_id: &SheetId,
     clips: &vidcut_commands::OneOrMany<ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::speed::clear(p, sheet_id, &ids)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::SpeedClear))
 }
 
 fn edit_copy(
     p: &Project,
     params: &vidcut_commands::EditCopy,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditCopy {
         clips,
         range,
@@ -1916,18 +2090,42 @@ fn edit_copy(
         (Some(clips), None, None) => {
             let ids = resolve_clips(src, sheet_id, &clips.to_vec(), at)?;
             let copied = lookup::copy_clips(src, sheet_id, &ids)?;
-            let compounds = lookup::compound::copied_compounds(src, &copied);
-            Ok(copied_json(src, copied, compounds))
+            let compounds = lookup::compound::copied_compounds(src, &copied)
+                .iter()
+                .map(model::Compound::to_named)
+                .collect();
+            Ok(plain(EditAnswer::EditCopy(Box::new(CopiedAnswer::Clips(
+                CopiedClipsAnswer {
+                    clips: copied,
+                    fps: src.fps(),
+                    compounds,
+                },
+            )))))
         }
         (None, Some(range), None) => {
             let (a, b) = ctx(src, sheet_id, at).range(range)?;
             let copied = ops::copy_range_on(src, sheet_id, a, b, *auto_select)?;
-            let compounds = lookup::compound::copied_compounds(src, &copied);
-            Ok(copied_json(src, copied, compounds))
+            let compounds = lookup::compound::copied_compounds(src, &copied)
+                .iter()
+                .map(model::Compound::to_named)
+                .collect();
+            Ok(plain(EditAnswer::EditCopy(Box::new(CopiedAnswer::Clips(
+                CopiedClipsAnswer {
+                    clips: copied,
+                    fps: src.fps(),
+                    compounds,
+                },
+            )))))
         }
         (None, None, Some(cues)) => {
             let ids = resolve_cues(src, sheet_id, &cues.to_vec(), at)?;
-            Ok(lookup::subtitles::copy_cues(src, sheet_id, &ids)?.reply("cues"))
+            let copied = lookup::subtitles::copy_cues(src, sheet_id, &ids)?;
+            Ok(plain(EditAnswer::EditCopy(Box::new(CopiedAnswer::Cues(
+                CopiedCuesAnswer {
+                    cues: copied.raw().clone(),
+                    fps: copied.fps(),
+                },
+            )))))
         }
         _ => Err(Error::usage("give `clips`, `range` or `cues`")),
     }
@@ -1939,7 +2137,7 @@ fn edit_copy_ranges(
     timeline: Option<&TimelineRef>,
     auto_select: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let (src, at) = &shown_timeline(p, timeline, playhead)?;
     let at = *at;
     let sheet_id = &src.open_sheet();
@@ -1947,11 +2145,20 @@ fn edit_copy_ranges(
     let mut resolved = Vec::with_capacity(ranges.len());
     for r in ranges {
         let (a, b) = c.range(r)?;
-        resolved.push(vidcut_commands::FrameRange { start: a, end: b });
+        resolved.push(FrameRange { start: a, end: b });
     }
     let copied = ops::copy_ranges_on(src, sheet_id, &resolved, auto_select)?;
-    let compounds = lookup::compound::copied_compounds(src, &copied);
-    Ok(copied_json(src, copied, compounds))
+    let compounds = lookup::compound::copied_compounds(src, &copied)
+        .iter()
+        .map(model::Compound::to_named)
+        .collect();
+    Ok(plain(EditAnswer::EditCopyRanges(Box::new(
+        CopiedClipsAnswer {
+            clips: copied,
+            fps: src.fps(),
+            compounds,
+        },
+    ))))
 }
 
 fn edit_cut(
@@ -1959,7 +2166,7 @@ fn edit_cut(
     sheet_id: &SheetId,
     params: &vidcut_commands::EditCut,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditCut {
         clips,
         range,
@@ -1973,62 +2180,89 @@ fn edit_cut(
         (Some(clips), None, None, None) => {
             let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
             let copied = lookup::copy_clips(p, sheet_id, &ids)?;
-            let compounds = lookup::compound::copied_compounds(p, &copied);
+            let compounds = lookup::compound::copied_compounds(p, &copied)
+                .iter()
+                .map(model::Compound::to_named)
+                .collect();
             let held = *across && ops::position_held(p, sheet_id);
             let taken = ops::delete(p, sheet_id, &ids, *lift, *across)?;
-            let mut out = copied_json(p, copied, compounds);
             let to = match across {
-                true => deleted_playhead(playhead, &taken, held),
-                false => moved(playhead, |t| ops::back_by(t, &taken, 0)),
+                true => deleted_playhead_ans(playhead, &taken, held),
+                false => moved_playhead(playhead, |t| ops::back_by(t, &taken, 0)),
             };
-            if let Some(to) = to.get("playhead") {
-                out["playhead"] = to.clone();
-            }
-            Ok(out)
+            Ok(plain(EditAnswer::EditCut(Box::new(CutAnswer::Clips(
+                CutClipsAnswer {
+                    clips: copied,
+                    fps: p.fps(),
+                    compounds,
+                    playhead: to.map(|x| x.playhead),
+                },
+            )))))
         }
         (None, Some(range), None, None) => {
             let (a, b) = ctx(p, sheet_id, playhead).range(range)?;
             let copied = ops::copy_range_on(p, sheet_id, a, b, *auto_select)?;
-            let compounds = lookup::compound::copied_compounds(p, &copied);
+            let compounds = lookup::compound::copied_compounds(p, &copied)
+                .iter()
+                .map(model::Compound::to_named)
+                .collect();
             let held = *across && !*lift && ops::position_held(p, sheet_id);
             let ripple = *across && !*lift && !held;
             ops::delete_range_on(p, sheet_id, a, b, ripple, *auto_select)?;
-            let mut out = copied_json(p, copied, compounds);
-            if *across
-                && !*lift
-                && let Some(to) = deleted_playhead(playhead, &[(a, b)], held).get("playhead")
-            {
-                out["playhead"] = to.clone();
-            }
-            Ok(out)
+            let to = if *across && !*lift {
+                deleted_playhead_ans(playhead, &[(a, b)], held).map(|x| x.playhead)
+            } else {
+                None
+            };
+            Ok(plain(EditAnswer::EditCut(Box::new(CutAnswer::Clips(
+                CutClipsAnswer {
+                    clips: copied,
+                    fps: p.fps(),
+                    compounds,
+                    playhead: to,
+                },
+            )))))
         }
         (None, None, Some(ranges), None) => {
             let c = ctx(p, sheet_id, playhead);
             let mut resolved = Vec::with_capacity(ranges.len());
             for r in ranges {
                 let (a, b) = c.range(r)?;
-                resolved.push(vidcut_commands::FrameRange { start: a, end: b });
+                resolved.push(FrameRange { start: a, end: b });
             }
             let copied = ops::copy_ranges_on(p, sheet_id, &resolved, *auto_select)?;
-            let compounds = lookup::compound::copied_compounds(p, &copied);
+            let compounds = lookup::compound::copied_compounds(p, &copied)
+                .iter()
+                .map(model::Compound::to_named)
+                .collect();
             let held = *across && !*lift && ops::position_held(p, sheet_id);
             let ripple = !*lift && (*across || p.settings.ripple_on) && !held;
             let (moved, cuts) =
                 ops::delete_ranges_tracks(p, sheet_id, &resolved, ripple, *across, *auto_select)?;
-            let mut out = copied_json(p, copied, compounds);
-            if ripple
-                && moved
-                && let Some(to) = past_cuts(playhead, &cuts).get("playhead")
-            {
-                out["playhead"] = to.clone();
-            }
-            Ok(out)
+            let to = if ripple && moved {
+                past_cuts_ans(playhead, &cuts).map(|x| x.playhead)
+            } else {
+                None
+            };
+            Ok(plain(EditAnswer::EditCut(Box::new(CutAnswer::Clips(
+                CutClipsAnswer {
+                    clips: copied,
+                    fps: p.fps(),
+                    compounds,
+                    playhead: to,
+                },
+            )))))
         }
         (None, None, None, Some(cues)) => {
             let ids = resolve_cues(p, sheet_id, &cues.to_vec(), playhead)?;
             let copied = lookup::subtitles::copy_cues(p, sheet_id, &ids)?;
             ops::subtitles::remove_cues(p, sheet_id, &ids)?;
-            Ok(copied.reply("cues"))
+            Ok(plain(EditAnswer::EditCut(Box::new(CutAnswer::Cues(
+                CopiedCuesAnswer {
+                    cues: copied.raw().clone(),
+                    fps: copied.fps(),
+                },
+            )))))
         }
         _ => Err(Error::usage("give `clips`, `range`, `ranges` or `cues`")),
     }
@@ -2039,7 +2273,7 @@ fn edit_paste(
     sheet_id: &SheetId,
     params: &vidcut_commands::EditPaste,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditPaste {
         clips,
         compounds,
@@ -2070,7 +2304,9 @@ fn edit_paste(
         }
         let cues = Copied::sent(cues.clone(), *fps, p);
         let ids = ops::subtitles::paste_cues(p, sheet_id, &cues, at)?;
-        return Ok(json!({ "cues": ids }));
+        return Ok(plain(EditAnswer::EditPaste(PasteAnswer::Cues {
+            cues: ids,
+        })));
     }
     let clips = clips.as_ref().ok_or_else(|| {
         Error::usage("edit.paste needs `clips` or `cues` (the GUI pastes its clipboard)")
@@ -2103,7 +2339,9 @@ fn edit_paste(
         ops::automation::follow(&before, p, sheet_id);
         ops::automation::pasted(p, sheet_id, &clips, &ids);
     }
-    Ok(json!({ "clips": ids }))
+    Ok(plain(EditAnswer::EditPaste(PasteAnswer::Clips {
+        clips: ids,
+    })))
 }
 
 fn insert_add(
@@ -2111,7 +2349,7 @@ fn insert_add(
     sheet_id: &SheetId,
     params: &vidcut_commands::InsertAdd,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::InsertAdd {
         track,
         effect,
@@ -2132,7 +2370,7 @@ fn insert_add(
         let strip = resolve_bus_or_track(p, sheet_id, track)?;
         ops::inserts::add(p, sheet_id, strip, *effect, *at)?;
     }
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::InsertAdd))
 }
 
 fn insert_set(
@@ -2140,7 +2378,7 @@ fn insert_set(
     sheet_id: &SheetId,
     params: &vidcut_commands::InsertSet,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::InsertSet {
         track,
         insert,
@@ -2164,7 +2402,7 @@ fn insert_set(
     };
     let strip = resolve_bus_or_track(p, sheet_id, track)?;
     ops::inserts::set(p, sheet_id, strip, *insert, &change, &catalog)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::InsertSet))
 }
 
 fn insert_remove(
@@ -2172,17 +2410,17 @@ fn insert_remove(
     sheet_id: &SheetId,
     track: &vidcut_commands::TrackOrBusRef,
     insert: usize,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let strip = resolve_bus_or_track(p, sheet_id, track)?;
     ops::inserts::remove(p, sheet_id, strip, insert)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::InsertRemove))
 }
 
 fn insert_move(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::InsertMove,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::InsertMove {
         track,
         insert,
@@ -2196,7 +2434,7 @@ fn insert_move(
         .map(|t| resolve_bus_or_track(p, sheet_id, t))
         .transpose()?;
     ops::inserts::moved(p, sheet_id, strip, *insert, (dest, *to), *copy)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::InsertMove))
 }
 
 fn clip_set(
@@ -2206,7 +2444,7 @@ fn clip_set(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::ClipSet {
         clips,
         enabled,
@@ -2271,7 +2509,7 @@ fn clip_set(
     if retime.is_some() && *download && !dry_run {
         ready_retimes(env, p, sheet_id, &ids)?;
     }
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::ClipSet))
 }
 
 fn clip_paste_attributes(
@@ -2279,7 +2517,7 @@ fn clip_paste_attributes(
     sheet_id: &SheetId,
     params: &vidcut_commands::ClipPasteAttributes,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::ClipPasteAttributes {
         clips,
         from,
@@ -2313,7 +2551,7 @@ fn clip_paste_attributes(
         *ripple,
         flags.as_deref(),
     )?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::ClipPasteAttributes))
 }
 
 fn clip_remove_attributes(
@@ -2323,10 +2561,10 @@ fn clip_remove_attributes(
     attributes: &[vidcut_commands::ClipAttribute],
     ripple: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::attributes::remove(p, sheet_id, &ids, attributes, ripple)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::ClipRemoveAttributes))
 }
 
 fn clip_link(
@@ -2334,10 +2572,10 @@ fn clip_link(
     sheet_id: &SheetId,
     clips: &vidcut_commands::OneOrMany<ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::linked::link(p, sheet_id, &ids)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::ClipLink))
 }
 
 fn clip_unlink(
@@ -2345,10 +2583,10 @@ fn clip_unlink(
     sheet_id: &SheetId,
     clips: &vidcut_commands::OneOrMany<ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::linked::unlink(p, sheet_id, &ids)?;
-    Ok(Value::Null)
+    Ok(plain(EditAnswer::ClipUnlink))
 }
 
 fn clip_fade_to_playhead(
@@ -2358,13 +2596,14 @@ fn clip_fade_to_playhead(
     fade: FadeEnd,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let at = match at {
         Some(t) => resolve(p, sheet_id, t, playhead)?,
         None => playhead.ok_or_else(|| Error::usage("clip.fade_to_playhead needs `at`"))?,
     };
-    Ok(json!({ "clips": ops::fades::to_playhead(p, sheet_id, &ids, fade, at)? }))
+    let clips = ops::fades::to_playhead(p, sheet_id, &ids, fade, at)?;
+    Ok(plain(EditAnswer::ClipFadeToPlayhead(ClipsAnswer { clips })))
 }
 
 fn clip_batch_fades(
@@ -2375,11 +2614,23 @@ fn clip_batch_fades(
     fade_out: Option<vidcut_project::sound_sets::BatchFade>,
     cross_fade: Option<vidcut_project::sound_sets::BatchCrossFade>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
-    Ok(json!(ops::fades::batch(
-        p, sheet_id, &ids, fade_in, fade_out, cross_fade
-    )?))
+    let batched = ops::fades::batch(p, sheet_id, &ids, fade_in, fade_out, cross_fade)?;
+    let skipped = batched
+        .skipped
+        .into_iter()
+        .map(|s| BatchFadeSkippedAnswer {
+            clip: s.clip,
+            fade: s.fade,
+            why: s.why.to_string(),
+        })
+        .collect();
+    Ok(plain(EditAnswer::ClipBatchFades(BatchFadesAnswer {
+        faded: batched.faded,
+        cross_faded: batched.cross_faded,
+        skipped,
+    })))
 }
 
 fn clip_normalize(
@@ -2388,7 +2639,7 @@ fn clip_normalize(
     params: &vidcut_commands::ClipNormalize,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::ClipNormalize {
         clips,
         mode,
@@ -2427,12 +2678,20 @@ fn clip_normalize(
             Some(a) => a.gain_db = n.gain_db,
             None => return Err(Error::invalid(format!("{} has no audio", n.id))),
         }
-        out.push(json!({
-            "clip": n.id, "level": n.level, "from_db": n.from_db,
-            "gain_db": n.gain_db, "held": n.held, "limited": n.limited,
-        }));
+        out.push(NormalizedClipAnswer {
+            clip: n.id,
+            level: n.level,
+            from_db: n.from_db,
+            gain_db: n.gain_db,
+            held: n.held,
+            limited: n.limited,
+        });
     }
-    Ok(json!({ "target": target, "peak_limit": limit, "clips": out }))
+    Ok(plain(EditAnswer::ClipNormalize(NormalizeAnswer {
+        target,
+        peak_limit: limit,
+        clips: out,
+    })))
 }
 
 fn adjustment_add(
@@ -2443,7 +2702,7 @@ fn adjustment_add(
     track: Option<&TrackRef>,
     gap: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(EditAnswer, TrackNames)> {
     let start = match at {
         Some(t) => resolve(p, sheet_id, t, playhead)?,
         None => need(playhead, "at")?,
@@ -2455,8 +2714,14 @@ fn adjustment_add(
     let slot = track
         .map(|t| resolve_track_slot(p, sheet_id, t))
         .transpose()?;
-    let (id, track) = ops::titles::add_adjustment(p, sheet_id, slot, start, frames, gap)?;
-    Ok(json!({ "clip": id, "track": track }))
+    let (clip, place) = ops::titles::add_adjustment(p, sheet_id, slot, start, frames, gap)?;
+    let mut names = TrackNames::default();
+    let track = track_id_of_place(p, sheet_id, &place)?;
+    names.tracks.insert(track, place);
+    Ok((
+        EditAnswer::AdjustmentAdd(PlacedClipTrackAnswer { clip, track }),
+        names,
+    ))
 }
 
 pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String {

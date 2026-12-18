@@ -3,7 +3,6 @@ use vidcut_project::catalog::listed;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Stroke};
-use serde::Deserialize;
 use serde_json::Value;
 use vidcut_commands::{
     ClipPart, ClipRef, EditCommand, EditRippleDeleteSilence, OneOrMany, Page, Request,
@@ -681,19 +680,21 @@ impl Workspace {
         {
             match result {
                 Ok(r) => {
-                    d.stripes = r.result.as_json()["removed"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|p| {
-                            Some(Stripe {
-                                clip: ClipId::deserialize(&p["clip"]).ok()?,
-                                start: p["start"].as_i64()?,
-                                end: p["end"].as_i64()?,
+                    d.stripes = match &r.result {
+                        vidcut_commands::Answer::Edit(
+                            vidcut_commands::EditAnswer::EditRippleDeleteSilence(a),
+                        ) => a
+                            .removed
+                            .iter()
+                            .map(|p| Stripe {
+                                clip: p.clip,
+                                start: p.start,
+                                end: p.end,
                                 keep: false,
                             })
-                        })
-                        .collect();
+                            .collect(),
+                        _ => Default::default(),
+                    };
                     d.error = None;
                 }
                 Err(e) => {
