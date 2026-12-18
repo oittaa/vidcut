@@ -15,6 +15,7 @@ use crate::defaults::{
 use crate::types::{ClipRef, PoolMode, PoolSort, TimelineRef};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MediaAdd {
     pub paths: Vec<PathBuf>,
     /// Into this bin (default: the top level).
@@ -47,6 +48,7 @@ impl MediaAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MediaSubclip {
     pub media: MediaId,
     /// The source frames of `media` that it holds. Default: between its
@@ -76,6 +78,7 @@ impl MediaSubclip {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct VoicesSave {
     /// A person from `speakers.list` or by name.
     #[serde(default)]
@@ -110,6 +113,7 @@ pub struct VoicesSave {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MediaWordsSet {
     pub media: MediaId,
     #[serde(default)]
@@ -139,6 +143,7 @@ impl MediaWordsSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MediaSet {
     pub media: OneOrMany<MediaId>,
     /// A color as `clip.set` takes it. Empty string clears it.
@@ -235,6 +240,7 @@ impl MediaSet {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MediaMarksSet {
     /// Media id (`m1`). Omitted when `compound` or `timeline` is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -261,6 +267,7 @@ pub struct MediaMarksSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct AnalyzeSilence {
     #[serde(default)]
     pub media: Option<MediaId>,
@@ -307,6 +314,7 @@ impl Default for AnalyzeSilence {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct AnalyzeScenes {
     #[serde(default)]
     pub media: Option<MediaId>,
@@ -328,6 +336,7 @@ impl Default for AnalyzeScenes {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct AnalyzeBlack {
     #[serde(default)]
     pub media: Option<MediaId>,
@@ -353,6 +362,7 @@ impl Default for AnalyzeBlack {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct AnalyzeWords {
     /// A pool item: its words in source frames, from its transcript.
     #[serde(default)]
@@ -377,6 +387,7 @@ pub struct AnalyzeWords {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct StoryboardRender {
     pub out: PathBuf,
     /// Pictures per row.
@@ -405,6 +416,7 @@ impl StoryboardRender {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct PoolSet {
     #[serde(default)]
     pub bin: Option<String>,

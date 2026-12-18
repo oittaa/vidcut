@@ -121,7 +121,8 @@ pub(crate) fn run_with(
     envelope: Envelope,
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
-    let envelope = envelope.normalized();
+    let mut envelope = envelope.normalized();
+    envelope.request.check_and_normalize()?;
     let rev = std::cell::Cell::new(0);
     let open = || -> Result<Store> {
         let path = project

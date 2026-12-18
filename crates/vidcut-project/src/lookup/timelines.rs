@@ -7,7 +7,11 @@ pub const RECENT_SHOWN: usize = 10;
 
 pub fn find(p: &Project, timeline: &TimelineRef) -> Result<TimelineId> {
     let t = match timeline {
-        TimelineRef::Id(id) => p.timelines.iter().find(|t| t.id == *id),
+        TimelineRef::Id(id) => p
+            .timelines
+            .iter()
+            .find(|t| t.id == *id)
+            .or_else(|| p.timelines.iter().find(|t| id.matches_name(&t.name))),
         TimelineRef::Name(name) => p.timelines.iter().find(|t| t.name == *name),
     }
     .ok_or_else(|| Error::not_found(format!("no timeline {:?}", timeline.to_string())))?;

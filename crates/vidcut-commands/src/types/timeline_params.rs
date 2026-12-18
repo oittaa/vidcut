@@ -21,6 +21,7 @@ use crate::types::{
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MulticamCreate {
     pub media: OneOrMany<MediaId>,
     /// `timecode`, `in`, `out`, `sound` or `marker`, as in
@@ -55,6 +56,7 @@ impl MulticamCreate {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MulticamClip {
     pub media: OneOrMany<MediaId>,
     /// `timecode`, `in`, `out`, `sound` or `marker`, as in
@@ -90,6 +92,7 @@ impl MulticamClip {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MulticamSmartSwitch {
     /// Target multicam clip(s). Without `clips`, uses the multicam clip at
     /// `at` (default: playhead).
@@ -164,6 +167,7 @@ impl Default for MulticamSmartSwitch {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct TimelineBoring {
     #[serde(default = "boring_length")]
     pub boring: TimeSpec,
@@ -181,6 +185,7 @@ impl Default for TimelineBoring {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct TimelineImport {
     /// The `.otio`, `.otioz` or `.otiod` file, read by the process that
     /// runs the request.
@@ -212,6 +217,7 @@ pub struct TimelineImport {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct TrackAdd {
     pub kind: NewTrack,
     /// How many at once: 0 to 99 video tracks, 0 to 999 audio tracks, or
@@ -227,6 +233,7 @@ impl TrackAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct TrackSet {
     pub track: AnyTrackRef,
     #[serde(default)]
@@ -477,6 +484,7 @@ impl TrackSet {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct TimelineIndex {
     /// The rows to give. Left out: all.
     #[serde(default)]
@@ -500,6 +508,7 @@ pub struct TimelineIndex {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MarkersExport {
     /// Output `.pdf` path.
     pub out: PathBuf,
@@ -526,6 +535,7 @@ impl MarkersExport {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MarkersAdd {
     /// A pool item: the marker goes on this source clip, and `at` is
     /// its source frame. Default: the timeline.
@@ -567,6 +577,7 @@ impl MarkersAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MarkersSet {
     pub marker: MarkerId,
     #[serde(default)]
@@ -596,6 +607,7 @@ impl MarkersSet {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SelectionSet {
     #[serde(default)]
     pub clips: Option<OneOrMany<ClipRef>>,

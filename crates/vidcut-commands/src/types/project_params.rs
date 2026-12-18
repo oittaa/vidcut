@@ -10,6 +10,7 @@ use crate::defaults::one;
 use crate::types::{ClipAttribute, ClipRef, PasteKeyTiming, RegisterScope};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct ProjectCreate {
     /// The new `.vidcut` file.
     pub path: PathBuf,
@@ -59,6 +60,7 @@ impl ProjectCreate {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct RegistersSave {
     pub slot: u8,
     #[serde(default)]
@@ -90,6 +92,7 @@ impl RegistersSave {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct RegistersPaste {
     pub slot: u8,
     #[serde(default)]
@@ -117,6 +120,7 @@ impl RegistersPaste {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct PresetsSave {
     /// Any text but an empty one.
     pub name: String,
@@ -155,6 +159,7 @@ impl PresetsSave {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct HistoryUndo {
     #[serde(default = "one")]
     pub steps: u32,
@@ -167,6 +172,7 @@ impl Default for HistoryUndo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct HistoryRedo {
     #[serde(default = "one")]
     pub steps: u32,
@@ -179,6 +185,7 @@ impl Default for HistoryRedo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct ProjectOpen {
     pub path: PathBuf,
     #[serde(default)]

@@ -18,10 +18,11 @@ use crate::defaults::{
 };
 use crate::types::{
     ClipAttribute, ClipPart, ClipRef, CueRef, KeyTiming, MoveMode, PasteKeyTiming, SourceParams,
-    TimelineRef, TrackOrBusRef, TrackRef, TrackTarget, TrimEdge,
+    TimelineRef, TrackOrBusRef, TrackRef, TrimEdge,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditSmartInsert {
     #[serde(flatten)]
     pub source: SourceParams,
@@ -42,6 +43,7 @@ impl EditSmartInsert {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditInsert {
     #[serde(flatten)]
     pub source: SourceParams,
@@ -79,6 +81,7 @@ impl EditInsert {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditOverwrite {
     #[serde(flatten)]
     pub source: SourceParams,
@@ -106,6 +109,7 @@ impl Default for EditOverwrite {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditRippleOverwrite {
     #[serde(flatten)]
     pub source: SourceParams,
@@ -131,6 +135,7 @@ impl Default for EditRippleOverwrite {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditPlaceOnTop {
     #[serde(flatten)]
     pub source: SourceParams,
@@ -157,6 +162,7 @@ impl Default for EditPlaceOnTop {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditSourceOverwrite {
     #[serde(flatten)]
     pub source: SourceParams,
@@ -180,6 +186,7 @@ pub struct EditSourceOverwrite {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditDissolve {
     #[serde(default)]
     pub at: Option<TimeSpec>,
@@ -244,6 +251,7 @@ impl Default for EditDissolve {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditTransition {
     #[serde(default)]
     pub at: Option<TimeSpec>,
@@ -261,6 +269,7 @@ pub struct EditTransition {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditRemoveTransition {
     #[serde(default)]
     pub at: Option<TimeSpec>,
@@ -287,6 +296,7 @@ impl Default for EditRemoveTransition {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditDeleteRange {
     pub range: RangeSpec,
     #[serde(default)]
@@ -318,13 +328,14 @@ impl EditDeleteRange {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditMove {
     pub clips: OneOrMany<ClipRef>,
     pub to: TimeSpec,
     #[serde(default = "insert_mode")]
     pub mode: MoveMode,
     #[serde(default)]
-    pub track: Option<TrackTarget>,
+    pub track: Option<TrackRef>,
     /// Act on these clips alone, not on the clips linked to them
     /// (Linked Selection off). The clips stay in their link groups.
     #[serde(default)]
@@ -351,6 +362,7 @@ impl EditMove {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditTrim {
     pub clip: ClipRef,
     pub edge: Edge,
@@ -404,6 +416,7 @@ impl EditTrim {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct TakeAdd {
     pub clip: ClipRef,
     /// Media id (`m1`). Not with `compound` or `timeline`.
@@ -434,6 +447,7 @@ impl TakeAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditCompound {
     pub clips: OneOrMany<ClipRef>,
     #[serde(default)]
@@ -463,6 +477,7 @@ impl EditCompound {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditRippleDeleteSilence {
     pub clips: OneOrMany<ClipRef>,
     /// Cut exactly these parts and find none: each `start..end`
@@ -531,6 +546,7 @@ impl EditRippleDeleteSilence {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditDetectSceneCuts {
     pub clips: OneOrMany<ClipRef>,
     /// Scene score (0..100) from which a frame starts a new shot.
@@ -548,6 +564,7 @@ impl EditDetectSceneCuts {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditTrimToPlayhead {
     pub edge: Edge,
     pub at: TimeSpec,
@@ -579,6 +596,7 @@ impl EditTrimToPlayhead {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditChangeDuration {
     pub clips: OneOrMany<ClipRef>,
     pub duration: TimeSpec,
@@ -607,6 +625,7 @@ impl EditChangeDuration {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditChangeSpeed {
     pub clips: OneOrMany<ClipRef>,
     pub speed: f64,
@@ -644,6 +663,7 @@ impl EditChangeSpeed {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditRateStretch {
     pub clip: ClipRef,
     pub edge: Edge,
@@ -673,6 +693,7 @@ impl EditRateStretch {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SpeedSet {
     pub clips: OneOrMany<ClipRef>,
     #[serde(default)]
@@ -712,6 +733,7 @@ impl SpeedSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SpeedReverse {
     pub clips: OneOrMany<ClipRef>,
     #[serde(default)]
@@ -731,6 +753,7 @@ impl SpeedReverse {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditCopy {
     #[serde(default)]
     pub clips: Option<OneOrMany<ClipRef>>,
@@ -746,6 +769,7 @@ pub struct EditCopy {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditCut {
     #[serde(default)]
     pub clips: Option<OneOrMany<ClipRef>>,
@@ -769,6 +793,7 @@ pub struct EditCut {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct EditPaste {
     #[serde(default)]
     pub clips: Option<Vec<TrackClip>>,
@@ -819,6 +844,7 @@ pub struct EditPaste {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct InsertAdd {
     /// The audio track (`A1`) or bus (`B1`).
     pub track: TrackOrBusRef,
@@ -855,6 +881,7 @@ impl InsertAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct InsertSet {
     /// The audio track (`A1`) or bus (`B1`).
     pub track: TrackOrBusRef,
@@ -896,6 +923,7 @@ impl InsertSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct InsertMove {
     /// The audio track (`A1`) or bus (`B1`).
     pub track: TrackOrBusRef,
@@ -927,6 +955,7 @@ impl InsertMove {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct ClipSet {
     pub clips: OneOrMany<ClipRef>,
     #[serde(default)]
@@ -1103,6 +1132,7 @@ impl ClipSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct ClipPasteAttributes {
     pub clips: OneOrMany<ClipRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1142,6 +1172,7 @@ impl ClipPasteAttributes {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct ClipNormalize {
     pub clips: OneOrMany<ClipRef>,
     /// What is measured and brought to `target`. Default: `youtube`.

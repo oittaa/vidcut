@@ -701,7 +701,7 @@ pub(super) fn try_edit(
                 let id = resolve_shown_automation(p, sheet_id, track)?;
                 let copied = ops::automation::cut(p, sheet_id, id, *param, &pick)?;
                 let mut out = copied.reply("automation");
-                out["track"] = json!(track);
+                out["track"] = json!(id.place(p.tracks(sheet_id)));
                 out
             }
             Request::Sound(SoundCommand::AutomationPaste(vidcut_commands::AutomationPaste {

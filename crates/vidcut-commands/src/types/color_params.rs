@@ -17,6 +17,7 @@ use crate::types::{
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeSet {
     #[serde(flatten)]
     pub target: GradeTargets,
@@ -33,6 +34,7 @@ pub struct GradeSet {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeClear {
     #[serde(flatten)]
     pub target: GradeTargets,
@@ -61,6 +63,7 @@ pub struct GradeClear {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradePrinter {
     #[serde(flatten)]
     pub target: GradeTargets,
@@ -90,6 +93,7 @@ impl GradePrinter {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeQualifierPick {
     #[serde(flatten)]
     pub target: GradeGroupTarget,
@@ -114,6 +118,7 @@ pub struct GradeQualifierPick {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeNodeAdd {
     #[serde(flatten)]
     pub target: GradeTarget,
@@ -152,6 +157,7 @@ impl GradeNodeAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeConnect {
     #[serde(flatten)]
     pub target: GradeTarget,
@@ -187,6 +193,7 @@ impl GradeConnect {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeApply {
     /// The clip that gives its grade.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -218,6 +225,7 @@ pub struct GradeApply {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeRipple {
     /// The clip whose corrector changed.
     pub clip: ClipRef,
@@ -257,6 +265,7 @@ impl GradeRipple {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeKeysAdd {
     #[serde(flatten)]
     pub target: GradeKeysTarget,
@@ -279,6 +288,7 @@ pub struct GradeKeysAdd {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeKeysSet {
     #[serde(flatten)]
     pub target: GradeKeysTarget,
@@ -301,6 +311,7 @@ pub struct GradeKeysSet {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeKeysMove {
     #[serde(flatten)]
     pub target: GradeKeysTarget,
@@ -320,6 +331,7 @@ pub struct GradeKeysMove {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeKeysRemove {
     #[serde(flatten)]
     pub target: GradeKeysTarget,
@@ -338,6 +350,7 @@ pub struct GradeKeysRemove {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeWindowSet {
     #[serde(flatten)]
     pub target: GradeTarget,
@@ -373,6 +386,7 @@ impl GradeWindowSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeWindowPaste {
     #[serde(flatten)]
     pub target: GradeTarget,
@@ -406,6 +420,7 @@ impl GradeWindowPaste {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeWindowTrackRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipRef>,
@@ -452,6 +467,7 @@ impl GradeWindowTrackRun {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeMaskClick {
     #[serde(flatten)]
     pub target: GradeMaskTarget,
@@ -490,6 +506,7 @@ impl GradeMaskClick {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeMaskPaint {
     #[serde(flatten)]
     pub target: GradeMaskTarget,
@@ -522,6 +539,7 @@ impl GradeMaskPaint {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeMaskClear {
     #[serde(flatten)]
     pub target: GradeMaskTarget,
@@ -549,6 +567,7 @@ pub struct GradeMaskClear {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GalleryExport {
     /// Still ids (`s1`, `pg1`). Left out, exports every still of `album`
     /// (or of the open/first album).
@@ -591,6 +610,7 @@ impl GalleryExport {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GalleryApply {
     /// The id of the still (`s1`).
     pub still: StillId,
@@ -632,6 +652,7 @@ impl GalleryApply {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GalleryAppend {
     /// The id of the still (`s1`).
     pub still: StillId,
@@ -673,6 +694,7 @@ impl GalleryAppend {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GradeVersionSet {
     pub clips: OneOrMany<ClipRef>,
     /// The number of the version, from 1.
@@ -704,6 +726,7 @@ impl GradeVersionSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GalleryMemoryApply {
     /// The slot of the memory, from A to Z.
     pub memory: char,

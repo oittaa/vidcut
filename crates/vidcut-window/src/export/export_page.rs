@@ -456,12 +456,22 @@ impl Workspace {
             || (48_000, vec![vidcut_project::model::Bus::first()]),
             |p| (p.settings.sample_rate, p.buses().into_owned()),
         );
+        let subtitle_sheet = self
+            .export
+            .editing
+            .and_then(|id| self.project()?.queue.iter().find(|j| j.id == id))
+            .filter(|j| {
+                self.project()
+                    .is_some_and(|p| p.timelines.iter().any(|t| t.id == j.timeline))
+            })
+            .map(|j| SheetId::Timeline(j.timeline));
+        let subtitle_sheet = subtitle_sheet.as_ref().unwrap_or(sheet_id);
         let has_nested_subtitles = self
             .project()
-            .is_some_and(|p| !lookup::nested::nested_subtitles(p, sheet_id).is_empty());
+            .is_some_and(|p| !lookup::nested::nested_subtitles(p, subtitle_sheet).is_empty());
         let tracks: Vec<(SubtitleTrackRef, String, bool)> =
             self.project().map_or_else(Vec::new, |p| {
-                (p.subtitles(sheet_id).iter().enumerate())
+                (p.subtitles(subtitle_sheet).iter().enumerate())
                     .map(|(at, t)| (SubtitleTrackRef::Id(t.id), t.display_name(at), t.shown))
                     .collect()
             });
@@ -668,8 +678,7 @@ impl Workspace {
         let subs = source.subtitles(&source.open_sheet());
         if let Some(list) = job.export.subtitles.as_mut() {
             for r in list {
-                if let SubtitleTrackRef::Name(name) = r
-                    && let Ok(slot) = vidcut_project::model::SubtitleSlot::parse(name)
+                if let SubtitleTrackRef::Slot(slot) = r
                     && let Some(t) = subs.get(slot.index())
                 {
                     *r = SubtitleTrackRef::Id(t.id);

@@ -156,10 +156,12 @@ pub(super) fn try_edit(
                     .monitor
                     .as_ref()
                     .map(|m| match m {
-                        vidcut_commands::TrackOrBusRef::Bus(bus) => {
-                            Ok(vidcut_project::model::BusOrTrack::Bus(*bus))
-                        }
-                        vidcut_commands::TrackOrBusRef::Track(track) => p
+                        vidcut_commands::TrackOrBusRef::Id(
+                            vidcut_project::model::BusOrTrack::Bus(bus),
+                        ) => Ok(vidcut_project::model::BusOrTrack::Bus(*bus)),
+                        vidcut_commands::TrackOrBusRef::Id(
+                            vidcut_project::model::BusOrTrack::Track(track),
+                        ) => p
                             .whole_timeline(id)
                             .and_then(|t| {
                                 t.sheet
@@ -170,17 +172,16 @@ pub(super) fn try_edit(
                             .ok_or_else(|| {
                                 Error::not_found(format!("no bus or monitored track {m}"))
                             }),
-                        vidcut_commands::TrackOrBusRef::Name(name) => p
+                        vidcut_commands::TrackOrBusRef::Slot(slot) => p
                             .whole_timeline(id)
-                            .and_then(|t| {
-                                vidcut_project::model::TrackSlot::parse(name)
-                                    .ok()
-                                    .and_then(|slot| t.sheet.tracks.id_of_slot(slot))
-                            })
+                            .and_then(|t| t.sheet.tracks.id_of_slot(*slot))
                             .map(vidcut_project::model::BusOrTrack::Track)
                             .ok_or_else(|| {
                                 Error::not_found(format!("no bus or monitored track {m}"))
                             }),
+                        vidcut_commands::TrackOrBusRef::Name(_) => {
+                            Err(Error::not_found(format!("no bus or monitored track {m}")))
+                        }
                     })
                     .transpose()?;
                 let retimed = ops::timelines::set(p, id, set, monitor, playhead)?;

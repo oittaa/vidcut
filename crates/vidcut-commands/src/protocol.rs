@@ -193,84 +193,7 @@ struct RawBatch<'a> {
 }
 
 const MOST_EXACT: f64 = 9_007_199_254_740_992.0;
-
-struct PastExact;
-
-impl<'de> serde::de::DeserializeSeed<'de> for PastExact {
-    type Value = Option<String>;
-
-    fn deserialize<D: serde::Deserializer<'de>>(
-        self,
-        deserializer: D,
-    ) -> Result<Self::Value, D::Error> {
-        deserializer.deserialize_any(self)
-    }
-}
-
-impl<'de> serde::de::Visitor<'de> for PastExact {
-    type Value = Option<String>;
-
-    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("any JSON value")
-    }
-
-    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
-        Ok(None)
-    }
-
-    fn visit_i64<E>(self, n: i64) -> Result<Self::Value, E> {
-        Ok(((n as f64).abs() > MOST_EXACT).then(|| n.to_string()))
-    }
-
-    fn visit_u64<E>(self, n: u64) -> Result<Self::Value, E> {
-        Ok(((n as f64).abs() > MOST_EXACT).then(|| n.to_string()))
-    }
-
-    fn visit_f64<E>(self, n: f64) -> Result<Self::Value, E> {
-        Ok((!n.is_finite() || n.abs() > MOST_EXACT)
-            .then(|| serde_json::to_string(&n).unwrap_or_else(|_| n.to_string())))
-    }
-
-    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
-        Ok(None)
-    }
-
-    fn visit_bytes<E>(self, _: &[u8]) -> Result<Self::Value, E> {
-        Ok(None)
-    }
-
-    fn visit_none<E>(self) -> Result<Self::Value, E> {
-        Ok(None)
-    }
-
-    fn visit_unit<E>(self) -> Result<Self::Value, E> {
-        Ok(None)
-    }
-
-    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-        let mut found = None;
-        while found.is_none() {
-            let Some(v) = seq.next_element_seed(Self)? else {
-                return Ok(None);
-            };
-            found = v;
-        }
-        while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
-        Ok(found)
-    }
-
-    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-        let mut found = None;
-        while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-            if key == "otio" || found.is_some() {
-                map.next_value::<serde::de::IgnoredAny>()?;
-            } else {
-                found = map.next_value_seed(Self)?;
-            }
-        }
-        Ok(found)
-    }
-}
+const MOST_EXACT_INT: u64 = 1 << 53;
 
 fn strip_location(e: &serde_json::Error) -> String {
     let text = e.to_string();
@@ -480,19 +403,12 @@ impl Request {
                 )));
             }
         }
-        let mut de = serde_json::Deserializer::from_str(params);
-        let too_large = serde::de::DeserializeSeed::deserialize(PastExact, &mut de)
-            .and_then(|found| de.end().map(|()| found))
-            .map_err(|e| unreadable(method, &e))?;
-        if let Some(n) = too_large {
-            return Err(Error::usage(format!(
-                "invalid params for {method}: the number {n} is too large"
-            )));
-        }
         if method == "apply" {
             return batch(params);
         }
-        Self::parsed(method, params).map_err(|e| unreadable(method, &e))
+        let request = Self::parsed(method, params).map_err(|e| unreadable(method, &e))?;
+        request.check()?;
+        Ok(request)
     }
 
     pub fn is_live(&self) -> bool {
@@ -522,25 +438,48 @@ impl Request {
     }
 
     pub fn check(&self) -> vidcut_base::Result<()> {
-        if let Err(err) = self.serialize(CheckValues) {
-            let method = self.method();
-            return Err(match err {
-                CheckError::NonFinite(n) => Error::usage(format!(
-                    "invalid params for {method}: non-finite number {n}"
-                )),
-                CheckError::TooLarge(n) => Error::usage(format!(
-                    "invalid params for {method}: the number {n} is too large"
-                )),
-                CheckError::Custom(text) => {
-                    if text.starts_with("--set ") || text.starts_with("invalid --set:") {
-                        Error::usage(text)
-                    } else {
-                        Error::usage(format!("invalid params for {method}: {text}"))
-                    }
+        let err = match self
+            .serialize(CheckValues)
+            .and_then(|()| self.check_overrides())
+        {
+            Ok(()) => return Ok(()),
+            Err(err) => err,
+        };
+        let method = self.method();
+        Err(match err {
+            CheckError::NonFinite(n) => Error::usage(format!(
+                "invalid params for {method}: non-finite number {n}"
+            )),
+            CheckError::TooLarge(n) => Error::usage(format!(
+                "invalid params for {method}: the number {n} is too large"
+            )),
+            CheckError::Custom(text) => {
+                if text.starts_with("--set ") || text.starts_with("invalid --set:") {
+                    Error::usage(text)
+                } else {
+                    Error::usage(format!("invalid params for {method}: {text}"))
                 }
-            });
+            }
+        })
+    }
+
+    fn check_overrides(&self) -> Result<(), CheckError> {
+        match self {
+            Self::Export(
+                ExportCommand::ExportPlan(p)
+                | ExportCommand::ExportStart(p)
+                | ExportCommand::RenderAdd(p)
+                | ExportCommand::RenderUpdate { export: p, .. },
+            ) => check_export_overrides(&p.set),
+            Self::Project(ProjectCommand::PresetsSave(p)) => check_export_overrides(&p.set),
+            Self::Project(ProjectCommand::Apply { commands, .. }) => {
+                for c in commands {
+                    c.check_overrides()?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     pub fn check_and_normalize(&mut self) -> vidcut_base::Result<()> {
@@ -606,9 +545,38 @@ fn check_f64(v: f64) -> Result<(), CheckError> {
     Ok(())
 }
 
-fn check_int<T: std::fmt::Display>(v: T, as_f64: f64) -> Result<(), CheckError> {
-    if as_f64.abs() > MOST_EXACT {
+fn check_u64(v: u64) -> Result<(), CheckError> {
+    if v > MOST_EXACT_INT {
         return Err(CheckError::TooLarge(v.to_string()));
+    }
+    Ok(())
+}
+
+fn check_u128(v: u128) -> Result<(), CheckError> {
+    if v > u128::from(MOST_EXACT_INT) {
+        return Err(CheckError::TooLarge(v.to_string()));
+    }
+    Ok(())
+}
+
+fn check_export_overrides(
+    sets: &[vidcut_project::export::ExportOverride],
+) -> Result<(), CheckError> {
+    use vidcut_project::export::ExportOverride;
+    for o in sets {
+        match o {
+            ExportOverride::VideoManualHdrMinNits(Some(n))
+            | ExportOverride::AudioLoudness(Some(n)) => {
+                check_f64(*n)?;
+            }
+            ExportOverride::VideoManualHdr(m) => m.serialize(CheckValues)?,
+            ExportOverride::VideoBitrate(Some(b)) | ExportOverride::AudioBitrate(Some(b)) => {
+                check_u64(*b)?;
+            }
+            ExportOverride::Video(Some(v)) => v.serialize(CheckValues)?,
+            ExportOverride::Audio(Some(a)) => a.serialize(CheckValues)?,
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -643,11 +611,17 @@ impl serde::Serializer for CheckValues {
     }
 
     fn serialize_i64(self, v: i64) -> Result<(), CheckError> {
-        check_int(v, v as f64)
+        if v.unsigned_abs() > MOST_EXACT_INT {
+            return Err(CheckError::TooLarge(v.to_string()));
+        }
+        Ok(())
     }
 
     fn serialize_i128(self, v: i128) -> Result<(), CheckError> {
-        check_int(v, v as f64)
+        if v.unsigned_abs() > u128::from(MOST_EXACT_INT) {
+            return Err(CheckError::TooLarge(v.to_string()));
+        }
+        Ok(())
     }
 
     fn serialize_u8(self, _: u8) -> Result<(), CheckError> {
@@ -663,11 +637,11 @@ impl serde::Serializer for CheckValues {
     }
 
     fn serialize_u64(self, v: u64) -> Result<(), CheckError> {
-        check_int(v, v as f64)
+        check_u64(v)
     }
 
     fn serialize_u128(self, v: u128) -> Result<(), CheckError> {
-        check_int(v, v as f64)
+        check_u128(v)
     }
 
     fn serialize_f32(self, v: f32) -> Result<(), CheckError> {

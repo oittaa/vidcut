@@ -1885,7 +1885,7 @@ mod tests {
         assert_eq!(
             env.request,
             Request::Sound(SoundCommand::MixerPreview {
-                strip: StripRef::Bus(b2),
+                strip: StripRef::from(b2),
                 volume_db: -6.0,
             })
         );

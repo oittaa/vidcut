@@ -237,7 +237,7 @@ pub(crate) fn query(
             let id = resolve_shown_automation(p, sheet_id, track)?;
             let copied = ops::automation::copy(p, sheet_id, id, *param, &pick)?;
             let mut out = copied.reply("automation");
-            out["track"] = json!(track);
+            out["track"] = json!(id.place(p.tracks(sheet_id)));
             out
         }
         Request::Picture(PictureCommand::KeyframesCopy { clip, keys }) => {
@@ -1116,40 +1116,31 @@ pub(crate) fn query(
                     "dynamics.presets.save takes `track` or `dynamics`, not both",
                 ));
             }
+            let track_dynamics = |t: Option<vidcut_project::model::TrackView<'_>>| {
+                let t = t.ok_or_else(|| Error::not_found(format!("no track or bus {target}")))?;
+                if !t.has_sound() {
+                    return Err(Error::invalid(format!(
+                        "{} is a video track: it has no Dynamics",
+                        t.place()
+                    )));
+                }
+                Ok(t.dynamics
+                    .clone()
+                    .unwrap_or_else(vidcut_project::dynamics::first))
+            };
             let current = match target {
-                vidcut_commands::TrackOrBusRef::Bus(id) => p
+                vidcut_commands::TrackOrBusRef::Id(vidcut_project::model::BusOrTrack::Bus(id)) => p
                     .bus(*id)
                     .ok_or_else(|| Error::not_found(format!("no track or bus {id}")))?
                     .dynamics
                     .unwrap_or_else(vidcut_project::dynamics::first),
-                vidcut_commands::TrackOrBusRef::Track(id) => {
-                    let t = p
-                        .tracks(sheet_id)
-                        .by_id(*id)
-                        .ok_or_else(|| Error::not_found(format!("no track or bus {id}")))?;
-                    if !t.has_sound() {
-                        return Err(Error::invalid(format!(
-                            "{} is a video track: it has no Dynamics",
-                            t.place()
-                        )));
-                    }
-                    t.dynamics
-                        .clone()
-                        .unwrap_or_else(vidcut_project::dynamics::first)
+                vidcut_commands::TrackOrBusRef::Id(vidcut_project::model::BusOrTrack::Track(
+                    id,
+                )) => track_dynamics(p.tracks(sheet_id).by_id(*id))?,
+                vidcut_commands::TrackOrBusRef::Slot(slot) => {
+                    track_dynamics(p.tracks(sheet_id).by_slot(*slot))?
                 }
-                vidcut_commands::TrackOrBusRef::Name(name) => {
-                    let t = track_view(p, sheet_id, &vidcut_commands::TrackRef::Name(name.clone()))
-                        .ok_or_else(|| Error::not_found(format!("no track or bus {name}")))?;
-                    if !t.has_sound() {
-                        return Err(Error::invalid(format!(
-                            "{} is a video track: it has no Dynamics",
-                            t.place()
-                        )));
-                    }
-                    t.dynamics
-                        .clone()
-                        .unwrap_or_else(vidcut_project::dynamics::first)
-                }
+                vidcut_commands::TrackOrBusRef::Name(_) => track_dynamics(None)?,
             };
             let (preset, path) = vidcut_settings::dynamics::save_user_preset(
                 &vidcut_settings::dynamics::presets_dir(),

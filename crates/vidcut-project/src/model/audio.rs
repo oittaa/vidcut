@@ -277,11 +277,22 @@ impl<S> Bus<S> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum BusOrTrack {
     Bus(BusId),
     Track(TrackId),
+}
+
+impl std::fmt::Display for BusOrTrack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Bus(id) => id.fmt(f),
+            Self::Track(id) => id.fmt(f),
+        }
+    }
 }
 
 impl BusOrTrack {

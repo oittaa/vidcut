@@ -12,8 +12,8 @@ use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
 use crate::OneOrMany;
 use crate::types::{
-    ClipRef, ClipView, OfflineCompare, ScrollbarMode, TimelineRef, TrackRef, TrackTarget,
-    ViewerBackground, WaveformStyle,
+    ClipRef, ClipView, OfflineCompare, ScrollbarMode, TimelineRef, TrackRef, ViewerBackground,
+    WaveformStyle,
 };
 use vidcut_project::model::Edge;
 
@@ -484,7 +484,7 @@ pub struct SourceParams {
     /// track. On an audio track only the
     /// audio is used. A generator or adjustment clip goes only on a video track.
     #[serde(default)]
-    pub track: Option<TrackTarget>,
+    pub track: Option<TrackRef>,
     /// With Decompose Compound Clips On Edit on: the timeline track for a
     /// track inside the compound clip, as `{"V2": "V4", "A1": null}`. `null`
     /// leaves that track out. A track that is not named goes on the edit's
@@ -499,7 +499,7 @@ pub struct SourceParams {
     /// that is not there is made at the end. With Automatically Create
     /// Tracks on Edit off, that sound track is left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub source_tracks: BTreeMap<String, Option<TrackTarget>>,
+    pub source_tracks: BTreeMap<String, Option<TrackRef>>,
     /// The source has an Out and no In. With a timeline In and Out, the
     /// source Out goes on the timeline Out, and the timeline marks give the
     /// length.
@@ -610,7 +610,7 @@ impl SourceControls {
             vidcut_project::model::TrackSlot,
             vidcut_project::model::TrackSlot,
         )],
-    ) -> BTreeMap<String, Option<TrackTarget>> {
+    ) -> BTreeMap<String, Option<TrackRef>> {
         let mut out = BTreeMap::new();
         if picture && self.off.contains("V1") {
             out.insert("V1".to_string(), None);
@@ -623,7 +623,7 @@ impl SourceControls {
             if self.off.contains(&name) {
                 out.insert(name, None);
             } else if self.rows.contains_key(&name) {
-                out.insert(name, Some(TrackTarget::Slot(row)));
+                out.insert(name, Some(TrackRef::Slot(row)));
             }
         }
         out

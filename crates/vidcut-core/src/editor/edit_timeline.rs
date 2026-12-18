@@ -412,7 +412,8 @@ pub(super) fn try_edit(
                     return Err(Error::invalid("a dissolve lasts a frame at least"));
                 }
                 let made = if clips.is_empty() {
-                    let main = vidcut_commands::TrackRef::Name(vidcut_project::model::MAIN.into());
+                    let main =
+                        vidcut_commands::TrackRef::Slot(vidcut_project::model::TrackSlot::MAIN);
                     let track = track.as_ref().unwrap_or(&main);
                     let id = resolve_track(p, sheet_id, track)?;
                     ops::dissolve(
@@ -463,7 +464,7 @@ pub(super) fn try_edit(
                 let made = match (transition, audio_transition) {
                     (Some(transition), None) => {
                         let main =
-                            vidcut_commands::TrackRef::Name(vidcut_project::model::MAIN.into());
+                            vidcut_commands::TrackRef::Slot(vidcut_project::model::TrackSlot::MAIN);
                         let track = track.as_ref().unwrap_or(&main);
                         let id = resolve_track(p, sheet_id, track)?;
                         let made = ops::set_transition(p, sheet_id, id, at, transition)?;
@@ -505,7 +506,7 @@ pub(super) fn try_edit(
                     Some(t) => resolve(p, sheet_id, t, playhead)?,
                     None => playhead.unwrap_or(0),
                 };
-                let main = vidcut_commands::TrackRef::Name(vidcut_project::model::MAIN.into());
+                let main = vidcut_commands::TrackRef::Slot(vidcut_project::model::TrackSlot::MAIN);
                 let track = track.as_ref().unwrap_or(&main);
                 let id = resolve_track(p, sheet_id, track)?;
                 json!({ "removed": ops::to_cut(p, sheet_id, id, at, *picture, *sound, *all)? })

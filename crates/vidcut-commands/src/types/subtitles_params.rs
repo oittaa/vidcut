@@ -10,9 +10,10 @@ use vidcut_project::speech::{
 use vidcut_project::time::{RangeSpec, TimeSpec};
 
 use crate::OneOrMany;
-use crate::types::{CueRef, SubtitleTarget, SubtitleTrackRef, TrackRef};
+use crate::types::{CueRef, SubtitleTrackRef, TrackRef};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SubtitlesAdd {
     /// Its lines, separated by a line break. `<i>`, `<b>`, `<u>` and
     /// `<font color="#rrggbb">` style words.
@@ -24,7 +25,7 @@ pub struct SubtitlesAdd {
     #[serde(default)]
     pub duration: Option<TimeSpec>,
     #[serde(default)]
-    pub track: Option<SubtitleTarget>,
+    pub track: Option<SubtitleTrackRef>,
     #[serde(default)]
     pub place: Option<Place>,
     /// The frame each word of `text` starts on, counted from the cue's
@@ -58,6 +59,7 @@ impl SubtitlesAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SubtitlesSet {
     pub cue: CueRef,
     #[serde(default)]
@@ -105,6 +107,7 @@ impl SubtitlesSet {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SubtitlesImport {
     #[serde(default)]
     pub path: Option<PathBuf>,
@@ -116,7 +119,7 @@ pub struct SubtitlesImport {
     /// A new track takes the file's language when it names one, and is
     /// shown. With no cue to put, no track is made.
     #[serde(default)]
-    pub track: Option<SubtitleTarget>,
+    pub track: Option<SubtitleTrackRef>,
     /// Place the first cue here, the others after it as in the file.
     #[serde(default)]
     pub at: Option<TimeSpec>,
@@ -130,6 +133,7 @@ pub struct SubtitlesImport {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SubtitlesExport {
     pub out: PathBuf,
     /// Default: the shown subtitle track.
@@ -163,6 +167,7 @@ impl SubtitlesExport {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SubtitlesTranscribe {
     #[serde(default)]
     pub range: Option<RangeSpec>,
@@ -174,7 +179,7 @@ pub struct SubtitlesTranscribe {
     /// The subtitle track for the cues. Default: a new one with `look`,
     /// else the highest one, or a new one when there is none.
     #[serde(default)]
-    pub track: Option<SubtitleTarget>,
+    pub track: Option<SubtitleTrackRef>,
     /// A subtitle look's name, built in or yours (`looks.list`), which
     /// sets the track's style and the usual `chars` and `lines`. Built
     /// in: `Pop`, the spoken word yellow and popping, in bold capitals,
@@ -211,6 +216,7 @@ pub struct SubtitlesTranscribe {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SubtitlesRetime {
     /// Default: the shown subtitle track.
     #[serde(default)]
@@ -255,6 +261,7 @@ pub struct SubtitlesRetime {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SubtitlesTimeWords {
     /// Default: the track of `cues` when given, else the shown subtitle
     /// track.

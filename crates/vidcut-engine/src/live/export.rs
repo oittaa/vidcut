@@ -89,11 +89,19 @@ impl Live {
             return None;
         };
         let track_ref = match track {
-            vidcut_commands::AnyTrackRef::Track(id) => vidcut_commands::TrackRef::Id(*id),
+            vidcut_commands::AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Track(id)) => {
+                vidcut_commands::TrackRef::Id(*id)
+            }
+            vidcut_commands::AnyTrackRef::Slot(vidcut_project::model::AnyTrackSlot::Track(
+                slot,
+            )) => vidcut_commands::TrackRef::Slot(*slot),
             vidcut_commands::AnyTrackRef::Name(name) => {
                 vidcut_commands::TrackRef::Name(name.clone())
             }
-            vidcut_commands::AnyTrackRef::Subtitle(_) => return None,
+            vidcut_commands::AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Subtitle(_))
+            | vidcut_commands::AnyTrackRef::Slot(vidcut_project::model::AnyTrackSlot::Subtitle(
+                _,
+            )) => return None,
         };
         let track_id = vidcut_core::editor::resolve_track(p, sheet_id, &track_ref).ok()?;
         let d = vidcut_core::editor::patch_duck(p, sheet_id, track_id, set).ok()?;

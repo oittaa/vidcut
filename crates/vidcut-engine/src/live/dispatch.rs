@@ -32,22 +32,25 @@ fn resolve_track_ref(
     sheet_id: &SheetId,
     track: &vidcut_commands::TrackOrBusRef,
 ) -> Result<vidcut_project::model::TrackId> {
+    use vidcut_project::model::BusOrTrack;
     let p = p.ok_or_else(|| Error::invalid("Open a project first"))?;
     match track {
-        vidcut_commands::TrackOrBusRef::Track(id) => p
+        vidcut_commands::TrackOrBusRef::Id(BusOrTrack::Track(id)) => p
             .tracks(sheet_id)
             .by_id(*id)
             .map(|t| t.id)
             .ok_or_else(|| Error::not_found(format!("no track {id}"))),
-        vidcut_commands::TrackOrBusRef::Name(name) => p
+        vidcut_commands::TrackOrBusRef::Slot(slot) => p
             .tracks(sheet_id)
-            .by_slot(
-                vidcut_project::model::TrackSlot::parse(name)
-                    .map_err(|_| Error::not_found(format!("no track {name}")))?,
-            )
+            .by_slot(*slot)
             .map(|t| t.id)
-            .ok_or_else(|| Error::not_found(format!("no track {name}"))),
-        vidcut_commands::TrackOrBusRef::Bus(id) => Err(Error::not_found(format!("no track {id}"))),
+            .ok_or_else(|| Error::not_found(format!("no track {slot}"))),
+        vidcut_commands::TrackOrBusRef::Id(BusOrTrack::Bus(id)) => {
+            Err(Error::not_found(format!("no track {id}")))
+        }
+        vidcut_commands::TrackOrBusRef::Name(name) => {
+            Err(Error::not_found(format!("no track {name}")))
+        }
     }
 }
 
@@ -468,10 +471,11 @@ impl Live {
             Request::Window(WindowCommand::PlayerState {}) => Step::Now(Ok(self.state_response())),
             Request::Sound(SoundCommand::MixerPreview { strip, volume_db }) => {
                 use vidcut_commands::StripRef;
+                use vidcut_project::model::Strip;
                 let heard = match &strip {
-                    StripRef::Bus(id) => self.player.preview_bus(*id, volume_db),
-                    StripRef::Vca(id) => self.preview_vca(*id, volume_db),
-                    StripRef::Track(id) => {
+                    StripRef::Id(Strip::Bus(id)) => self.player.preview_bus(*id, volume_db),
+                    StripRef::Id(Strip::Vca(id)) => self.preview_vca(*id, volume_db),
+                    StripRef::Id(Strip::Track(id)) => {
                         match self
                             .project
                             .as_ref()
@@ -482,29 +486,30 @@ impl Live {
                             None => self.player.timeline_playing().then_some(false),
                         }
                     }
-                    StripRef::Name(name) => {
-                        let r = vidcut_commands::TrackRef::Name(name.clone());
+                    StripRef::Slot(slot) => {
                         match self
                             .project
                             .as_ref()
-                            .and_then(|o| resolve_track(o.project(), sheet_id, &r).ok())
+                            .and_then(|o| o.project().tracks(sheet_id).by_slot(*slot))
+                            .map(|t| t.id)
                         {
                             Some(id) => self.player.preview_fader(id, volume_db),
                             None => self.player.timeline_playing().then_some(false),
                         }
                     }
+                    StripRef::Name(_) => self.player.timeline_playing().then_some(false),
                 };
                 match heard {
                     None => Step::Now(Ok(answer(json!({ "live": false })))),
                     Some(true) => Step::Now(Ok(answer(json!({ "live": true })))),
                     Some(false) => match &strip {
-                        StripRef::Bus(id) => Step::Now(Err(Error::not_found(format!(
+                        StripRef::Id(Strip::Bus(id)) => Step::Now(Err(Error::not_found(format!(
                             "the timeline has no bus {id}"
                         )))),
-                        StripRef::Vca(id) => {
+                        StripRef::Id(Strip::Vca(id)) => {
                             Step::Now(Err(Error::not_found(format!("the timeline has no {id}"))))
                         }
-                        StripRef::Track(id) => {
+                        StripRef::Id(Strip::Track(id)) => {
                             let label = self
                                 .project
                                 .as_ref()
@@ -514,6 +519,9 @@ impl Live {
                                 "{label} has no sound in the timeline's mix"
                             ))))
                         }
+                        StripRef::Slot(slot) => Step::Now(Err(Error::media(format!(
+                            "{slot} has no sound in the timeline's mix"
+                        )))),
                         StripRef::Name(name) => Step::Now(Err(Error::media(format!(
                             "{name} has no sound in the timeline's mix"
                         )))),

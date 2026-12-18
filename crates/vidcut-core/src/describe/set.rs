@@ -13,9 +13,8 @@ use vidcut_project::model::{
     AlphaMode, BusId, ClipCache, ClipRetime, ColorSpace, CompositeMode, DynamicZoom, Ease,
     EffectsOrder, Insert, MarkerId, Marks, Media, MediaId, MediaUpscaler, MonitorLut, OutputColors,
     Picture, Place, Project, ProjectRetime, ProjectUpscaler, RenderCache, ResizeFilter, Scaling,
-    Sharpness, SheetId, SubtitleOutline, SubtitleSlot, SubtitleStyle, TimelineColors, Title,
-    TitleAlign, TitleAnchor, TitleKind, TitleShadow, TitleStyle, TrackFormat, TrackSlot, TrackView,
-    VcaId,
+    Sharpness, SheetId, SubtitleOutline, SubtitleStyle, TimelineColors, Title, TitleAlign,
+    TitleAnchor, TitleKind, TitleShadow, TitleStyle, TrackFormat, TrackView, VcaId,
 };
 use vidcut_project::sound_sets::{DuckSet, TrackDynamicsSet};
 use vidcut_project::time::{DurationSpec, Rational, TimeSpec};
@@ -1195,25 +1194,23 @@ impl<'a> OldTrack<'a> {
 
 pub(super) fn track_set(w: &Words<'_>, sheet_id: &SheetId, p: TrackSet<'_>) -> String {
     let old = w.project.and_then(|pr| match p.track {
-        AnyTrackRef::Track(id) => pr
+        AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Track(id)) => pr
             .tracks(sheet_id)
             .by_id(*id)
             .map(|t| OldTrack::Av(pr, sheet_id, t)),
-        AnyTrackRef::Subtitle(id) => pr
+        AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Subtitle(id)) => pr
             .subtitles(sheet_id)
             .iter()
             .find(|t| t.id == *id)
             .map(OldTrack::Sub),
-        AnyTrackRef::Name(s) => match s.starts_with('S') {
-            true => SubtitleSlot::parse(s)
-                .ok()
-                .and_then(|slot| pr.subtitles(sheet_id).get(slot.index()))
-                .map(OldTrack::Sub),
-            false => TrackSlot::parse(s)
-                .ok()
-                .and_then(|slot| pr.tracks(sheet_id).by_slot(slot))
-                .map(|t| OldTrack::Av(pr, sheet_id, t)),
-        },
+        AnyTrackRef::Slot(vidcut_project::model::AnyTrackSlot::Subtitle(slot)) => {
+            pr.subtitles(sheet_id).get(slot.index()).map(OldTrack::Sub)
+        }
+        AnyTrackRef::Slot(vidcut_project::model::AnyTrackSlot::Track(slot)) => pr
+            .tracks(sheet_id)
+            .by_slot(*slot)
+            .map(|t| OldTrack::Av(pr, sheet_id, t)),
+        AnyTrackRef::Name(_) => None,
     });
     let place = w.any_track_name(sheet_id, p.track);
     let mut s = Set::new(Fields::new(place, "Track"), old.iter().collect());
@@ -1429,7 +1426,7 @@ pub(super) fn bus_set(w: &Words<'_>, sheet_id: &SheetId, p: BusSet<'_>) -> Strin
         let pr = w.project?;
         b.dynamics
             .as_ref()
-            .map(|d| pr.tracks(&pr.open_sheet()).write_dynamics(d))
+            .map(|d| pr.tracks(sheet_id).write_dynamics(d))
             .and_then(|d| serde_json::to_value(d).ok())
     });
     s.f.text()

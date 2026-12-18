@@ -277,7 +277,9 @@ pub(crate) fn spread_blocks(
 
 pub fn pooled_id(p: &Project, query: &TimelineRef) -> Result<TimelineId> {
     let found = match query {
-        TimelineRef::Id(id) => p.pooled_compound(*id),
+        TimelineRef::Id(id) => p
+            .pooled_compound(*id)
+            .or_else(|| p.pool_compounds().find(|x| id.matches_name(&x.name))),
         TimelineRef::Name(name) => p.pool_compounds().find(|x| x.name == *name),
     };
     found

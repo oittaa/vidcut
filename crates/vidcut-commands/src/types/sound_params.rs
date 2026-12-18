@@ -11,6 +11,7 @@ use crate::defaults::yes;
 use crate::types::{TrackOrBusRef, TrackOrVcaRef};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SpeakersAssign {
     pub media: MediaId,
     #[serde(default)]
@@ -34,6 +35,7 @@ impl SpeakersAssign {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SpeakersMatch {
     /// Match only these pool items' speakers; without it, every
     /// transcribed item with speakers.
@@ -73,6 +75,7 @@ impl Default for SpeakersMatch {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct BusSet {
     /// The id of the bus (`B1`).
     pub bus: BusId,
@@ -144,6 +147,7 @@ impl BusSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SendAdd {
     /// The audio track (`A1`) or bus (`B1`).
     pub track: TrackOrBusRef,
@@ -178,6 +182,7 @@ impl SendAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct SendSet {
     /// The audio track (`A1`) or bus (`B1`).
     pub track: TrackOrBusRef,
@@ -215,6 +220,7 @@ impl SendSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct AutomationSet {
     /// The audio track (`A1`) or VCA (`VCA1`).
     pub track: TrackOrVcaRef,
@@ -264,6 +270,7 @@ impl AutomationSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct AutomationRemove {
     /// The audio track (`A1`) or VCA (`VCA1`).
     pub track: TrackOrVcaRef,
@@ -295,6 +302,7 @@ impl AutomationRemove {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct AutomationTrim {
     /// The audio track (`A1`) or VCA (`VCA1`).
     pub track: TrackOrVcaRef,
@@ -327,6 +335,7 @@ impl AutomationTrim {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct AutomationPaste {
     /// The audio track (`A1`) or VCA (`VCA1`).
     pub track: TrackOrVcaRef,
@@ -360,6 +369,7 @@ impl AutomationPaste {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct VcaSet {
     /// The id of the VCA (`VCA1`).
     pub vca: VcaId,

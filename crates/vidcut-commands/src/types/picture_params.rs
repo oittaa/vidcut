@@ -12,10 +12,11 @@ use vidcut_project::time::TimeSpec;
 
 use crate::OneOrMany;
 use crate::types::{
-    ClipRef, GeneratorSettings, HolderRef, KeyPicks, KeyScale, KeyframesPick, TrackTarget,
+    ClipRef, GeneratorSettings, HolderRef, KeyPicks, KeyScale, KeyframesPick, TrackRef,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct KeyframesAdd {
     pub clips: OneOrMany<HolderRef>,
     #[serde(default)]
@@ -48,6 +49,7 @@ impl KeyframesAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct KeyframesSet {
     #[serde(flatten)]
     pub target: KeyframesPick,
@@ -118,6 +120,7 @@ impl KeyframesSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct KeyframesScale {
     pub clip: HolderRef,
     #[serde(default)]
@@ -143,6 +146,7 @@ impl KeyframesScale {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct TitlesAdd {
     /// Its lines, separated by a line break: two at most for a lower
     /// third. `<b>`, `<i>`, `<u>`, `<o>`, `<s>`, `<sup>`, `<sub>` and
@@ -210,7 +214,7 @@ pub struct TitlesAdd {
     #[serde(default)]
     pub duration: Option<TimeSpec>,
     #[serde(default)]
-    pub track: Option<TrackTarget>,
+    pub track: Option<TrackRef>,
     /// On V1 past its end, the clip goes at `at`, and the gap before it
     /// stays, as on the Edit page. Without it, Ripple On puts the clip at
     /// the end of V1.
@@ -240,6 +244,7 @@ impl TitlesAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GeneratorsAdd {
     /// `solid_color`: one color over the whole picture.
     /// `four_color_gradient`: four colors that mix from the corners.
@@ -257,7 +262,7 @@ pub struct GeneratorsAdd {
     #[serde(default)]
     pub duration: Option<TimeSpec>,
     #[serde(default)]
-    pub track: Option<TrackTarget>,
+    pub track: Option<TrackRef>,
     /// On V1 past its end, the clip goes at `at`, and the gap before it
     /// stays, as on the Edit page. Without it, Ripple On puts the clip at
     /// the end of V1.
@@ -279,6 +284,7 @@ impl GeneratorsAdd {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct PictureStabilize {
     pub clip: ClipRef,
     /// The motion that the analysis finds and takes out: `perspective`,
@@ -318,6 +324,7 @@ impl PictureStabilize {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct PictureReframe {
     pub clips: OneOrMany<ClipRef>,
     /// The box around the thing to follow, on the frame `at`, as
@@ -390,6 +397,7 @@ impl PictureReframe {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct CompPaste {
     pub clip: ClipRef,
     #[serde(default)]
@@ -424,6 +432,7 @@ impl CompPaste {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct CompKey {
     pub clip: ClipRef,
     pub node: String,
@@ -457,6 +466,7 @@ impl CompKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MotionSet {
     pub clip: ClipRef,
     pub node: String,
@@ -499,6 +509,7 @@ impl MotionSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MotionFind {
     pub clip: ClipRef,
     pub node: String,
@@ -580,6 +591,7 @@ impl MotionFind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct MotionTrack {
     pub clip: ClipRef,
     pub node: String,
@@ -620,6 +632,7 @@ impl MotionTrack {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct PluginsAdd {
     /// One or more audio clips (`c3`, or `A1@15s`).
     pub clips: OneOrMany<ClipRef>,

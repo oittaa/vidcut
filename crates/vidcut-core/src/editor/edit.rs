@@ -108,18 +108,19 @@ pub(super) fn batch(
 
 pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<()> {
     for request in requests {
-        request.check()?;
-        if let Request::Project(ProjectCommand::Apply { commands, .. }) = request {
+        let mut normalized = request.clone();
+        normalized.check_and_normalize()?;
+        if let Request::Project(ProjectCommand::Apply { commands, .. }) = &normalized {
             preview(p, commands, env)?;
             continue;
         }
-        vidcut_edit::values::requested(request)?;
+        vidcut_edit::values::requested(&normalized)?;
         let sheet_id = &p.open_sheet();
         on_layer(
             p,
             sheet_id,
             &mut PowerGrades::default(),
-            request,
+            &normalized,
             env,
             None,
             true,
@@ -130,9 +131,10 @@ pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<(
 }
 
 pub fn outcome(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
-    request.check()?;
+    let mut normalized = request.clone();
+    normalized.check_and_normalize()?;
     let mut q = p.clone();
-    let commands = match request {
+    let commands = match &normalized {
         Request::Project(ProjectCommand::Apply { commands, .. }) => commands.as_slice(),
         one => std::slice::from_ref(one),
     };

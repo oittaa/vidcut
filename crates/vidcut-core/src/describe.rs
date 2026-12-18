@@ -7,13 +7,14 @@ use vidcut_commands::{
     AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, ExportCommand, HolderRef,
     MediaCommand, PictureCommand, ProjectCommand, Request, SoundCommand, StripRef,
     SubtitleTrackRef, SubtitlesCommand, TimelineCommand, TimelineRef, TrackOrBusRef, TrackOrVcaRef,
-    TrackRef, TrackTarget, TrimSide, WindowCommand,
+    TrackRef, TrimSide, WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    AudioTransition, Clip, ClipId, Compound, Ease, Edge, GeneratorKind, KeyParam, KeyValue,
-    MarkerId, Media, MediaId, PictureTransition, PoolItemId, PrinterColor, Project, SheetId, Timed,
+    AnyTrackId, AudioTransition, BusOrTrack, Clip, ClipId, Compound, Ease, Edge, GeneratorKind,
+    KeyParam, KeyValue, MarkerId, Media, MediaId, PictureTransition, PoolItemId, PrinterColor,
+    Project, SheetId, Strip, SubtitleTrackId, Timed, TrackId, TrackOrVca,
 };
 use vidcut_project::sound_sets::FadeEnd;
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
@@ -908,7 +909,7 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
                 d.time(sheet_id, Some(to)),
                 track
                     .as_ref()
-                    .map(|t| format!(" on {}", d.track_target_name(sheet_id, t)))
+                    .map(|t| format!(" on {}", d.track_name(sheet_id, t)))
                     .or_else(|| d.track_of(sheet_id, &ids))
                     .unwrap_or_default()
             )
@@ -2734,9 +2735,63 @@ fn describe_window(
         WindowCommand::GuiTarget { track } => {
             format!("Target track {}", d.track_name(sheet_id, track))
         }
-        WindowCommand::GuiTimeline { .. } => format!("Timeline view: {}", compact_request(request)),
-        WindowCommand::GuiStackedTimelines(_) => {
-            format!("Stacked timelines: {}", compact_request(request))
+        WindowCommand::GuiTimeline {
+            options,
+            track_heights,
+        } => {
+            let resolved =
+                (track_heights.keys().any(|k| matches!(k, TrackRef::Id(_)))).then(|| {
+                    let heights = (track_heights.iter())
+                        .map(|(k, &v)| (TrackRef::Name(d.track_name(sheet_id, k)), v))
+                        .collect();
+                    Request::Window(WindowCommand::GuiTimeline {
+                        options: options.clone(),
+                        track_heights: heights,
+                    })
+                });
+            format!(
+                "Timeline view: {}",
+                compact_request(resolved.as_ref().unwrap_or(request))
+            )
+        }
+        WindowCommand::GuiStackedTimelines(p) => {
+            let resolved = p
+                .timeline
+                .as_ref()
+                .filter(|t| matches!(t, TimelineRef::Id(_)))
+                .map(|t| {
+                    let mut copy = p.clone();
+                    copy.timeline = Some(TimelineRef::Name(d.timeline(std::slice::from_ref(t))));
+                    Request::Window(WindowCommand::GuiStackedTimelines(copy))
+                });
+            format!(
+                "Stacked timelines: {}",
+                compact_request(resolved.as_ref().unwrap_or(request))
+            )
+        }
+        WindowCommand::GuiAutomation { tracks, pencil }
+            if tracks
+                .0
+                .iter()
+                .any(|(k, _)| matches!(k, TrackOrVcaRef::Id(TrackOrVca::Track(_)))) =>
+        {
+            let rows = tracks
+                .0
+                .iter()
+                .map(|(k, v)| (TrackOrVcaRef::Name(d.track_or_vca_name(sheet_id, k)), *v))
+                .collect();
+            fallback(&Request::Window(WindowCommand::GuiAutomation {
+                tracks: vidcut_commands::AutomationRows(rows),
+                pencil: *pencil,
+            }))
+        }
+        WindowCommand::GuiTrimEditor(p) if matches!(p.track, Some(TrackRef::Id(_))) => {
+            let mut copy = p.clone();
+            copy.track = p
+                .track
+                .as_ref()
+                .map(|t| TrackRef::Name(d.track_name(sheet_id, t)));
+            fallback(&Request::Window(WindowCommand::GuiTrimEditor(copy)))
         }
         WindowCommand::GuiAudioZoom { seconds } => {
             format!("Audio Track zoom: {} s", serde_json::json!(seconds))
@@ -3231,87 +3286,70 @@ impl Words<'_> {
         }
     }
 
+    fn track_id_place(&self, sheet_id: &SheetId, id: TrackId) -> String {
+        self.project
+            .and_then(|p| p.tracks(sheet_id).place_of(id))
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    fn subtitle_id_place(&self, sheet_id: &SheetId, id: SubtitleTrackId) -> String {
+        self.project
+            .and_then(|p| p.subtitles(sheet_id).iter().position(|t| t.id == id))
+            .map_or_else(
+                || id.to_string(),
+                vidcut_project::model::SubtitleTrack::place,
+            )
+    }
+
     pub(super) fn track_name(&self, sheet_id: &SheetId, r: &TrackRef) -> String {
         match r {
-            TrackRef::Id(id) => self
-                .project
-                .and_then(|p| p.tracks(sheet_id).place_of(*id))
-                .unwrap_or_else(|| id.to_string()),
+            TrackRef::Id(id) => self.track_id_place(sheet_id, *id),
+            TrackRef::Slot(slot) => slot.to_string(),
             TrackRef::Name(name) => name.clone(),
         }
     }
 
     fn subtitle_name(&self, sheet_id: &SheetId, r: &SubtitleTrackRef) -> String {
         match r {
-            SubtitleTrackRef::Id(id) => self
-                .project
-                .and_then(|p| p.subtitles(sheet_id).iter().position(|t| t.id == *id))
-                .map_or_else(
-                    || id.to_string(),
-                    vidcut_project::model::SubtitleTrack::place,
-                ),
+            SubtitleTrackRef::Id(id) => self.subtitle_id_place(sheet_id, *id),
+            SubtitleTrackRef::Slot(slot) => slot.to_string(),
             SubtitleTrackRef::Name(name) => name.clone(),
         }
     }
 
     pub(super) fn any_track_name(&self, sheet_id: &SheetId, r: &AnyTrackRef) -> String {
         match r {
-            AnyTrackRef::Track(id) => self
-                .project
-                .and_then(|p| p.tracks(sheet_id).place_of(*id))
-                .unwrap_or_else(|| id.to_string()),
-            AnyTrackRef::Subtitle(id) => self
-                .project
-                .and_then(|p| p.subtitles(sheet_id).iter().position(|t| t.id == *id))
-                .map_or_else(
-                    || id.to_string(),
-                    vidcut_project::model::SubtitleTrack::place,
-                ),
+            AnyTrackRef::Id(AnyTrackId::Track(id)) => self.track_id_place(sheet_id, *id),
+            AnyTrackRef::Id(AnyTrackId::Subtitle(id)) => self.subtitle_id_place(sheet_id, *id),
+            AnyTrackRef::Slot(slot) => slot.to_string(),
             AnyTrackRef::Name(name) => name.clone(),
-        }
-    }
-
-    fn track_target_name(&self, sheet_id: &SheetId, r: &TrackTarget) -> String {
-        match r {
-            TrackTarget::Id(id) => self
-                .project
-                .and_then(|p| p.tracks(sheet_id).place_of(*id))
-                .unwrap_or_else(|| id.to_string()),
-            TrackTarget::Slot(slot) => slot.to_string(),
-            TrackTarget::Name(name) => name.clone(),
         }
     }
 
     pub(super) fn track_or_bus_name(&self, sheet_id: &SheetId, r: &TrackOrBusRef) -> String {
         match r {
-            TrackOrBusRef::Bus(id) => id.to_string(),
-            TrackOrBusRef::Track(id) => self
-                .project
-                .and_then(|p| p.tracks(sheet_id).place_of(*id))
-                .unwrap_or_else(|| id.to_string()),
+            TrackOrBusRef::Id(BusOrTrack::Bus(id)) => id.to_string(),
+            TrackOrBusRef::Id(BusOrTrack::Track(id)) => self.track_id_place(sheet_id, *id),
+            TrackOrBusRef::Slot(slot) => slot.to_string(),
             TrackOrBusRef::Name(name) => name.clone(),
         }
     }
 
     fn track_or_vca_name(&self, sheet_id: &SheetId, r: &TrackOrVcaRef) -> String {
         match r {
-            TrackOrVcaRef::Track(id) => self
-                .project
-                .and_then(|p| p.tracks(sheet_id).place_of(*id))
-                .unwrap_or_else(|| id.to_string()),
-            TrackOrVcaRef::Vca(id) => id.to_string(),
+            TrackOrVcaRef::Id(TrackOrVca::Track(id)) => self.track_id_place(sheet_id, *id),
+            TrackOrVcaRef::Id(TrackOrVca::Vca(id)) => id.to_string(),
+            TrackOrVcaRef::Slot(slot) => slot.to_string(),
             TrackOrVcaRef::Name(name) => name.clone(),
         }
     }
 
     fn strip_name(&self, sheet_id: &SheetId, r: &StripRef) -> String {
         match r {
-            StripRef::Track(id) => self
-                .project
-                .and_then(|p| p.tracks(sheet_id).place_of(*id))
-                .unwrap_or_else(|| id.to_string()),
-            StripRef::Bus(id) => id.to_string(),
-            StripRef::Vca(id) => id.to_string(),
+            StripRef::Id(Strip::Track(id)) => self.track_id_place(sheet_id, *id),
+            StripRef::Id(Strip::Bus(id)) => id.to_string(),
+            StripRef::Id(Strip::Vca(id)) => id.to_string(),
+            StripRef::Slot(slot) => slot.to_string(),
             StripRef::Name(name) => name.clone(),
         }
     }
@@ -3369,9 +3407,30 @@ impl Words<'_> {
             .collect()
     }
 
+    fn clip_text(&self, sheet_id: &SheetId, r: &ClipRef) -> String {
+        match r {
+            ClipRef::Id(id) => id.to_string(),
+            ClipRef::At(on) => format!("{}@{}", self.track_name(sheet_id, &on.track), on.at),
+        }
+    }
+
+    fn cue_text(&self, sheet_id: &SheetId, r: &CueRef) -> String {
+        match r {
+            CueRef::Id(id) => id.to_string(),
+            CueRef::At(on) => format!("{}@{}", self.subtitle_name(sheet_id, &on.track), on.at),
+        }
+    }
+
+    fn holder_text(&self, sheet_id: &SheetId, id: &HolderRef) -> String {
+        match id {
+            HolderRef::Clip(r) => self.clip_text(sheet_id, r),
+            HolderRef::Cue(r) => self.cue_text(sheet_id, r),
+        }
+    }
+
     fn clip_name(&self, sheet_id: &SheetId, id: &HolderRef) -> String {
         let Some(p) = self.project else {
-            return id.to_string();
+            return self.holder_text(sheet_id, id);
         };
         let cue = match id {
             HolderRef::Cue(r) => crate::editor::resolve_cue(p, sheet_id, r, self.playhead)
@@ -3383,10 +3442,12 @@ impl Words<'_> {
             Some(c) => match (&c.name, &c.title()) {
                 (Some(n), _) if !n.is_empty() => n.clone(),
                 (_, Some(t)) => quoted(&t.label()),
-                _ => p.clip_name(&c).unwrap_or_else(|| id.to_string()),
+                _ => p
+                    .clip_name(&c)
+                    .unwrap_or_else(|| self.holder_text(sheet_id, id)),
             },
             None => cue.map_or_else(
-                || id.to_string(),
+                || self.holder_text(sheet_id, id),
                 |q| quoted(&vidcut_project::cue_text::plain(&q.text).replace('\n', " ")),
             ),
         }
@@ -3615,7 +3676,7 @@ impl Words<'_> {
         let on = s
             .track
             .as_ref()
-            .map(|t| format!(" on {}", self.track_target_name(sheet_id, t)))
+            .map(|t| format!(" on {}", self.track_name(sheet_id, t)))
             .unwrap_or_default();
         format!("{what}{only}{on}")
     }
@@ -3723,7 +3784,7 @@ impl Words<'_> {
                 });
                 match cue {
                     Some(c) => quoted(&c.text),
-                    None => r.to_string(),
+                    None => self.cue_text(sheet_id, r),
                 }
             })
             .collect();

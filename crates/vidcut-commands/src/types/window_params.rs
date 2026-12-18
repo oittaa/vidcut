@@ -18,6 +18,7 @@ use crate::types::{
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct FrameRender {
     pub at: TimeSpec,
     pub out: PathBuf,
@@ -53,6 +54,7 @@ impl FrameRender {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct FrameScope {
     pub at: TimeSpec,
     pub out: PathBuf,
@@ -80,6 +82,7 @@ impl FrameScope {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct ViewerSet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<ViewerMode>,
@@ -122,6 +125,7 @@ pub struct ViewerSet {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct ViewerMarksSet {
     #[serde(rename = "in", default)]
     pub mark_in: Option<TimeSpec>,
@@ -147,6 +151,7 @@ pub struct ViewerMarksSet {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct ViewerLoad {
     /// Media id (`m1`). Omitted when `generator`, `compound`, `timeline` or `clip` is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -176,6 +181,7 @@ pub struct ViewerLoad {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct PlayerStep {
     #[serde(default = "one_frame")]
     pub frames: i64,
@@ -193,6 +199,7 @@ impl Default for PlayerStep {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GuiWindow {
     #[serde(default)]
     pub size: Option<[f32; 2]>,
@@ -207,6 +214,7 @@ pub struct GuiWindow {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GuiShow {
     pub panel: GuiPanel,
     /// The track of the `inspector`, `equalizer`, `dynamics`,
@@ -245,6 +253,7 @@ impl GuiShow {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GuiPage {
     pub page: Page,
     /// The grade that the `color` page shows. Left out, it stays.
@@ -416,6 +425,7 @@ impl GuiPage {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GuiNodes {
     /// Left out, no node is selected.
     #[serde(default)]
@@ -441,6 +451,7 @@ pub struct GuiNodes {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GuiGallery {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album: Option<AlbumId>,
@@ -457,6 +468,7 @@ pub struct GuiGallery {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GuiWipe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
@@ -484,6 +496,7 @@ pub struct GuiWipe {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GuiKeyframes {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tab_filter: Option<KeyframeFilter>,
@@ -500,6 +513,7 @@ pub struct GuiKeyframes {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GuiStackedTimelines {
     pub action: StackedTimelineAction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -531,6 +545,7 @@ impl GuiStackedTimelines {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GuiTrimEditor {
     #[serde(default)]
     pub at: Option<TimeSpec>,
@@ -547,6 +562,7 @@ pub struct GuiTrimEditor {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct GuiDynamicTrim {
     #[serde(default)]
     pub on: Option<bool>,

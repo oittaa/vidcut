@@ -10,8 +10,8 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use vidcut_project::model::{
-    AnyTrackRef, ClipId, CueId, StripRef, SubtitleTarget, SubtitleTrackRef, TimelineRef, TrackKind,
-    TrackOrBusRef, TrackOrVcaRef, TrackRef, TrackTarget,
+    AnyTrackRef, ClipId, CueId, StripRef, SubtitleTrackRef, TimelineRef, TrackKind, TrackOrBusRef,
+    TrackOrVcaRef, TrackRef,
 };
 use vidcut_project::time::TimeSpec;
 
@@ -225,8 +225,13 @@ impl FromStr for HolderRef {
             return parse_id(text).map(CueRef::Id).map(Self::Cue);
         }
         if let Some((track, at)) = text.split_once('@')
-            && (matches!(parse_id::<AnyTrackRef>(track), Ok(AnyTrackRef::Subtitle(_)))
-                || vidcut_project::model::SubtitleSlot::parse(track).is_ok())
+            && matches!(
+                parse_id::<AnyTrackRef>(track),
+                Ok(
+                    AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Subtitle(_))
+                        | AnyTrackRef::Slot(vidcut_project::model::AnyTrackSlot::Subtitle(_))
+                )
+            )
         {
             return Ok(Self::Cue(CueRef::At(Box::new(SubtitleTrackAt {
                 track: parse_id(track)?,

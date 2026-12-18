@@ -15,7 +15,6 @@ use crate::types::{
     EditRemoveTransition, EditRippleDeleteSilence, EditRippleOverwrite, EditSmartInsert,
     EditSourceOverwrite, EditTransition, EditTrim, EditTrimToPlayhead, InsertAdd, InsertMove,
     InsertSet, Resync, SourceParams, SpeedReverse, SpeedSet, TakeAdd, TimelineRef, TrackRef,
-    TrackTarget,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -865,7 +864,7 @@ pub enum EditCommand {
         /// Video track id. Default: the lowest free video track above what is
         /// there, or V1.
         #[serde(default)]
-        track: Option<TrackTarget>,
+        track: Option<TrackRef>,
         /// On V1 past its end, the clip goes at `at`, and the gap before it
         /// stays, as on the Edit page. Without it, Ripple On puts the clip at
         /// the end of V1.

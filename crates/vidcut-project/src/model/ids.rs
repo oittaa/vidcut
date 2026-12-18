@@ -127,6 +127,7 @@ macro_rules! numbered {
                 }
             }
 
+            #[allow(dead_code)]
             pub(crate) fn parse(text: &str) -> Result<Self, Error> {
                 let ok: fn(u64) -> bool = $ok;
                 number(text, $prefix)
@@ -135,6 +136,11 @@ macro_rules! numbered {
                     .ok_or_else(|| {
                         Error::not_found(format!(concat!($missing, "{}", $suffix), text))
                     })
+            }
+
+            #[allow(dead_code)]
+            pub fn matches_name(self, name: &str) -> bool {
+                Self::parse(name).ok() == Some(self)
             }
         }
 
@@ -356,6 +362,15 @@ impl TrackOrVca {
     }
 }
 
+impl fmt::Display for TrackOrVca {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Track(id) => id.fmt(f),
+            Self::Vca(id) => id.fmt(f),
+        }
+    }
+}
+
 impl From<TrackId> for TrackOrVca {
     fn from(id: TrackId) -> Self {
         Self::Track(id)
@@ -403,6 +418,16 @@ impl Strip {
             Self::Track(id) => tracks.place_of(id).unwrap_or_else(|| id.to_string()),
             Self::Bus(id) => id.to_string(),
             Self::Vca(id) => id.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for Strip {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Track(id) => id.fmt(f),
+            Self::Bus(id) => id.fmt(f),
+            Self::Vca(id) => id.fmt(f),
         }
     }
 }
