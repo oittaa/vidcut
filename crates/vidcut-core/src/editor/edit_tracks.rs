@@ -106,7 +106,7 @@ pub(super) fn try_edit(
                 let c = media_context(p, m, None);
                 let at = c.resolve(at)?;
                 let duration = duration.as_ref().map(|d| c.duration(d)).transpose()?;
-                let k = ops::NewMarker {
+                let k = lookup::NewMarker {
                     kept: None,
                     at,
                     duration: duration.unwrap_or(1),
@@ -132,7 +132,7 @@ pub(super) fn try_edit(
                     .as_ref()
                     .map(|d| length(p, sheet_id, d))
                     .transpose()?;
-                let k = ops::NewMarker {
+                let k = lookup::NewMarker {
                     kept: None,
                     at,
                     duration: duration.unwrap_or(1),
@@ -900,7 +900,7 @@ pub(super) fn try_edit(
                         (None, Some(d)) => d,
                         (None, None) => i64::MAX,
                     };
-                    ops::subtitles::checked_words(&text, frames, w)?;
+                    lookup::subtitles::checked_words(&text, frames, w)?;
                 }
                 let id = ops::subtitles::add_cue(
                     p,

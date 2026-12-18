@@ -70,6 +70,7 @@ mod tone_tables;
 pub mod tracker;
 pub mod transcript;
 pub mod transitions;
+pub mod values;
 pub mod voices;
 pub mod waveform;
 pub mod when;

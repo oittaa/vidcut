@@ -61,7 +61,7 @@ fn scroll_metrics_em_matches_pixel_mode_for_same_raw_size() {
 fn checked_title_rejects_size_in_points_on_text_title() {
     let mut t = Title::new("Hello");
     t.style.size_in_points = true;
-    assert!(vidcut_edit::ops::titles::checked(&t).is_err());
+    assert!(vidcut_project::lookup::titles::checked(&t).is_err());
 }
 
 #[test]

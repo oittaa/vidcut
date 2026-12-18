@@ -489,32 +489,8 @@ pub fn finalize(p: &mut Project, sheet_id: &SheetId, id: ClipId) -> Result<()> {
     }
 }
 
-pub(crate) fn list_problem(c: &Clip) -> Option<String> {
-    let takes = c.takes.as_ref()?;
-    if !(1..=takes.list.len()).contains(&takes.current) {
-        return Some(format!(
-            "{}: take {} is not in its list",
-            c.id, takes.current
-        ));
-    }
-    if takes.length < 1 {
-        return Some(format!("{}: the take selector has no length", c.id));
-    }
-    for (i, t) in takes.list.iter().enumerate() {
-        let n = i + 1;
-        match (&t.source, n == takes.current) {
-            (Some(_), true) => {
-                return Some(format!("{}: take {n} is in use and has frames", c.id));
-            }
-            (None, false) => return Some(format!("{}: take {n} has no frames", c.id)),
-            (Some(_), false) | (None, true) => {}
-        }
-    }
-    None
-}
-
 pub(crate) fn problem(p: &Project, c: &Clip) -> Option<String> {
-    list_problem(c).or_else(|| {
+    vidcut_project::lookup::takes::list_problem(c).or_else(|| {
         let list = c.takes.iter().flat_map(|t| &t.list).enumerate();
         let sources = list.filter_map(|(i, t)| Some((i + 1, t.source.as_ref()?)));
         (sources.map(|(n, s)| (n, fits_valid(p, c, s))))

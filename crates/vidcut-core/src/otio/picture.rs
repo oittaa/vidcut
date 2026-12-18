@@ -596,7 +596,7 @@ pub(crate) fn take(
     origin: i64,
 ) -> Option<vidcut_project::shared::Shared<Picture>> {
     let picture = placement(effects)?.with_keys(effects, origin)?;
-    let picture = vidcut_edit::ops::picture::checked(&picture).ok()?;
+    let picture = vidcut_project::lookup::picture::checked(&picture).ok()?;
     effects.retain(|e| !is_placing(e));
     picture
 }

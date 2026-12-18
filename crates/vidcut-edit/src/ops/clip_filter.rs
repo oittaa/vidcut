@@ -13,9 +13,9 @@ use vidcut_project::shared::Shared;
 
 pub(crate) fn check(p: &Project, f: &ClipFilter) -> Result<()> {
     match f {
-        ClipFilter::ClipColor { color: Some(c) } => super::check_clip_color(c),
+        ClipFilter::ClipColor { color: Some(c) } => vidcut_project::lookup::check_clip_color(c),
         ClipFilter::Flagged { color: Some(c) } => super::check_flag(c),
-        ClipFilter::Marked { color: Some(c) } => super::check_color(c),
+        ClipFilter::Marked { color: Some(c) } => vidcut_project::lookup::check_marker_color(c),
         ClipFilter::Modified { hours } if !MODIFIED_HOURS.contains(hours) => Err(Error::invalid(
             format!("modified hours {hours}: use 1, 2, 3, 6 or 24"),
         )),

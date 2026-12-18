@@ -287,7 +287,7 @@ fn settled(p: &mut Project, sheet_id: &SheetId, ids: &[KeyHolder], number: Numbe
         for id in ids {
             let (ti, ci) = located(p, sheet_id, id)?;
             if let Some(t) = p.tracks_mut(sheet_id).clip_mut(ti, ci).title_mut() {
-                *t = super::titles::checked(t)?;
+                *t = vidcut_project::lookup::titles::checked(t)?;
             }
         }
         return Ok(());
@@ -299,7 +299,7 @@ fn settled(p: &mut Project, sheet_id: &SheetId, ids: &[KeyHolder], number: Numbe
         let (ti, ci) = located(p, sheet_id, id)?;
         let picture = p.tracks_mut(sheet_id).content_mut(ti, ci).picture.as_mut();
         if let Some(e) = picture.and_then(|x| x.effects.get_mut(q.effect)) {
-            *e = super::picture::effect_checked(e)?;
+            *e = vidcut_project::lookup::picture::effect_checked(e)?;
         }
     }
     Ok(())
@@ -1789,17 +1789,18 @@ fn save(
         && let Some((ti, ci)) = cue_id(id).and_then(|q| p.find_cue(sheet_id, q))
     {
         super::subtitles::unlocked(p, sheet_id, ti)?;
-        p.subtitles_mut(sheet_id)?[ti].cues[ci].picture = super::picture::checked(picture)?;
+        p.subtitles_mut(sheet_id)?[ti].cues[ci].picture =
+            vidcut_project::lookup::picture::checked(picture)?;
         return Ok(());
     }
     let (ti, ci) = at?;
     let mut c = p.tracks_mut(sheet_id).clip_mut(ti, ci);
     let Some(mut t) = c.title().cloned().filter(|_| text) else {
-        c.picture = super::picture::checked(picture)?;
+        c.picture = vidcut_project::lookup::picture::checked(picture)?;
         return Ok(());
     };
     t.take_picture(picture);
-    c.source = ClipSource::Title(Box::new(super::titles::checked(&t)?));
+    c.source = ClipSource::Title(Box::new(vidcut_project::lookup::titles::checked(&t)?));
     Ok(())
 }
 

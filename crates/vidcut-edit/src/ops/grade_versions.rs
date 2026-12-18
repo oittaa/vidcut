@@ -12,8 +12,8 @@ use vidcut_project::model::{
 use vidcut_project::time::Rational;
 
 use super::grade::put_whole;
-use vidcut_project::lookup::grade::whole;
-use vidcut_project::lookup::grade_versions::{fresh_name, remote};
+use vidcut_project::lookup::grade::{checked as grade_checked, whole};
+use vidcut_project::lookup::grade_versions::{fresh_name, local_problem, remote};
 use vidcut_project::lookup::locate;
 
 fn unique(clips: &[ClipId]) -> Result<Vec<ClipId>> {
@@ -978,35 +978,9 @@ pub(crate) fn problem(
     local_problem(v)
 }
 
-pub(crate) fn local_problem(v: &GradeVersions) -> Option<String> {
-    if !v.remote {
-        if v.local.is_empty() {
-            return Some("its grade has no version".into());
-        }
-        if !(1..=v.local.len()).contains(&v.current) {
-            return Some(format!(
-                "it uses version {} of {}",
-                v.current,
-                v.local.len()
-            ));
-        }
-        if v.local[v.current - 1].grade.is_some() {
-            return Some("the version in use holds a grade of its own".into());
-        }
-        let bare = |x: &GradeVersion| x.name.is_empty() && !x.render_disabled && !x.flat_pass;
-        if v.local.len() == 1 && bare(&v.local[0]) {
-            return Some("it lists one version with no name and no flag".into());
-        }
-    }
-    let bad = v.local.iter().filter_map(|x| x.grade.as_ref());
-    bad.map(super::grade::checked)
-        .find_map(|r| r.err())
-        .map(|e| format!("a version of its grade: {}", e.message))
-}
-
 pub(crate) fn store_problem(versions: &[Copied<GradeVersion>]) -> Option<String> {
     let bad = versions.iter().filter_map(|x| x.raw().grade.as_ref());
-    bad.map(super::grade::checked)
+    bad.map(grade_checked)
         .find_map(|r| r.err())
         .map(|e| format!("a remote version of a grade: {}", e.message))
 }

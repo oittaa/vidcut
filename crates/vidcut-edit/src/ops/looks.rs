@@ -26,7 +26,7 @@ pub(crate) fn checked(styled: &Styled) -> Result<Styled> {
         }
         Styled::Titles(l) => {
             let faded = super::titles::faded(l.opacity)?;
-            let title = super::titles::checked(&l.on(""))?;
+            let title = vidcut_project::lookup::titles::checked(&l.on(""))?;
             Ok(Styled::Titles(TitleLook::of(
                 &title,
                 faded.and_then(|p| p.opacity),

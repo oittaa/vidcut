@@ -483,7 +483,7 @@ pub(super) fn mask_edit(
             if points.is_empty() {
                 return Err(Error::usage("a stroke needs at least one point"));
             }
-            ops::grade_masks::stroked(points, *width)?;
+            lookup::grade_masks::stroked(points, *width)?;
             if mask.strokes.len() >= vidcut_project::masks::MOST_STROKES {
                 return Err(Error::invalid(format!(
                     "a Magic Mask takes {} strokes at most",
@@ -628,7 +628,7 @@ pub(super) fn mask_edit(
                     removed?
                 }
                 (None, None, None) => {
-                    mask = ops::grade_masks::settings_of(&mask);
+                    mask = lookup::grade_masks::settings_of(&mask);
                     Vec::new()
                 }
                 _ => return Err(Error::usage("give one of `click`, `at` and `from`")),

@@ -5,11 +5,11 @@ use vidcut_project::model::SheetId;
 use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup;
 use vidcut_project::lookup::subtitles::{
-    checked_style, clamped, find_in, paint, places, store_times,
+    checked_style, checked_words, clamped, find_in, paint, places, sliced, store_times,
 };
 use vidcut_project::model::{
     Copied, Cue, CueId, CueWord, Place, Project, SubtitleSlot, SubtitleStyle, SubtitleTrack,
-    SubtitleTrackId, Subtitles, TrackCue,
+    SubtitleTrackId, TrackCue,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speech::SubtitleTimeBase;
@@ -274,25 +274,6 @@ pub fn cue_at(t: &SubtitleTrack, frame: i64) -> Option<usize> {
     t.cues
         .iter()
         .rposition(|c| c.start <= frame && frame < c.end())
-}
-
-pub fn checked_words(text: &str, duration: i64, words: &[i64]) -> Result<()> {
-    if words.is_empty() {
-        return Ok(());
-    }
-    let n = subtitles::words(text).len();
-    if words.len() != n {
-        return Err(Error::invalid(format!(
-            "the text has {n} word(s) and {} word time(s)",
-            words.len()
-        )));
-    }
-    if words.iter().any(|&w| w < 0 || w >= duration) || words.windows(2).any(|w| w[1] < w[0]) {
-        return Err(Error::invalid(
-            "word times are frames from the cue's start, in order and inside the cue",
-        ));
-    }
-    Ok(())
 }
 
 fn fitted(text: &str, duration: i64, words: Vec<i64>) -> Vec<i64> {
@@ -1103,56 +1084,6 @@ impl Open {
             made.extend(rest);
         }
         made
-    }
-}
-
-pub fn within(tracks: &[SubtitleTrack], (a, b): (i64, i64)) -> Subtitles {
-    let part = |c: &Cue| {
-        let before = match c.end() > b {
-            true => sliced(c, (b, c.end())).0?,
-            false => c.clone(),
-        };
-        let mut part = match before.start < a {
-            true => sliced(&before, (before.start, a)).0?,
-            false => before,
-        };
-        part.start -= a;
-        Some(part)
-    };
-    let cut = |t: &SubtitleTrack| SubtitleTrack {
-        cues: (t.cues.iter())
-            .filter(|c| c.start < b && c.end() > a)
-            .filter_map(part)
-            .collect(),
-        ..t.clone()
-    };
-    tracks.iter().map(cut).collect()
-}
-
-fn sliced(c: &Cue, (a, b): (i64, i64)) -> (Option<Cue>, Option<Cue>) {
-    let times = c.times();
-    let piece = |s: i64, e: i64| {
-        let landed = |w: &i64| {
-            let t = match c.start + w {
-                t if (a..b).contains(&t) => b,
-                t => t,
-            };
-            if t < c.end() { t - s } else { e - s - 1 }
-        };
-        (s < e).then(|| {
-            let mut piece = c.clone();
-            piece.start = s;
-            piece.duration = e - s;
-            let landed: Vec<i64> = times.iter().map(landed).collect();
-            piece.words = store_times(&clamped(&landed, 0, e - s), &c.words);
-            piece.move_keys(c.start - s);
-            piece
-        })
-    };
-    let (left, right) = (piece(c.start, a), piece(b, c.end()));
-    match left {
-        Some(_) => (left, right),
-        None => (right, None),
     }
 }
 

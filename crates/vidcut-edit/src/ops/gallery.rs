@@ -1030,12 +1030,12 @@ fn validate_sidecar(sc: &mut StillSidecar, path: &Path) -> Result<()> {
         )));
     }
     if let Some(g) = &g.grade {
-        grade::checked(g).map_err(|e| {
+        vidcut_project::lookup::grade::checked(g).map_err(|e| {
             Error::invalid(format!("{}: clip grade: {}", path.display(), e.message))
         })?;
     }
     if let Some(g) = &g.timeline_grade {
-        grade::checked(g).map_err(|e| {
+        vidcut_project::lookup::grade::checked(g).map_err(|e| {
             Error::invalid(format!("{}: timeline grade: {}", path.display(), e.message))
         })?;
         if g.is_masked() || !g.layers.is_empty() || !g.kept_layers.is_empty() {

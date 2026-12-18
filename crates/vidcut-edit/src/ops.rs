@@ -79,10 +79,11 @@ use vidcut_commands::{KeyTiming, MoveMode};
 use vidcut_project::clip_effects::{self, cut};
 use vidcut_project::lookup;
 use vidcut_project::lookup::{
-    AUDIO_TRACKS, CLIP_COLORS, ClipSpans, ISOLATION, MARKER_COLORS, UpscaleSet, audio_edit,
-    audio_moved, audio_roll_room, check_pasted, check_trimmed, clean_keywords, edit_pair,
-    first_start, gap_at, least_move, locate, main_index, mark_clip_span, mark_clip_span_on,
-    media_of, merged, nearest_edit, sound_clips, track_colors, unlocked,
+    AUDIO_TRACKS, ClipSpans, ISOLATION, MARKER_COLORS, NewMarker, UpscaleSet, audio_edit,
+    audio_moved, audio_roll_room, check_clip_color, check_duration, check_marker_color,
+    check_pasted, check_trimmed, clean_keywords, edit_pair, first_start, gap_at, least_move,
+    locate, main_index, mark_clip_span, mark_clip_span_on, media_of, merged, nearest_edit,
+    new_marker, sound_clips, track_colors, unlocked,
 };
 use vidcut_project::model::{
     AlphaMode, Clip, ClipAudio, ClipId, ClipSource, ColorSpace, Edge, Generator, MarkPart, Marker,
@@ -3615,17 +3616,6 @@ fn check_track_color(color: &str) -> Result<()> {
     )))
 }
 
-pub(crate) fn check_clip_color(color: &str) -> Result<()> {
-    if CLIP_COLORS.iter().any(|(c, _)| *c == color) {
-        return Ok(());
-    }
-    let names: Vec<&str> = CLIP_COLORS.iter().map(|(c, _)| *c).collect();
-    Err(Error::invalid(format!(
-        "\"{color}\" isn't a clip color. Use one of these: {}",
-        names.join(", ")
-    )))
-}
-
 pub fn leave_out(
     p: &mut Project,
     media: MediaId,
@@ -3781,21 +3771,6 @@ pub fn set_media_color(p: &mut Project, ids: &[MediaId], color: Option<String>) 
     Ok(())
 }
 
-pub fn check_marker_color(color: &str) -> Result<()> {
-    check_color(color)
-}
-
-fn check_color(color: &str) -> Result<()> {
-    if MARKER_COLORS.contains(&color) {
-        Ok(())
-    } else {
-        Err(Error::invalid(format!(
-            "unknown marker color {color:?}; use one of {}",
-            MARKER_COLORS.join(", ")
-        )))
-    }
-}
-
 pub(super) fn check_flag(color: &str) -> Result<()> {
     match MARKER_COLORS.contains(&color) {
         true => Ok(()),
@@ -3837,13 +3812,6 @@ pub fn clear_flags(p: &mut Project, ids: &[MediaId], color: Option<&str>) -> Res
     Ok(())
 }
 
-fn check_duration(frames: i64) -> Result<()> {
-    if frames < 1 {
-        return Err(Error::invalid("a marker lasts at least one frame"));
-    }
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn add_marker(
     p: &mut Project,
@@ -3865,40 +3833,6 @@ pub fn add_marker(
         keywords,
     };
     Ok(add_markers(p, sheet_id, vec![k])?.remove(0))
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct NewMarker {
-    pub kept: Option<MarkerId>,
-    pub at: i64,
-    pub duration: i64,
-    pub name: String,
-    pub color: Option<String>,
-    pub note: String,
-    pub keywords: Vec<String>,
-}
-
-fn new_marker(p: &mut Project, k: NewMarker, taken: &HashSet<MarkerId>) -> Result<Marker> {
-    if k.at < 0 {
-        return Err(Error::invalid("marker before 0"));
-    }
-    check_duration(k.duration)?;
-    if let Some(c) = &k.color {
-        check_color(c)?;
-    }
-    let id = match k.kept.filter(|id| !taken.contains(id)) {
-        Some(id) => id,
-        None => p.alloc_marker_id(),
-    };
-    Ok(Marker {
-        id,
-        at: k.at,
-        duration: k.duration,
-        name: k.name,
-        color: k.color.unwrap_or_else(|| "blue".into()),
-        note: k.note,
-        keywords: clean_keywords(k.keywords),
-    })
 }
 
 fn marker_ids(p: &Project, sheet_id: &SheetId) -> HashSet<MarkerId> {
@@ -4029,7 +3963,7 @@ pub fn set_marker(
     duration: Option<i64>,
 ) -> Result<()> {
     if let Some(c) = &color {
-        check_color(c)?;
+        check_marker_color(c)?;
     }
     if let Some(d) = duration {
         check_duration(d)?;

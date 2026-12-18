@@ -177,7 +177,7 @@ pub fn collapse(p: &mut Project, sheet_id: &SheetId, clips: &[ClipId]) -> Result
         let mut flat = side(GroupGrade::Pre).into_owned();
         grade::appended(&mut flat, &own);
         grade::appended(&mut flat, &side(GroupGrade::Post));
-        grade::checked(&flat)?;
+        vidcut_project::lookup::grade::checked(&flat)?;
         flats.push(flat);
     }
     for (&id, flat) in clips.iter().zip(&flats) {
