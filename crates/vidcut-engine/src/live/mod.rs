@@ -1094,11 +1094,7 @@ impl Live {
             for a in self.answers.iter_mut().filter(waiting) {
                 a.save = None;
                 if let (Some(warning), Ok(r)) = (&warning, &mut a.result) {
-                    if let Some(m) = r.result.as_json_mut()
-                        && (m.is_object() || m.is_null())
-                    {
-                        m["saved"] = json!(false);
-                    }
+                    r.saved = Some(false);
                     r.warnings.push(warning.clone());
                 }
                 told = true;
@@ -1326,7 +1322,26 @@ impl Live {
                 Err(e) => return self.finish(job, Err(e)),
             };
             if envelope.dry_run {
-                return self.finish(job, Ok(answer(json!({ "existing": files }))));
+                let res = match &envelope.request {
+                    Request::Export(ExportCommand::RenderAdd(_)) => {
+                        vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::RenderAdd(
+                            vidcut_commands::RenderAddAnswer::Existing { existing: files },
+                        ))
+                    }
+                    _ => vidcut_commands::Answer::Export(
+                        vidcut_commands::ExportAnswer::RenderUpdate(
+                            vidcut_commands::RenderUpdateAnswer::Existing { existing: files },
+                        ),
+                    ),
+                };
+                return self.finish(
+                    job,
+                    Ok(Response {
+                        result: res,
+                        dry_run: true,
+                        ..Response::default()
+                    }),
+                );
             }
             if let Err(e) = crate::queue::refuse_existing(&files) {
                 return self.finish(job, Err(e));

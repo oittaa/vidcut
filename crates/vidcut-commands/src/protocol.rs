@@ -1383,6 +1383,8 @@ pub struct Response {
     /// Problems that did not fail the request. An undo history that could
     /// not be written is one: the edit is saved, and the text says so.
     pub warnings: Vec<String>,
+    /// Set to `false` when the edit succeeded in memory but could not be saved.
+    pub saved: Option<bool>,
 }
 
 impl Response {
@@ -1398,7 +1400,15 @@ impl Response {
     }
 
     pub fn to_public_json(&self) -> serde_json::Value {
-        self.to_json_with(self.result_public_json(), false)
+        let mut result = self.result_public_json();
+        if self.saved == Some(false) {
+            if result.is_null() {
+                result = serde_json::json!({ "saved": false });
+            } else if let Some(m) = result.as_object_mut() {
+                m.insert("saved".into(), serde_json::Value::Bool(false));
+            }
+        }
+        self.to_json_with(result, false)
     }
 
     pub fn to_ipc_json(&self) -> serde_json::Value {
@@ -1432,6 +1442,9 @@ impl Response {
             && let Ok(v) = serde_json::to_value(&self.warnings)
         {
             out.insert("warnings".into(), v);
+        }
+        if with_track_names && let Some(saved) = self.saved {
+            out.insert("saved".into(), serde_json::Value::Bool(saved));
         }
         serde_json::Value::Object(out)
     }
@@ -1471,6 +1484,10 @@ impl Response {
             Some(v) => serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?,
             None => Vec::new(),
         };
+        let saved = match map.remove("saved") {
+            Some(v) => serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?,
+            None => None,
+        };
         Ok(Self {
             rev,
             changes,
@@ -1479,6 +1496,7 @@ impl Response {
             dry_run,
             via,
             warnings,
+            saved,
         })
     }
 }

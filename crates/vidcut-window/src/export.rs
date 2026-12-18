@@ -1960,10 +1960,7 @@ impl Workspace {
             && let Some(r) = ask.take()
         {
             d.plan = None;
-            d.plan_result = Some(
-                r.map(|r| r.result.take_json().unwrap_or_default())
-                    .map_err(|e| e.message),
-            );
+            d.plan_result = Some(r.map(|r| r.result_public_json()).map_err(|e| e.message));
         }
         if d.plan.is_some() {
             return;
