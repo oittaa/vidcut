@@ -7,7 +7,7 @@ use vidcut_commands::{EditCommand, ProjectCommand, Request};
 use vidcut_edit::ops::{self};
 use vidcut_project::conform::Retimed;
 use vidcut_project::model::{ClipId, Project, TrackView};
-use vidcut_project::time::{Rational, TimeContext};
+use vidcut_project::time::Rational;
 
 use super::import::*;
 use super::media::*;

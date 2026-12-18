@@ -5,8 +5,8 @@ use serde_json::Value;
 
 use vidcut_commands::{
     AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, PictureCommand,
-    ProjectCommand, Request, StripRef, SubtitleTrackRef, TimelineRef, TrackOrBusRef,
-    TrackOrVcaRef, TrackRef, TrimSide, WindowCommand,
+    ProjectCommand, Request, StripRef, SubtitleTrackRef, TimelineRef, TrackOrBusRef, TrackOrVcaRef,
+    TrackRef, TrimSide, WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
@@ -34,7 +34,7 @@ pub(crate) fn describe_at(
     match request {
         Request::Project(cmd) => describe_project(&d, sheet_id, cmd, request),
         Request::Media(cmd) => crate::editor::media_cmd::describe(&d, sheet_id, cmd),
-        Request::Timeline(cmd) => crate::editor::timeline::describe(&d, sheet_id, cmd, request),
+        Request::Timeline(cmd) => crate::editor::timeline::describe(&d, sheet_id, cmd),
         Request::Edit(cmd) => describe_edit(&d, sheet_id, cmd),
         Request::Picture(cmd) => describe_picture(&d, sheet_id, cmd, request),
         Request::Color(cmd) => describe_color(&d, sheet_id, cmd, request),
@@ -90,7 +90,6 @@ fn describe_project(
         _ => fallback(request),
     }
 }
-
 
 fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String {
     match cmd {

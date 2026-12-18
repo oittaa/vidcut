@@ -428,14 +428,6 @@ pub(super) fn ctx(p: &Project, sheet_id: &SheetId, playhead: Option<i64>) -> Tim
     p.time_context(sheet_id, playhead)
 }
 
-pub(super) fn marks_json(marks: &Marks) -> Value {
-    let mut v = json!({ "in": marks.mark_in, "out": marks.mark_out });
-    if let Some(a) = marks.audio {
-        v["audio"] = json!({ "in": a.mark_in, "out": a.mark_out });
-    }
-    v
-}
-
 pub fn mark_duration(
     d: &DurationSpec,
     c: &TimeContext,
@@ -1585,22 +1577,6 @@ pub(super) fn forget_tape_marks(p: &mut Project, media: MediaId) {
     if p.tape_marks.order.contains(&media) {
         p.tape_marks = Default::default();
     }
-}
-
-pub(super) fn tape_marks_json(p: &Project, entries: &[vidcut_project::tape::TapeEntry]) -> Value {
-    let m = &p.tape_marks;
-    let pieces = match vidcut_project::tape::active_span(entries, m.mark_in, m.mark_out) {
-        Some((a, b)) => vidcut_project::tape::span_pieces(entries, a, b),
-        None => Vec::new(),
-    };
-    json!({
-        "in": m.mark_in,
-        "out": m.mark_out,
-        "order": m.order,
-        "pieces": pieces.iter().map(|s| json!({
-            "media": s.media, "in": s.range.0, "out": s.range.1,
-        })).collect::<Vec<_>>(),
-    })
 }
 
 pub(super) fn block_range(p: &Project, params: &SourceParams, what: &str) -> Result<(i64, i64)> {

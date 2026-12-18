@@ -832,8 +832,7 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
             json!({ "clip": layered_id, "at": "15f", "name": "LayerMark" }),
         ),
     )
-    .result
-    .as_json()["marker"]
+    .result_public_json()["marker"]
         .as_str()
         .unwrap()
         .to_string();

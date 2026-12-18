@@ -1531,6 +1531,28 @@ impl Live {
         self.try_gui_change(changes, move |state| Ok(reply(state)))
     }
 
+    pub(super) fn gui_change_typed(
+        &self,
+        changes: Vec<GuiChange>,
+        reply: impl FnOnce(GuiState) -> (vidcut_commands::Answer, vidcut_commands::TrackNames)
+        + Send
+        + 'static,
+    ) -> Step {
+        let rx = enqueue_gui(&*self.renderer, changes);
+        Step::Task(
+            Work::Interactive,
+            Box::new(move |_| {
+                let state = await_gui(rx)?;
+                let (result, track_names) = reply(state);
+                Ok(Response {
+                    result,
+                    track_names,
+                    ..Response::default()
+                })
+            }),
+        )
+    }
+
     pub(super) fn try_gui_change(
         &self,
         changes: Vec<GuiChange>,

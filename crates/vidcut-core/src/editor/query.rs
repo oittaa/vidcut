@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use vidcut_project::model::{SheetId, Timed};
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
@@ -9,14 +9,10 @@ use vidcut_commands::{
     WindowCommand,
 };
 use vidcut_edit::ops::{self};
-use vidcut_interop::otio;
-use vidcut_project::analysis;
-use vidcut_project::model::{Clip, Clips, Marks, Media, Project, SubtitleTrack, TrackKind};
-use vidcut_project::time::{RangeSpec, format_timecode, now_ms};
-
+use vidcut_project::model::{Clip, Project, SubtitleTrack, TrackKind};
+use vidcut_project::time::RangeSpec;
 
 use super::resolve::*;
-use super::speech::*;
 use super::*;
 use vidcut_project::lookup;
 
@@ -103,7 +99,7 @@ pub(crate) fn query(
         return res.map(|(a, n)| (Answer::Media(a), n));
     }
     if let Some(res) = super::timeline::try_query(p, sheet_id, request, env, playhead, dry_run) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
     let tc = |f: i64| p.timecode(f);
     let value = (|| -> Result<Value> {
@@ -368,92 +364,4 @@ pub(super) fn measured_range(
         return Err(Error::invalid("nothing to measure: the range is empty"));
     }
     Ok((a, b))
-}
-
-pub(crate) fn clip_json(
-    p: &Project,
-    sheet_id: &SheetId,
-    c: Timed<&Clip>,
-    media: Option<&Media>,
-    track: &str,
-) -> Value {
-    let mut v = json!({
-        "type": "clip",
-        "id": c.id,
-        "track": track,
-        "media": c.media().map(|m| m.to_string()).unwrap_or_default(),
-        "name": p.clip_name(&c),
-        "start": c.start,
-        "end": c.end(),
-        "duration": c.duration,
-        "start_tc": p.timecode(c.start),
-        "end_tc": p.timecode(c.end()),
-        "source_in": c.source_in,
-        "source_out": vidcut_project::pace::split_source_pos(c.sound_at(c.end() as f64)).0,
-        "source_in_tc": p.length_timecode(c.source_in),
-        "enabled": c.enabled,
-    });
-    if let Some(link) = c.link {
-        v["link"] = json!(link);
-    }
-    if let Some(sync) = lookup::linked::offset(p, sheet_id, c) {
-        v["sync"] = json!(sync);
-    }
-    if let Some(color) = c.shown_color(media) {
-        v["color"] = json!(color);
-    }
-    if let Some(g) = c.generator() {
-        v["generator"] = vidcut_project::generators::shown(g);
-    }
-    if c.is_adjustment() {
-        v["adjustment"] = json!(true);
-    }
-    if let Some(t) = c.title() {
-        v["title"] = json!(t);
-    }
-    if let Some(k) = p.clip_played(&c) {
-        v["compound"] = json!(otio::compound_kind(k));
-    }
-    if let Some(n) = c.angle() {
-        v["angle"] = json!(n);
-    }
-    if let Some(speed) = &c.speed {
-        v["speed"] = speed
-            .scalar()
-            .map_or_else(|| json!(speed.label()), |x| json!(x));
-    }
-    if let Some(e) = &c.effects {
-        v["effects"] = json!(e.names());
-    }
-    if let Some(a) = &c.audio {
-        v["audio"] = json!({ "stream": a.stream, "gain_db": a.gain_db, "muted": a.muted });
-        if !a.channels.is_empty() {
-            v["audio"]["channels"] = json!(a.channels);
-        }
-        if let Some(e) = &a.effects {
-            v["audio"]["effects"] = json!(e.names());
-        }
-    }
-    let mut keyed: Vec<&str> = Vec::new();
-    if c.audio.as_ref().is_some_and(|a| a.is_keyed()) {
-        keyed.push("volume");
-    }
-    if c.audio.as_ref().is_some_and(|a| a.is_pan_keyed()) {
-        keyed.push("pan");
-    }
-    if let Some(picture) = &c.picture {
-        keyed.extend(picture.keyed_names());
-    }
-    if let Some(t) = c.title() {
-        keyed.extend(t.as_picture().keyed_names());
-        for name in t.upper_view().as_picture().keyed_names() {
-            if !keyed.contains(&name) {
-                keyed.push(name);
-            }
-        }
-    }
-    if !keyed.is_empty() {
-        v["keyframes"] = json!(keyed);
-    }
-    v
 }

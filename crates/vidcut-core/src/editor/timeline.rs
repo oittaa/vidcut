@@ -1,28 +1,47 @@
-use serde_json::{Value, json};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    AnyTrackRef, ClipRef, MarkersAdd, MarkersExport, MarkersSet, MulticamClip, MulticamCreate,
-    NewTrack, Request, SelectionSet, TimelineBoring, TimelineCommand, TimelineImport,
-    TimelineIndex, TimelineNew, TimelineRef, TimelineSet, TrackAdd, TrackOrBusRef, TrackSet,
+    AddedTracksAnswer, AnyTrackRef, BoringClip, BreadcrumbAnswer, ClipRef, ClipSpeed, ClipsAnswer,
+    FrameTc, GapKind, ListedAvTrack, ListedClipMarker, ListedMarker, ListedSubtitleTrack,
+    ListedTrack, MarkerIdAnswer, MarkersAdd, MarkersExport, MarkersExportAnswer, MarkersListAnswer,
+    MarkersSet, MarksAnswer, MarksGetAnswer, MarksPairAnswer, MarksTcAnswer, MarksTcPairAnswer,
+    MulticamClip, MulticamClipAnswer, MulticamCreate, MulticamLayoutAnswer, NewTrack, PlacedClip,
+    PlacedClipAudio, PlacedClipKind, PreviewMarkAnswer, PreviewMarkKind, RateChangeAnswer, Request,
+    SelectionSet, ShownDuckAnswer, SmartSwitchAnswer, SmartSwitchSegmentAnswer, SoundPairAnswer,
+    SubtitleKind, SyncGroupAnswer, TapeMarksAnswer, TapePieceAnswer, TimelineAnswer,
+    TimelineAtAnswer, TimelineAtClip, TimelineBoring, TimelineBoringAnswer, TimelineCommand,
+    TimelineDeleteAnswer, TimelineGetAnswer, TimelineGetTrack, TimelineIdAnswer, TimelineImport,
+    TimelineIndex, TimelineIndexAnswer, TimelineIndexRow, TimelineListAnswer, TimelineMarkerRow,
+    TimelineNew, TimelineRef, TimelineRowAnswer, TimelineSet, TimelineTrackItem,
+    TimelineTransitionAnswer, TrackAdd, TrackNames, TrackOrBusRef, TrackSet,
 };
 use vidcut_edit::ops;
+use vidcut_interop::otio;
 use vidcut_project::analysis;
+use vidcut_project::conform::Retimed;
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    AngleChoice, AngleStep, AngleTracks, BusOrTrack, Clip, ClipId, Clips, MarkerId, Marks, MediaId,
-    Project, RenderRange, SheetId, SubtitleTrack, SubtitleTrackId, SyncGroupId, Timed, TrackId,
-    TrackKind, TrackSlot,
+    AngleChoice, AngleStep, AngleTracks, AnyTrackId, BusOrTrack, Clip, ClipId, CompoundTarget,
+    MarkerId, Marks, Media, MediaId, Project, RenderRange, SheetId, SubtitleTrack, SubtitleTrackId,
+    SyncGroup, SyncGroupId, Timed, TrackId, TrackKind, TrackSlot,
 };
-use vidcut_project::time::{RangeSpec, TimeContext, TimeSpec, now_ms};
+use vidcut_project::time::{RangeSpec, Rational, TimeContext, TimeSpec, now_ms};
 
-use crate::describe::{Words, bin_name, edit_side, fallback, file_name, named, serde_str, set};
+use crate::describe::{Words, bin_name, edit_side, file_name, named, set};
 
 use super::Env;
-use super::edit_media::rate_answer;
 use super::import::{Import, import_timeline};
-use super::query::clip_json;
 use super::resolve::*;
 use super::speech::pool_item;
+
+fn note_track(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: TrackId) {
+    if let Some(t) = p.tracks(sheet_id).by_id(id) {
+        names.tracks.insert(id, t.place());
+    }
+}
+
+fn plain(answer: TimelineAnswer) -> (TimelineAnswer, TrackNames) {
+    (answer, TrackNames::default())
+}
 
 pub(super) fn try_edit(
     p: &mut Project,
@@ -31,50 +50,58 @@ pub(super) fn try_edit(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<Value>> {
+) -> Option<Result<(TimelineAnswer, TrackNames)>> {
     let Request::Timeline(cmd) = request else {
         return None;
     };
     Some(match cmd {
-        TimelineCommand::TimelineNew(new) => timeline_new(p, new),
-        TimelineCommand::TimelineOpen { timeline } => timeline_open(p, timeline),
-        TimelineCommand::TimelineRename { timeline, name } => timeline_rename(p, timeline, name),
-        TimelineCommand::TimelineDuplicate { timeline } => timeline_duplicate(p, timeline.as_ref()),
-        TimelineCommand::TimelineDelete { timeline } => timeline_delete(p, &timeline.to_vec()),
-        TimelineCommand::TimelineSet(set) => timeline_set(p, set, playhead),
-        TimelineCommand::TimelineImport(params) => {
-            timeline_import(p, sheet_id, params, env, dry_run)
+        TimelineCommand::TimelineNew(new) => timeline_new(p, new).map(plain),
+        TimelineCommand::TimelineOpen { timeline } => timeline_open(p, timeline).map(plain),
+        TimelineCommand::TimelineRename { timeline, name } => {
+            timeline_rename(p, timeline, name).map(plain)
         }
-        TimelineCommand::MulticamCreate(params) => multicam_create(p, env, params),
-        TimelineCommand::MulticamClip(params) => multicam_clip(p, env, params),
+        TimelineCommand::TimelineDuplicate { timeline } => {
+            timeline_duplicate(p, timeline.as_ref()).map(plain)
+        }
+        TimelineCommand::TimelineDelete { timeline } => {
+            timeline_delete(p, &timeline.to_vec()).map(plain)
+        }
+        TimelineCommand::TimelineSet(set) => timeline_set(p, set, playhead).map(plain),
+        TimelineCommand::TimelineImport(params) => {
+            timeline_import(p, sheet_id, params, env, dry_run).map(plain)
+        }
+        TimelineCommand::MulticamCreate(params) => multicam_create(p, env, params).map(plain),
+        TimelineCommand::MulticamClip(params) => multicam_clip(p, env, params).map(plain),
         TimelineCommand::MulticamCut { angle, at, tracks } => {
-            multicam_cut(p, sheet_id, *angle, at.as_ref(), *tracks, playhead)
+            multicam_cut(p, sheet_id, *angle, at.as_ref(), *tracks, playhead).map(plain)
         }
         TimelineCommand::MulticamSwitch {
             angle,
             clips,
             at,
             tracks,
-        } => multicam_switch(p, sheet_id, *angle, clips, at.as_ref(), *tracks, playhead),
+        } => multicam_switch(p, sheet_id, *angle, clips, at.as_ref(), *tracks, playhead).map(plain),
         TimelineCommand::MulticamSmartSwitch(_) => {
-            multicam_smart_switch(p, sheet_id, request, env, playhead)
+            multicam_smart_switch(p, sheet_id, request, env, playhead).map(plain)
         }
-        TimelineCommand::MulticamSet { group, rows } => multicam_set(p, *group, rows),
+        TimelineCommand::MulticamSet { group, rows } => multicam_set(p, *group, rows).map(plain),
         TimelineCommand::MulticamPlace { group, media, at } => {
-            multicam_place(p, *group, *media, *at)
+            multicam_place(p, *group, *media, *at).map(plain)
         }
-        TimelineCommand::MulticamRemove { group } => multicam_remove(p, *group),
-        TimelineCommand::MulticamRename { group, name } => multicam_rename(p, *group, name),
-        TimelineCommand::MulticamMove { group, bin } => multicam_move(p, *group, bin),
+        TimelineCommand::MulticamRemove { group } => multicam_remove(p, *group).map(plain),
+        TimelineCommand::MulticamRename { group, name } => {
+            multicam_rename(p, *group, name).map(plain)
+        }
+        TimelineCommand::MulticamMove { group, bin } => multicam_move(p, *group, bin).map(plain),
         TimelineCommand::MulticamPick { media, at } => {
-            multicam_pick(p, sheet_id, *media, at.as_ref(), playhead)
+            multicam_pick(p, sheet_id, *media, at.as_ref(), playhead).map(plain)
         }
         TimelineCommand::TapeMarksSet {
             mark_in,
             out,
             order,
-        } => tape_marks_set(p, mark_in.as_ref(), out.as_ref(), order),
-        TimelineCommand::TapeMarksClear { media } => tape_marks_clear(p, *media),
+        } => tape_marks_set(p, mark_in.as_ref(), out.as_ref(), order).map(plain),
+        TimelineCommand::TapeMarksClear { media } => tape_marks_clear(p, *media).map(plain),
         TimelineCommand::MarksSet {
             part,
             mark_in,
@@ -88,8 +115,9 @@ pub(super) fn try_edit(
             out.as_ref(),
             duration.as_ref(),
             playhead,
-        ),
-        TimelineCommand::MarksClear { part } => marks_clear(p, sheet_id, *part),
+        )
+        .map(plain),
+        TimelineCommand::MarksClear { part } => marks_clear(p, sheet_id, *part).map(plain),
         TimelineCommand::MarksClip {
             at,
             auto_select,
@@ -101,17 +129,26 @@ pub(super) fn try_edit(
             *auto_select,
             timeline.as_ref(),
             playhead,
-        ),
-        TimelineCommand::MarkersAdd(params) => markers_add(p, sheet_id, params, playhead),
-        TimelineCommand::MarkersMove { marker, to } => {
-            markers_move(p, sheet_id, *marker, to, playhead)
+        )
+        .map(plain),
+        TimelineCommand::MarkersAdd(params) => {
+            markers_add(p, sheet_id, params, playhead).map(plain)
         }
-        TimelineCommand::MarkersSet(params) => markers_set(p, sheet_id, params),
-        TimelineCommand::MarkersRemove { marker } => markers_remove(p, sheet_id, *marker),
+        TimelineCommand::MarkersMove { marker, to } => {
+            markers_move(p, sheet_id, *marker, to, playhead).map(plain)
+        }
+        TimelineCommand::MarkersSet(params) => markers_set(p, sheet_id, params).map(plain),
+        TimelineCommand::MarkersRemove { marker } => {
+            markers_remove(p, sheet_id, *marker).map(plain)
+        }
         TimelineCommand::TrackAdd(params) => track_add(p, sheet_id, params),
-        TimelineCommand::TrackRemove { track, force } => track_remove(p, sheet_id, track, *force),
-        TimelineCommand::TrackMove { track, to } => track_move(p, sheet_id, track, to),
-        TimelineCommand::TrackSet(params) => track_set(p, sheet_id, params, env, dry_run),
+        TimelineCommand::TrackRemove { track, force } => {
+            track_remove(p, sheet_id, track, *force).map(plain)
+        }
+        TimelineCommand::TrackMove { track, to } => track_move(p, sheet_id, track, to).map(plain),
+        TimelineCommand::TrackSet(params) => {
+            track_set(p, sheet_id, params, env, dry_run).map(plain)
+        }
         TimelineCommand::MulticamLayout { .. }
         | TimelineCommand::MulticamList {}
         | TimelineCommand::MulticamRows { .. }
@@ -141,7 +178,7 @@ pub(super) fn try_query(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<Value>> {
+) -> Option<Result<(TimelineAnswer, TrackNames)>> {
     let Request::Timeline(cmd) = request else {
         return None;
     };
@@ -151,20 +188,20 @@ pub(super) fn try_query(
             sync,
             full_extents,
             group,
-        } => multicam_layout(p, env, &media.to_vec(), *sync, *full_extents, *group),
-        TimelineCommand::MulticamList {} => Ok(multicam_list(p)),
+        } => multicam_layout(p, env, &media.to_vec(), *sync, *full_extents, *group).map(plain),
+        TimelineCommand::MulticamList {} => Ok(plain(multicam_list(p))),
         TimelineCommand::MulticamRows { bin, at } => {
-            multicam_rows(p, sheet_id, bin.as_deref(), at.as_ref(), playhead)
+            multicam_rows(p, sheet_id, bin.as_deref(), at.as_ref(), playhead).map(plain)
         }
         TimelineCommand::TimelineGet { range } => {
             timeline_get(p, sheet_id, range.as_ref(), playhead)
         }
         TimelineCommand::TimelineAt { at } => timeline_at(p, sheet_id, at, playhead),
-        TimelineCommand::TimelineEditPoints {} => Ok(timeline_edit_points(p, sheet_id)),
-        TimelineCommand::TimelineBoring(params) => timeline_boring(p, sheet_id, params),
+        TimelineCommand::TimelineEditPoints {} => Ok(plain(timeline_edit_points(p, sheet_id))),
+        TimelineCommand::TimelineBoring(params) => timeline_boring(p, sheet_id, params).map(plain),
         TimelineCommand::TimelineList {} => Ok(timeline_list(p)),
         TimelineCommand::TrackList {} => Ok(track_list(p, sheet_id)),
-        TimelineCommand::MarksGet { media } => marks_get(p, sheet_id, *media),
+        TimelineCommand::MarksGet { media } => marks_get(p, sheet_id, *media).map(plain),
         TimelineCommand::TimelineIndex(params) => timeline_index(p, sheet_id, params, env, dry_run),
         TimelineCommand::MarkersList {
             media,
@@ -172,34 +209,182 @@ pub(super) fn try_query(
             all,
             color,
         } => markers_list(p, sheet_id, *media, *clip, *all, color.as_deref()),
-        TimelineCommand::MarkersExport(params) => markers_export(p, sheet_id, params, env, dry_run),
+        TimelineCommand::MarkersExport(params) => {
+            markers_export(p, sheet_id, params, env, dry_run).map(plain)
+        }
         _ => return None,
     })
 }
 
-fn timeline_new(p: &mut Project, new: &TimelineNew) -> Result<Value> {
-    Ok(json!({ "id": ops::timelines::new(p, new)? }))
+fn marks_answer(m: &Marks) -> MarksAnswer {
+    MarksAnswer {
+        mark_in: m.mark_in,
+        out: m.mark_out,
+        audio: m.audio.map(|a| MarksPairAnswer {
+            mark_in: a.mark_in,
+            out: a.mark_out,
+        }),
+    }
 }
 
-fn timeline_open(p: &mut Project, timeline: &TimelineRef) -> Result<Value> {
-    Ok(json!({ "id": ops::timelines::open(p, timeline)? }))
+fn rate_change_answer(
+    p: &Project,
+    (sheet_id, fps): (SheetId, Rational),
+    retimed: Option<Retimed>,
+    playhead: Option<i64>,
+) -> Option<RateChangeAnswer> {
+    let out = retimed?;
+    let playhead = playhead
+        .filter(|_| p.open_sheet() == sheet_id && p.fps() != fps)
+        .map(|at| vidcut_project::time::rescale(at, fps, p.fps()));
+    Some(RateChangeAnswer {
+        dropped_clips: out.clips,
+        dropped_transitions: out.transitions,
+        playhead,
+    })
 }
 
-fn timeline_rename(p: &mut Project, timeline: &TimelineRef, name: &str) -> Result<Value> {
+fn breadcrumbs(p: &Project) -> Vec<BreadcrumbAnswer> {
+    let mut out = Vec::new();
+    if let Some(t) = p.timeline() {
+        out.push(BreadcrumbAnswer::Timeline {
+            id: t.id,
+            name: t.name.clone(),
+        });
+    }
+    for (i, oc) in p.compound_path.iter().enumerate() {
+        let name = p.played(oc.compound).map_or("", |k| k.name()).to_string();
+        let (clip, compound) = match &oc.target {
+            CompoundTarget::Clip { clip } => (Some(*clip), None),
+            CompoundTarget::Pooled { compound } => (None, Some(*compound)),
+        };
+        out.push(BreadcrumbAnswer::Compound {
+            depth: i,
+            name,
+            clip,
+            compound,
+        });
+    }
+    out
+}
+
+fn sync_group_answer(p: &Project, g: &SyncGroup, unmatched: Vec<MediaId>) -> SyncGroupAnswer {
+    SyncGroupAnswer {
+        id: g.id,
+        name: g.name.clone(),
+        bin: g.bin.clone(),
+        start_timecode: vidcut_edit::multicam::start_timecode(p, g.start),
+        frames: vidcut_project::lookup::multicam::frames(p, g),
+        rows: g.rows.clone(),
+        dropped: g.dropped.clone(),
+        unmatched,
+    }
+}
+
+fn placed_clip(
+    p: &Project,
+    sheet_id: &SheetId,
+    c: Timed<&Clip>,
+    media: Option<&Media>,
+    track: TrackId,
+) -> PlacedClip {
+    let speed = c.speed.as_ref().map(|s| match s.scalar() {
+        Some(x) => ClipSpeed::Scalar(x),
+        None => ClipSpeed::Label(s.label()),
+    });
+    let audio = c.audio.as_ref().map(|a| PlacedClipAudio {
+        stream: a.stream,
+        gain_db: a.gain_db,
+        muted: a.muted,
+        channels: a.channels.clone(),
+        effects: a.effects.as_ref().map(|e| e.names()).unwrap_or_default(),
+    });
+    let mut keyframes: Vec<String> = Vec::new();
+    if c.audio.as_ref().is_some_and(|a| a.is_keyed()) {
+        keyframes.push("volume".to_string());
+    }
+    if c.audio.as_ref().is_some_and(|a| a.is_pan_keyed()) {
+        keyframes.push("pan".to_string());
+    }
+    if let Some(picture) = &c.picture {
+        keyframes.extend(picture.keyed_names().into_iter().map(str::to_string));
+    }
+    if let Some(t) = c.title() {
+        keyframes.extend(t.as_picture().keyed_names().into_iter().map(str::to_string));
+        for name in t.upper_view().as_picture().keyed_names() {
+            if !keyframes.iter().any(|k| k == name) {
+                keyframes.push(name.to_string());
+            }
+        }
+    }
+    PlacedClip {
+        kind: PlacedClipKind::Clip,
+        id: c.id,
+        track,
+        media: c.media().map(|m| m.to_string()).unwrap_or_default(),
+        name: p.clip_name(&c),
+        start: c.start,
+        end: c.end(),
+        duration: c.duration,
+        start_tc: p.timecode(c.start),
+        end_tc: p.timecode(c.end()),
+        source_in: c.source_in,
+        source_out: vidcut_project::pace::split_source_pos(c.sound_at(c.end() as f64)).0,
+        source_in_tc: p.length_timecode(c.source_in),
+        enabled: c.enabled,
+        link: c.link,
+        sync: lookup::linked::offset(p, sheet_id, c),
+        color: c.shown_color(media).map(str::to_string),
+        generator: c.generator().map(vidcut_project::generators::shown),
+        adjustment: c.is_adjustment(),
+        title: c.title().cloned().map(Box::new),
+        compound: p
+            .clip_played(&c)
+            .map(|k| otio::compound_kind(k).to_string()),
+        angle: c.angle(),
+        speed,
+        effects: c.effects.as_ref().map(|e| e.names()).unwrap_or_default(),
+        audio,
+        keyframes,
+    }
+}
+
+fn timeline_new(p: &mut Project, new: &TimelineNew) -> Result<TimelineAnswer> {
+    Ok(TimelineAnswer::New(TimelineIdAnswer {
+        id: ops::timelines::new(p, new)?,
+    }))
+}
+
+fn timeline_open(p: &mut Project, timeline: &TimelineRef) -> Result<TimelineAnswer> {
+    Ok(TimelineAnswer::Open(TimelineIdAnswer {
+        id: ops::timelines::open(p, timeline)?,
+    }))
+}
+
+fn timeline_rename(p: &mut Project, timeline: &TimelineRef, name: &str) -> Result<TimelineAnswer> {
     ops::timelines::rename(p, timeline, name)?;
-    Ok(Value::Null)
+    Ok(TimelineAnswer::Rename)
 }
 
-fn timeline_duplicate(p: &mut Project, timeline: Option<&TimelineRef>) -> Result<Value> {
-    Ok(json!({ "id": ops::timelines::duplicate(p, timeline)? }))
+fn timeline_duplicate(p: &mut Project, timeline: Option<&TimelineRef>) -> Result<TimelineAnswer> {
+    Ok(TimelineAnswer::Duplicate(TimelineIdAnswer {
+        id: ops::timelines::duplicate(p, timeline)?,
+    }))
 }
 
-fn timeline_delete(p: &mut Project, timeline: &[TimelineRef]) -> Result<Value> {
-    let gone = ops::timelines::delete(p, timeline)?;
-    Ok(json!({ "deleted": gone, "open": p.open_id() }))
+fn timeline_delete(p: &mut Project, timeline: &[TimelineRef]) -> Result<TimelineAnswer> {
+    let deleted = ops::timelines::delete(p, timeline)?;
+    Ok(TimelineAnswer::Delete(TimelineDeleteAnswer {
+        deleted,
+        open: p.open_id(),
+    }))
 }
 
-fn timeline_set(p: &mut Project, set: &TimelineSet, playhead: Option<i64>) -> Result<Value> {
+fn timeline_set(
+    p: &mut Project,
+    set: &TimelineSet,
+    playhead: Option<i64>,
+) -> Result<TimelineAnswer> {
     let open = (p.open_sheet(), p.fps());
     let id = ops::timelines::chosen(p, set.timeline.as_ref())?;
     let monitor = set
@@ -227,7 +412,9 @@ fn timeline_set(p: &mut Project, set: &TimelineSet, playhead: Option<i64>) -> Re
         })
         .transpose()?;
     let retimed = ops::timelines::set(p, id, set, monitor, playhead)?;
-    Ok(rate_answer(p, open, retimed, playhead))
+    Ok(TimelineAnswer::Set(rate_change_answer(
+        p, open, retimed, playhead,
+    )))
 }
 
 fn timeline_import(
@@ -236,7 +423,7 @@ fn timeline_import(
     params: &TimelineImport,
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let TimelineImport {
         path,
         otio,
@@ -247,7 +434,7 @@ fn timeline_import(
         unpack,
         flatten,
     } = params;
-    import_timeline(
+    let out = import_timeline(
         p,
         sheet_id,
         &Import {
@@ -263,10 +450,15 @@ fn timeline_import(
             adopt_rate: true,
         },
         env,
-    )
+    )?;
+    Ok(TimelineAnswer::Import(Box::new(out)))
 }
 
-fn multicam_create(p: &mut Project, env: &dyn Env, params: &MulticamCreate) -> Result<Value> {
+fn multicam_create(
+    p: &mut Project,
+    env: &dyn Env,
+    params: &MulticamCreate,
+) -> Result<TimelineAnswer> {
     let MulticamCreate {
         media,
         sync,
@@ -284,14 +476,14 @@ fn multicam_create(p: &mut Project, env: &dyn Env, params: &MulticamCreate) -> R
     };
     let made = vidcut_edit::multicam::create(p, env, &media.to_vec(), new)?;
     let g = p.group(made.id).expect("just made");
-    let mut v = vidcut_edit::multicam::group_json(p, g);
-    if !made.unmatched.is_empty() {
-        v["unmatched"] = json!(made.unmatched);
-    }
-    Ok(v)
+    Ok(TimelineAnswer::MulticamCreate(Box::new(sync_group_answer(
+        p,
+        g,
+        made.unmatched,
+    ))))
 }
 
-fn multicam_clip(p: &mut Project, env: &dyn Env, params: &MulticamClip) -> Result<Value> {
+fn multicam_clip(p: &mut Project, env: &dyn Env, params: &MulticamClip) -> Result<TimelineAnswer> {
     let MulticamClip {
         media,
         sync,
@@ -308,11 +500,10 @@ fn multicam_clip(p: &mut Project, env: &dyn Env, params: &MulticamClip) -> Resul
         audio: *audio,
     };
     let made = vidcut_edit::multicam::new_clip(p, env, &media.to_vec(), new)?;
-    let mut v = json!({ "compound": made.id });
-    if !made.unmatched.is_empty() {
-        v["unmatched"] = json!(made.unmatched);
-    }
-    Ok(v)
+    Ok(TimelineAnswer::MulticamClip(MulticamClipAnswer {
+        compound: made.id,
+        unmatched: made.unmatched,
+    }))
 }
 
 fn multicam_cut(
@@ -322,9 +513,10 @@ fn multicam_cut(
     at: Option<&TimeSpec>,
     tracks: AngleTracks,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let at = speed_at(p, sheet_id, at, playhead, "multicam.cut")?;
-    Ok(json!({ "clips": vidcut_edit::multicam::cut(p, sheet_id, angle, at, tracks)? }))
+    let clips = vidcut_edit::multicam::cut(p, sheet_id, angle, at, tracks)?;
+    Ok(TimelineAnswer::MulticamCut(ClipsAnswer { clips }))
 }
 
 fn multicam_switch(
@@ -335,7 +527,7 @@ fn multicam_switch(
     at: Option<&TimeSpec>,
     tracks: AngleTracks,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let ids = match clips.is_empty() {
         false => {
             lookup::linked::with_ties(p, sheet_id, &resolve_clips(p, sheet_id, clips, playhead)?)
@@ -345,7 +537,8 @@ fn multicam_switch(
             vidcut_edit::multicam::parts_at(p, sheet_id, at, tracks)
         }
     };
-    Ok(json!({ "clips": vidcut_edit::multicam::switch(p, sheet_id, angle, ids, tracks)? }))
+    let clips = vidcut_edit::multicam::switch(p, sheet_id, angle, ids, tracks)?;
+    Ok(TimelineAnswer::MulticamSwitch(ClipsAnswer { clips }))
 }
 
 fn multicam_smart_switch(
@@ -354,43 +547,70 @@ fn multicam_smart_switch(
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let asked = super::looks::smart_switch_asked(p, sheet_id, request, playhead);
     let (ids, at, settings) = asked.expect("matched")?;
-    Ok(json!(ops::smart_switch::apply(
-        p, sheet_id, env, &ids, at, &settings
-    )?))
+    let out = ops::smart_switch::apply(p, sheet_id, env, &ids, at, &settings)?;
+    Ok(TimelineAnswer::MulticamSmartSwitch(Box::new(
+        SmartSwitchAnswer {
+            clips: out.clips,
+            cuts: out.cuts,
+            wide_angle: out.wide_angle,
+            segments: out
+                .segments
+                .into_iter()
+                .map(|s| SmartSwitchSegmentAnswer {
+                    start: s.start,
+                    end: s.end,
+                    angle: s.angle,
+                })
+                .collect(),
+        },
+    )))
 }
 
 fn multicam_set(
     p: &mut Project,
     group: SyncGroupId,
     rows: &[vidcut_project::model::GroupRow],
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     vidcut_edit::multicam::set_rows(p, group, rows)?;
     let g = p.group(group).expect("just set");
-    Ok(vidcut_edit::multicam::group_json(p, g))
+    Ok(TimelineAnswer::MulticamSet(Box::new(sync_group_answer(
+        p,
+        g,
+        Vec::new(),
+    ))))
 }
 
-fn multicam_place(p: &mut Project, group: SyncGroupId, media: MediaId, at: i64) -> Result<Value> {
+fn multicam_place(
+    p: &mut Project,
+    group: SyncGroupId,
+    media: MediaId,
+    at: i64,
+) -> Result<TimelineAnswer> {
     vidcut_edit::multicam::place(p, group, media, at)?;
     let g = p.group(group).expect("just placed");
-    Ok(vidcut_edit::multicam::group_json(p, g))
+    Ok(TimelineAnswer::MulticamPlace(Box::new(sync_group_answer(
+        p,
+        g,
+        Vec::new(),
+    ))))
 }
 
-fn multicam_remove(p: &mut Project, group: SyncGroupId) -> Result<Value> {
+fn multicam_remove(p: &mut Project, group: SyncGroupId) -> Result<TimelineAnswer> {
     vidcut_edit::multicam::remove(p, group)?;
-    Ok(Value::Null)
+    Ok(TimelineAnswer::MulticamRemove)
 }
 
-fn multicam_rename(p: &mut Project, group: SyncGroupId, name: &str) -> Result<Value> {
+fn multicam_rename(p: &mut Project, group: SyncGroupId, name: &str) -> Result<TimelineAnswer> {
     vidcut_edit::multicam::group_mut(p, group)?.name = name.to_string();
-    Ok(Value::Null)
+    Ok(TimelineAnswer::MulticamRename)
 }
 
-fn multicam_move(p: &mut Project, group: SyncGroupId, bin: &str) -> Result<Value> {
+fn multicam_move(p: &mut Project, group: SyncGroupId, bin: &str) -> Result<TimelineAnswer> {
     vidcut_edit::multicam::move_to_bin(p, group, bin)?;
-    Ok(Value::Null)
+    Ok(TimelineAnswer::MulticamMove)
 }
 
 fn multicam_pick(
@@ -399,16 +619,16 @@ fn multicam_pick(
     media: MediaId,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let at = match at {
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
-    Ok(json!(vidcut_edit::multicam::pick(
+    Ok(TimelineAnswer::MulticamPick(vidcut_edit::multicam::pick(
         p,
         sheet_id,
         media,
-        need(at, "at")?
+        need(at, "at")?,
     )?))
 }
 
@@ -417,7 +637,7 @@ fn tape_marks_set(
     mark_in: Option<&TimeSpec>,
     out: Option<&TimeSpec>,
     order: &[MediaId],
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     if mark_in.is_none() && out.is_none() {
         return Err(Error::usage("tape.marks.set needs `in` and/or `out`"));
     }
@@ -445,12 +665,29 @@ fn tape_marks_set(
     let i = mark_in.map(|t| ctx.resolve(t)).transpose()?;
     let o = out.map(|t| ctx.resolve(t)).transpose()?;
     ops::set_tape_marks(p, i, o, order, &entries)?;
-    Ok(tape_marks_json(p, &entries))
+    let m = &p.tape_marks;
+    let pieces = match vidcut_project::tape::active_span(&entries, m.mark_in, m.mark_out) {
+        Some((a, b)) => vidcut_project::tape::span_pieces(&entries, a, b),
+        None => Vec::new(),
+    };
+    Ok(TimelineAnswer::TapeMarksSet(Box::new(TapeMarksAnswer {
+        mark_in: m.mark_in,
+        out: m.mark_out,
+        order: m.order.clone(),
+        pieces: pieces
+            .into_iter()
+            .map(|s| TapePieceAnswer {
+                media: s.media,
+                mark_in: s.range.0,
+                out: s.range.1,
+            })
+            .collect(),
+    })))
 }
 
-fn tape_marks_clear(p: &mut Project, media: Option<MediaId>) -> Result<Value> {
+fn tape_marks_clear(p: &mut Project, media: Option<MediaId>) -> Result<TimelineAnswer> {
     ops::clear_tape_marks(p, media)?;
-    Ok(Value::Null)
+    Ok(TimelineAnswer::TapeMarksClear)
 }
 
 fn marks_set(
@@ -461,7 +698,7 @@ fn marks_set(
     out: Option<&TimeSpec>,
     duration: Option<&vidcut_project::time::DurationSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let mut i = mark_in
         .map(|t| resolve(p, sheet_id, t, playhead))
         .transpose()?;
@@ -474,16 +711,16 @@ fn marks_set(
         return Err(Error::usage("marks.set needs `in`, `out` or `duration`"));
     }
     ops::set_marks(p, sheet_id, part, i.map(Some), o.map(Some))?;
-    Ok(marks_json(p.marks(sheet_id)))
+    Ok(TimelineAnswer::MarksSet(marks_answer(p.marks(sheet_id))))
 }
 
 fn marks_clear(
     p: &mut Project,
     sheet_id: &SheetId,
     part: Option<vidcut_project::model::MarkPart>,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     ops::set_marks(p, sheet_id, part, Some(None), Some(None))?;
-    Ok(Value::Null)
+    Ok(TimelineAnswer::MarksClear)
 }
 
 fn marks_clip(
@@ -493,7 +730,7 @@ fn marks_clip(
     auto_select: bool,
     timeline: Option<&TimelineRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     if let Some(q) = timeline {
         let id = lookup::timelines::find(p, q)?;
         let open = p.open_id() == Some(id);
@@ -507,14 +744,14 @@ fn marks_clip(
             None => return Err(Error::usage("marks.clip with `timeline` needs `at`")),
         };
         let marks = ops::mark_clip_timeline(p, id, at, auto_select)?;
-        return Ok(marks_json(&marks));
+        return Ok(TimelineAnswer::MarksClip(marks_answer(&marks)));
     }
     let at = match at {
         Some(t) => resolve(p, sheet_id, t, playhead)?,
         None => playhead.ok_or_else(|| Error::usage("marks.clip needs `at` or a playhead"))?,
     };
     ops::mark_clip(p, sheet_id, at, auto_select)?;
-    Ok(marks_json(p.marks(sheet_id)))
+    Ok(TimelineAnswer::MarksClip(marks_answer(p.marks(sheet_id))))
 }
 
 fn markers_add(
@@ -522,7 +759,7 @@ fn markers_add(
     sheet_id: &SheetId,
     params: &MarkersAdd,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let MarkersAdd {
         media,
         clip,
@@ -533,8 +770,8 @@ fn markers_add(
         keywords,
         duration,
     } = params;
-    match (media, clip) {
-        (Some(_), Some(_)) => Err(Error::usage("give media or clip, not both")),
+    let marker = match (media, clip) {
+        (Some(_), Some(_)) => return Err(Error::usage("give media or clip, not both")),
         (Some(media), None) => {
             let m = pool_item(p, *media)?;
             let c = media_context(p, m, None);
@@ -549,7 +786,7 @@ fn markers_add(
                 note: note.clone(),
                 keywords: keywords.clone(),
             };
-            Ok(json!({ "marker": ops::add_source_marker(p, *media, k)? }))
+            ops::add_source_marker(p, *media, k)?
         }
         (None, Some(clip)) => {
             let at = resolve(p, sheet_id, at, playhead)?;
@@ -566,7 +803,7 @@ fn markers_add(
                 note: note.clone(),
                 keywords: keywords.clone(),
             };
-            Ok(json!({ "marker": ops::add_clip_marker(p, sheet_id, *clip, k)? }))
+            ops::add_clip_marker(p, sheet_id, *clip, k)?
         }
         (None, None) => {
             let at = resolve(p, sheet_id, at, playhead)?;
@@ -574,7 +811,7 @@ fn markers_add(
                 .as_ref()
                 .map(|d| length(p, sheet_id, d))
                 .transpose()?;
-            let id = ops::add_marker(
+            ops::add_marker(
                 p,
                 sheet_id,
                 at,
@@ -583,10 +820,10 @@ fn markers_add(
                 color.clone(),
                 note.clone(),
                 keywords.clone(),
-            )?;
-            Ok(json!({ "marker": id }))
+            )?
         }
-    }
+    };
+    Ok(TimelineAnswer::MarkersAdd(MarkerIdAnswer { marker }))
 }
 
 fn markers_move(
@@ -595,7 +832,7 @@ fn markers_move(
     marker: MarkerId,
     to: &TimeSpec,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let on_source = p
         .media
         .iter()
@@ -622,10 +859,10 @@ fn markers_move(
         (None, None) => resolve(p, sheet_id, to, playhead)?,
     };
     ops::move_marker(p, sheet_id, marker, to)?;
-    Ok(Value::Null)
+    Ok(TimelineAnswer::MarkersMove)
 }
 
-fn markers_set(p: &mut Project, sheet_id: &SheetId, params: &MarkersSet) -> Result<Value> {
+fn markers_set(p: &mut Project, sheet_id: &SheetId, params: &MarkersSet) -> Result<TimelineAnswer> {
     let MarkersSet {
         marker,
         name,
@@ -653,15 +890,19 @@ fn markers_set(p: &mut Project, sheet_id: &SheetId, params: &MarkersSet) -> Resu
         keywords.clone(),
         duration,
     )?;
-    Ok(Value::Null)
+    Ok(TimelineAnswer::MarkersSet)
 }
 
-fn markers_remove(p: &mut Project, sheet_id: &SheetId, marker: MarkerId) -> Result<Value> {
+fn markers_remove(p: &mut Project, sheet_id: &SheetId, marker: MarkerId) -> Result<TimelineAnswer> {
     ops::remove_marker(p, sheet_id, marker)?;
-    Ok(Value::Null)
+    Ok(TimelineAnswer::MarkersRemove)
 }
 
-fn track_add(p: &mut Project, sheet_id: &SheetId, params: &TrackAdd) -> Result<Value> {
+fn track_add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &TrackAdd,
+) -> Result<(TimelineAnswer, TrackNames)> {
     let TrackAdd { kind, count } = params;
     let most = match kind {
         NewTrack::Video => Some(lookup::VIDEO_TRACKS),
@@ -677,14 +918,42 @@ fn track_add(p: &mut Project, sheet_id: &SheetId, params: &TrackAdd) -> Result<V
         }
         _ => {}
     }
-    let ids: Vec<String> = (0..*count)
-        .map(|_| match kind {
-            NewTrack::Video => Ok(ops::add_track(p, sheet_id, TrackKind::Video)),
-            NewTrack::Audio => Ok(ops::add_track(p, sheet_id, TrackKind::Audio)),
-            NewTrack::Subtitle => ops::subtitles::add_track(p, sheet_id, None),
-        })
-        .collect::<Result<_>>()?;
-    Ok(json!({ "tracks": ids }))
+    let mut tracks = Vec::with_capacity(*count as usize);
+    let mut names = TrackNames::default();
+    for _ in 0..*count {
+        match kind {
+            NewTrack::Video | NewTrack::Audio => {
+                let tk = match kind {
+                    NewTrack::Video => TrackKind::Video,
+                    _ => TrackKind::Audio,
+                };
+                let place = ops::add_track(p, sheet_id, tk);
+                let id = p
+                    .tracks(sheet_id)
+                    .iter()
+                    .find(|t| t.place() == place)
+                    .map(|t| t.id)
+                    .expect("just added");
+                names.tracks.insert(id, place);
+                tracks.push(AnyTrackId::Track(id));
+            }
+            NewTrack::Subtitle => {
+                let place = ops::subtitles::add_track(p, sheet_id, None)?;
+                let (at, t) = p
+                    .subtitles(sheet_id)
+                    .iter()
+                    .enumerate()
+                    .find(|(at, _)| SubtitleTrack::place(*at) == place)
+                    .expect("just added");
+                names.subtitles.insert(t.id, SubtitleTrack::place(at));
+                tracks.push(AnyTrackId::Subtitle(t.id));
+            }
+        }
+    }
+    Ok((
+        TimelineAnswer::TrackAdd(AddedTracksAnswer { tracks }),
+        names,
+    ))
 }
 
 fn track_remove(
@@ -692,7 +961,7 @@ fn track_remove(
     sheet_id: &SheetId,
     track: &AnyTrackRef,
     force: bool,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     if track.is_subtitle() {
         let id = resolve_any_subtitle_track(p, sheet_id, track)?;
         ops::subtitles::remove_track(p, sheet_id, id, force)?;
@@ -700,7 +969,7 @@ fn track_remove(
         let id = resolve_any_track(p, sheet_id, track)?;
         ops::remove_track(p, sheet_id, id, force)?;
     }
-    Ok(Value::Null)
+    Ok(TimelineAnswer::TrackRemove)
 }
 
 fn track_move(
@@ -708,7 +977,7 @@ fn track_move(
     sheet_id: &SheetId,
     track: &AnyTrackRef,
     to: &AnyTrackRef,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     enum MoveTrack {
         Track(TrackId),
         Subtitle(SubtitleTrackId),
@@ -743,7 +1012,7 @@ fn track_move(
             )));
         }
     }
-    Ok(Value::Null)
+    Ok(TimelineAnswer::TrackMove)
 }
 
 fn track_set(
@@ -752,7 +1021,7 @@ fn track_set(
     params: &TrackSet,
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let TrackSet {
         track,
         locked,
@@ -852,7 +1121,7 @@ fn track_set(
         };
         let id = resolve_any_subtitle_track(p, sheet_id, track)?;
         ops::subtitles::set_track(p, sheet_id, id, &props)?;
-        return Ok(Value::Null);
+        return Ok(TimelineAnswer::TrackSet);
     }
     if shown.is_some()
         || destination.is_some()
@@ -924,7 +1193,7 @@ fn track_set(
         ops::buses::set_outputs(p, sheet_id, id, o)?;
     }
     ops::set_track(p, sheet_id, id, &props)?;
-    Ok(Value::Null)
+    Ok(TimelineAnswer::TrackSet)
 }
 
 fn multicam_layout(
@@ -934,8 +1203,8 @@ fn multicam_layout(
     sync: vidcut_project::model::AngleSync,
     full_extents: bool,
     group: bool,
-) -> Result<Value> {
-    Ok(json!(vidcut_edit::multicam::layout(
+) -> Result<TimelineAnswer> {
+    let out = vidcut_edit::multicam::layout(
         p,
         env,
         media,
@@ -944,16 +1213,37 @@ fn multicam_layout(
         match group {
             true => analysis::Listen::EveryChannel,
             false => analysis::Listen::FirstChannel,
-        }
-    )?))
+        },
+    )?;
+    Ok(TimelineAnswer::MulticamLayout(Box::new(
+        MulticamLayoutAnswer {
+            start_timecode: out.start_timecode,
+            start: out.start,
+            frames: out.frames,
+            rows: out.rows,
+            dropped: out.dropped,
+            unmatched: out.unmatched,
+            pairs: out
+                .pairs
+                .into_iter()
+                .map(|pair| SoundPairAnswer {
+                    a: pair.a,
+                    b: pair.b,
+                    shift: pair.shift,
+                    score: pair.score,
+                    matched: pair.matched,
+                })
+                .collect(),
+        },
+    )))
 }
 
-fn multicam_list(p: &Project) -> Value {
-    json!(
+fn multicam_list(p: &Project) -> TimelineAnswer {
+    TimelineAnswer::MulticamList(
         p.groups
             .iter()
-            .map(|g| vidcut_edit::multicam::group_json(p, g))
-            .collect::<Vec<_>>()
+            .map(|g| sync_group_answer(p, g, Vec::new()))
+            .collect(),
     )
 }
 
@@ -963,17 +1253,14 @@ fn multicam_rows(
     bin: Option<&str>,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let at = match at {
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
-    Ok(json!(vidcut_edit::multicam::sync_rows(
-        p,
-        sheet_id,
-        bin.unwrap_or_default(),
-        need(at, "at")?
-    )?))
+    Ok(TimelineAnswer::MulticamRows(
+        vidcut_edit::multicam::sync_rows(p, sheet_id, bin.unwrap_or_default(), need(at, "at")?)?,
+    ))
 }
 
 fn timeline_get(
@@ -981,12 +1268,116 @@ fn timeline_get(
     sheet_id: &SheetId,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(TimelineAnswer, TrackNames)> {
     let (a, b) = match range {
         Some(r) => ctx(p, sheet_id, playhead).range(r)?,
         None => (0, p.end(sheet_id)),
     };
-    Ok(timeline_json(p, sheet_id, a, b))
+    let mut names = TrackNames::default();
+    let tracks = p
+        .tracks(sheet_id)
+        .iter()
+        .map(|t| {
+            names.tracks.insert(t.id, t.place());
+            let mut items = Vec::new();
+            let mut at = 0;
+            for c in &t.clips {
+                if c.start > at && c.start > a && at < b {
+                    let (gs, ge) = (at.max(a), c.start.min(b));
+                    items.push(TimelineTrackItem::Gap(vidcut_commands::TimelineGap {
+                        kind: GapKind::Gap,
+                        start: gs,
+                        end: ge,
+                        duration: ge - gs,
+                        start_tc: p.timecode(gs),
+                        end_tc: p.timecode(ge),
+                    }));
+                }
+                if c.end() > a && c.start < b {
+                    items.push(TimelineTrackItem::Clip(Box::new(placed_clip(
+                        p,
+                        sheet_id,
+                        c,
+                        p.clip_media(&c),
+                        t.id,
+                    ))));
+                }
+                at = c.end();
+            }
+            let layers = if t.layers.is_empty() {
+                Vec::new()
+            } else {
+                t.over()
+                    .map(|row| {
+                        row.iter()
+                            .filter(|c| c.end() > a && c.start < b)
+                            .map(|c| placed_clip(p, sheet_id, c, p.clip_media(&c), t.id))
+                            .collect()
+                    })
+                    .collect()
+            };
+            let transitions = t
+                .transitions
+                .iter()
+                .filter_map(|x| {
+                    let at = vidcut_project::transitions::place(p, t, x)?;
+                    (at >= a && at <= b).then(|| TimelineTransitionAnswer {
+                        id: x.id,
+                        name: vidcut_project::transitions::name(x).to_string(),
+                        at,
+                        before: x.before,
+                        after: x.after,
+                        from: x.from,
+                        to: x.to,
+                    })
+                })
+                .collect();
+            let audio = t.kind == TrackKind::Audio;
+            TimelineGetTrack {
+                id: t.id,
+                kind: t.kind,
+                locked: t.locked,
+                muted: t.muted,
+                items,
+                layers,
+                solo: t.solo,
+                solo_safe: t.solo_safe,
+                format: (audio && !t.format.is_stereo()).then_some(t.format),
+                volume_db: t.volume_db,
+                pan: t.pan,
+                pan_on: t.pan_on,
+                inserts: t.inserts.clone(),
+                effects_in: t.effects_in,
+                effects_order: (audio && !t.effects_order.is_default()).then_some(t.effects_order),
+                trim_db: if audio { t.trim_db } else { 0.0 },
+                polarity: audio && t.polarity,
+                automation_armed: t.automation_armed,
+                video_enabled: t.kind != TrackKind::Video || t.video_enabled,
+                name: t.name.clone(),
+                transitions,
+            }
+        })
+        .collect();
+    let compound_path = if p.compound_path.is_empty() {
+        Vec::new()
+    } else {
+        breadcrumbs(p)
+    };
+    Ok((
+        TimelineAnswer::Get(Box::new(TimelineGetAnswer {
+            fps: p.fps().to_string(),
+            start: a,
+            end: b,
+            duration: p.end(sheet_id),
+            duration_tc: p.timecode(p.end(sheet_id)),
+            marks: p.marks(sheet_id).clone(),
+            markers: p.markers(sheet_id).to_vec(),
+            tracks,
+            compound_path,
+            offline_ref: p.offline_ref().cloned(),
+        })),
+        names,
+    ))
 }
 
 fn timeline_at(
@@ -994,41 +1385,59 @@ fn timeline_at(
     sheet_id: &SheetId,
     at: &TimeSpec,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(TimelineAnswer, TrackNames)> {
     let at = resolve(p, sheet_id, at, playhead)?;
-    let items: Vec<Value> = p
+    let mut names = TrackNames::default();
+    let clips = p
         .tracks(sheet_id)
         .iter()
         .flat_map(|t| t.rows().map(move |row| (t, row)))
         .filter_map(|(t, row)| Some((t, row.under(at)?)))
         .map(|(t, c)| {
-            let mut v = clip_json(p, sheet_id, c, p.clip_media(&c), &t.place());
-            v["source_frame"] = json!(c.source_at(at));
-            if lookup::motion::takes(&c) {
+            names.tracks.insert(t.id, t.place());
+            let file_frame = lookup::motion::takes(&c).then(|| {
                 let clock = vidcut_project::pace::FileClock::of(p, &c);
-                v["file_frame"] = json!(clock.frame(c.content_at(at)));
+                clock.frame(c.content_at(at))
+            });
+            TimelineAtClip {
+                clip: placed_clip(p, sheet_id, c, p.clip_media(&c), t.id),
+                source_frame: c.source_at(at),
+                file_frame,
             }
-            v
         })
         .collect();
-    Ok(json!({ "at": at, "at_tc": p.timecode(at), "clips": items }))
+    Ok((
+        TimelineAnswer::At(Box::new(TimelineAtAnswer {
+            at,
+            at_tc: p.timecode(at),
+            clips,
+        })),
+        names,
+    ))
 }
 
-fn timeline_edit_points(p: &Project, sheet_id: &SheetId) -> Value {
+fn timeline_edit_points(p: &Project, sheet_id: &SheetId) -> TimelineAnswer {
     let points = p
         .tracks(sheet_id)
         .by_slot(TrackSlot::MAIN)
         .map(|t| t.edit_points())
         .unwrap_or_default();
-    json!(
+    TimelineAnswer::EditPoints(
         points
-            .iter()
-            .map(|&f| json!({ "frame": f, "tc": p.timecode(f) }))
-            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|frame| FrameTc {
+                frame,
+                tc: p.timecode(frame),
+            })
+            .collect(),
     )
 }
 
-fn timeline_boring(p: &Project, sheet_id: &SheetId, params: &TimelineBoring) -> Result<Value> {
+fn timeline_boring(
+    p: &Project,
+    sheet_id: &SheetId,
+    params: &TimelineBoring,
+) -> Result<TimelineAnswer> {
     let TimelineBoring { boring, jump } = params;
     let (long, short) = analysis::boring(
         p,
@@ -1036,114 +1445,218 @@ fn timeline_boring(p: &Project, sheet_id: &SheetId, params: &TimelineBoring) -> 
         length(p, sheet_id, boring)?,
         length(p, sheet_id, jump)?,
     );
-    let item = |c: Timed<&Clip>| {
-        json!({
-            "clip": c.id, "start": c.start, "duration": c.duration,
-            "start_tc": p.timecode(c.start), "duration_tc": p.length_timecode(c.duration),
-        })
+    let item = |c: Timed<&Clip>| BoringClip {
+        clip: c.id,
+        start: c.start,
+        duration: c.duration,
+        start_tc: p.timecode(c.start),
+        duration_tc: p.length_timecode(c.duration),
     };
-    Ok(json!({
-        "boring": long.into_iter().map(item).collect::<Vec<_>>(),
-        "jump": short.into_iter().map(item).collect::<Vec<_>>(),
-    }))
+    Ok(TimelineAnswer::Boring(Box::new(TimelineBoringAnswer {
+        boring: long.into_iter().map(item).collect(),
+        jump: short.into_iter().map(item).collect(),
+    })))
 }
 
-fn timeline_list(p: &Project) -> Value {
-    ops::timelines::list(p)
-}
-
-fn track_list(p: &Project, sheet_id: &SheetId) -> Value {
-    json!(
-        p.tracks(sheet_id)
-            .iter()
-            .map(|t| {
-                let mut v = json!({
-                    "id": t.place(), "kind": t.kind, "clips": t.clip_count(),
-                    "locked": t.locked, "muted": t.muted, "solo": t.solo,
-                    "volume_db": t.volume_db, "sync_lock": t.sync_lock,
-                    "auto_select": t.auto_select,
-                });
-                if let Some(c) = &t.color {
-                    v["color"] = json!(c);
-                }
-                if t.position_lock {
-                    v["position_lock"] = json!(true);
-                }
-                if t.kind == TrackKind::Video {
-                    v["video_enabled"] = json!(t.video_enabled);
-                    v["render_cache"] = json!(t.render_cache);
-                } else {
-                    v["solo_safe"] = json!(t.solo_safe);
-                    v["format"] = json!(t.format);
-                    v["pan"] = json!(t.pan);
-                    v["pan_on"] = json!(t.pan_on);
-                    v["inserts"] = json!(t.inserts);
-                    v["effects_in"] = json!(t.effects_in);
-                    v["effects_order"] = json!(t.effects_order);
-                    v["trim_db"] = json!(t.trim_db);
-                    v["polarity"] = json!(t.polarity);
-                    v["automation_armed"] = json!(t.automation_armed);
-                    v["monitor"] = json!(t.monitor);
-                    v["adc"] = json!(t.adc);
-                    v["adc_latency"] = json!(lookup::tracks::track_latency_samples(
-                        t.head,
-                        p.flat_settings().sample_rate
-                    ));
-                    if p.compound_path.is_empty() {
-                        v["outputs"] = json!(t.outputs);
-                        v["sends"] = json!(t.sends);
-                        v["vca"] = json!(t.vca);
-                        v["heard_db"] = json!(p.fader_db(t));
-                    }
-                }
-                if let Some(n) = &t.name {
-                    v["name"] = json!(n);
-                }
-                if let Some(d) = &t.duck {
-                    v["duck"] = d.shown(p.tracks(sheet_id));
-                }
-                v
-            })
-            .chain(p.subtitles(sheet_id).iter().enumerate().map(|(at, t)| {
-                json!({
-                    "id": SubtitleTrack::place(at), "kind": "subtitle", "cues": t.cues.len(),
-                    "locked": t.locked, "shown": t.shown, "name": t.display_name(at),
-                    "language": t.language,
-                })
-            }))
-            .collect::<Vec<_>>()
+fn timeline_list(p: &Project) -> (TimelineAnswer, TrackNames) {
+    let mut names = TrackNames::default();
+    let timelines = p
+        .timeline_contents()
+        .map(|(t, s)| {
+            let f = t.format(&p.settings);
+            let frames = s.end();
+            let start = vidcut_project::time::format_timecode(
+                0,
+                f.fps,
+                t.sheet.start_tc,
+                f.counts_drop_frame(),
+            );
+            if let Some(BusOrTrack::Track(id)) = t.monitor.as_ref()
+                && let Some(place) = t.sheet.tracks.place_of(*id)
+            {
+                names.tracks.insert(*id, place);
+            }
+            TimelineRowAnswer {
+                id: t.id,
+                name: t.name.clone(),
+                bin: t.bin.clone(),
+                start,
+                fps: f.fps,
+                width: f.width,
+                height: f.height,
+                frames,
+                own: t.own.is_some(),
+                render: (!t.render.is_entire()).then_some(t.render),
+                monitor: t.monitor,
+                automation: t.automation,
+                offline_ref: t.offline_ref.clone(),
+            }
+        })
+        .collect();
+    let compound_path = if p.compound_path.is_empty() {
+        Vec::new()
+    } else {
+        breadcrumbs(p)
+    };
+    (
+        TimelineAnswer::List(Box::new(TimelineListAnswer {
+            timelines,
+            open: p.open_id(),
+            recent: p.recent.clone(),
+            compound_path,
+        })),
+        names,
     )
 }
 
-fn marks_get(p: &Project, sheet_id: &SheetId, media: Option<MediaId>) -> Result<Value> {
-    let tc = |f: i64| p.timecode(f);
-    let mark = |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": tc(f) }));
-    let pairs = |marks: &Marks, at: &dyn Fn(Option<i64>) -> Option<Value>| {
-        let mut v = json!({ "in": at(marks.mark_in), "out": at(marks.mark_out) });
-        if let Some(a) = marks.audio {
-            v["audio"] = json!({ "in": at(a.mark_in), "out": at(a.mark_out) });
-        }
-        v
-    };
-    let mut out = pairs(p.marks(sheet_id), &mark);
-    if let Some(media) = media {
-        let m = pool_item(p, media)?;
-        let clip = |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": p.clip_timecode(m, f) }));
-        out["source"] = pairs(&m.marks, &clip);
-        out["preview"] = match lookup::implied::implied(p, sheet_id, m, &m.marks) {
-            Some(i) => {
-                let (name, at) = match i {
-                    lookup::implied::Implied::TimelineIn(f) => ("timeline_in", tc(f)),
-                    lookup::implied::Implied::TimelineOut(f) => ("timeline_out", tc(f)),
-                    lookup::implied::Implied::SourceIn(f) => ("source_in", p.clip_timecode(m, f)),
-                    lookup::implied::Implied::SourceOut(f) => ("source_out", p.clip_timecode(m, f)),
-                };
-                json!({ "mark": name, "frame": i.frame(), "tc": at })
-            }
-            None => Value::Null,
-        };
+fn track_list(p: &Project, sheet_id: &SheetId) -> (TimelineAnswer, TrackNames) {
+    let mut names = TrackNames::default();
+    let mut out: Vec<ListedTrack> = p
+        .tracks(sheet_id)
+        .iter()
+        .map(|t| {
+            names.tracks.insert(t.id, t.place());
+            let video = t.kind == TrackKind::Video;
+            let open_root = !video && p.compound_path.is_empty();
+            let duck = t.duck.as_ref().map(|d| {
+                for &src in &d.sources {
+                    note_track(&mut names, p, sheet_id, src);
+                }
+                ShownDuckAnswer {
+                    on: d.on,
+                    sources: d.sources.clone(),
+                    amount_db: d.amount(),
+                    lookahead_ms: d.lookahead(),
+                    rise_ms: d.rise(),
+                    hold_ms: d.hold(),
+                    recovery_ms: d.recovery(),
+                    detect: d.detect(),
+                    threshold_db: d.threshold(),
+                }
+            });
+            ListedTrack::Av(Box::new(ListedAvTrack {
+                id: t.id,
+                kind: t.kind,
+                clips: t.clip_count(),
+                locked: t.locked,
+                muted: t.muted,
+                solo: t.solo,
+                volume_db: t.volume_db,
+                sync_lock: t.sync_lock,
+                auto_select: t.auto_select,
+                color: t.color.clone(),
+                position_lock: t.position_lock,
+                video_enabled: video.then_some(t.video_enabled),
+                render_cache: video.then_some(t.render_cache),
+                solo_safe: (!video).then_some(t.solo_safe),
+                format: (!video).then_some(t.format),
+                pan: (!video).then_some(t.pan),
+                pan_on: (!video).then_some(t.pan_on),
+                inserts: (!video).then(|| t.inserts.clone()),
+                effects_in: (!video).then_some(t.effects_in),
+                effects_order: (!video).then_some(t.effects_order),
+                trim_db: (!video).then_some(t.trim_db),
+                polarity: (!video).then_some(t.polarity),
+                automation_armed: (!video).then_some(t.automation_armed),
+                monitor: (!video).then_some(t.monitor),
+                adc: (!video).then_some(t.adc),
+                adc_latency: (!video).then(|| {
+                    lookup::tracks::track_latency_samples(t.head, p.flat_settings().sample_rate)
+                }),
+                outputs: open_root.then(|| t.outputs.clone()),
+                sends: open_root.then(|| t.sends.clone()),
+                vca: open_root.then_some(t.vca),
+                heard_db: open_root.then(|| p.fader_db(t)),
+                name: t.name.clone(),
+                duck,
+            }))
+        })
+        .collect();
+    for (at, t) in p.subtitles(sheet_id).iter().enumerate() {
+        names.subtitles.insert(t.id, SubtitleTrack::place(at));
+        out.push(ListedTrack::Subtitle(ListedSubtitleTrack {
+            id: t.id,
+            kind: SubtitleKind::Subtitle,
+            cues: t.cues.len(),
+            locked: t.locked,
+            shown: t.shown,
+            name: t.display_name(at),
+            language: t.language.clone(),
+        }));
     }
-    Ok(out)
+    (TimelineAnswer::TrackList(out), names)
+}
+
+fn marks_get(p: &Project, sheet_id: &SheetId, media: Option<MediaId>) -> Result<TimelineAnswer> {
+    let tc = |f: i64| p.timecode(f);
+    let mark = |f: Option<i64>| {
+        f.map(|frame| FrameTc {
+            frame,
+            tc: tc(frame),
+        })
+    };
+    let audio = p.marks(sheet_id).audio.map(|a| MarksTcPairAnswer {
+        mark_in: mark(a.mark_in),
+        out: mark(a.mark_out),
+    });
+    let (source, preview) = match media {
+        Some(media) => {
+            let m = pool_item(p, media)?;
+            let clip = |f: Option<i64>| {
+                f.map(|frame| FrameTc {
+                    frame,
+                    tc: p.clip_timecode(m, frame),
+                })
+            };
+            let source = MarksTcAnswer {
+                mark_in: clip(m.marks.mark_in),
+                out: clip(m.marks.mark_out),
+                audio: m.marks.audio.map(|a| MarksTcPairAnswer {
+                    mark_in: clip(a.mark_in),
+                    out: clip(a.mark_out),
+                }),
+            };
+            let preview = lookup::implied::implied(p, sheet_id, m, &m.marks).map(|i| {
+                let (mark, at) = match i {
+                    lookup::implied::Implied::TimelineIn(f) => (PreviewMarkKind::TimelineIn, tc(f)),
+                    lookup::implied::Implied::TimelineOut(f) => {
+                        (PreviewMarkKind::TimelineOut, tc(f))
+                    }
+                    lookup::implied::Implied::SourceIn(f) => {
+                        (PreviewMarkKind::SourceIn, p.clip_timecode(m, f))
+                    }
+                    lookup::implied::Implied::SourceOut(f) => {
+                        (PreviewMarkKind::SourceOut, p.clip_timecode(m, f))
+                    }
+                };
+                PreviewMarkAnswer {
+                    mark,
+                    frame: i.frame(),
+                    tc: at,
+                }
+            });
+            (Some(source), Some(preview))
+        }
+        None => (None, None),
+    };
+    Ok(TimelineAnswer::MarksGet(Box::new(MarksGetAnswer {
+        mark_in: mark(p.marks(sheet_id).mark_in),
+        out: mark(p.marks(sheet_id).mark_out),
+        audio,
+        source,
+        preview,
+    })))
+}
+
+fn track_id_of_place(
+    p: &Project,
+    sheet_id: &SheetId,
+    names: &mut TrackNames,
+    place: &str,
+) -> Option<TrackId> {
+    let t = p.tracks(sheet_id).iter().find(|t| t.place() == place)?;
+    names.tracks.insert(t.id, place.to_string());
+    Some(t.id)
 }
 
 fn timeline_index(
@@ -1152,7 +1665,7 @@ fn timeline_index(
     params: &TimelineIndex,
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(TimelineAnswer, TrackNames)> {
     let TimelineIndex {
         filter,
         tracks,
@@ -1195,7 +1708,43 @@ fn timeline_index(
             env.write_file(out, ops::index::text(&rows, &columns, sep).as_bytes())?;
         }
     }
-    Ok(json!({ "rows": rows }))
+    let mut names = TrackNames::default();
+    let typed = rows
+        .into_iter()
+        .map(|r| {
+            let track = track_id_of_place(p, sheet_id, &mut names, &r.track)
+                .ok_or_else(|| Error::internal(format!("unknown index track {}", r.track)))?;
+            Ok(TimelineIndexRow {
+                number: r.number,
+                clip: r.clip,
+                transition: r.transition,
+                start: r.start,
+                end: r.end,
+                track,
+                kind: r.kind.to_string(),
+                frames: r.frames,
+                source_in: r.source_in,
+                source_out: r.source_out,
+                record_duration: r.record_duration,
+                record_in: r.record_in,
+                record_out: r.record_out,
+                name: r.name,
+                source_start: r.source_start,
+                source_end: r.source_end,
+                source_duration: r.source_duration,
+                codec: r.codec,
+                source_fps: r.source_fps,
+                resolution: r.resolution,
+                color: r.color,
+                notes: r.notes,
+                keywords: r.keywords,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((
+        TimelineAnswer::Index(TimelineIndexAnswer { rows: typed }),
+        names,
+    ))
 }
 
 fn markers_list(
@@ -1205,15 +1754,43 @@ fn markers_list(
     clip: Option<ClipId>,
     all: bool,
     color: Option<&str>,
-) -> Result<Value> {
+) -> Result<(TimelineAnswer, TrackNames)> {
     let tc = |f: i64| p.timecode(f);
-    match (media, clip, all) {
-        (Some(_), Some(_), _) => Err(Error::usage("give media or clip, not both")),
+    let mut names = TrackNames::default();
+    let answer = match (media, clip, all) {
+        (Some(_), Some(_), _) => return Err(Error::usage("give media or clip, not both")),
         (None, None, true) => {
             if let Some(c) = color {
                 lookup::check_marker_color(c)?;
             }
-            Ok(json!(lookup::index::marker_rows(p, sheet_id, color, true)))
+            let rows = lookup::index::marker_rows(p, sheet_id, color, true)
+                .into_iter()
+                .map(|r| {
+                    let track = r
+                        .track
+                        .as_deref()
+                        .and_then(|place| track_id_of_place(p, sheet_id, &mut names, place));
+                    TimelineMarkerRow {
+                        number: r.number,
+                        id: r.id,
+                        name: r.name,
+                        color: r.color,
+                        note: r.note,
+                        keywords: r.keywords,
+                        at: r.at,
+                        end: r.end,
+                        duration: r.duration,
+                        start_tc: r.start_tc,
+                        end_tc: r.end_tc,
+                        duration_tc: r.duration_tc,
+                        track,
+                        clip: r.clip,
+                        media: r.media,
+                        source_frame: r.source_frame,
+                    }
+                })
+                .collect();
+            MarkersListAnswer::All(rows)
         }
         (None, Some(clip_id), _) => {
             if let Some(c) = color {
@@ -1225,52 +1802,50 @@ fn markers_list(
                 .flat_map(|t| t.every_clip())
                 .find(|c| c.id == clip_id)
                 .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
-            let rows: Vec<Value> = lookup::clip_markers::placed(p, c)
+            let rows = lookup::clip_markers::placed(p, c)
                 .filter(|(k, _)| color.is_none_or(|want| k.color == want))
-                .map(|(k, on)| {
-                    let mut v = serde_json::to_value(k).unwrap_or_default();
-                    v["at_tc"] = json!(tc(on.start));
-                    v["timeline_at"] = json!(on.start);
-                    v["timeline_duration"] = json!(on.end - on.start);
-                    v
+                .map(|(k, on)| ListedClipMarker {
+                    marker: k.clone(),
+                    at_tc: tc(on.start),
+                    timeline_at: on.start,
+                    timeline_duration: on.end - on.start,
                 })
                 .collect();
-            Ok(json!(rows))
+            MarkersListAnswer::Clip(rows)
         }
         (None, None, false) => {
             if let Some(c) = color {
                 lookup::check_marker_color(c)?;
             }
-            Ok(json!(
-                p.markers(sheet_id)
-                    .iter()
-                    .filter(|k| color.is_none_or(|want| k.color == want))
-                    .map(|k| {
-                        let mut v = serde_json::to_value(k).unwrap_or_default();
-                        v["at_tc"] = json!(tc(k.at));
-                        v
-                    })
-                    .collect::<Vec<_>>()
-            ))
+            let rows = p
+                .markers(sheet_id)
+                .iter()
+                .filter(|k| color.is_none_or(|want| k.color == want))
+                .map(|k| ListedMarker {
+                    at_tc: tc(k.at),
+                    marker: k.clone(),
+                })
+                .collect();
+            MarkersListAnswer::Plain(rows)
         }
         (Some(media), None, _) => {
             if let Some(c) = color {
                 lookup::check_marker_color(c)?;
             }
             let m = pool_item(p, media)?;
-            Ok(json!(
-                m.markers
-                    .iter()
-                    .filter(|k| color.is_none_or(|want| k.color == want))
-                    .map(|k| {
-                        let mut v = serde_json::to_value(k).unwrap_or_default();
-                        v["at_tc"] = json!(p.clip_timecode(m, k.at));
-                        v
-                    })
-                    .collect::<Vec<_>>()
-            ))
+            let rows = m
+                .markers
+                .iter()
+                .filter(|k| color.is_none_or(|want| k.color == want))
+                .map(|k| ListedMarker {
+                    at_tc: p.clip_timecode(m, k.at),
+                    marker: k.clone(),
+                })
+                .collect();
+            MarkersListAnswer::Plain(rows)
         }
-    }
+    };
+    Ok((TimelineAnswer::MarkersList(answer), names))
 }
 
 fn markers_export(
@@ -1279,7 +1854,7 @@ fn markers_export(
     params: &MarkersExport,
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<TimelineAnswer> {
     let MarkersExport {
         out,
         color,
@@ -1312,123 +1887,13 @@ fn markers_export(
         let pdf = ops::markers_pdf::render(p, sheet_id, &project_name, &rows, &thumbs, now_ms());
         env.write_file(out, &pdf)?;
     }
-    Ok(json!({ "out": out, "markers": rows.len() }))
+    Ok(TimelineAnswer::MarkersExport(MarkersExportAnswer {
+        out: out.clone(),
+        markers: rows.len(),
+    }))
 }
 
-fn timeline_json(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Value {
-    let fps = p.fps();
-    let tracks: Vec<Value> = p
-        .tracks(sheet_id)
-        .iter()
-        .map(|t| {
-            let mut items = Vec::new();
-            let mut at = 0;
-            for c in &t.clips {
-                if c.start > at && c.start > a && at < b {
-                    let (gs, ge) = (at.max(a), c.start.min(b));
-                    items.push(json!({ "type": "gap", "start": gs, "end": ge, "duration": ge - gs,
-                        "start_tc": p.timecode(gs), "end_tc": p.timecode(ge) }));
-                }
-                if c.end() > a && c.start < b {
-                    items.push(clip_json(p, sheet_id, c, p.clip_media(&c), &t.place()));
-                }
-                at = c.end();
-            }
-            let mut v = json!({ "id": t.place(), "kind": t.kind, "locked": t.locked, "muted": t.muted });
-            v["items"] = Value::Array(items);
-            if !t.layers.is_empty() {
-                let shown = |c: &Timed<&Clip>| c.end() > a && c.start < b;
-                let layer = |row: Clips<'_>| -> Vec<Value> {
-                    (row.iter().filter(shown))
-                        .map(|c| clip_json(p, sheet_id, c, p.clip_media(&c), &t.place()))
-                        .collect()
-                };
-                v["layers"] = json!(t.over().map(layer).collect::<Vec<_>>());
-            }
-            if t.solo {
-                v["solo"] = json!(true);
-            }
-            if t.solo_safe {
-                v["solo_safe"] = json!(true);
-            }
-            if t.kind == TrackKind::Audio && !t.format.is_stereo() {
-                v["format"] = json!(t.format);
-            }
-            if t.volume_db != 0.0 {
-                v["volume_db"] = json!(t.volume_db);
-            }
-            if t.pan != 0.0 {
-                v["pan"] = json!(t.pan);
-            }
-            if !t.pan_on {
-                v["pan_on"] = json!(false);
-            }
-            if !t.inserts.is_empty() {
-                v["inserts"] = json!(t.inserts);
-            }
-            if !t.effects_in {
-                v["effects_in"] = json!(false);
-            }
-            if t.kind == TrackKind::Audio && !t.effects_order.is_default() {
-                v["effects_order"] = json!(t.effects_order);
-            }
-            if t.kind == TrackKind::Audio && t.trim_db != 0.0 {
-                v["trim_db"] = json!(t.trim_db);
-            }
-            if t.kind == TrackKind::Audio && t.polarity {
-                v["polarity"] = json!(true);
-            }
-            if t.automation_armed {
-                v["automation_armed"] = json!(true);
-            }
-            if t.kind == TrackKind::Video && !t.video_enabled {
-                v["video_enabled"] = json!(false);
-            }
-            if let Some(n) = &t.name {
-                v["name"] = json!(n);
-            }
-            let transitions: Vec<Value> = t
-                .transitions
-                .iter()
-                .filter_map(|x| {
-                    let at = vidcut_project::transitions::place(p, t, x)?;
-                    (at >= a && at <= b).then(|| {
-                        json!({ "id": x.id, "name": vidcut_project::transitions::name(x), "at": at, "before": x.before,
-                            "after": x.after, "from": x.from, "to": x.to })
-                    })
-                })
-                .collect();
-            if !transitions.is_empty() {
-                v["transitions"] = Value::Array(transitions);
-            }
-            v
-        })
-        .collect();
-    let mut v = json!({
-        "fps": fps.to_string(),
-        "start": a,
-        "end": b,
-        "duration": p.end(sheet_id),
-        "duration_tc": p.timecode(p.end(sheet_id)),
-        "marks": p.marks(sheet_id),
-        "markers": p.markers(sheet_id),
-    });
-    v["tracks"] = Value::Array(tracks);
-    if !p.compound_path.is_empty() {
-        v["compound_path"] = json!(ops::compound::breadcrumbs(p));
-    }
-    if let Some(r) = p.offline_ref() {
-        v["offline_ref"] = json!(r);
-    }
-    v
-}
-
-pub(crate) fn describe(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &TimelineCommand,
-    request: &Request,
-) -> String {
+pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &TimelineCommand) -> String {
     match cmd {
         TimelineCommand::MulticamCreate(MulticamCreate { media, .. }) => {
             format!("Sync {}", d.media(&media.to_vec()))
@@ -1549,7 +2014,11 @@ pub(crate) fn describe(
             }
         }
         TimelineCommand::TrackAdd(TrackAdd { kind, count }) => {
-            let kind = serde_str(kind);
+            let kind = match kind {
+                NewTrack::Video => "video",
+                NewTrack::Audio => "audio",
+                NewTrack::Subtitle => "subtitle",
+            };
             if *count == 1 {
                 format!("Add a {kind} track")
             } else {
@@ -1794,6 +2263,23 @@ pub(crate) fn describe(
                 (true, true, false, _) => format!("Select {}", d.media(&media_ids)),
             }
         }
-        _ => fallback(request),
+        TimelineCommand::MulticamLayout { .. } => "multicam.layout".into(),
+        TimelineCommand::MulticamList {} => "multicam.list".into(),
+        TimelineCommand::MulticamRows { .. } => "multicam.rows".into(),
+        TimelineCommand::TimelineGet { .. } => "timeline.get".into(),
+        TimelineCommand::TimelineAt { .. } => "timeline.at".into(),
+        TimelineCommand::TimelineEditPoints {} => "timeline.edit_points".into(),
+        TimelineCommand::TimelineBoring(_) => "timeline.boring".into(),
+        TimelineCommand::TimelineList {} => "timeline.list".into(),
+        TimelineCommand::TrackList {} => "track.list".into(),
+        TimelineCommand::MarksGet { .. } => "marks.get".into(),
+        TimelineCommand::TimelineIndex(_) => "timeline.index".into(),
+        TimelineCommand::IndexLayoutsList {} => "index.layouts.list".into(),
+        TimelineCommand::IndexLayoutsSave { .. } => "index.layouts.save".into(),
+        TimelineCommand::IndexLayoutsUse { .. } => "index.layouts.use".into(),
+        TimelineCommand::IndexLayoutsDelete { .. } => "index.layouts.delete".into(),
+        TimelineCommand::MarkersList { .. } => "markers.list".into(),
+        TimelineCommand::MarkersExport(_) => "markers.export".into(),
+        TimelineCommand::SelectionGet {} => "selection.get".into(),
     }
 }

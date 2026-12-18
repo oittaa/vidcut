@@ -548,12 +548,10 @@ fn offline_ref_link_offset_lock_undo_and_unlink() {
     assert!(f.editor.project().offline_ref().unwrap().offset_locked);
 
     let got = send(&mut f, "timeline.get", json!({})).unwrap();
-    assert_eq!(got.result.as_json()["offline_ref"]["media"], json!("m1"));
-    assert_eq!(got.result.as_json()["offline_ref"]["offset"], json!(15));
-    assert_eq!(
-        got.result.as_json()["offline_ref"]["offset_locked"],
-        json!(true)
-    );
+    let got_json = got.result.to_public_json(&got.track_names);
+    assert_eq!(got_json["offline_ref"]["media"], json!("m1"));
+    assert_eq!(got_json["offline_ref"]["offset"], json!(15));
+    assert_eq!(got_json["offline_ref"]["offset_locked"], json!(true));
 
     send(&mut f, "timeline.set", json!({ "offline_ref": "" })).unwrap();
     assert_eq!(f.editor.project().offline_ref(), None);

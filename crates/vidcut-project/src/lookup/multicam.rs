@@ -1,7 +1,7 @@
 use crate::model::SheetId;
 use std::cmp::Ordering;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::model::{
     Clip, GroupClip, GroupRow, Marks, Media, MediaId, Project, SyncGroup, Timed, TrackKind,
@@ -11,7 +11,7 @@ use crate::time::{Rational, timecode_frames};
 
 const LONGEST_GAP_SECONDS: f64 = 600.0;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncClip {
     pub media: MediaId,
     pub frames: i64,
@@ -20,7 +20,7 @@ pub struct SyncClip {
     pub start: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncRow {
     pub number: usize,
     pub camera: String,

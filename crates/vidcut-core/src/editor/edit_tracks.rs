@@ -3,6 +3,8 @@ use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{EditCommand, PictureCommand, Request};
+use vidcut_edit::ops::{self};
+use vidcut_project::model::{Project, Title};
 
 use super::resolve::*;
 use super::*;

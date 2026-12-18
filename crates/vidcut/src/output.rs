@@ -6,6 +6,7 @@ mod export;
 mod media;
 mod sound;
 mod subtitles;
+mod timeline;
 
 struct Legacy<'a> {
     rev: u64,
@@ -38,6 +39,10 @@ pub fn print(method: &str, r: &Response, json: bool) {
         }
         Answer::Subtitles(sub) => {
             subtitles::print(r, sub);
+            return;
+        }
+        Answer::Timeline(tl) => {
+            timeline::print(method, r, tl);
             return;
         }
         Answer::Json(_) => {}

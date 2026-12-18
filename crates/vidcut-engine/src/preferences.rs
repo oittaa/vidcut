@@ -592,12 +592,12 @@ pub(crate) fn index_layout(name: &str) -> Option<IndexColumnLayout> {
     read().ok()?.index_layouts.remove(name.trim())
 }
 
-pub(crate) fn index_layouts_list() -> Result<Value> {
+pub(crate) fn index_layouts_list() -> Result<vidcut_commands::IndexLayoutsListAnswer> {
     let p = read()?;
-    Ok(json!({
-        "active": p.index_layout,
-        "layouts": p.index_layouts,
-    }))
+    Ok(vidcut_commands::IndexLayoutsListAnswer {
+        active: p.index_layout,
+        layouts: p.index_layouts,
+    })
 }
 
 pub(crate) fn index_layouts_save(
@@ -606,7 +606,7 @@ pub(crate) fn index_layouts_save(
     widths: &[f32],
     overwrite: bool,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<vidcut_commands::IndexLayoutsSaveAnswer> {
     let mut held = setting(dry_run)?;
     let name = name.trim().to_string();
     let layout = IndexColumnLayout {
@@ -626,10 +626,13 @@ pub(crate) fn index_layouts_save(
     if !dry_run {
         write(&p, &mut held.last)?;
     }
-    Ok(json!({ "name": name, "layout": layout }))
+    Ok(vidcut_commands::IndexLayoutsSaveAnswer { name, layout })
 }
 
-pub(crate) fn index_layouts_use(name: Option<&str>, dry_run: bool) -> Result<Value> {
+pub(crate) fn index_layouts_use(
+    name: Option<&str>,
+    dry_run: bool,
+) -> Result<vidcut_commands::IndexLayoutsUseAnswer> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let active = name.map(str::trim).filter(|s| !s.is_empty());
@@ -651,10 +654,16 @@ pub(crate) fn index_layouts_use(name: Option<&str>, dry_run: bool) -> Result<Val
     if !dry_run {
         write(&p, &mut held.last)?;
     }
-    Ok(json!({ "active": p.index_layout, "layout": layout }))
+    Ok(vidcut_commands::IndexLayoutsUseAnswer {
+        active: p.index_layout,
+        layout,
+    })
 }
 
-pub(crate) fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
+pub(crate) fn index_layouts_delete(
+    name: &str,
+    dry_run: bool,
+) -> Result<vidcut_commands::IndexLayoutsDeleteAnswer> {
     let mut held = setting(dry_run)?;
     let name = name.trim();
     let mut p = load()?;
@@ -668,7 +677,10 @@ pub(crate) fn index_layouts_delete(name: &str, dry_run: bool) -> Result<Value> {
     if !dry_run {
         write(&p, &mut held.last)?;
     }
-    Ok(json!({ "deleted": name, "was_active": was_active }))
+    Ok(vidcut_commands::IndexLayoutsDeleteAnswer {
+        deleted: name.to_string(),
+        was_active,
+    })
 }
 
 fn write_toml_to(path: &std::path::Path, text: &str) -> Result<()> {

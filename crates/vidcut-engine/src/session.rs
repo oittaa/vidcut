@@ -590,27 +590,49 @@ pub(crate) fn run_with(
             *overwrite,
             envelope.dry_run,
         )?),
-        Request::Timeline(TimelineCommand::IndexLayoutsList {}) => {
-            answer(crate::preferences::index_layouts_list()?)
-        }
+        Request::Timeline(TimelineCommand::IndexLayoutsList {}) => Response {
+            result: vidcut_commands::Answer::Timeline(
+                vidcut_commands::TimelineAnswer::IndexLayoutsList(Box::new(
+                    crate::preferences::index_layouts_list()?,
+                )),
+            ),
+            ..Response::default()
+        },
         Request::Timeline(TimelineCommand::IndexLayoutsSave {
             name,
             columns,
             widths,
             overwrite,
-        }) => answer(crate::preferences::index_layouts_save(
-            name,
-            columns,
-            widths,
-            *overwrite,
-            envelope.dry_run,
-        )?),
-        Request::Timeline(TimelineCommand::IndexLayoutsUse { name }) => answer(
-            crate::preferences::index_layouts_use(name.as_deref(), envelope.dry_run)?,
-        ),
-        Request::Timeline(TimelineCommand::IndexLayoutsDelete { name }) => answer(
-            crate::preferences::index_layouts_delete(name, envelope.dry_run)?,
-        ),
+        }) => Response {
+            result: vidcut_commands::Answer::Timeline(
+                vidcut_commands::TimelineAnswer::IndexLayoutsSave(Box::new(
+                    crate::preferences::index_layouts_save(
+                        name,
+                        columns,
+                        widths,
+                        *overwrite,
+                        envelope.dry_run,
+                    )?,
+                )),
+            ),
+            ..Response::default()
+        },
+        Request::Timeline(TimelineCommand::IndexLayoutsUse { name }) => Response {
+            result: vidcut_commands::Answer::Timeline(
+                vidcut_commands::TimelineAnswer::IndexLayoutsUse(Box::new(
+                    crate::preferences::index_layouts_use(name.as_deref(), envelope.dry_run)?,
+                )),
+            ),
+            ..Response::default()
+        },
+        Request::Timeline(TimelineCommand::IndexLayoutsDelete { name }) => Response {
+            result: vidcut_commands::Answer::Timeline(
+                vidcut_commands::TimelineAnswer::IndexLayoutsDelete(
+                    crate::preferences::index_layouts_delete(name, envelope.dry_run)?,
+                ),
+            ),
+            ..Response::default()
+        },
         Request::Project(ProjectCommand::ServicesSetKey { service, key }) => answer(
             crate::services::set_key(*service, key.as_deref(), envelope.dry_run)?,
         ),

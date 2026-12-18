@@ -719,7 +719,15 @@ impl Live {
             }
             Request::Timeline(TimelineCommand::SelectionGet {}) => {
                 let state = self.renderer.gui_state();
-                Step::Now(Ok(answer(selection_json(&self.selection, state.as_ref()))))
+                let tracks = track_places(self.project.as_ref(), sheet_id);
+                let (sel, track_names) = selection_answer(&self.selection, state.as_ref(), &tracks);
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Timeline(
+                        vidcut_commands::TimelineAnswer::SelectionGet(Box::new(sel)),
+                    ),
+                    track_names,
+                    ..Response::default()
+                }))
             }
             Request::Timeline(TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
                 clips,
@@ -802,12 +810,29 @@ impl Live {
                 {
                     return Step::Now(Err(e));
                 }
+                let tracks = track_places(self.project.as_ref(), sheet_id);
                 if changes.is_empty() {
                     let state = self.renderer.gui_state();
-                    return Step::Now(Ok(answer(selection_json(&self.selection, state.as_ref()))));
+                    let (sel, track_names) =
+                        selection_answer(&self.selection, state.as_ref(), &tracks);
+                    return Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Timeline(
+                            vidcut_commands::TimelineAnswer::SelectionSet(Box::new(sel)),
+                        ),
+                        track_names,
+                        ..Response::default()
+                    }));
                 }
                 let selection = self.selection.clone();
-                self.gui_change(changes, move |s| selection_json(&selection, Some(&s)))
+                self.gui_change_typed(changes, move |s| {
+                    let (sel, names) = selection_answer(&selection, Some(&s), &tracks);
+                    (
+                        vidcut_commands::Answer::Timeline(
+                            vidcut_commands::TimelineAnswer::SelectionSet(Box::new(sel)),
+                        ),
+                        names,
+                    )
+                })
             }
             Request::Window(WindowCommand::GuiScreenshot { out, target }) => match target {
                 ScreenshotTarget::Viewer => {
