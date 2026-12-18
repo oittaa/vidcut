@@ -1,7 +1,9 @@
 use crate::bridge;
 use crate::bridge::Model;
 use eframe::egui;
-use serde_json::json;
+use vidcut_commands::{
+    AnyTrackRef, ClipRef, ClipSet, EditCommand, OneOrMany, Request, TimelineCommand, TrackSet,
+};
 use vidcut_project::catalog::DPDFNET_ONNX;
 use vidcut_project::model::{ClipId, SheetId, TrackId};
 use vidcut_project::{Project, catalog};
@@ -83,31 +85,27 @@ impl Workspace {
     fn send_isolation(&self, on: &Isolate, change: Change, download: bool) {
         let (switch, amount) = change.fields();
         match on {
-            Isolate::Clips(clips) => self.send(
-                "clip.set",
-                json!({
-                    "clips": clips,
-                    "voice_isolation_on": switch,
-                    "voice_isolation": amount,
-                    "download": download,
-                }),
-            ),
+            Isolate::Clips(clips) => {
+                let mut cmd = ClipSet::new(OneOrMany::Many(
+                    clips.iter().copied().map(ClipRef::Id).collect(),
+                ));
+                cmd.voice_isolation_on = switch;
+                cmd.voice_isolation = amount;
+                cmd.download = download;
+                self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
+            }
             Isolate::Track(track) => {
-                let Some(place) = self
+                if !self
                     .project()
-                    .and_then(|p| p.tracks(&p.open_sheet()).place_of(*track))
-                else {
+                    .is_some_and(|p| p.tracks(&p.open_sheet()).by_id(*track).is_some())
+                {
                     return;
-                };
-                self.send(
-                    "track.set",
-                    json!({
-                        "track": place,
-                        "voice_isolation_on": switch,
-                        "voice_isolation": amount,
-                        "download": download,
-                    }),
-                )
+                }
+                let mut cmd = TrackSet::new(AnyTrackRef::Id((*track).into()));
+                cmd.voice_isolation_on = switch;
+                cmd.voice_isolation = amount;
+                cmd.download = download;
+                self.send_request(Request::Timeline(TimelineCommand::TrackSet(cmd)));
             }
         }
     }

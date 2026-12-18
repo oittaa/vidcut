@@ -1,10 +1,9 @@
 use std::time::{Duration, Instant};
-use vidcut_commands::Page;
+use vidcut_commands::{DynamicZoomSet, GuiPanel, OneOrMany, Page, PictureChange, ZoomBoxSet};
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use serde_json::{Value, json};
-use vidcut_commands::GuiPanel;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
     AutoColor, Clip, ClipId, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture,
@@ -2057,6 +2056,95 @@ fn paint_boxes(painter: &egui::Painter, s: &Shown) {
         }
         painter.circle_filled(s.end_middle(e), GRAB * 0.5, color);
     }
+}
+
+pub(crate) fn zoom_set(z: &DynamicZoom) -> DynamicZoomSet {
+    let box_set = |b: &ZoomBox| ZoomBoxSet {
+        center: Some(b.center),
+        size: Some(b.size),
+    };
+    DynamicZoomSet {
+        start: Some(box_set(&z.start)),
+        end: Some(box_set(&z.end)),
+        ease: Some(z.ease),
+    }
+}
+
+pub(crate) fn picture_change(a: &Picture, b: &Picture) -> Option<PictureChange> {
+    let mut c = PictureChange::default();
+    if a.dynamic_zoom != b.dynamic_zoom {
+        c.dynamic_zoom = Some(b.dynamic_zoom.as_ref().map(zoom_set));
+    }
+    if a.place() != b.place() {
+        c.position = Some(b.place().to_vec());
+    }
+    if a.scale() != b.scale() {
+        c.zoom = Some(OneOrMany::Many(b.scale().to_vec()));
+    }
+    if a.turn() != b.turn() {
+        c.rotation = Some(b.turn());
+    }
+    if a.pivot() != b.pivot() {
+        c.anchor = Some(b.pivot().to_vec());
+    }
+    if a.pitch() != b.pitch() {
+        c.pitch = Some(b.pitch());
+    }
+    if a.yaw() != b.yaw() {
+        c.yaw = Some(b.yaw());
+    }
+    if a.zoom_link != b.zoom_link {
+        c.zoom_link = Some(b.zoom_link != Some(false));
+    }
+    if a.flip_horizontal != b.flip_horizontal {
+        c.flip_horizontal = Some(b.flip_horizontal);
+    }
+    if a.flip_vertical != b.flip_vertical {
+        c.flip_vertical = Some(b.flip_vertical);
+    }
+    if a.transform_off != b.transform_off {
+        c.transform_off = Some(b.transform_off);
+    }
+    if a.crop_off != b.crop_off {
+        c.crop_off = Some(b.crop_off);
+    }
+    if a.lens_correction_off != b.lens_correction_off {
+        c.lens_correction_off = Some(b.lens_correction_off);
+    }
+    if a.mode() != b.mode() {
+        c.composite_mode = Some(b.mode());
+    }
+    if a.scaling != b.scaling {
+        c.scaling = Some(b.scaling);
+    }
+    if a.resize_filter != b.resize_filter {
+        c.resize_filter = Some(b.resize_filter);
+    }
+    if a.follow != b.follow {
+        c.follow = Some(b.follow.as_ref().map(|f| Box::new(follow_set(f))));
+    }
+    if a.crop.left != b.crop.left {
+        c.crop_left = Some(b.crop.left);
+    }
+    if a.crop.right != b.crop.right {
+        c.crop_right = Some(b.crop.right);
+    }
+    if a.crop.top != b.crop.top {
+        c.crop_top = Some(b.crop.top);
+    }
+    if a.crop.bottom != b.crop.bottom {
+        c.crop_bottom = Some(b.crop.bottom);
+    }
+    if a.softness() != b.softness() {
+        c.crop_softness = Some(b.softness());
+    }
+    if a.distortion() != b.distortion() {
+        c.distortion = Some(b.distortion());
+    }
+    if a.opaque() != b.opaque() {
+        c.opacity = Some(b.opaque());
+    }
+    (c != PictureChange::default()).then_some(c)
 }
 
 pub(crate) fn follow_set(f: &vidcut_project::model::PathFollow) -> vidcut_commands::PathFollowSet {

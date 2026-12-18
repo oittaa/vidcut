@@ -10,15 +10,18 @@ use egui_phosphor::regular::{
     ARROW_COUNTER_CLOCKWISE, CARET_LEFT, CARET_RIGHT, CHECK, DIAMOND, FLIP_HORIZONTAL,
     FLIP_VERTICAL, LINK_SIMPLE, LINK_SIMPLE_BREAK,
 };
-use serde_json::{Value, json};
 use std::ops::RangeInclusive;
 use std::time::Instant;
+use vidcut_commands::{
+    ClipRef, EffectChange, EffectMaskSet, NodeChange, OneOrMany, PictureChange, PictureCommand,
+    Request,
+};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipRetime, ClipScaling, CompositeMode, DynamicZoom, Ease,
-    EbuLevel, Effect, EffectMask, EffectValue, Generator, Gradient, Keyframe, PathFollow, Picture,
-    PictureTool, Project, Retime, Speed, Timed, cleared,
+    EbuLevel, Effect, EffectMask, EffectValue, Generator, Gradient, KeyParam, Keyframe, PathFollow,
+    Picture, PictureTool, Project, Retime, Speed, Timed, cleared,
 };
 use vidcut_project::model::{CueId, SheetId};
 use vidcut_project::place::{crop_unit, mapped};
@@ -115,26 +118,28 @@ pub(super) fn uses(p: &Picture, tool: PictureTool) -> bool {
     cleared(p, tool) != *p
 }
 
-pub(super) fn merged(params: &[Value]) -> Option<Value> {
-    let rest = |v: &Value| {
-        let mut v = v.clone();
-        v.as_object_mut()?.remove("clips");
-        Some(v)
+pub(super) fn merged_picture(at: i64, changes: Vec<(ClipId, PictureChange)>) -> Vec<Request> {
+    let Some((_, first)) = changes.first() else {
+        return Vec::new();
     };
-    let first = rest(params.first()?)?;
-    params
-        .iter()
-        .all(|p| rest(p).as_ref() == Some(&first))
-        .then(|| {
-            let mut one = first.clone();
-            one["clips"] = json!(
-                params
-                    .iter()
-                    .map(|p| p["clips"].clone())
-                    .collect::<Vec<_>>()
-            );
-            one
+    if changes.iter().all(|(_, c)| c == first) {
+        let clips = OneOrMany::Many(changes.iter().map(|(id, _)| ClipRef::Id(*id)).collect());
+        return vec![Request::Picture(PictureCommand::PictureSet {
+            clips,
+            at: Some(TimeSpec::Frames(at)),
+            change: Box::new(first.clone()),
+        })];
+    }
+    changes
+        .into_iter()
+        .map(|(id, change)| {
+            Request::Picture(PictureCommand::PictureSet {
+                clips: OneOrMany::One(ClipRef::Id(id)),
+                at: Some(TimeSpec::Frames(at)),
+                change: Box::new(change),
+            })
         })
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -149,8 +154,8 @@ pub(super) struct Chosen {
 
 #[derive(Debug, Clone)]
 pub(super) enum FindingAsk {
-    Request(Box<vidcut_commands::Request>),
-    Json(&'static str, Value),
+    Request(Box<Request>),
+    Json(&'static str, serde_json::Value),
 }
 
 #[derive(Debug, Clone)]
@@ -373,10 +378,19 @@ pub(super) struct Tinted {
     pub(super) since: Option<Instant>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GeneratorColor {
+    Color,
+    UpperLeft,
+    UpperRight,
+    LowerLeft,
+    LowerRight,
+}
+
 #[derive(Debug)]
 pub(super) struct Recolored {
     pub(super) clip: ClipId,
-    pub(super) param: &'static str,
+    pub(super) param: GeneratorColor,
     pub(super) from: [u8; 3],
     pub(super) to: [u8; 3],
     pub(super) since: Option<Instant>,
@@ -384,7 +398,7 @@ pub(super) struct Recolored {
 
 pub(super) struct ColorRow {
     pub(super) label: &'static str,
-    pub(super) param: &'static str,
+    pub(super) param: GeneratorColor,
     pub(super) stored: [u8; 3],
     pub(super) usual: [u8; 3],
 }
@@ -398,19 +412,31 @@ pub(super) fn color_rows(c: &Clip) -> Vec<ColorRow> {
     };
     let u = Gradient::default();
     match c.generator() {
-        Some(Generator::SolidColor { color }) => vec![row("Color", "color", *color, [0, 0, 0])],
+        Some(Generator::SolidColor { color }) => {
+            vec![row("Color", GeneratorColor::Color, *color, [0, 0, 0])]
+        }
         Some(Generator::FourColorGradient(g)) => vec![
-            row("Upper Left Color", "upper_left", g.upper_left, u.upper_left),
+            row(
+                "Upper Left Color",
+                GeneratorColor::UpperLeft,
+                g.upper_left,
+                u.upper_left,
+            ),
             row(
                 "Upper Right Color",
-                "upper_right",
+                GeneratorColor::UpperRight,
                 g.upper_right,
                 u.upper_right,
             ),
-            row("Lower Left Color", "lower_left", g.lower_left, u.lower_left),
+            row(
+                "Lower Left Color",
+                GeneratorColor::LowerLeft,
+                g.lower_left,
+                u.lower_left,
+            ),
             row(
                 "Lower Right Color",
-                "lower_right",
+                GeneratorColor::LowerRight,
                 g.lower_right,
                 u.lower_right,
             ),
@@ -456,7 +482,8 @@ pub(super) enum Act {
     KeyEase(Key, Ease),
     ResetChannel(Field),
     ResetCenter(Axis),
-    EffectSet(usize, Value),
+    EffectSet(usize, Box<EffectChange>),
+    NodeSet(usize, Box<NodeChange>),
     EffectStep(usize, i64),
     EffectKey(usize, Option<Ease>),
     GroupStep(PictureTool, i64),
@@ -476,14 +503,36 @@ pub(super) enum Act {
     Element(u8),
 }
 
-pub(super) fn param_name(key: Key) -> Option<&'static str> {
+pub(super) fn picture_key(v: PictureValue) -> KeyParam {
+    match v {
+        PictureValue::Position => KeyParam::Position,
+        PictureValue::Zoom => KeyParam::Zoom,
+        PictureValue::Rotation => KeyParam::Rotation,
+        PictureValue::Anchor => KeyParam::Anchor,
+        PictureValue::Pitch => KeyParam::Pitch,
+        PictureValue::Yaw => KeyParam::Yaw,
+        PictureValue::CropLeft => KeyParam::CropLeft,
+        PictureValue::CropRight => KeyParam::CropRight,
+        PictureValue::CropTop => KeyParam::CropTop,
+        PictureValue::CropBottom => KeyParam::CropBottom,
+        PictureValue::CropSoftness => KeyParam::CropSoftness,
+        PictureValue::Distortion => KeyParam::Distortion,
+        PictureValue::Opacity => KeyParam::Opacity,
+        PictureValue::PositionX => KeyParam::PositionX,
+        PictureValue::PositionY => KeyParam::PositionY,
+        PictureValue::ZoomX => KeyParam::ZoomX,
+        PictureValue::ZoomY => KeyParam::ZoomY,
+    }
+}
+
+pub(super) fn param_key(key: Key) -> Option<KeyParam> {
     match key {
-        Key::Volume => Some("volume"),
-        Key::Pan => Some("pan"),
-        Key::Picture(f) => f.channel().map(PictureValue::name),
-        Key::Speed => Some("speed"),
-        Key::Center(Axis::X) => Some("center_x"),
-        Key::Center(Axis::Y) => Some("center_y"),
+        Key::Volume => Some(KeyParam::Volume),
+        Key::Pan => Some(KeyParam::Pan),
+        Key::Picture(f) => f.channel().map(picture_key),
+        Key::Speed => Some(KeyParam::Speed),
+        Key::Center(Axis::X) => Some(KeyParam::CenterX),
+        Key::Center(Axis::Y) => Some(KeyParam::CenterY),
         _ => None,
     }
 }
@@ -1135,18 +1184,22 @@ pub(super) fn path_option_label(o: &PathOption) -> String {
     }
 }
 
-pub(super) fn mask_value_json(m: &EffectMask) -> Value {
-    json!({
-        "on": m.on,
-        "shape": m.shape,
-        "center": m.center,
-        "size": m.size,
-        "points": m.points,
-        "rotation": m.rotation,
-        "soft": m.soft,
-        "invert": m.invert,
-        "follow": m.follow.as_ref().map_or(Value::Null, crate::viewer::placing::follow_json),
-    })
+pub(super) fn mask_set(m: &EffectMask) -> EffectMaskSet {
+    EffectMaskSet {
+        on: Some(m.on),
+        shape: Some(m.shape),
+        center: Some(m.center),
+        size: Some(m.size),
+        points: Some(m.points.clone()),
+        rotation: Some(m.rotation),
+        soft: Some(m.soft),
+        invert: Some(m.invert),
+        follow: Some(
+            m.follow
+                .as_ref()
+                .map(|f| Box::new(crate::viewer::placing::follow_set(f))),
+        ),
+    }
 }
 
 pub(super) fn follow_picker(

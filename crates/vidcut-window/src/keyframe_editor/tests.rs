@@ -7,7 +7,15 @@ mod suite {
 
     use crate::bridge::Picked;
     use crate::inspector::Shape as Frame;
+    use vidcut_commands::ClipRef;
+    use vidcut_commands::HolderRef;
     use vidcut_commands::KeyframeFilter;
+    use vidcut_commands::KeyframesPick;
+    use vidcut_commands::KeyframesSet;
+    use vidcut_commands::OneOrMany;
+    use vidcut_commands::PictureChange;
+    use vidcut_commands::PictureCommand;
+    use vidcut_commands::Request;
     use vidcut_commands::TimeRulerUnit;
     use vidcut_project::model::Ease;
     use vidcut_project::model::EffectParam;
@@ -15,10 +23,12 @@ mod suite {
     use vidcut_project::model::Handle;
     use vidcut_project::model::KeyHolder;
     use vidcut_project::model::KeyParam;
+    use vidcut_project::model::KeyValue;
     use vidcut_project::model::Keyframe;
     use vidcut_project::model::NextIds;
     use vidcut_project::model::Project;
     use vidcut_project::model::Timed;
+    use vidcut_project::time::TimeSpec;
 
     use super::super::curves::{
         curve_runs, dim_at, eval_curve, hue, line_distance, lined_up, live_marks, shift_of,
@@ -26,9 +36,9 @@ mod suite {
     use super::super::lanes::{filter_lanes, lanes_of, param_menu, value_ends};
     use super::super::model::{
         Axis, Drag, Editor, Group, Holder, Kind, Lane, Lock, Mark, ShapeFix, Shown, Tool,
-        active_tray_clip, by_body, choose, dragged, ease_body, ease_parts, fitted, frames_moved,
-        group_at, handle_body, handle_of, locked, move_body, ruler_label, shown_value,
-        stored_value, tick_step_frames, zoom_link_body,
+        active_tray_clip, by_request, choose, dragged, ease_parts, ease_request, fitted,
+        frames_moved, group_at, handle_of, handle_request, locked, move_request, ruler_label,
+        shown_value, stored_value, tick_step_frames, zoom_link_request,
     };
 
     fn mark(param: KeyParam, frame: i64) -> Mark {
@@ -130,12 +140,16 @@ mod suite {
     fn an_ease_in_also_goes_to_a_first_keyframe() {
         let lanes = [lane(KeyParam::Volume, &[0, 10, 20])];
         let marks = [mark(KeyParam::Volume, 0), mark(KeyParam::Volume, 10)];
+        let mut expected = KeyframesSet::new(KeyframesPick {
+            clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(NextIds::first().alloc_clip()))),
+            param: KeyParam::Volume,
+            frames: Some(OneOrMany::Many(vec![0, 10])),
+            at: None,
+        });
+        expected.ease = Some(Ease::EaseIn);
         assert_eq!(
             ease_parts(&clip(), &lanes, &marks, Ease::EaseIn),
-            vec![(
-                "keyframes.set",
-                json!({"clips":["c1"],"param":"volume","frames":[0, 10],"ease":"ease_in"})
-            )]
+            vec![Request::Picture(PictureCommand::KeyframesSet(expected))]
         );
     }
 
@@ -227,56 +241,81 @@ mod suite {
 
     #[test]
     fn a_position_drag_sets_x_and_keeps_y() {
+        let c1 = NextIds::first().alloc_clip();
+        let mut expected = KeyframesSet::new(KeyframesPick {
+            clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(c1))),
+            param: KeyParam::Position,
+            frames: Some(OneOrMany::Many(vec![4])),
+            at: None,
+        });
+        expected.by = Some(KeyValue::Pair([0.25, 0.0]));
         assert_eq!(
-            by_body(
-                &KeyHolder::Clip(NextIds::first().alloc_clip()),
+            by_request(
+                &KeyHolder::Clip(c1),
                 KeyParam::Position,
                 &[4],
-                json!([0.25, 0.0])
+                KeyValue::Pair([0.25, 0.0])
             ),
-            json!({"clips":["c1"],"param":"position","frames":[4],"by":[0.25,0.0]})
+            Request::Picture(PictureCommand::KeyframesSet(expected))
         );
     }
 
     #[test]
     fn an_ease_sets_that_keyframe() {
+        let c1 = NextIds::first().alloc_clip();
+        let mut expected = KeyframesSet::new(KeyframesPick {
+            clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(c1))),
+            param: KeyParam::Volume,
+            frames: Some(OneOrMany::Many(vec![3])),
+            at: None,
+        });
+        expected.ease = Some(Ease::EaseIn);
         assert_eq!(
-            ease_body(
-                &KeyHolder::Clip(NextIds::first().alloc_clip()),
-                KeyParam::Volume,
-                &[3],
-                Ease::EaseIn
-            ),
-            json!({"clips":["c1"],"param":"volume","frames":[3],"ease":"ease_in"})
+            ease_request(&KeyHolder::Clip(c1), KeyParam::Volume, &[3], Ease::EaseIn),
+            Request::Picture(PictureCommand::KeyframesSet(expected))
         );
     }
 
     #[test]
     fn a_handle_request_names_the_out_handle() {
+        let c1 = NextIds::first().alloc_clip();
+        let handle = Handle {
+            frames: 4.0,
+            value: -1.0,
+        };
+        let mut expected = KeyframesSet::new(KeyframesPick {
+            clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(c1))),
+            param: KeyParam::Rotation,
+            frames: Some(OneOrMany::One(2)),
+            at: None,
+        });
+        expected.out_handle = Some(Some(handle));
         assert_eq!(
-            handle_body(
-                &KeyHolder::Clip(NextIds::first().alloc_clip()),
+            handle_request(
+                &KeyHolder::Clip(c1),
                 mark(KeyParam::Rotation, 2),
                 true,
-                Handle {
-                    frames: 4.0,
-                    value: -1.0
-                }
+                handle
             ),
-            json!({"clips":["c1"],"param":"rotation","frames":[2],"out":{"frames":4.0,"value":-1.0}})
+            Request::Picture(PictureCommand::KeyframesSet(expected))
         );
     }
 
     #[test]
     fn a_move_request_names_the_source_frames() {
+        let c1 = NextIds::first().alloc_clip();
         assert_eq!(
-            move_body(
-                &KeyHolder::Clip(NextIds::first().alloc_clip()),
-                KeyParam::Volume,
-                &[2, 5],
-                3
-            ),
-            json!({"clips":["c1"],"param":"volume","frames":[2,5],"by":3})
+            move_request(&KeyHolder::Clip(c1), KeyParam::Volume, &[2, 5], 3),
+            Request::Picture(PictureCommand::KeyframesMove {
+                target: KeyframesPick {
+                    clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(c1))),
+                    param: KeyParam::Volume,
+                    frames: Some(OneOrMany::Many(vec![2, 5])),
+                    at: None,
+                },
+                by: Some(3),
+                to: None,
+            })
         );
     }
 
@@ -386,6 +425,18 @@ mod suite {
 
     #[test]
     fn zoom_link_body_matches_zoom_y_only_when_relinking_unequal_axes() {
+        let c1 = NextIds::first().alloc_clip();
+        let set_zoom = |zoom_link, zoom| {
+            Some(Request::Picture(PictureCommand::PictureSet {
+                clips: OneOrMany::One(ClipRef::Id(c1)),
+                at: Some(TimeSpec::Frames(10)),
+                change: Box::new(PictureChange {
+                    zoom_link: Some(zoom_link),
+                    zoom,
+                    ..PictureChange::default()
+                }),
+            }))
+        };
         let unequal: Holder = serde_json::from_value::<Timed>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
             "source_in": 0, "video": true, "enabled": true,
@@ -394,12 +445,12 @@ mod suite {
         .unwrap()
         .into();
         assert_eq!(
-            zoom_link_body(&unequal, 10, true),
-            json!({"clips":["c1"],"zoom_link":true,"at":10,"zoom":[1.5,1.5]})
+            zoom_link_request(&unequal, 10, true),
+            set_zoom(true, Some(OneOrMany::Many(vec![1.5, 1.5])))
         );
         assert_eq!(
-            zoom_link_body(&unequal, 10, false),
-            json!({"clips":["c1"],"zoom_link":false,"at":10})
+            zoom_link_request(&unequal, 10, false),
+            set_zoom(false, None)
         );
         let equal: Holder = serde_json::from_value::<Timed>(json!({
             "id": "c1", "media": "m1", "start": 0, "duration": 100,
@@ -408,10 +459,7 @@ mod suite {
         }))
         .unwrap()
         .into();
-        assert_eq!(
-            zoom_link_body(&equal, 10, true),
-            json!({"clips":["c1"],"zoom_link":true,"at":10})
-        );
+        assert_eq!(zoom_link_request(&equal, 10, true), set_zoom(true, None));
     }
 
     #[test]

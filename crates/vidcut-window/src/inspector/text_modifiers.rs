@@ -5,7 +5,7 @@ use vidcut_project::model::SheetId;
 use eframe::egui;
 use eframe::egui::RichText;
 use egui_phosphor::regular::{ARROW_DOWN, ARROW_UP, TRASH};
-use serde_json::{Value, json};
+use vidcut_commands::NodeChange;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::{
     Appearance, BorderLevel, CharacterLevelStyling, CharacterStyle, EffectValue, FollowerDelayType,
@@ -21,16 +21,24 @@ use super::nodes::{Sight, TRANSFORM_ROWS, keyed_row, node_set, node_speed, slot_
 use crate::number::Number;
 use crate::text::subtitles::shown_fonts;
 
-pub(super) fn modifier_set(slot: usize, m: u32, put: &str, value: Value) -> Act {
-    let mut params = json!({ "modifier": m });
-    params[put] = value;
-    Act::EffectSet(slot, params)
+pub(super) fn modifier_set(slot: usize, m: u32, f: impl FnOnce(&mut NodeChange)) -> Act {
+    node_set(slot, |c| {
+        c.modifier = Some(m);
+        f(c);
+    })
 }
 
-pub(super) fn modifier_element_set(slot: usize, m: u32, e: u8, put: &str, value: Value) -> Act {
-    let mut params = json!({ "modifier": m, "element": e });
-    params[put] = value;
-    Act::EffectSet(slot, params)
+pub(super) fn modifier_element_set(
+    slot: usize,
+    m: u32,
+    e: u8,
+    f: impl FnOnce(&mut NodeChange),
+) -> Act {
+    node_set(slot, |c| {
+        c.modifier = Some(m);
+        c.element = Some(e);
+        f(c);
+    })
 }
 
 pub(super) fn add_modifier_menu(ui: &mut egui::Ui, slot: usize, t: &TextPlus, acts: &mut Vec<Act>) {
@@ -58,7 +66,7 @@ pub(super) fn add_modifier_menu(ui: &mut egui::Ui, slot: usize, t: &TextPlus, ac
         if ui.button(title).clicked() {
             let mut next = t.modifiers.clone();
             next.push(make());
-            acts.push(node_set(slot, "modifiers", json!(next)));
+            acts.push(node_set(slot, |c| c.modifiers = Some(next)));
             ui.close();
         }
     }
@@ -74,7 +82,7 @@ pub(super) fn replace_modifier(
     let mut next = t.modifiers.clone();
     if idx < next.len() {
         next[idx] = to;
-        acts.push(node_set(slot, "modifiers", json!(next)));
+        acts.push(node_set(slot, |c| c.modifiers = Some(next)));
     }
 }
 
@@ -108,7 +116,7 @@ pub(super) fn modifier_section(
                     let mut next = stored_t.modifiers.clone();
                     next.swap(idx - 1, idx);
                     picked = idx - 1;
-                    acts.push(node_set(slot, "modifiers", json!(next)));
+                    acts.push(node_set(slot, |c| c.modifiers = Some(next)));
                 }
                 if icon(
                     ui,
@@ -119,13 +127,13 @@ pub(super) fn modifier_section(
                     let mut next = stored_t.modifiers.clone();
                     next.swap(idx, idx + 1);
                     picked = idx + 1;
-                    acts.push(node_set(slot, "modifiers", json!(next)));
+                    acts.push(node_set(slot, |c| c.modifiers = Some(next)));
                 }
                 if icon(ui, TRASH, "Remove Modifier", true) {
                     let mut next = stored_t.modifiers.clone();
                     next.remove(idx);
                     picked = picked.min(next.len().saturating_sub(1));
-                    acts.push(node_set(slot, "modifiers", json!(next)));
+                    acts.push(node_set(slot, |c| c.modifiers = Some(next)));
                 }
             });
             ui.end_row();
@@ -941,30 +949,33 @@ fn cls_rows(
         label(ui, "Clear Styling", false);
         ui.horizontal(|ui| {
             if ui.button("Clear Selected").clicked() {
-                acts.push(Act::EffectSet(
-                    slot,
-                    json!({
-                        "modifier": m_num,
-                        "char_range": [range.0, range.1],
-                        "clear_char_styling": true
-                    }),
-                ));
+                acts.push(modifier_set(slot, m_num, |c| {
+                    c.char_range = Some([range.0, range.1]);
+                    c.clear_char_styling = Some(true);
+                }));
             }
             if ui.button("Clear All").clicked() {
-                acts.push(Act::EffectSet(
-                    slot,
-                    json!({ "modifier": m_num, "clear_char_styling": true }),
-                ));
+                acts.push(modifier_set(slot, m_num, |c| {
+                    c.clear_char_styling = Some(true);
+                }));
             }
         });
         ui.end_row();
     });
     ui.data_mut(|d| d.insert_temp(range_id, range));
-    let cls_set = |mut params: Value| {
-        params["modifier"] = json!(m_num);
-        params["char_range"] = json!([range.0, range.1]);
-        Act::EffectSet(slot, params)
+    let cls_set = |f: fn(&mut NodeChange)| {
+        modifier_set(slot, m_num, |c| {
+            c.char_range = Some([range.0, range.1]);
+            f(c);
+        })
     };
+    let cls_with = |f: Box<dyn FnOnce(&mut NodeChange)>| {
+        modifier_set(slot, m_num, |c| {
+            c.char_range = Some([range.0, range.1]);
+            f(c);
+        })
+    };
+    let _ = &cls_set;
     let tab_id = ui.make_persistent_id(("cls-tab", slot, name, idx));
     let mut tab = ui.data(|d| d.get_temp::<u8>(tab_id)).unwrap_or(0);
     ui.horizontal(|ui| {
@@ -988,10 +999,10 @@ fn cls_rows(
             if let Some(fam) =
                 super::nodes::font_combo(ui, ("cls-font", slot, name, idx), &shown_font, font_ovr)
             {
-                acts.push(cls_set(json!({ "font": fam })));
+                acts.push(cls_with(Box::new(move |c| c.font = Some(fam))));
             }
             if reset(ui, font_ovr.is_some()) {
-                acts.push(cls_set(json!({ "font": "" })));
+                acts.push(cls_set(|c| c.font = Some(String::new())));
             }
             ui.end_row();
             let style_ovr = sample.and_then(|s| s.style.as_deref());
@@ -1004,12 +1015,12 @@ fn cls_rows(
                         .font_styles(&shown_fonts(ui.ctx()), font_ovr.or(t.font.as_deref()))
                     {
                         if ui.selectable_label(st == shown_style, &st).clicked() {
-                            acts.push(cls_set(json!({ "style": st })));
+                            acts.push(cls_with(Box::new(move |c| c.style = Some(st))));
                         }
                     }
                 });
             if reset(ui, style_ovr.is_some()) {
-                acts.push(cls_set(json!({ "style": "" })));
+                acts.push(cls_set(|c| c.style = Some(String::new())));
             }
             ui.end_row();
             let sh1 = sample.and_then(|s| s.shading.iter().find(|x| x.element == 1));
@@ -1019,9 +1030,10 @@ fn cls_rows(
                 .map(|v| v as f32);
             label(ui, "Color", col_ovr.is_some());
             if ui.color_edit_button_rgb(&mut rgb).changed() {
-                acts.push(cls_set(
-                    json!({ "element": 1, "color": rgb.map(f64::from) }),
-                ));
+                acts.push(cls_with(Box::new(move |c| {
+                    c.element = Some(1);
+                    c.values.color = Some(rgb.map(f64::from).to_vec());
+                })));
             }
             ui.end_row();
             let sz_ovr = sample.and_then(|s| s.size);
@@ -1031,7 +1043,7 @@ fn cls_rows(
                 "Size",
                 (sz_ovr.unwrap_or_else(|| t.scale()), sz_ovr.is_some()),
                 ((0.0, 1e6), TEXT_SIZE_SPEED),
-                |v| acts.push(cls_set(json!({ "size": v }))),
+                |v| acts.push(cls_with(Box::new(move |c| c.values.size = Some(v)))),
             );
             let tr_ovr = sample.and_then(|s| s.tracking);
             cls_num_row(
@@ -1040,20 +1052,20 @@ fn cls_rows(
                 "Tracking",
                 (tr_ovr.unwrap_or_else(|| t.track()), tr_ovr.is_some()),
                 (TextPlus::VALUES, 0.005),
-                |v| acts.push(cls_set(json!({ "tracking": v }))),
+                |v| acts.push(cls_with(Box::new(move |c| c.tracking = Some(v)))),
             );
             let ul = sample.and_then(|s| s.underline).unwrap_or(false);
             label(ui, "Underline", ul);
             let mut u = ul;
             if ui.checkbox(&mut u, "").changed() {
-                acts.push(cls_set(json!({ "underline": u })));
+                acts.push(cls_with(Box::new(move |c| c.underline = Some(u))));
             }
             ui.end_row();
             let so = sample.and_then(|s| s.strikeout).unwrap_or(false);
             label(ui, "Strikeout", so);
             let mut s = so;
             if ui.checkbox(&mut s, "").changed() {
-                acts.push(cls_set(json!({ "strikeout": s })));
+                acts.push(cls_with(Box::new(move |c| c.strikeout = Some(s))));
             }
             ui.end_row();
         }),
@@ -1065,7 +1077,7 @@ fn cls_rows(
                 "Offset",
                 (off, sample.and_then(|s| s.offset).is_some()),
                 (TextPlus::VALUES, 0.005),
-                |v| acts.push(cls_set(json!({ "character_offset": v }))),
+                |v| acts.push(cls_with(Box::new(move |c| c.character_offset = Some(v)))),
             );
             let oz = sample.and_then(|s| s.offset_z);
             cls_num_row(
@@ -1074,7 +1086,7 @@ fn cls_rows(
                 "Offset Z",
                 (oz.unwrap_or(0.0), oz.is_some()),
                 (TextPlus::VALUES, 0.005),
-                |v| acts.push(cls_set(json!({ "character_offset_z": v }))),
+                |v| acts.push(cls_with(Box::new(move |c| c.character_offset_z = Some(v)))),
             );
             let tr = sample.map(|s| &s.transform);
             let base = &t.character;
@@ -1087,7 +1099,9 @@ fn cls_rows(
                 .show_ui(ui, |ui| {
                     for o in RotationOrder::ALL {
                         if ui.selectable_label(o == ord, o.label()).clicked() {
-                            acts.push(cls_set(json!({ "character_rotation_order": o })));
+                            acts.push(cls_with(Box::new(move |c| {
+                                c.character_rotation_order = Some(o)
+                            })));
                         }
                     }
                 });
@@ -1099,7 +1113,11 @@ fn cls_rows(
                 "Angle X",
                 (ax.or(base.x_rotation).unwrap_or(0.0), ax.is_some()),
                 (TextPlus::VALUES, 0.5),
-                |v| acts.push(cls_set(json!({ "character_x_rotation": v }))),
+                |v| {
+                    acts.push(cls_with(Box::new(move |c| {
+                        c.character_x_rotation = Some(v)
+                    })))
+                },
             );
             let ay = tr.and_then(|x| x.y_rotation);
             cls_num_row(
@@ -1108,7 +1126,11 @@ fn cls_rows(
                 "Angle Y",
                 (ay.or(base.y_rotation).unwrap_or(0.0), ay.is_some()),
                 (TextPlus::VALUES, 0.5),
-                |v| acts.push(cls_set(json!({ "character_y_rotation": v }))),
+                |v| {
+                    acts.push(cls_with(Box::new(move |c| {
+                        c.character_y_rotation = Some(v)
+                    })))
+                },
             );
             let az = tr.and_then(|x| x.angle);
             cls_num_row(
@@ -1117,7 +1139,7 @@ fn cls_rows(
                 "Angle Z",
                 (az.or(base.angle).unwrap_or(0.0), az.is_some()),
                 (TextPlus::VALUES, 0.5),
-                |v| acts.push(cls_set(json!({ "character_angle": v }))),
+                |v| acts.push(cls_with(Box::new(move |c| c.character_angle = Some(v)))),
             );
             let sx = tr.and_then(|x| x.shear_x);
             cls_num_row(
@@ -1126,7 +1148,7 @@ fn cls_rows(
                 "Shear X",
                 (sx.or(base.shear_x).unwrap_or(0.0), sx.is_some()),
                 (TextPlus::VALUES, 0.005),
-                |v| acts.push(cls_set(json!({ "character_shear_x": v }))),
+                |v| acts.push(cls_with(Box::new(move |c| c.character_shear_x = Some(v)))),
             );
             let sy = tr.and_then(|x| x.shear_y);
             cls_num_row(
@@ -1135,7 +1157,7 @@ fn cls_rows(
                 "Shear Y",
                 (sy.or(base.shear_y).unwrap_or(0.0), sy.is_some()),
                 (TextPlus::VALUES, 0.005),
-                |v| acts.push(cls_set(json!({ "character_shear_y": v }))),
+                |v| acts.push(cls_with(Box::new(move |c| c.character_shear_y = Some(v)))),
             );
             let zx = tr.and_then(|x| x.size_x);
             cls_num_row(
@@ -1144,7 +1166,7 @@ fn cls_rows(
                 "Size X",
                 (zx.or(base.size_x).unwrap_or(1.0), zx.is_some()),
                 (TextPlus::VALUES, 0.005),
-                |v| acts.push(cls_set(json!({ "character_size_x": v }))),
+                |v| acts.push(cls_with(Box::new(move |c| c.character_size_x = Some(v)))),
             );
             let zy = tr.and_then(|x| x.size_y);
             cls_num_row(
@@ -1153,7 +1175,7 @@ fn cls_rows(
                 "Size Y",
                 (zy.or(base.size_y).unwrap_or(1.0), zy.is_some()),
                 (TextPlus::VALUES, 0.005),
-                |v| acts.push(cls_set(json!({ "character_size_y": v }))),
+                |v| acts.push(cls_with(Box::new(move |c| c.character_size_y = Some(v)))),
             );
         }),
         _ => {
@@ -1172,15 +1194,17 @@ fn cls_rows(
                 ui.end_row();
                 let base = t.element(el);
                 let sh = sample.and_then(|s| s.shading.iter().find(|x| x.element == el));
-                let el_set = |mut params: Value| {
-                    params["element"] = json!(el);
-                    cls_set(params)
+                let el_with = |f: Box<dyn FnOnce(&mut NodeChange)>| {
+                    modifier_element_set(slot, m_num, el, |c| {
+                        c.char_range = Some([range.0, range.1]);
+                        f(c);
+                    })
                 };
                 let en = sh.and_then(|s| s.enabled).unwrap_or_else(|| base.on());
                 label(ui, "Enabled", sh.and_then(|s| s.enabled).is_some());
                 let mut eb = en;
                 if ui.checkbox(&mut eb, "").changed() {
-                    acts.push(el_set(json!({ "enabled": eb })));
+                    acts.push(el_with(Box::new(move |c| c.enabled = Some(eb))));
                 }
                 ui.end_row();
                 let look = sh.and_then(|s| s.appearance).unwrap_or_else(|| base.look());
@@ -1190,7 +1214,7 @@ fn cls_rows(
                     .show_ui(ui, |ui| {
                         for a in Appearance::ALL {
                             if ui.selectable_label(a == look, a.label()).clicked() {
-                                acts.push(el_set(json!({ "appearance": a })));
+                                acts.push(el_with(Box::new(move |c| c.appearance = Some(a))));
                             }
                         }
                     });
@@ -1199,7 +1223,9 @@ fn cls_rows(
                 let mut rgb = col_ovr.unwrap_or_else(|| base.ink()).map(|v| v as f32);
                 label(ui, "Color", col_ovr.is_some());
                 if ui.color_edit_button_rgb(&mut rgb).changed() {
-                    acts.push(el_set(json!({ "color": rgb.map(f64::from) })));
+                    acts.push(el_with(Box::new(move |c| {
+                        c.values.color = Some(rgb.map(f64::from).to_vec())
+                    })));
                 }
                 ui.end_row();
                 let op = sh.and_then(|s| s.opacity);
@@ -1209,7 +1235,7 @@ fn cls_rows(
                     "Opacity",
                     (op.unwrap_or_else(|| base.alpha()), op.is_some()),
                     ((0.0, 1.0), 0.005),
-                    |v| acts.push(el_set(json!({ "opacity": v }))),
+                    |v| acts.push(el_with(Box::new(move |c| c.values.opacity = Some(v)))),
                 );
                 if matches!(look, Appearance::TextOutline | Appearance::BorderOutline) {
                     let th = sh.and_then(|s| s.thickness);
@@ -1219,7 +1245,7 @@ fn cls_rows(
                         "Thickness",
                         (th.unwrap_or_else(|| base.width()), th.is_some()),
                         ((0.0, 1e6), 0.0005),
-                        |v| acts.push(el_set(json!({ "thickness": v }))),
+                        |v| acts.push(el_with(Box::new(move |c| c.thickness = Some(v)))),
                     );
                     let out = sh.and_then(|s| s.outside_only).unwrap_or(base.outside_only);
                     label(
@@ -1229,7 +1255,7 @@ fn cls_rows(
                     );
                     let mut ob = out;
                     if ui.checkbox(&mut ob, "").changed() {
-                        acts.push(el_set(json!({ "outside_only": ob })));
+                        acts.push(el_with(Box::new(move |c| c.outside_only = Some(ob))));
                     }
                     ui.end_row();
                     let jn = sh.and_then(|s| s.join_style).unwrap_or_else(|| base.join());
@@ -1239,7 +1265,7 @@ fn cls_rows(
                         .show_ui(ui, |ui| {
                             for j in JoinStyle::ALL {
                                 if ui.selectable_label(j == jn, j.label()).clicked() {
-                                    acts.push(el_set(json!({ "join_style": j })));
+                                    acts.push(el_with(Box::new(move |c| c.join_style = Some(j))));
                                 }
                             }
                         });
@@ -1255,7 +1281,7 @@ fn cls_rows(
                         .show_ui(ui, |ui| {
                             for l in BorderLevel::ALL {
                                 if ui.selectable_label(l == lv, l.label()).clicked() {
-                                    acts.push(el_set(json!({ "border_level": l })));
+                                    acts.push(el_with(Box::new(move |c| c.border_level = Some(l))));
                                 }
                             }
                         });
@@ -1267,7 +1293,7 @@ fn cls_rows(
                         "Extend Horizontal",
                         (eh.unwrap_or_else(|| base.extents()[0]), eh.is_some()),
                         (TextPlus::VALUES, 0.005),
-                        |v| acts.push(el_set(json!({ "extend_horizontal": v }))),
+                        |v| acts.push(el_with(Box::new(move |c| c.extend_horizontal = Some(v)))),
                     );
                     let ev = sh.and_then(|s| s.extend_vertical);
                     cls_num_row(
@@ -1276,7 +1302,7 @@ fn cls_rows(
                         "Extend Vertical",
                         (ev.unwrap_or_else(|| base.extents()[1]), ev.is_some()),
                         (TextPlus::VALUES, 0.005),
-                        |v| acts.push(el_set(json!({ "extend_vertical": v }))),
+                        |v| acts.push(el_with(Box::new(move |c| c.extend_vertical = Some(v)))),
                     );
                     let rd = sh.and_then(|s| s.round);
                     cls_num_row(
@@ -1285,7 +1311,7 @@ fn cls_rows(
                         "Round",
                         (rd.unwrap_or_else(|| base.rounding()), rd.is_some()),
                         ((0.0, 1e6), 0.005),
-                        |v| acts.push(el_set(json!({ "round": v }))),
+                        |v| acts.push(el_with(Box::new(move |c| c.round = Some(v)))),
                     );
                 }
                 let sx = sh.and_then(|s| s.softness_x);
@@ -1295,7 +1321,7 @@ fn cls_rows(
                     "Softness X",
                     (sx.unwrap_or_else(|| base.soft()[0]), sx.is_some()),
                     ((0.0, 1e6), 0.05),
-                    |v| acts.push(el_set(json!({ "softness_x": v }))),
+                    |v| acts.push(el_with(Box::new(move |c| c.softness_x = Some(v)))),
                 );
                 let sy = sh.and_then(|s| s.softness_y);
                 cls_num_row(
@@ -1304,7 +1330,7 @@ fn cls_rows(
                     "Softness Y",
                     (sy.unwrap_or_else(|| base.soft()[1]), sy.is_some()),
                     ((0.0, 1e6), 0.05),
-                    |v| acts.push(el_set(json!({ "softness_y": v }))),
+                    |v| acts.push(el_with(Box::new(move |c| c.softness_y = Some(v)))),
                 );
                 let off = sh.and_then(|s| s.offset);
                 cls_pair_row(
@@ -1313,7 +1339,7 @@ fn cls_rows(
                     "Offset",
                     (off.unwrap_or_else(|| base.shift()), off.is_some()),
                     (TextPlus::VALUES, 0.005),
-                    |v| acts.push(el_set(json!({ "shading_offset": v }))),
+                    |v| acts.push(el_with(Box::new(move |c| c.shading_offset = Some(v)))),
                 );
                 let oz = sh.and_then(|s| s.offset_z);
                 cls_num_row(
@@ -1322,7 +1348,7 @@ fn cls_rows(
                     "Offset Z",
                     (oz.unwrap_or_else(|| base.lift()), oz.is_some()),
                     (TextPlus::VALUES, 0.005),
-                    |v| acts.push(el_set(json!({ "shading_offset_z": v }))),
+                    |v| acts.push(el_with(Box::new(move |c| c.shading_offset_z = Some(v)))),
                 );
                 let pr = sh.and_then(|s| s.priority);
                 cls_num_row(
@@ -1331,7 +1357,7 @@ fn cls_rows(
                     "Priority",
                     (pr.unwrap_or_else(|| base.rank()), pr.is_some()),
                     (TextPlus::VALUES, 0.05),
-                    |v| acts.push(el_set(json!({ "priority": v }))),
+                    |v| acts.push(el_with(Box::new(move |c| c.priority = Some(v)))),
                 );
             });
             ui.data_mut(|d| d.insert_temp(el_id, el));

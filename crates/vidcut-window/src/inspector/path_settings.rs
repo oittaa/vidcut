@@ -2,7 +2,7 @@ use std::time::Instant;
 use vidcut_project::model::{SheetId, TrackId};
 
 use eframe::egui;
-use serde_json::json;
+use vidcut_commands::{AnyTrackRef, Request, TimelineCommand, TrackSet};
 use vidcut_project::fader::TRIM_DB;
 
 use crate::dialog;
@@ -46,7 +46,7 @@ impl Workspace {
             return;
         };
         let place = t.place();
-        let name = t.name.clone().unwrap_or_else(|| place.clone());
+        let name = t.name.clone().unwrap_or(place);
         let draft = self.inspector.path_settings.trim.take().filter(|d| {
             d.owners == [id]
                 && d.since
@@ -112,24 +112,21 @@ impl Workspace {
         if reset {
             self.inspector.path_settings.trim =
                 (t.trim_db != 0.0).then(|| draft_of(t.trim_db, 0.0, Some(Instant::now())));
-            self.send(
-                "track.set",
-                json!({
-                    "track": place,
-                    "polarity": false,
-                    "trim_db": 0.0,
-                    "effects_in": true,
-                }),
-            );
+            let mut cmd = TrackSet::new(AnyTrackRef::Id(id.into()));
+            cmd.polarity = Some(false);
+            cmd.trim_db = Some(0.0);
+            cmd.effects_in = Some(true);
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(cmd)));
         } else {
             if polarity != t.polarity {
-                self.send("track.set", json!({ "track": place, "polarity": polarity }));
+                let mut cmd = TrackSet::new(AnyTrackRef::Id(id.into()));
+                cmd.polarity = Some(polarity);
+                self.send_request(Request::Timeline(TimelineCommand::TrackSet(cmd)));
             }
             if insert_on != t.effects_in {
-                self.send(
-                    "track.set",
-                    json!({ "track": place, "effects_in": insert_on }),
-                );
+                let mut cmd = TrackSet::new(AnyTrackRef::Id(id.into()));
+                cmd.effects_in = Some(insert_on);
+                self.send_request(Request::Timeline(TimelineCommand::TrackSet(cmd)));
             }
             let rounded = (trim * 10.0).round() / 10.0;
             let rounded = if rounded == 0.0 { 0.0 } else { rounded };
@@ -139,7 +136,9 @@ impl Workspace {
                 && (rounded != shown || draft.as_ref().is_some_and(|d| d.since.is_none()))
             {
                 if rounded != t.trim_db {
-                    self.send("track.set", json!({ "track": place, "trim_db": rounded }));
+                    let mut cmd = TrackSet::new(AnyTrackRef::Id(id.into()));
+                    cmd.trim_db = Some(rounded);
+                    self.send_request(Request::Timeline(TimelineCommand::TrackSet(cmd)));
                     Some(draft_of(t.trim_db, rounded, Some(Instant::now())))
                 } else {
                     None

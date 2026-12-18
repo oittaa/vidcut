@@ -9,19 +9,18 @@ use eframe::egui::Layout;
 use eframe::egui::Pos2;
 use eframe::egui::RichText;
 use eframe::egui::vec2;
-use serde_json::Value;
-use serde_json::json;
-use vidcut_project::model::Handle;
-use vidcut_project::model::KeyParam;
-use vidcut_project::model::Project;
-use vidcut_project::model::SheetId;
+use vidcut_commands::{
+    ClipRef, EditCommand, KeyframesPick, KeyframesSet, OneOrMany, PictureCommand, Request, SpeedSet,
+};
+use vidcut_project::model::{Handle, KeyHolder, KeyParam, KeyValue, Project, SheetId};
+use vidcut_project::time::TimeSpec;
 
 use super::curves::{CurveSpots, Press, across_of, ease_combo, ranged, send_eases};
 use super::lanes::{closest, lanes_of, pressed_at, speed_section_at};
 use super::model::{
     Axis, Drag, FIELD_W, HandleFix, Held, Holder, Kind, Lane, Mark, ValueMap, choose, dragged,
-    ease_body, ease_parts, fixed, key_eases, lane_name, limits, linear, marks_eases, paired,
-    places, shown_value, stored_value, unit,
+    ease_parts, ease_request, fixed, holder_ref, key_eases, lane_name, limits, linear, marks_eases,
+    paired, places, shown_value, stored_value, unit,
 };
 
 impl Workspace {
@@ -113,9 +112,9 @@ impl Workspace {
                         } else {
                             (v, y.unwrap_or(0.0))
                         };
-                        json!([vx, vy])
+                        KeyValue::Pair([vx, vy])
                     } else {
-                        json!(v)
+                        KeyValue::Scalar(v)
                     });
                 }
             }
@@ -147,36 +146,31 @@ impl Workspace {
         });
         if let Some(value) = value {
             if fixed(mark.param)
-                && let vidcut_project::model::KeyHolder::Clip(clip_id) = clip.id
-                && let Some(speed) = value.as_f64()
+                && let KeyHolder::Clip(clip_id) = clip.id
+                && let KeyValue::Scalar(speed) = value
             {
                 let at = clip.key_time(key.frame).round() as i64;
-                let mut params = vidcut_commands::SpeedSet {
-                    at: Some(vidcut_project::time::TimeSpec::Frames(at)),
-                    ..vidcut_commands::SpeedSet::new(
-                        vidcut_commands::OneOrMany::One(vidcut_commands::ClipRef::Id(clip_id)),
-                        speed,
-                    )
+                let mut params = SpeedSet {
+                    at: Some(TimeSpec::Frames(at)),
+                    ..SpeedSet::new(OneOrMany::One(ClipRef::Id(clip_id)), speed)
                 };
                 self.retime_fit(&mut params);
-                self.send_asking_request(
-                    sheet_id,
-                    vidcut_commands::Request::Edit(vidcut_commands::EditCommand::SpeedSet(params)),
-                );
+                self.send_asking_request(sheet_id, Request::Edit(EditCommand::SpeedSet(params)));
             } else if !fixed(mark.param) {
-                self.send(
-                    "keyframes.set",
-                    json!({ "clips": [clip.id], "param": mark.param, "frames": [mark.frame], "value": value }),
-                );
+                let mut cmd = KeyframesSet::new(KeyframesPick {
+                    clips: OneOrMany::One(holder_ref(clip.id)),
+                    param: mark.param,
+                    frames: Some(OneOrMany::One(mark.frame)),
+                    at: None,
+                });
+                cmd.value = Some(value);
+                self.send_request(Request::Picture(PictureCommand::KeyframesSet(cmd)));
             }
         }
         if let Some(e) = ease {
             send_eases(
                 self,
-                vec![(
-                    "keyframes.set",
-                    ease_body(&clip.id, mark.param, &[mark.frame], e),
-                )],
+                vec![ease_request(&clip.id, mark.param, &[mark.frame], e)],
             );
         }
         if let Some((out, gap, handle, pct)) = strength {
@@ -185,17 +179,21 @@ impl Workspace {
             let slope = handle
                 .filter(|h| h.frames != 0.0)
                 .map_or(0.0, |h| h.value / h.frames);
-            let mut body =
-                json!({ "clips": [clip.id], "param": mark.param, "frames": [mark.frame] });
-            body[if out { "out" } else { "in" }] = if frames == 0.0 {
-                Value::Null
-            } else {
-                json!(Handle {
-                    frames,
-                    value: (slope * frames * 1e6).round() / 1e6,
-                })
-            };
-            self.send("keyframes.set", body);
+            let h = (frames != 0.0).then(|| Handle {
+                frames,
+                value: (slope * frames * 1e6).round() / 1e6,
+            });
+            let mut cmd = KeyframesSet::new(KeyframesPick {
+                clips: OneOrMany::One(holder_ref(clip.id)),
+                param: mark.param,
+                frames: Some(OneOrMany::One(mark.frame)),
+                at: None,
+            });
+            match out {
+                true => cmd.out_handle = Some(h),
+                false => cmd.in_handle = Some(h),
+            }
+            self.send_request(Request::Picture(PictureCommand::KeyframesSet(cmd)));
         }
         gone
     }

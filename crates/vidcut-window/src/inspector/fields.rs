@@ -1,7 +1,7 @@
 use crate::bridge::ask;
 use crate::timeline::SpeedDialog;
-use serde_json::{Value, json};
 use std::ops::RangeInclusive;
+use vidcut_commands::EffectChange;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
@@ -157,42 +157,100 @@ pub(super) fn effect_put(e: &Effect, (v, axis): (EffectValue, usize), to: f64) -
     ask().effect_checked(&out).unwrap_or_else(|_| e.clone())
 }
 
-pub(super) fn effect_param(e: &Effect, v: EffectValue) -> (String, Value) {
+pub(super) fn effect_change(e: &Effect, v: EffectValue) -> EffectChange {
     use EffectValue as V;
+    let mut out = EffectChange::default();
     match (&e.kind, v) {
         (
             EffectKind::GaussianBlur(g),
             V::HorizontalRed | V::HorizontalGreen | V::HorizontalBlue | V::HorizontalAlpha,
-        ) => ("horizontal_channels".into(), json!(g.across_channels())),
+        ) => out.values.horizontal_channels = Some(g.across_channels().to_vec()),
         (
             EffectKind::GaussianBlur(g),
             V::VerticalRed | V::VerticalGreen | V::VerticalBlue | V::VerticalAlpha,
-        ) => ("vertical_channels".into(), json!(g.down_channels())),
+        ) => out.values.vertical_channels = Some(g.down_channels().to_vec()),
         (
             EffectKind::Glow(g),
             V::RelativeSpreadRed | V::RelativeSpreadGreen | V::RelativeSpreadBlue,
-        ) => ("relative_spread".into(), json!(g.relative())),
+        ) => out.values.relative_spread = Some(g.relative().to_vec()),
         (EffectKind::Glow(g), V::ColorFilterRed | V::ColorFilterGreen | V::ColorFilterBlue) => {
-            ("color_filter".into(), json!(g.filter()))
+            out.values.color_filter = Some(g.filter().to_vec())
         }
         (
             EffectKind::Glow(g),
             V::SecondaryColorRed | V::SecondaryColorGreen | V::SecondaryColorBlue,
-        ) => ("secondary_color".into(), json!(g.second_color())),
+        ) => out.values.secondary_color = Some(g.second_color().to_vec()),
         (
             EffectKind::FilmGrain(g),
             V::ChannelGainRed | V::ChannelGainGreen | V::ChannelGainBlue,
-        ) => ("channel_gains".into(), json!(g.gains())),
+        ) => out.values.channel_gains = Some(g.gains().to_vec()),
         _ => {
             let point = e.read_point(v).map_or([0.0; 2], |(p, _)| p);
-            let value = if v.pair() {
-                json!(point)
-            } else {
-                json!(point[0])
-            };
-            (v.name(), value)
+            let s = point[0];
+            let kv = &mut out.values;
+            match v {
+                V::Blend => out.blend = Some(s),
+                V::Strength => kv.strength = Some(s),
+                V::VerticalStrength => kv.vertical_strength = Some(s),
+                V::PixelFrequency => kv.pixel_frequency = Some(s),
+                V::SmoothStrength => kv.smooth_strength = Some(s),
+                V::Aliasing => kv.aliasing = Some(s),
+                V::XOffset => kv.x_offset = Some(s),
+                V::YOffset => kv.y_offset = Some(s),
+                V::Aspect => kv.aspect = Some(s),
+                V::Position => kv.position = Some(point.to_vec()),
+                V::Threshold => kv.threshold = Some(s),
+                V::AlphaThreshold => kv.alpha_threshold = Some(s),
+                V::Spread => kv.spread = Some(s),
+                V::HvRatio => kv.hv_ratio = Some(s),
+                V::Gain => kv.gain = Some(s),
+                V::Gamma => kv.gamma = Some(s),
+                V::SecondaryGain => kv.secondary_gain = Some(s),
+                V::SecondarySpread => kv.secondary_spread = Some(s),
+                V::AtmosphereStrength => kv.atmosphere_strength = Some(s),
+                V::AtmosphereDetail => kv.atmosphere_detail = Some(s),
+                V::AtmosphereScale => kv.atmosphere_scale = Some(s),
+                V::AtmosphereRatio => kv.atmosphere_ratio = Some(s),
+                V::AtmosphereEvolution => kv.atmosphere_evolution = Some(s),
+                V::AtmosphereSeethe => kv.atmosphere_seethe = Some(s),
+                V::Recovery => kv.recovery = Some(s),
+                V::Opacity => kv.opacity = Some(s),
+                V::Texture => kv.texture = Some(s),
+                V::GrainSize => kv.grain_size = Some(s),
+                V::GrainAspect => kv.grain_aspect = Some(s),
+                V::GrainStrength => kv.grain_strength = Some(s),
+                V::Offset => kv.offset = Some(s),
+                V::Symmetry => kv.symmetry = Some(s),
+                V::Freeze => kv.freeze = Some(s >= 0.5),
+                V::Softness => kv.softness = Some(s),
+                V::Saturation => kv.saturation = Some(s),
+                V::DetailLoss => kv.detail_loss = Some(s),
+                V::Shadows => kv.shadows = Some(s),
+                V::Midtones => kv.midtones = Some(s),
+                V::Highlights => kv.highlights = Some(s),
+                V::Size => kv.size = Some(s),
+                V::Rotation => kv.rotation = Some(s),
+                V::Anamorphism => kv.anamorphism = Some(s),
+                V::Center => kv.center = Some(point.to_vec()),
+                V::Transparency => kv.transparency = Some(s),
+                V::SharpenAmount => kv.sharpen_amount = Some(s),
+                V::FineDetailSize => kv.fine_detail_size = Some(s),
+                V::FineDetails => kv.fine_details = Some(s),
+                V::MediumDetails => kv.medium_details = Some(s),
+                V::LargeDetails => kv.large_details = Some(s),
+                V::SharpenChroma => kv.sharpen_chroma = Some(s),
+                V::MaxInput => kv.max_input = Some(s),
+                V::MaxOutput => kv.max_output = Some(s),
+                V::Adaptation => kv.adaptation = Some(s),
+                V::SatRolloffStart => kv.sat_rolloff_start = Some(s),
+                V::SatRolloffLimit => kv.sat_rolloff_limit = Some(s),
+                V::SaturationKnee => kv.saturation_knee = Some(s),
+                V::SaturationMax => kv.saturation_max = Some(s),
+                _ => {}
+            }
         }
     }
+    out
 }
 
 pub(super) fn border_label(b: Border) -> &'static str {

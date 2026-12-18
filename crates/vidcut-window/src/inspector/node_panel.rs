@@ -10,15 +10,18 @@ use egui_phosphor::regular::{
     CARET_DOWN, CARET_LEFT, CARET_LINE_LEFT, CARET_LINE_RIGHT, CARET_RIGHT, LOCK_SIMPLE,
     LOCK_SIMPLE_OPEN, STOP, TRASH,
 };
-use serde_json::{Value, json};
+use vidcut_commands::{
+    ClipRef, CompKey, GuiNodes, MotionTrack, NodeChange, PatternTrim, PictureCommand, Request,
+    WindowCommand,
+};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AdaptiveMode, ApplyMode, Blur, BlurClipping, BlurFilter, Clip, ClipId, Composition, EffectKind,
     EffectValue, FillMethod, FilterMethod, FindModel, JoinStyle, MappingType, Mask, MaskChannel,
     Merge, MergeEdges, MergeOperator, Node, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, PivotType, ReferenceTime, ShadingElement, Subject, TextLayout, TextModifier,
-    Timed, Tool, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+    PatternKind, PivotType, ReferenceTime, RotationOrder, ShadingElement, Subject, TextLayout,
+    TextModifier, Timed, Tool, TrackWay, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
 };
 
 use super::controls::{
@@ -28,13 +31,13 @@ use super::effects::{
     check, choice_row, effect_folds, effect_main, find_request, find_rows, fold,
     grouped_choice_row, icon, knob, page_blur, rows,
 };
-use super::fields::{BETTER_SIDE, FIELD_WIDTH, Key, NAME_WIDTH, Part, effect_param, effect_put};
+use super::fields::{BETTER_SIDE, FIELD_WIDTH, Key, NAME_WIDTH, Part, effect_change, effect_put};
 use super::nodes::{
-    FILLS, Sight, TRANSFORM_ROWS, background_rows, bitmap_rows, center_row, channels_folded,
-    channels_row, fill_label, fixed_row, font_row, hooks, image_rows, ink_row, keyed_row,
-    mandelbrot_rows, node_effect, node_set, node_slot, node_value, node_value_of, noise_rows,
-    number_row, order_row, part_keyed, part_of, passes_row, plasma_rows, shading_rows, sky_rows,
-    slot_node, style_row, tab_rows, text_layout_rows, text_row, transform_level,
+    FILLS, Sight, TRANSFORM_ROWS, background_rows, bitmap_rows, center_row, channels_row,
+    fill_label, fixed_row, font_row, hooks, image_rows, ink_row, keyed_row, mandelbrot_rows,
+    node_effect, node_set, node_slot, node_value, node_value_of, noise_rows, number_row, order_row,
+    part_key, part_of, passes_row, plasma_rows, put_node_value, put_part_value, shading_rows,
+    sky_rows, slot_node, style_row, tab_rows, text_layout_rows, text_row, transform_level,
 };
 use vidcut_project::lookup;
 
@@ -88,12 +91,22 @@ pub(super) fn node_folds(
             value(ui, acts, V::ReferenceWidth, "Width");
             value(ui, acts, V::ReferenceHeight, "Height");
         }
-        let auto = (slot, "Auto Resolution", m.auto_resolution, false);
-        check(ui, auto, "auto_resolution", acts);
+        let auto = ("Auto Resolution", m.auto_resolution, false);
+        check(
+            ui,
+            auto,
+            |v| node_set(slot, |c| c.auto_resolution = Some(v)),
+            acts,
+        );
     });
     fold(ui, (slot, "Depth Merge"), |ui| {
-        let depth = (slot, "Enable Depth Merge", m.depth_merge, false);
-        check(ui, depth, "depth_merge", acts);
+        let depth = ("Enable Depth Merge", m.depth_merge, false);
+        check(
+            ui,
+            depth,
+            |v| node_set(slot, |c| c.depth_merge = Some(v)),
+            acts,
+        );
         value(ui, acts, V::ForegroundZOffset, "Foreground Z Offset");
         let text = "Background Subtractive/Additive";
         value(ui, acts, V::BackgroundSubtractiveAdditive, text);
@@ -126,12 +139,24 @@ pub(super) fn node_rows(
     match &n.tool {
         Tool::Blur(b) => {
             let filter = (b.filter(), BlurFilter::default());
-            choice_row(ui, (slot, "Filter", "filter"), filter, filters, acts);
+            choice_row(
+                ui,
+                (slot, "Filter", "filter"),
+                filter,
+                filters,
+                |v| node_set(slot, |c| c.filter = Some(v)),
+                acts,
+            );
             if b.filter() == BlurFilter::MultiBox {
                 passes_row(ui, slot, (b.passes(), Blur::PASSES), acts);
             }
             channels_row(ui, slot, b.channels(), acts);
-            check(ui, (slot, "Lock X/Y", b.lock_xy, true), "lock_xy", acts);
+            check(
+                ui,
+                ("Lock X/Y", b.lock_xy, true),
+                |v| node_set(slot, |c| c.lock_xy = Some(v)),
+                acts,
+            );
             value(ui, acts, V::Size, "Blur Size");
             value(ui, acts, V::YSize, "Y Blur Size");
             let modes = (
@@ -139,7 +164,14 @@ pub(super) fn node_rows(
                 BlurClipping::name as fn(BlurClipping) -> &'static str,
             );
             let mode = (b.clipping(), BlurClipping::default());
-            choice_row(ui, (slot, "Clipping Mode", "clipping"), mode, modes, acts);
+            choice_row(
+                ui,
+                (slot, "Clipping Mode", "clipping"),
+                mode,
+                modes,
+                |v| node_set(slot, |c| c.clipping = Some(v)),
+                acts,
+            );
             value(ui, acts, V::Blend, "Blend");
         }
         Tool::Effect(kind) => {
@@ -150,8 +182,8 @@ pub(super) fn node_rows(
             if matches!(kind, EffectKind::GaussianBlur(_)) {
                 check(
                     ui,
-                    (slot, "Blur Alpha", n.blur_alpha, true),
-                    "blur_alpha",
+                    ("Blur Alpha", n.blur_alpha, true),
+                    |v| node_set(slot, |c| c.values.blur_alpha = Some(v)),
                     acts,
                 );
             }
@@ -159,12 +191,11 @@ pub(super) fn node_rows(
                 check(
                     ui,
                     (
-                        slot,
                         "Pre-Divide / Post-Multiply",
                         n.pre_divide_post_multiply,
                         true,
                     ),
-                    "pre_divide_post_multiply",
+                    |v| node_set(slot, |c| c.pre_divide_post_multiply = Some(v)),
                     acts,
                 );
             }
@@ -208,11 +239,23 @@ pub(super) fn node_rows(
             if t.arrangement() == TextLayout::TextBox {
                 value(ui, acts, V::Height, "Height");
             }
-            order_row(ui, (slot, "rotation_order"), t.order(), acts);
+            order_row(
+                ui,
+                (slot, "rotation_order"),
+                t.order(),
+                |v| node_set(slot, |c| c.rotation_order = Some(v)),
+                acts,
+            );
             value(ui, acts, V::XRotation, "Angle X");
             value(ui, acts, V::YRotation, "Angle Y");
             value(ui, acts, V::Angle, "Angle Z");
-            let (rows, put, now) = match transform_level(ui, (slot, &n.name)) {
+            let set_word_order: fn(&mut NodeChange, RotationOrder) =
+                |c, v| c.word_rotation_order = Some(v);
+            let set_line_order: fn(&mut NodeChange, RotationOrder) =
+                |c, v| c.line_rotation_order = Some(v);
+            let set_char_order: fn(&mut NodeChange, RotationOrder) =
+                |c, v| c.character_rotation_order = Some(v);
+            let (rows, put, now, set_order) = match transform_level(ui, (slot, &n.name)) {
                 1 => (
                     [
                         V::WordSpacing,
@@ -228,6 +271,7 @@ pub(super) fn node_rows(
                     ],
                     "word_rotation_order",
                     t.word.order(),
+                    set_word_order,
                 ),
                 2 => (
                     [
@@ -244,6 +288,7 @@ pub(super) fn node_rows(
                     ],
                     "line_rotation_order",
                     t.line.order(),
+                    set_line_order,
                 ),
                 _ => (
                     [
@@ -260,11 +305,18 @@ pub(super) fn node_rows(
                     ],
                     "character_rotation_order",
                     t.character.order(),
+                    set_char_order,
                 ),
             };
             for (k, (v, text)) in rows.into_iter().zip(TRANSFORM_ROWS).enumerate() {
                 if k == 3 {
-                    order_row(ui, (slot, put), now, acts);
+                    order_row(
+                        ui,
+                        (slot, put),
+                        now,
+                        |o| node_set(slot, |c| set_order(c, o)),
+                        acts,
+                    );
                 }
                 value(ui, acts, v, text);
             }
@@ -285,24 +337,48 @@ pub(super) fn node_rows(
             center_row(sheet_id, ui, i, (slot, n), sight, acts);
             value(ui, acts, V::Size, "Size");
             value(ui, acts, V::Angle, "Angle");
-            let flip = (slot, "Flip Horizontal", m.flip_horizontal, false);
-            check(ui, flip, "flip_horizontal", acts);
-            let flip = (slot, "Flip Vertical", m.flip_vertical, false);
-            check(ui, flip, "flip_vertical", acts);
+            let flip = ("Flip Horizontal", m.flip_horizontal, false);
+            check(
+                ui,
+                flip,
+                |v| node_set(slot, |c| c.flip_horizontal = Some(v)),
+                acts,
+            );
+            let flip = ("Flip Vertical", m.flip_vertical, false);
+            check(
+                ui,
+                flip,
+                |v| node_set(slot, |c| c.flip_vertical = Some(v)),
+                acts,
+            );
             let modes = (
                 &ApplyMode::ALL[..],
                 ApplyMode::label as fn(ApplyMode) -> &'static str,
                 ApplyMode::opens_group as fn(ApplyMode) -> bool,
             );
             let mode = (m.mode(), ApplyMode::default());
-            grouped_choice_row(ui, (slot, "Apply Mode", "apply_mode"), mode, modes, acts);
+            grouped_choice_row(
+                ui,
+                (slot, "Apply Mode", "apply_mode"),
+                mode,
+                modes,
+                |v| node_set(slot, |c| c.apply_mode = Some(v)),
+                acts,
+            );
             if m.mode().has_operator() {
                 let ops = (
                     &MergeOperator::ALL[..],
                     MergeOperator::label as fn(MergeOperator) -> &'static str,
                 );
                 let op = (m.operator(), MergeOperator::default());
-                choice_row(ui, (slot, "Operator", "operator"), op, ops, acts);
+                choice_row(
+                    ui,
+                    (slot, "Operator", "operator"),
+                    op,
+                    ops,
+                    |v| node_set(slot, |c| c.operator = Some(v)),
+                    acts,
+                );
             }
             let normal = m.mode() == ApplyMode::Normal;
             if normal {
@@ -316,20 +392,42 @@ pub(super) fn node_rows(
             }
             value(ui, acts, V::Blend, "Blend");
             if m.mode().has_operator() {
-                let clamp = (slot, "Clamp Coverage", m.clamps(), true);
-                check(ui, clamp, "clamp_coverage", acts);
+                let clamp = ("Clamp Coverage", m.clamps(), true);
+                check(
+                    ui,
+                    clamp,
+                    |v| node_set(slot, |c| c.clamp_coverage = Some(v)),
+                    acts,
+                );
             }
             let edges = (
                 &MergeEdges::ALL[..],
                 MergeEdges::label as fn(MergeEdges) -> &'static str,
             );
             let edge = (m.edges(), MergeEdges::default());
-            choice_row(ui, (slot, "Edges", "edges"), edge, edges, acts);
+            choice_row(
+                ui,
+                (slot, "Edges", "edges"),
+                edge,
+                edges,
+                |v| node_set(slot, |c| c.edges = Some(v)),
+                acts,
+            );
             filter_rows(ui, slot, m, acts);
-            let invert = (slot, "Invert Transform", m.invert_transform, false);
-            check(ui, invert, "invert_transform", acts);
-            let flat = (slot, "Flatten Transform", m.flatten_transform, false);
-            check(ui, flat, "flatten_transform", acts);
+            let invert = ("Invert Transform", m.invert_transform, false);
+            check(
+                ui,
+                invert,
+                |v| node_set(slot, |c| c.invert_transform = Some(v)),
+                acts,
+            );
+            let flat = ("Flatten Transform", m.flatten_transform, false);
+            check(
+                ui,
+                flat,
+                |v| node_set(slot, |c| c.flatten_transform = Some(v)),
+                acts,
+            );
         }
         t => {
             let Some(m) = t.mask() else {
@@ -337,11 +435,23 @@ pub(super) fn node_rows(
                 ui.end_row();
                 return;
             };
-            let shows = (slot, "Show View Controls", m.show_view_controls, true);
-            check(ui, shows, "show_view_controls", acts);
+            let shows = ("Show View Controls", m.show_view_controls, true);
+            check(
+                ui,
+                shows,
+                |v| node_set(slot, |c| c.show_view_controls = Some(v)),
+                acts,
+            );
             value(ui, acts, V::Level, "Level");
             let filter = (m.filter(), BlurFilter::default());
-            choice_row(ui, (slot, "Filter", "filter"), filter, filters, acts);
+            choice_row(
+                ui,
+                (slot, "Filter", "filter"),
+                filter,
+                filters,
+                |v| node_set(slot, |c| c.filter = Some(v)),
+                acts,
+            );
             if m.filter() == BlurFilter::MultiBox {
                 passes_row(ui, slot, (m.passes(), Blur::PASSES), acts);
             }
@@ -353,10 +463,27 @@ pub(super) fn node_rows(
                     PaintMode::name as fn(PaintMode) -> &'static str,
                 );
                 let paint = (m.paint(), PaintMode::default());
-                choice_row(ui, (slot, "Paint Mode", "paint_mode"), paint, paints, acts);
+                choice_row(
+                    ui,
+                    (slot, "Paint Mode", "paint_mode"),
+                    paint,
+                    paints,
+                    |v| node_set(slot, |c| c.paint_mode = Some(v)),
+                    acts,
+                );
             }
-            check(ui, (slot, "Invert", m.invert, false), "invert", acts);
-            check(ui, (slot, "Solid", m.solid, true), "solid", acts);
+            check(
+                ui,
+                ("Invert", m.invert, false),
+                |v| node_set(slot, |c| c.values.invert = Some(v)),
+                acts,
+            );
+            check(
+                ui,
+                ("Solid", m.solid, true),
+                |v| node_set(slot, |c| c.solid = Some(v)),
+                acts,
+            );
             if matches!(t, Tool::Rectangle(_)) {
                 join_row(ui, slot, m.join(), acts);
             }
@@ -372,19 +499,38 @@ pub(super) fn node_rows(
             if matches!(t, Tool::Polygon(_)) {
                 let fills = (&FILLS[..], fill_label as fn(FillMethod) -> &'static str);
                 let now = (m.fill_method.unwrap_or_default(), FillMethod::default());
-                choice_row(ui, (slot, "Fill Method", "fill_method"), now, fills, acts);
+                choice_row(
+                    ui,
+                    (slot, "Fill Method", "fill_method"),
+                    now,
+                    fills,
+                    |v| node_set(slot, |c| c.fill_method = Some(v)),
+                    acts,
+                );
             }
             let modes = (
                 &BlurClipping::MASK[..],
                 BlurClipping::name as fn(BlurClipping) -> &'static str,
             );
             let mode = (m.clipping(), BlurClipping::None);
-            choice_row(ui, (slot, "Clipping Mode", "clipping"), mode, modes, acts);
+            choice_row(
+                ui,
+                (slot, "Clipping Mode", "clipping"),
+                mode,
+                modes,
+                |v| node_set(slot, |c| c.clipping = Some(v)),
+                acts,
+            );
         }
     }
     if n.tool.multiplies() {
-        let multiply = (slot, "Multiply by Mask", n.multiply_by_mask, false);
-        check(ui, multiply, "multiply_by_mask", acts);
+        let multiply = ("Multiply by Mask", n.multiply_by_mask, false);
+        check(
+            ui,
+            multiply,
+            |v| node_set(slot, |c| c.multiply_by_mask = Some(v)),
+            acts,
+        );
     }
     if pictured {
         picture_mask_rows(ui, slot, n, acts);
@@ -405,12 +551,12 @@ pub(super) fn join_row(ui: &mut egui::Ui, slot: usize, now: JoinStyle, acts: &mu
     dialog::switch(ui, |ui| {
         for j in joins {
             if ui.selectable_label(j == now, mask_join_label(j)).clicked() && j != now {
-                acts.push(node_set(slot, "join_style", json!(j)));
+                acts.push(node_set(slot, |c| c.join_style = Some(j)));
             }
         }
     });
     if reset(ui, now != Mask::JOIN) {
-        acts.push(node_set(slot, "join_style", json!(Mask::JOIN)));
+        acts.push(node_set(slot, |c| c.join_style = Some(Mask::JOIN)));
     }
     ui.end_row();
 }
@@ -426,6 +572,7 @@ pub(super) fn picture_mask_rows(ui: &mut egui::Ui, slot: usize, n: &Node, acts: 
         (slot, "Channel", "mask_channel"),
         channel,
         channels,
+        |v| node_set(slot, |c| c.mask_channel = Some(v)),
         acts,
     );
     let range = n.mask_range();
@@ -437,7 +584,7 @@ pub(super) fn picture_mask_rows(ui: &mut egui::Ui, slot: usize, n: &Node, acts: 
                 0 => [v, range[1].max(v)],
                 _ => [range[0].min(v), v],
             };
-            acts.push(node_set(slot, "mask_range", json!(to)));
+            acts.push(node_set(slot, |c| c.mask_range = Some(to)));
         }
     }
     let clip = n.mask_clip();
@@ -451,7 +598,7 @@ pub(super) fn picture_mask_rows(ui: &mut egui::Ui, slot: usize, n: &Node, acts: 
         to = [true; 2];
     }
     if to != clip {
-        acts.push(node_set(slot, "mask_clip", json!(to)));
+        acts.push(node_set(slot, |c| c.mask_clip = Some(to)));
     }
     ui.end_row();
 }
@@ -467,6 +614,7 @@ pub(super) fn filter_rows(ui: &mut egui::Ui, slot: usize, m: &Merge, acts: &mut 
         (slot, "Filter Method", "filter_method"),
         filter,
         filters,
+        |v| node_set(slot, |c| c.filter_method = Some(v)),
         acts,
     );
     if m.filter().windowed() {
@@ -480,6 +628,7 @@ pub(super) fn filter_rows(ui: &mut egui::Ui, slot: usize, m: &Merge, acts: &mut 
             (slot, "Window Method", "window_method"),
             window,
             windows,
+            |v| node_set(slot, |c| c.window_method = Some(v)),
             acts,
         );
     }
@@ -503,7 +652,14 @@ pub(super) fn corner_rows(
         MappingType::label as fn(MappingType) -> &'static str,
     );
     let map = (t.mapping(), MappingType::default());
-    choice_row(ui, (slot, "Mapping Type", "mapping_type"), map, maps, acts);
+    choice_row(
+        ui,
+        (slot, "Mapping Type", "mapping_type"),
+        map,
+        maps,
+        |v| node_set(slot, |c| c.mapping_type = Some(v)),
+        acts,
+    );
     let now = t.corner_patterns();
     let names = ["Top Left", "Top Right", "Bottom Left", "Bottom Right"];
     for (i, name) in names.into_iter().enumerate() {
@@ -512,7 +668,7 @@ pub(super) fn corner_rows(
         let mut set = |n: u32| {
             let mut to = now;
             to[i] = n;
-            acts.push(node_set(slot, "corners", json!(to)));
+            acts.push(node_set(slot, |c| c.corners = Some(to)));
         };
         label(ui, name, k != usual);
         egui::ComboBox::from_id_salt(("tracker-corner", clip, node, i))
@@ -539,7 +695,7 @@ pub(super) fn corner_rows(
         for (icon, tip, clockwise) in turns {
             if ui.button(icon).on_hover_text(tip).clicked() {
                 let to = t.turned_corners(clockwise);
-                acts.push(node_set(slot, "corners", json!(to)));
+                acts.push(node_set(slot, |c| c.corners = Some(to)));
             }
         }
     });
@@ -557,7 +713,14 @@ pub(super) fn operation_rows(
         TrackerOperation::label as fn(TrackerOperation) -> &'static str,
     );
     let op = (t.operation(), TrackerOperation::default());
-    choice_row(ui, (slot, "Operation", "operation"), op, ops, acts);
+    choice_row(
+        ui,
+        (slot, "Operation", "operation"),
+        op,
+        ops,
+        |v| node_set(slot, |c| c.operation = Some(v)),
+        acts,
+    );
     if t.operation() == TrackerOperation::None {
         return None;
     }
@@ -567,7 +730,14 @@ pub(super) fn operation_rows(
         TrackerMerge::label as fn(TrackerMerge) -> &'static str,
     );
     let merge = (t.merged(), TrackerMerge::default());
-    choice_row(ui, (slot, "Merge", "merge"), merge, merges, acts);
+    choice_row(
+        ui,
+        (slot, "Merge", "merge"),
+        merge,
+        merges,
+        |v| node_set(slot, |c| c.merge = Some(v)),
+        acts,
+    );
     let m = t.merging();
     let base = ui.scope_id();
     let id = |what: &str| base.with(("tracker-operation", clip, node, what));
@@ -578,19 +748,33 @@ pub(super) fn operation_rows(
             ApplyMode::opens_group as fn(ApplyMode) -> bool,
         );
         let mode = (m.mode(), ApplyMode::default());
-        grouped_choice_row(ui, (slot, "Apply Mode", "apply_mode"), mode, modes, acts);
+        grouped_choice_row(
+            ui,
+            (slot, "Apply Mode", "apply_mode"),
+            mode,
+            modes,
+            |v| node_set(slot, |c| c.apply_mode = Some(v)),
+            acts,
+        );
         if m.mode().has_operator() {
             let ops = (
                 &MergeOperator::ALL[..],
                 MergeOperator::label as fn(MergeOperator) -> &'static str,
             );
             let op = (m.operator(), MergeOperator::default());
-            choice_row(ui, (slot, "Operator", "operator"), op, ops, acts);
+            choice_row(
+                ui,
+                (slot, "Operator", "operator"),
+                op,
+                ops,
+                |v| node_set(slot, |c| c.operator = Some(v)),
+                acts,
+            );
         }
         let named = (id("additive"), "Subtractive/Additive");
         let range = (Merge::SLIDES, 0.01);
         if let Some(v) = number_row(ui, named, (m.additive(), 1.0), range) {
-            acts.push(node_set(slot, "subtractive_additive", json!(v)));
+            acts.push(node_set(slot, |c| c.subtractive_additive = Some(v)));
         }
     }
     if !corners {
@@ -601,27 +785,54 @@ pub(super) fn operation_rows(
         tracker_edge_label as fn(MergeEdges) -> &'static str,
     );
     let edge = (m.edges(), MergeEdges::default());
-    choice_row(ui, (slot, "Edges", "edges"), edge, edges, acts);
+    choice_row(
+        ui,
+        (slot, "Edges", "edges"),
+        edge,
+        edges,
+        |v| node_set(slot, |c| c.edges = Some(v)),
+        acts,
+    );
     if corners {
         corner_rows(ui, (slot, clip, node), t, acts);
     } else {
+        let set_pos: fn(&mut NodeChange, bool) = |c, v| c.match_position = Some(v);
+        let set_rot: fn(&mut NodeChange, bool) = |c, v| c.match_rotation = Some(v);
+        let set_sca: fn(&mut NodeChange, bool) = |c, v| c.match_scaling = Some(v);
         let follows = [
-            ("Position", t.match_position, "match_position"),
-            ("Rotation", t.match_rotation, "match_rotation"),
-            ("Scaling", t.match_scaling, "match_scaling"),
+            ("Position", t.match_position, set_pos),
+            ("Rotation", t.match_rotation, set_rot),
+            ("Scaling", t.match_scaling, set_sca),
         ];
         for (name, now, put) in follows {
-            check(ui, (slot, name, now, true), put, acts);
+            check(
+                ui,
+                (name, now, true),
+                |v| node_set(slot, |c| put(c, v)),
+                acts,
+            );
         }
-        let flat = (slot, "Flatten Transform", t.flatten_transform, false);
-        check(ui, flat, "flatten_transform", acts);
+        let flat = ("Flatten Transform", t.flatten_transform, false);
+        check(
+            ui,
+            flat,
+            |v| node_set(slot, |c| c.flatten_transform = Some(v)),
+            acts,
+        );
     }
     let pivots = (
         &PivotType::ALL[..],
         PivotType::label as fn(PivotType) -> &'static str,
     );
     let pivot = (t.pivot_kind(), PivotType::default());
-    choice_row(ui, (slot, "Pivot Type", "pivot_type"), pivot, pivots, acts);
+    choice_row(
+        ui,
+        (slot, "Pivot Type", "pivot_type"),
+        pivot,
+        pivots,
+        |v| node_set(slot, |c| c.pivot_type = Some(v)),
+        acts,
+    );
     match t.pivot_kind() {
         PivotType::Selected => {
             let k = t.pivot_pattern();
@@ -633,12 +844,12 @@ pub(super) fn operation_rows(
                     for (i, p) in t.patterns.iter().enumerate() {
                         let n = i as u32 + 1;
                         if ui.selectable_label(n == k, p.name.as_str()).clicked() && n != k {
-                            acts.push(node_set(slot, "pivot_tracker", json!(n)));
+                            acts.push(node_set(slot, |c| c.pivot_tracker = Some(n)));
                         }
                     }
                 });
             if reset(ui, k != 1) {
-                acts.push(node_set(slot, "pivot_tracker", json!(1)));
+                acts.push(node_set(slot, |c| c.pivot_tracker = Some(1)));
             }
             ui.end_row();
         }
@@ -650,7 +861,7 @@ pub(super) fn operation_rows(
                 if let Some(v) = number_row(ui, (id(name), name), usual, range) {
                     let mut to = now;
                     to[axis] = v;
-                    acts.push(node_set(slot, "pivot", json!(to)));
+                    acts.push(node_set(slot, |c| c.pivot = Some(to)));
                 }
             }
         }
@@ -666,6 +877,7 @@ pub(super) fn operation_rows(
         (slot, "Reference Time", "reference_time"),
         time,
         times,
+        |v| node_set(slot, |c| c.reference_time = Some(v)),
         acts,
     );
     if t.reference() == ReferenceTime::StartEnd {
@@ -673,16 +885,14 @@ pub(super) fn operation_rows(
         let now = (f64::from(t.intermediate()), 0.0);
         let range = ((0.0, f64::from(Tracker::MOST_POINTS)), 0.1);
         if let Some(v) = number_row(ui, named, now, range) {
-            acts.push(node_set(
-                slot,
-                "intermediate_points",
-                json!(v.round() as u32),
-            ));
+            acts.push(node_set(slot, |c| {
+                c.intermediate_points = Some(v.round() as u32)
+            }));
         }
         let named = (id("fade"), "Incomplete Tracker Fade In/Out Frames");
         let range = (Tracker::FADES, 1.0);
         if let Some(v) = number_row(ui, named, (t.fade(), Tracker::FADE), range) {
-            acts.push(node_set(slot, "fade_frames", json!(v)));
+            acts.push(node_set(slot, |c| c.fade_frames = Some(v)));
         }
     }
     if t.reference() != ReferenceTime::Custom {
@@ -702,18 +912,18 @@ pub(super) fn operation_rows(
         if r.drag_stopped() || (r.changed() && !r.dragged()) {
             ui.data_mut(|d| d.remove::<f64>(key));
             if v != now {
-                acts.push(node_set(slot, "custom_time", json!(v)));
+                acts.push(node_set(slot, |c| c.custom_time = Some(v)));
             }
         }
         if ui.button("Set").clicked() {
-            acts.push(node_set(slot, "custom_time", json!(at as f64)));
+            acts.push(node_set(slot, |c| c.custom_time = Some(at as f64)));
         }
         if ui.button("Go").clicked() {
             go = Some(now.round() as i64);
         }
     });
     if reset(ui, now != 0.0) {
-        acts.push(node_set(slot, "custom_time", json!(0.0)));
+        acts.push(node_set(slot, |c| c.custom_time = Some(0.0)));
     }
     ui.end_row();
     go
@@ -729,7 +939,7 @@ pub(super) fn node_header(
         if !n.tool.is_media() {
             let mut on = !n.pass_through;
             if ui.checkbox(&mut on, "").on_hover_text("Node On").changed() {
-                acts.push(node_set(slot, "pass_through", json!(!on)));
+                acts.push(node_set(slot, |c| c.pass_through = Some(!on)));
             }
         }
         let caret = if open { CARET_DOWN } else { CARET_RIGHT };
@@ -764,7 +974,7 @@ pub(super) fn node_header(
                 LOCK_SIMPLE_OPEN
             };
             if icon(ui, lock, "Lock", true) {
-                acts.push(node_set(slot, "locked", json!(!n.locked)));
+                acts.push(node_set(slot, |c| c.locked = Some(!n.locked)));
             }
         });
     });
@@ -954,22 +1164,27 @@ impl Workspace {
             .filter(|(c, n, _)| mine(c, n))
             .map_or(0, |x| x.2);
         let mut pick = kept_pick.min(t.patterns.len().saturating_sub(1));
-        let set = |mut params: Value| {
-            params["clip"] = json!(clip.id);
-            params["node"] = json!(node.name);
-            ("comp.set", params)
+        let set_with = |frame: Option<i64>, change: NodeChange| {
+            Request::Picture(PictureCommand::CompSet {
+                clip: ClipRef::Id(clip.id),
+                node: node.name.clone(),
+                frame,
+                change: Box::new(change),
+            })
         };
-        let track = |frame: i64, way: &str, length: Option<u32>| -> Vec<(&'static str, Value)> {
+        let set = |change: NodeChange| set_with(None, change);
+        let set_at = |change: NodeChange| set_with(Some(at), change);
+        let track = |frame: i64, way: TrackWay, length: Option<u32>| -> Vec<Request> {
             let one = |k: &usize| {
-                let params = json!({
-                    "clip": clip.id,
-                    "node": node.name,
-                    "pattern": k + 1,
-                    "frame": frame,
-                    "way": way,
-                    "length": length,
-                });
-                ("motion.track", params)
+                Request::Picture(PictureCommand::MotionTrack(MotionTrack {
+                    clip: ClipRef::Id(clip.id),
+                    node: node.name.clone(),
+                    pattern: Some(*k as u32 + 1),
+                    frame: Some(frame),
+                    way,
+                    length,
+                    download: false,
+                }))
             };
             on.iter().map(one).collect()
         };
@@ -983,8 +1198,8 @@ impl Workspace {
         let better = kept.size.is_some_and(|s| s > side);
         let mut find = kept;
         let mut open = self.inspector.find_open;
-        let mut sends: Vec<(&'static str, Value)> = Vec::new();
-        let mut tracks: Vec<(&'static str, Value)> = Vec::new();
+        let mut sends: Vec<Request> = Vec::new();
+        let mut tracks: Vec<Request> = Vec::new();
         let mut stop = false;
         let mut stepped = None;
         let mut asked = None;
@@ -994,9 +1209,14 @@ impl Workspace {
             label(ui, "Track", false);
             ui.horizontal(|ui| {
                 let whole = [
-                    (CARET_LINE_LEFT, "Track Reverse", at, "backward"),
-                    (ARROWS_LEFT_RIGHT, "Track Fwd Then Reverse", at, "both"),
-                    (CARET_LINE_RIGHT, "Track Forward", at, "forward"),
+                    (CARET_LINE_LEFT, "Track Reverse", at, TrackWay::Backward),
+                    (
+                        ARROWS_LEFT_RIGHT,
+                        "Track Fwd Then Reverse",
+                        at,
+                        TrackWay::Both,
+                    ),
+                    (CARET_LINE_RIGHT, "Track Forward", at, TrackWay::Forward),
                 ];
                 for (glyph, name, frame, way) in whole {
                     if icon(ui, glyph, name, can) {
@@ -1009,7 +1229,7 @@ impl Workspace {
             ui.horizontal(|ui| {
                 let back = (at - 1).max(frames.mark_in);
                 if icon(ui, CARET_LEFT, "Track Reverse One Frame", can) {
-                    tracks = track(at, "backward", Some(1));
+                    tracks = track(at, TrackWay::Backward, Some(1));
                     stepped = Some(back);
                 }
                 if icon(ui, STOP, "Stop Tracking", !running.is_empty()) {
@@ -1017,7 +1237,7 @@ impl Workspace {
                 }
                 let ahead = (at + 1).min(frames.mark_out);
                 if icon(ui, CARET_RIGHT, "Track Forward One Frame", can) {
-                    tracks = track(at, "forward", Some(1));
+                    tracks = track(at, TrackWay::Forward, Some(1));
                     stepped = Some(ahead);
                 }
             });
@@ -1027,15 +1247,17 @@ impl Workspace {
                 let picked = t.patterns.get(pick).filter(|x| x.path.is_some());
                 let can = moving && picked.is_some() && running.is_empty();
                 let trims = [
-                    (ARROW_LINE_LEFT, "Trim to Start", "start"),
-                    (TRASH, "Delete Selected Tracker Data", "all"),
-                    (ARROW_LINE_RIGHT, "Trim to End", "end"),
+                    (ARROW_LINE_LEFT, "Trim to Start", PatternTrim::Start),
+                    (TRASH, "Delete Selected Tracker Data", PatternTrim::All),
+                    (ARROW_LINE_RIGHT, "Trim to End", PatternTrim::End),
                 ];
                 for (glyph, name, trim) in trims {
                     if icon(ui, glyph, name, can) {
-                        let params =
-                            json!({ "pattern": pick + 1, "pattern_trim": trim, "frame": at });
-                        sends.push(set(params));
+                        sends.push(set_at(NodeChange {
+                            pattern: Some(pick as u32 + 1),
+                            pattern_trim: Some(trim),
+                            ..NodeChange::default()
+                        }));
                     }
                 }
             });
@@ -1050,6 +1272,7 @@ impl Workspace {
                 (slot, "Path Center", "path_center"),
                 center,
                 centers,
+                |v| node_set(slot, |c| c.path_center = Some(v)),
                 acts,
             );
             for (k, pattern) in t.patterns.iter().enumerate() {
@@ -1061,8 +1284,11 @@ impl Workspace {
                         .on_hover_text("Enabled")
                         .changed()
                     {
-                        let params = json!({ "pattern": k + 1, "pattern_enabled": enabled });
-                        sends.push(set(params));
+                        sends.push(set(NodeChange {
+                            pattern: Some(k as u32 + 1),
+                            pattern_enabled: Some(enabled),
+                            ..NodeChange::default()
+                        }));
                     }
                     if ui
                         .selectable_label(k == pick, pattern.name.as_str())
@@ -1073,7 +1299,11 @@ impl Workspace {
                     }
                 });
                 if icon(ui, TRASH, "Delete", true) {
-                    sends.push(set(json!({ "pattern": k + 1, "remove_pattern": true })));
+                    sends.push(set(NodeChange {
+                        pattern: Some(k as u32 + 1),
+                        remove_pattern: true,
+                        ..NodeChange::default()
+                    }));
                     kept_pick = if k <= pick {
                         pick.saturating_sub(1)
                     } else {
@@ -1093,12 +1323,16 @@ impl Workspace {
             );
             let full = t.patterns.len() >= vidcut_project::model::Tracker::PATTERNS_KEPT;
             ui.horizontal(|ui| {
-                let adds = [("Add Pattern", "add_pattern"), ("Add Point", "add_point")];
-                for (name, put) in adds {
+                let adds = [("Add Pattern", false), ("Add Point", true)];
+                for (name, is_point) in adds {
                     if ui.add_enabled(!full, egui::Button::new(name)).clicked() {
-                        let mut params = json!({ "frame": at });
-                        params[put] = json!(true);
-                        sends.push(set(params));
+                        let mut change = NodeChange::default();
+                        if is_point {
+                            change.add_point = true;
+                        } else {
+                            change.add_pattern = true;
+                        }
+                        sends.push(set_at(change));
                         kept_pick = t.patterns.len();
                     }
                 }
@@ -1113,7 +1347,11 @@ impl Workspace {
                 let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(NAME_WIDTH));
                 let name = text.trim();
                 if field.lost_focus() && !cancelled && name != pattern.name && !name.is_empty() {
-                    sends.push(set(json!({ "pattern": pick + 1, "pattern_name": name })));
+                    sends.push(set(NodeChange {
+                        pattern: Some(pick as u32 + 1),
+                        pattern_name: Some(name.to_string()),
+                        ..NodeChange::default()
+                    }));
                 }
                 if field.has_focus() {
                     naming = Some(Naming {
@@ -1131,10 +1369,9 @@ impl Workspace {
                 let part = (slot, &shown, Some(Part::Pattern(k)));
                 if pattern.kind() == PatternKind::Point {
                     let now = [pattern.wide(), pattern.high()];
-                    let sides = [
-                        ("Pattern Width", "pattern_width"),
-                        ("Pattern Height", "pattern_height"),
-                    ];
+                    let set_w: fn(&mut NodeChange, f64) = |c, v| c.pattern_width = Some(v);
+                    let set_h: fn(&mut NodeChange, f64) = |c, v| c.pattern_height = Some(v);
+                    let sides = [("Pattern Width", set_w), ("Pattern Height", set_h)];
                     let rows = [
                         (now[0], Pattern::POINT_SIDE, Pattern::SIDES),
                         (now[1], Pattern::POINT_SIDE, Pattern::SIDES),
@@ -1146,9 +1383,12 @@ impl Workspace {
                             ui.scope_id()
                                 .with(("pattern-size", &clip.id, &node.name, pick, i));
                         if let Some(v) = number_row(ui, (id, name), (now, usual), (range, 0.001)) {
-                            let mut params = json!({ "pattern": pick + 1 });
-                            params[put] = json!(v);
-                            sends.push(set(params));
+                            let mut change = NodeChange {
+                                pattern: Some(pick as u32 + 1),
+                                ..NodeChange::default()
+                            };
+                            put(&mut change, v);
+                            sends.push(set(change));
                         }
                     }
                     let searches = [
@@ -1214,7 +1454,11 @@ impl Workspace {
                     }
                     ui.end_row();
                     if let Some(c) = to {
-                        sends.push(set(json!({ "pattern": pick + 1, "pattern_channel": c })));
+                        sends.push(set(NodeChange {
+                            pattern: Some(pick as u32 + 1),
+                            pattern_channel: Some(c),
+                            ..NodeChange::default()
+                        }));
                     }
                     let modes = (
                         &AdaptiveMode::ALL[..],
@@ -1226,6 +1470,7 @@ impl Workspace {
                         (slot, "Adaptive Mode", "adaptive_mode"),
                         mode,
                         modes,
+                        |v| node_set(slot, |c| c.adaptive_mode = Some(v)),
                         acts,
                     );
                     if t.adaptive() == AdaptiveMode::BestMatch {
@@ -1236,7 +1481,7 @@ impl Workspace {
                         if let Some(v) =
                             number_row(ui, (id, "Match Tolerance"), usual, ((0.0, 1.0), 0.01))
                         {
-                            acts.push(node_set(slot, "match_tolerance", json!(v)));
+                            acts.push(node_set(slot, |c| c.match_tolerance = Some(v)));
                         }
                     }
                 }
@@ -1251,8 +1496,13 @@ impl Workspace {
                 (EffectValue::Blend, "Blend"),
                 acts,
             );
-            let multiply = (slot, "Multiply by Mask", node.multiply_by_mask, false);
-            check(ui, multiply, "multiply_by_mask", acts);
+            let multiply = ("Multiply by Mask", node.multiply_by_mask, false);
+            check(
+                ui,
+                multiply,
+                |v| node_set(slot, |c| c.multiply_by_mask = Some(v)),
+                acts,
+            );
             if comp.mask_picture(node).is_some() {
                 picture_mask_rows(ui, slot, node, acts);
             }
@@ -1335,41 +1585,49 @@ impl Workspace {
         });
         let find = find.fitted();
         if find != kept {
-            acts.push(node_set(slot, "find", json!(find)));
+            acts.push(node_set(slot, |c| c.find = Some(find)));
         }
         self.inspector.naming = naming;
         let kept_pick = kept_pick.min(t.patterns.len());
         self.inspector.pattern_picked = Some((clip.id, node.name.clone(), kept_pick));
         self.inspector.find_open = open;
-        for (method, params) in sends {
-            self.send(method, params);
+        for request in sends {
+            self.send_request(request);
         }
         if let Some(at) = go {
-            self.send("gui.page_time", json!({ "at": at }));
+            self.send_request(Request::Window(WindowCommand::GuiPageTime {
+                at: Some(at),
+                fast: false,
+                speed: None,
+            }));
         }
         if stop {
             self.inspector.stopping = Some(true);
         }
         if !tracks.is_empty() {
-            let point = |params: &Value| {
-                let k = params["pattern"].as_u64().unwrap_or(1) as usize;
+            let point = |req: &Request| {
+                let k = match req {
+                    Request::Picture(PictureCommand::MotionTrack(m)) => {
+                        m.pattern.unwrap_or(1) as usize
+                    }
+                    _ => 1,
+                };
                 let kind = t.patterns.get(k.saturating_sub(1)).map(Pattern::kind);
                 kind == Some(PatternKind::Point)
             };
-            let (points, models): (Vec<_>, Vec<_>) =
-                tracks.into_iter().partition(|(_, params)| point(params));
-            for (method, params) in points {
-                self.send(method, params);
+            let (points, models): (Vec<_>, Vec<_>) = tracks.into_iter().partition(point);
+            for req in points {
+                self.send_request(req);
             }
             if !models.is_empty() {
-                self.ask(models, Model::Tracker);
+                self.ask_request(models, Model::Tracker);
             }
             if let Some(at) = stepped {
                 self.page_ask(Some(at), false, None);
             }
         }
         if let Some(found) = asked {
-            self.ask(vec![found], Model::Finder(subject, model));
+            self.ask_request(vec![found], Model::Finder(subject, model));
         }
     }
 
@@ -1447,28 +1705,34 @@ impl Workspace {
                         self.inspector.held = None;
                     }
                 }
-                Act::EffectSet(_, params) => {
-                    let params = channels_folded(&shown.tool, params);
-                    self.send_node(sheet_id, "comp.set", clip, stored, params);
+                Act::EffectSet(_, change) => {
+                    let change = NodeChange {
+                        blend: change.blend,
+                        values: change.values,
+                        ..NodeChange::default()
+                    };
+                    self.send_node_set(sheet_id, clip, stored, change);
+                }
+                Act::NodeSet(_, change) => {
+                    self.send_node_set(sheet_id, clip, stored, *change);
                 }
                 Act::Tint(_, _, to) => {
                     let color = to.map(|c| f64::from(c) / 255.0);
-                    self.send_node(
-                        sheet_id,
-                        "comp.set",
-                        clip,
-                        stored,
-                        json!({ "color": color }),
-                    );
+                    let mut change = NodeChange::default();
+                    change.values.color = Some(color.to_vec());
+                    self.send_node_set(sheet_id, clip, stored, change);
                 }
                 Act::Toggle(f) => {
                     if let Some(v) = node_value_of(f) {
-                        let base = match (part_of(f), v) {
-                            (Some(Part::Modifier(_)), EffectValue::Gradient) => json!({}),
-                            _ => json!({ "value": v }),
-                        };
-                        let params = part_keyed(f, base);
-                        self.send_node(sheet_id, "comp.key", clip, stored, params);
+                        let mut cmd = CompKey::new(ClipRef::Id(clip.id), stored.name.clone());
+                        cmd.frame = Some(self.page_at(sheet_id));
+                        cmd.value = (!matches!(
+                            (part_of(f), v),
+                            (Some(Part::Modifier(_)), EffectValue::Gradient)
+                        ))
+                        .then_some(v);
+                        let cmd = part_key(f, cmd);
+                        self.send_request(Request::Picture(PictureCommand::CompKey(cmd)));
                     }
                 }
                 Act::KeyEase(f, ease) => {
@@ -1478,8 +1742,12 @@ impl Workspace {
                             (Some(Part::Modifier(_)), EffectValue::Gradient)
                         )
                     {
-                        let params = part_keyed(f, json!({ "value": v, "ease": ease }));
-                        self.send_node(sheet_id, "comp.key", clip, stored, params);
+                        let mut cmd = CompKey::new(ClipRef::Id(clip.id), stored.name.clone());
+                        cmd.frame = Some(self.page_at(sheet_id));
+                        cmd.value = Some(v);
+                        cmd.ease = Some(ease);
+                        let cmd = part_key(f, cmd);
+                        self.send_request(Request::Picture(PictureCommand::CompKey(cmd)));
                     }
                 }
                 Act::Step(f, dir) => {
@@ -1526,40 +1794,55 @@ impl Workspace {
                         _ => stored.keys_of(v).iter().map(|k| k.frame).collect(),
                     };
                     if let Some(t) = next_key(times.into_iter(), self.page_at(sheet_id), dir) {
-                        self.send("gui.page_time", json!({ "at": t }));
+                        self.send_request(Request::Window(WindowCommand::GuiPageTime {
+                            at: Some(t),
+                            fast: false,
+                            speed: None,
+                        }));
                     }
                 }
-                Act::NodeReset => self.send_node(sheet_id, "comp.reset", clip, stored, json!({})),
+                Act::NodeReset => {
+                    self.send_request(Request::Picture(PictureCommand::CompReset {
+                        clip: ClipRef::Id(clip.id),
+                        node: stored.name.clone(),
+                    }));
+                }
                 Act::ViewOn(side) => self.view_on(sheet_id, &stored.name, side),
                 Act::NodeActive => {
                     let mut nodes = self.color.nodes().to_vec();
                     nodes.retain(|x| *x != stored.name);
                     nodes.push(stored.name.clone());
-                    self.send("gui.nodes", json!({ "nodes": nodes }));
+                    self.send_request(Request::Window(WindowCommand::GuiNodes(GuiNodes {
+                        nodes,
+                        ..GuiNodes::default()
+                    })));
                 }
                 Act::Element(e) => {
                     let nodes = self.color.nodes().to_vec();
-                    self.send("gui.nodes", json!({ "nodes": nodes, "element": e }));
+                    self.send_request(Request::Window(WindowCommand::GuiNodes(GuiNodes {
+                        nodes,
+                        element: Some(e),
+                        ..GuiNodes::default()
+                    })));
                 }
                 _ => {}
             }
         }
     }
 
-    pub(super) fn send_node(
+    pub(super) fn send_node_set(
         &mut self,
         sheet_id: &SheetId,
-        method: &str,
         clip: &Clip,
         node: &Node,
-        mut params: Value,
+        change: NodeChange,
     ) {
-        params["clip"] = json!(clip.id);
-        params["node"] = json!(node.name);
-        if method != "comp.reset" {
-            params["frame"] = json!(self.page_at(sheet_id));
-        }
-        self.send(method, params);
+        self.send_request(Request::Picture(PictureCommand::CompSet {
+            clip: ClipRef::Id(clip.id),
+            node: node.name.clone(),
+            frame: Some(self.page_at(sheet_id)),
+            change: Box::new(change),
+        }));
     }
 
     pub(super) fn put_node(
@@ -1570,15 +1853,14 @@ impl Workspace {
         clip: &Clip,
         shown: &Node,
     ) {
-        let params = match field {
+        let mut change = NodeChange::default();
+        match field {
             Key::Node(_, v, axis) => {
                 let Some((mut point, _)) = shown.read_point(v) else {
                     return;
                 };
                 point[axis] = value;
-                let mut params = json!({});
-                params[v.name()] = if v.pair() { json!(point) } else { json!(value) };
-                channels_folded(&shown.tool, params)
+                put_node_value(&mut change, &shown.tool, v, point);
             }
             Key::Part(_, Part::Element(e), v, axis) => {
                 let Tool::TextPlus(t) = &shown.tool else {
@@ -1588,9 +1870,8 @@ impl Workspace {
                     return;
                 };
                 point[axis] = value;
-                let mut params = json!({ "element": e });
-                params[v.name()] = if v.pair() { json!(point) } else { json!(value) };
-                params
+                change.element = Some(e);
+                put_part_value(&mut change, v, point);
             }
             Key::Part(_, Part::Modifier(m), v, axis) => {
                 let Tool::TextPlus(t) = &shown.tool else {
@@ -1605,9 +1886,8 @@ impl Workspace {
                     return;
                 };
                 point[axis] = value;
-                let mut params = json!({ "modifier": m });
-                params[v.name()] = if v.pair() { json!(point) } else { json!(value) };
-                params
+                change.modifier = Some(m);
+                put_part_value(&mut change, v, point);
             }
             Key::Part(_, Part::ModifierElement(m, e), v, axis) => {
                 let Tool::TextPlus(t) = &shown.tool else {
@@ -1618,42 +1898,55 @@ impl Workspace {
                 else {
                     return;
                 };
-                let Some((mut point, _)) = fl.element(e).read_point(v) else {
+                let el = fl.element(e);
+                let Some((mut point, _)) = el.read_point(v) else {
                     return;
                 };
                 point[axis] = value;
-                let mut params = json!({ "modifier": m, "element": e });
-                params[v.name()] = if v.pair() { json!(point) } else { json!(value) };
-                params
+                change.modifier = Some(m);
+                change.element = Some(e);
+                if matches!(
+                    v,
+                    EffectValue::ColorRed | EffectValue::ColorGreen | EffectValue::ColorBlue
+                ) {
+                    let channel = match v {
+                        EffectValue::ColorRed => 0,
+                        EffectValue::ColorGreen => 1,
+                        _ => 2,
+                    };
+                    let mut rgb = el.ink();
+                    rgb[channel] = value;
+                    change.values.color = Some(rgb.to_vec());
+                } else {
+                    put_part_value(&mut change, v, point);
+                }
             }
             Key::Part(_, Part::Pattern(k), v, _) => {
                 let i = (k as usize).saturating_sub(1);
                 let Some(p) = shown.tool.tracker().and_then(|t| t.patterns.get(i)) else {
                     return;
                 };
-                let mut params = json!({ "pattern": k });
+                change.pattern = Some(k);
                 match v {
                     EffectValue::XOffset | EffectValue::YOffset => {
                         let mut to = p.shift();
                         to[usize::from(v == EffectValue::YOffset)] = value;
-                        params["pattern_offset"] = json!(to);
+                        change.pattern_offset = Some(to);
                     }
-                    _ => params[v.name()] = json!(value),
+                    _ => put_part_value(&mut change, v, [value, 0.0]),
                 }
-                params
             }
             Key::Effect(_, v, axis) => {
                 let Some(e) = node_effect(shown) else {
                     return;
                 };
-                let (name, out) = effect_param(&effect_put(&e, (v, axis), value), v);
-                let mut params = json!({});
-                params[name] = out;
-                params
+                let ec = effect_change(&effect_put(&e, (v, axis), value), v);
+                change.blend = ec.blend;
+                change.values = ec.values;
             }
             _ => return,
-        };
-        self.send_node(sheet_id, "comp.set", clip, shown, params);
+        }
+        self.send_node_set(sheet_id, clip, shown, change);
     }
 }
 

@@ -1,10 +1,11 @@
 use eframe::egui;
-use serde_json::{Value, json};
+use vidcut_commands::Request;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, NoiseReduction};
 use vidcut_project::noise_reduction::{
     self, ATTACK_MS, DRY_WET, FREQUENCY_SMOOTHING, LEVEL_DB, RATIO, SENSITIVITY_DB, THRESHOLD_DB,
 };
+use vidcut_project::sound_sets::NoiseReductionSet;
 
 use crate::dialog;
 use crate::number::Number;
@@ -18,20 +19,20 @@ pub(super) struct NoiseDialog {
 }
 
 impl NoiseDialog {
-    fn params(&self, tracks: Option<&vidcut_project::model::Tracks>) -> (&'static str, Value) {
+    fn request(&self) -> Request {
         let n = &self.settings;
-        let settings = json!({
-            "on": n.on,
-            "threshold_db": n.threshold_db,
-            "attack_ms": n.attack_ms,
-            "sensitivity_db": n.sensitivity_db,
-            "ratio": n.ratio,
-            "frequency_smoothing": n.frequency_smoothing,
-            "time_smoothing": n.time_smoothing,
-            "dry_wet": n.dry_wet,
-            "level_db": n.level_db,
-        });
-        self.applies.request(tracks, "noise_reduction", settings)
+        let settings = NoiseReductionSet {
+            on: Some(n.on),
+            threshold_db: Some(n.threshold_db),
+            attack_ms: Some(n.attack_ms),
+            sensitivity_db: Some(n.sensitivity_db),
+            ratio: Some(n.ratio),
+            frequency_smoothing: Some(n.frequency_smoothing),
+            time_smoothing: Some(n.time_smoothing),
+            dry_wet: Some(n.dry_wet),
+            level_db: Some(n.level_db),
+        };
+        self.applies.noise_reduction(settings)
     }
 
     pub(super) fn on_insert(&self) -> bool {
@@ -142,9 +143,7 @@ impl Workspace {
                 .copy_effect(CopiedEffect::NoiseReduction(d.settings));
         }
         if apply {
-            let p = self.project_shared();
-            let (method, params) = d.params(p.as_deref().map(|p| p.tracks(sheet_id)));
-            self.send(method, params);
+            self.send_request(d.request());
         }
         if open && !done && !apply {
             self.inspector.noise = Some(d);

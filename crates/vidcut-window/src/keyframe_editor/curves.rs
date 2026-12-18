@@ -8,9 +8,10 @@ use eframe::egui::{
     Align, Color32, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, pos2, vec2,
 };
 use egui_phosphor::regular::{BOUNDING_BOX, CURSOR, HAND, PLUS};
-use serde_json::{Value, json};
 use std::sync::Arc;
-use vidcut_commands::{KeyframeFilter, LoopType, StepType};
+use vidcut_commands::{
+    KeyframeFilter, LoopType, PictureCommand, ProjectCommand, Request, StepType,
+};
 use vidcut_project::keyframes::{is_repeated, value_mapped, value_paired};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Ease, Handle, KeyParam, KeyStep, Keyframe, Project, Speed};
@@ -1210,25 +1211,24 @@ pub(super) fn listed(names: &[&str]) -> String {
     }
 }
 
-pub(super) fn send_eases(ws: &Workspace, mut parts: Vec<(&'static str, Value)>) {
+pub(super) fn send_eases(ws: &Workspace, mut parts: Vec<Request>) {
     if ws.keys.flat_off {
-        for (_, params) in &mut parts {
-            params["flat"] = json!(false);
+        for req in &mut parts {
+            if let Request::Picture(PictureCommand::KeyframesSet(cmd)) = req {
+                cmd.flat = Some(false);
+            }
         }
     }
     send_parts(ws, parts);
 }
 
-pub(super) fn send_parts(ws: &Workspace, parts: Vec<(&'static str, Value)>) {
-    match parts.as_slice() {
-        [] => {}
-        [(method, params)] => ws.send_drag(method, params.clone()),
-        _ => {
-            let commands: Vec<Value> = parts
-                .into_iter()
-                .map(|(method, params)| json!({ "method": method, "params": params }))
-                .collect();
-            ws.send_drag("apply", json!({ "commands": commands }));
-        }
+pub(super) fn send_parts(ws: &Workspace, mut parts: Vec<Request>) {
+    match parts.len() {
+        0 => {}
+        1 => ws.send_request_drag(parts.remove(0)),
+        _ => ws.send_request_drag(Request::Project(ProjectCommand::Apply {
+            commands: parts,
+            label: None,
+        })),
     }
 }
