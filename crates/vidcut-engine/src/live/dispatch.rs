@@ -2936,17 +2936,17 @@ impl Live {
                     }
                 }
                 Request::Sound(
-                    SoundCommand::AutomationCopy { track, .. }
-                    | SoundCommand::AutomationCut { track, .. },
+                    SoundCommand::AutomationCopy { .. } | SoundCommand::AutomationCut { .. },
                 ) => {
-                    if let Some(line) = Copied::read(r.result.as_json(), "automation")
-                        && let Ok(track) = resolve_track_or_vca_ref(
-                            self.project.as_ref().map(|o| o.project()),
-                            &self.sheet(),
-                            track,
-                        )
+                    if let vidcut_commands::Answer::Sound(
+                        vidcut_commands::SoundAnswer::AutomationCopy(a)
+                        | vidcut_commands::SoundAnswer::AutomationCut(a),
+                    ) = &r.result
                     {
-                        self.clipboard.held = Held::Automation { track, line };
+                        self.clipboard.held = Held::Automation {
+                            track: a.track,
+                            line: Copied::new(a.automation.clone(), a.fps),
+                        };
                     }
                 }
                 Request::Sound(SoundCommand::AutomationRecord { .. }) if !r.dry_run => {

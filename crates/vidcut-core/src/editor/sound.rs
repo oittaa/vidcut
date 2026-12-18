@@ -721,18 +721,32 @@ fn automation_list(
     let id = track
         .map(|t| resolve_track_or_vca(p, sheet_id, t))
         .transpose()?;
-    let targets: Vec<AutoStrip<'_>> = match id {
-        Some(id) => vec![
-            AutoStrip::of(p, sheet_id, id).ok_or_else(|| Error::not_found(format!("no {id}")))?,
-        ],
-        None => p
-            .tracks(sheet_id)
-            .iter()
-            .filter(|t| t.kind == TrackKind::Audio)
-            .map(AutoStrip::from)
-            .chain(p.vcas().iter().map(AutoStrip::Vca))
-            .collect(),
-    };
+    let targets: Vec<AutoStrip<'_>> =
+        match id {
+            Some(TrackOrVca::Vca(vca)) => vec![AutoStrip::Vca(p.vca(vca).ok_or_else(|| {
+                Error::not_found(format!("no VCA {vca}: put a strip on it first"))
+            })?)],
+            Some(TrackOrVca::Track(track_id)) => {
+                let t = p
+                    .tracks(sheet_id)
+                    .by_id(track_id)
+                    .ok_or_else(|| Error::not_found(format!("no track {track_id}")))?;
+                if t.kind != TrackKind::Audio {
+                    return Err(Error::invalid(format!(
+                        "{} is a video track: it has no sound",
+                        t.place()
+                    )));
+                }
+                vec![AutoStrip::from(t)]
+            }
+            None => p
+                .tracks(sheet_id)
+                .iter()
+                .filter(|t| t.kind == TrackKind::Audio)
+                .map(AutoStrip::from)
+                .chain(p.vcas().iter().map(AutoStrip::Vca))
+                .collect(),
+        };
     let points_of = |t: AutoStrip<'_>, param: Param| -> Vec<AutomationListedPoint> {
         t.automation()
             .points(param)

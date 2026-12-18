@@ -1976,10 +1976,7 @@ impl Workspace {
             && let Some(r) = ask.take()
         {
             d.plan = None;
-            d.plan_result = Some(
-                r.map(|r| r.result.take_json().unwrap_or_default())
-                    .map_err(|e| e.message),
-            );
+            d.plan_result = Some(r.map(|r| r.result_public_json()).map_err(|e| e.message));
         }
         if d.plan.is_some() {
             return;
@@ -2583,24 +2580,23 @@ impl Workspace {
             Otio::Importing { ask, path, mode } => match ask.take() {
                 None => Some(Otio::Importing { ask, path, mode }),
                 Some(Ok(r)) => {
-                    let v = r.result.as_json();
-                    let count = |key: &str| v[key].as_array().map_or(0, Vec::len);
-                    let warnings: Vec<String> = v["warnings"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|w| w.as_str().map(String::from))
-                        .collect();
-                    let name = r.result.as_json()["name"]
-                        .as_str()
-                        .unwrap_or("the timeline")
-                        .to_string();
+                    let (name, clips, media, warnings) = match &r.result {
+                        vidcut_commands::Answer::Timeline(
+                            vidcut_commands::TimelineAnswer::Import(imported),
+                        ) => (
+                            imported.name.clone(),
+                            imported.clips.len(),
+                            imported.media.len(),
+                            imported.warnings.clone(),
+                        ),
+                        _ => ("the timeline".to_string(), 0, 0, Vec::new()),
+                    };
                     self.say(match mode {
                         ImportMode::Compound => format!("Imported {name} as a compound clip"),
                         ImportMode::Media => {
-                            format!("Imported {} media file(s) from {name}", count("media"))
+                            format!("Imported {media} media file(s) from {name}")
                         }
-                        _ => format!("Imported {} clip(s) from {name}", count("clips")),
+                        _ => format!("Imported {clips} clip(s) from {name}"),
                     });
                     if !warnings.is_empty() {
                         self.export.warnings = Some((name, warnings));
