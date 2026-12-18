@@ -2,31 +2,35 @@ use crate::bridge::{Picked, PlayerId};
 use crate::number::Number;
 use crate::timeline::SpeedDialog;
 use crate::timeline::tools::landing;
-use crate::viewer::placing::changed;
+use crate::viewer::placing::picture_change;
 use crate::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::vec2;
-use serde_json::{Value, json};
 use std::time::Instant;
+use vidcut_commands::{
+    ClipRef, ClipSet, EditCommand, EffectChange, GeneratorSettings, HolderRef, KeyframesAdd,
+    KeyframesPick, KeyframesSet, OneOrMany, PictureChange, PictureCommand, Request, SpeedSet,
+};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::Axis;
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    Clip, ClipId, ClipRetime, Ease, Effect, EffectValue, Picture, PictureTool, Project, Retime,
-    Speed, Timed, TrackKind, cleared,
+    Clip, ClipId, ClipRetime, Ease, Effect, EffectValue, KeyParam, Picture, PictureTool, Project,
+    Retime, Speed, Timed, TrackKind, cleared,
 };
 use vidcut_project::model::{CueId, SheetId};
+use vidcut_project::time::TimeSpec;
 
 use super::controls::{
     Act, Chosen, Gained, Held, Landing, Lists, Look, Paced, Retimed, Sound, Tab, drag,
-    effect_marks, frames, group_values, key_clips, key_times, link_button, merged, next_key,
-    param_name, rate, shape, speed_mark, uses, value_times,
+    effect_marks, frames, group_values, key_clips, key_times, link_button, merged_picture,
+    next_key, param_key, picture_key, rate, shape, speed_mark, uses, value_times,
 };
 use super::effects::{section_speed, shuffled, speed_keys, tab_has};
 use super::fields::{
-    Direction, FIELD_WIDTH, Field, Key, SAME, Shape, TOOL_FIELD_WIDTH, effect_key_times,
-    effect_param, effect_put, knob_picture,
+    Direction, FIELD_WIDTH, Field, Key, SAME, Shape, TOOL_FIELD_WIDTH, effect_change,
+    effect_key_times, effect_put, knob_picture,
 };
 use vidcut_project::lookup;
 use vidcut_project::lookup::picture::has_picture;
@@ -277,39 +281,30 @@ impl Workspace {
     }
 
     pub(super) fn ease_sections(&mut self, paced: &[Paced], ease: Ease) {
-        let mut commands: Vec<Value> = paced
+        let commands: Vec<Request> = paced
             .iter()
             .filter(|c| c.ramped)
             .map(|c| {
-                let params = json!({ "clips": [c.id], "at": c.at, "ease": ease });
-                json!({ "method": "speed.ease", "params": params })
+                Request::Edit(EditCommand::SpeedEase {
+                    clips: OneOrMany::One(ClipRef::Id(c.id)),
+                    at: Some(TimeSpec::Frames(c.at)),
+                    ease,
+                })
             })
             .collect();
-        match commands.len() {
-            0 => {}
-            1 => {
-                let c = commands.remove(0);
-                self.send("speed.ease", c["params"].clone());
-            }
-            _ => self.send("apply", json!({ "commands": commands })),
-        }
+        self.send_requests(commands, None);
     }
 
     pub(super) fn send_freeze(&mut self, paced: &[Paced], speed: f64) {
-        let clips: Vec<ClipId> = paced.iter().map(|c| c.id).collect();
+        let clips = OneOrMany::Many(paced.iter().map(|c| ClipRef::Id(c.id)).collect());
         let at = self.snap.timeline.position;
         let ripple = self.ripple();
         let across = self.desk.page == vidcut_commands::Page::Edit;
-        self.send(
-            "speed.set",
-            json!({
-                "clips": clips,
-                "at": at,
-                "speed": speed,
-                "ripple": ripple,
-                "across": across,
-            }),
-        );
+        let mut cmd = SpeedSet::new(clips, speed);
+        cmd.at = Some(TimeSpec::Frames(at));
+        cmd.ripple = Some(ripple);
+        cmd.across = across;
+        self.send_request(Request::Edit(EditCommand::SpeedSet(cmd)));
     }
 
     pub(crate) fn transform_tools(
@@ -417,8 +412,10 @@ impl Workspace {
         if add.clicked()
             && let Some(c) = c
         {
-            let params = json!({ "clips": [c.id], "param": "speed", "at": at });
-            self.send("keyframes.add", params);
+            let mut cmd = KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))));
+            cmd.param = KeyParam::Speed;
+            cmd.at = Some(TimeSpec::Frames(at));
+            self.send_request(Request::Picture(PictureCommand::KeyframesAdd(cmd)));
         }
         if let Some(c) = c {
             let keys = c.speed.as_ref().map(Speed::keyframes).unwrap_or_default();
@@ -583,13 +580,19 @@ impl Workspace {
             return;
         };
         let at_frame = c.shown.effects[n].adopted(c.frame as f64);
-        let (name, out) = effect_param(&effect_put(&at_frame, (v, axis), value), v);
-        let mut params = json!({ "clip": c.id, "effect": n });
-        params[name] = out;
-        if c.stored.effects.get(n).is_some_and(Effect::has_keys) {
-            params["at"] = json!(self.snap.timeline.position);
-        }
-        self.send("effects.set", params);
+        let change = effect_change(&effect_put(&at_frame, (v, axis), value), v);
+        let at = c
+            .stored
+            .effects
+            .get(n)
+            .is_some_and(Effect::has_keys)
+            .then_some(TimeSpec::Frames(self.snap.timeline.position));
+        self.send_request(Request::Picture(PictureCommand::EffectsSet {
+            clip: ClipRef::Id(c.id),
+            effect: n,
+            at,
+            change: Box::new(change),
+        }));
         self.inspector.landing = Some(Landing {
             since: Instant::now(),
             pictures: vec![(c.id, c.stored.clone(), to)],
@@ -619,22 +622,22 @@ impl Workspace {
         self.inspector.settle_tabs(&chosen, &sounds);
     }
 
-    pub(super) fn send_effect(
-        &mut self,
-        method: &str,
-        chosen: &[Chosen],
-        n: usize,
-        mut params: Value,
-    ) {
+    pub(super) fn send_effect_set(&mut self, chosen: &[Chosen], n: usize, change: EffectChange) {
         let Some(c) = chosen.first() else {
             return;
         };
-        params["clip"] = json!(c.id);
-        params["effect"] = json!(n);
-        if method == "effects.set" && c.stored.effects.get(n).is_some_and(Effect::has_keys) {
-            params["at"] = json!(self.snap.timeline.position);
-        }
-        self.send(method, params);
+        let at = c
+            .stored
+            .effects
+            .get(n)
+            .is_some_and(Effect::has_keys)
+            .then_some(TimeSpec::Frames(self.snap.timeline.position));
+        self.send_request(Request::Picture(PictureCommand::EffectsSet {
+            clip: ClipRef::Id(c.id),
+            effect: n,
+            at,
+            change: Box::new(change),
+        }));
     }
 
     pub(super) fn step_effect(
@@ -696,25 +699,44 @@ impl Workspace {
             .copied()
             .filter(|v| value_times(c, *v).contains(&at))
             .collect();
-        let each = |vs: &[PictureValue]| -> Vec<Value> {
+        let add_cmds = |vs: &[PictureValue]| -> Vec<Request> {
             vs.iter()
-                .map(|v| json!({ "clips": [c.id], "param": v.name(), "at": at }))
+                .map(|v| {
+                    let mut cmd =
+                        KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))));
+                    cmd.param = picture_key(*v);
+                    cmd.at = Some(TimeSpec::Frames(at));
+                    Request::Picture(PictureCommand::KeyframesAdd(cmd))
+                })
                 .collect()
+        };
+        let pick = |v: PictureValue| KeyframesPick {
+            clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))),
+            param: picture_key(v),
+            frames: None,
+            at: Some(OneOrMany::One(TimeSpec::Frames(at))),
         };
         match ease {
             Some(ease) => {
-                let eased: Vec<PictureValue> = keyed
+                let cmds = keyed
                     .into_iter()
                     .filter(|v| *v != PictureValue::Anchor)
+                    .map(|v| {
+                        let mut cmd = KeyframesSet::new(pick(v));
+                        cmd.ease = Some(ease);
+                        Request::Picture(PictureCommand::KeyframesSet(cmd))
+                    })
                     .collect();
-                let mut list = each(&eased);
-                for params in &mut list {
-                    params["ease"] = json!(ease);
-                }
-                self.send_each("keyframes.set", list);
+                self.send_requests(cmds, None);
             }
-            None if keyed.is_empty() => self.send_each("keyframes.add", each(values)),
-            None => self.send_each("keyframes.remove", each(&keyed)),
+            None if keyed.is_empty() => self.send_requests(add_cmds(values), None),
+            None => {
+                let cmds = keyed
+                    .into_iter()
+                    .map(|v| Request::Picture(PictureCommand::KeyframesRemove { target: pick(v) }))
+                    .collect();
+                self.send_requests(cmds, None);
+            }
         }
     }
 
@@ -753,24 +775,49 @@ impl Workspace {
             .copied()
             .filter(|k| key_times(c, *k).contains(&at))
             .collect();
-        let each = |ks: &[Key]| -> Vec<Value> {
-            ks.iter()
-                .filter_map(|k| {
-                    let param = param_name(*k)?;
-                    Some(json!({ "clips": [c.id], "param": param, "at": at }))
-                })
-                .collect()
+        let pick = |k: Key| {
+            param_key(k).map(|param| KeyframesPick {
+                clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))),
+                param,
+                frames: None,
+                at: Some(OneOrMany::One(TimeSpec::Frames(at))),
+            })
         };
         match ease {
             Some(ease) => {
-                let mut list = each(&keyed);
-                for params in &mut list {
-                    params["ease"] = json!(ease);
-                }
-                self.send_each("keyframes.set", list);
+                let cmds = keyed
+                    .into_iter()
+                    .filter_map(pick)
+                    .map(|target| {
+                        let mut cmd = KeyframesSet::new(target);
+                        cmd.ease = Some(ease);
+                        Request::Picture(PictureCommand::KeyframesSet(cmd))
+                    })
+                    .collect();
+                self.send_requests(cmds, None);
             }
-            None if keyed.is_empty() => self.send_each("keyframes.add", each(&keys)),
-            None => self.send_each("keyframes.remove", each(&keyed)),
+            None if keyed.is_empty() => {
+                let cmds = keys
+                    .into_iter()
+                    .filter_map(param_key)
+                    .map(|param| {
+                        let mut cmd =
+                            KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))));
+                        cmd.param = param;
+                        cmd.at = Some(TimeSpec::Frames(at));
+                        Request::Picture(PictureCommand::KeyframesAdd(cmd))
+                    })
+                    .collect();
+                self.send_requests(cmds, None);
+            }
+            None => {
+                let cmds = keyed
+                    .into_iter()
+                    .filter_map(pick)
+                    .map(|target| Request::Picture(PictureCommand::KeyframesRemove { target }))
+                    .collect();
+                self.send_requests(cmds, None);
+            }
         }
     }
 
@@ -792,50 +839,49 @@ impl Workspace {
             .map(|s| s.id)
             .collect();
         let mut commands = Vec::new();
+        let holder_refs = |ids: Vec<ClipId>| {
+            OneOrMany::Many(
+                ids.into_iter()
+                    .map(|id| HolderRef::Clip(ClipRef::Id(id)))
+                    .collect(),
+            )
+        };
+        let clip_refs =
+            |ids: Vec<ClipId>| OneOrMany::Many(ids.into_iter().map(ClipRef::Id).collect());
         if !gain_keyed.is_empty() {
-            commands.push(json!({
-                "method": "keyframes.remove",
-                "params": { "clips": gain_keyed, "param": "volume" }
-            }));
+            let mut target = KeyframesPick::new(holder_refs(gain_keyed));
+            target.param = KeyParam::Volume;
+            commands.push(Request::Picture(PictureCommand::KeyframesRemove { target }));
         }
         if !pan_keyed.is_empty() {
-            commands.push(json!({
-                "method": "keyframes.remove",
-                "params": { "clips": pan_keyed, "param": "pan" }
-            }));
+            let mut target = KeyframesPick::new(holder_refs(pan_keyed));
+            target.param = KeyParam::Pan;
+            commands.push(Request::Picture(PictureCommand::KeyframesRemove { target }));
         }
         if !gain_reset.is_empty() {
-            commands.push(json!({
-                "method": "clip.set",
-                "params": { "clips": gain_reset, "gain_db": Key::Volume.usual() }
-            }));
+            let mut cmd = ClipSet::new(clip_refs(gain_reset));
+            cmd.gain_db = Some(Key::Volume.usual());
+            commands.push(Request::Edit(EditCommand::ClipSet(cmd)));
         }
         if !pan_reset.is_empty() {
-            commands.push(json!({
-                "method": "clip.set",
-                "params": { "clips": pan_reset, "pan": Key::Pan.usual() }
-            }));
+            let mut cmd = ClipSet::new(clip_refs(pan_reset));
+            cmd.pan = Some(Key::Pan.usual());
+            commands.push(Request::Edit(EditCommand::ClipSet(cmd)));
         }
-        match commands.len() {
-            0 => {}
-            1 => {
-                let one = commands.remove(0);
-                self.send(
-                    one["method"].as_str().unwrap_or("clip.set"),
-                    one["params"].clone(),
-                );
-            }
-            _ => self.send("apply", json!({ "commands": commands })),
-        }
+        self.send_requests(commands, None);
     }
 
     pub(super) fn key_effect(&mut self, n: usize, ease: Option<Ease>, chosen: &[Chosen]) {
-        let at = self.snap.timeline.position;
-        let params = match ease {
-            Some(ease) => json!({ "at": at, "ease": ease }),
-            None => json!({ "at": at }),
+        let Some(c) = chosen.first() else {
+            return;
         };
-        self.send_effect("effects.key", chosen, n, params);
+        let at = TimeSpec::Frames(self.snap.timeline.position);
+        self.send_request(Request::Picture(PictureCommand::EffectsKey {
+            clip: ClipRef::Id(c.id),
+            effect: n,
+            at,
+            ease,
+        }));
     }
 
     pub(crate) fn settle_inspector(&mut self, sheet_id: &SheetId) {
@@ -876,29 +922,15 @@ impl Workspace {
             })
             .collect();
         let at = self.snap.timeline.position;
-        let params: Vec<Value> = list
+        let changes: Vec<(ClipId, PictureChange)> = list
             .iter()
-            .filter_map(|(id, from, to)| {
-                changed(*id, from, to).map(|mut p| {
-                    p["at"] = json!(at);
-                    p
-                })
-            })
+            .filter_map(|(id, from, to)| picture_change(from, to).map(|c| (*id, c)))
             .collect();
-        if params.is_empty() {
+        if changes.is_empty() {
             return;
         }
         self.end_picture_wheel(sheet_id);
-        match merged(&params) {
-            Some(one) => self.send("picture.set", one),
-            None => {
-                let commands: Vec<Value> = params
-                    .into_iter()
-                    .map(|p| json!({ "method": "picture.set", "params": p }))
-                    .collect();
-                self.send("apply", json!({ "commands": commands }));
-            }
-        }
+        self.send_requests(merged_picture(at, changes), None);
         self.inspector.landing = Some(Landing {
             since: Instant::now(),
             pictures: list,
@@ -915,10 +947,13 @@ impl Workspace {
         if used.is_empty() {
             return;
         }
-        let ids: Vec<ClipId> = used.iter().map(|c| c.id).collect();
+        let ids: Vec<ClipRef> = used.iter().map(|c| ClipRef::Id(c.id)).collect();
         self.end_picture_wheel(sheet_id);
         self.viewer.cancel_landing();
-        self.send("picture.clear", json!({ "clips": ids, "tool": tool }));
+        self.send_request(Request::Picture(PictureCommand::PictureClear {
+            clips: OneOrMany::Many(ids),
+            tool: Some(tool),
+        }));
         self.inspector.landing = Some(Landing {
             since: Instant::now(),
             pictures: used
@@ -938,9 +973,12 @@ impl Workspace {
         if from.is_empty() {
             return;
         }
-        let ids: Vec<ClipId> = from.iter().map(|(id, _)| *id).collect();
+        let clips = OneOrMany::Many(from.iter().map(|(id, _)| ClipRef::Id(*id)).collect());
         let at = self.snap.timeline.position;
-        self.send("clip.set", json!({ "clips": ids, "gain_db": to, "at": at }));
+        let mut cmd = ClipSet::new(clips);
+        cmd.gain_db = Some(to);
+        cmd.at = Some(TimeSpec::Frames(at));
+        self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
         self.inspector.gained = Some(Gained {
             since: Instant::now(),
             from,
@@ -950,14 +988,17 @@ impl Workspace {
 
     pub(super) fn send_pan(&mut self, sounds: &[Sound], to: f64) {
         let to = to.clamp(*PAN.start(), *PAN.end());
-        let ids: Vec<ClipId> = sounds
+        let ids: Vec<ClipRef> = sounds
             .iter()
             .filter(|s| s.pan != to)
-            .map(|s| s.id)
+            .map(|s| ClipRef::Id(s.id))
             .collect();
         if !ids.is_empty() {
             let at = self.snap.timeline.position;
-            self.send("clip.set", json!({ "clips": ids, "pan": to, "at": at }));
+            let mut cmd = ClipSet::new(OneOrMany::Many(ids));
+            cmd.pan = Some(to);
+            cmd.at = Some(TimeSpec::Frames(at));
+            self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
         }
     }
 
@@ -981,7 +1022,7 @@ impl Workspace {
     }
 
     pub(super) fn toggle_key(&mut self, sheet_id: &SheetId, key: Key, lists: Lists<'_>) {
-        let Some(param) = param_name(key) else {
+        let Some(param) = param_key(key) else {
             return;
         };
         let at = self.snap.timeline.position;
@@ -994,20 +1035,29 @@ impl Workspace {
             .filter_map(|&id| Some((id, key_times(p.clip(sheet_id, id)?, key))))
             .collect();
         if times.iter().any(|(_, t)| t.contains(&at)) {
-            let keyed: Vec<ClipId> = times
+            let keyed: Vec<HolderRef> = times
                 .iter()
                 .filter(|(_, t)| !t.is_empty())
-                .map(|(id, _)| *id)
+                .map(|(id, _)| HolderRef::Clip(ClipRef::Id(*id)))
                 .collect();
-            self.send(
-                "keyframes.remove",
-                json!({ "clips": keyed, "param": param, "at": at }),
-            );
+            self.send_request(Request::Picture(PictureCommand::KeyframesRemove {
+                target: KeyframesPick {
+                    clips: OneOrMany::Many(keyed),
+                    param,
+                    frames: None,
+                    at: Some(OneOrMany::One(TimeSpec::Frames(at))),
+                },
+            }));
         } else if !ids.is_empty() {
-            self.send(
-                "keyframes.add",
-                json!({ "clips": ids, "param": param, "at": at }),
+            let clips = OneOrMany::Many(
+                ids.into_iter()
+                    .map(|id| HolderRef::Clip(ClipRef::Id(id)))
+                    .collect(),
             );
+            let mut cmd = KeyframesAdd::new(clips);
+            cmd.param = param;
+            cmd.at = Some(TimeSpec::Frames(at));
+            self.send_request(Request::Picture(PictureCommand::KeyframesAdd(cmd)));
         }
     }
 
@@ -1019,7 +1069,7 @@ impl Workspace {
         chosen: &[Chosen],
         sounds: &[Sound],
     ) {
-        let Some(param) = param_name(key) else {
+        let Some(param) = param_key(key) else {
             return;
         };
         let at = self.snap.timeline.position;
@@ -1032,18 +1082,23 @@ impl Workspace {
             Key::Center(_) => chosen.iter().take(1).map(|c| c.id).collect(),
             _ => return,
         };
-        let ids: Vec<ClipId> = ids
+        let clips: Vec<HolderRef> = ids
             .into_iter()
             .filter(|&id| {
                 p.clip(sheet_id, id)
                     .is_some_and(|c| key_times(c, key).contains(&at))
             })
+            .map(|id| HolderRef::Clip(ClipRef::Id(id)))
             .collect();
-        if !ids.is_empty() {
-            self.send(
-                "keyframes.set",
-                json!({ "clips": ids, "param": param, "at": at, "ease": ease }),
-            );
+        if !clips.is_empty() {
+            let mut cmd = KeyframesSet::new(KeyframesPick {
+                clips: OneOrMany::Many(clips),
+                param,
+                frames: None,
+                at: Some(OneOrMany::One(TimeSpec::Frames(at))),
+            });
+            cmd.ease = Some(ease);
+            self.send_request(Request::Picture(PictureCommand::KeyframesSet(cmd)));
         }
     }
 
@@ -1051,13 +1106,13 @@ impl Workspace {
         let Some(v) = field.channel() else {
             return;
         };
-        let keyed: Vec<ClipId> = chosen
+        let keyed: Vec<HolderRef> = chosen
             .iter()
             .filter(|c| c.stored.has_keys(v))
-            .map(|c| c.id)
+            .map(|c| HolderRef::Clip(ClipRef::Id(c.id)))
             .collect();
         let at = self.snap.timeline.position;
-        let sets: Vec<Value> = chosen
+        let sets: Vec<(ClipId, PictureChange)> = chosen
             .iter()
             .filter_map(|c| {
                 let mut plain = c.stored.clone();
@@ -1071,33 +1126,23 @@ impl Workspace {
                 if v == PictureValue::Zoom {
                     to.zoom_link = None;
                 }
-                changed(c.id, &plain, &to).map(|mut p| {
-                    p["at"] = json!(at);
-                    p
-                })
+                picture_change(&plain, &to).map(|change| (c.id, change))
             })
             .collect();
         let mut commands = Vec::new();
         if !keyed.is_empty() {
-            commands.push(json!({
-                "method": "keyframes.remove",
-                "params": { "clips": keyed, "param": v.name() }
+            let mut target = KeyframesPick::new(OneOrMany::Many(keyed));
+            target.param = picture_key(v);
+            commands.push(Request::Picture(PictureCommand::KeyframesRemove { target }));
+        }
+        for (id, change) in sets {
+            commands.push(Request::Picture(PictureCommand::PictureSet {
+                clips: OneOrMany::One(ClipRef::Id(id)),
+                at: Some(TimeSpec::Frames(at)),
+                change: Box::new(change),
             }));
         }
-        for params in sets {
-            commands.push(json!({ "method": "picture.set", "params": params }));
-        }
-        match commands.len() {
-            0 => {}
-            1 => {
-                let one = commands.remove(0);
-                self.send(
-                    one["method"].as_str().unwrap_or("picture.set"),
-                    one["params"].clone(),
-                );
-            }
-            _ => self.send("apply", json!({ "commands": commands })),
-        }
+        self.send_requests(commands, None);
     }
 
     pub(super) fn put(
@@ -1133,34 +1178,53 @@ impl Workspace {
     }
 
     pub(super) fn send_center(&mut self, axis: Axis, value: f64, chosen: &[Chosen]) {
-        let (Some(c), Some(param)) = (chosen.first(), param_name(Key::Center(axis))) else {
+        let Some(c) = chosen.first() else {
             return;
         };
+        let mut settings = GeneratorSettings::default();
+        match axis {
+            Axis::X => settings.center_x = Some(value),
+            Axis::Y => settings.center_y = Some(value),
+        }
         let at = self.snap.timeline.position;
-        let mut params = json!({ "clip": c.id, "at": at });
-        params[param] = json!(value);
-        self.send("generators.set", params);
+        self.send_request(Request::Picture(PictureCommand::GeneratorsSet {
+            clip: ClipRef::Id(c.id),
+            settings,
+            at: Some(TimeSpec::Frames(at)),
+        }));
     }
 
     pub(super) fn reset_center(&mut self, sheet_id: &SheetId, axis: Axis, chosen: &[Chosen]) {
         let key = Key::Center(axis);
-        let (Some(c), Some(param)) = (chosen.first(), param_name(key)) else {
+        let (Some(c), Some(param)) = (chosen.first(), param_key(key)) else {
             return;
         };
-        let mut plain = json!({ "clip": c.id });
-        plain[param] = json!(key.usual());
+        let mut settings = GeneratorSettings::default();
+        match axis {
+            Axis::X => settings.center_x = Some(key.usual()),
+            Axis::Y => settings.center_y = Some(key.usual()),
+        }
+        let plain = Request::Picture(PictureCommand::GeneratorsSet {
+            clip: ClipRef::Id(c.id),
+            settings,
+            at: None,
+        });
         let keyed = self.project_shared().and_then(|p| {
             p.clip(sheet_id, c.id)
                 .map(|clip| !key_times(clip, key).is_empty())
         });
         if keyed == Some(true) {
-            let commands = json!([
-                { "method": "keyframes.remove", "params": { "clips": [c.id], "param": param } },
-                { "method": "generators.set", "params": plain },
-            ]);
-            self.send("apply", json!({ "commands": commands }));
+            let mut target = KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))));
+            target.param = param;
+            self.send_requests(
+                vec![
+                    Request::Picture(PictureCommand::KeyframesRemove { target }),
+                    plain,
+                ],
+                None,
+            );
         } else {
-            self.send("generators.set", plain);
+            self.send_request(plain);
         }
     }
 

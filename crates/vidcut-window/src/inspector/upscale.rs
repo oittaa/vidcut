@@ -8,8 +8,8 @@ use vidcut_project::model::{
 use crate::bridge::{self, Model};
 use crate::workspace::Workspace;
 use vidcut_commands::{
-    ColorCommand, EditCommand, MediaCommand, PictureCommand, ProjectCommand, Request, SoundCommand,
-    SubtitlesCommand, TimelineCommand,
+    ColorCommand, EditCommand, MediaCommand, MediaSet, OneOrMany, PictureCommand, ProjectCommand,
+    Request, SoundCommand, SubtitlesCommand, TimelineCommand,
 };
 use vidcut_project::catalog::Need;
 use vidcut_project::lookup;
@@ -272,5 +272,15 @@ impl Workspace {
     pub(crate) fn set_upscale(&mut self, sheet_id: &SheetId, media: &[MediaId], mut params: Value) {
         params["media"] = json!(media);
         self.send_asking(sheet_id, "media.set", params);
+    }
+
+    pub(crate) fn set_upscale_request(
+        &mut self,
+        sheet_id: &SheetId,
+        media: &[MediaId],
+        mut set: MediaSet,
+    ) {
+        set.media = OneOrMany::Many(media.to_vec());
+        self.send_asking_request(sheet_id, Request::Media(MediaCommand::MediaSet(set)));
     }
 }

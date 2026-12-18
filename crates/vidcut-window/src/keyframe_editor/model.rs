@@ -2,20 +2,23 @@ use crate::bridge::Picked;
 use crate::inspector::Shape as Frame;
 use crate::timeline::geometry::SNAP_PX;
 use eframe::egui::{Color32, Pos2, Rect, Vec2};
-use serde_json::{Value, json};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
-use vidcut_commands::{KeyframeFilter, LoopType, TimeRulerUnit};
+use vidcut_commands::{
+    ClipRef, CueRef, HolderRef, KeyPicks, KeyframeFilter, KeyframesPick, KeyframesSet, LoopType,
+    OneOrMany, PictureChange, PictureCommand, Request, TimeRulerUnit,
+};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::CENTER;
 use vidcut_project::keyframes::{ease_of, eases};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    Clip, Ease, EffectValue, Handle, KeyHolder, KeyOwner, KeyParam, KeyRepeat, KeyStep, Keyframe,
-    Media, Picture, Project, Speed, TextStroke, Timed, Title, TitleShadow,
+    Clip, Ease, EffectValue, Handle, KeyHolder, KeyOwner, KeyParam, KeyRepeat, KeyStep, KeyValue,
+    Keyframe, Media, Picture, Project, Speed, TextStroke, Timed, Title, TitleShadow,
 };
+use vidcut_project::time::TimeSpec;
 
 use super::tray::Tray;
 use vidcut_project::lookup;
@@ -1161,14 +1164,28 @@ pub(super) fn ruler_label(p: &Project, t: i64, unit: TimeRulerUnit) -> String {
     }
 }
 
-pub(super) fn zoom_link_body(clip: &Holder, play: i64, on: bool) -> Value {
+pub(super) fn holder_ref(id: KeyHolder) -> HolderRef {
+    match id {
+        KeyHolder::Clip(id) => HolderRef::Clip(ClipRef::Id(id)),
+        KeyHolder::Cue(id) => HolderRef::Cue(CueRef::Id(id)),
+    }
+}
+
+pub(super) fn zoom_link_request(clip: &Holder, play: i64, on: bool) -> Option<Request> {
+    let KeyHolder::Clip(id) = clip.id else {
+        return None;
+    };
     let picture = clip.picture().cloned().unwrap_or_default();
     let [zx, zy] = picture.sampled(clip.content_at(play) as f64).scale();
-    let mut params = json!({ "clips": [clip.id], "zoom_link": on, "at": play });
-    if on && zx != zy {
-        params["zoom"] = json!([zx, zx]);
-    }
-    params
+    Some(Request::Picture(PictureCommand::PictureSet {
+        clips: OneOrMany::One(ClipRef::Id(id)),
+        at: Some(TimeSpec::Frames(play)),
+        change: Box::new(PictureChange {
+            zoom_link: Some(on),
+            zoom: (on && zx != zy).then(|| OneOrMany::Many(vec![zx, zx])),
+            ..PictureChange::default()
+        }),
+    }))
 }
 
 pub(super) fn dedup_params(params: Vec<KeyParam>) -> Vec<KeyParam> {
@@ -1469,7 +1486,7 @@ pub(super) fn frames_of(marks: &[Mark], param: KeyParam) -> Vec<i64> {
         .collect()
 }
 
-pub(super) fn by_value(param: KeyParam, axis: Axis, d: f64) -> Value {
+pub(super) fn by_value(param: KeyParam, axis: Axis, d: f64) -> KeyValue {
     match param {
         KeyParam::Position
         | KeyParam::TextPosition
@@ -1480,23 +1497,46 @@ pub(super) fn by_value(param: KeyParam, axis: Axis, d: f64) -> Value {
         | KeyParam::UpperZoom
         | KeyParam::LowerZoom
         | KeyParam::Anchor => match axis {
-            Axis::Y => json!([0.0, d]),
-            _ => json!([d, 0.0]),
+            Axis::Y => KeyValue::Pair([0.0, d]),
+            _ => KeyValue::Pair([d, 0.0]),
         },
-        _ => json!(d),
+        _ => KeyValue::Scalar(d),
     }
 }
 
-pub(super) fn by_body(id: &KeyHolder, param: KeyParam, frames: &[i64], by: Value) -> Value {
-    json!({ "clips": [id], "param": param, "frames": frames, "by": by })
+pub(super) fn by_request(id: &KeyHolder, param: KeyParam, frames: &[i64], by: KeyValue) -> Request {
+    let mut cmd = KeyframesSet::new(KeyframesPick {
+        clips: OneOrMany::One(holder_ref(*id)),
+        param,
+        frames: Some(OneOrMany::Many(frames.to_vec())),
+        at: None,
+    });
+    cmd.by = Some(by);
+    Request::Picture(PictureCommand::KeyframesSet(cmd))
 }
 
-pub(super) fn move_body(id: &KeyHolder, param: KeyParam, frames: &[i64], by: i64) -> Value {
-    json!({ "clips": [id], "param": param, "frames": frames, "by": by })
+pub(super) fn move_request(id: &KeyHolder, param: KeyParam, frames: &[i64], by: i64) -> Request {
+    Request::Picture(PictureCommand::KeyframesMove {
+        target: KeyframesPick {
+            clips: OneOrMany::One(holder_ref(*id)),
+            param,
+            frames: Some(OneOrMany::Many(frames.to_vec())),
+            at: None,
+        },
+        by: Some(by),
+        to: None,
+    })
 }
 
-pub(super) fn ease_body(id: &KeyHolder, param: KeyParam, frames: &[i64], ease: Ease) -> Value {
-    json!({ "clips": [id], "param": param, "frames": frames, "ease": ease })
+pub(super) fn ease_request(id: &KeyHolder, param: KeyParam, frames: &[i64], ease: Ease) -> Request {
+    let mut cmd = KeyframesSet::new(KeyframesPick {
+        clips: OneOrMany::One(holder_ref(*id)),
+        param,
+        frames: Some(OneOrMany::Many(frames.to_vec())),
+        at: None,
+    });
+    cmd.ease = Some(ease);
+    Request::Picture(PictureCommand::KeyframesSet(cmd))
 }
 
 pub(super) fn takes_ease(clip: &Holder, lane: &Lane, i: usize, ease: Ease) -> bool {
@@ -1533,11 +1573,14 @@ pub(super) fn marks_eases(
     (now, options)
 }
 
-pub(super) fn shaped_picks(marks: &[Mark]) -> Vec<Value> {
+pub(super) fn shaped_picks(marks: &[Mark]) -> Vec<KeyPicks> {
     unique_params(marks)
         .into_iter()
         .filter(|&param| takes_shape(param))
-        .map(|param| json!({ "param": param, "frames": frames_of(marks, param) }))
+        .map(|param| KeyPicks {
+            param,
+            frames: Some(OneOrMany::Many(frames_of(marks, param))),
+        })
         .collect()
 }
 
@@ -1586,7 +1629,7 @@ pub(super) fn ease_parts(
     lanes: &[Lane],
     marks: &[Mark],
     ease: Ease,
-) -> Vec<(&'static str, Value)> {
+) -> Vec<Request> {
     let keys = eased_keys(lanes, marks);
     let mut out: Vec<(KeyParam, Vec<i64>)> = Vec::new();
     for (lane, i) in keys {
@@ -1605,7 +1648,7 @@ pub(super) fn ease_parts(
         }
     }
     out.into_iter()
-        .map(|(param, frames)| ("keyframes.set", ease_body(&clip.id, param, &frames, ease)))
+        .map(|(param, frames)| ease_request(&clip.id, param, &frames, ease))
         .collect()
 }
 
@@ -1638,10 +1681,18 @@ pub(super) fn snapped(
         .map(|wanted| (wanted, play))
 }
 
-pub(super) fn handle_body(id: &KeyHolder, mark: Mark, out: bool, handle: Handle) -> Value {
-    let mut v = json!({ "clips": [id], "param": mark.param, "frames": [mark.frame] });
-    v[if out { "out" } else { "in" }] = json!(handle);
-    v
+pub(super) fn handle_request(id: &KeyHolder, mark: Mark, out: bool, handle: Handle) -> Request {
+    let mut cmd = KeyframesSet::new(KeyframesPick {
+        clips: OneOrMany::One(holder_ref(*id)),
+        param: mark.param,
+        frames: Some(OneOrMany::One(mark.frame)),
+        at: None,
+    });
+    match out {
+        true => cmd.out_handle = Some(Some(handle)),
+        false => cmd.in_handle = Some(Some(handle)),
+    }
+    Request::Picture(PictureCommand::KeyframesSet(cmd))
 }
 
 pub(super) fn d_value(span: f64, height: f32, dy: f32) -> f64 {

@@ -1,7 +1,11 @@
 use eframe::egui::{self, Align, Layout};
-use serde_json::{Map, Value, json};
+use vidcut_commands::{
+    ClipRef, OneOrMany, PictureChange, PictureCommand, PictureStabilize, Request, StabilizationSet,
+};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, Project, Stabilization, StabilizeMode, Stabilizing};
+use vidcut_project::model::{
+    ClipId, PictureTool, Project, Stabilization, StabilizeMode, Stabilizing,
+};
 
 use crate::dialog;
 use crate::inspector::{label, switched_group};
@@ -80,53 +84,61 @@ fn rows(
     v: Stabilizing,
     clips: &[ClipId],
     drag: &mut Option<Drag>,
-    put: &mut Map<String, Value>,
+    put: &mut StabilizationSet,
 ) {
     label(ui, "Mode", !v.mode.is_usual());
     dialog::switch(ui, |ui| {
         for m in StabilizeMode::ALL {
             let picked = ui.add(egui::Button::selectable(m == v.mode, m.label()));
             if picked.clicked() && m != v.mode {
-                put.insert("mode".into(), json!(m));
+                put.mode = Some(m);
             }
         }
     });
     ui.end_row();
-    for (name, key, now, usual) in [
-        ("Camera Lock", "camera_lock", v.camera_lock, false),
-        ("Zoom", "zoom", v.zoom, true),
+    let set_lock: fn(&mut StabilizationSet, bool) = |s, v| s.camera_lock = Some(v);
+    let set_zoom: fn(&mut StabilizationSet, bool) = |s, v| s.zoom = Some(v);
+    for (name, setter, now, usual) in [
+        ("Camera Lock", set_lock, v.camera_lock, false),
+        ("Zoom", set_zoom, v.zoom, true),
     ] {
         label(ui, name, now != usual);
         let mut on = now;
         if ui.checkbox(&mut on, "").clicked() {
-            put.insert(key.into(), json!(on));
+            setter(put, on);
         }
         ui.end_row();
     }
     let free = !v.camera_lock;
-    for (row, now, range) in [
+    let set_crop: fn(&mut StabilizationSet, f64) = |s, v| s.cropping_ratio = Some(v);
+    let set_smooth: fn(&mut StabilizationSet, f64) = |s, v| s.smooth = Some(v);
+    let set_strength: fn(&mut StabilizationSet, f64) = |s, v| s.strength = Some(v);
+    for (row, setter, now, range) in [
         (
             (
                 "Cropping Ratio",
                 "cropping_ratio",
                 Stabilizing::USUAL_CROPPING_RATIO,
             ),
+            set_crop,
             v.cropping_ratio(),
             Stabilizing::CROPPING_RATIO,
         ),
         (
             ("Smooth", "smooth", Stabilizing::USUAL_SMOOTH),
+            set_smooth,
             v.smooth(),
             Stabilizing::SMOOTH,
         ),
         (
             ("Strength", "strength", Stabilizing::USUAL_STRENGTH),
+            set_strength,
             v.strength(),
             Stabilizing::STRENGTH,
         ),
     ] {
         if let Some(value) = number(ui, row, (now, range, free), clips, drag) {
-            put.insert(row.1.into(), json!(value));
+            setter(put, value);
         }
     }
 }
@@ -151,7 +163,7 @@ impl Workspace {
         let ready = clips.iter().all(|&id| of(p, sheet_id, id).ready());
         let set = clips.iter().any(|&id| !of(p, sheet_id, id).is_usual());
         let drag = &mut self.inspector.steady;
-        let mut put = Map::new();
+        let mut put = StabilizationSet::default();
         let mut go = false;
         let header = |ui: &mut egui::Ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -167,23 +179,30 @@ impl Workspace {
             ui.end_row();
         });
         if let Some(on) = flipped {
-            put.insert("on".into(), json!(on));
+            put.on = Some(on);
         }
-        if !put.is_empty() {
-            self.send(
-                "picture.set",
-                json!({ "clips": clips, "stabilization": put }),
-            );
+        let refs = || OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect());
+        if put != StabilizationSet::default() {
+            self.send_request(Request::Picture(PictureCommand::PictureSet {
+                clips: refs(),
+                at: None,
+                change: Box::new(PictureChange {
+                    stabilization: Some(put),
+                    ..PictureChange::default()
+                }),
+            }));
         }
         if cleared {
-            self.send(
-                "picture.clear",
-                json!({ "clips": clips, "tool": "stabilization" }),
-            );
+            self.send_request(Request::Picture(PictureCommand::PictureClear {
+                clips: refs(),
+                tool: Some(PictureTool::Stabilization),
+            }));
         }
         if go {
             for id in clips.iter().filter(|&&id| !of(p, sheet_id, id).ready()) {
-                self.send("picture.stabilize", json!({ "clip": id }));
+                self.send_request(Request::Picture(PictureCommand::PictureStabilize(
+                    PictureStabilize::new(ClipRef::Id(*id)),
+                )));
             }
         }
     }

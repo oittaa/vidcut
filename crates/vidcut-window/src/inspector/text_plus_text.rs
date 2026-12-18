@@ -1,6 +1,6 @@
 use crate::bridge;
 use eframe::egui::{self, Pos2, Rect};
-use serde_json::json;
+use vidcut_commands::{ClipRef, NodeChange, PictureCommand, Request};
 use vidcut_project::composition::Frames;
 use vidcut_project::letters::Letters;
 use vidcut_project::model::SheetId;
@@ -160,9 +160,15 @@ impl Workspace {
             if text == last {
                 continue;
             }
-            let params =
-                json!({ "clip": typed.clip, "node": typed.node, "frame": frame, "text": text });
-            self.send("comp.set", params);
+            self.send_request(Request::Picture(PictureCommand::CompSet {
+                clip: ClipRef::Id(typed.clip),
+                node: typed.node.clone(),
+                frame: Some(frame),
+                change: Box::new(NodeChange {
+                    text: Some(text.clone()),
+                    ..Default::default()
+                }),
+            }));
             last = text;
         }
     }

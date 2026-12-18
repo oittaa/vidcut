@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, RichText};
-use serde_json::json;
+use vidcut_commands::{PictureCommand, Request};
 use vidcut_project::model::{
     EffectValue, Picture, SubtitleBackground, SubtitleOutline, SubtitleStyle, Title, TitleShadow,
     TitleShape, TitleStyle,
@@ -229,21 +229,27 @@ impl Workspace {
                                 format!("{} is a built-in look; choose another name", name.trim())
                         }
                         (Ok(c), false) => {
-                            let mut params = json!({
-                                "name": name.trim(),
-                                "overwrite": mine(&looks, name),
-                            });
-                            match c {
-                                Styled::Subtitles(l) => {
-                                    params["subtitles"] = json!(SubtitleLook {
+                            let (subtitles, titles) = match c {
+                                Styled::Subtitles(l) => (
+                                    Some(SubtitleLook {
                                         chars: Some(picker.chars),
                                         lines: Some(picker.lines),
                                         style: l.style.clone(),
-                                    })
-                                }
-                                Styled::Titles(l) => params["titles"] = json!(l),
-                            }
-                            let ask = Ask::send(&self.live, ui.ctx(), "looks.save", params);
+                                    }),
+                                    None,
+                                ),
+                                Styled::Titles(l) => (None, Some(Box::new(l.clone()))),
+                            };
+                            let ask = Ask::send_request(
+                                &self.live,
+                                ui.ctx(),
+                                Request::Picture(PictureCommand::LooksSave {
+                                    name: name.trim().to_string(),
+                                    subtitles,
+                                    titles,
+                                    overwrite: mine(&looks, name),
+                                }),
+                            );
                             picker.asking = Some((ask, format!("Saved look {}", name.trim())));
                         }
                     }
@@ -256,8 +262,14 @@ impl Workspace {
                         .add_enabled(picker.asking.is_none(), egui::Button::new("Delete"))
                         .clicked()
                     {
-                        let params = json!({ "kind": picker.kind, "name": name });
-                        let ask = Ask::send(&self.live, ui.ctx(), "looks.delete", params);
+                        let ask = Ask::send_request(
+                            &self.live,
+                            ui.ctx(),
+                            Request::Picture(PictureCommand::LooksDelete {
+                                kind: picker.kind,
+                                name: name.clone(),
+                            }),
+                        );
                         picker.asking = Some((ask, format!("Deleted look {name}")));
                     }
                     if ui.button("Cancel").clicked() {

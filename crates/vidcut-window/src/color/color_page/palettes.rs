@@ -8,9 +8,9 @@ use egui::{Color32, Rect, Sense, Ui, Vec2};
 use std::borrow::Cow;
 use std::time::Instant;
 use vidcut_commands::{
-    ClipRef, ColorCommand, CurveHistogram, EffectChange, GradeChange, GradeClear, GradeNodeChange,
-    GradePalette, GradeSet, GradeSizingChange, GradeWindowChange, GradeWindowPaste, GradeWindowSet,
-    GuiPage, MediaCommand, OneOrMany, Page, PrimariesView, Request, SidecarAction, WindowCommand,
+    ClipRef, ColorCommand, CurveHistogram, GradeChange, GradeClear, GradeNodeChange, GradePalette,
+    GradeSet, GradeSizingChange, GradeWindowChange, GradeWindowPaste, GradeWindowSet, GuiPage,
+    MediaCommand, OneOrMany, Page, PrimariesView, Request, SidecarAction, WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::model::{
@@ -1985,35 +1985,31 @@ impl Workspace {
                 crate::inspector::NodeEffectAct::CancelPreview => {
                     self.color.graded = None;
                 }
-                crate::inspector::NodeEffectAct::Land(val) => {
-                    if let Ok(change) = serde_json::from_value::<EffectChange>(val) {
-                        if let Some(h) = self
-                            .color
-                            .graded
-                            .as_mut()
-                            .filter(|h| h.of == *of && h.node == n)
-                        {
-                            h.sent = Some(Instant::now());
-                            ui.ctx().request_repaint_after(LANDING);
-                        }
-                        self.send_request(Request::Color(ColorCommand::GradeEffectSet {
-                            target: grade_target(of),
-                            node: Some(n),
-                            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
-                            change: Box::new(change),
-                        }));
+                crate::inspector::NodeEffectAct::Land(change) => {
+                    if let Some(h) = self
+                        .color
+                        .graded
+                        .as_mut()
+                        .filter(|h| h.of == *of && h.node == n)
+                    {
+                        h.sent = Some(Instant::now());
+                        ui.ctx().request_repaint_after(LANDING);
                     }
+                    self.send_request(Request::Color(ColorCommand::GradeEffectSet {
+                        target: grade_target(of),
+                        node: Some(n),
+                        at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+                        change,
+                    }));
                 }
-                crate::inspector::NodeEffectAct::Set(val) => {
-                    if let Ok(change) = serde_json::from_value::<EffectChange>(val) {
-                        self.color.graded = None;
-                        self.send_request(Request::Color(ColorCommand::GradeEffectSet {
-                            target: grade_target(of),
-                            node: Some(n),
-                            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
-                            change: Box::new(change),
-                        }));
-                    }
+                crate::inspector::NodeEffectAct::Set(change) => {
+                    self.color.graded = None;
+                    self.send_request(Request::Color(ColorCommand::GradeEffectSet {
+                        target: grade_target(of),
+                        node: Some(n),
+                        at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+                        change,
+                    }));
                 }
                 crate::inspector::NodeEffectAct::Key(ease) => {
                     self.color.graded = None;

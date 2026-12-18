@@ -1,7 +1,9 @@
 use eframe::egui::{self, RichText};
 use serde::Deserialize;
-use serde_json::{Value, json};
-use vidcut_commands::Page;
+use vidcut_commands::{
+    ClipRef, HolderRef, KeyframesAdd, KeyframesPick, KeyframesSet, OneOrMany, Page, PictureChange,
+    PictureCommand, Request, TitlesAdd, TitlesChange,
+};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::keyframes::{PictureValue, ease_of, eases};
 use vidcut_project::model::SheetId;
@@ -9,6 +11,7 @@ use vidcut_project::model::{
     Clip, ClipId, Ease, EffectValue, KeyParam, Keyframe, LowerThirdLine, Timed, Title, TitleAlign,
     TitleAnchor, TitleCase, TitleKind, TitleLine, TitlePart,
 };
+use vidcut_project::time::TimeSpec;
 use vidcut_settings::looks::{LookKind, Styled, TitleLook};
 
 use super::looks::{Parts, Picker, ShapeFields, TextFields, Usual, kept_plain, plain};
@@ -421,53 +424,72 @@ pub(crate) fn anchor_buttons(
     changed
 }
 
-fn line_changes(params: &mut Value, t: &Title, stored: &Title, part: TitlePart) -> bool {
+fn line_changes(change: &mut TitlesChange, t: &Title, stored: &Title, part: TitlePart) -> bool {
+    let mut touched = false;
     if t.anchor != stored.anchor {
         let usual = Title::usual_anchor(t.kind, t.align(), part);
-        params["anchor"] = json!(t.anchor.unwrap_or(usual));
+        change.anchor = Some(t.anchor.unwrap_or(usual));
+        touched = true;
     }
     if t.position != stored.position {
-        params["position"] = json!(t.position.map_or_else(Vec::new, |p| p.to_vec()));
+        change.position = Some(t.position.map_or_else(Vec::new, |p| p.to_vec()));
+        touched = true;
     }
     if t.zoom != stored.zoom {
-        params["zoom"] = json!(t.scale());
+        change.zoom = Some(OneOrMany::Many(t.scale().to_vec()));
+        touched = true;
     }
     if t.zoom_link != stored.zoom_link {
-        params["zoom_link"] = json!(t.zoom_link != Some(false));
+        change.zoom_link = Some(t.zoom_link != Some(false));
+        touched = true;
     }
     if t.rotation != stored.rotation {
-        params["rotation"] = json!(t.turn());
+        change.rotation = Some(t.turn());
+        touched = true;
     }
-    t.anchor != stored.anchor
-        || t.position != stored.position
-        || t.zoom != stored.zoom
-        || t.zoom_link != stored.zoom_link
-        || t.rotation != stored.rotation
+    touched
 }
 
-fn changes(clip: ClipId, t: &Title, stored: &Title, at: i64) -> Vec<Value> {
-    let mut params = json!({ "clip": clip });
+fn changes(clip: ClipId, t: &Title, stored: &Title, at: i64) -> Vec<Request> {
+    let mut change = TitlesChange::default();
+    let mut touched = false;
     if t.text != stored.text {
-        params["text"] = json!(t.text);
+        change.text = Some(t.text.clone());
+        touched = true;
     }
     if t.kind != stored.kind {
-        params["kind"] = json!(t.kind);
+        change.kind = Some(t.kind);
+        touched = true;
     }
     if t.kind != stored.kind || t.align() != stored.align() {
-        params["align"] = json!(t.align());
+        change.align = Some(t.align());
+        touched = true;
     }
     if t.style != stored.style {
-        params["style"] = serde_json::to_value(&t.style).unwrap_or(json!({}));
+        change.style = Some(t.style.clone());
+        touched = true;
     }
-    if line_changes(&mut params, t, stored, TitlePart::Lower) && t.upper.is_some() {
-        params["line"] = json!(LowerThirdLine::Lower);
+    if line_changes(&mut change, t, stored, TitlePart::Lower) {
+        touched = true;
+        if t.upper.is_some() {
+            change.line = Some(LowerThirdLine::Lower);
+        }
     }
     let mut out = Vec::new();
-    if params.as_object().is_some_and(|o| o.len() > 1) {
-        params["at"] = json!(at);
-        out.push(params);
+    let titles_set = |c: TitlesChange| {
+        Request::Picture(PictureCommand::TitlesSet {
+            clip: ClipRef::Id(clip),
+            at: Some(TimeSpec::Frames(at)),
+            change: Box::new(c),
+        })
+    };
+    if touched {
+        out.push(titles_set(change));
     }
-    let mut upper = json!({ "clip": clip, "line": LowerThirdLine::Upper, "at": at });
+    let mut upper = TitlesChange {
+        line: Some(LowerThirdLine::Upper),
+        ..TitlesChange::default()
+    };
     if t.upper.is_some()
         && line_changes(
             &mut upper,
@@ -476,20 +498,23 @@ fn changes(clip: ClipId, t: &Title, stored: &Title, at: i64) -> Vec<Value> {
             TitlePart::Upper,
         )
     {
-        out.push(upper);
+        out.push(titles_set(upper));
     }
     out
 }
 
-fn commands(d: &TitleDialog, sends: Vec<Value>) -> Vec<Value> {
+fn commands(d: &TitleDialog, sends: Vec<Request>) -> Vec<Request> {
     let fade = d.fade.map(|opacity| {
-        let params = json!({ "clips": d.clip, "opacity": opacity, "at": d.at });
-        json!({ "method": "picture.set", "params": params })
+        Request::Picture(PictureCommand::PictureSet {
+            clips: OneOrMany::One(ClipRef::Id(d.clip)),
+            at: Some(TimeSpec::Frames(d.at)),
+            change: Box::new(PictureChange {
+                opacity: Some(opacity),
+                ..PictureChange::default()
+            }),
+        })
     });
-    let titles = sends
-        .into_iter()
-        .map(|params| json!({ "method": "titles.set", "params": params }));
-    fade.into_iter().chain(titles).collect()
+    fade.into_iter().chain(sends).collect()
 }
 
 impl Workspace {
@@ -497,7 +522,7 @@ impl Workspace {
         &self,
         sheet_id: &SheetId,
         d: &TitleDialog,
-    ) -> Option<(ClipId, Vec<Value>, Title)> {
+    ) -> Option<(ClipId, Vec<Request>, Title)> {
         let c = self.project()?.clip(sheet_id, d.clip)?;
         let stored = sampled_at(c, c.title()?, d.at);
         let t = title_of(d, &stored).ok()?;
@@ -527,8 +552,7 @@ impl Workspace {
             return;
         };
         let param = line.map_or(text, |l| text.for_line(l));
-        let body = json!({ "clips": [c.id], "param": param, "at": at });
-        self.key_click(times, body, click, at);
+        self.key_click(times, (c.id, param), click, at);
     }
 
     fn title_style_key(
@@ -545,8 +569,7 @@ impl Workspace {
         let times = Keyed::keys_of(t, v)
             .iter()
             .map(|k| c.key_time(k.frame).round() as i64);
-        let body = json!({ "clips": [c.id], "param": param, "at": at });
-        self.key_click(times, body, click, at);
+        self.key_click(times, (c.id, param), click, at);
     }
 
     fn title_group_key(
@@ -596,11 +619,16 @@ impl Workspace {
         click: KeyClick,
         at: i64,
     ) {
-        let body = |p: &KeyParam| json!({ "clips": [c.id], "param": p, "at": at });
-        let keyed: Vec<&KeyParam> = items
+        let pick = |p: KeyParam| KeyframesPick {
+            clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))),
+            param: p,
+            frames: None,
+            at: Some(OneOrMany::One(TimeSpec::Frames(at))),
+        };
+        let keyed: Vec<KeyParam> = items
             .iter()
             .filter(|(_, times)| times.contains(&at))
-            .map(|(p, _)| p)
+            .map(|(p, _)| *p)
             .collect();
         match click {
             KeyClick::Step(dir) => {
@@ -610,24 +638,35 @@ impl Workspace {
                 }
             }
             KeyClick::Toggle if keyed.is_empty() => {
-                self.send_each(
-                    "keyframes.add",
-                    items.iter().map(|(p, _)| body(p)).collect(),
-                );
-            }
-            KeyClick::Toggle => {
-                self.send_each("keyframes.remove", keyed.into_iter().map(body).collect());
-            }
-            KeyClick::Ease(e) => {
-                let list = keyed
+                let cmds = items
                     .into_iter()
-                    .map(|p| {
-                        let mut b = body(p);
-                        b["ease"] = json!(e);
-                        b
+                    .map(|(p, _)| {
+                        let mut cmd =
+                            KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))));
+                        cmd.param = p;
+                        cmd.at = Some(TimeSpec::Frames(at));
+                        Request::Picture(PictureCommand::KeyframesAdd(cmd))
                     })
                     .collect();
-                self.send_each("keyframes.set", list);
+                self.send_requests(cmds, None);
+            }
+            KeyClick::Toggle => {
+                let cmds = keyed
+                    .into_iter()
+                    .map(|p| Request::Picture(PictureCommand::KeyframesRemove { target: pick(p) }))
+                    .collect();
+                self.send_requests(cmds, None);
+            }
+            KeyClick::Ease(e) => {
+                let cmds = keyed
+                    .into_iter()
+                    .map(|p| {
+                        let mut cmd = KeyframesSet::new(pick(p));
+                        cmd.ease = Some(e);
+                        Request::Picture(PictureCommand::KeyframesSet(cmd))
+                    })
+                    .collect();
+                self.send_requests(cmds, None);
             }
         }
     }
@@ -635,10 +674,17 @@ impl Workspace {
     fn key_click(
         &mut self,
         times: impl Iterator<Item = i64>,
-        mut body: Value,
+        (clip, param): (ClipId, KeyParam),
         click: KeyClick,
         at: i64,
     ) {
+        let holder = OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip)));
+        let target = KeyframesPick {
+            clips: holder.clone(),
+            param,
+            frames: None,
+            at: Some(OneOrMany::One(TimeSpec::Frames(at))),
+        };
         match click {
             KeyClick::Step(dir) => {
                 if let Some(to) = next_key(times, at, dir) {
@@ -646,29 +692,33 @@ impl Workspace {
                 }
             }
             KeyClick::Toggle => {
-                let on = times.into_iter().any(|k| k == at);
-                self.send(
-                    if on {
-                        "keyframes.remove"
-                    } else {
-                        "keyframes.add"
-                    },
-                    body,
-                );
+                let req = if times.into_iter().any(|k| k == at) {
+                    Request::Picture(PictureCommand::KeyframesRemove { target })
+                } else {
+                    let mut cmd = KeyframesAdd::new(holder);
+                    cmd.param = param;
+                    cmd.at = Some(TimeSpec::Frames(at));
+                    Request::Picture(PictureCommand::KeyframesAdd(cmd))
+                };
+                self.send_request(req);
             }
             KeyClick::Ease(e) => {
-                body["ease"] = json!(e);
-                self.send("keyframes.set", body);
+                let mut cmd = KeyframesSet::new(target);
+                cmd.ease = Some(e);
+                self.send_request(Request::Picture(PictureCommand::KeyframesSet(cmd)));
             }
         }
     }
 
     pub(crate) fn add_title(&mut self, ctx: &egui::Context) {
-        let mut params = json!({ "text": "Basic Title", "at": self.snap.timeline.position });
-        if self.desk.page == Page::Edit {
-            params["gap"] = json!(true);
-        }
-        self.inspector.adding_title = Some(Ask::send(&self.live, ctx, "titles.add", params));
+        let mut cmd = TitlesAdd::new("Basic Title");
+        cmd.at = Some(TimeSpec::Frames(self.snap.timeline.position));
+        cmd.gap = self.desk.page == Page::Edit;
+        self.inspector.adding_title = Some(Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Picture(PictureCommand::TitlesAdd(cmd)),
+        ));
     }
 
     pub(crate) fn open_title(&mut self, sheet_id: &SheetId, id: ClipId) {
@@ -729,7 +779,7 @@ impl Workspace {
             .filter(|d| d.dirty)
             .and_then(|d| self.title_changes(sheet_id, &d))
         {
-            self.send_title(sends);
+            self.send_requests(sends, None);
             self.title_landing(sheet_id, clip, &t);
         }
     }
@@ -749,8 +799,14 @@ impl Workspace {
             let mut sent = false;
             for text in passed {
                 if text != s.text {
-                    let params = json!({ "clip": d.clip, "text": text, "at": d.at });
-                    self.send("titles.set", params);
+                    self.send_request(Request::Picture(PictureCommand::TitlesSet {
+                        clip: ClipRef::Id(d.clip),
+                        at: Some(TimeSpec::Frames(d.at)),
+                        change: Box::new(TitlesChange {
+                            text: Some(text.clone()),
+                            ..TitlesChange::default()
+                        }),
+                    }));
                     s.text = text;
                     sent = true;
                 }
@@ -758,7 +814,7 @@ impl Workspace {
             let sends = commands(&d, changes(d.clip, &t, &s, d.at));
             d.fade = None;
             if !sends.is_empty() {
-                self.send_title(sends);
+                self.send_requests(sends, None);
                 sent = true;
             }
             if sent {
@@ -770,15 +826,6 @@ impl Workspace {
             d.error.clear();
         }
         self.inspector.title_dialog = Some(d);
-    }
-
-    fn send_title(&mut self, mut commands: Vec<Value>) {
-        if let [one] = &mut commands[..] {
-            let method = one["method"].as_str().unwrap_or_default().to_string();
-            self.send(&method, one["params"].take());
-        } else {
-            self.send("apply", json!({ "commands": commands }));
-        }
     }
 
     pub(crate) fn title_tick(&mut self, sheet_id: &SheetId) {
@@ -1112,7 +1159,7 @@ impl Workspace {
                     if sends.is_empty() {
                         d.loaded = false;
                     } else {
-                        self.send_title(sends);
+                        self.send_requests(sends, None);
                         self.title_landing(sheet_id, d.clip, &t);
                     }
                     d.dirty = false;

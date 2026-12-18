@@ -26,16 +26,18 @@ use egui_phosphor::regular::DOTS_THREE;
 use egui_phosphor::regular::MAGNIFYING_GLASS_PLUS;
 use egui_phosphor::regular::ROWS;
 use egui_phosphor::regular::SIDEBAR_SIMPLE;
-use serde_json::Value;
-use serde_json::json;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
-use vidcut_commands::{KeyframeFilter, Page, TimeRulerUnit};
+use vidcut_commands::{
+    ClipRef, EditCommand, KeyPicks, KeyframeFilter, KeyframesAdd, KeyframesPick, OneOrMany, Page,
+    PictureCommand, Request, SpeedSet, TimeRulerUnit,
+};
 use vidcut_project::model::KeyHolder;
 use vidcut_project::model::KeyParam;
 use vidcut_project::model::Project;
-use vidcut_project::model::{ClipId, Timed};
+use vidcut_project::model::{KeyValue, Timed};
+use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::Action;
 use vidcut_settings::shortcuts::Panel;
 
@@ -50,10 +52,11 @@ use super::lanes::{
 use super::model::{
     Axis, BAR_H, Boxing, DETAIL, Deleting, GROUP_H, Holder, KeyCmd, LABEL, LEAST_FRAMES, Lane,
     Mark, Nudge, Pending, Plot, RULER_H, SCROLL_H, SELECT_ONE, Shift, TRACK_H, Target, TimeMap,
-    ZOOM_W, add_speed_key_why, adds_speed_key, by_body, by_value, clamped_delta, dedup_params,
-    dedup_speed_params, ease_parts, fitted, fixed, frames_of, group_of, groups_of, handle_body,
-    lane_name, locked, mark_groups, move_body, nudge_step, paired, retarget, ruler_label,
-    shaped_picks, speed_key_count, speed_key_upto, takes_speed, tick_step_for, unique_params,
+    ZOOM_W, add_speed_key_why, adds_speed_key, by_request, by_value, clamped_delta, dedup_params,
+    dedup_speed_params, ease_parts, fitted, fixed, frames_of, group_of, groups_of, handle_request,
+    holder_ref, lane_name, locked, mark_groups, move_request, nudge_step, paired, retarget,
+    ruler_label, shaped_picks, speed_key_count, speed_key_upto, takes_speed, tick_step_for,
+    unique_params,
 };
 
 impl Workspace {
@@ -487,21 +490,30 @@ impl Workspace {
             return;
         };
         let marks = &self.keys.selected;
-        let keys: Vec<Value> = unique_params(marks)
+        let keys: Vec<KeyPicks> = unique_params(marks)
             .into_iter()
             .filter(|&param| !fixed(param))
-            .map(|param| json!({ "param": param, "frames": frames_of(marks, param) }))
+            .map(|param| KeyPicks {
+                param,
+                frames: Some(OneOrMany::Many(frames_of(marks, param))),
+            })
             .collect();
         if keys.is_empty() {
             return;
         }
-        let method = if cut {
+        let req = if cut {
             self.keys.selected.retain(|m| fixed(m.param));
-            "keyframes.cut"
+            PictureCommand::KeyframesCut {
+                clip: holder_ref(id),
+                keys: Some(keys),
+            }
         } else {
-            "keyframes.copy"
+            PictureCommand::KeyframesCopy {
+                clip: holder_ref(id),
+                keys: Some(keys),
+            }
         };
-        self.send(method, json!({ "clip": id, "keys": keys }));
+        self.send_request(Request::Picture(req));
         self.timeline.forget_copied_keys();
     }
 
@@ -513,11 +525,17 @@ impl Workspace {
             return;
         };
         let selection = &self.snap.selection;
-        let clips: Vec<KeyHolder> = (selection.clips.iter().copied().map(KeyHolder::Clip))
+        let clips = (selection.clips.iter().copied().map(KeyHolder::Clip))
             .chain(selection.cues.iter().cloned().map(KeyHolder::Cue))
             .filter(|id| p.key_holder(sheet_id, id).is_some())
+            .map(holder_ref)
             .collect();
-        self.send("keyframes.paste", json!({ "clips": clips }));
+        self.send_request(Request::Picture(PictureCommand::KeyframesPaste {
+            clips: OneOrMany::Many(clips),
+            at: None,
+            keyframes: None,
+            fps: None,
+        }));
     }
 
     pub(crate) fn nudge_keys(&mut self, sheet_id: &SheetId, step: Nudge) {
@@ -580,16 +598,16 @@ impl Workspace {
                 if x == 0.0 && y == 0.0 {
                     continue;
                 }
-                json!([x, y])
+                KeyValue::Pair([x, y])
             } else {
                 let x = d(false);
                 if x == 0.0 {
                     continue;
                 }
-                json!(x)
+                KeyValue::Scalar(x)
             };
             let frames = frames_of(&marks, param);
-            parts.push(("keyframes.set", by_body(&clip.id, param, &frames, by)));
+            parts.push(by_request(&clip.id, param, &frames, by));
         }
         send_parts(self, parts);
     }
@@ -609,9 +627,18 @@ impl Workspace {
     pub(super) fn remove_marks(&self, id: &KeyHolder, marks: &[Mark]) {
         let parts = mark_groups(marks)
             .into_iter()
-            .map(|(param, frames)| json!({ "clips": [id], "param": param, "frames": frames }))
+            .map(|(param, frames)| {
+                Request::Picture(PictureCommand::KeyframesRemove {
+                    target: KeyframesPick {
+                        clips: OneOrMany::One(holder_ref(*id)),
+                        param,
+                        frames: Some(OneOrMany::Many(frames)),
+                        at: None,
+                    },
+                })
+            })
             .collect();
-        self.send_each("keyframes.remove", parts);
+        self.send_requests(parts, None);
     }
 
     pub(super) fn key_target(&self, sheet_id: &SheetId) -> Result<Target, &'static str> {
@@ -730,8 +757,18 @@ impl Workspace {
             .clicked()
         {
             let at = self.snap.timeline.position;
-            let clips = self.snap.selection.clips.clone();
-            self.send("keyframes.add_audio", json!({ "clips": clips, "at": at }));
+            let clips = self
+                .snap
+                .selection
+                .clips
+                .iter()
+                .copied()
+                .map(|id| holder_ref(KeyHolder::Clip(id)))
+                .collect();
+            self.send_request(Request::Picture(PictureCommand::KeyframesAddAudio {
+                clips,
+                at: Some(TimeSpec::Frames(at)),
+            }));
             ui.close();
         }
     }
@@ -745,15 +782,15 @@ impl Workspace {
         match cmd {
             KeyCmd::Add => {
                 let p = self.project_shared();
-                let ids: Vec<ClipId> = clips
+                let ids = clips
                     .iter()
                     .filter(|c| adds_speed_key(p.as_deref(), c.view(), play))
-                    .map(|c| c.id)
+                    .map(|c| holder_ref(KeyHolder::Clip(c.id)))
                     .collect();
-                self.send(
-                    "keyframes.add",
-                    json!({ "clips": ids, "param": speed, "at": play }),
-                );
+                let mut cmd = KeyframesAdd::new(OneOrMany::Many(ids));
+                cmd.param = speed;
+                cmd.at = Some(TimeSpec::Frames(play));
+                self.send_request(Request::Picture(PictureCommand::KeyframesAdd(cmd)));
             }
             KeyCmd::Delete => {
                 let parts = clips
@@ -761,10 +798,17 @@ impl Workspace {
                     .filter(|c| (c.start..c.end()).contains(&play))
                     .filter_map(|c| {
                         let frame = speed_key_upto(c.view(), play)?;
-                        Some(json!({ "clips": [c.id], "param": speed, "frames": [frame] }))
+                        Some(Request::Picture(PictureCommand::KeyframesRemove {
+                            target: KeyframesPick {
+                                clips: OneOrMany::One(holder_ref(KeyHolder::Clip(c.id))),
+                                param: speed,
+                                frames: Some(OneOrMany::One(frame)),
+                                at: None,
+                            },
+                        }))
                     })
                     .collect();
-                self.send_each("keyframes.remove", parts);
+                self.send_requests(parts, None);
             }
             KeyCmd::DeleteAll => {
                 let held: Vec<&Timed> = clips.iter().filter(|c| speed_key_count(c) > 0).collect();
@@ -877,16 +921,30 @@ impl Workspace {
                         .filter(|&r| t.takes(r) && !t.keyed_here(r)),
                 )
                 .into_iter()
-                .map(|r| json!({ "clips": [id], "param": r, "at": t.play }))
+                .map(|r| {
+                    let mut cmd = KeyframesAdd::new(OneOrMany::One(holder_ref(id)));
+                    cmd.param = r;
+                    cmd.at = Some(TimeSpec::Frames(t.play));
+                    Request::Picture(PictureCommand::KeyframesAdd(cmd))
+                })
                 .collect();
-                self.send_each("keyframes.add", parts);
+                self.send_requests(parts, None);
             }
             KeyCmd::Delete => {
                 let parts = dedup_speed_params(t.rows.iter().copied().filter(|&r| t.keyed_here(r)))
                     .into_iter()
-                    .map(|r| json!({ "clips": [id], "param": r, "at": [t.play] }))
+                    .map(|r| {
+                        Request::Picture(PictureCommand::KeyframesRemove {
+                            target: KeyframesPick {
+                                clips: OneOrMany::One(holder_ref(id)),
+                                param: r,
+                                frames: None,
+                                at: Some(OneOrMany::Many(vec![TimeSpec::Frames(t.play)])),
+                            },
+                        })
+                    })
                     .collect();
-                self.send_each("keyframes.remove", parts);
+                self.send_requests(parts, None);
             }
             KeyCmd::DeleteAll => {
                 let rows = dedup_speed_params(t.rows.iter().copied().filter(|&r| t.count(r) > 0));
@@ -941,11 +999,16 @@ impl Workspace {
             return;
         };
         if done == Some(true) {
+            let clips = OneOrMany::Many(ask.clips.into_iter().map(holder_ref).collect());
             let parts = dedup_speed_params(ask.params)
                 .into_iter()
-                .map(|r| json!({ "clips": ask.clips, "param": r }))
+                .map(|r| {
+                    let mut target = KeyframesPick::new(clips.clone());
+                    target.param = r;
+                    Request::Picture(PictureCommand::KeyframesRemove { target })
+                })
                 .collect();
-            self.send_each("keyframes.remove", parts);
+            self.send_requests(parts, None);
         }
     }
 
@@ -1111,17 +1174,19 @@ impl Workspace {
         }
         if let Some(step) = acts.stepped {
             let keys = shaped_picks(marks);
-            self.send(
-                "keyframes.step",
-                json!({ "clip": clip.id, "keys": keys, "step": step }),
-            );
+            self.send_request(Request::Picture(PictureCommand::KeyframesStep {
+                clip: holder_ref(clip.id),
+                keys: Some(keys),
+                step,
+            }));
         }
         if let Some(loop_type) = acts.looping {
             let keys = shaped_picks(marks);
-            self.send(
-                "keyframes.loop",
-                json!({ "clip": clip.id, "keys": keys, "loop_type": loop_type }),
-            );
+            self.send_request(Request::Picture(PictureCommand::KeyframesLoop {
+                clip: holder_ref(clip.id),
+                keys: Some(keys),
+                loop_type,
+            }));
         }
     }
 
@@ -1133,19 +1198,22 @@ impl Workspace {
         let (lo, hi) = times.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), t| {
             (a.min(t), b.max(t))
         });
-        let keys: Vec<Value> = unique_params(&marks)
+        let keys: Vec<KeyPicks> = unique_params(&marks)
             .into_iter()
-            .map(|param| json!({ "param": param, "frames": frames_of(&marks, param) }))
+            .map(|param| KeyPicks {
+                param,
+                frames: Some(OneOrMany::Many(frames_of(&marks, param))),
+            })
             .collect();
         for m in &mut self.keys.selected {
             if !fixed(m.param) {
                 m.frame = clip.key_at(lo + hi - clip.key_time(m.frame)).round() as i64;
             }
         }
-        self.send(
-            "keyframes.reverse",
-            json!({ "clip": clip.id, "keys": keys }),
-        );
+        self.send_request(Request::Picture(PictureCommand::KeyframesReverse {
+            clip: holder_ref(clip.id),
+            keys: Some(keys),
+        }));
     }
 
     pub(super) fn ruler(&mut self, ui: &mut egui::Ui, p: &Project, clip: &Holder, plot: Plot) {
@@ -1213,18 +1281,12 @@ impl Workspace {
         if let Some((_, at, speed)) = shift.speed_drag
             && let vidcut_project::model::KeyHolder::Clip(clip_id) = clip.id
         {
-            let mut params = vidcut_commands::SpeedSet {
-                at: Some(vidcut_project::time::TimeSpec::Frames(at)),
-                ..vidcut_commands::SpeedSet::new(
-                    vidcut_commands::OneOrMany::One(vidcut_commands::ClipRef::Id(clip_id)),
-                    speed,
-                )
+            let mut params = SpeedSet {
+                at: Some(TimeSpec::Frames(at)),
+                ..SpeedSet::new(OneOrMany::One(ClipRef::Id(clip_id)), speed)
             };
             self.retime_fit(&mut params);
-            self.send_asking_request(
-                sheet_id,
-                vidcut_commands::Request::Edit(vidcut_commands::EditCommand::SpeedSet(params)),
-            );
+            self.send_asking_request(sheet_id, Request::Edit(EditCommand::SpeedSet(params)));
             return;
         }
         if let Some(s) = &shift.scaled {
@@ -1235,30 +1297,21 @@ impl Workspace {
         if shift.dv != 0.0 && shift.axis != Axis::None {
             for param in unique_params(&shift.marks) {
                 let frames = frames_of(&shift.marks, param);
-                parts.push((
-                    "keyframes.set",
-                    by_body(
-                        &clip.id,
-                        param,
-                        &frames,
-                        by_value(param, shift.axis, shift.dv),
-                    ),
+                parts.push(by_request(
+                    &clip.id,
+                    param,
+                    &frames,
+                    by_value(param, shift.axis, shift.dv),
                 ));
             }
         }
         for edit in &shift.handles {
-            parts.push((
-                "keyframes.set",
-                handle_body(&clip.id, edit.mark, edit.out, edit.handle),
-            ));
+            parts.push(handle_request(&clip.id, edit.mark, edit.out, edit.handle));
         }
         if shift.dt != 0 {
             for param in unique_params(&shift.marks) {
                 let frames = frames_of(&shift.marks, param);
-                parts.push((
-                    "keyframes.move",
-                    move_body(&clip.id, param, &frames, shift.dt),
-                ));
+                parts.push(move_request(&clip.id, param, &frames, shift.dt));
             }
         }
         if parts.is_empty() {

@@ -6,25 +6,26 @@ mod suite {
 
     use vidcut_project::model::Picture;
 
-    use super::super::fields::{Field, Shape, effect_param, effect_put, effect_usual};
+    use super::super::fields::{Field, Shape, effect_change, effect_put, effect_usual};
 
     #[test]
     fn effect_put_clamps_glow_spread_to_slider_range() {
         let glow = EffectType::Glow.made();
         let after = effect_put(&glow, (EffectValue::Spread, 0), 5.0);
-        assert_eq!(
-            effect_param(&after, EffectValue::Spread),
-            ("spread".into(), json!(3.0))
-        );
+        let mut expected = vidcut_commands::EffectChange::default();
+        expected.values.spread = Some(3.0);
+        assert_eq!(effect_change(&after, EffectValue::Spread), expected);
     }
 
     #[test]
     fn effect_param_packs_channel_array_after_single_channel_edit() {
         let blur = EffectType::GaussianBlur.made();
         let after = effect_put(&blur, (EffectValue::HorizontalGreen, 0), 1.5);
+        let mut expected = vidcut_commands::EffectChange::default();
+        expected.values.horizontal_channels = Some(vec![1.0, 1.5, 1.0, 1.0]);
         assert_eq!(
-            effect_param(&after, EffectValue::HorizontalGreen),
-            ("horizontal_channels".into(), json!([1.0, 1.5, 1.0, 1.0]))
+            effect_change(&after, EffectValue::HorizontalGreen),
+            expected
         );
     }
 
@@ -32,10 +33,9 @@ mod suite {
     fn effect_put_updates_one_axis_of_pair_without_losing_other() {
         let vignette = EffectType::Vignette.made();
         let after = effect_put(&vignette, (EffectValue::Center, 1), 0.25);
-        assert_eq!(
-            effect_param(&after, EffectValue::Center),
-            ("center".into(), json!([0.5, 0.25]))
-        );
+        let mut expected = vidcut_commands::EffectChange::default();
+        expected.values.center = Some(vec![0.5, 0.25]);
+        assert_eq!(effect_change(&after, EffectValue::Center), expected);
     }
 
     #[test]
@@ -184,10 +184,9 @@ mod suite {
 
         acts.clear();
         settle_node_tint(&mut inspector, Some(&stored), false, &mut acts);
-        assert_eq!(
-            acts,
-            vec![NodeEffectAct::Land(json!({ "color": [1.0, 0.0, 0.0] }))]
-        );
+        let mut expected = vidcut_commands::EffectChange::default();
+        expected.values.color = Some(vec![1.0, 0.0, 0.0]);
+        assert_eq!(acts, vec![NodeEffectAct::Land(Box::new(expected))]);
 
         inspector.tinted = None;
         acts.clear();
@@ -268,7 +267,7 @@ mod suite {
 
         use super::super::controls::{Act, Inspector};
         use super::super::fields::{Key, Part};
-        use super::super::nodes::{Sight, node_slot, part_keyed};
+        use super::super::nodes::{Sight, node_slot, part_key};
         use super::super::text_modifiers::{modifier_marks, modifier_section};
 
         let kf = Keyframe {
@@ -323,10 +322,14 @@ mod suite {
             *p == Some(Part::Modifier(4)) && *v == EffectValue::Randomness && m.on
         }));
         let k = Key::Part(0, Part::ModifierElement(3, 1), EffectValue::Opacity, 0);
-        assert_eq!(
-            part_keyed(k, json!({ "value": "opacity" })),
-            json!({ "value": "opacity", "modifier": 3, "element": 1 })
+        let cmd = part_key(
+            k,
+            vidcut_commands::CompKey::new(
+                vidcut_commands::ClipRef::Id(vidcut_project::model::NextIds::first().alloc_clip()),
+                "Text1",
+            ),
         );
+        assert_eq!((cmd.modifier, cmd.element), (Some(3), Some(1)));
         let node = Node::new("Text1", Tool::TextPlus(Box::new(tp.clone())), [0.0, 0.0]);
         let inspector = Inspector::default();
         let sight = Sight {
@@ -443,10 +446,10 @@ mod suite {
             TextModifier::Follower(Box::new(next_fl)),
             &mut acts,
         );
-        let Act::EffectSet(_, params) = &acts[0] else {
-            panic!("expected effect set");
+        let Act::NodeSet(_, change) = &acts[0] else {
+            panic!("expected node set");
         };
-        let after: Vec<TextModifier> = serde_json::from_value(params["modifiers"].clone()).unwrap();
+        let after = change.modifiers.as_deref().unwrap();
         let TextModifier::Follower(saved) = &after[0] else {
             panic!("expected follower");
         };

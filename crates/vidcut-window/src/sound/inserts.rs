@@ -1,12 +1,14 @@
 use eframe::egui::{self, Align, Layout, RichText, Sense, Stroke, StrokeKind, UiBuilder, vec2};
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, PLUS, X};
 use serde_json::{Value, json};
+use vidcut_commands::{ClipRef, EditCommand, InsertSet, OneOrMany, Request, TrackOrBusRef};
 use vidcut_project::equalizer::track as equalizer;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AudioPlugin, Bus, BusOrTrack, ClipId, EffectsOrder, Insert, InsertEffect, NoiseReduction,
-    Project, Reverb, Sidechain, Strip, TrackDynamics, TrackEqualizer, TrackView, Tracks,
+    Project, Reverb, Sidechain, Strip, TrackDynamics, TrackEqualizer, TrackView,
 };
+use vidcut_project::sound_sets::{NoiseReductionSet, ReverbSet};
 
 use super::track_leveler::ON;
 use crate::theme;
@@ -27,26 +29,40 @@ pub(crate) enum Applies {
 }
 
 impl Applies {
-    pub(crate) fn request(
+    pub(crate) fn noise_reduction(&self, set: NoiseReductionSet) -> Request {
+        self.apply_set(
+            set,
+            |c, set| c.noise_reduction = Some(Some(set)),
+            |i, set| i.noise_reduction = Some(set),
+        )
+    }
+
+    pub(crate) fn reverb(&self, set: ReverbSet) -> Request {
+        self.apply_set(
+            set,
+            |c, set| c.reverb = Some(Some(set)),
+            |i, set| i.reverb = Some(set),
+        )
+    }
+
+    fn apply_set<T>(
         &self,
-        tracks: Option<&Tracks>,
-        key: &str,
-        settings: Value,
-    ) -> (&'static str, Value) {
+        val: T,
+        for_clips: impl FnOnce(&mut vidcut_commands::ClipSet, T),
+        for_insert: impl FnOnce(&mut InsertSet, T),
+    ) -> Request {
         match self {
-            Self::Clips(clips) => ("clip.set", json!({ "clips": clips, key: settings })),
+            Self::Clips(clips) => {
+                let mut cmd = vidcut_commands::ClipSet::new(OneOrMany::Many(
+                    clips.iter().copied().map(ClipRef::Id).collect(),
+                ));
+                for_clips(&mut cmd, val);
+                Request::Edit(EditCommand::ClipSet(cmd))
+            }
             Self::Insert { track, n, .. } => {
-                let place = match tracks {
-                    Some(tracks) => track.place(tracks),
-                    None => match track {
-                        BusOrTrack::Bus(id) => id.to_string(),
-                        BusOrTrack::Track(id) => id.to_string(),
-                    },
-                };
-                (
-                    "insert.set",
-                    json!({ "track": place, "insert": n, key: settings }),
-                )
+                let mut cmd = InsertSet::new(TrackOrBusRef::Id(*track), *n);
+                for_insert(&mut cmd, val);
+                Request::Edit(EditCommand::InsertSet(cmd))
             }
         }
     }

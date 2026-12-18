@@ -25,12 +25,16 @@ use egui_phosphor::regular::CARET_RIGHT;
 use egui_phosphor::regular::LINK_SIMPLE;
 use egui_phosphor::regular::LINK_SIMPLE_BREAK;
 use egui_phosphor::regular::WAVE_SINE;
-use serde_json::json;
 use std::time::Instant;
+use vidcut_commands::{
+    KeyPicks, KeyScale, KeyframesAdd, KeyframesPick, KeyframesScale, OneOrMany, PictureCommand,
+    Request,
+};
 use vidcut_project::keyframes::handle_point;
 use vidcut_project::keyframes::value_paired;
 use vidcut_project::model::KeyParam;
 use vidcut_project::model::Keyframe;
+use vidcut_project::time::TimeSpec;
 
 use super::curves::{
     CurveArea, CurvePaint, CurveSpots, Press, dim_at, dim_curve, eval_curve, graphed, has_curve,
@@ -41,11 +45,12 @@ use super::lanes::{
     closest, curve_ends_for, diamond, dot, edge_arrows, lane_items, playhead, pressed_at,
     shown_lane, speed_section_at,
 };
+use super::model::holder_ref;
 use super::model::{
     Axis, CURVE_H, DIMMED, DOT, Drag, GROUP_H, GraphScale, Holder, Kind, Lane, Mark, PAN_W,
     Pending, Plot, RowAct, Scaled, ShapeBox, ShapeFix, Shift, Shown, TRACK_H, TimeMap, Tool,
     ValueMap, fixed, group_at, group_name, group_of, is_cue, lane_name, least_span, shown_value,
-    value_text, zoom_link_body,
+    value_text, zoom_link_request,
 };
 
 impl Workspace {
@@ -271,7 +276,9 @@ impl Workspace {
                 }
             }
             Some(RowAct::Link(on)) => {
-                self.send("picture.set", zoom_link_body(clip, play, on));
+                if let Some(req) = zoom_link_request(clip, play, on) {
+                    self.send_request(req);
+                }
             }
             Some(RowAct::Step(dir)) => {
                 let to = if dir < 0 {
@@ -293,25 +300,31 @@ impl Workspace {
             }
             Some(RowAct::Toggle) => {
                 self.keys.switch_clip(&clip.id);
-                let method = if on_key {
-                    "keyframes.remove"
+                let req = if on_key {
+                    PictureCommand::KeyframesRemove {
+                        target: KeyframesPick {
+                            clips: OneOrMany::One(holder_ref(clip.id)),
+                            param: lane.param,
+                            frames: None,
+                            at: Some(OneOrMany::One(TimeSpec::Frames(play))),
+                        },
+                    }
                 } else {
-                    "keyframes.add"
+                    let mut cmd = KeyframesAdd::new(OneOrMany::One(holder_ref(clip.id)));
+                    cmd.param = lane.param;
+                    cmd.at = Some(TimeSpec::Frames(play));
+                    PictureCommand::KeyframesAdd(cmd)
                 };
-                self.send(
-                    method,
-                    json!({ "clips": [clip.id], "param": lane.param, "at": play }),
-                );
+                self.send_request(Request::Picture(req));
                 if !on_key {
                     self.keys.fresh = Some((lane.param, play, Instant::now()));
                 }
             }
             Some(RowAct::Reset) => {
                 self.keys.switch_clip(&clip.id);
-                self.send(
-                    "keyframes.remove",
-                    json!({ "clips": [clip.id], "param": lane.param }),
-                );
+                let mut target = KeyframesPick::new(OneOrMany::One(holder_ref(clip.id)));
+                target.param = lane.param;
+                self.send_request(Request::Picture(PictureCommand::KeyframesRemove { target }));
             }
             None => {}
         }
@@ -451,10 +464,10 @@ impl Workspace {
             return false;
         }
         self.keys.switch_clip(&clip.id);
-        self.send(
-            "keyframes.add",
-            json!({ "clips": [clip.id], "param": param, "at": t }),
-        );
+        let mut cmd = KeyframesAdd::new(OneOrMany::One(holder_ref(clip.id)));
+        cmd.param = param;
+        cmd.at = Some(TimeSpec::Frames(t));
+        self.send_request(Request::Picture(PictureCommand::KeyframesAdd(cmd)));
         self.keys.fresh = Some((param, t, Instant::now()));
         true
     }
@@ -523,19 +536,25 @@ impl Workspace {
         if s.time.is_none() && s.value.is_none() && s.skew.is_none() {
             return;
         }
-        let mut body =
-            json!({ "clip": clip.id, "keys": [{ "param": s.param, "frames": s.frames }] });
+        let mut cmd = KeyframesScale::new(holder_ref(clip.id));
+        cmd.keys = Some(vec![KeyPicks {
+            param: s.param,
+            frames: Some(OneOrMany::Many(s.frames.clone())),
+        }]);
         if let Some(skew) = s.skew {
-            body["skew"] = json!(skew);
+            cmd.skew = Some(skew);
         } else {
             if let Some((about, by)) = s.time {
-                body["time"] = json!({ "about": about, "by": by });
+                cmd.time = Some(KeyScale { about, by });
             }
             if let Some((about, by)) = s.value {
-                body["value"] = json!({ "about": about, "by": by });
+                cmd.value = Some(KeyScale { about, by });
             }
         }
-        send_parts(self, vec![("keyframes.scale", body)]);
+        send_parts(
+            self,
+            vec![Request::Picture(PictureCommand::KeyframesScale(cmd))],
+        );
         self.keys.shape_box = Some(ShapeBox {
             clip: clip.id,
             param: s.param,

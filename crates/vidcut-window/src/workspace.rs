@@ -792,20 +792,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn send_each(&self, method: &str, commands: Vec<Value>) {
-        match commands.as_slice() {
-            [] => {}
-            [only] => self.send(method, only.clone()),
-            _ => {
-                let commands: Vec<Value> = commands
-                    .into_iter()
-                    .map(|params| json!({ "method": method, "params": params }))
-                    .collect();
-                self.send("apply", json!({ "commands": commands }));
-            }
-        }
-    }
-
     pub(super) fn send(&self, method: &str, params: Value) {
         self.live.request(method, self.linked(method, params));
     }

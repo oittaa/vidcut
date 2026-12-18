@@ -8,26 +8,29 @@ use crate::{dialog, theme};
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText};
 use egui_phosphor::regular::{ARROW_DOWN, ARROW_UP, CARET_LEFT, CARET_RIGHT, TRASH};
-use serde_json::{Value, json};
 use std::time::Instant;
+use vidcut_commands::{
+    ClipRef, EffectChange, MotionFind, NodeChange, PictureCommand, ProjectCommand, Request,
+};
 use vidcut_project::color_spaces::auto_ootf;
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    BlendMode, Border, CellShape, Clip, ClipId, ClipRetime, ColorSpaceTransform, Composition, Ease,
-    Effect, EffectKind, EffectMask, EffectMaskShape, EffectValue, FilmGrain, FindValues,
-    GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GrainComposite, GrainPreset,
-    MosaicBlur, Node, Project, Speed, Subject, ToolType, TransformGamma, TransformGamutMapping,
-    TransformSpace, TransformToneMapping, Vignette, VignetteMode, VignetteShape,
+    BlendMode, Border, CellShape, Clip, ClipId, ClipRetime, ColorSpaceTransform, Composition,
+    Connect, Ease, Effect, EffectKind, EffectMask, EffectMaskShape, EffectValue, FilmGrain,
+    FindValues, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GrainComposite,
+    GrainPreset, MosaicBlur, Node, Project, Speed, Subject, ToolType, TransformGamma,
+    TransformGamutMapping, TransformSpace, TransformToneMapping, Vignette, VignetteMode,
+    VignetteShape,
 };
 
 use super::controls::{
     Act, Chosen, Held, Inspector, KeyClick, KeyMark, Look, Paced, Sound, Tab, Tinted, drag, field,
-    follow_picker, follow_rows, group, key_acts, key_buttons, label, mask_value_json, reset,
-    speed_mark, tinted_diamond,
+    follow_picker, follow_rows, group, key_acts, key_buttons, label, mask_set, reset, speed_mark,
+    tinted_diamond,
 };
 use super::fields::{
-    BLUR_SIZE, Direction, FIND_SAME, FIND_VALUES, Key, border_label, effect_param, effect_put,
+    BLUR_SIZE, Direction, FIND_SAME, FIND_VALUES, Key, border_label, effect_change, effect_put,
     effect_read, effect_usual, preview_effect_value, preview_vignette_color,
 };
 use super::nodes::{numbered, slot_node};
@@ -111,26 +114,27 @@ pub(super) fn knob_axis(
     ui.end_row();
 }
 
+pub(super) fn effect_set(n: usize, f: impl FnOnce(&mut EffectChange)) -> Act {
+    let mut out = EffectChange::default();
+    f(&mut out);
+    Act::EffectSet(n, Box::new(out))
+}
+
 pub(super) fn check(
     ui: &mut egui::Ui,
-    shown: (usize, &str, bool, bool),
-    put: &str,
+    shown: (&str, bool, bool),
+    set: impl Fn(bool) -> Act,
     acts: &mut Vec<Act>,
 ) {
-    check_if(ui, shown, (put, true), acts);
+    check_if(ui, (shown.0, shown.1, shown.2, true), set, acts);
 }
 
 pub(super) fn check_if(
     ui: &mut egui::Ui,
-    (n, name, now, usual): (usize, &str, bool, bool),
-    (put, active): (&str, bool),
+    (name, now, usual, active): (&str, bool, bool, bool),
+    set: impl Fn(bool) -> Act,
     acts: &mut Vec<Act>,
 ) {
-    let set = |on: bool| {
-        let mut params = json!({});
-        params[put] = json!(on);
-        Act::EffectSet(n, params)
-    };
     label(ui, name, now != usual);
     let mut on = now;
     if ui
@@ -152,13 +156,12 @@ pub(super) fn border_row(ui: &mut egui::Ui, n: usize, now: Border, acts: &mut Ve
         .show_ui(ui, |ui| {
             for b in Border::ALL {
                 if ui.selectable_label(b == now, border_label(b)).clicked() && b != now {
-                    acts.push(Act::EffectSet(n, json!({ "border": b })));
+                    acts.push(effect_set(n, |c| c.values.border = Some(b)));
                 }
             }
         });
     if reset(ui, now != Border::default()) {
-        let b = Border::default();
-        acts.push(Act::EffectSet(n, json!({ "border": b })));
+        acts.push(effect_set(n, |c| c.values.border = Some(Border::default())));
     }
     ui.end_row();
 }
@@ -173,10 +176,10 @@ pub(super) fn gaussian_main(
     label(ui, "Split Horizontal and Vertical", g.split);
     let mut split = g.split;
     if ui.checkbox(&mut split, "").clicked() {
-        acts.push(Act::EffectSet(n, json!({ "split": split })));
+        acts.push(effect_set(n, |c| c.values.split = Some(split)));
     }
     if reset(ui, g.split) {
-        acts.push(Act::EffectSet(n, json!({ "split": false })));
+        acts.push(effect_set(n, |c| c.values.split = Some(false)));
     }
     ui.end_row();
     if g.split {
@@ -277,13 +280,14 @@ pub(super) fn mosaic_main(
     dialog::switch(ui, |ui| {
         for s in CellShape::ALL {
             if ui.selectable_label(s == now, cell_label(s)).clicked() && s != now {
-                acts.push(Act::EffectSet(n, json!({ "cell_shape": s })));
+                acts.push(effect_set(n, |c| c.values.cell_shape = Some(s)));
             }
         }
     });
     if reset(ui, now != CellShape::default()) {
-        let s = CellShape::default();
-        acts.push(Act::EffectSet(n, json!({ "cell_shape": s })));
+        acts.push(effect_set(n, |c| {
+            c.values.cell_shape = Some(CellShape::default())
+        }));
     }
     ui.end_row();
     knob(
@@ -317,49 +321,46 @@ pub(super) fn mosaic_folds(
         border_row(ui, n, m.edge(), acts);
         check(
             ui,
-            (n, "Antialias Result", m.antialias, false),
-            "antialias",
+            ("Antialias Result", m.antialias, false),
+            |on| effect_set(n, |c| c.values.antialias = Some(on)),
             acts,
         );
         check(
             ui,
-            (n, "Blur Alpha", m.blurs_alpha(), true),
-            "blur_alpha",
+            ("Blur Alpha", m.blurs_alpha(), true),
+            |on| effect_set(n, |c| c.values.blur_alpha = Some(on)),
             acts,
         );
         check(
             ui,
-            (n, "Whole Cells Only", m.whole_cells, false),
-            "whole_cells",
+            ("Whole Cells Only", m.whole_cells, false),
+            |on| effect_set(n, |c| c.values.whole_cells = Some(on)),
             acts,
         );
     });
 }
 
-pub(super) fn choice_row<T: Copy + PartialEq + serde::Serialize>(
+pub(super) fn choice_row<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     row: (usize, &str, &str),
     values: (T, T),
     (all, text): (&[T], fn(T) -> &'static str),
+    set: impl Fn(T) -> Act,
     acts: &mut Vec<Act>,
 ) {
-    grouped_choice_row(ui, row, values, (all, text, |_| false), acts);
+    grouped_choice_row(ui, row, values, (all, text, |_| false), set, acts);
 }
 
 pub(super) type Grouped<'a, T> = (&'a [T], fn(T) -> &'static str, fn(T) -> bool);
 
-pub(super) fn grouped_choice_row<T: Copy + PartialEq + serde::Serialize>(
+pub(super) fn grouped_choice_row<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     (n, name, put): (usize, &str, &str),
     (now, usual): (T, T),
     (all, text, opens): Grouped<T>,
+    set: impl Fn(T) -> Act,
     acts: &mut Vec<Act>,
 ) {
-    let set = |v: T| {
-        let mut params = json!({});
-        params[put] = json!(v);
-        Act::EffectSet(n, params)
-    };
     label(ui, name, now != usual);
     egui::ComboBox::from_id_salt(("inspector-effect-choice", n, put))
         .selected_text(text(now))
@@ -414,6 +415,7 @@ pub(super) fn glow_main(
         (n, "Select Output", "output"),
         (g.shows(), GlowOutput::default()),
         (&GlowOutput::ALL, glow_output_label),
+        |v| effect_set(n, |c| c.values.output = Some(v)),
         acts,
     );
     choice_row(
@@ -421,6 +423,7 @@ pub(super) fn glow_main(
         (n, "Input Alpha", "input_alpha"),
         (g.alpha(), GlowAlpha::default()),
         (&GlowAlpha::ALL, glow_alpha_label),
+        |v| effect_set(n, |c| c.values.input_alpha = Some(v)),
         acts,
     );
     knob(
@@ -479,8 +482,8 @@ pub(super) fn glow_folds(
     fold(ui, (n, "Secondary Glow"), |ui| {
         check(
             ui,
-            (n, "Add Secondary Glow", g.secondary, false),
-            "secondary",
+            ("Add Secondary Glow", g.secondary, false),
+            |on| effect_set(n, |c| c.values.secondary = Some(on)),
             acts,
         );
         knob(sheet_id, ui, i, (n, V::SecondaryGain, "Gain"), e, acts);
@@ -496,8 +499,8 @@ pub(super) fn glow_folds(
     fold(ui, (n, "Atmosphere"), |ui| {
         check(
             ui,
-            (n, "Add Atmosphere", g.atmosphere, false),
-            "atmosphere",
+            ("Add Atmosphere", g.atmosphere, false),
+            |on| effect_set(n, |c| c.values.atmosphere = Some(on)),
             acts,
         );
         for (v, name) in [
@@ -512,8 +515,8 @@ pub(super) fn glow_folds(
         }
         check(
             ui,
-            (n, "Follow FX Tracker", g.atmosphere_tracked, false),
-            "atmosphere_tracked",
+            ("Follow FX Tracker", g.atmosphere_tracked, false),
+            |on| effect_set(n, |c| c.values.atmosphere_tracked = Some(on)),
             acts,
         );
     });
@@ -523,6 +526,7 @@ pub(super) fn glow_folds(
             (n, "Glow Framing", "framing"),
             (g.frames(), GlowFraming::default()),
             (&GlowFraming::ALL, glow_framing_label),
+            |v| effect_set(n, |c| c.values.framing = Some(v)),
             acts,
         );
         choice_row(
@@ -530,10 +534,16 @@ pub(super) fn glow_folds(
             (n, "Composite Type", "composite_type"),
             (g.over(), BlendMode::Add),
             (&BlendMode::ALL, blend_label),
+            |v| effect_set(n, |c| c.values.composite_type = Some(v)),
             acts,
         );
         knob(sheet_id, ui, i, (n, V::Opacity, "Opacity"), e, acts);
-        check(ui, (n, "Invert Effect", g.invert, false), "invert", acts);
+        check(
+            ui,
+            ("Invert Effect", g.invert, false),
+            |on| effect_set(n, |c| c.values.invert = Some(on)),
+            acts,
+        );
         knob(
             sheet_id,
             ui,
@@ -591,6 +601,7 @@ pub(super) fn grain_main(
         (n, "Film Grain Presets", "preset"),
         (g.preset(), GrainPreset::S1At16),
         (&GrainPreset::ALL, grain_preset_label),
+        |v| effect_set(n, |c| c.values.preset = Some(v)),
         acts,
     );
     choice_row(
@@ -598,6 +609,7 @@ pub(super) fn grain_main(
         (n, "Composite Type", "grain_composite"),
         (g.over(), GrainComposite::default()),
         (&GrainComposite::ALL, grain_composite_label),
+        |v| effect_set(n, |c| c.values.grain_composite = Some(v)),
         acts,
     );
     knob(
@@ -610,11 +622,16 @@ pub(super) fn grain_main(
     );
     check(
         ui,
-        (n, "Grain Only", g.grain_only, false),
-        "grain_only",
+        ("Grain Only", g.grain_only, false),
+        |on| effect_set(n, |c| c.values.grain_only = Some(on)),
         acts,
     );
-    check(ui, (n, "Freeze", g.freeze, false), "freeze", acts);
+    check(
+        ui,
+        ("Freeze", g.freeze, false),
+        |on| effect_set(n, |c| c.values.freeze = Some(on)),
+        acts,
+    );
 }
 
 pub(super) fn grain_folds(
@@ -653,8 +670,8 @@ pub(super) fn grain_folds(
         }
         check(
             ui,
-            (n, "Animate On Every Refresh", g.animate, false),
-            "animate",
+            ("Animate On Every Refresh", g.animate, false),
+            |on| effect_set(n, |c| c.values.animate = Some(on)),
             acts,
         );
     });
@@ -711,7 +728,9 @@ pub(super) fn vignette_center(
         }
     });
     if reset(ui, set) {
-        acts.push(Act::EffectSet(n, json!({ "center": Vignette::MIDDLE })));
+        acts.push(effect_set(n, |c| {
+            c.values.center = Some(Vignette::MIDDLE.to_vec())
+        }));
     }
     ui.end_row();
 }
@@ -734,13 +753,14 @@ pub(super) fn vignette_main(
                 .clicked()
                 && m != mode
             {
-                acts.push(Act::EffectSet(n, json!({ "operating_mode": m })));
+                acts.push(effect_set(n, |c| c.values.operating_mode = Some(m)));
             }
         }
     });
     if reset(ui, mode != VignetteMode::default()) {
-        let m = VignetteMode::default();
-        acts.push(Act::EffectSet(n, json!({ "operating_mode": m })));
+        acts.push(effect_set(n, |c| {
+            c.values.operating_mode = Some(VignetteMode::default())
+        }));
     }
     ui.end_row();
     if advanced {
@@ -752,13 +772,14 @@ pub(super) fn vignette_main(
                 for s in VignetteShape::ALL {
                     let name = vignette_shape_label(s);
                     if ui.selectable_label(s == shape, name).clicked() && s != shape {
-                        acts.push(Act::EffectSet(n, json!({ "border_shape": s })));
+                        acts.push(effect_set(n, |c| c.values.border_shape = Some(s)));
                     }
                 }
             });
         if reset(ui, shape != VignetteShape::default()) {
-            let s = VignetteShape::default();
-            acts.push(Act::EffectSet(n, json!({ "border_shape": s })));
+            acts.push(effect_set(n, |c| {
+                c.values.border_shape = Some(VignetteShape::default())
+            }));
         }
         ui.end_row();
     }
@@ -807,8 +828,9 @@ pub(super) fn vignette_main(
         acts.push(Act::Tint(n, stored, rgb));
     }
     if reset(ui, tinted) {
-        let black = Vignette::BLACK;
-        acts.push(Act::EffectSet(n, json!({ "color": black })));
+        acts.push(effect_set(n, |c| {
+            c.values.color = Some(Vignette::BLACK.to_vec())
+        }));
     }
     ui.end_row();
     if advanced {
@@ -819,13 +841,14 @@ pub(super) fn vignette_main(
             .show_ui(ui, |ui| {
                 for m in BlendMode::ALL {
                     if ui.selectable_label(m == now, blend_label(m)).clicked() && m != now {
-                        acts.push(Act::EffectSet(n, json!({ "composite_type": m })));
+                        acts.push(effect_set(n, |c| c.values.composite_type = Some(m)));
                     }
                 }
             });
         if reset(ui, now != Vignette::MIXING) {
-            let m = Vignette::MIXING;
-            acts.push(Act::EffectSet(n, json!({ "composite_type": m })));
+            acts.push(effect_set(n, |c| {
+                c.values.composite_type = Some(Vignette::MIXING)
+            }));
         }
         ui.end_row();
     }
@@ -864,38 +887,66 @@ pub(super) fn transform_main(
         &TransformGamma::ALL[..],
         TransformGamma::title as fn(_) -> _,
     );
-    let shown = (n, "input_color_space", "Input Color Space");
-    transform_menu(ui, shown, (t.input_space(), spaces), acts);
-    let shown = (n, "input_gamma", "Input Gamma");
-    transform_menu(ui, shown, (t.input_curve(), gammas), acts);
-    let shown = (n, "output_color_space", "Output Color Space");
-    transform_menu(ui, shown, (t.output_space(), spaces), acts);
-    let shown = (n, "output_gamma", "Output Gamma");
-    transform_menu(ui, shown, (t.output_curve(), gammas), acts);
+    transform_menu(
+        ui,
+        (n, "input_color_space", "Input Color Space"),
+        (t.input_space(), spaces),
+        |v| effect_set(n, |c| c.values.input_color_space = Some(v)),
+        acts,
+    );
+    transform_menu(
+        ui,
+        (n, "input_gamma", "Input Gamma"),
+        (t.input_curve(), gammas),
+        |v| effect_set(n, |c| c.values.input_gamma = Some(v)),
+        acts,
+    );
+    transform_menu(
+        ui,
+        (n, "output_color_space", "Output Color Space"),
+        (t.output_space(), spaces),
+        |v| effect_set(n, |c| c.values.output_color_space = Some(v)),
+        acts,
+    );
+    transform_menu(
+        ui,
+        (n, "output_gamma", "Output Gamma"),
+        (t.output_curve(), gammas),
+        |v| effect_set(n, |c| c.values.output_gamma = Some(v)),
+        acts,
+    );
     label(ui, "", false);
     if ui.button("Swap").clicked() {
-        let swapped = json!({
-            "input_color_space": t.output_space(),
-            "input_gamma": t.output_curve(),
-            "output_color_space": t.input_space(),
-            "output_gamma": t.input_curve(),
-            "forward_ootf": t.inverse(),
-            "inverse_ootf": t.forward(),
-        });
-        acts.push(Act::EffectSet(n, swapped));
+        acts.push(effect_set(n, |c| {
+            c.values.input_color_space = Some(t.output_space());
+            c.values.input_gamma = Some(t.output_curve());
+            c.values.output_color_space = Some(t.input_space());
+            c.values.output_gamma = Some(t.input_curve());
+            c.values.forward_ootf = Some(t.inverse());
+            c.values.inverse_ootf = Some(t.forward());
+        }));
     }
     ui.end_row();
     let tones = (
         &TransformToneMapping::ALL[..],
         TransformToneMapping::title as fn(_) -> _,
     );
-    let shown = (n, "tone_mapping", "Tone Mapping Method");
-    transform_menu(ui, shown, (t.tone(), tones), acts);
+    transform_menu(
+        ui,
+        (n, "tone_mapping", "Tone Mapping Method"),
+        (t.tone(), tones),
+        |v| effect_set(n, |c| c.values.tone_mapping = Some(v)),
+        acts,
+    );
     match t.tone() {
         TransformToneMapping::None | TransformToneMapping::Simple => {}
         TransformToneMapping::Clip => {
-            let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
-            check(ui, shown, "custom_max_output", acts);
+            check(
+                ui,
+                ("Use Custom Max. Output", t.custom_max(), false),
+                |on| effect_set(n, |c| c.values.custom_max_output = Some(on)),
+                acts,
+            );
             knob_if(
                 sheet_id,
                 ui,
@@ -908,8 +959,12 @@ pub(super) fn transform_main(
         TransformToneMapping::LuminanceMapping
         | TransformToneMapping::DaVinci
         | TransformToneMapping::SaturationPreserving => {
-            let shown = (n, "Use Custom Max. Input", t.custom_max_in(), false);
-            check(ui, shown, "custom_max_input", acts);
+            check(
+                ui,
+                ("Use Custom Max. Input", t.custom_max_in(), false),
+                |on| effect_set(n, |c| c.values.custom_max_input = Some(on)),
+                acts,
+            );
             knob_if(
                 sheet_id,
                 ui,
@@ -918,8 +973,12 @@ pub(super) fn transform_main(
                 e,
                 acts,
             );
-            let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
-            check(ui, shown, "custom_max_output", acts);
+            check(
+                ui,
+                ("Use Custom Max. Output", t.custom_max(), false),
+                |on| effect_set(n, |c| c.values.custom_max_output = Some(on)),
+                acts,
+            );
             knob_if(
                 sheet_id,
                 ui,
@@ -960,8 +1019,13 @@ pub(super) fn transform_main(
         &TransformGamutMapping::ALL[..],
         TransformGamutMapping::title as fn(_) -> _,
     );
-    let shown = (n, "gamut_mapping", "Gamut Mapping Method");
-    transform_menu(ui, shown, (t.gamut(), maps), acts);
+    transform_menu(
+        ui,
+        (n, "gamut_mapping", "Gamut Mapping Method"),
+        (t.gamut(), maps),
+        |v| effect_set(n, |c| c.values.gamut_mapping = Some(v)),
+        acts,
+    );
     if t.gamut() == TransformGamutMapping::SaturationCompression {
         knob(
             sheet_id,
@@ -994,30 +1058,51 @@ pub(super) fn transform_folds(
         let hdr = in_g.is_hdr() || out_g.is_hdr();
         let ootf_active = !(hdr && t.standard_conversion());
         let (auto_fwd, auto_inv) = auto_ootf(in_g, out_g);
-        let shown = (n, "Apply Forward OOTF", t.forward(), auto_fwd);
-        check_if(ui, shown, ("forward_ootf", ootf_active), acts);
-        let shown = (n, "Apply Inverse OOTF", t.inverse(), auto_inv);
-        check_if(ui, shown, ("inverse_ootf", ootf_active), acts);
-        let shown = (n, "Use White Point Adaptation", t.adapts(), true);
-        check(ui, shown, "white_point_adaptation", acts);
-        let shown = (
-            n,
-            "Use HDR Standard Conversion",
-            t.standard_conversion(),
-            true,
+        check_if(
+            ui,
+            ("Apply Forward OOTF", t.forward(), auto_fwd, ootf_active),
+            |on| effect_set(n, |c| c.values.forward_ootf = Some(on)),
+            acts,
         );
-        check_if(ui, shown, ("hdr_standard_conversion", hdr), acts);
-        let shown = (n, "Use HDR 203 Nits Diffuse White", t.white_203(), true);
-        check_if(ui, shown, ("diffuse_white_203", hdr), acts);
+        check_if(
+            ui,
+            ("Apply Inverse OOTF", t.inverse(), auto_inv, ootf_active),
+            |on| effect_set(n, |c| c.values.inverse_ootf = Some(on)),
+            acts,
+        );
+        check(
+            ui,
+            ("Use White Point Adaptation", t.adapts(), true),
+            |on| effect_set(n, |c| c.values.white_point_adaptation = Some(on)),
+            acts,
+        );
+        check_if(
+            ui,
+            (
+                "Use HDR Standard Conversion",
+                t.standard_conversion(),
+                true,
+                hdr,
+            ),
+            |on| effect_set(n, |c| c.values.hdr_standard_conversion = Some(on)),
+            acts,
+        );
+        check_if(
+            ui,
+            ("Use HDR 203 Nits Diffuse White", t.white_203(), true, hdr),
+            |on| effect_set(n, |c| c.values.diffuse_white_203 = Some(on)),
+            acts,
+        );
     });
 }
 
 pub(super) type Menu<'a, T> = (T, (&'a [T], fn(T) -> &'static str));
 
-pub(super) fn transform_menu<T: Copy + PartialEq + Default + serde::Serialize>(
+pub(super) fn transform_menu<T: Copy + PartialEq + Default>(
     ui: &mut egui::Ui,
     (n, key, text): (usize, &str, &str),
     (now, (all, title)): Menu<'_, T>,
+    set: impl Fn(T) -> Act,
     acts: &mut Vec<Act>,
 ) {
     label(ui, text, now != T::default());
@@ -1026,12 +1111,12 @@ pub(super) fn transform_menu<T: Copy + PartialEq + Default + serde::Serialize>(
         .show_ui(ui, |ui| {
             for &v in all {
                 if ui.selectable_label(v == now, title(v)).clicked() && v != now {
-                    acts.push(Act::EffectSet(n, json!({ key: v })));
+                    acts.push(set(v));
                 }
             }
         });
     if reset(ui, now != T::default()) {
-        acts.push(Act::EffectSet(n, json!({ key: T::default() })));
+        acts.push(set(T::default()));
     }
     ui.end_row();
 }
@@ -1159,38 +1244,17 @@ pub(super) fn boxed(subject: Subject) -> bool {
     subject != Subject::Face
 }
 
-pub(super) fn with_model(method: &str, params: &mut Value) {
-    if matches!(
-        method,
-        "motion.find"
-            | "motion.track"
-            | "edit.close_up"
-            | "picture.reframe"
-            | "multicam.smart_switch"
-            | "grade.mask.click"
-            | "grade.mask.set"
-            | "grade.mask.clear"
-            | "grade.mask.track"
-    ) {
-        params["download"] = json!(true);
-    }
-}
-
-pub(super) fn find_request(clip: &Clip, tracker: &Node, subject: Subject) -> (&'static str, Value) {
-    let mut params = json!({ "clip": clip.id, "node": tracker.name });
+pub(super) fn find_request(clip: &Clip, tracker: &Node, subject: Subject) -> Request {
     let patterns = tracker.tool.tracker().map_or(&[][..], |t| &t.patterns[..]);
-    let paths = patterns.iter().filter_map(|p| p.path.as_ref());
-    if paths.clone().any(|m| m.subject == Some(subject)) {
-        params["replace"] = json!(true);
-    }
-    ("motion.find", params)
+    let mut cmd = MotionFind::new(ClipRef::Id(clip.id), tracker.name.clone());
+    cmd.replace = patterns
+        .iter()
+        .filter_map(|p| p.path.as_ref())
+        .any(|m| m.subject == Some(subject));
+    Request::Picture(PictureCommand::MotionFind(cmd))
 }
 
-pub(super) fn page_blur(
-    clip: &Clip,
-    comp: &Composition,
-    tracker: &Node,
-) -> Option<(&'static str, Value)> {
+pub(super) fn page_blur(clip: &Clip, comp: &Composition, tracker: &Node) -> Option<Request> {
     let t = tracker.tool.tracker()?;
     let followed: Vec<_> = (t.patterns.iter().enumerate())
         .filter_map(|(k, p)| Some((k, p.path.as_ref()?)))
@@ -1210,8 +1274,11 @@ pub(super) fn page_blur(
     };
     let after = comp.out().and_then(|o| o.input.clone());
     let mut last = free(ToolType::MosaicBlur);
-    let add = json!({ "clip": clip.id, "tool": ToolType::MosaicBlur, "after": after });
-    let mut commands = vec![json!({ "method": "comp.add", "params": add })];
+    let mut commands = vec![Request::Picture(PictureCommand::CompAdd {
+        clip: ClipRef::Id(clip.id),
+        tool: ToolType::MosaicBlur,
+        after,
+    })];
     let [width, height] = BLUR_SIZE;
     for (k, path) in followed {
         let shape = match path.subject.is_some_and(boxed) {
@@ -1219,20 +1286,33 @@ pub(super) fn page_blur(
             false => ToolType::Ellipse,
         };
         let mask = free(shape);
-        let add = json!({ "clip": clip.id, "tool": shape, "after": last });
-        let set = json!({
-            "clip": clip.id,
-            "node": mask,
-            "connect": { "tracker": tracker.name, "pattern": k + 1, "size": true },
-            "width": width,
-            "height": height,
-        });
-        commands.push(json!({ "method": "comp.add", "params": add }));
-        commands.push(json!({ "method": "comp.set", "params": set }));
+        commands.push(Request::Picture(PictureCommand::CompAdd {
+            clip: ClipRef::Id(clip.id),
+            tool: shape,
+            after: Some(last),
+        }));
+        commands.push(Request::Picture(PictureCommand::CompSet {
+            clip: ClipRef::Id(clip.id),
+            node: mask.clone(),
+            frame: None,
+            change: Box::new(NodeChange {
+                connect: Some(Some(Connect {
+                    tracker: tracker.name.clone(),
+                    pattern: Some((k + 1) as u32),
+                    output: None,
+                    size: true,
+                })),
+                width: Some(width),
+                height: Some(height),
+                ..Default::default()
+            }),
+        }));
         last = mask;
     }
-    let label = format!("Blur {}", tracker.name);
-    Some(("apply", json!({ "commands": commands, "label": label })))
+    Some(Request::Project(ProjectCommand::Apply {
+        commands,
+        label: Some(format!("Blur {}", tracker.name)),
+    }))
 }
 
 pub(super) fn effect_mask_fold(
@@ -1260,18 +1340,15 @@ pub(super) fn effect_mask_fold(
                         .clicked()
                         && shape != opt
                     {
-                        let val = match opt {
-                            None => Value::Null,
-                            Some(s) => {
-                                let mut m = current.cloned().unwrap_or_else(|| EffectMask::new(s));
-                                m.shape = s;
-                                if s == EffectMaskShape::Polygon && m.points.len() < 3 {
-                                    m.points = EffectMask::POLYGON_DEFAULT.to_vec();
-                                }
-                                mask_value_json(&m)
+                        let val = opt.map(|s| {
+                            let mut m = current.cloned().unwrap_or_else(|| EffectMask::new(s));
+                            m.shape = s;
+                            if s == EffectMaskShape::Polygon && m.points.len() < 3 {
+                                m.points = EffectMask::POLYGON_DEFAULT.to_vec();
                             }
-                        };
-                        acts.push(Act::EffectSet(n, json!({ "mask": val })));
+                            Box::new(mask_set(&m))
+                        });
+                        acts.push(effect_set(n, |c| c.mask = Some(val)));
                     }
                 }
             });
@@ -1358,7 +1435,9 @@ pub(super) fn effect_mask_fold(
             }
         }
         if dirty {
-            acts.push(Act::EffectSet(n, json!({ "mask": mask_value_json(&next) })));
+            acts.push(effect_set(n, |c| {
+                c.mask = Some(Some(Box::new(mask_set(&next))))
+            }));
         }
     });
 }
@@ -1383,7 +1462,7 @@ pub(super) fn effect_block(
         let r = ui.checkbox(&mut on, "");
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "On"));
         if r.clicked() {
-            act = Some(Act::EffectSet(n, json!({ "on": on })));
+            act = Some(effect_set(n, |c| c.on = Some(on)));
         }
         let mut name = RichText::new(e.kind().name()).strong();
         if picked {
@@ -1430,7 +1509,12 @@ pub(super) fn effect_block(
         effect_mask_fold(ui, p, sheet_id, (n, e), acts);
         fold(ui, (n, "Global Blend"), |ui| {
             knob(sheet_id, ui, i, (n, EffectValue::Blend, "Blend"), e, acts);
-            check(ui, (n, "Use Alpha", e.use_alpha, true), "use_alpha", acts);
+            check(
+                ui,
+                ("Use Alpha", e.use_alpha, true),
+                |on| effect_set(n, |c| c.use_alpha = Some(on)),
+                acts,
+            );
         });
     });
     if toggle.clicked() && !toggle.double_clicked() {
@@ -1459,18 +1543,17 @@ pub(super) fn shuffled(was: &[Effect], now: &[Effect]) -> bool {
 pub(crate) enum NodeEffectAct {
     Preview(Box<Effect>),
     CancelPreview,
-    Land(Value),
-    Set(Value),
+    Land(Box<EffectChange>),
+    Set(Box<EffectChange>),
     Key(Option<Ease>),
     Step(i64),
     Reset,
     Remove,
 }
 
-fn node_effect_param(shown: &Effect, v: EffectValue, axis: usize, value: f64) -> Value {
+fn node_effect_param(shown: &Effect, v: EffectValue, axis: usize, value: f64) -> Box<EffectChange> {
     let next = effect_put(shown, (v, axis), value);
-    let (name, val) = effect_param(&next, v);
-    json!({ name: val })
+    Box::new(effect_change(&next, v))
 }
 
 fn vignette_rgb(effect: &Effect) -> Option<[u8; 3]> {
@@ -1528,7 +1611,13 @@ pub(super) fn settle_node_tint(
             } else {
                 t.since = Some(Instant::now());
                 let color = t.to.map(|c| f64::from(c) / 255.0);
-                out.push(NodeEffectAct::Land(json!({ "color": color })));
+                out.push(NodeEffectAct::Land(Box::new(EffectChange {
+                    values: vidcut_commands::KindChange {
+                        color: Some(color.to_vec()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })));
             }
         }
         _ => {}
@@ -1578,7 +1667,10 @@ pub(crate) fn node_effect_controls(
     ui.horizontal(|ui| {
         let mut on = effect.on;
         if ui.checkbox(&mut on, "").clicked() {
-            out.push(NodeEffectAct::Set(json!({ "on": on })));
+            out.push(NodeEffectAct::Set(Box::new(EffectChange {
+                on: Some(on),
+                ..Default::default()
+            })));
         }
         ui.label(RichText::new(effect.kind().name()).strong());
         if can_key {
@@ -1623,8 +1715,8 @@ pub(crate) fn node_effect_controls(
                 );
                 check(
                     ui,
-                    (0, "Use Alpha", shown.use_alpha, true),
-                    "use_alpha",
+                    ("Use Alpha", shown.use_alpha, true),
+                    |on| effect_set(0, |c| c.use_alpha = Some(on)),
                     &mut acts,
                 );
             });

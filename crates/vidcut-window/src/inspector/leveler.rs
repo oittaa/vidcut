@@ -1,8 +1,9 @@
 use eframe::egui::{self, Align, Layout, RichText};
-use serde_json::{Value, json};
+use vidcut_commands::{ClipRef, ClipSet, EditCommand, OneOrMany, Request};
 use vidcut_project::leveler::{OUTPUT_DB, PRESETS, label as preset_label};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, DialogueLeveler, Project};
+use vidcut_project::sound_sets::DialogueLevelerSet;
 
 use crate::inspector::{label, reset, switched_group};
 use crate::number::Number;
@@ -61,7 +62,7 @@ fn rows(
     l: DialogueLeveler,
     clips: &[ClipId],
     drag: &mut Option<GainDrag>,
-) -> Option<Value> {
+) -> Option<DialogueLevelerSet> {
     let mut put = None;
     label(ui, "Mode", false);
     egui::ComboBox::from_id_salt("inspector-leveler-mode")
@@ -70,24 +71,28 @@ fn rows(
             for preset in PRESETS {
                 let picked = ui.selectable_label(l.preset == preset, preset_label(preset));
                 if picked.clicked() && l.preset != preset {
-                    put = Some(json!({ "preset": preset }));
+                    put = Some(DialogueLevelerSet {
+                        preset: Some(preset),
+                        ..DialogueLevelerSet::default()
+                    });
                 }
             }
         });
     ui.end_row();
-    for (name, key, now) in [
-        ("Reduce Loud Dialogue", "reduce_loud", l.reduce_loud),
-        ("Lift Soft Dialogue", "lift_soft", l.lift_soft),
-        (
-            "Reduce Background",
-            "background_reduction",
-            l.background_reduction,
-        ),
+    let set_loud: fn(&mut DialogueLevelerSet, bool) = |s, v| s.reduce_loud = Some(v);
+    let set_soft: fn(&mut DialogueLevelerSet, bool) = |s, v| s.lift_soft = Some(v);
+    let set_bg: fn(&mut DialogueLevelerSet, bool) = |s, v| s.background_reduction = Some(v);
+    for (name, setter, now) in [
+        ("Reduce Loud Dialogue", set_loud, l.reduce_loud),
+        ("Lift Soft Dialogue", set_soft, l.lift_soft),
+        ("Reduce Background", set_bg, l.background_reduction),
     ] {
         label(ui, name, false);
         let mut on = now;
         if ui.checkbox(&mut on, "").clicked() {
-            put = Some(json!({ key: on }));
+            let mut s = DialogueLevelerSet::default();
+            setter(&mut s, on);
+            put = Some(s);
         }
         ui.end_row();
     }
@@ -107,7 +112,10 @@ fn rows(
     );
     if l.reduce_loud && reset(ui, l.output_gain_db != RESET_GAIN_DB) {
         *drag = None;
-        put = Some(json!({ "output_gain_db": RESET_GAIN_DB }));
+        put = Some(DialogueLevelerSet {
+            output_gain_db: Some(RESET_GAIN_DB),
+            ..DialogueLevelerSet::default()
+        });
     }
     if r.changed() {
         *drag = Some(GainDrag {
@@ -119,7 +127,10 @@ fn rows(
         && let Some(d) = drag.take()
         && d.value != l.output_gain_db
     {
-        put = Some(json!({ "output_gain_db": d.value }));
+        put = Some(DialogueLevelerSet {
+            output_gain_db: Some(d.value),
+            ..DialogueLevelerSet::default()
+        });
     }
     ui.end_row();
     put
@@ -142,6 +153,10 @@ impl Workspace {
         let reset_ids = reset_targets(p, sheet_id, clips);
         let changed = !reset_ids.is_empty();
         let count = clips.len();
+        let on_set = |on| DialogueLevelerSet {
+            on: Some(on),
+            ..DialogueLevelerSet::default()
+        };
         let (cleared, put) = match shown {
             Some(l) => {
                 let drag = &mut self.inspector.leveler;
@@ -150,24 +165,26 @@ impl Workspace {
                     switched_group(ui, NAME, Some(true), header(count, changed), |ui| {
                         put = rows(ui, l, clips, drag);
                     });
-                (cleared, flipped.map(|on| json!({ "on": on })).or(put))
+                (cleared, flipped.map(on_set).or(put))
             }
             None => {
                 let (flipped, cleared) = switched_off(ui, count, changed);
-                (cleared, flipped.then(|| json!({ "on": true })))
+                (cleared, flipped.then(|| on_set(true)))
             }
         };
         if cleared {
             self.inspector.leveler = None;
-            self.send(
-                "clip.set",
-                json!({ "clips": reset_ids, "dialogue_leveler": null }),
-            );
+            let mut cmd = ClipSet::new(OneOrMany::Many(
+                reset_ids.into_iter().map(ClipRef::Id).collect(),
+            ));
+            cmd.dialogue_leveler = Some(None);
+            self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
         } else if let Some(change) = put {
-            self.send(
-                "clip.set",
-                json!({ "clips": clips, "dialogue_leveler": change }),
-            );
+            let mut cmd = ClipSet::new(OneOrMany::Many(
+                clips.iter().copied().map(ClipRef::Id).collect(),
+            ));
+            cmd.dialogue_leveler = Some(Some(change));
+            self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
         }
     }
 }
@@ -175,6 +192,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vidcut_project::leveler::switched_on;
     use vidcut_project::model::{ClipAudio, Settings, Track, TrackKind};
 

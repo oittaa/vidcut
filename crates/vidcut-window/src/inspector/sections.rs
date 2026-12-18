@@ -10,24 +10,30 @@ use crate::workspace::{Workspace, dim};
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText};
 use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, ARROW_DOWN, ARROW_UP, TRASH};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::time::Instant;
-use vidcut_commands::GuiPanel;
+use vidcut_commands::{
+    ClipRef, ClipSet, EditCommand, EffectChange, ExportCommand, GeneratorSettings, GuiPanel,
+    HolderRef, KeyframesPick, MediaCommand, MediaSet, OneOrMany, PictureCommand, PluginsAdd,
+    Request, SidecarAction, WindowCommand,
+};
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::{Axis, CENTER};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     Clip, ClipId, ClipResizeFilter, ClipScaling, CompositeMode, DynamicZoom, Ease, EbuLevel,
-    EffectKind, MediaId, Picture, PictureTool, Project, Timed, TrackId, Upscaler,
+    EffectKind, KeyParam, MediaId, Picture, PictureTool, Project, Timed, TrackId, Upscaler,
 };
+use vidcut_project::sound_sets::{AudioPluginSet, CompressorSet, NoiseReductionSet, ReverbSet};
+use vidcut_project::time::TimeSpec;
 
 use super::controls::{
-    Act, Chosen, Finding, FindingAsk, Held, Inspector, KeyClick, Lists, Recolored, Sound, Tab,
-    Tinted, audio_group_mark, color_rows, composite, crop, dynamic_zoom, ebu_level_label,
-    ebu_level_of, field, field_rest, follow_section, gradient_of, group, key_buttons, keyed_look,
-    label, lens_correction, mark, name, scaling, shut_group, transform,
+    Act, Chosen, Finding, FindingAsk, GeneratorColor, Held, Inspector, KeyClick, Lists, Recolored,
+    Sound, Tab, Tinted, audio_group_mark, color_rows, composite, crop, dynamic_zoom,
+    ebu_level_label, ebu_level_of, field, field_rest, follow_section, gradient_of, group,
+    key_buttons, keyed_look, label, lens_correction, mark, name, scaling, shut_group, transform,
 };
-use super::effects::{effects, speed_section, tab_has, tint_bytes, with_model};
+use super::effects::{effects, speed_section, tab_has, tint_bytes};
 use super::fields::{Direction, Key};
 
 pub(super) fn next_audio_track(
@@ -68,7 +74,8 @@ impl Workspace {
             return;
         }
         let mut new_level = None;
-        let stored_of = |param: &str| rows.iter().find(|r| r.param == param).map(|r| r.stored);
+        let stored_of =
+            |param: GeneratorColor| rows.iter().find(|r| r.param == param).map(|r| r.stored);
         let mut held = self.inspector.recolored.take().filter(|r| {
             r.clip == c.id
                 && stored_of(r.param).is_some_and(|stored| {
@@ -139,14 +146,32 @@ impl Workspace {
         if let Some(r) = held.as_mut().filter(|r| r.since.is_none())
             && !ui.input(|i| i.pointer.any_down())
         {
-            let mut params = json!({ "clip": c.id });
-            params[r.param] = json!(vidcut_project::model::hex(r.to));
-            self.send("generators.set", params);
+            let hex = vidcut_project::model::hex(r.to);
+            let mut settings = GeneratorSettings::default();
+            match r.param {
+                GeneratorColor::Color => settings.color = Some(hex),
+                GeneratorColor::UpperLeft => settings.upper_left = Some(hex),
+                GeneratorColor::UpperRight => settings.upper_right = Some(hex),
+                GeneratorColor::LowerLeft => settings.lower_left = Some(hex),
+                GeneratorColor::LowerRight => settings.lower_right = Some(hex),
+            }
+            self.send_request(Request::Picture(PictureCommand::GeneratorsSet {
+                clip: ClipRef::Id(c.id),
+                settings,
+                at: None,
+            }));
             r.since = Some(Instant::now());
         }
         self.inspector.recolored = held;
         if let Some(l) = new_level {
-            self.send("generators.set", json!({ "clip": c.id, "level": l }));
+            self.send_request(Request::Picture(PictureCommand::GeneratorsSet {
+                clip: ClipRef::Id(c.id),
+                settings: GeneratorSettings {
+                    level: Some(l),
+                    ..GeneratorSettings::default()
+                },
+                at: None,
+            }));
         }
     }
 
@@ -189,8 +214,9 @@ impl Workspace {
             pick = Some(None);
         }
         if let Some(path) = pick {
-            let path = path.unwrap_or_default();
-            self.send("media.set", json!({ "media": media, "input_lut": path }));
+            let mut set = MediaSet::new(OneOrMany::Many(media));
+            set.input_lut = Some(path.unwrap_or_default());
+            self.send_request(Request::Media(MediaCommand::MediaSet(set)));
         }
     }
 
@@ -202,7 +228,7 @@ impl Workspace {
 
     pub(crate) fn stop_tracks(&mut self) {
         for id in self.tracks_running() {
-            self.send("jobs.cancel", json!({ "job": id }));
+            self.send_request(Request::Export(ExportCommand::JobsCancel { job: id }));
         }
     }
 
@@ -304,8 +330,21 @@ impl Workspace {
                     self.send_request(*request);
                 }
                 FindingAsk::Json(method, mut params) => {
-                    if download {
-                        with_model(method, &mut params);
+                    if download
+                        && matches!(
+                            method,
+                            "motion.find"
+                                | "motion.track"
+                                | "edit.close_up"
+                                | "picture.reframe"
+                                | "multicam.smart_switch"
+                                | "grade.mask.click"
+                                | "grade.mask.set"
+                                | "grade.mask.clear"
+                                | "grade.mask.track"
+                        )
+                    {
+                        params["download"] = Value::Bool(true);
                     }
                     self.send(method, params);
                 }
@@ -334,7 +373,7 @@ impl Workspace {
         let Some(now) = media.first().and_then(|&id| p.media(id)).map(|m| m.upscale) else {
             return;
         };
-        let mut put = None;
+        let mut put: Option<MediaSet> = None;
         let header = |ui: &mut egui::Ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_enabled(!now.is_off(), egui::Button::new("Reset"))
@@ -349,7 +388,9 @@ impl Workspace {
             dialog::switch(ui, |ui| {
                 for (value, text) in [(false, "Off"), (true, "On")] {
                     if ui.selectable_label(on == value, text).clicked() && on != value {
-                        put = Some(json!({ "upscale": value }));
+                        let mut s = MediaSet::new(OneOrMany::Many(Vec::new()));
+                        s.upscale = Some(value);
+                        put = Some(s);
                     }
                 }
             });
@@ -366,7 +407,9 @@ impl Workspace {
                                 .selectable_label(now.upscaler == upscaler, text(upscaler, l))
                                 .clicked()
                             {
-                                put = Some(json!({ "upscaler": upscaler }));
+                                let mut s = MediaSet::new(OneOrMany::Many(Vec::new()));
+                                s.upscaler = Some(upscaler);
+                                put = Some(s);
                             }
                         }
                     });
@@ -393,16 +436,20 @@ impl Workspace {
                         .selectable_label(now.sharpness == sharpness, text)
                         .clicked()
                     {
-                        put = Some(json!({ "sharpness": sharpness }));
+                        let mut s = MediaSet::new(OneOrMany::Many(Vec::new()));
+                        s.sharpness = Some(sharpness);
+                        put = Some(s);
                     }
                 }
             });
         });
         if cleared {
-            put = Some(json!({ "upscale": false }));
+            let mut s = MediaSet::new(OneOrMany::Many(Vec::new()));
+            s.upscale = Some(false);
+            put = Some(s);
         }
-        if let Some(params) = put {
-            self.set_upscale(sheet_id, &media, params);
+        if let Some(set) = put {
+            self.set_upscale_request(sheet_id, &media, set);
         }
     }
 
@@ -586,18 +633,17 @@ impl Workspace {
             .map(|a| a.plugins.clone())
             .unwrap_or_default();
         let plugin_groups = self.sound.plugins_by_category();
-        let mut plugin_req: Option<(&'static str, Value)> = None;
+        let mut plugin_req: Option<Request> = None;
         let mut open_plugin_idx: Option<usize> = None;
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Audio Plugins").strong());
             ui.menu_button("Add…", |ui| {
                 crate::sound::plugin_window::plugin_category_menu(ui, &plugin_groups, |info| {
-                    let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
-                    plugin_req = Some((
-                        "plugins.add",
-                        json!({ "clips": ids, "plugin": info.id, "format": info.format }),
-                    ));
+                    let ids: Vec<ClipRef> = sounds.iter().map(|s| ClipRef::Id(s.id)).collect();
+                    let mut cmd = PluginsAdd::new(OneOrMany::Many(ids), info.id.clone());
+                    cmd.format = Some(info.format);
+                    plugin_req = Some(Request::Picture(PictureCommand::PluginsAdd(cmd)));
                 });
             });
         });
@@ -606,20 +652,25 @@ impl Workspace {
             ui.horizontal(|ui| {
                 let mut on = plug.on;
                 if ui.checkbox(&mut on, "").clicked() {
-                    plugin_req = Some((
-                        "plugins.set",
-                        json!({ "clip": first_id, "plugin": idx, "on": on }),
-                    ));
+                    plugin_req = Some(Request::Picture(PictureCommand::PluginsSet {
+                        clip: ClipRef::Id(first_id),
+                        plugin: idx,
+                        change: Box::new(AudioPluginSet {
+                            on: Some(on),
+                            ..AudioPluginSet::default()
+                        }),
+                    }));
                 }
                 ui.add(egui::Label::new(plug.display_name()).truncate());
                 if ui.small_button("Controls").clicked() {
                     open_plugin_idx = Some(idx);
                 }
                 if idx > 0 && ui.small_button(ARROW_UP).on_hover_text("Move Up").clicked() {
-                    plugin_req = Some((
-                        "plugins.move",
-                        json!({ "clip": first_id, "plugin": idx, "to": idx - 1 }),
-                    ));
+                    plugin_req = Some(Request::Picture(PictureCommand::PluginsMove {
+                        clip: ClipRef::Id(first_id),
+                        plugin: idx,
+                        to: idx - 1,
+                    }));
                 }
                 if idx + 1 < total_plugins
                     && ui
@@ -627,27 +678,32 @@ impl Workspace {
                         .on_hover_text("Move Down")
                         .clicked()
                 {
-                    plugin_req = Some((
-                        "plugins.move",
-                        json!({ "clip": first_id, "plugin": idx, "to": idx + 1 }),
-                    ));
+                    plugin_req = Some(Request::Picture(PictureCommand::PluginsMove {
+                        clip: ClipRef::Id(first_id),
+                        plugin: idx,
+                        to: idx + 1,
+                    }));
                 }
                 if ui
                     .small_button(ARROW_COUNTER_CLOCKWISE)
                     .on_hover_text("Reset")
                     .clicked()
                 {
-                    plugin_req =
-                        Some(("plugins.reset", json!({ "clip": first_id, "plugin": idx })));
+                    plugin_req = Some(Request::Picture(PictureCommand::PluginsReset {
+                        clip: ClipRef::Id(first_id),
+                        plugin: idx,
+                    }));
                 }
                 if ui.small_button(TRASH).on_hover_text("Delete").clicked() {
-                    plugin_req =
-                        Some(("plugins.remove", json!({ "clip": first_id, "plugin": idx })));
+                    plugin_req = Some(Request::Picture(PictureCommand::PluginsRemove {
+                        clip: ClipRef::Id(first_id),
+                        plugin: idx,
+                    }));
                 }
             });
         }
-        if let Some((method, params)) = plugin_req {
-            self.send(method, params);
+        if let Some(req) = plugin_req {
+            self.send_request(req);
         }
         if let Some(idx) = open_plugin_idx {
             let _ = self.open_clip_plugin(first_id, idx, None);
@@ -699,24 +755,37 @@ impl Workspace {
                 .is_some_and(|h| h.field == f && h.owner == owner)
         };
         match act {
-            Act::NodeReset | Act::NodeActive | Act::ViewOn(_) | Act::Element(_) => {}
+            Act::NodeReset
+            | Act::NodeSet(..)
+            | Act::NodeActive
+            | Act::ViewOn(_)
+            | Act::Element(_) => {}
             Act::Denoise(on) => {
-                let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
-                self.send(
-                    "clip.set",
-                    json!({ "clips": ids, "noise_reduction": { "on": on } }),
-                );
+                let clips = OneOrMany::Many(sounds.iter().map(|s| ClipRef::Id(s.id)).collect());
+                let mut cmd = ClipSet::new(clips);
+                cmd.noise_reduction = Some(Some(NoiseReductionSet {
+                    on: Some(on),
+                    ..NoiseReductionSet::default()
+                }));
+                self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
             }
             Act::Reverb(on) => {
-                let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
-                self.send("clip.set", json!({ "clips": ids, "reverb": { "on": on } }));
+                let clips = OneOrMany::Many(sounds.iter().map(|s| ClipRef::Id(s.id)).collect());
+                let mut cmd = ClipSet::new(clips);
+                cmd.reverb = Some(Some(ReverbSet {
+                    on: Some(on),
+                    ..ReverbSet::default()
+                }));
+                self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
             }
             Act::Compress(on) => {
-                let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
-                self.send(
-                    "clip.set",
-                    json!({ "clips": ids, "compressor": { "on": on } }),
-                );
+                let clips = OneOrMany::Many(sounds.iter().map(|s| ClipRef::Id(s.id)).collect());
+                let mut cmd = ClipSet::new(clips);
+                cmd.compressor = Some(Some(CompressorSet {
+                    on: Some(on),
+                    ..CompressorSet::default()
+                }));
+                self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
             }
             Act::Hold(owner, field, value) => {
                 self.inspector.held = Some(Held {
@@ -901,27 +970,35 @@ impl Workspace {
             Act::AnalyzeLens(ids) => {
                 if !ids.is_empty() {
                     let at = self.snap.timeline.position;
-                    self.send("picture.analyze_lens", json!({ "clips": ids, "at": at }));
+                    let clips = OneOrMany::Many(ids.into_iter().map(ClipRef::Id).collect());
+                    self.send_request(Request::Picture(PictureCommand::PictureAnalyzeLens {
+                        clips,
+                        at: Some(TimeSpec::Frames(at)),
+                    }));
                 }
             }
             Act::PanOn(on) => {
-                let ids: Vec<ClipId> = sounds
+                let ids: Vec<ClipRef> = sounds
                     .iter()
                     .filter(|s| s.pan_on != on)
-                    .map(|s| s.id)
+                    .map(|s| ClipRef::Id(s.id))
                     .collect();
                 if !ids.is_empty() {
-                    self.send("clip.set", json!({ "clips": ids, "pan_on": on }));
+                    let mut cmd = ClipSet::new(OneOrMany::Many(ids));
+                    cmd.pan_on = Some(on);
+                    self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
                 }
             }
             Act::Mute(on) => {
-                let ids: Vec<ClipId> = sounds
+                let ids: Vec<ClipRef> = sounds
                     .iter()
                     .filter(|s| s.muted != on)
-                    .map(|s| s.id)
+                    .map(|s| ClipRef::Id(s.id))
                     .collect();
                 if !ids.is_empty() {
-                    self.send("clip.set", json!({ "clips": ids, "muted": on }));
+                    let mut cmd = ClipSet::new(OneOrMany::Many(ids));
+                    cmd.muted = Some(on);
+                    self.send_request(Request::Edit(EditCommand::ClipSet(cmd)));
                 }
             }
             Act::Step(key, dir) => self.step_key(sheet_id, key, dir, (chosen, sounds, paced)),
@@ -929,7 +1006,7 @@ impl Workspace {
             Act::KeyEase(key, ease) => self.ease_key(sheet_id, key, ease, chosen, sounds),
             Act::ResetChannel(field) => self.reset_channel(field, chosen),
             Act::ResetCenter(axis) => self.reset_center(sheet_id, axis, chosen),
-            Act::EffectSet(n, params) => self.send_effect("effects.set", chosen, n, params),
+            Act::EffectSet(n, change) => self.send_effect_set(chosen, n, *change),
             Act::EffectStep(n, dir) => self.step_effect(sheet_id, n, dir, chosen),
             Act::EffectKey(n, ease) => self.key_effect(n, ease, chosen),
             Act::GroupStep(tool, dir) => self.step_group(sheet_id, tool, dir, chosen),
@@ -937,10 +1014,30 @@ impl Workspace {
             Act::AudioGroupStep(dir) => self.step_audio_group(sheet_id, dir, sounds),
             Act::AudioGroupKey(ease) => self.key_audio_group(sheet_id, ease, sounds),
             Act::AudioGroupReset => self.reset_audio_group(sounds),
-            Act::EffectReset(n) => self.send_effect("effects.reset", chosen, n, json!({})),
-            Act::EffectRemove(n) => self.send_effect("effects.remove", chosen, n, json!({})),
+            Act::EffectReset(n) => {
+                if let Some(c) = chosen.first() {
+                    self.send_request(Request::Picture(PictureCommand::EffectsReset {
+                        clip: ClipRef::Id(c.id),
+                        effect: n,
+                    }));
+                }
+            }
+            Act::EffectRemove(n) => {
+                if let Some(c) = chosen.first() {
+                    self.send_request(Request::Picture(PictureCommand::EffectsRemove {
+                        clip: ClipRef::Id(c.id),
+                        effect: n,
+                    }));
+                }
+            }
             Act::EffectMove(n, to) => {
-                self.send_effect("effects.move", chosen, n, json!({ "to": to }));
+                if let Some(c) = chosen.first() {
+                    self.send_request(Request::Picture(PictureCommand::EffectsMove {
+                        clip: ClipRef::Id(c.id),
+                        effect: n,
+                        to,
+                    }));
+                }
             }
             Act::EffectOpen(n) => {
                 let i = &mut self.inspector;
@@ -973,19 +1070,28 @@ impl Workspace {
                     }
                     return;
                 }
-                let ids: Vec<ClipId> = sounds.iter().map(|s| s.id).collect();
-                let commands = if is_pan {
-                    json!([
-                        { "method": "keyframes.remove", "params": { "clips": keyed, "param": "pan" } },
-                        { "method": "clip.set", "params": { "clips": ids, "pan": 0.0 } },
-                    ])
+                let clips = OneOrMany::Many(sounds.iter().map(|s| ClipRef::Id(s.id)).collect());
+                let holders = OneOrMany::Many(
+                    keyed
+                        .into_iter()
+                        .map(|id| HolderRef::Clip(ClipRef::Id(id)))
+                        .collect(),
+                );
+                let mut target = KeyframesPick::new(holders);
+                let mut set = ClipSet::new(clips);
+                if is_pan {
+                    target.param = KeyParam::Pan;
+                    set.pan = Some(0.0);
                 } else {
-                    json!([
-                        { "method": "keyframes.remove", "params": { "clips": keyed } },
-                        { "method": "clip.set", "params": { "clips": ids, "gain_db": 0.0 } },
-                    ])
-                };
-                self.send("apply", json!({ "commands": commands }));
+                    set.gain_db = Some(0.0);
+                }
+                self.send_requests(
+                    vec![
+                        Request::Picture(PictureCommand::KeyframesRemove { target }),
+                        Request::Edit(EditCommand::ClipSet(set)),
+                    ],
+                    None,
+                );
             }
         }
     }
@@ -1014,7 +1120,9 @@ impl Workspace {
                 t.since = Some(Instant::now());
                 let (n, to) = (t.effect, t.to);
                 let color = to.map(|c| f64::from(c) / 255.0);
-                self.send_effect("effects.set", chosen, n, json!({ "color": color }));
+                let mut change = EffectChange::default();
+                change.values.color = Some(color.to_vec());
+                self.send_effect_set(chosen, n, change);
             }
             _ => {}
         }
@@ -1243,13 +1351,10 @@ impl Workspace {
                         })
                         .clicked()
                     {
-                        self.send(
-                            "gui.inspector.pin",
-                            json!({
-                                "clip": (!pinned).then_some(first.id),
-                                "pinned": !pinned,
-                            }),
-                        );
+                        self.send_request(Request::Window(WindowCommand::GuiInspectorPin {
+                            clip: (!pinned).then_some(ClipRef::Id(first.id)),
+                            pinned: Some(!pinned),
+                        }));
                     }
                     if chosen.len() > 1 {
                         ui.label(dim(format!("{} clips selected", chosen.len())));
@@ -1404,20 +1509,28 @@ impl Workspace {
                     true,
                 );
             });
+        let refs: Vec<ClipRef> = ids.iter().copied().map(ClipRef::Id).collect();
         if action.reset {
-            self.send("raw.reset", json!({ "clips": ids }));
+            self.send_request(Request::Media(MediaCommand::RawReset {
+                clips: Some(OneOrMany::Many(refs)),
+            }));
         } else if let Some(raw) = action.changed {
-            let mut params = serde_json::to_value(&raw).unwrap_or_else(|_| json!({}));
-            if let Some(obj) = params.as_object_mut() {
-                obj.insert("clips".into(), json!(ids));
-            }
-            self.send("raw.set", params);
+            self.send_request(Request::Media(MediaCommand::RawSet {
+                clips: Some(OneOrMany::Many(refs)),
+                raw: Box::new(raw),
+            }));
         }
         if action.save_sidecar {
-            self.send("raw.sidecar", json!({ "clip": id, "action": "save" }));
+            self.send_request(Request::Media(MediaCommand::RawSidecar {
+                clip: Some(ClipRef::Id(id)),
+                action: SidecarAction::Save,
+            }));
         }
         if action.reload_sidecar {
-            self.send("raw.sidecar", json!({ "clip": id, "action": "reload" }));
+            self.send_request(Request::Media(MediaCommand::RawSidecar {
+                clip: Some(ClipRef::Id(id)),
+                action: SidecarAction::Reload,
+            }));
         }
     }
 }

@@ -2,12 +2,12 @@ use std::ops::RangeInclusive;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
-use serde_json::json;
 use vidcut_project::model::{ClipId, Reverb};
 use vidcut_project::reverb::{
     self, BRIGHTNESS, DISTANCE_M, DRY_WET, HIGH_FREQ_HZ, LEVEL_DB, LEVEL_OFF, LOW_FREQ_HZ,
     MODULATION, PRE_DELAY_MS, REVERB_TIME_MS, ROOM_HEIGHT_M, ROOM_LENGTH_M, ROOM_WIDTH_M, TONE_DB,
 };
+use vidcut_project::sound_sets::ReverbSet;
 
 use crate::dialog;
 use crate::number::Number;
@@ -213,10 +213,31 @@ impl Workspace {
             self.sound.copy_effect(CopiedEffect::Reverb(d.settings));
         }
         if apply {
-            let p = self.project_shared();
-            let tracks = p.as_deref().map(|p| p.tracks(sheet_id));
-            let (method, params) = d.applies.request(tracks, "reverb", json!(d.settings));
-            self.send(method, params);
+            let r = &d.settings;
+            let set = ReverbSet {
+                on: Some(r.on),
+                room_height_m: Some(r.room_height_m),
+                room_length_m: Some(r.room_length_m),
+                room_width_m: Some(r.room_width_m),
+                pre_delay_ms: Some(r.pre_delay_ms),
+                reverb_time_ms: Some(r.reverb_time_ms),
+                distance_m: Some(r.distance_m),
+                brightness: Some(r.brightness),
+                modulation: Some(r.modulation),
+                early_low_freq_hz: Some(r.early_low_freq_hz),
+                early_high_freq_hz: Some(r.early_high_freq_hz),
+                early_low_gain_db: Some(r.early_low_gain_db),
+                early_high_gain_db: Some(r.early_high_gain_db),
+                late_low_freq_hz: Some(r.late_low_freq_hz),
+                late_high_freq_hz: Some(r.late_high_freq_hz),
+                late_low_gain_db: Some(r.late_low_gain_db),
+                late_high_gain_db: Some(r.late_high_gain_db),
+                dry_wet: Some(r.dry_wet),
+                direct_db: Some(r.direct_db),
+                early_db: Some(r.early_db),
+                late_db: Some(r.late_db),
+            };
+            self.send_request(d.applies.reverb(set));
         }
         if open && !done && !apply {
             self.inspector.reverb = Some(d);
