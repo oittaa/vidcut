@@ -2,12 +2,13 @@ use std::time::Instant;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
-use serde_json::json;
+use vidcut_commands::{ClipRef, EffectChange, KindChange, PictureCommand, Request};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::model::{
     Clip, ClipId, Effect, EffectValue, Picture, Project, Timed, TrackKind,
 };
 use vidcut_project::place::OnFrame;
+use vidcut_project::time::TimeSpec;
 
 use crate::bridge::ask;
 use crate::timeline::tools::landing;
@@ -146,12 +147,28 @@ impl Workspace {
         let Some(e) = h.now.effects.get(h.effect).filter(|_| h.now != h.start) else {
             return;
         };
-        let mut params = json!({ "clip": h.clip, "effect": h.effect });
-        params[h.value.name()] = json!(e.point_at(h.value, h.frame as f64));
-        if h.start.effects.get(h.effect).is_some_and(Effect::has_keys) {
-            params["at"] = json!(self.snap.timeline.position);
+        let point = e.point_at(h.value, h.frame as f64).to_vec();
+        let mut values = KindChange::default();
+        match h.value {
+            EffectValue::Position => values.position = Some(point),
+            EffectValue::Center => values.center = Some(point),
+            _ => return,
         }
-        self.send("effects.set", params);
+        let at = h
+            .start
+            .effects
+            .get(h.effect)
+            .is_some_and(Effect::has_keys)
+            .then_some(TimeSpec::Frames(self.snap.timeline.position));
+        self.send_request(Request::Picture(PictureCommand::EffectsSet {
+            clip: ClipRef::Id(h.clip),
+            effect: h.effect,
+            at,
+            change: Box::new(EffectChange {
+                values,
+                ..Default::default()
+            }),
+        }));
         self.viewer.picture_grab.effect.landing = Some((h.clip, h.now, Instant::now(), h.start));
     }
 
@@ -254,6 +271,7 @@ impl crate::viewer::ViewerUi {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use vidcut_project::model::{
         EffectKind, EffectType, MosaicBlur, NextIds, Settings, Track, Vignette, VignetteMode,
     };

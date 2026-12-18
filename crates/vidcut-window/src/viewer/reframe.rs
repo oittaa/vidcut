@@ -1,10 +1,11 @@
 use crate::bridge::Model;
 use eframe::egui::{self, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
-use serde_json::{Value, json};
+use vidcut_commands::{ClipRef, OneOrMany, PictureCommand, PictureReframe, Request};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, FindModel, Project, Subject};
 use vidcut_project::motion::Reframed;
 use vidcut_project::speech::{ReframeBox, ReframeMode};
+use vidcut_project::time::TimeSpec;
 
 use crate::inspector::{label, switched_group};
 use crate::number::Number;
@@ -65,21 +66,21 @@ impl Default for Reframing {
 }
 
 impl Reframing {
-    fn params(&self, clips: &[ClipId], at: i64) -> Value {
-        let mut params = json!({ "clips": clips });
-        if self.mode != ReframeMode::Auto {
-            params["mode"] = json!(self.mode);
-        }
-        if self.pointed(clips.len()) {
-            params["reference"] = json!(self.area);
-            params["at"] = json!(at);
-        } else if let Some(subject) = self.subject {
-            params["subject"] = json!(subject);
+    fn request(&self, clips: &[ClipId], at: i64) -> Request {
+        let pointed = self.pointed(clips.len());
+        let clips = OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect());
+        let mut params = PictureReframe::new(clips);
+        params.mode = self.mode;
+        if pointed {
+            params.reference = Some(self.area);
+            params.at = Some(TimeSpec::Frames(at));
+        } else {
+            params.subject = self.subject;
         }
         if self.smooth != Reframed::USUAL_SMOOTH {
-            params["smooth"] = json!(self.smooth);
+            params.smooth = Some(self.smooth);
         }
-        params
+        Request::Picture(PictureCommand::PictureReframe(params))
     }
 
     fn pointed(&self, clips: usize) -> bool {
@@ -216,13 +217,13 @@ impl Workspace {
         }
         if go {
             let at = self.snap.timeline.position;
-            let ask = ("picture.reframe", r.params(&clips, at));
+            let ask = r.request(&clips, at);
             let wanted = match (r.pointed(clips.len()), r.subject) {
                 (true, _) => Model::Tracker,
                 (false, Some(subject)) => Model::Finder(subject, FindModel::Fast),
                 (false, None) => Model::Salience,
             };
-            self.ask(vec![ask], wanted);
+            self.ask_request(vec![ask], wanted);
         }
     }
 

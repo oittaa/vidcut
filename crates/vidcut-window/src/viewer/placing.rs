@@ -1,15 +1,19 @@
 use std::time::{Duration, Instant};
-use vidcut_commands::{DynamicZoomSet, GuiPanel, OneOrMany, Page, PictureChange, ZoomBoxSet};
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
-use serde_json::{Value, json};
+use vidcut_commands::{
+    ClipRef, ColorCommand, DynamicZoomSet, GradeChange, GradeClear, GradeGroupTarget, GradeSet,
+    GradeTargets, GuiPanel, HolderRef, KeyframesPick, KeyframesSet, OneOrMany, Page, PathFollowSet,
+    PictureChange, PictureCommand, Request, SelectionSet, TimelineCommand, ZoomBoxSet,
+};
 use vidcut_project::keyframes::PictureValue;
 use vidcut_project::model::{
-    AutoColor, Clip, ClipId, CompositeMode, DynamicZoom, Ease, Handle, Keyframe, Picture,
-    PictureTool, Project, Timed, TrackKind, ZoomBox,
+    AutoColor, Clip, ClipId, CompositeMode, DynamicZoom, Ease, Handle, KeyParam, KeyValue,
+    Keyframe, Picture, PictureTool, Project, Timed, TrackKind, ZoomBox,
 };
 use vidcut_project::place::{Level, anchored, apply};
+use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::Action;
 
 use crate::bridge::{self, Place};
@@ -17,7 +21,7 @@ use crate::color::window_overlay::Framing;
 use crate::timeline::tools::landing;
 use crate::workspace::Workspace;
 use vidcut_project::lookup::grade::GradeOf;
-use vidcut_project::lookup::picture::{has_picture, takes_effects, zoom_shown};
+use vidcut_project::lookup::picture::{has_picture, takes_effects};
 
 const GRAB: f32 = 6.0;
 const SNAP: f32 = 8.0;
@@ -868,15 +872,17 @@ impl Workspace {
     }
 
     fn land_picture(&mut self, sheet_id: &SheetId, clip: ClipId, from: &Picture, to: &Picture) {
-        if let Some(mut params) = changed(clip, from, to) {
+        if let Some(change) = picture_change(from, to) {
             let keyed = self
                 .project()
                 .and_then(|p| p.clip(sheet_id, clip))
                 .and_then(|c| c.picture.as_ref().filter(|pic| pic.is_keyed()).map(|_| ()));
-            if keyed.is_some() {
-                params["at"] = json!(self.snap.timeline.position);
-            }
-            self.send("picture.set", params);
+            let at = keyed.map(|()| TimeSpec::Frames(self.snap.timeline.position));
+            self.send_request(Request::Picture(PictureCommand::PictureSet {
+                clips: OneOrMany::One(ClipRef::Id(clip)),
+                at,
+                change: Box::new(change),
+            }));
             self.viewer.picture_grab.landing =
                 Some((clip, to.clone(), Instant::now(), from.clone()));
         }
@@ -889,11 +895,16 @@ impl Workspace {
         if held.now == held.start {
             return;
         }
-        let params = json!({
-            "clips": [held.clip], "param": PictureValue::Position.name(),
-            "frames": [frame], "value": value,
-        });
-        self.send("keyframes.set", params);
+        let mut target =
+            KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(held.clip))));
+        target.param = KeyParam::Position;
+        target.frames = Some(OneOrMany::One(frame));
+        self.send_request(Request::Picture(PictureCommand::KeyframesSet(
+            KeyframesSet {
+                value: Some(KeyValue::Pair(value)),
+                ..KeyframesSet::new(target)
+            },
+        )));
         self.viewer.picture_grab.path_landing = Some((
             held.clip,
             held.now.clone(),
@@ -909,12 +920,12 @@ impl Workspace {
         let mut commands = Vec::new();
         for (param, from_keys, to_keys) in [
             (
-                PictureValue::PositionX.name(),
+                KeyParam::PositionX,
                 &held.start.position_keys,
                 &held.now.position_keys,
             ),
             (
-                PictureValue::PositionY.name(),
+                KeyParam::PositionY,
                 &held.start.position_y_keys,
                 &held.now.position_y_keys,
             ),
@@ -925,34 +936,32 @@ impl Workspace {
             ) else {
                 continue;
             };
-            let mut params = json!({
-                "clips": [held.clip], "param": param, "frames": [frame],
-            });
+            let mut target =
+                KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(held.clip))));
+            target.param = param;
+            target.frames = Some(OneOrMany::One(frame));
+            let mut set = KeyframesSet::new(target);
             let mut changed = false;
             if a.in_handle != b.in_handle
                 && let Some(h) = b.in_handle
             {
-                params["in"] = json!(h);
+                set.in_handle = Some(Some(h));
                 changed = true;
             }
             if a.out_handle != b.out_handle
                 && let Some(h) = b.out_handle
             {
-                params["out"] = json!(h);
+                set.out_handle = Some(Some(h));
                 changed = true;
             }
             if changed {
-                commands.push(json!({ "method": "keyframes.set", "params": params }));
+                commands.push(Request::Picture(PictureCommand::KeyframesSet(set)));
             }
         }
-        match commands.len() {
-            0 => return,
-            1 => {
-                let one = commands.remove(0);
-                self.send("keyframes.set", one["params"].clone());
-            }
-            _ => self.send("apply", json!({ "commands": commands })),
+        if commands.is_empty() {
+            return;
         }
+        self.send_requests(commands, None);
         self.viewer.picture_grab.path_landing = Some((
             held.clip,
             held.now.clone(),
@@ -968,26 +977,31 @@ impl Workspace {
         let smoothed = (self.project())
             .and_then(|p| p.clip(sheet_id, clip)?.picture.clone())
             .is_some_and(|pic| pic.smoothed(PictureValue::Position, frame));
-        let param = PictureValue::Position.name();
-        let mut params = json!({ "clips": [clip], "param": param, "frames": [frame] });
-        let mut method = None;
+        let mut target = KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip))));
+        target.param = KeyParam::Position;
+        target.frames = Some(OneOrMany::One(frame));
+        let mut cmd = None;
         if ui.radio(!smoothed, "Linear").clicked() {
-            params["ease"] = json!("linear");
-            method = Some("keyframes.set");
+            cmd = Some(PictureCommand::KeyframesSet(KeyframesSet {
+                ease: Some(Ease::Linear),
+                ..KeyframesSet::new(target.clone())
+            }));
         }
         if ui.radio(smoothed, "Smooth").clicked() {
-            params["smooth"] = json!(true);
-            method = Some("keyframes.set");
+            cmd = Some(PictureCommand::KeyframesSet(KeyframesSet {
+                smooth: true,
+                ..KeyframesSet::new(target.clone())
+            }));
             self.viewer.picture_grab.path_selected = Some((clip, frame));
         }
         if ui.button("Delete Keyframe").clicked() {
-            method = Some("keyframes.remove");
+            cmd = Some(PictureCommand::KeyframesRemove { target });
             if self.viewer.picture_grab.path_selected == Some((clip, frame)) {
                 self.viewer.picture_grab.path_selected = None;
             }
         }
-        if let Some(method) = method {
-            self.send(method, params);
+        if let Some(cmd) = cmd {
+            self.send_request(Request::Picture(cmd));
             self.viewer.picture_grab.path_menu = None;
             ui.close();
         }
@@ -1157,7 +1171,12 @@ impl Workspace {
         if target(&p, sheet_id, &self.snap.selection.clips, at).is_none()
             && let Some(id) = topmost(&p, sheet_id, at)
         {
-            self.send("selection.set", json!({ "clips": [id] }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    clips: Some(OneOrMany::One(ClipRef::Id(id))),
+                    ..Default::default()
+                },
+            )));
         }
     }
 
@@ -1221,52 +1240,62 @@ impl Workspace {
         ui.separator();
         let pic = clip.as_ref().map(|(_, p)| p.clone()).unwrap_or_default();
         let switch = match tool {
-            PictureTool::Transform => Some(("transform_off", pic.transform_off)),
-            PictureTool::Crop => Some(("crop_off", pic.crop_off)),
-            PictureTool::LensCorrection => Some(("lens_correction_off", pic.lens_correction_off)),
+            PictureTool::Transform => Some((0, pic.transform_off)),
+            PictureTool::Crop => Some((1, pic.crop_off)),
+            PictureTool::LensCorrection => Some((2, pic.lens_correction_off)),
             PictureTool::DynamicZoom
             | PictureTool::Composite
             | PictureTool::Composition
             | PictureTool::Stabilization => None,
         };
-        if let Some((key, off)) = switch {
+        if let Some((which, off)) = switch {
             let mut on = !off;
             if ui
                 .add_enabled(found, egui::Checkbox::without_text(&mut on))
                 .clicked()
                 && let Some((id, _)) = &clip
             {
-                let mut params = json!({ "clips": id });
-                params[key] = json!(!on);
+                let mut change = PictureChange::default();
+                match which {
+                    0 => change.transform_off = Some(!on),
+                    1 => change.crop_off = Some(!on),
+                    _ => change.lens_correction_off = Some(!on),
+                }
                 self.end_picture_wheel(sheet_id);
-                self.send("picture.set", params);
+                self.send_request(Request::Picture(PictureCommand::PictureSet {
+                    clips: OneOrMany::One(ClipRef::Id(*id)),
+                    at: None,
+                    change: Box::new(change),
+                }));
             }
         }
         if tool == PictureTool::Transform {
             self.transform_tools(sheet_id, ui, clip.as_ref().map(|(id, _)| *id));
             use egui_phosphor::regular::{FLIP_HORIZONTAL, FLIP_VERTICAL};
-            for (icon, label, key, on) in [
+            for (icon, label, horiz, on) in [
                 (
                     FLIP_HORIZONTAL,
                     "Flip Horizontal",
-                    "flip_horizontal",
+                    true,
                     pic.flip_horizontal,
                 ),
-                (
-                    FLIP_VERTICAL,
-                    "Flip Vertical",
-                    "flip_vertical",
-                    pic.flip_vertical,
-                ),
+                (FLIP_VERTICAL, "Flip Vertical", false, pic.flip_vertical),
             ] {
                 let b = egui::Button::selectable(on, format!("{icon} {label}"));
                 if ui.add_enabled(found, b).clicked()
                     && let Some((id, _)) = &clip
                 {
-                    let mut params = json!({ "clips": id });
-                    params[key] = json!(!on);
+                    let mut change = PictureChange::default();
+                    match horiz {
+                        true => change.flip_horizontal = Some(!on),
+                        false => change.flip_vertical = Some(!on),
+                    }
                     self.end_picture_wheel(sheet_id);
-                    self.send("picture.set", params);
+                    self.send_request(Request::Picture(PictureCommand::PictureSet {
+                        clips: OneOrMany::One(ClipRef::Id(*id)),
+                        at: None,
+                        change: Box::new(change),
+                    }));
                 }
             }
         }
@@ -1278,7 +1307,10 @@ impl Workspace {
         {
             self.end_picture_wheel(sheet_id);
             self.viewer.picture_grab.landing = None;
-            self.send("picture.clear", json!({ "clips": [id], "tool": tool }));
+            self.send_request(Request::Picture(PictureCommand::PictureClear {
+                clips: OneOrMany::One(ClipRef::Id(*id)),
+                tool: Some(tool),
+            }));
         }
     }
 
@@ -1326,26 +1358,51 @@ impl Workspace {
         let mut switch = on;
         let used = kept.is_some();
         let shown = ui.add_enabled(used, egui::Checkbox::without_text(&mut switch));
-        let mut sent = None;
+        let mut cmd = None;
         if shown.clicked() {
-            sent = Some(("grade.set", json!({ "node": 1, "auto_color_on": switch })));
+            cmd = Some(0);
         }
         let run = egui::Button::new("Auto Color");
         if ui.add_enabled(clip.is_some() && on, run).clicked() {
-            sent = Some(("grade.auto_color", json!({ "node": 1, "tool": true })));
+            cmd = Some(1);
         }
         let reset = egui::Button::new("Reset");
         if ui.add_enabled(used && on, reset).clicked() {
-            sent = Some(("grade.clear", json!({ "node": 1, "auto_color": true })));
+            cmd = Some(2);
         }
-        if let (Some((method, mut params)), Some(id)) = (sent, clip) {
-            let key = match method {
-                "grade.auto_color" => "clip",
-                _ => "clips",
+        if let (Some(which), Some(id)) = (cmd, clip) {
+            let clips = GradeTargets {
+                clips: Some(OneOrMany::One(ClipRef::Id(id))),
+                ..Default::default()
             };
-            params[key] = json!(id);
+            let request = match which {
+                0 => Request::Color(ColorCommand::GradeSet(GradeSet {
+                    target: clips,
+                    node: Some(1),
+                    change: Box::new(GradeChange {
+                        auto_color_on: Some(switch),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })),
+                1 => Request::Color(ColorCommand::GradeAutoColor {
+                    target: GradeGroupTarget {
+                        clip: Some(ClipRef::Id(id)),
+                        ..Default::default()
+                    },
+                    node: Some(1),
+                    at: None,
+                    tool: true,
+                }),
+                _ => Request::Color(ColorCommand::GradeClear(GradeClear {
+                    target: clips,
+                    node: Some(1),
+                    auto_color: true,
+                    ..Default::default()
+                })),
+            };
             self.end_picture_wheel(sheet_id);
-            self.send(method, params);
+            self.send_request(request);
         }
     }
 
@@ -1380,10 +1437,14 @@ impl Workspace {
         {
             self.end_picture_wheel(sheet_id);
             self.viewer.picture_grab.landing = None;
-            self.send(
-                "picture.set",
-                json!({ "clips": id, "dynamic_zoom": zoom_shown(&z) }),
-            );
+            self.send_request(Request::Picture(PictureCommand::PictureSet {
+                clips: OneOrMany::One(ClipRef::Id(id)),
+                at: None,
+                change: Box::new(PictureChange {
+                    dynamic_zoom: Some(Some(zoom_set(&z))),
+                    ..Default::default()
+                }),
+            }));
         }
     }
 
@@ -2059,18 +2120,34 @@ fn paint_boxes(painter: &egui::Painter, s: &Shown) {
 }
 
 pub(crate) fn zoom_set(z: &DynamicZoom) -> DynamicZoomSet {
-    let box_set = |b: &ZoomBox| ZoomBoxSet {
+    let zoom_box = |b: ZoomBox| ZoomBoxSet {
         center: Some(b.center),
         size: Some(b.size),
     };
     DynamicZoomSet {
-        start: Some(box_set(&z.start)),
-        end: Some(box_set(&z.end)),
+        start: Some(zoom_box(z.start)),
+        end: Some(zoom_box(z.end)),
         ease: Some(z.ease),
     }
 }
 
-pub(crate) fn picture_change(a: &Picture, b: &Picture) -> Option<PictureChange> {
+pub(crate) fn follow_set(f: &vidcut_project::model::PathFollow) -> PathFollowSet {
+    PathFollowSet {
+        on: Some(f.on),
+        clip: Some(ClipRef::Id(f.clip)),
+        node: Some(f.node.clone()),
+        pattern: Some(f.pattern),
+        position: Some(f.position),
+        scale: Some(f.scale),
+        rotation: Some(f.rotation),
+        relative: Some(f.relative),
+        offset: Some(f.offset),
+        reference: Some(f.reference.map(TimeSpec::Frames)),
+    }
+}
+
+pub(crate) fn picture_change(from: &Picture, to: &Picture) -> Option<PictureChange> {
+    let (a, b) = (from, to);
     let mut c = PictureChange::default();
     if a.dynamic_zoom != b.dynamic_zoom {
         c.dynamic_zoom = Some(b.dynamic_zoom.as_ref().map(zoom_set));
@@ -2145,108 +2222,6 @@ pub(crate) fn picture_change(a: &Picture, b: &Picture) -> Option<PictureChange> 
         c.opacity = Some(b.opaque());
     }
     (c != PictureChange::default()).then_some(c)
-}
-
-pub(crate) fn follow_set(f: &vidcut_project::model::PathFollow) -> vidcut_commands::PathFollowSet {
-    vidcut_commands::PathFollowSet {
-        on: Some(f.on),
-        clip: Some(vidcut_commands::ClipRef::Id(f.clip)),
-        node: Some(f.node.clone()),
-        pattern: Some(f.pattern),
-        position: Some(f.position),
-        scale: Some(f.scale),
-        rotation: Some(f.rotation),
-        relative: Some(f.relative),
-        offset: Some(f.offset),
-        reference: Some(f.reference.map(vidcut_project::time::TimeSpec::Frames)),
-    }
-}
-
-pub(crate) fn follow_json(f: &vidcut_project::model::PathFollow) -> Value {
-    json!({
-        "on": f.on,
-        "clip": f.clip,
-        "node": f.node,
-        "pattern": f.pattern,
-        "position": f.position,
-        "scale": f.scale,
-        "rotation": f.rotation,
-        "relative": f.relative,
-        "offset": f.offset,
-        "reference": f.reference,
-    })
-}
-
-pub(crate) fn changed(clip: ClipId, a: &Picture, b: &Picture) -> Option<Value> {
-    let mut params = json!({ "clips": clip });
-    if a.dynamic_zoom != b.dynamic_zoom {
-        params["dynamic_zoom"] = b.dynamic_zoom.as_ref().map_or(Value::Null, zoom_shown);
-    }
-    if a.place() != b.place() {
-        params["position"] = json!(b.place());
-    }
-    if a.scale() != b.scale() {
-        params["zoom"] = json!(b.scale());
-    }
-    if a.turn() != b.turn() {
-        params["rotation"] = json!(b.turn());
-    }
-    if a.pivot() != b.pivot() {
-        params["anchor"] = json!(b.pivot());
-    }
-    if a.pitch() != b.pitch() {
-        params["pitch"] = json!(b.pitch());
-    }
-    if a.yaw() != b.yaw() {
-        params["yaw"] = json!(b.yaw());
-    }
-    if a.zoom_link != b.zoom_link {
-        params["zoom_link"] = json!(b.zoom_link != Some(false));
-    }
-    if a.flip_horizontal != b.flip_horizontal {
-        params["flip_horizontal"] = json!(b.flip_horizontal);
-    }
-    if a.flip_vertical != b.flip_vertical {
-        params["flip_vertical"] = json!(b.flip_vertical);
-    }
-    if a.transform_off != b.transform_off {
-        params["transform_off"] = json!(b.transform_off);
-    }
-    if a.crop_off != b.crop_off {
-        params["crop_off"] = json!(b.crop_off);
-    }
-    if a.lens_correction_off != b.lens_correction_off {
-        params["lens_correction_off"] = json!(b.lens_correction_off);
-    }
-    if a.mode() != b.mode() {
-        params["composite_mode"] = json!(b.mode());
-    }
-    if a.scaling != b.scaling {
-        params["scaling"] = json!(b.scaling);
-    }
-    if a.resize_filter != b.resize_filter {
-        params["resize_filter"] = json!(b.resize_filter);
-    }
-    if a.follow != b.follow {
-        params["follow"] = b.follow.as_ref().map_or(Value::Null, follow_json);
-    }
-    for (key, x, y) in [
-        ("crop_left", a.crop.left, b.crop.left),
-        ("crop_right", a.crop.right, b.crop.right),
-        ("crop_top", a.crop.top, b.crop.top),
-        ("crop_bottom", a.crop.bottom, b.crop.bottom),
-        ("crop_softness", a.softness(), b.softness()),
-        ("distortion", a.distortion(), b.distortion()),
-        ("opacity", a.opaque(), b.opaque()),
-    ] {
-        if x != y {
-            params[key] = json!(y);
-        }
-    }
-    params
-        .as_object()
-        .is_some_and(|o| o.len() > 1)
-        .then_some(params)
 }
 
 fn pick_path_grip(path: &MotionPath, p: Pos2) -> Option<Hold> {
@@ -2360,6 +2335,7 @@ impl crate::viewer::ViewerUi {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
     use vidcut_project::model::{ClipCache, ClipRetime, NextIds, Settings};
 
     use super::*;

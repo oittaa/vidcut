@@ -1,10 +1,11 @@
 use crate::bridge::{self, Fonts};
 use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, pos2, vec2};
-use serde_json::{Value, json};
 use vidcut_base::lru::Lru;
+use vidcut_commands::{ClipRef, OneOrMany, PictureCommand, Request, TitlesChange};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, Project, Timed, Title, TitleKind, TitlePart, TrackKind};
 use vidcut_project::nesting::Run;
+use vidcut_project::time::TimeSpec;
 
 use crate::inspector::title_text::{Laid, Typing};
 use crate::timeline::tools::landing;
@@ -556,12 +557,12 @@ impl Workspace {
         }
         if resp.drag_stopped()
             && let Some(held) = self.viewer.title_grab.held.take()
-            && let Some(params) = changed(
+            && let Some(request) = changed(
                 &held,
                 self.snap.player(crate::bridge::PlayerId::Timeline).position,
             )
         {
-            self.send("titles.set", params);
+            self.send_request(request);
             self.title_landing(sheet_id, held.clip, &held.now);
             self.inspector.title_placed(held.clip, &held.now);
         }
@@ -789,23 +790,26 @@ impl Workspace {
     }
 }
 
-fn changed(held: &Held, at: i64) -> Option<Value> {
+fn changed(held: &Held, at: i64) -> Option<Request> {
     let (a, b) = (&held.title, &held.now);
-    let mut params = json!({ "clip": held.clip });
+    let mut change = TitlesChange::default();
     if a.position != b.position {
-        params["position"] = json!(b.place());
+        change.position = Some(b.place().to_vec());
     }
     if a.zoom != b.zoom {
-        params["zoom"] = json!(b.scale());
+        change.zoom = Some(OneOrMany::Many(b.scale().to_vec()));
     }
     if a.rotation != b.rotation {
-        params["rotation"] = json!(b.turn());
+        change.rotation = Some(b.turn());
     }
-    if params.as_object().is_none_or(|o| o.len() < 2) {
+    if change == TitlesChange::default() {
         return None;
     }
-    params["at"] = json!(at);
-    Some(params)
+    Some(Request::Picture(PictureCommand::TitlesSet {
+        clip: ClipRef::Id(held.clip),
+        at: Some(TimeSpec::Frames(at)),
+        change: Box::new(change),
+    }))
 }
 
 impl crate::viewer::ViewerUi {

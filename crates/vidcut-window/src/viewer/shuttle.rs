@@ -1,5 +1,5 @@
 use eframe::egui;
-use serde_json::json;
+use vidcut_commands::{Request, WindowCommand};
 use vidcut_settings::shortcuts::{Action, Bindings};
 
 use crate::shortcuts::{Fired, held};
@@ -196,10 +196,15 @@ impl Shuttle {
 impl crate::workspace::Workspace {
     pub(crate) fn cancel_shuttle_ramp(&mut self) {
         if let Some(prior) = self.viewer.shuttle.cancel_ramp() {
-            match prior == 0.0 {
-                true => self.send("player.pause", json!({})),
-                false => self.send("player.play", json!({ "speed": prior, "smooth": true })),
-            }
+            let cmd = match prior == 0.0 {
+                true => WindowCommand::PlayerPause { viewer: None },
+                false => WindowCommand::PlayerPlay {
+                    speed: Some(prior),
+                    viewer: None,
+                    smooth: true,
+                },
+            };
+            self.send_request(Request::Window(cmd));
         }
     }
 }
