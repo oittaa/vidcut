@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use vidcut_project::clip_effects::{
+use super::clip_effects::{
     effect, group, handle_point, handle_value, keyed, plain, ranged, rounded,
 };
 use vidcut_project::model::{
