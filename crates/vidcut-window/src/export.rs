@@ -1149,8 +1149,9 @@ impl Render {
         }
         p.set = overrides(&base, &settings)
             .into_iter()
-            .filter_map(|s| s.parse().ok())
-            .collect();
+            .map(|s| s.parse())
+            .collect::<std::result::Result<Vec<ExportOverride>, _>>()
+            .map_err(|e| e.to_string())?;
         if !self.range.is_empty() {
             p.range = Some(RangeSpec::parse(&self.range).map_err(|e| e.to_string())?);
         }
