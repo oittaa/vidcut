@@ -3,11 +3,10 @@ use vidcut_project::model::SheetId;
 use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{EditCommand, ProjectCommand, Request};
+use vidcut_commands::{EditCommand, Request};
 use vidcut_edit::ops::{self};
 use vidcut_project::model::Project;
 
-use super::edit::{Pass, batch};
 use super::import::*;
 use super::resolve::*;
 use super::speech::*;
@@ -16,7 +15,7 @@ use super::*;
 pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
-    pg: &mut vidcut_project::model::PowerGrades,
+    _pg: &mut vidcut_project::model::PowerGrades,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
@@ -122,9 +121,6 @@ pub(super) fn try_edit(
                 };
                 fill_contents(p, sheet_id, &made, env, at, &mut joined, &mut warnings);
                 json!({ "clips": made, "warnings": warnings })
-            }
-            Request::Project(ProjectCommand::Apply { commands, .. }) => {
-                batch(p, pg, commands, env, playhead, Pass::edit(dry_run), None)?
             }
             _ => {
                 matched = false;

@@ -5,8 +5,7 @@ use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    Answer, ColorCommand, EditCommand, PictureCommand, ProjectCommand, Request, TrackNames,
-    WindowCommand,
+    Answer, ColorCommand, EditCommand, PictureCommand, Request, TrackNames, WindowCommand,
 };
 use vidcut_edit::ops::{self};
 use vidcut_project::model::{Clip, Project, SubtitleTrack, TrackKind};
@@ -98,37 +97,15 @@ pub(crate) fn query(
     if let Some(res) = super::media_cmd::try_query(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Media(a), n));
     }
+    if let Some(res) = super::project::try_query(p, sheet_id, history, request, env) {
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+    }
     if let Some(res) = super::timeline::try_query(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
     let tc = |f: i64| p.timecode(f);
     let value = (|| -> Result<Value> {
         Ok(match request {
-            Request::Project(ProjectCommand::ProjectGet {}) => {
-                serde_json::to_value(p.named()).map_err(|e| Error::internal(e.to_string()))?
-            }
-            Request::Project(ProjectCommand::ProjectSummary {}) => json!({
-                "rev": p.rev,
-                "settings": p.settings,
-                "media": p.pool_media().count(),
-                "clips": p.tracks(sheet_id).every_clip().count(),
-                "tracks": p.tracks(sheet_id).iter().map(|t| t.place()).collect::<Vec<_>>(),
-                "duration": p.end(sheet_id),
-                "duration_tc": tc(p.end(sheet_id)),
-                "marks": p.marks(sheet_id),
-                "markers": p.markers(sheet_id).len(),
-                "subtitles": p.subtitles(sheet_id).iter().enumerate().map(|(at, t)| json!({
-                    "track": SubtitleTrack::place(at), "name": t.display_name(at),
-                    "cues": t.cues.len(), "shown": t.shown,
-                })).collect::<Vec<_>>(),
-                "bins": p.bins,
-                "groups": p.groups.len(),
-                "tape_marks": p.tape_marks,
-            }),
-            Request::Project(ProjectCommand::Probe { path }) => {
-                let probed = env.probe(path)?;
-                json!({ "path": probed.path, "size": probed.size, "info": probed.info })
-            }
             Request::Picture(PictureCommand::KeyframesList { clips }) => {
                 let ids = clips
                     .as_ref()
@@ -246,10 +223,6 @@ pub(crate) fn query(
                 };
                 own_pictures(p, sheet_id, track.as_ref(), range.as_ref(), playhead, made)?
             }
-            Request::Project(ProjectCommand::HistoryGet { .. }) => json!({
-                "undo": history.undo.iter().rev().collect::<Vec<_>>(),
-                "redo": history.redo.iter().rev().collect::<Vec<_>>(),
-            }),
             Request::Edit(EditCommand::EditCopy(vidcut_commands::EditCopy {
                 clips,
                 range,
@@ -305,29 +278,16 @@ pub(crate) fn query(
                     live.method()
                 )));
             }
-            Request::Project(ProjectCommand::Schema { .. } | ProjectCommand::Doctor {})
-            | Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
-            | Request::Project(
-                ProjectCommand::PresetsList {}
-                | ProjectCommand::PresetsGet { .. }
-                | ProjectCommand::PresetsSave(_)
-                | ProjectCommand::PresetsDelete { .. }
-                | ProjectCommand::PresetsExport { .. }
-                | ProjectCommand::PresetsImport { .. },
-            )
+            Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
             | Request::Picture(
                 PictureCommand::LooksList { .. }
                 | PictureCommand::LooksSave { .. }
                 | PictureCommand::LooksDelete { .. },
             )
-            | Request::Project(ProjectCommand::LutsList {})
             | Request::Picture(
                 PictureCommand::PluginsList { .. }
                 | PictureCommand::PluginsParams { .. }
                 | PictureCommand::PluginsRescan { .. },
-            )
-            | Request::Project(
-                ProjectCommand::EncodersList { .. } | ProjectCommand::DecodersList {},
             )
             | Request::Window(WindowCommand::ViewerGuides(_) | WindowCommand::ViewerScopes(_))
             | Request::Picture(PictureCommand::EffectsFavorites { .. }) => {

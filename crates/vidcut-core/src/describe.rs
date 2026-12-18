@@ -5,8 +5,8 @@ use serde_json::Value;
 
 use vidcut_commands::{
     AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, PictureCommand,
-    ProjectCommand, Request, StripRef, SubtitleTrackRef, TimelineRef, TrackOrBusRef, TrackOrVcaRef,
-    TrackRef, TrimSide, WindowCommand,
+    Request, StripRef, SubtitleTrackRef, TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef,
+    TrimSide, WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
@@ -32,7 +32,7 @@ pub(crate) fn describe_at(
 ) -> String {
     let d = Words { project, playhead };
     match request {
-        Request::Project(cmd) => describe_project(&d, sheet_id, cmd, request),
+        Request::Project(cmd) => crate::editor::project::describe(&d, sheet_id, cmd, request),
         Request::Media(cmd) => crate::editor::media_cmd::describe(&d, sheet_id, cmd),
         Request::Timeline(cmd) => crate::editor::timeline::describe(&d, sheet_id, cmd),
         Request::Edit(cmd) => describe_edit(&d, sheet_id, cmd),
@@ -45,48 +45,6 @@ pub(crate) fn describe_at(
     }
 }
 
-fn describe_project(
-    d: &Words<'_>,
-    _sheet_id: &SheetId,
-    cmd: &ProjectCommand,
-    request: &Request,
-) -> String {
-    match cmd {
-        ProjectCommand::ProjectSet(s) => set::project_set(d, s),
-        ProjectCommand::ProjectOpen(p) => format!("Open {}", file_name(&p.path)),
-        ProjectCommand::ProjectCreate(p) => format!("Create {}", file_name(&p.path)),
-        ProjectCommand::ServicesSetKey { service, .. } => {
-            format!("Keep the key of {}", serde_str(service))
-        }
-        ProjectCommand::PresetsSave(p) => format!("Save preset {}", p.name),
-        ProjectCommand::PresetsDelete { name } => format!("Delete preset {name}"),
-        ProjectCommand::PreferencesSet(_) => format!("Preferences: {}", compact_request(request)),
-        ProjectCommand::KeysSet { .. } => format!("Keys: {}", compact_request(request)),
-        ProjectCommand::KeysReset { action } => match action {
-            Some(a) => format!("Default keys of {}", serde_str(a)),
-            None => "Default keys".into(),
-        },
-        ProjectCommand::HistoryUndo(_) => "Undo".into(),
-        ProjectCommand::HistoryRedo(_) => "Redo".into(),
-        ProjectCommand::HistoryMark { step, name } => match step {
-            Some(n) => format!("Name step {n} \u{201c}{name}\u{201d}"),
-            None => format!("Name this version \u{201c}{name}\u{201d}"),
-        },
-        ProjectCommand::HistoryUnmark { step } => match step {
-            Some(n) => format!("Take the name off step {n}"),
-            None => "Take the name off this version".into(),
-        },
-        ProjectCommand::HistoryRestore { branch } => format!("Restore version {branch}"),
-        ProjectCommand::HistoryGo { step } => match step {
-            0 => "Go back to the start of the undo history".into(),
-            n => format!("Go to step {n} of the undo history"),
-        },
-        ProjectCommand::Apply {
-            commands, label, ..
-        } => match label {
-            Some(l) => l.clone(),
-            None => format!("{} commands as one", commands.len()),
-        },
         _ => fallback(request),
     }
 }

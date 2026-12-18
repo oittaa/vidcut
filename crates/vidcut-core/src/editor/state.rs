@@ -398,33 +398,7 @@ impl Editor {
             branch,
         }) = request
         {
-            let steps = self.history_steps()?;
-            let mut result = vidcut_commands::steps::listing(&steps, from, limit, &self.project);
-            match (since, branch) {
-                (Some(step), Some(id)) => {
-                    let k = step
-                        .checked_sub(1)
-                        .ok_or_else(|| Error::invalid("a version's steps count from 1"))?;
-                    let then = crate::past::Past::default().version_at(self, id, k)?;
-                    result["since"] =
-                        vidcut_commands::steps::since_version(&then, &self.project, id).json(step);
-                }
-                (Some(step), None) => {
-                    let then = self.project_at(step)?;
-                    result["since"] =
-                        vidcut_commands::steps::since_step(&then, &self.project, step, steps.done)
-                            .json(step);
-                }
-                (None, Some(_)) => {
-                    return Err(Error::usage("`branch` goes with `since`"));
-                }
-                (None, None) => {}
-            }
-            return Ok(Response {
-                rev: self.project.rev,
-                result: Answer::Json(result),
-                ..Response::default()
-            });
+            return super::project::history_get(self, from, limit, since, branch);
         }
         if !request.is_mutation() {
             let (result, track_names) = query(
@@ -458,22 +432,22 @@ impl Editor {
         }
         match request {
             Request::Project(ProjectCommand::HistoryUndo(p)) => {
-                return self.step_history(p.steps, true, dry_run, env);
+                return super::project::history_undo(self, p, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryRedo(p)) => {
-                return self.step_history(p.steps, false, dry_run, env);
+                return super::project::history_redo(self, p, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryGo { step }) => {
-                return self.go_to(step, dry_run, env);
+                return super::project::history_go(self, step, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryMark { step, name }) => {
-                return self.mark(step, Some(name), dry_run);
+                return super::project::history_mark(self, step, name, dry_run);
             }
             Request::Project(ProjectCommand::HistoryUnmark { step }) => {
-                return self.mark(step, None, dry_run);
+                return super::project::history_unmark(self, step, dry_run);
             }
             Request::Project(ProjectCommand::HistoryRestore { branch }) => {
-                return self.restore(branch, dry_run, env);
+                return super::project::history_restore(self, branch, dry_run, env);
             }
             Request::Export(ExportCommand::RenderEnded { .. }) => {
                 return self.recorded(&request, dry_run);
@@ -699,7 +673,7 @@ impl Editor {
         })
     }
 
-    fn mark(
+    pub(super) fn mark(
         &mut self,
         step: Option<usize>,
         name: Option<String>,
@@ -741,7 +715,7 @@ impl Editor {
         })
     }
 
-    fn restore(&mut self, id: u64, dry_run: bool, env: &dyn Env) -> Result<Response> {
+    pub(super) fn restore(&mut self, id: u64, dry_run: bool, env: &dyn Env) -> Result<Response> {
         if self.db.is_none() {
             return Err(Error::invalid(
                 "this project's undo history isn't saved yet, so it keeps no versions",
@@ -852,7 +826,7 @@ impl Editor {
         });
     }
 
-    fn go_to(&mut self, step: usize, dry_run: bool, env: &dyn Env) -> Result<Response> {
+    pub(super) fn go_to(&mut self, step: usize, dry_run: bool, env: &dyn Env) -> Result<Response> {
         let (u, r) = self.history_counts();
         match step {
             s if s > u + r => Err(Error::invalid(format!(
@@ -949,7 +923,7 @@ impl Editor {
         })
     }
 
-    fn step_history(
+    pub(super) fn step_history(
         &mut self,
         steps: u32,
         undo: bool,

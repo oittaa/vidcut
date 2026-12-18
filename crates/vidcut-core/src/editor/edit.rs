@@ -210,6 +210,9 @@ pub(super) fn edited(
     if let Some(res) = super::media_cmd::try_edit(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Media(a), n));
     }
+    if let Some(res) = super::project::try_edit(p, sheet_id, pg, request, env, playhead, dry_run) {
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+    }
     if let Some(res) = super::timeline::try_edit(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
