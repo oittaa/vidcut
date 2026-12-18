@@ -36,6 +36,14 @@ fn note_subtitle(
     id
 }
 
+fn sounding_ids(p: &Project, sheet_id: &SheetId, heard: &[TrackId]) -> Vec<TrackId> {
+    p.tracks(sheet_id)
+        .iter()
+        .filter(|t| heard.contains(&t.id) && t.every_clip().any(|c| c.audio.is_some()))
+        .map(|t| t.id)
+        .collect()
+}
+
 fn note_heard(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, heard: &[TrackId]) {
     for &id in heard {
         if let Some(t) = p.tracks(sheet_id).by_id(id) {
@@ -690,6 +698,7 @@ fn transcribe(
         }
         on = Some(note_subtitle(&mut names, p, sheet_id, ti));
     }
+    let heard = sounding_ids(p, sheet_id, &heard);
     note_heard(&mut names, p, sheet_id, &heard);
     Ok((
         SubtitlesAnswer::Transcribe(Box::new(SubtitlesTranscribeAnswer {
@@ -799,6 +808,7 @@ fn time_words_cmd(
     let (words, matched, unmatched) = time_words(p, sheet_id, ti, &which, &speech.said, a);
     let mut names = TrackNames::default();
     let track = note_subtitle(&mut names, p, sheet_id, ti);
+    let heard = sounding_ids(p, sheet_id, &heard);
     note_heard(&mut names, p, sheet_id, &heard);
     Ok((
         SubtitlesAnswer::TimeWords(Box::new(SubtitlesTimeWordsAnswer {
@@ -1045,6 +1055,7 @@ fn retime_cmd(
     }
     let mut names = TrackNames::default();
     let track = note_subtitle(&mut names, p, sheet_id, ti);
+    let heard = sounding_ids(p, sheet_id, &heard);
     note_heard(&mut names, p, sheet_id, &heard);
     let speech = lined.ok().map(|l| RetimeSpeech {
         offset: rounded(l.offset),

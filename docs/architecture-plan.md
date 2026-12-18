@@ -567,7 +567,7 @@ Checked by:
 
 Today one command is spread over several very long functions. One does the edit, one writes the undo label, one answers questions and one prints the answer. Answers are JSON.
 
-There are 509 commands in ten areas. The large ones are color 93, edit 76, window 63, picture 58, timeline 52 and project 51. The small ones are media 46, sound 37, export 19 and subtitles 14.
+There are 507 commands in ten areas. The large ones are color 93, edit 76, window 63, picture 58, project 51 and timeline 50. The small ones are media 46, sound 37, export 19 and subtitles 14.
 
 - [ ] The answer of each command is a type beside its command.
 - [ ] Commands answered by the engine itself get typed answers too. Their code stays in the engine.
