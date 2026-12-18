@@ -1,12 +1,17 @@
 use egui::{Color32, Painter, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use egui_phosphor::regular as icon;
-use serde_json::{Value, json};
-use vidcut_commands::Page;
+use vidcut_commands::{
+    ColorCommand, GradeKeysAdd, GradeKeysMove, GradeKeysRemove, GradeKeysSet, GradeKeysTarget,
+    GradeNodeChange, GradeSet, OneOrMany, Page, Request,
+};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::grade_keys::{Dissolve, LAST_PROFILE};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, GradeKeyKind, GradeNode, InputSizing, Project, Timed};
+use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::Action;
+
+use super::color_page::{grade_keys_target, grade_targets};
 
 use crate::bridge::PlayerId;
 use crate::keyframe_editor::{KeyCmd, diamond, dot};
@@ -79,14 +84,6 @@ enum Flag {
 }
 
 impl Flag {
-    fn field(self) -> &'static str {
-        match self {
-            Self::On => "on",
-            Self::Locked => "locked",
-            Self::AutoKey => "auto_key",
-        }
-    }
-
     fn tip(self) -> &'static str {
         match self {
             Self::On => "Enable/Disable",
@@ -193,29 +190,31 @@ impl Map {
     }
 }
 
-fn target(of: &GradeOf, more: Value) -> Value {
-    with_fields(of.fields("clip"), more)
+enum KeyOp {
+    Add {
+        kind: GradeKeyKind,
+        at: i64,
+    },
+    Set {
+        kind: Option<GradeKeyKind>,
+        start: Option<u8>,
+        end: Option<u8>,
+    },
+    Move {
+        by: i64,
+    },
+    Remove,
 }
 
-fn clips_target(of: &GradeOf, more: Value) -> Value {
-    with_fields(of.fields("clips"), more)
-}
-
-fn with_fields(mut to: serde_json::Map<String, Value>, more: Value) -> Value {
-    if let Value::Object(from) = more {
-        to.extend(from);
-    }
-    Value::Object(to)
-}
-
-fn with_node(node: Option<u32>, more: Value) -> Value {
-    let mut more = more;
+fn with_node(mut target: GradeKeysTarget, node: Option<u32>) -> (GradeKeysTarget, Option<u32>) {
     match node {
-        Some(SIZING) => more["sizing"] = json!(true),
-        Some(n) => more["node"] = json!(n),
-        None => {}
+        Some(SIZING) => {
+            target.sizing = true;
+            target.layer = None;
+            (target, None)
+        }
+        other => (target, other),
     }
-    more
 }
 
 fn sizing_frames(s: Option<&InputSizing>) -> Vec<i64> {
@@ -224,10 +223,13 @@ fn sizing_frames(s: Option<&InputSizing>) -> Vec<i64> {
 
 fn key_commands(
     (of, g, s): (&GradeOf, &Grade, Option<&InputSizing>),
-    (method, track): (&str, Option<u32>),
+    op: KeyOp,
+    track: Option<u32>,
     frames: Option<&[i64]>,
-    more: &Value,
-) -> Vec<Value> {
+) -> Vec<Request> {
+    let Some(base) = grade_keys_target(of) else {
+        return Vec::new();
+    };
     let keep =
         |has: &[i64]| frames.map(|f| f.iter().copied().filter(|x| has.contains(x)).collect());
     let parts: Vec<(Option<u32>, Option<Vec<i64>>)> = match track {
@@ -249,11 +251,42 @@ fn key_commands(
     };
     (parts.into_iter())
         .map(|(t, f)| {
-            let mut more = with_node(t, more.clone());
-            if let Some(f) = f {
-                more["frames"] = json!(f);
-            }
-            json!({ "method": method, "params": target(of, more) })
+            let (target, node) = with_node(base.clone(), t);
+            let frames = f.map(OneOrMany::Many);
+            let cmd = match op {
+                KeyOp::Add { kind, at } => ColorCommand::GradeKeysAdd(GradeKeysAdd {
+                    target,
+                    node,
+                    at: Some(TimeSpec::Frames(at)),
+                    kind,
+                    edl: false,
+                }),
+                KeyOp::Set { kind, start, end } => ColorCommand::GradeKeysSet(GradeKeysSet {
+                    target,
+                    node,
+                    frames,
+                    at: None,
+                    kind,
+                    start,
+                    end,
+                }),
+                KeyOp::Move { by } => ColorCommand::GradeKeysMove(GradeKeysMove {
+                    target,
+                    node,
+                    frames,
+                    at: None,
+                    by: Some(by),
+                    to: None,
+                }),
+                KeyOp::Remove => ColorCommand::GradeKeysRemove(GradeKeysRemove {
+                    target,
+                    node,
+                    frames,
+                    at: None,
+                    edl: false,
+                }),
+            };
+            Request::Color(cmd)
         })
         .collect()
 }
@@ -418,9 +451,8 @@ impl Workspace {
             KeyCmd::DeleteAll => frames,
         };
         let parts = (&of, &g, span.sizing());
-        let remove = ("grade.keys.remove", None);
-        let commands = key_commands(parts, remove, Some(&chosen), &json!({}));
-        self.send_all(commands, "Delete Keyframes");
+        let commands = key_commands(parts, KeyOp::Remove, None, Some(&chosen));
+        self.send_requests(commands, Some("Delete Keyframes".into()));
         self.color.grade_keys.forget();
     }
 
@@ -439,10 +471,13 @@ impl Workspace {
             return;
         };
         let at = self.snap.timeline.position;
-        let more = json!({ "kind": kind, "at": at });
-        let add = ("grade.keys.add", node);
-        let commands = key_commands((&of, &g, span.sizing()), add, None, &more);
-        self.send_all(commands, "Add Keyframe");
+        let commands = key_commands(
+            (&of, &g, span.sizing()),
+            KeyOp::Add { kind, at },
+            node,
+            None,
+        );
+        self.send_requests(commands, Some("Add Keyframe".into()));
     }
 
     pub(crate) fn static_key_item(&mut self, sheet_id: &SheetId, ui: &mut Ui) {
@@ -723,10 +758,9 @@ impl Workspace {
                     let by = (map.t(p.x) - map.t(from)).round() as i64;
                     if by != 0 {
                         let parts = (of, g, span.sizing());
-                        let shift = ("grade.keys.move", d.node);
-                        let more = json!({ "by": by });
-                        let commands = key_commands(parts, shift, Some(&moving), &more);
-                        self.send_all(commands, "Move Keyframes");
+                        let commands =
+                            key_commands(parts, KeyOp::Move { by }, d.node, Some(&moving));
+                        self.send_requests(commands, Some("Move Keyframes".into()));
                     }
                 }
             }
@@ -783,36 +817,62 @@ impl Workspace {
 
     fn grade_key_act(&mut self, parts: (&GradeOf, &Grade, Option<&InputSizing>), act: KeyAct) {
         let (of, g, sized) = parts;
-        let (method, more) = match act {
+        let req = match act {
             KeyAct::Add(node, kind) => {
                 let at = self.snap.timeline.position;
-                let more = json!({ "kind": kind, "at": at });
-                let commands = key_commands(parts, ("grade.keys.add", node), None, &more);
+                let commands = key_commands(parts, KeyOp::Add { kind, at }, node, None);
                 self.color.grade_keys.forget();
-                return self.send_all(commands, "Add Keyframe");
+                return self.send_requests(commands, Some("Add Keyframe".into()));
             }
             KeyAct::Kind(node, frames, kind) => {
-                let more = json!({ "kind": kind });
-                let set = ("grade.keys.set", node);
-                let commands = key_commands(parts, set, Some(&frames), &more);
+                let op = KeyOp::Set {
+                    kind: Some(kind),
+                    start: None,
+                    end: None,
+                };
+                let commands = key_commands(parts, op, node, Some(&frames));
                 self.color.grade_keys.forget();
-                return self.send_all(commands, "Change Keyframes");
+                return self.send_requests(commands, Some("Change Keyframes".into()));
             }
             KeyAct::Delete(node, frames) => {
-                let remove = ("grade.keys.remove", node);
-                let commands = key_commands(parts, remove, Some(&frames), &json!({}));
+                let commands = key_commands(parts, KeyOp::Remove, node, Some(&frames));
                 self.color.grade_keys.forget();
-                return self.send_all(commands, "Delete Keyframes");
+                return self.send_requests(commands, Some("Delete Keyframes".into()));
             }
-            KeyAct::Marks(node, true) => {
-                ("grade.keys.add", with_node(node, json!({ "edl": true })))
-            }
-            KeyAct::Marks(node, false) => {
-                ("grade.keys.remove", with_node(node, json!({ "edl": true })))
+            KeyAct::Marks(node, on) => {
+                let Some(base) = grade_keys_target(of) else {
+                    return;
+                };
+                let (target, node) = with_node(base, node);
+                if on {
+                    Request::Color(ColorCommand::GradeKeysAdd(GradeKeysAdd {
+                        target,
+                        node,
+                        edl: true,
+                        ..Default::default()
+                    }))
+                } else {
+                    Request::Color(ColorCommand::GradeKeysRemove(GradeKeysRemove {
+                        target,
+                        node,
+                        edl: true,
+                        ..Default::default()
+                    }))
+                }
             }
             KeyAct::Node(n, flag, on) => {
-                let more = json!({ "node": n, flag.field(): on });
-                self.send("grade.set", clips_target(of, more));
+                let mut node_change = GradeNodeChange::default();
+                match flag {
+                    Flag::On => node_change.on = Some(on),
+                    Flag::Locked => node_change.locked = Some(on),
+                    Flag::AutoKey => node_change.auto_key = Some(on),
+                }
+                self.send_request(Request::Color(ColorCommand::GradeSet(GradeSet {
+                    target: grade_targets(of),
+                    node: Some(n),
+                    node_change: Box::new(node_change),
+                    ..Default::default()
+                })));
                 return;
             }
             KeyAct::Attributes(k) => {
@@ -836,7 +896,7 @@ impl Workspace {
             }
         };
         self.color.grade_keys.forget();
-        self.send(method, target(of, more));
+        self.send_request(req);
     }
 
     fn dynamics_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
@@ -861,14 +921,18 @@ impl Workspace {
             });
         });
         if ok {
-            let more = json!({ "start": d.start, "end": d.end });
+            let op = KeyOp::Set {
+                kind: None,
+                start: Some(d.start),
+                end: Some(d.end),
+            };
             let shown = self.grade_shown(sheet_id).filter(|(of, ..)| *of == d.of);
             let span = self.project().and_then(|p| Span::of(p, sheet_id, &d.of));
             if let (Some((of, _, g)), Some(span)) = (shown, span) {
-                let set = ("grade.keys.set", d.key.node);
                 let frames = [d.key.frame];
-                let commands = key_commands((&of, &g, span.sizing()), set, Some(&frames), &more);
-                self.send_all(commands, "Change Keyframes");
+                let commands =
+                    key_commands((&of, &g, span.sizing()), op, d.key.node, Some(&frames));
+                self.send_requests(commands, Some("Change Keyframes".into()));
             }
         } else if open && !cancel {
             self.color.grade_keys.dynamics = Some(d);

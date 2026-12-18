@@ -1,6 +1,6 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
-use serde_json::json;
+use vidcut_commands::{ClipRef, ColorCommand, GradeVersionSet, OneOrMany, Request};
 use vidcut_project::model::{Clip, ClipId, GradeVersion, Project, VersionKind};
 use vidcut_project::model::{ColorGroupId, SheetId};
 
@@ -24,12 +24,17 @@ pub(super) struct Versions {
     naming: Option<Naming>,
 }
 
+pub(crate) enum VersionFlag {
+    RenderDisabled,
+    FlatPass,
+}
+
 pub(crate) enum VersionAct {
     Create(VersionKind),
     Load(VersionKind, usize),
     Rename(VersionKind, usize),
     Delete(VersionKind, usize),
-    Flag(VersionKind, usize, &'static str, bool),
+    Flag(VersionKind, usize, VersionFlag, bool),
     ToLocal(usize),
     DeleteAll(Option<VersionKind>),
     DeleteUnused,
@@ -136,12 +141,17 @@ fn kind_items(ui: &mut egui::Ui, l: &Listed, kind: VersionKind, act: &mut Option
             let shown = v.render_disabled && !v.flat_pass;
             for (key, text, on, ticked) in [
                 (
-                    "render_disabled",
+                    VersionFlag::RenderDisabled,
                     "Render Disabled",
                     v.render_disabled,
                     shown,
                 ),
-                ("flat_pass", "Enable Flat Pass", v.flat_pass, v.flat_pass),
+                (
+                    VersionFlag::FlatPass,
+                    "Enable Flat Pass",
+                    v.flat_pass,
+                    v.flat_pass,
+                ),
             ] {
                 let mark = if ticked { CHECK } else { "   " };
                 let flag = VersionAct::Flag(kind, n, key, !on);
@@ -211,6 +221,9 @@ impl Workspace {
             focus: true,
             first_mark_only: false,
         };
+        let clip_refs = |list: &[ClipId]| -> OneOrMany<ClipRef> {
+            OneOrMany::Many(list.iter().copied().map(ClipRef::Id).collect())
+        };
         match act {
             VersionAct::Create(kind) => {
                 let text = fresh_name(l.of(kind).into_iter());
@@ -222,35 +235,53 @@ impl Workspace {
                     .unwrap_or_default();
                 self.color.versions.naming = Some(naming(kind, Some(n), text));
             }
-            VersionAct::Load(kind, n) => self.send(
-                "grade.version.load",
-                json!({ "clips": clips, "version": n, "kind": kind }),
-            ),
-            VersionAct::Delete(kind, n) => self.send(
-                "grade.version.remove",
-                json!({ "clips": clips, "version": n, "kind": kind }),
-            ),
-            VersionAct::Flag(kind, n, key, on) => {
-                let mut params = json!({ "clips": clips, "version": n, "kind": kind });
-                params[key] = json!(on);
-                self.send("grade.version.set", params);
+            VersionAct::Load(kind, version) => {
+                self.send_request(Request::Color(ColorCommand::GradeVersionLoad {
+                    clips: clip_refs(&clips),
+                    version,
+                    kind: Some(kind),
+                }))
             }
-            VersionAct::ToLocal(n) => self.send(
-                "grade.version.to_local",
-                json!({ "clips": clips, "version": n }),
-            ),
-            VersionAct::DeleteAll(Some(kind)) => self.send(
-                "grade.version.remove",
-                json!({ "clips": clips, "kind": kind }),
-            ),
-            VersionAct::DeleteAll(None) => {
-                self.send("grade.version.remove", json!({ "clips": clips }));
+            VersionAct::Delete(kind, version) => {
+                self.send_request(Request::Color(ColorCommand::GradeVersionRemove {
+                    clips: clip_refs(&clips),
+                    version: Some(version),
+                    kind: Some(kind),
+                }))
+            }
+            VersionAct::Flag(kind, version, key, on) => {
+                let mut cmd = GradeVersionSet::new(clip_refs(&clips), version);
+                cmd.kind = Some(kind);
+                match key {
+                    VersionFlag::RenderDisabled => cmd.render_disabled = Some(on),
+                    VersionFlag::FlatPass => cmd.flat_pass = Some(on),
+                }
+                self.send_request(Request::Color(ColorCommand::GradeVersionSet(cmd)));
+            }
+            VersionAct::ToLocal(version) => {
+                self.send_request(Request::Color(ColorCommand::GradeVersionToLocal {
+                    clips: clip_refs(&clips),
+                    version: Some(version),
+                }))
+            }
+            VersionAct::DeleteAll(kind) => {
+                self.send_request(Request::Color(ColorCommand::GradeVersionRemove {
+                    clips: clip_refs(&clips),
+                    version: None,
+                    kind,
+                }))
             }
             VersionAct::DeleteUnused => {
-                self.send("grade.version.remove_unused", json!({ "clips": clips }));
+                self.send_request(Request::Color(ColorCommand::GradeVersionRemoveUnused {
+                    clips: clip_refs(&clips),
+                }))
             }
-            VersionAct::Use(kind) => self.send("grade.version.use", json!({ "kind": kind })),
-            VersionAct::Copy(to) => self.send("grade.version.copy", json!({ "to": to })),
+            VersionAct::Use(kind) => {
+                self.send_request(Request::Color(ColorCommand::GradeVersionUse { kind }))
+            }
+            VersionAct::Copy(to) => {
+                self.send_request(Request::Color(ColorCommand::GradeVersionCopy { to }))
+            }
         }
     }
 
@@ -333,31 +364,34 @@ impl Workspace {
         let name = n.text.trim();
         if let Some(group) = n.group {
             match n.version {
-                Some(version) => self.send(
-                    "color_group.version.rename",
-                    json!({ "group": group, "version": version, "name": name }),
-                ),
-                None => self.send(
-                    "color_group.version.add",
-                    json!({ "group": group, "name": name }),
-                ),
+                Some(version) => {
+                    self.send_request(Request::Color(ColorCommand::ColorGroupVersionRename {
+                        group,
+                        version,
+                        name: name.to_owned(),
+                    }))
+                }
+                None => self.send_request(Request::Color(ColorCommand::ColorGroupVersionAdd {
+                    group,
+                    name: Some(name.to_owned()),
+                })),
             }
             return;
         }
+        let clips = OneOrMany::Many(n.clips.into_iter().map(ClipRef::Id).collect());
         match n.version {
-            Some(version) => self.send(
-                "grade.version.rename",
-                json!({ "clips": n.clips, "version": version, "name": name, "kind": n.kind }),
-            ),
-            None => self.send(
-                "grade.version.add",
-                json!({
-                    "clips": n.clips,
-                    "name": name,
-                    "kind": n.kind,
-                    "first_mark_only": n.first_mark_only,
-                }),
-            ),
+            Some(version) => self.send_request(Request::Color(ColorCommand::GradeVersionRename {
+                clips,
+                version,
+                name: name.to_owned(),
+                kind: Some(n.kind),
+            })),
+            None => self.send_request(Request::Color(ColorCommand::GradeVersionAdd {
+                clips,
+                name: Some(name.to_owned()),
+                first_mark_only: n.first_mark_only,
+                kind: Some(n.kind),
+            })),
         }
     }
 
@@ -389,18 +423,27 @@ impl Workspace {
         {
             match action {
                 Action::GradeVersionPrevious => {
-                    self.send("color_group.version.previous", json!({ "group": group }));
+                    self.send_request(Request::Color(ColorCommand::ColorGroupVersionPrevious {
+                        group,
+                    }));
                 }
                 Action::GradeVersionNext => {
-                    self.send("color_group.version.next", json!({ "group": group }));
+                    self.send_request(Request::Color(ColorCommand::ColorGroupVersionNext {
+                        group,
+                    }));
                 }
                 Action::GradeVersionAdd => {
-                    self.send("color_group.version.add", json!({ "group": group }));
+                    self.send_request(Request::Color(ColorCommand::ColorGroupVersionAdd {
+                        group,
+                        name: None,
+                    }));
                 }
-                Action::GradeVersionDefault => self.send(
-                    "color_group.version.load",
-                    json!({ "group": group, "version": 1 }),
-                ),
+                Action::GradeVersionDefault => {
+                    self.send_request(Request::Color(ColorCommand::ColorGroupVersionLoad {
+                        group,
+                        version: 1,
+                    }))
+                }
                 _ => {}
             }
             return;
@@ -409,17 +452,28 @@ impl Workspace {
         if clips.is_empty() {
             return;
         }
+        let clips = OneOrMany::Many(clips.into_iter().map(ClipRef::Id).collect());
         match action {
             Action::GradeVersionPrevious => {
-                self.send("grade.version.previous", json!({ "clips": clips }));
+                self.send_request(Request::Color(ColorCommand::GradeVersionPrevious { clips }));
             }
-            Action::GradeVersionNext => self.send("grade.version.next", json!({ "clips": clips })),
-            Action::GradeVersionAdd => self.send("grade.version.add", json!({ "clips": clips })),
+            Action::GradeVersionNext => {
+                self.send_request(Request::Color(ColorCommand::GradeVersionNext { clips }))
+            }
+            Action::GradeVersionAdd => {
+                self.send_request(Request::Color(ColorCommand::GradeVersionAdd {
+                    clips,
+                    name: None,
+                    first_mark_only: false,
+                    kind: None,
+                }))
+            }
             Action::GradeVersionDefault => {
-                self.send(
-                    "grade.version.load",
-                    json!({ "clips": clips, "version": 1 }),
-                );
+                self.send_request(Request::Color(ColorCommand::GradeVersionLoad {
+                    clips,
+                    version: 1,
+                    kind: None,
+                }));
             }
             _ => {}
         }

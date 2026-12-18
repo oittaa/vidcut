@@ -1,8 +1,11 @@
 use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
-use serde_json::{Value, json};
+use vidcut_commands::{
+    ClipRef, ColorCommand, ExportCommand, GradeWindowTrackRun, Request, WindowCommand,
+};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{Grade, WindowFind, WindowShape};
+use vidcut_project::model::{Grade, TrackWay, WindowFind, WindowShape};
+use vidcut_project::time::TimeSpec;
 
 use super::tracker_graph::{Boxed, COLORS};
 use crate::workspace::Workspace;
@@ -171,7 +174,7 @@ impl Workspace {
     pub(super) fn window_track_go(&mut self, sheet_id: &SheetId, go: TrackGo) {
         if go == TrackGo::Stop {
             for id in self.window_tracks_running() {
-                self.send("jobs.cancel", json!({ "job": id }));
+                self.send_request(Request::Export(ExportCommand::JobsCancel { job: id }));
             }
             return;
         }
@@ -184,7 +187,7 @@ impl Workspace {
         let Some(n) = self.color.current_grade_node(&stored) else {
             return;
         };
-        let GradeOf::Clip(id, _) = &of else {
+        let GradeOf::Clip(id, layer) = &of else {
             return;
         };
         let i = self.color.window;
@@ -206,22 +209,26 @@ impl Workspace {
         };
         let at = self.snap.timeline.position.clamp(start, end);
         let (way, length, then) = match go {
-            TrackGo::Forward => ("forward", None, end),
-            TrackGo::Reverse => ("backward", None, start),
-            TrackGo::Both => ("both", None, at),
-            TrackGo::OneForward => ("forward", Some(1), (at + 1).min(end)),
-            TrackGo::OneReverse | TrackGo::Stop => ("backward", Some(1), (at - 1).max(start)),
+            TrackGo::Forward => (TrackWay::Forward, None, end),
+            TrackGo::Reverse => (TrackWay::Backward, None, start),
+            TrackGo::Both => (TrackWay::Both, None, at),
+            TrackGo::OneForward => (TrackWay::Forward, Some(1), (at + 1).min(end)),
+            TrackGo::OneReverse | TrackGo::Stop => {
+                (TrackWay::Backward, Some(1), (at - 1).max(start))
+            }
         };
-        let mut params = of.fields("clip");
-        params.insert("node".into(), json!(n));
-        params.insert("window".into(), json!(i));
-        params.insert("at".into(), json!(at));
-        params.insert("way".into(), json!(way));
-        params.insert("finds".into(), json!(finds));
-        if let Some(l) = length {
-            params.insert("length".into(), json!(l));
-        }
-        self.send("grade.window.track.run", Value::Object(params));
-        self.send("player.seek", json!({ "at": then }));
+        let mut cmd = GradeWindowTrackRun::new(n, i);
+        cmd.clip = Some(ClipRef::Id(*id));
+        cmd.layer = (*layer > 1).then_some(*layer);
+        cmd.at = Some(TimeSpec::Frames(at));
+        cmd.way = way;
+        cmd.length = length;
+        cmd.finds = Some(finds);
+        self.send_request(Request::Color(ColorCommand::GradeWindowTrackRun(cmd)));
+        self.send_request(Request::Window(WindowCommand::PlayerSeek {
+            at: TimeSpec::Frames(then),
+            viewer: None,
+            fast: false,
+        }));
     }
 }

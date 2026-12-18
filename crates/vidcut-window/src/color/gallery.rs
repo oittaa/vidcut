@@ -10,9 +10,13 @@ use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Pos2, Rect, Response,
     RichText, Sense, Stroke, TextureOptions, pos2, vec2,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use vidcut_base::lru::Lru;
-use vidcut_commands::{ClipRef, ColorCommand, OneOrMany, Page, Request};
+use vidcut_commands::{
+    ClipRef, ColorCommand, GalleryAppend, GalleryApply, GalleryExport, GalleryMemoryApply,
+    GradeApply, GuiGallery, OneOrMany, Page, ProjectCommand, ProjectSet, Request, SelectionSet,
+    TimelineCommand, WindowCommand,
+};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::image::Image;
 use vidcut_project::model::{
@@ -20,6 +24,7 @@ use vidcut_project::model::{
     Project, Settings, SortOrder, SplitScreenMode, Still, StillFormat, StillId, WipeParams,
     WipeStyle, sorted_albums,
 };
+use vidcut_project::time::TimeSpec;
 
 use crate::bridge;
 use crate::bridge::CellLook;
@@ -460,16 +465,14 @@ impl Workspace {
                 let Some(snap) = self.color.gallery.preview_memory.take() else {
                     return;
                 };
-                let mut params = json!({
-                    "grade": snap.grade.raw(),
-                    "fps": snap.grade.fps(),
-                    "level": snap.level,
-                    "exact": true,
-                });
-                if let Some(clip) = snap.clip {
-                    params["clips"] = json!([clip]);
-                }
-                self.send("grade.apply", params);
+                self.send_request(Request::Color(ColorCommand::GradeApply(GradeApply {
+                    grade: Some(snap.grade.raw().clone()),
+                    fps: Some(snap.grade.fps()),
+                    level: snap.level,
+                    exact: true,
+                    clips: snap.clip.map(|c| OneOrMany::One(ClipRef::Id(c))),
+                    ..Default::default()
+                })));
             }
         }
     }
@@ -536,7 +539,12 @@ impl Workspace {
                     })
                     .collect();
                 if changed {
-                    self.send("selection.set", json!({ "stills": next_sel }));
+                    self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                        SelectionSet {
+                            stills: Some(OneOrMany::Many(next_sel)),
+                            ..Default::default()
+                        },
+                    )));
                 }
             }
         }
@@ -588,8 +596,8 @@ impl Workspace {
         back.context_menu(|ui| {
             set = gallery_menu(ui, &p.settings, shown, &mut act);
         });
-        if let Some(params) = set {
-            self.send("project.set", params);
+        if let Some(set) = set {
+            self.send_request(Request::Project(ProjectCommand::ProjectSet(set)));
         }
         self.color.gallery.take_loaded(ui.ctx());
         ui.horizontal_top(|ui| {
@@ -941,7 +949,9 @@ impl Workspace {
             });
         });
         if delete {
-            self.send("gallery.album.remove", json!({ "album": id }));
+            self.send_request(Request::Color(ColorCommand::GalleryAlbumRemove {
+                album: id,
+            }));
         } else if open && !cancel {
             self.color.gallery.removing = Some(id);
         }
@@ -998,26 +1008,24 @@ impl Workspace {
             });
         });
         if labels_changed {
-            self.send(
-                "project.set",
-                json!({ "use_labels_on_still_export": use_labels }),
-            );
+            self.send_request(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+                use_labels_on_still_export: Some(use_labels),
+                ..Default::default()
+            })));
         }
         if export {
-            let mut params = json!({
-                "path": dlg.folder.trim(),
-                "format": dlg.format,
-                "with_display_lut": dlg.with_display_lut,
-            });
+            let mut cmd = GalleryExport::new(PathBuf::from(dlg.folder.trim()));
+            cmd.format = Some(dlg.format);
+            cmd.with_display_lut = dlg.with_display_lut;
             if !dlg.stills.is_empty() {
-                params["stills"] = json!(dlg.stills);
-            } else if let Some(album) = &dlg.album {
-                params["album"] = json!(album);
+                cmd.stills = Some(OneOrMany::Many(dlg.stills));
+            } else {
+                cmd.album = dlg.album;
             }
             if !dlg.prefix.trim().is_empty() {
-                params["prefix"] = json!(dlg.prefix.trim());
+                cmd.prefix = Some(dlg.prefix.trim().to_owned());
             }
-            self.send("gallery.export", params);
+            self.send_request(Request::Color(ColorCommand::GalleryExport(cmd)));
         } else if open && !cancel {
             self.color.gallery.exporting = Some(dlg);
         }
@@ -1033,28 +1041,33 @@ impl Workspace {
                     }
                     None => stills.push(id),
                 }
-                self.send("selection.set", json!({ "stills": stills }));
+                self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                    SelectionSet {
+                        stills: Some(OneOrMany::Many(stills)),
+                        ..Default::default()
+                    },
+                )));
             }
             Some(Act::Pick(id, false)) => {
-                self.send("selection.set", json!({ "stills": [id] }));
+                self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                    SelectionSet {
+                        stills: Some(OneOrMany::Many(vec![id])),
+                        ..Default::default()
+                    },
+                )));
             }
             Some(Act::Apply(id)) => self.apply_still(sheet_id, id),
             Some(Act::ApplyLayer(id)) if self.shown_level(sheet_id) == GradeLevel::Clip => {
-                self.send(
-                    "gallery.apply",
-                    json!({
-                        "still": id,
-                        "grade": GradeLevel::Clip,
-                        "layer": self.shown_layer(),
-                    }),
-                );
+                let mut cmd = GalleryApply::new(id);
+                cmd.grade = GradeLevel::Clip;
+                cmd.layer = Some(self.shown_layer());
+                self.send_request(Request::Color(ColorCommand::GalleryApply(cmd)));
             }
             Some(Act::ApplyLayer(_)) => {}
             Some(Act::ApplyClip(id)) => {
-                self.send(
-                    "gallery.apply",
-                    json!({ "still": id, "grade": GradeLevel::Clip }),
-                );
+                let mut cmd = GalleryApply::new(id);
+                cmd.grade = GradeLevel::Clip;
+                self.send_request(Request::Color(ColorCommand::GalleryApply(cmd)));
             }
             Some(Act::Append(id)) => self.append_still(sheet_id, id),
             Some(Act::WipeStill(id)) => {
@@ -1065,21 +1078,35 @@ impl Workspace {
                     ..Default::default()
                 });
             }
-            Some(Act::Delete(stills)) => self.send("gallery.remove", json!({ "stills": stills })),
-            Some(Act::Move(stills, album)) => {
-                self.color.gallery.pending_move =
-                    Some(self.live.request_answered(
-                        "gallery.move",
-                        json!({ "stills": stills, "album": album }),
-                    ));
+            Some(Act::Delete(stills)) => {
+                self.send_request(Request::Color(ColorCommand::GalleryRemove {
+                    stills: OneOrMany::Many(stills),
+                }))
             }
-            Some(Act::Albums(on)) => self.send("gui.gallery", json!({ "albums": on })),
-            Some(Act::Open(album)) => self.send("gui.gallery", json!({ "album": album })),
+            Some(Act::Move(stills, album)) => {
+                self.color.gallery.pending_move = Some(self.send_request_answered(Request::Color(
+                    ColorCommand::GalleryMove {
+                        stills: OneOrMany::Many(stills),
+                        album,
+                    },
+                )));
+            }
+            Some(Act::Albums(on)) => {
+                self.send_request(Request::Window(WindowCommand::GuiGallery(GuiGallery {
+                    albums: Some(on),
+                    ..Default::default()
+                })))
+            }
+            Some(Act::Open(album)) => {
+                self.send_request(Request::Window(WindowCommand::GuiGallery(GuiGallery {
+                    album: Some(album),
+                    ..Default::default()
+                })))
+            }
             Some(Act::AddAlbum(kind)) => {
-                self.color.gallery.pending_album = Some(
-                    self.live
-                        .request_answered("gallery.album.add", json!({ "kind": kind })),
-                );
+                self.color.gallery.pending_album = Some(self.send_request_answered(
+                    Request::Color(ColorCommand::GalleryAlbumAdd { name: None, kind }),
+                ));
             }
             Some(Act::StartRename(album, text)) => {
                 self.color.gallery.renaming = Some(Renaming {
@@ -1091,50 +1118,61 @@ impl Workspace {
             Some(Act::Rename(album, name)) => {
                 self.color.gallery.renaming = None;
                 if !name.trim().is_empty() {
-                    let params = json!({ "album": album, "name": name.trim() });
-                    self.send("gallery.album.rename", params);
+                    self.send_request(Request::Color(ColorCommand::GalleryAlbumRename {
+                        album,
+                        name: name.trim().to_owned(),
+                    }));
                 }
             }
             Some(Act::StopRename) => self.color.gallery.renaming = None,
             Some(Act::Remove(album)) => self.color.gallery.removing = Some(album),
-            Some(Act::Sort(sort)) => self.send("gui.gallery", json!({ "album_sort": sort })),
-            Some(Act::SortOrder(order)) => {
-                self.send("gui.gallery", json!({ "album_sort_order": order }))
+            Some(Act::Sort(sort)) => {
+                self.send_request(Request::Window(WindowCommand::GuiGallery(GuiGallery {
+                    album_sort: Some(sort),
+                    ..Default::default()
+                })))
             }
-            Some(Act::Memories(on)) => self.send("gui.gallery", json!({ "memories": on })),
+            Some(Act::SortOrder(order)) => {
+                self.send_request(Request::Window(WindowCommand::GuiGallery(GuiGallery {
+                    album_sort_order: Some(order),
+                    ..Default::default()
+                })))
+            }
+            Some(Act::Memories(on)) => {
+                self.send_request(Request::Window(WindowCommand::GuiGallery(GuiGallery {
+                    memories: Some(on),
+                    ..Default::default()
+                })))
+            }
             Some(Act::PreviewMemory) => self.toggle_preview_memory(sheet_id),
             Some(Act::ToMemory(still, slot)) => {
-                self.send(
-                    "gallery.memory.copy",
-                    json!({ "still": still, "memory": slot }),
-                );
+                self.send_request(Request::Color(ColorCommand::GalleryMemoryCopy {
+                    still,
+                    memory: slot,
+                }));
             }
             Some(Act::MemoryToStill(slot, album)) => {
-                self.send(
-                    "gallery.memory.to_still",
-                    json!({ "memory": slot, "album": album }),
-                );
+                self.send_request(Request::Color(ColorCommand::GalleryMemoryToStill {
+                    memory: slot,
+                    album: Some(album),
+                }));
             }
             Some(Act::ApplyMemory(slot)) => {
-                let grade = self.shown_level(sheet_id);
-                self.send(
-                    "gallery.memory.apply",
-                    json!({ "memory": slot, "grade": grade }),
-                );
+                let mut cmd = GalleryMemoryApply::new(slot);
+                cmd.grade = self.shown_level(sheet_id);
+                self.send_request(Request::Color(ColorCommand::GalleryMemoryApply(cmd)));
             }
             Some(Act::ApplyMemoryLayer(slot)) if self.shown_level(sheet_id) == GradeLevel::Clip => {
-                self.send(
-                    "gallery.memory.apply",
-                    json!({
-                        "memory": slot,
-                        "grade": GradeLevel::Clip,
-                        "layer": self.shown_layer(),
-                    }),
-                );
+                let mut cmd = GalleryMemoryApply::new(slot);
+                cmd.grade = GradeLevel::Clip;
+                cmd.layer = Some(self.shown_layer());
+                self.send_request(Request::Color(ColorCommand::GalleryMemoryApply(cmd)));
             }
             Some(Act::ApplyMemoryLayer(_)) => {}
             Some(Act::ClearMemory(slot)) => {
-                self.send("gallery.memory.clear", json!({ "memory": slot }));
+                self.send_request(Request::Color(ColorCommand::GalleryMemoryClear {
+                    memory: slot,
+                }));
             }
             Some(Act::StartLabel(still, text)) => {
                 self.color.gallery.labeling = Some(Labeling {
@@ -1145,7 +1183,7 @@ impl Workspace {
             }
             Some(Act::Label(still, label)) => {
                 self.color.gallery.labeling = None;
-                self.send("gallery.label", json!({ "still": still, "label": label }));
+                self.send_request(Request::Color(ColorCommand::GalleryLabel { still, label }));
             }
             Some(Act::StopLabel) => self.color.gallery.labeling = None,
             Some(Act::Import(with_output_lut)) => {
@@ -1161,14 +1199,12 @@ impl Workspace {
                     .pick_files()
                     && !files.is_empty()
                 {
-                    let mut params = json!({
-                        "paths": files,
-                        "with_output_lut": with_output_lut,
-                    });
-                    if let Some(album) = self.shown_album() {
-                        params["album"] = json!(album);
-                    }
-                    self.send("gallery.import", params);
+                    self.send_request(Request::Color(ColorCommand::GalleryImport {
+                        paths: OneOrMany::Many(files),
+                        album: self.shown_album(),
+                        with_output_lut,
+                        output_lut: None,
+                    }));
                 }
             }
             Some(Act::Export(stills, album, with_display_lut)) => {
@@ -1189,33 +1225,38 @@ impl Workspace {
                 });
             }
             Some(Act::UseLabels(on)) => {
-                self.send("project.set", json!({ "use_labels_on_still_export": on }));
+                self.send_request(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+                    use_labels_on_still_export: Some(on),
+                    ..Default::default()
+                })));
             }
             None => {}
         }
     }
 
     pub(super) fn save_memory(&self, sheet_id: &SheetId, slot: char) {
-        let at = self.snap.timeline.position;
-        let mut params = json!({ "at": at, "memory": slot });
-        if self.shown_level(sheet_id) != GradeLevel::Clip {
-            params["grade"] = json!(self.shown_level(sheet_id));
-        }
-        self.send("gallery.grab", params);
+        self.send_request(Request::Color(ColorCommand::GalleryGrab {
+            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+            album: None,
+            grade: self.shown_level(sheet_id),
+            memory: Some(slot),
+        }));
     }
 
     pub(crate) fn apply_still(&self, sheet_id: &SheetId, id: StillId) {
-        let grade = self.shown_level(sheet_id);
-        self.send("gallery.apply", json!({ "still": id, "grade": grade }));
+        let mut cmd = GalleryApply::new(id);
+        cmd.grade = self.shown_level(sheet_id);
+        self.send_request(Request::Color(ColorCommand::GalleryApply(cmd)));
     }
 
     pub(crate) fn apply_still_keys(&self, sheet_id: &SheetId, id: StillId, keys: ApplyKeys) {
-        let grade = self.shown_level(sheet_id);
-        let mut params = json!({ "still": id, "grade": grade, "keyframes": keys });
+        let mut cmd = GalleryApply::new(id);
+        cmd.grade = self.shown_level(sheet_id);
+        cmd.keyframes = Some(keys);
         if keys == ApplyKeys::CurrentFrame {
-            params["at"] = json!(self.snap.timeline.position);
+            cmd.at = Some(TimeSpec::Frames(self.snap.timeline.position));
         }
-        self.send("gallery.apply", params);
+        self.send_request(Request::Color(ColorCommand::GalleryApply(cmd)));
     }
 
     pub(super) fn load_memory(&self, sheet_id: &SheetId, slot: char) {
@@ -1223,11 +1264,13 @@ impl Workspace {
             return;
         }
         let grade = self.shown_level(sheet_id);
-        let mut params = json!({ "memory": slot, "grade": grade });
-        if matches!(grade, GradeLevel::Clip) {
-            params["layer"] = json!(self.shown_layer());
-        }
-        self.send("gallery.memory.load", params);
+        let layer = matches!(grade, GradeLevel::Clip).then(|| self.shown_layer());
+        self.send_request(Request::Color(ColorCommand::GalleryMemoryLoad {
+            memory: slot,
+            clips: None,
+            layer,
+            grade,
+        }));
     }
 
     fn append_still(&self, sheet_id: &SheetId, id: StillId) {
@@ -1241,36 +1284,33 @@ impl Workspace {
         target: Option<(u32, usize)>,
         compound: bool,
     ) {
-        let grade = self.shown_level(sheet_id);
-        let mut params = json!({ "still": id, "grade": grade });
+        let mut cmd = GalleryAppend::new(id);
+        cmd.grade = self.shown_level(sheet_id);
         match self.grade_shown(sheet_id) {
             Some((GradeOf::Clip(clip, layer), _, _)) => {
-                params["clips"] = json!([clip]);
-                params["layer"] = json!(layer);
+                cmd.clips = Some(OneOrMany::One(ClipRef::Id(clip)));
+                cmd.layer = Some(layer);
             }
-            Some((GradeOf::Group(clip, _), _, _)) => params["clips"] = json!([clip]),
+            Some((GradeOf::Group(clip, _), _, _)) => {
+                cmd.clips = Some(OneOrMany::One(ClipRef::Id(clip)));
+            }
             _ => {}
         }
         if let Some((node, input)) = target {
-            params["to_node"] = json!(node);
-            params["to_input"] = json!(input);
+            cmd.to_node = Some(node);
+            cmd.to_input = Some(input);
         }
-        if compound {
-            params["compound"] = json!(true);
-        }
-        self.send("gallery.append", params);
+        cmd.compound = compound;
+        self.send_request(Request::Color(ColorCommand::GalleryAppend(cmd)));
     }
 
     pub(crate) fn grab_still(&self, sheet_id: &SheetId) {
-        let at = self.snap.timeline.position;
-        let mut params = json!({ "at": at });
-        if self.shown_level(sheet_id) != GradeLevel::Clip {
-            params["grade"] = json!(self.shown_level(sheet_id));
-        }
-        if let Some(album) = self.shown_album() {
-            params["album"] = json!(album);
-        }
-        self.send("gallery.grab", params);
+        self.send_request(Request::Color(ColorCommand::GalleryGrab {
+            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+            album: self.shown_album(),
+            grade: self.shown_level(sheet_id),
+            memory: None,
+        }));
     }
 
     pub(crate) fn wipe_controls(&mut self, ui: &egui::Ui, resp: &Response, picture: Rect) -> bool {
@@ -1824,17 +1864,23 @@ impl Workspace {
         match action {
             SplitAction::None => {}
             SplitAction::Seek(at) => {
-                self.send("player.seek", json!({ "at": at }));
+                self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                    at: TimeSpec::Frames(at),
+                    viewer: None,
+                    fast: false,
+                }));
             }
             SplitAction::LoadVersion(clip, version) if double => {
-                self.send(
-                    "grade.version.load",
-                    json!({ "clips": [clip], "version": version }),
-                );
+                self.send_request(Request::Color(ColorCommand::GradeVersionLoad {
+                    clips: OneOrMany::One(ClipRef::Id(clip)),
+                    version,
+                    kind: None,
+                }));
             }
             SplitAction::ApplyStill(still) if double => {
-                let grade = self.shown_level(sheet_id);
-                self.send("gallery.apply", json!({ "still": still, "grade": grade }));
+                let mut cmd = GalleryApply::new(still);
+                cmd.grade = self.shown_level(sheet_id);
+                self.send_request(Request::Color(ColorCommand::GalleryApply(cmd)));
             }
             SplitAction::LoadVersion(..) | SplitAction::ApplyStill(_) => {}
         }
@@ -2038,7 +2084,7 @@ fn gallery_menu(
     s: &Settings,
     shown: Option<AlbumId>,
     act: &mut Option<Act>,
-) -> Option<Value> {
+) -> Option<ProjectSet> {
     let mut set = None;
     if ui.button("Import...").clicked() {
         *act = Some(Act::Import(false));
@@ -2061,7 +2107,10 @@ fn gallery_menu(
         .checkbox(&mut use_labels, "Use Labels on Still Export")
         .clicked()
     {
-        set = Some(json!({ "use_labels_on_still_export": use_labels }));
+        set = Some(ProjectSet {
+            use_labels_on_still_export: Some(use_labels),
+            ..Default::default()
+        });
         ui.close();
     }
     ui.separator();
@@ -2076,7 +2125,10 @@ fn gallery_menu(
         ];
         for (keys, name) in modes {
             if ui.radio(s.apply_keys == keys, name).clicked() {
-                set = Some(json!({ "apply_keys": keys }));
+                set = Some(ProjectSet {
+                    apply_keys: Some(keys),
+                    ..Default::default()
+                });
                 ui.close();
             }
         }
@@ -2084,7 +2136,10 @@ fn gallery_menu(
     ui.menu_button("Preserve Number Of Nodes", |ui| {
         for n in 0..=PRESERVED_NODES {
             if ui.radio(s.preserve_nodes == n, n.to_string()).clicked() {
-                set = Some(json!({ "preserve_nodes": n }));
+                set = Some(ProjectSet {
+                    preserve_nodes: Some(n),
+                    ..Default::default()
+                });
                 ui.close();
             }
         }
@@ -2253,6 +2308,7 @@ impl crate::color::effects_page::EffectsPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vidcut_project::lookup;
     use vidcut_project::model::{
         GradeNode, GradeVersion, GradeVersions, Media, MediaInfo, VideoInfo,

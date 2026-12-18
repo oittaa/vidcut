@@ -1,8 +1,10 @@
 use eframe::egui;
-use serde_json::json;
 use vidcut_project::model::SheetId;
 
-use vidcut_commands::{Page, PasteKeyTiming, RegisterScope};
+use vidcut_commands::{
+    ClipRef, OneOrMany, Page, PasteKeyTiming, ProjectCommand, RegisterScope, RegistersPaste,
+    RegistersSave, Request,
+};
 
 use crate::dialog;
 use crate::workspace::{Workspace, dim};
@@ -55,7 +57,9 @@ impl Workspace {
         if self.desk.page == Page::Export {
             return;
         }
-        self.send("registers.list", json!({}));
+        self.send_request(Request::Project(ProjectCommand::RegistersList {
+            scope: None,
+        }));
         self.color.registers = Some(RegistersDialog {
             mode,
             scope: RegisterScope::Project,
@@ -240,43 +244,32 @@ impl Workspace {
         });
 
         if let (Some(slot), Some(clip)) = (save_slot, source_clip) {
-            let mut params = json!({
-                "slot": slot,
-                "scope": d.scope,
-                "clip": clip,
-                "keyframes": d.save_keyframes,
-                "ripple": d.save_ripple,
-            });
+            let mut cmd = RegistersSave::new(slot);
+            cmd.scope = d.scope;
+            cmd.clip = Some(ClipRef::Id(clip));
+            cmd.keyframes = Some(d.save_keyframes);
+            cmd.ripple = Some(d.save_ripple);
             let trimmed = d.name.trim();
             if !trimmed.is_empty() {
-                params["name"] = json!(trimmed);
+                cmd.name = Some(trimmed.to_owned());
             }
-            self.send("registers.save", params);
+            self.send_request(Request::Project(ProjectCommand::RegistersSave(cmd)));
             done = true;
         }
         if let Some(slot) = paste_slot {
-            let mut params = json!({
-                "slot": slot,
-                "scope": d.scope,
-                "clips": targets,
-            });
-            if let Some(kf) = d.paste_keyframes {
-                params["keyframes"] = json!(kf);
-            }
-            if let Some(ripple) = d.paste_ripple {
-                params["ripple"] = json!(ripple);
-            }
-            self.send("registers.paste", params);
+            let clips = OneOrMany::Many(targets.iter().copied().map(ClipRef::Id).collect());
+            let mut cmd = RegistersPaste::new(slot, clips);
+            cmd.scope = d.scope;
+            cmd.keyframes = d.paste_keyframes;
+            cmd.ripple = d.paste_ripple;
+            self.send_request(Request::Project(ProjectCommand::RegistersPaste(cmd)));
             done = true;
         }
         if let Some(slot) = clear_slot {
-            self.send(
-                "registers.clear",
-                json!({
-                    "slot": slot,
-                    "scope": d.scope,
-                }),
-            );
+            self.send_request(Request::Project(ProjectCommand::RegistersClear {
+                slot,
+                scope: d.scope,
+            }));
         }
         if open && !done {
             self.color.registers = Some(d);

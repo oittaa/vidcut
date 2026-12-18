@@ -6,7 +6,7 @@ mod suite {
     };
     use super::super::qualifiers::{qualified, qualifier_changes};
     use super::super::wheels::usual;
-    use serde_json::json;
+    use vidcut_commands::{GradeChange, GradeNodeChange};
     use vidcut_project::model::{
         Corrector, Grade, GradeLink, GradeNode, GradeTool, NextIds, Qualifier, QualifierMode,
         QualifierStroke,
@@ -45,7 +45,7 @@ mod suite {
     }
 
     #[test]
-    fn differences_emits_only_changed_fields_and_skips_cleared_auto_color() {
+    fn differences_emits_only_changed_fields_and_auto_color_toggle_only() {
         let from = Corrector::default();
         let mut to = from.clone();
         to.temp = 250.0;
@@ -55,12 +55,32 @@ mod suite {
             white: [1.0; 3],
         });
         let added = differences(&from, &to);
-        assert_eq!(added.len(), 2);
-        assert_eq!(added["temp"], json!(250.0));
-        assert!(added.contains_key("auto_color"));
+        assert_eq!(
+            added,
+            GradeChange {
+                temp: Some(250.0),
+                ..GradeChange::default()
+            }
+        );
+        let mut off = to.clone();
+        if let Some(auto) = off.auto_color.as_mut() {
+            auto.on = false;
+        }
+        assert_eq!(
+            differences(&to, &off),
+            GradeChange {
+                auto_color_on: Some(false),
+                ..GradeChange::default()
+            }
+        );
         let cleared = differences(&to, &from);
-        assert_eq!(cleared.len(), 1);
-        assert_eq!(cleared["temp"], json!(0.0));
+        assert_eq!(
+            cleared,
+            GradeChange {
+                temp: Some(0.0),
+                ..GradeChange::default()
+            }
+        );
     }
 
     #[test]
@@ -103,9 +123,14 @@ mod suite {
             ..Qualifier::default()
         };
         let diff = qualifier_changes(&from, &to);
-        assert_eq!(diff.len(), 2);
-        assert_eq!(diff["qualifier_hue_center"], json!(30.0));
-        assert_eq!(diff["qualifier_strokes"], json!([]));
+        assert_eq!(
+            diff,
+            GradeNodeChange {
+                qualifier_hue_center: Some(30.0),
+                qualifier_strokes: Some(Vec::new()),
+                ..GradeNodeChange::default()
+            }
+        );
     }
 
     #[test]
@@ -137,12 +162,17 @@ mod suite {
         ];
         let to = changes.iter().fold(from.clone(), qualified);
         let diff = qualifier_changes(&from, &to);
-        assert_eq!(diff.len(), 5);
-        assert_eq!(diff["qualifier_blur_radius"], json!(25.0));
-        assert_eq!(diff["qualifier_clean_black"], json!(20.0));
-        assert_eq!(diff["qualifier_clean_white"], json!(35.0));
-        assert_eq!(diff["qualifier_morph_mode"], json!("closing"));
-        assert_eq!(diff["qualifier_morph_radius"], json!(50.0));
+        assert_eq!(
+            diff,
+            GradeNodeChange {
+                qualifier_blur_radius: Some(25.0),
+                qualifier_clean_black: Some(20.0),
+                qualifier_clean_white: Some(35.0),
+                qualifier_morph_mode: Some(MorphMode::Closing),
+                qualifier_morph_radius: Some(50.0),
+                ..GradeNodeChange::default()
+            }
+        );
         assert_eq!(usual("qualifier_blur_radius"), 0.0);
         assert_eq!(usual("qualifier_clean_black"), 0.0);
         assert_eq!(usual("qualifier_clean_white"), 0.0);
@@ -260,15 +290,25 @@ mod suite {
         with_sc.soft_clip.high_soft = [1.0, 0.0, 0.0];
         assert_eq!(corrector_badges(&with_sc), (false, false, false, true));
         let diff_sc = differences(&base, &with_sc);
-        assert_eq!(diff_sc.len(), 1);
-        assert_eq!(diff_sc["soft_clip_high_soft"], json!([1.0, 0.0, 0.0]));
+        assert_eq!(
+            diff_sc,
+            GradeChange {
+                soft_clip_high_soft: Some([1.0, 0.0, 0.0]),
+                ..GradeChange::default()
+            }
+        );
 
         let mut with_handles = base.clone();
         with_handles.curve_handles[0] = vec![[[0.0, 0.0], [0.2, 0.5]], [[-0.2, -0.2], [0.0, 0.0]]];
         assert_eq!(corrector_badges(&with_handles), (false, false, false, true));
         let diff_h = differences(&base, &with_handles);
-        assert_eq!(diff_h.len(), 1);
-        assert!(diff_h.contains_key("curve_handles"));
+        assert_eq!(
+            diff_h,
+            GradeChange {
+                curve_handles: Some(with_handles.curve_handles.clone()),
+                ..GradeChange::default()
+            }
+        );
 
         let mut both = with_sc;
         both.curve_handles = with_handles.curve_handles;

@@ -1,14 +1,16 @@
 use crate::color::grade_windows;
 use egui::{Color32, Sense, Ui, Vec2};
-use serde_json::{Map, Value, json};
-use vidcut_commands::PrimariesView;
+use vidcut_commands::{
+    ClipRef, GradeClipTarget, GradeGroupTarget, GradeKeysTarget, GradeMaskTarget, GradeNodeChange,
+    GradeTarget, GradeTargets, GradeTimelineTarget, GradeWindowChange, OneOrMany, PrimariesView,
+};
 use vidcut_project::model::{
     Corrector, Grade, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MatteNode, MorphMode,
     QUALIFIER_BLUR_MAX, Qualifier, Qualifier3dMode, Qualifier3dSpace, QualifierMode,
     QualifierPickOp, WindowMove,
 };
 
-use super::model::{Change, ChangeValue, Port, put_diff};
+use super::model::{Change, ChangeValue, Port};
 use super::wheels::{bars, logs, primaries, slider, wheel};
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::model::PrinterColor;
@@ -720,9 +722,10 @@ pub(super) fn qualified(mut q: Qualifier, c: &Change) -> Qualifier {
     q
 }
 
-pub(super) fn qualifier_changes(from: &Qualifier, to: &Qualifier) -> Map<String, Value> {
+pub(super) fn qualifier_changes(from: &Qualifier, to: &Qualifier) -> GradeNodeChange {
+    let mut out = GradeNodeChange::default();
     if from == to {
-        return Map::new();
+        return out;
     }
     let Qualifier {
         mode,
@@ -781,192 +784,100 @@ pub(super) fn qualifier_changes(from: &Qualifier, to: &Qualifier) -> Map<String,
         morph_mode,
         morph_radius,
     } = to;
-    let mut out = Map::new();
-    put_diff(&mut out, "qualifier_mode", &from.mode, mode);
-    put_diff(
-        &mut out,
-        "qualifier_hue_center",
-        &from.hue_center,
-        hue_center,
-    );
-    put_diff(&mut out, "qualifier_hue_width", &from.hue_width, hue_width);
-    put_diff(&mut out, "qualifier_hue_soft", &from.hue_soft, hue_soft);
-    put_diff(&mut out, "qualifier_hue_sym", &from.hue_sym, hue_sym);
-    put_diff(&mut out, "qualifier_sat_low", &from.sat_low, sat_low);
-    put_diff(&mut out, "qualifier_sat_high", &from.sat_high, sat_high);
-    put_diff(
-        &mut out,
-        "qualifier_sat_low_soft",
-        &from.sat_low_soft,
-        sat_low_soft,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_sat_high_soft",
-        &from.sat_high_soft,
-        sat_high_soft,
-    );
-    put_diff(&mut out, "qualifier_lum_low", &from.lum_low, lum_low);
-    put_diff(&mut out, "qualifier_lum_high", &from.lum_high, lum_high);
-    put_diff(
-        &mut out,
-        "qualifier_lum_low_soft",
-        &from.lum_low_soft,
-        lum_low_soft,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_lum_high_soft",
-        &from.lum_high_soft,
-        lum_high_soft,
-    );
-    put_diff(&mut out, "qualifier_red_low", &from.red_low, red_low);
-    put_diff(&mut out, "qualifier_red_high", &from.red_high, red_high);
-    put_diff(
-        &mut out,
-        "qualifier_red_low_soft",
-        &from.red_low_soft,
-        red_low_soft,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_red_high_soft",
-        &from.red_high_soft,
-        red_high_soft,
-    );
-    put_diff(&mut out, "qualifier_green_low", &from.green_low, green_low);
-    put_diff(
-        &mut out,
-        "qualifier_green_high",
-        &from.green_high,
-        green_high,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_green_low_soft",
+    macro_rules! put {
+        ($field:ident, $old:expr, $new:expr) => {
+            if $old != $new {
+                out.$field = Some($new.clone());
+            }
+        };
+    }
+    put!(qualifier_mode, &from.mode, mode);
+    put!(qualifier_hue_center, &from.hue_center, hue_center);
+    put!(qualifier_hue_width, &from.hue_width, hue_width);
+    put!(qualifier_hue_soft, &from.hue_soft, hue_soft);
+    put!(qualifier_hue_sym, &from.hue_sym, hue_sym);
+    put!(qualifier_sat_low, &from.sat_low, sat_low);
+    put!(qualifier_sat_high, &from.sat_high, sat_high);
+    put!(qualifier_sat_low_soft, &from.sat_low_soft, sat_low_soft);
+    put!(qualifier_sat_high_soft, &from.sat_high_soft, sat_high_soft);
+    put!(qualifier_lum_low, &from.lum_low, lum_low);
+    put!(qualifier_lum_high, &from.lum_high, lum_high);
+    put!(qualifier_lum_low_soft, &from.lum_low_soft, lum_low_soft);
+    put!(qualifier_lum_high_soft, &from.lum_high_soft, lum_high_soft);
+    put!(qualifier_red_low, &from.red_low, red_low);
+    put!(qualifier_red_high, &from.red_high, red_high);
+    put!(qualifier_red_low_soft, &from.red_low_soft, red_low_soft);
+    put!(qualifier_red_high_soft, &from.red_high_soft, red_high_soft);
+    put!(qualifier_green_low, &from.green_low, green_low);
+    put!(qualifier_green_high, &from.green_high, green_high);
+    put!(
+        qualifier_green_low_soft,
         &from.green_low_soft,
-        green_low_soft,
+        green_low_soft
     );
-    put_diff(
-        &mut out,
-        "qualifier_green_high_soft",
+    put!(
+        qualifier_green_high_soft,
         &from.green_high_soft,
-        green_high_soft,
+        green_high_soft
     );
-    put_diff(&mut out, "qualifier_blue_low", &from.blue_low, blue_low);
-    put_diff(&mut out, "qualifier_blue_high", &from.blue_high, blue_high);
-    put_diff(
-        &mut out,
-        "qualifier_blue_low_soft",
-        &from.blue_low_soft,
-        blue_low_soft,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_blue_high_soft",
+    put!(qualifier_blue_low, &from.blue_low, blue_low);
+    put!(qualifier_blue_high, &from.blue_high, blue_high);
+    put!(qualifier_blue_low_soft, &from.blue_low_soft, blue_low_soft);
+    put!(
+        qualifier_blue_high_soft,
         &from.blue_high_soft,
-        blue_high_soft,
+        blue_high_soft
     );
-    put_diff(&mut out, "qualifier_hue", &from.hue, hue);
-    put_diff(&mut out, "qualifier_sat", &from.sat, sat);
-    put_diff(&mut out, "qualifier_lum", &from.lum, lum);
-    put_diff(&mut out, "qualifier_red", &from.red, red);
-    put_diff(&mut out, "qualifier_green", &from.green, green);
-    put_diff(&mut out, "qualifier_blue", &from.blue, blue);
-    put_diff(&mut out, "qualifier_invert", &from.invert, invert);
-    put_diff(&mut out, "qualifier_gain", &from.gain, gain);
-    put_diff(&mut out, "qualifier_offset", &from.offset, offset);
-    put_diff(
-        &mut out,
-        "qualifier_key_invert",
-        &from.key_invert,
-        key_invert,
-    );
-    put_diff(&mut out, "qualifier_mask", &from.mask, mask);
-    put_diff(&mut out, "qualifier_space_3d", &from.space_3d, space_3d);
-    put_diff(&mut out, "qualifier_mode_3d", &from.mode_3d, mode_3d);
-    put_diff(&mut out, "qualifier_despill", &from.despill, despill);
-    put_diff(
-        &mut out,
-        "qualifier_chroma_tolerance",
+    put!(qualifier_hue, &from.hue, hue);
+    put!(qualifier_sat, &from.sat, sat);
+    put!(qualifier_lum, &from.lum, lum);
+    put!(qualifier_red, &from.red, red);
+    put!(qualifier_green, &from.green, green);
+    put!(qualifier_blue, &from.blue, blue);
+    put!(qualifier_invert, &from.invert, invert);
+    put!(qualifier_gain, &from.gain, gain);
+    put!(qualifier_offset, &from.offset, offset);
+    put!(qualifier_key_invert, &from.key_invert, key_invert);
+    put!(qualifier_mask, &from.mask, mask);
+    put!(qualifier_space_3d, &from.space_3d, space_3d);
+    put!(qualifier_mode_3d, &from.mode_3d, mode_3d);
+    put!(qualifier_despill, &from.despill, despill);
+    put!(
+        qualifier_chroma_tolerance,
         &from.chroma_tolerance,
-        chroma_tolerance,
+        chroma_tolerance
     );
-    put_diff(
-        &mut out,
-        "qualifier_chroma_softness",
+    put!(
+        qualifier_chroma_softness,
         &from.chroma_softness,
-        chroma_softness,
+        chroma_softness
     );
-    put_diff(
-        &mut out,
-        "qualifier_adaptive_softness",
+    put!(
+        qualifier_adaptive_softness,
         &from.adaptive_softness,
-        adaptive_softness,
+        adaptive_softness
     );
-    put_diff(&mut out, "qualifier_chroma_x", &from.chroma_x, chroma_x);
-    put_diff(&mut out, "qualifier_chroma_y", &from.chroma_y, chroma_y);
-    put_diff(
-        &mut out,
-        "qualifier_chroma_angle",
-        &from.chroma_angle,
-        chroma_angle,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_luma_low_3d",
-        &from.luma_low_3d,
-        luma_low_3d,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_luma_high_3d",
-        &from.luma_high_3d,
-        luma_high_3d,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_luma_low_soft_3d",
+    put!(qualifier_chroma_x, &from.chroma_x, chroma_x);
+    put!(qualifier_chroma_y, &from.chroma_y, chroma_y);
+    put!(qualifier_chroma_angle, &from.chroma_angle, chroma_angle);
+    put!(qualifier_luma_low_3d, &from.luma_low_3d, luma_low_3d);
+    put!(qualifier_luma_high_3d, &from.luma_high_3d, luma_high_3d);
+    put!(
+        qualifier_luma_low_soft_3d,
         &from.luma_low_soft_3d,
-        luma_low_soft_3d,
+        luma_low_soft_3d
     );
-    put_diff(
-        &mut out,
-        "qualifier_luma_high_soft_3d",
+    put!(
+        qualifier_luma_high_soft_3d,
         &from.luma_high_soft_3d,
-        luma_high_soft_3d,
+        luma_high_soft_3d
     );
-    put_diff(&mut out, "qualifier_strokes", &from.strokes, strokes);
-    put_diff(
-        &mut out,
-        "qualifier_blur_radius",
-        &from.blur_radius,
-        blur_radius,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_clean_black",
-        &from.clean_black,
-        clean_black,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_clean_white",
-        &from.clean_white,
-        clean_white,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_morph_mode",
-        &from.morph_mode,
-        morph_mode,
-    );
-    put_diff(
-        &mut out,
-        "qualifier_morph_radius",
-        &from.morph_radius,
-        morph_radius,
-    );
+    put!(qualifier_strokes, &from.strokes, strokes);
+    put!(qualifier_blur_radius, &from.blur_radius, blur_radius);
+    put!(qualifier_clean_black, &from.clean_black, clean_black);
+    put!(qualifier_clean_white, &from.clean_white, clean_white);
+    put!(qualifier_morph_mode, &from.morph_mode, morph_mode);
+    put!(qualifier_morph_radius, &from.morph_radius, morph_radius);
     out
 }
 
@@ -981,58 +892,54 @@ pub(super) fn mixed(mut m: KeyMix, c: &Change) -> KeyMix {
     m
 }
 
-pub(super) fn key_input_changes(from: KeyInput, to: KeyInput) -> Map<String, Value> {
-    let pairs = [
-        ("key_input_gain", from.gain, to.gain),
-        ("key_input_offset", from.offset, to.offset),
-        ("key_input_blur", from.blur, to.blur),
-        ("key_input_blur_ratio", from.blur_ratio, to.blur_ratio),
-    ];
-    let mut out: Map<String, Value> = pairs
-        .into_iter()
-        .filter(|(_, a, b)| a != b)
-        .map(|(k, _, b)| (k.to_string(), json!(b)))
-        .collect();
-    if from.invert != to.invert {
-        out.insert("key_input_invert".into(), json!(to.invert));
-    }
-    if from.mask != to.mask {
-        out.insert("key_input_mask".into(), json!(to.mask));
-    }
-    out
-}
-
-pub(super) fn mix_changes(from: KeyMix, to: KeyMix) -> Map<String, Value> {
-    let mut out = Map::new();
-    if from.invert != to.invert {
-        out.insert("mix_invert".into(), json!(to.invert));
-    }
-    if from.matte != to.matte {
-        out.insert("mix_matte".into(), json!(to.matte));
-    }
+pub(super) fn put_key_input_changes(from: KeyInput, to: KeyInput, out: &mut GradeNodeChange) {
     if from.gain != to.gain {
-        out.insert("mix_gain".into(), json!(to.gain));
+        out.key_input_gain = Some(to.gain);
     }
     if from.offset != to.offset {
-        out.insert("mix_offset".into(), json!(to.offset));
+        out.key_input_offset = Some(to.offset);
+    }
+    if from.blur != to.blur {
+        out.key_input_blur = Some(to.blur);
+    }
+    if from.blur_ratio != to.blur_ratio {
+        out.key_input_blur_ratio = Some(to.blur_ratio);
+    }
+    if from.invert != to.invert {
+        out.key_input_invert = Some(to.invert);
+    }
+    if from.mask != to.mask {
+        out.key_input_mask = Some(to.mask);
+    }
+}
+
+pub(super) fn mix_changes(from: KeyMix, to: KeyMix) -> GradeNodeChange {
+    let mut out = GradeNodeChange::default();
+    if from.invert != to.invert {
+        out.mix_invert = Some(to.invert);
+    }
+    if from.matte != to.matte {
+        out.mix_matte = Some(to.matte);
+    }
+    if from.gain != to.gain {
+        out.mix_gain = Some(to.gain);
+    }
+    if from.offset != to.offset {
+        out.mix_offset = Some(to.offset);
     }
     out
 }
 
-pub(super) fn mixer_sets(
-    (from, to): (&Grade, &Grade),
-    n: u32,
-    frame: i64,
-) -> Vec<Map<String, Value>> {
+pub(super) fn mixer_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> Vec<GradeNodeChange> {
     let (Some(a), Some(b)) = (from.node(n), to.node(n)) else {
         return Vec::new();
     };
     let (was, now) = (a.mix_changed_at(frame), b.mix_changed_at(frame));
-    let mut out: Vec<Map<String, Value>> = (was.iter().zip(now).enumerate())
+    let mut out: Vec<GradeNodeChange> = (was.iter().zip(now).enumerate())
         .filter_map(|(i, (x, y))| {
             let mut set = mix_changes(*x, *y);
-            (!set.is_empty()).then(|| {
-                set.insert("input".into(), json!(i));
+            (set != GradeNodeChange::default()).then(|| {
+                set.input = Some(i as u32);
                 set
             })
         })
@@ -1041,40 +948,47 @@ pub(super) fn mixer_sets(
         a.key_output_changed_at(frame),
         b.key_output_changed_at(frame),
     );
-    let keys = keys.0.zip(keys.1).map(|(x, y)| key_changes(x, y));
-    out.extend(keys.filter(|k| !k.is_empty()));
-    out
-}
-
-pub(super) fn matte_transform_changes(a: &MatteNode, b: &MatteNode) -> Map<String, Value> {
-    let mut out = Map::new();
-    let (was, now) = (&a.transform, &b.transform);
-    for (name, x, y) in [
-        ("matte_pan", was.pan, now.pan),
-        ("matte_tilt", was.tilt, now.tilt),
-        ("matte_zoom", was.zoom, now.zoom),
-        ("matte_rotate", was.rotate, now.rotate),
-        ("matte_width", was.width, now.width),
-        ("matte_height", was.height, now.height),
-    ] {
-        if x != y {
-            out.insert(name.into(), json!(y));
+    if let Some((x, y)) = keys.0.zip(keys.1) {
+        let mut set = GradeNodeChange::default();
+        put_key_changes(x, y, &mut set);
+        if set != GradeNodeChange::default() {
+            out.push(set);
         }
     }
+    out
+}
+
+pub(super) fn matte_transform_changes(a: &MatteNode, b: &MatteNode) -> GradeNodeChange {
+    let mut out = GradeNodeChange::default();
+    let (was, now) = (&a.transform, &b.transform);
+    if was.pan != now.pan {
+        out.matte_pan = Some(now.pan);
+    }
+    if was.tilt != now.tilt {
+        out.matte_tilt = Some(now.tilt);
+    }
+    if was.zoom != now.zoom {
+        out.matte_zoom = Some(now.zoom);
+    }
+    if was.rotate != now.rotate {
+        out.matte_rotate = Some(now.rotate);
+    }
+    if was.width != now.width {
+        out.matte_width = Some(now.width);
+    }
+    if was.height != now.height {
+        out.matte_height = Some(now.height);
+    }
     if was.flip_horizontal != now.flip_horizontal {
-        out.insert("matte_flip_horizontal".into(), json!(now.flip_horizontal));
+        out.matte_flip_horizontal = Some(now.flip_horizontal);
     }
     if was.flip_vertical != now.flip_vertical {
-        out.insert("matte_flip_vertical".into(), json!(now.flip_vertical));
+        out.matte_flip_vertical = Some(now.flip_vertical);
     }
     out
 }
 
-pub(super) const FRAMED: [&str; 10] = [
-    "size", "aspect", "pan", "tilt", "rotate", "opacity", "soft", "inside", "outside", "points",
-];
-
-pub(super) type WindowSet = (usize, Map<String, Value>, WindowMove);
+pub(super) type WindowSet = (usize, GradeWindowChange, WindowMove);
 
 pub(super) fn window_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> Vec<WindowSet> {
     let (Some(a), Some(b)) = (from.node(n), to.node(n)) else {
@@ -1089,53 +1003,163 @@ pub(super) fn window_sets((from, to): (&Grade, &Grade), n: u32, frame: i64) -> V
         let by = WindowMove::between(frame, a, b);
         (i, grade_windows::window_changes(a, b), by)
     };
-    pairs.map(set).filter(|(_, m, _)| !m.is_empty()).collect()
+    pairs
+        .map(set)
+        .filter(|(_, m, _)| *m != GradeWindowChange::default())
+        .collect()
 }
 
 pub(super) fn frame_split(
-    mut set: Map<String, Value>,
+    mut set: GradeWindowChange,
     (stored, n, i, frame): (&Grade, u32, usize, i64),
     by: &WindowMove,
-) -> Vec<(Map<String, Value>, bool)> {
+) -> Vec<(GradeWindowChange, bool)> {
     let Some(full) = stored.node(n).and_then(|d| d.windows.get(i)) else {
         return vec![(set, false)];
     };
     let placed = full.placed_at(frame as f64);
-    let moved: Map<String, Value> = grade_windows::window_changes(&placed, &placed.moved(by))
-        .into_iter()
-        .filter(|(k, _)| FRAMED.contains(&k.as_str()) && set.contains_key(k))
-        .collect();
-    for k in moved.keys() {
-        set.remove(k);
+    let mut delta = grade_windows::window_changes(&placed, &placed.moved(by));
+    let mut moved = GradeWindowChange::default();
+    macro_rules! take_framed {
+        ($($field:ident),+ $(,)?) => {
+            $(
+                if set.$field.is_some() && delta.$field.is_some() {
+                    moved.$field = delta.$field.take();
+                    set.$field = None;
+                }
+            )+
+        };
     }
+    take_framed!(
+        size, aspect, pan, tilt, rotate, opacity, soft, inside, outside, points
+    );
     [(set, false), (moved, true)]
         .into_iter()
-        .filter(|(m, _)| !m.is_empty())
+        .filter(|(m, _)| *m != GradeWindowChange::default())
         .collect()
 }
 
-pub(super) fn key_changes(from: KeyOutput, to: KeyOutput) -> Map<String, Value> {
-    let mut out = Map::new();
+pub(super) fn put_key_changes(from: KeyOutput, to: KeyOutput, out: &mut GradeNodeChange) {
     if from.gain != to.gain {
-        out.insert("key_gain".into(), json!(to.gain));
+        out.key_gain = Some(to.gain);
     }
     if from.offset != to.offset {
-        out.insert("key_offset".into(), json!(to.offset));
+        out.key_offset = Some(to.offset);
     }
     if from.invert != to.invert {
-        out.insert("key_invert".into(), json!(to.invert));
+        out.key_invert = Some(to.invert);
     }
-    out
 }
 
 pub(super) const BAR: Vec2 = Vec2::new(16.0, 110.0);
 
-pub(super) fn named(of: &GradeOf) -> Map<String, Value> {
-    of.fields("clips")
+pub(in crate::color) fn grade_target(of: &GradeOf) -> GradeTarget {
+    match of {
+        GradeOf::Clip(id, layer) => GradeTarget {
+            clip: Some(ClipRef::Id(*id)),
+            layer: (*layer > 1).then_some(*layer),
+            group: None,
+            timeline: false,
+        },
+        GradeOf::Group(id, side) => GradeTarget {
+            clip: Some(ClipRef::Id(*id)),
+            layer: None,
+            group: Some(*side),
+            timeline: false,
+        },
+        GradeOf::Timeline => GradeTarget {
+            timeline: true,
+            ..Default::default()
+        },
+    }
 }
 
-pub(super) fn window_target(of: &GradeOf) -> Map<String, Value> {
-    of.fields("clip")
+pub(in crate::color) fn grade_targets(of: &GradeOf) -> GradeTargets {
+    match of {
+        GradeOf::Clip(id, layer) => GradeTargets {
+            clips: Some(OneOrMany::One(ClipRef::Id(*id))),
+            layer: (*layer > 1).then_some(*layer),
+            group: None,
+            timeline: false,
+        },
+        GradeOf::Group(id, side) => GradeTargets {
+            clips: Some(OneOrMany::One(ClipRef::Id(*id))),
+            layer: None,
+            group: Some(*side),
+            timeline: false,
+        },
+        GradeOf::Timeline => GradeTargets {
+            timeline: true,
+            ..Default::default()
+        },
+    }
+}
+
+pub(in crate::color) fn grade_group_target(of: &GradeOf) -> Option<GradeGroupTarget> {
+    match of {
+        GradeOf::Clip(id, layer) => Some(GradeGroupTarget {
+            clip: Some(ClipRef::Id(*id)),
+            layer: (*layer > 1).then_some(*layer),
+            group: None,
+        }),
+        GradeOf::Group(id, side) => Some(GradeGroupTarget {
+            clip: Some(ClipRef::Id(*id)),
+            layer: None,
+            group: Some(*side),
+        }),
+        GradeOf::Timeline => None,
+    }
+}
+
+pub(in crate::color) fn grade_timeline_target(of: &GradeOf) -> Option<GradeTimelineTarget> {
+    match of {
+        GradeOf::Clip(id, layer) => Some(GradeTimelineTarget {
+            clip: Some(ClipRef::Id(*id)),
+            layer: (*layer > 1).then_some(*layer),
+            timeline: false,
+        }),
+        GradeOf::Group(..) => None,
+        GradeOf::Timeline => Some(GradeTimelineTarget {
+            timeline: true,
+            ..Default::default()
+        }),
+    }
+}
+
+pub(in crate::color) fn grade_keys_target(of: &GradeOf) -> Option<GradeKeysTarget> {
+    match of {
+        GradeOf::Clip(id, layer) => Some(GradeKeysTarget {
+            clip: Some(ClipRef::Id(*id)),
+            layer: (*layer > 1).then_some(*layer),
+            ..Default::default()
+        }),
+        GradeOf::Group(..) => None,
+        GradeOf::Timeline => Some(GradeKeysTarget {
+            timeline: true,
+            ..Default::default()
+        }),
+    }
+}
+
+pub(in crate::color) fn grade_clip_target(of: &GradeOf) -> Option<GradeClipTarget> {
+    match of {
+        GradeOf::Clip(id, layer) => Some(GradeClipTarget {
+            clip: Some(ClipRef::Id(*id)),
+            layer: (*layer > 1).then_some(*layer),
+        }),
+        GradeOf::Group(..) | GradeOf::Timeline => None,
+    }
+}
+
+pub(in crate::color) fn grade_mask_target(of: &GradeOf, node: u32) -> Option<GradeMaskTarget> {
+    match of {
+        GradeOf::Clip(id, layer) => Some(GradeMaskTarget {
+            clip: Some(ClipRef::Id(*id)),
+            layer: (*layer > 1).then_some(*layer),
+            node: Some(node),
+        }),
+        GradeOf::Group(..) | GradeOf::Timeline => None,
+    }
 }
 
 pub(super) const PRINTER_COLORS: [PrinterColor; 7] = [
@@ -1159,18 +1183,6 @@ pub(super) fn printer_label(color: PrinterColor, points: f64) -> String {
         PrinterColor::Yellow => "Yellow",
     };
     format!("{name} {}", if points > 0.0 { "+" } else { "-" })
-}
-
-pub(super) fn params(of: &GradeOf, field: &str, more: Value) -> Value {
-    let mut v = of.fields(field);
-    if let Value::Object(from) = more {
-        v.extend(from);
-    }
-    Value::Object(v)
-}
-
-pub(super) fn command(method: &str, params: Value) -> Value {
-    json!({ "method": method, "params": params })
 }
 
 pub(super) fn port(v: u32) -> Port {

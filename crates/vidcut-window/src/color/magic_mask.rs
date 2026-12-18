@@ -6,13 +6,17 @@ use eframe::egui::{
     self, Color32, PointerButton, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
 };
 use egui_phosphor::regular as icon;
-use serde_json::{Map, Value, json};
-use vidcut_commands::{Envelope, GradePalette, Page};
+use vidcut_commands::{
+    ColorCommand, ExportCommand, GradeMaskChange, GradeMaskClear, GradeMaskClick, GradeMaskPaint,
+    GradeMaskTarget, GradePalette, Page, Request, WindowCommand,
+};
 use vidcut_project::model::{
     Clip, ClipId, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape,
-    Project, Timed,
+    Project, Timed, TrackWay,
 };
+use vidcut_project::time::TimeSpec;
 
+use super::color_page::grade_mask_target;
 use crate::bridge;
 use crate::number::{Number, slider};
 use crate::theme;
@@ -44,7 +48,7 @@ const STRIP: f32 = 2.0;
 const LANDING: Duration = Duration::from_secs(2);
 const MASK_TRACK: &str = "mask_track";
 
-type Asks = Vec<(&'static str, Value)>;
+type Asks = Vec<Request>;
 type Spans = [([i64; 2], Color32)];
 type ToScreen<'a> = dyn Fn([f64; 2]) -> Pos2 + 'a;
 type ToFrame<'a> = dyn Fn(Pos2) -> [f64; 2] + 'a;
@@ -123,7 +127,7 @@ struct Held {
 }
 
 enum Go {
-    Track(&'static str, Option<i64>, Option<i64>),
+    Track(TrackWay, Option<u32>, Option<i64>),
     Seek(i64),
     Stop,
     Idle,
@@ -172,7 +176,7 @@ fn one_frame(
     (first, last): (i64, i64),
     frame: i64,
     forward: bool,
-) -> Option<(Option<i64>, i64)> {
+) -> Option<(Option<u32>, i64)> {
     let r = mask.reference?;
     let step = if forward { 1 } else { -1 };
     let inside = |f: i64| (first..=last).contains(&f);
@@ -180,7 +184,7 @@ fn one_frame(
         Some([lo, hi]) => {
             let (edge, next) = if forward { (hi, hi + 1) } else { (lo, lo - 1) };
             match inside(next) {
-                true => (Some((next - r).abs()), next),
+                true => (Some((next - r).unsigned_abs() as u32), next),
                 false => (None, edge),
             }
         }
@@ -193,11 +197,11 @@ fn tracked_on(mask: &MagicMask, last: i64) -> bool {
     (mask.reference.zip(mask.current)).is_some_and(|(r, [a, b])| a <= r && b >= last)
 }
 
-fn track_end(mask: &MagicMask, (first, last): (i64, i64), way: &str) -> i64 {
+fn track_end(mask: &MagicMask, (first, last): (i64, i64), way: TrackWay) -> i64 {
     match way {
-        "forward" => last,
-        "backward" => first,
-        _ => match mask.current {
+        TrackWay::Forward => last,
+        TrackWay::Backward => first,
+        TrackWay::Both => match mask.current {
             Some([lo, _]) if lo <= first => last,
             _ => first,
         },
@@ -347,7 +351,11 @@ fn click_list(
                 (rows.frame, parts, 0.5),
             );
             if let Some(t) = to.and_then(|f| time_of(rows.p, sheet_id, rows.of, f)) {
-                sends.push(vec![("player.seek", json!({ "at": t }))]);
+                sends.push(vec![Request::Window(WindowCommand::PlayerSeek {
+                    at: TimeSpec::Frames(t),
+                    viewer: None,
+                    fast: false,
+                })]);
             }
             ui.end_row();
             ui.horizontal(|ui| {
@@ -367,18 +375,29 @@ fn click_list(
                 if name.clicked() {
                     pick = Some(k);
                 }
-                let target = Workspace::mask_target(rows.of, rows.n, json!({ "click": k }));
+                let clear = |target: GradeMaskTarget| {
+                    Request::Color(ColorCommand::GradeMaskClear(GradeMaskClear {
+                        target,
+                        click: Some(k),
+                        ..Default::default()
+                    }))
+                };
                 let trash = egui::Button::new(icon::TRASH).frame(false);
                 if ui
                     .add_enabled(!rows.locked, trash)
                     .on_hover_text("Delete Click")
                     .clicked()
+                    && let Some(target) = grade_mask_target(rows.of, rows.n)
                 {
-                    let mut asks = vec![("grade.mask.clear", target.clone())];
+                    let mut asks = vec![clear(target)];
                     if mask.clicks.len() > 1
                         && let Some(t) = time_of(rows.p, sheet_id, rows.of, c.frame)
                     {
-                        asks.push(("player.seek", json!({ "at": t })));
+                        asks.push(Request::Window(WindowCommand::PlayerSeek {
+                            at: TimeSpec::Frames(t),
+                            viewer: None,
+                            fast: false,
+                        }));
                     }
                     sends.push(asks);
                 }
@@ -387,8 +406,10 @@ fn click_list(
                 for r in [&name, &bar] {
                     r.context_menu(|ui| {
                         let delete = egui::Button::new("Delete Stroke");
-                        if ui.add_enabled(!rows.locked, delete).clicked() {
-                            sends.push(vec![("grade.mask.clear", target.clone())]);
+                        if ui.add_enabled(!rows.locked, delete).clicked()
+                            && let Some(target) = grade_mask_target(rows.of, rows.n)
+                        {
+                            sends.push(vec![clear(target)]);
                             ui.close();
                         }
                     });
@@ -461,41 +482,33 @@ fn amount(ui: &mut Ui, (text, on): (&str, bool), v: &mut f64, (low, high, usual)
     ui.add_enabled(on, d);
 }
 
-fn finesse_changes(from: &MaskFinesse, to: &MaskFinesse) -> Map<String, Value> {
-    let fields = [
-        ("mode", from.mode != to.mode, json!(to.mode)),
-        ("shape", from.shape != to.shape, json!(to.shape)),
-        ("radius", from.radius != to.radius, json!(to.radius)),
-        (
-            "iterations",
-            from.iterations != to.iterations,
-            json!(to.iterations),
-        ),
-        (
-            "blur_radius",
-            from.blur_radius != to.blur_radius,
-            json!(to.blur_radius),
-        ),
-        (
-            "in_out_ratio",
-            from.in_out_ratio != to.in_out_ratio,
-            json!(to.in_out_ratio),
-        ),
-        (
-            "black_clip",
-            from.black_clip != to.black_clip,
-            json!(to.black_clip),
-        ),
-        (
-            "white_clip",
-            from.white_clip != to.white_clip,
-            json!(to.white_clip),
-        ),
-    ];
-    (fields.into_iter())
-        .filter(|(_, changed, _)| *changed)
-        .map(|(k, _, v)| (k.to_string(), v))
-        .collect()
+fn finesse_changes(from: &MaskFinesse, to: &MaskFinesse) -> GradeMaskChange {
+    let mut out = GradeMaskChange::default();
+    if from.mode != to.mode {
+        out.mode = Some(to.mode);
+    }
+    if from.shape != to.shape {
+        out.shape = Some(to.shape);
+    }
+    if from.radius != to.radius {
+        out.radius = Some(to.radius);
+    }
+    if from.iterations != to.iterations {
+        out.iterations = Some(to.iterations);
+    }
+    if from.blur_radius != to.blur_radius {
+        out.blur_radius = Some(to.blur_radius);
+    }
+    if from.in_out_ratio != to.in_out_ratio {
+        out.in_out_ratio = Some(to.in_out_ratio);
+    }
+    if from.black_clip != to.black_clip {
+        out.black_clip = Some(to.black_clip);
+    }
+    if from.white_clip != to.white_clip {
+        out.white_clip = Some(to.white_clip);
+    }
+    out
 }
 
 fn mask_settings(
@@ -519,23 +532,42 @@ fn mask_settings(
                     (MaskQuality::Better, "Better"),
                 ] {
                     let b = egui::Button::selectable(mask.quality == q, text);
-                    if ui.add_enabled(has, b).clicked() && mask.quality != q {
-                        let params =
-                            Workspace::mask_target(rows.of, rows.n, json!({ "quality": q }));
-                        let mut asks = vec![("grade.mask.set", params)];
+                    if ui.add_enabled(has, b).clicked()
+                        && mask.quality != q
+                        && let Some(target) = grade_mask_target(rows.of, rows.n)
+                    {
+                        let mut asks = vec![Request::Color(ColorCommand::GradeMaskSet {
+                            target,
+                            reset: false,
+                            change: Box::new(GradeMaskChange {
+                                quality: Some(q),
+                                ..Default::default()
+                            }),
+                            download: false,
+                        })];
                         let to = mask
                             .reference
                             .and_then(|r| time_of(rows.p, sheet_id, rows.of, r));
                         if let Some(t) = to {
-                            asks.push(("player.seek", json!({ "at": t })));
+                            asks.push(Request::Window(WindowCommand::PlayerSeek {
+                                at: TimeSpec::Frames(t),
+                                viewer: None,
+                                fast: false,
+                            }));
                         }
                         sends.push(asks);
                     }
                 }
                 let back = egui::Button::new(icon::ARROW_COUNTER_CLOCKWISE).small();
-                if ui.add_enabled(has, back).on_hover_text("Reset").clicked() {
-                    let params = Workspace::mask_target(rows.of, rows.n, json!({ "reset": true }));
-                    sends.push(vec![("grade.mask.set", params)]);
+                if ui.add_enabled(has, back).on_hover_text("Reset").clicked()
+                    && let Some(target) = grade_mask_target(rows.of, rows.n)
+                {
+                    sends.push(vec![Request::Color(ColorCommand::GradeMaskSet {
+                        target,
+                        reset: true,
+                        change: Box::default(),
+                        download: false,
+                    })]);
                     reset = true;
                 }
             });
@@ -650,39 +682,33 @@ pub(super) fn time_of(p: &Project, sheet_id: &SheetId, of: &GradeOf, frame: i64)
 }
 
 impl Workspace {
-    fn mask_target(of: &GradeOf, n: u32, extra: Value) -> Value {
-        let mut m: Map<String, Value> = of.fields("clip");
-        m.insert("node".into(), json!(n));
-        if let Value::Object(e) = extra {
-            m.extend(e);
-        }
-        Value::Object(m)
-    }
-
-    fn mask_ask(&mut self, sheet_id: &SheetId, asks: Vec<(&'static str, Value)>) {
+    fn mask_ask(&mut self, sheet_id: &SheetId, asks: Vec<Request>) {
         let gpu = bridge::ask().masks_on_gpu();
         let size = self.project().filter(|_| gpu).and_then(|p| {
-            let (method, params) = asks.first()?;
-            let call = json!({ "method": method, "params": params });
-            let request = Envelope::from_json(call).ok()?.request;
-            bridge::ask().mask_size(p, sheet_id, &request, self.snap.timeline.position)
+            let request = asks.first()?;
+            bridge::ask().mask_size(p, sheet_id, request, self.snap.timeline.position)
         });
         match size {
-            Some(size) => self.ask(asks, Model::Mask(size)),
+            Some(size) => self.ask_request(asks, Model::Mask(size)),
             None => {
-                for (method, params) in asks {
-                    self.send(method, params);
+                for request in asks {
+                    self.send_request(request);
                 }
             }
         }
     }
 
     fn mask_paint(&mut self, of: &GradeOf, n: u32, points: Vec<[f64; 2]>) {
+        let Some(target) = grade_mask_target(of, n) else {
+            return;
+        };
         let state = &self.color.mask;
         let subtract = state.tool == Tool::PaintSubtract;
         let width = brush_width(state.knob());
-        let extra = json!({ "points": points, "width": width, "subtract": subtract });
-        self.send("grade.mask.paint", Self::mask_target(of, n, extra));
+        let mut cmd = GradeMaskPaint::new(points, width);
+        cmd.target = target;
+        cmd.subtract = subtract;
+        self.send_request(Request::Color(ColorCommand::GradeMaskPaint(cmd)));
     }
 
     fn paint_controls(
@@ -752,9 +778,16 @@ impl Workspace {
         at: [f64; 2],
         negative: bool,
     ) {
-        let extra = json!({ "place": at, "negative": negative });
-        let params = Self::mask_target(of, n, extra);
-        self.mask_ask(sheet_id, vec![("grade.mask.click", params)]);
+        let Some(target) = grade_mask_target(of, n) else {
+            return;
+        };
+        let mut cmd = GradeMaskClick::new(at);
+        cmd.target = target;
+        cmd.negative = negative;
+        self.mask_ask(
+            sheet_id,
+            vec![Request::Color(ColorCommand::GradeMaskClick(cmd))],
+        );
     }
 
     fn mask_tracks_running(&self) -> Vec<String> {
@@ -770,7 +803,7 @@ impl Workspace {
         grade: &Grade,
         (of, n, frame): (&GradeOf, u32, i64),
     ) {
-        let Some(id) = of.clip() else {
+        let GradeOf::Clip(id, _) = *of else {
             ui.label("Clip Grades Only");
             return;
         };
@@ -786,8 +819,8 @@ impl Workspace {
         let running = !self.mask_tracks_running().is_empty();
         let can = !locked && !running && trackable(&mask);
         let seek = |f: Option<i64>| time_of(&p, sheet_id, of, f?).map(Go::Seek);
-        let track = |way: &'static str| {
-            if way == "forward" && tracked_on(&mask, frames.1) {
+        let track = |way: TrackWay| {
+            if way == TrackWay::Forward && tracked_on(&mask, frames.1) {
                 return can.then_some(Go::Idle);
             }
             let end = time_of(&p, sheet_id, of, track_end(&mask, frames, way));
@@ -796,7 +829,11 @@ impl Workspace {
         let one = |forward: bool| {
             let (length, to) = one_frame(&mask, frames, frame, forward).filter(|_| can)?;
             let to = time_of(&p, sheet_id, of, to)?;
-            let way = if forward { "forward" } else { "backward" };
+            let way = if forward {
+                TrackWay::Forward
+            } else {
+                TrackWay::Backward
+            };
             Some(match length {
                 None => Go::Seek(to),
                 Some(l) => Go::Track(way, Some(l), Some(to)),
@@ -819,13 +856,19 @@ impl Workspace {
                     seek(stop(&mask, frame, false)),
                 ),
                 ((icon::CARET_LEFT, "Track One Frame Reverse"), one(false)),
-                ((icon::CARET_LINE_LEFT, "Track Reverse"), track("backward")),
+                (
+                    (icon::CARET_LINE_LEFT, "Track Reverse"),
+                    track(TrackWay::Backward),
+                ),
                 ((icon::STOP, "Stop Tracking"), Some(Go::Stop)),
                 (
                     (icon::ARROWS_LEFT_RIGHT, "Track Forward and Reverse"),
-                    track("both"),
+                    track(TrackWay::Both),
                 ),
-                ((icon::CARET_LINE_RIGHT, "Track Forward"), track("forward")),
+                (
+                    (icon::CARET_LINE_RIGHT, "Track Forward"),
+                    track(TrackWay::Forward),
+                ),
                 ((icon::CARET_RIGHT, "Track One Frame Forward"), one(true)),
                 (
                     (icon::ARROW_LINE_RIGHT, "Go To Last Frame of Tracked Area"),
@@ -858,9 +901,18 @@ impl Workspace {
             ui.separator();
             let has = has_clicks(&mask, locked);
             let invert = egui::Button::selectable(mask.invert, "Invert Mask");
-            if ui.add_enabled(has, invert).clicked() {
-                let params = Self::mask_target(of, n, json!({ "invert": !mask.invert }));
-                sends.push(vec![("grade.mask.set", params)]);
+            if ui.add_enabled(has, invert).clicked()
+                && let Some(target) = grade_mask_target(of, n)
+            {
+                sends.push(vec![Request::Color(ColorCommand::GradeMaskSet {
+                    target,
+                    reset: false,
+                    change: Box::new(GradeMaskChange {
+                        invert: Some(!mask.invert),
+                        ..Default::default()
+                    }),
+                    download: false,
+                })]);
             }
             if ui
                 .add(egui::Button::selectable(overlay, "Mask Overlay"))
@@ -921,10 +973,16 @@ impl Workspace {
         if let Some(h) = &mut self.color.mask.finessing {
             if h.sent.is_none() && !down {
                 h.sent = Some(Instant::now());
-                let set = finesse_changes(&mask.finesse, &h.finesse);
-                if !set.is_empty() {
-                    let params = Self::mask_target(of, n, Value::Object(set));
-                    sends.push(vec![("grade.mask.set", params)]);
+                let change = finesse_changes(&mask.finesse, &h.finesse);
+                if change != GradeMaskChange::default()
+                    && let Some(target) = grade_mask_target(of, n)
+                {
+                    sends.push(vec![Request::Color(ColorCommand::GradeMaskSet {
+                        target,
+                        reset: false,
+                        change: Box::new(change),
+                        download: false,
+                    })]);
                 }
             }
             let landed = h
@@ -946,20 +1004,32 @@ impl Workspace {
         }
         match go {
             Some(Go::Track(way, length, then)) => {
-                let mut extra = json!({ "way": way });
-                if let Some(l) = length {
-                    extra["length"] = json!(l);
-                }
-                let mut asks = vec![("grade.mask.track", Self::mask_target(of, n, extra))];
+                let Some(target) = grade_mask_target(of, n) else {
+                    return;
+                };
+                let mut asks = vec![Request::Color(ColorCommand::GradeMaskTrack {
+                    target,
+                    way,
+                    length,
+                    download: false,
+                })];
                 if let Some(t) = then {
-                    asks.push(("player.seek", json!({ "at": t })));
+                    asks.push(Request::Window(WindowCommand::PlayerSeek {
+                        at: TimeSpec::Frames(t),
+                        viewer: None,
+                        fast: false,
+                    }));
                 }
                 self.mask_ask(sheet_id, asks);
             }
-            Some(Go::Seek(at)) => self.send("player.seek", json!({ "at": at })),
+            Some(Go::Seek(at)) => self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                at: TimeSpec::Frames(at),
+                viewer: None,
+                fast: false,
+            })),
             Some(Go::Stop) => {
                 for id in self.mask_tracks_running() {
-                    self.send("jobs.cancel", json!({ "job": id }));
+                    self.send_request(Request::Export(ExportCommand::JobsCancel { job: id }));
                 }
             }
             Some(Go::Idle) | None => {}
@@ -973,14 +1043,22 @@ impl Workspace {
         n: u32,
         act: MaskMenu,
     ) {
+        if matches!(act, MaskMenu::Strokes) {
+            let hide = &mut self.color.mask.hide_strokes;
+            *hide = !*hide;
+            return;
+        }
+        let Some(target) = grade_mask_target(of, n) else {
+            return;
+        };
         let mask = mask_in(grade, n);
         let frame = self.grade_frame(sheet_id, of);
-        let extra = match act {
-            MaskMenu::Strokes => {
-                let hide = &mut self.color.mask.hide_strokes;
-                *hide = !*hide;
-                return;
-            }
+        let mut cmd = GradeMaskClear {
+            target,
+            ..Default::default()
+        };
+        match act {
+            MaskMenu::Strokes => return,
             MaskMenu::ClearRange => {
                 let Some((a, b)) = self
                     .project()
@@ -996,7 +1074,8 @@ impl Workspace {
                 if !mask.clicks.iter().any(|c| inside(c.frame)) {
                     return;
                 }
-                json!({ "from": a, "to": b })
+                cmd.from = Some(TimeSpec::Frames(a));
+                cmd.to = Some(TimeSpec::Frames(b));
             }
             MaskMenu::ClearPicked => {
                 let Some(k) = self.color.picked_click(of, n, mask.clicks.len()) else {
@@ -1011,20 +1090,24 @@ impl Workspace {
                 let t = time_of(p, sheet_id, of, mask.clicks[k - 1].frame);
                 let mut asks = Vec::new();
                 if t.is_some_and(|t| a <= t && t < b) {
-                    let target = Self::mask_target(of, n, json!({ "click": k }));
-                    asks.push(("grade.mask.clear", target));
+                    cmd.click = Some(k);
+                    asks.push(Request::Color(ColorCommand::GradeMaskClear(cmd)));
                 }
                 if mask.clicks.len() > 1
                     && let Some(t) = t
                 {
-                    asks.push(("player.seek", json!({ "at": t })));
+                    asks.push(Request::Window(WindowCommand::PlayerSeek {
+                        at: TimeSpec::Frames(t),
+                        viewer: None,
+                        fast: false,
+                    }));
                 }
                 if !asks.is_empty() {
                     self.mask_ask(sheet_id, asks);
                 }
                 return;
             }
-            MaskMenu::ClearAll => json!({}),
+            MaskMenu::ClearAll => {}
             MaskMenu::ClearFrame
                 if mask.clicks.iter().any(|c| c.frame == frame)
                     || mask.strokes.iter().any(|s| s.frame == frame) =>
@@ -1032,13 +1115,13 @@ impl Workspace {
                 let Some(t) = self.project().and_then(|p| time_of(p, sheet_id, of, frame)) else {
                     return;
                 };
-                json!({ "at": t })
+                cmd.at = Some(TimeSpec::Frames(t));
             }
             MaskMenu::ClearFrame => return,
-        };
+        }
         self.mask_ask(
             sheet_id,
-            vec![("grade.mask.clear", Self::mask_target(of, n, extra))],
+            vec![Request::Color(ColorCommand::GradeMaskClear(cmd))],
         );
     }
 
@@ -1082,7 +1165,7 @@ impl Workspace {
         let Some(node) = grade.node(n) else {
             return true;
         };
-        if of.clip().is_none() || node.tool.is_mixer() {
+        if !matches!(of, GradeOf::Clip(..)) || node.tool.is_mixer() {
             return true;
         }
         let Some(framing) = self.window_framing(sheet_id, &of, picture) else {
@@ -1191,10 +1274,20 @@ impl Workspace {
                 let (k, at, moved) = (h.pick.click, h.at, h.moved);
                 if !moved {
                     state.held = None;
-                } else {
-                    let extra = json!({ "click": k, "place": at });
-                    let params = Self::mask_target(&of, n, extra);
-                    self.mask_ask(sheet_id, vec![("grade.mask.set", params)]);
+                } else if let Some(target) = grade_mask_target(&of, n) {
+                    self.mask_ask(
+                        sheet_id,
+                        vec![Request::Color(ColorCommand::GradeMaskSet {
+                            target,
+                            reset: false,
+                            change: Box::new(GradeMaskChange {
+                                click: Some(k),
+                                place: Some(at),
+                                ..Default::default()
+                            }),
+                            download: false,
+                        })],
+                    );
                 }
             }
             return true;
@@ -1239,11 +1332,18 @@ impl Workspace {
         if pick.click > count {
             return false;
         }
-        if !node.locked {
-            let extra = json!({ "click": pick.click });
+        if !node.locked
+            && let Some(target) = grade_mask_target(&of, pick.node)
+        {
             self.mask_ask(
                 sheet_id,
-                vec![("grade.mask.clear", Self::mask_target(&of, pick.node, extra))],
+                vec![Request::Color(ColorCommand::GradeMaskClear(
+                    GradeMaskClear {
+                        target,
+                        click: Some(pick.click),
+                        ..Default::default()
+                    },
+                ))],
             );
         }
         true

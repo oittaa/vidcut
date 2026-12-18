@@ -1,6 +1,6 @@
 use crate::number::Number;
 use egui::Ui;
-use serde_json::{Map, Value, json};
+use vidcut_commands::GradeSizingChange;
 use vidcut_project::model::{Picture, Sizing};
 
 fn field(
@@ -29,39 +29,87 @@ fn field(
     out
 }
 
-pub(crate) fn body(ui: &mut Ui, v: &Sizing, (w, h): (f64, f64)) -> Map<String, Value> {
-    let mut out = Map::new();
+type SizingField<'a> = (
+    &'a str,
+    &'a str,
+    f64,
+    (f64, f64, f64),
+    f64,
+    fn(&mut GradeSizingChange, f64),
+);
+
+pub(crate) fn body(ui: &mut Ui, v: &Sizing, (w, h): (f64, f64)) -> GradeSizingChange {
+    let mut out = GradeSizingChange::default();
     let (lo, hi) = Sizing::SCALE;
     let (reach, turns, lean) = (Sizing::REACH, Picture::TURNS, Picture::LEAN);
     egui::Grid::new("input_sizing")
         .num_columns(4)
         .show(ui, |ui| {
-            let rows = [
-                [
-                    ("Pan", "pan", v.pan * w, (-reach * w, reach * w, 1.0), w),
-                    ("Tilt", "tilt", v.tilt * h, (-reach * h, reach * h, 1.0), h),
-                ],
-                [
-                    ("Zoom", "zoom", v.zoom, (lo, hi, 0.005), 1.0),
-                    ("Rotate", "rotate", v.rotate, (-turns, turns, 0.1), 1.0),
-                ],
-                [
-                    ("Width", "width", v.width, (lo, hi, 0.005), 1.0),
-                    ("Height", "height", v.height, (lo, hi, 0.005), 1.0),
-                ],
-                [
-                    ("Pitch", "pitch", v.pitch, (-lean, lean, 0.005), 1.0),
-                    ("Yaw", "yaw", v.yaw, (-lean, lean, 0.005), 1.0),
-                ],
-            ];
-            for row in rows {
-                for (label, key, now, range, unit) in row {
+            let mut row = |left: SizingField<'_>, right: SizingField<'_>| {
+                for (label, key, now, range, unit, set) in [left, right] {
                     if let Some(x) = field(ui, (label, key), now, range) {
-                        out.insert(key.into(), json!(x / unit));
+                        set(&mut out, x / unit);
                     }
                 }
                 ui.end_row();
-            }
+            };
+            row(
+                (
+                    "Pan",
+                    "pan",
+                    v.pan * w,
+                    (-reach * w, reach * w, 1.0),
+                    w,
+                    |c, x| c.pan = Some(x),
+                ),
+                (
+                    "Tilt",
+                    "tilt",
+                    v.tilt * h,
+                    (-reach * h, reach * h, 1.0),
+                    h,
+                    |c, x| c.tilt = Some(x),
+                ),
+            );
+            row(
+                ("Zoom", "zoom", v.zoom, (lo, hi, 0.005), 1.0, |c, x| {
+                    c.zoom = Some(x)
+                }),
+                (
+                    "Rotate",
+                    "rotate",
+                    v.rotate,
+                    (-turns, turns, 0.1),
+                    1.0,
+                    |c, x| c.rotate = Some(x),
+                ),
+            );
+            row(
+                ("Width", "width", v.width, (lo, hi, 0.005), 1.0, |c, x| {
+                    c.width = Some(x)
+                }),
+                (
+                    "Height",
+                    "height",
+                    v.height,
+                    (lo, hi, 0.005),
+                    1.0,
+                    |c, x| c.height = Some(x),
+                ),
+            );
+            row(
+                (
+                    "Pitch",
+                    "pitch",
+                    v.pitch,
+                    (-lean, lean, 0.005),
+                    1.0,
+                    |c, x| c.pitch = Some(x),
+                ),
+                ("Yaw", "yaw", v.yaw, (-lean, lean, 0.005), 1.0, |c, x| {
+                    c.yaw = Some(x)
+                }),
+            );
         });
     ui.horizontal(|ui| {
         ui.label("Flip");
@@ -69,10 +117,10 @@ pub(crate) fn body(ui: &mut Ui, v: &Sizing, (w, h): (f64, f64)) -> Map<String, V
             .selectable_label(v.flip_horizontal, "Horizontal")
             .clicked()
         {
-            out.insert("flip_horizontal".into(), json!(!v.flip_horizontal));
+            out.flip_horizontal = Some(!v.flip_horizontal);
         }
         if ui.selectable_label(v.flip_vertical, "Vertical").clicked() {
-            out.insert("flip_vertical".into(), json!(!v.flip_vertical));
+            out.flip_vertical = Some(!v.flip_vertical);
         }
     });
     out

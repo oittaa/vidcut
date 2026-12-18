@@ -1,10 +1,12 @@
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
-use serde_json::{Map, Value, json};
+use vidcut_commands::{ColorCommand, Request, WindowCommand};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, GradeWindow, WindowTrack};
+use vidcut_project::time::TimeSpec;
 
-use super::magic_mask::{clip_frames, ruler, time_of};
+use super::color_page::grade_timeline_target;
+use super::magic_mask::{clip_frames, ruler};
 use crate::number::slider;
 use crate::theme;
 use crate::workspace::Workspace;
@@ -171,25 +173,37 @@ impl Workspace {
         act: TrackerOption,
     ) {
         self.color.graded = None;
-        let mut params: Map<String, Value> = of.fields("clip");
-        params.insert("node".into(), json!(n));
-        params.insert("window".into(), json!(self.color.window));
-        let method = match act {
-            TrackerOption::Reset => "grade.window.track.clear",
+        let Some(target) = grade_timeline_target(of) else {
+            return;
+        };
+        let window = self.color.window;
+        let req = match act {
+            TrackerOption::Reset => Request::Color(ColorCommand::GradeWindowTrackClear {
+                target,
+                node: n,
+                window,
+                frames: None,
+            }),
             TrackerOption::Clear => {
                 let Some(frames) = self.tracker_picked(grade, (of, n)) else {
                     return;
                 };
-                params.insert("frames".into(), json!(frames));
                 self.color.tracker.boxed = None;
-                "grade.window.track.clear"
+                Request::Color(ColorCommand::GradeWindowTrackClear {
+                    target,
+                    node: n,
+                    window,
+                    frames: Some(frames),
+                })
             }
-            TrackerOption::DeleteKey => {
-                params.insert("at".into(), json!(self.snap.timeline.position));
-                "grade.window.move.remove"
-            }
+            TrackerOption::DeleteKey => Request::Color(ColorCommand::GradeWindowMoveRemove {
+                target,
+                node: n,
+                window,
+                at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+            }),
         };
-        self.send(method, Value::Object(params));
+        self.send_request(req);
     }
 
     pub(super) fn tracker_graph(
@@ -327,8 +341,12 @@ impl Workspace {
                 .show_value(false);
             ui.add(wide).on_hover_text("Time Zoom");
         });
-        if let Some(t) = seek.and_then(|f| time_of(&p, sheet_id, of, f)) {
-            self.send("player.seek", json!({ "at": t }));
+        if let Some(t) = seek.and_then(|f| super::magic_mask::time_of(&p, sheet_id, of, f)) {
+            self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                at: TimeSpec::Frames(t),
+                viewer: None,
+                fast: false,
+            }));
         }
     }
 }

@@ -5,10 +5,13 @@ use crate::number::Number;
 use crate::theme;
 use crate::workspace::Workspace;
 use egui::{Color32, Rect, Sense, Ui, Vec2};
-use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::time::Instant;
-use vidcut_commands::{CurveHistogram, GradePalette, Page, PrimariesView};
+use vidcut_commands::{
+    ClipRef, ColorCommand, CurveHistogram, EffectChange, GradeChange, GradeClear, GradeNodeChange,
+    GradePalette, GradeSet, GradeSizingChange, GradeWindowChange, GradeWindowPaste, GradeWindowSet,
+    GuiPage, MediaCommand, OneOrMany, Page, PrimariesView, Request, SidecarAction, WindowCommand,
+};
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::model::{
     ClipId, Corrector, Grade, GradeNode, GradeTool, GradeWindow, MatteTransform, Picture, Project,
@@ -16,6 +19,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::model::{ColorGroupId, SheetId};
 use vidcut_project::scopes::{CurveHistWanted, ShotsOf, ShotsWanted};
+use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::Action;
 
 use super::graph::{ShotPlace, place_at, shot_of};
@@ -25,10 +29,10 @@ use super::model::{
     differences, held, key_at, key_input_held, key_output_held, qualifier_held, with_corrector,
 };
 use super::qualifiers::{
-    PRINTER_COLORS, command, frame_split, key_changes, key_input, key_input_changes, key_inputted,
-    key_mix_row, key_output, keyed, kind, matte_transform_changes, mixed, mixer_sets, named,
-    primaries_body, printer_label, qualified, qualifier_body, qualifier_changes, qualifier_key,
-    window_sets, window_target,
+    PRINTER_COLORS, frame_split, grade_target, grade_targets, key_input, key_inputted, key_mix_row,
+    key_output, keyed, kind, matte_transform_changes, mixed, mixer_sets, primaries_body,
+    printer_label, put_key_changes, put_key_input_changes, qualified, qualifier_body,
+    qualifier_changes, qualifier_key, window_sets,
 };
 use super::wheels::{GradeChoice, grade_switch, layer_menu, palette_bar, slider};
 use vidcut_project::lookup;
@@ -203,8 +207,10 @@ impl Workspace {
     }
 
     pub(in crate::color) fn switch_grade(&mut self, (level, layer): (GradeLevel, usize)) {
-        let to = json!({ "page": Page::Color, "grade": level, "layer": layer });
-        self.send("gui.page", to);
+        let mut to = GuiPage::new(Page::Color);
+        to.grade = Some(level);
+        to.layer = Some(layer);
+        self.send_request(Request::Window(WindowCommand::GuiPage(to)));
     }
 
     pub(crate) fn grade_shown(&self, sheet_id: &SheetId) -> Option<(GradeOf, String, Grade)> {
@@ -354,7 +360,9 @@ impl Workspace {
             }
         });
         if let Some(p) = picked {
-            self.send("gui.page", json!({"page": Page::Color, "palette": p}));
+            let mut view = GuiPage::new(Page::Color);
+            view.palette = Some(p);
+            self.send_request(Request::Window(WindowCommand::GuiPage(view)));
         }
         let (Some(id), Some((values, size))) = (id, shown) else {
             ui.label("No Clip at the Playhead");
@@ -362,15 +370,24 @@ impl Workspace {
         };
         let at = self.snap.timeline.position;
         if reset {
-            let params = json!({"clips": [id], "palette": GradePalette::Sizing, "at": at});
-            self.send("grade.clear", params);
+            self.send_request(Request::Color(ColorCommand::GradeClear(GradeClear {
+                target: vidcut_commands::GradeTargets {
+                    clips: Some(OneOrMany::Many(vec![ClipRef::Id(id)])),
+                    ..Default::default()
+                },
+                palette: Some(GradePalette::Sizing),
+                at: Some(TimeSpec::Frames(at)),
+                ..Default::default()
+            })));
             return;
         }
-        let mut change = crate::pool::input_sizing::body(ui, &values, size);
-        if !change.is_empty() {
-            change.insert("clip".into(), json!(id));
-            change.insert("at".into(), json!(at));
-            self.send("grade.sizing.set", Value::Object(change));
+        let change = crate::pool::input_sizing::body(ui, &values, size);
+        if change != GradeSizingChange::default() {
+            self.send_request(Request::Color(ColorCommand::GradeSizingSet {
+                clip: Some(ClipRef::Id(id)),
+                at: Some(TimeSpec::Frames(at)),
+                change,
+            }));
         }
     }
 
@@ -405,7 +422,9 @@ impl Workspace {
             }
         });
         if let Some(p) = picked {
-            self.send("gui.page", json!({"page": Page::Color, "palette": p}));
+            let mut view = GuiPage::new(Page::Color);
+            view.palette = Some(p);
+            self.send_request(Request::Window(WindowCommand::GuiPage(view)));
         }
         let Some(id) = id else {
             ui.label("No Clip at the Playhead");
@@ -416,15 +435,23 @@ impl Workspace {
             return;
         };
         if reset {
-            self.send("raw.reset", json!({ "clips": [id] }));
+            self.send_request(Request::Media(MediaCommand::RawReset {
+                clips: Some(OneOrMany::Many(vec![ClipRef::Id(id)])),
+            }));
             return;
         }
         if save_sidecar {
-            self.send("raw.sidecar", json!({ "clip": id, "action": "save" }));
+            self.send_request(Request::Media(MediaCommand::RawSidecar {
+                clip: Some(ClipRef::Id(id)),
+                action: SidecarAction::Save,
+            }));
             return;
         }
         if reload_sidecar {
-            self.send("raw.sidecar", json!({ "clip": id, "action": "reload" }));
+            self.send_request(Request::Media(MediaCommand::RawSidecar {
+                clip: Some(ClipRef::Id(id)),
+                action: SidecarAction::Reload,
+            }));
             return;
         }
         let mut action = crate::pool::camera_raw::ClipRawAction::default();
@@ -439,11 +466,10 @@ impl Workspace {
             );
         });
         if let Some(raw) = action.changed {
-            let mut params = serde_json::to_value(&raw).unwrap_or_else(|_| json!({}));
-            if let Some(obj) = params.as_object_mut() {
-                obj.insert("clips".into(), json!([id]));
-            }
-            self.send("raw.set", params);
+            self.send_request(Request::Media(MediaCommand::RawSet {
+                clips: Some(OneOrMany::Many(vec![ClipRef::Id(id)])),
+                raw: Box::new(raw),
+            }));
         }
     }
 
@@ -577,7 +603,7 @@ impl Workspace {
                 if palette != GradePalette::Tracker && palette != GradePalette::Effects {
                     reset = ui.button("Reset").clicked();
                 }
-                if palette == GradePalette::MagicMask && of.clip().is_some() {
+                if palette == GradePalette::MagicMask && matches!(of, GradeOf::Clip(..)) {
                     let state = (marked, chosen, strokes);
                     mask_menu = crate::color::magic_mask::mask_menu(ui, (&grade, n), state);
                 }
@@ -651,20 +677,15 @@ impl Workspace {
         if let Some(act) = tracker_option {
             self.tracker_option_act((&of, &grade), n, act);
         }
-        let mut view = Map::new();
-        if let Some(p) = palette_picked {
-            view.insert("palette".into(), json!(p));
-        }
-        if let Some(m) = mode_picked {
-            view.insert("primaries".into(), json!(m));
-        }
+        let mut view = GuiPage::new(Page::Color);
+        view.palette = palette_picked;
+        view.primaries = mode_picked;
         if let Some((l, layer)) = picked {
-            view.insert("grade".into(), json!(l));
-            view.insert("layer".into(), json!(layer));
+            view.grade = Some(l);
+            view.layer = Some(layer);
         }
-        if !view.is_empty() {
-            view.insert("page".into(), json!(Page::Color));
-            self.send("gui.page", Value::Object(view));
+        if palette_picked.is_some() || mode_picked.is_some() || picked.is_some() {
+            self.send_request(Request::Window(WindowCommand::GuiPage(view)));
         }
         let key_now = key_output_held(&grade, n, frame).unwrap_or_default();
         let qualifier_now = qualifier_held(&grade, n, frame).unwrap_or_default();
@@ -714,7 +735,7 @@ impl Workspace {
                 primaries_body(ui, (&g, mode), &mut changes)
             }
         };
-        let target = named(&of);
+        let target = grade_targets(&of);
         if locked {
             changes.clear();
             window_acts.retain(|a| matches!(a, WindowAct::Pick(_) | WindowAct::Copy));
@@ -725,12 +746,13 @@ impl Workspace {
         if reset && !locked {
             self.color.graded = None;
             self.color.window_name = None;
-            let node = ("node".to_string(), json!(n));
-            let at = ("at".to_string(), json!(self.snap.timeline.position));
-            let part = ("palette".to_string(), json!(palette));
-            let mut params = target;
-            params.extend([node, at, part]);
-            self.send("grade.clear", Value::Object(params));
+            self.send_request(Request::Color(ColorCommand::GradeClear(GradeClear {
+                target,
+                node: Some(n),
+                palette: Some(palette),
+                at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+                ..Default::default()
+            })));
             return palette == GradePalette::Primaries;
         }
         if auto && !locked {
@@ -775,64 +797,78 @@ impl Workspace {
                 Some(h) if h.sent.is_none() && !down => {
                     h.sent = Some(Instant::now());
                     ui.ctx().request_repaint_after(LANDING);
-                    let mut params = match (held(&stored, n, frame), held(&h.grade, n, frame)) {
+                    let change = match (held(&stored, n, frame), held(&h.grade, n, frame)) {
                         (Some(a), Some(b)) => differences(a, b),
-                        _ => Map::new(),
+                        _ => GradeChange::default(),
+                    };
+                    let quals = (
+                        qualifier_held(&stored, n, frame),
+                        qualifier_held(&h.grade, n, frame),
+                    );
+                    let mut node_change = match quals {
+                        (Some(a), Some(b)) => qualifier_changes(&a, &b),
+                        _ => GradeNodeChange::default(),
                     };
                     let keys = (
                         key_output_held(&stored, n, frame),
                         key_output_held(&h.grade, n, frame),
                     );
                     if let (Some(a), Some(b)) = keys {
-                        params.extend(key_changes(a, b));
+                        put_key_changes(a, b, &mut node_change);
                     }
                     let inputs = (
                         key_input_held(&stored, n, frame),
                         key_input_held(&h.grade, n, frame),
                     );
                     if let (Some(a), Some(b)) = inputs {
-                        params.extend(key_input_changes(a, b));
+                        put_key_input_changes(a, b, &mut node_change);
                     }
-                    let quals = (
-                        qualifier_held(&stored, n, frame),
-                        qualifier_held(&h.grade, n, frame),
-                    );
-                    if let (Some(a), Some(b)) = quals {
-                        params.extend(qualifier_changes(&a, &b));
-                    }
-                    Some((params, window_sets((&stored, &h.grade), n, frame)))
+                    Some((
+                        change,
+                        node_change,
+                        window_sets((&stored, &h.grade), n, frame),
+                    ))
                 }
                 _ => None,
             }
         };
         match ready {
-            Some((params, sets)) if params.is_empty() && sets.is_empty() => {
+            Some((change, node_change, sets))
+                if change == GradeChange::default()
+                    && node_change == GradeNodeChange::default()
+                    && sets.is_empty() =>
+            {
                 self.color.graded = None;
             }
-            Some((mut params, sets)) => {
-                let clip = window_target(&of);
+            Some((change, node_change, sets)) => {
+                let clip = grade_target(&of);
                 let frame_mode = self.color.tracker.frame_mode && !matches!(of, GradeOf::Group(..));
                 for (i, set, by) in sets {
                     let split = match frame_mode {
                         true => frame_split(set, (&stored, n, i, frame), &by),
                         false => vec![(set, false)],
                     };
-                    for (mut set, framed) in split {
-                        set.extend(clip.clone());
-                        set.insert("node".into(), json!(n));
-                        set.insert("window".into(), json!(i));
-                        set.insert("at".into(), json!(at));
-                        if framed {
-                            set.insert("frame_mode".into(), json!(true));
-                        }
-                        self.send("grade.window.set", Value::Object(set));
+                    for (set, framed) in split {
+                        self.send_request(Request::Color(ColorCommand::GradeWindowSet(
+                            GradeWindowSet {
+                                target: clip.clone(),
+                                node: n,
+                                window: i,
+                                at: Some(TimeSpec::Frames(at)),
+                                frame_mode: framed,
+                                change: Box::new(set),
+                            },
+                        )));
                     }
                 }
-                if !params.is_empty() {
-                    params.extend(target);
-                    params.insert("node".into(), json!(n));
-                    params.insert("at".into(), json!(at));
-                    self.send("grade.set", Value::Object(params));
+                if change != GradeChange::default() || node_change != GradeNodeChange::default() {
+                    self.send_request(Request::Color(ColorCommand::GradeSet(GradeSet {
+                        target,
+                        node: Some(n),
+                        at: Some(TimeSpec::Frames(at)),
+                        node_change: Box::new(node_change),
+                        change: Box::new(change),
+                    })));
                 }
             }
             None => {}
@@ -943,32 +979,21 @@ impl Workspace {
             *reset = false;
             changes.extend(curves_reset(shown));
         }
-        if let Some(e) = curve_edit {
-            self.send("gui.page", json!({"page": Page::Color, "curve": e}));
-        }
-        if let Some(m) = modes_out.mode {
-            self.send("gui.page", json!({"page": Page::Color, "curve_mode": m}));
-        }
-        if let Some(on) = modes_out.expanded {
-            self.send(
-                "gui.page",
-                json!({"page": Page::Color, "curve_expanded": on}),
-            );
-        }
-        if let Some(on) = curve_splines {
-            self.send(
-                "gui.page",
-                json!({"page": Page::Color, "curve_splines": on}),
-            );
-        }
-        if let Some(h) = curve_histogram {
-            self.send(
-                "gui.page",
-                json!({"page": Page::Color, "curve_histogram": h}),
-            );
-        }
-        if let Some(sc) = soft_clip_edit {
-            self.send("gui.page", json!({"page": Page::Color, "soft_clip": sc}));
+        if curve_edit.is_some()
+            || modes_out.mode.is_some()
+            || modes_out.expanded.is_some()
+            || curve_splines.is_some()
+            || curve_histogram.is_some()
+            || soft_clip_edit.is_some()
+        {
+            let mut view = GuiPage::new(Page::Color);
+            view.curve = curve_edit;
+            view.curve_mode = modes_out.mode;
+            view.curve_expanded = modes_out.expanded;
+            view.curve_splines = curve_splines;
+            view.curve_histogram = curve_histogram;
+            view.soft_clip = soft_clip_edit;
+            self.send_request(Request::Window(WindowCommand::GuiPage(view)));
         }
     }
 
@@ -1035,26 +1060,28 @@ impl Workspace {
                 {
                     h.sent = Some(Instant::now());
                     ui.ctx().request_repaint_after(LANDING);
-                    let mut params = match (held(&stored, n, frame), held(&h.grade, n, frame)) {
+                    let change = match (held(&stored, n, frame), held(&h.grade, n, frame)) {
                         (Some(a), Some(b)) => differences(a, b),
-                        _ => Map::new(),
+                        _ => GradeChange::default(),
                     };
-                    if params.is_empty() {
+                    if change == GradeChange::default() {
                         self.color.graded = None;
                     } else {
-                        params.extend(named(&of));
-                        params.insert("node".into(), json!(n));
-                        params.insert("at".into(), json!(at));
-                        self.send("grade.set", Value::Object(params));
+                        self.send_request(Request::Color(ColorCommand::GradeSet(GradeSet {
+                            target: grade_targets(&of),
+                            node: Some(n),
+                            at: Some(TimeSpec::Frames(at)),
+                            change: Box::new(change),
+                            ..Default::default()
+                        })));
                     }
                 }
             });
         self.sync_picture_preview(sheet_id);
         if !open {
-            self.send(
-                "gui.page",
-                json!({"page": Page::Color, "curve_expanded": false}),
-            );
+            let mut view = GuiPage::new(Page::Color);
+            view.curve_expanded = Some(false);
+            self.send_request(Request::Window(WindowCommand::GuiPage(view)));
         }
     }
 
@@ -1102,12 +1129,13 @@ impl Workspace {
         }
         if reset {
             self.color.graded = None;
-            let mut params = named(of);
-            let node = ("node".to_string(), json!(n));
-            let at = ("at".to_string(), json!(self.snap.timeline.position));
-            let part = ("palette".to_string(), json!(GradePalette::Key));
-            params.extend([node, at, part]);
-            self.send("grade.clear", Value::Object(params));
+            self.send_request(Request::Color(ColorCommand::GradeClear(GradeClear {
+                target: grade_targets(of),
+                node: Some(n),
+                palette: Some(GradePalette::Key),
+                at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+                ..Default::default()
+            })));
             return;
         }
         if !mixes.is_empty() || !keys.is_empty() {
@@ -1139,16 +1167,19 @@ impl Workspace {
         match ready {
             Some(sets) if sets.is_empty() => self.color.graded = None,
             Some(sets) => {
-                let target = named(of);
+                let target = grade_targets(of);
                 let commands = (sets.into_iter())
-                    .map(|mut set| {
-                        set.extend(target.clone());
-                        set.insert("node".into(), json!(n));
-                        set.insert("at".into(), json!(at));
-                        command("grade.set", Value::Object(set))
+                    .map(|set| {
+                        Request::Color(ColorCommand::GradeSet(GradeSet {
+                            target: target.clone(),
+                            node: Some(n),
+                            at: Some(TimeSpec::Frames(at)),
+                            node_change: Box::new(set),
+                            ..Default::default()
+                        }))
                     })
                     .collect();
-                self.send_all(commands, "Key Mixer");
+                self.send_requests(commands, Some("Key Mixer".into()));
             }
             None => {}
         }
@@ -1210,7 +1241,7 @@ impl Workspace {
             n,
             self.shot_place(sheet_id, of),
         );
-        let mut instant = Map::new();
+        let mut instant = GradeNodeChange::default();
         let mut tr = m.transform;
         let mut tr_changed = false;
         let (lo, hi) = MatteTransform::SCALE;
@@ -1234,7 +1265,7 @@ impl Workspace {
                     ui.horizontal(|ui| {
                         let mut lock = m.lock;
                         if ui.checkbox(&mut lock, "Lock Matte").clicked() {
-                            instant.insert("matte_lock".into(), json!(lock));
+                            instant.matte_lock = Some(lock);
                         }
                         ui.separator();
                         ui.label("Offset");
@@ -1249,16 +1280,16 @@ impl Workspace {
                         if r.drag_stopped() || (r.changed() && !r.dragged()) {
                             ui.data_mut(|d| d.remove::<i64>(id));
                             if offset != m.timing.offset {
-                                instant.insert("matte_offset".into(), json!(offset));
+                                instant.matte_offset = Some(offset);
                             }
                         }
                         let mut loop_matte = m.timing.loop_matte;
                         if ui.checkbox(&mut loop_matte, "Loop").clicked() {
-                            instant.insert("matte_loop".into(), json!(loop_matte));
+                            instant.matte_loop = Some(loop_matte);
                         }
                         let mut freeze = m.timing.freeze;
                         if ui.checkbox(&mut freeze, "Freeze").clicked() {
-                            instant.insert("matte_freeze".into(), json!(freeze));
+                            instant.matte_freeze = Some(freeze);
                         }
                     });
                 });
@@ -1301,11 +1332,10 @@ impl Workspace {
                             .selectable_label(tr.flip_horizontal, "Horizontal")
                             .clicked()
                         {
-                            instant
-                                .insert("matte_flip_horizontal".into(), json!(!tr.flip_horizontal));
+                            instant.matte_flip_horizontal = Some(!tr.flip_horizontal);
                         }
                         if ui.selectable_label(tr.flip_vertical, "Vertical").clicked() {
-                            instant.insert("matte_flip_vertical".into(), json!(!tr.flip_vertical));
+                            instant.matte_flip_vertical = Some(!tr.flip_vertical);
                         }
                     });
                 });
@@ -1316,17 +1346,22 @@ impl Workspace {
         }
         if reset {
             self.color.graded = None;
-            let mut params = named(of);
-            params.insert("node".into(), json!(n));
-            params.insert("palette".into(), json!(GradePalette::Key));
-            self.send("grade.clear", Value::Object(params));
+            self.send_request(Request::Color(ColorCommand::GradeClear(GradeClear {
+                target: grade_targets(of),
+                node: Some(n),
+                palette: Some(GradePalette::Key),
+                ..Default::default()
+            })));
             return;
         }
-        if !instant.is_empty() {
+        if instant != GradeNodeChange::default() {
             self.color.graded = None;
-            instant.extend(named(of));
-            instant.insert("node".into(), json!(n));
-            self.send("grade.set", Value::Object(instant));
+            self.send_request(Request::Color(ColorCommand::GradeSet(GradeSet {
+                target: grade_targets(of),
+                node: Some(n),
+                node_change: Box::new(instant),
+                ..Default::default()
+            })));
             return;
         }
         if tr_changed {
@@ -1355,11 +1390,14 @@ impl Workspace {
             _ => None,
         };
         match ready {
-            Some(params) if params.is_empty() => self.color.graded = None,
-            Some(mut params) => {
-                params.extend(named(of));
-                params.insert("node".into(), json!(n));
-                self.send("grade.set", Value::Object(params));
+            Some(change) if change == GradeNodeChange::default() => self.color.graded = None,
+            Some(change) => {
+                self.send_request(Request::Color(ColorCommand::GradeSet(GradeSet {
+                    target: grade_targets(of),
+                    node: Some(n),
+                    node_change: Box::new(change),
+                    ..Default::default()
+                })));
             }
             None => {}
         }
@@ -1407,24 +1445,32 @@ impl Workspace {
     ) {
         let windows = (grade.node(n)).map_or_else(Vec::new, |d| d.windows_changed_at(frame));
         let current = self.color.window.min(windows.len().saturating_sub(1));
-        let target = window_target(of);
-        let send = |this: &mut Self, method: &str, mut params: Map<String, Value>| {
+        let target = grade_target(of);
+        let send_set = |this: &mut Self, window: usize, change: GradeWindowChange| {
             this.color.graded = None;
-            params.extend(target.clone());
-            params.insert("node".into(), json!(n));
-            this.send(method, Value::Object(params));
-        };
-        let set = |i: usize, name: &str, v: Value| {
-            Map::from_iter([("window".to_string(), json!(i)), (name.to_string(), v)])
+            this.send_request(Request::Color(ColorCommand::GradeWindowSet(
+                GradeWindowSet {
+                    target: target.clone(),
+                    node: n,
+                    window,
+                    at: None,
+                    frame_mode: false,
+                    change: Box::new(change),
+                },
+            )));
         };
         if !matches!(act, WindowAct::Pick(_) | WindowAct::Rename(..)) {
             self.color.window_name = None;
         }
         match act {
-            WindowAct::Add(kind) => {
+            WindowAct::Add(shape) => {
                 self.color.window = windows.len();
-                let params = Map::from_iter([("shape".to_string(), json!(kind))]);
-                send(self, "grade.window.add", params);
+                self.color.graded = None;
+                self.send_request(Request::Color(ColorCommand::GradeWindowAdd {
+                    target,
+                    node: n,
+                    shape,
+                }));
             }
             WindowAct::Delete => match windows.get(current) {
                 Some(_) if current < WindowKind::ALL.len() => {
@@ -1432,8 +1478,12 @@ impl Workspace {
                 }
                 Some(w) => {
                     self.color.window = grade_windows::first_of(w.shape.kind());
-                    let params = Map::from_iter([("window".to_string(), json!(current))]);
-                    send(self, "grade.window.remove", params);
+                    self.color.graded = None;
+                    self.send_request(Request::Color(ColorCommand::GradeWindowRemove {
+                        target,
+                        node: n,
+                        window: current,
+                    }));
                 }
                 None => {}
             },
@@ -1441,30 +1491,57 @@ impl Workspace {
             WindowAct::Toggle(i) => {
                 self.color.window = i;
                 if let Some(w) = windows.get(i) {
-                    send(self, "grade.window.set", set(i, "on", json!(!w.on)));
+                    send_set(
+                        self,
+                        i,
+                        GradeWindowChange {
+                            on: Some(!w.on),
+                            ..Default::default()
+                        },
+                    );
                 }
             }
-            WindowAct::Invert(i, v) => send(self, "grade.window.set", set(i, "invert", json!(v))),
-            WindowAct::Mask(i, v) => send(self, "grade.window.set", set(i, "mask", json!(v))),
-            WindowAct::Rename(i, name) => {
-                send(self, "grade.window.set", set(i, "name", json!(name)));
-            }
+            WindowAct::Invert(i, v) => send_set(
+                self,
+                i,
+                GradeWindowChange {
+                    invert: Some(v),
+                    ..Default::default()
+                },
+            ),
+            WindowAct::Mask(i, v) => send_set(
+                self,
+                i,
+                GradeWindowChange {
+                    mask: Some(v),
+                    ..Default::default()
+                },
+            ),
+            WindowAct::Rename(i, name) => send_set(
+                self,
+                i,
+                GradeWindowChange {
+                    name: Some(name),
+                    ..Default::default()
+                },
+            ),
             WindowAct::ResetWindow => {
                 let size = self.project().map_or([0.0; 2], Project::frame_size);
                 if let Some(w) = windows.get(current) {
                     let usual = grade_windows::reset(w, size);
-                    let mut params = grade_windows::window_changes(w, &usual);
-                    if !params.is_empty() {
-                        params.insert("window".into(), json!(current));
-                        send(self, "grade.window.set", params);
+                    let change = grade_windows::window_changes(w, &usual);
+                    if change != GradeWindowChange::default() {
+                        send_set(self, current, change);
                     }
                 }
             }
             WindowAct::Copy => {
-                let mut params = target.clone();
-                params.insert("node".into(), json!(n));
-                params.insert("window".into(), json!(current));
-                self.send("grade.window.copy", Value::Object(params));
+                self.send_request(Request::Color(ColorCommand::GradeWindowCopy {
+                    target,
+                    node: n,
+                    window: current,
+                    at: None,
+                }));
             }
             WindowAct::Paste(append) => {
                 let copied = self.snap.window_clipboard;
@@ -1472,19 +1549,26 @@ impl Workspace {
                 if append || onto != copied {
                     self.color.window = windows.len();
                 }
-                let params = match append {
-                    true => Map::from_iter([("append".to_string(), json!(true))]),
-                    false => Map::from_iter([("window".to_string(), json!(current))]),
-                };
-                send(self, "grade.window.paste", params);
+                let mut cmd = GradeWindowPaste::new(n);
+                cmd.target = target;
+                cmd.append = append;
+                if !append {
+                    cmd.window = Some(current);
+                }
+                self.color.graded = None;
+                self.send_request(Request::Color(ColorCommand::GradeWindowPaste(cmd)));
             }
             WindowAct::Convert => {
                 self.color.window = match current < WindowKind::ALL.len() {
                     true => windows.len(),
                     false => windows.len() - 1,
                 };
-                let params = Map::from_iter([("window".to_string(), json!(current))]);
-                send(self, "grade.window.convert", params);
+                self.color.graded = None;
+                self.send_request(Request::Color(ColorCommand::GradeWindowConvert {
+                    target,
+                    node: n,
+                    window: current,
+                }));
             }
             WindowAct::Value(i, f, v) => {
                 let mut next = grade.clone();
@@ -1501,10 +1585,18 @@ impl Workspace {
                 });
             }
             WindowAct::Follow(i, f) => {
-                let val = f
-                    .as_ref()
-                    .map_or(Value::Null, crate::viewer::placing::follow_json);
-                send(self, "grade.window.set", set(i, "follow", val));
+                let follow = Some(
+                    f.as_ref()
+                        .map(|f| Box::new(crate::viewer::placing::follow_set(f))),
+                );
+                send_set(
+                    self,
+                    i,
+                    GradeWindowChange {
+                        follow,
+                        ..Default::default()
+                    },
+                );
             }
         }
     }
@@ -1536,12 +1628,11 @@ impl Workspace {
             c.offset = printed(c.offset, point, &lights);
             h.grade = with_corrector(&h.grade, n, h.frame, c);
         }
-        let mut params = named(&of);
-        params.insert("node".into(), json!(n));
-        params.insert("at".into(), json!(self.snap.timeline.position));
-        params.insert("color".into(), json!(point.0));
-        params.insert("points".into(), json!(point.1));
-        self.send("grade.printer", Value::Object(params));
+        let mut cmd = vidcut_commands::GradePrinter::new(point.0, point.1);
+        cmd.target = grade_targets(&of);
+        cmd.node = Some(n);
+        cmd.at = Some(TimeSpec::Frames(self.snap.timeline.position));
+        self.send_request(Request::Color(ColorCommand::GradePrinter(cmd)));
     }
 
     pub(super) fn memories_menu(&mut self, sheet_id: &SheetId, ui: &mut Ui) {
@@ -1645,29 +1736,29 @@ impl Workspace {
             ui.menu_button("Nodes", |ui| self.nodes_menu(sheet_id, ui));
         });
         ui.separator();
-        let ripple = self.ripple_params(sheet_id).filter(|_| page);
+        let ripple = self.ripple_request(sheet_id).filter(|_| page);
         let button = egui::Button::new("Ripple Node Changes to Selected Clips");
         if ui.add_enabled(ripple.is_some(), button).clicked() {
-            if let Some(params) = ripple {
-                self.send("grade.ripple", params);
+            if let Some(cmd) = ripple {
+                self.send_request(Request::Color(ColorCommand::GradeRipple(cmd)));
                 self.color.ripple_base = None;
             }
             ui.close();
         }
-        let ripple_group = self.ripple_group_params(sheet_id).filter(|_| page);
+        let ripple_group = self.ripple_group_request(sheet_id).filter(|_| page);
         let button = egui::Button::new("Ripple Node Changes to Current Group");
         if ui.add_enabled(ripple_group.is_some(), button).clicked() {
-            if let Some(params) = ripple_group {
-                self.send("grade.ripple", params);
+            if let Some(cmd) = ripple_group {
+                self.send_request(Request::Color(ColorCommand::GradeRipple(cmd)));
                 self.color.ripple_base = None;
             }
             ui.close();
         }
-        let append = self.append_node_params(sheet_id).filter(|_| page);
+        let append = self.append_node_request(sheet_id).filter(|_| page);
         let button = egui::Button::new("Append Node to Selected Clips");
         if ui.add_enabled(append.is_some(), button).clicked() {
-            if let Some(params) = append {
-                self.send("grade.append_node", params);
+            if let Some(cmd) = append {
+                self.send_request(Request::Color(cmd));
             }
             ui.close();
         }
@@ -1855,10 +1946,11 @@ impl Workspace {
             if let Some(kind) = picked {
                 self.color.graded = None;
                 self.color.color_fx_library = false;
-                self.send(
-                    "grade.effect.add",
-                    super::qualifiers::params(of, "clip", json!({ "node": n, "kind": kind })),
-                );
+                self.send_request(Request::Color(ColorCommand::GradeEffectAdd {
+                    target: grade_target(of),
+                    node: Some(n),
+                    kind,
+                }));
             }
             return;
         }
@@ -1893,42 +1985,44 @@ impl Workspace {
                 crate::inspector::NodeEffectAct::CancelPreview => {
                     self.color.graded = None;
                 }
-                crate::inspector::NodeEffectAct::Land(mut val) => {
-                    val["node"] = json!(n);
-                    val["at"] = json!(self.snap.timeline.position);
-                    if let Some(h) = self
-                        .color
-                        .graded
-                        .as_mut()
-                        .filter(|h| h.of == *of && h.node == n)
-                    {
-                        h.sent = Some(Instant::now());
-                        ui.ctx().request_repaint_after(LANDING);
+                crate::inspector::NodeEffectAct::Land(val) => {
+                    if let Ok(change) = serde_json::from_value::<EffectChange>(val) {
+                        if let Some(h) = self
+                            .color
+                            .graded
+                            .as_mut()
+                            .filter(|h| h.of == *of && h.node == n)
+                        {
+                            h.sent = Some(Instant::now());
+                            ui.ctx().request_repaint_after(LANDING);
+                        }
+                        self.send_request(Request::Color(ColorCommand::GradeEffectSet {
+                            target: grade_target(of),
+                            node: Some(n),
+                            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+                            change: Box::new(change),
+                        }));
                     }
-                    self.send(
-                        "grade.effect.set",
-                        super::qualifiers::params(of, "clip", val),
-                    );
                 }
-                crate::inspector::NodeEffectAct::Set(mut val) => {
-                    val["node"] = json!(n);
-                    val["at"] = json!(self.snap.timeline.position);
-                    self.color.graded = None;
-                    self.send(
-                        "grade.effect.set",
-                        super::qualifiers::params(of, "clip", val),
-                    );
+                crate::inspector::NodeEffectAct::Set(val) => {
+                    if let Ok(change) = serde_json::from_value::<EffectChange>(val) {
+                        self.color.graded = None;
+                        self.send_request(Request::Color(ColorCommand::GradeEffectSet {
+                            target: grade_target(of),
+                            node: Some(n),
+                            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+                            change: Box::new(change),
+                        }));
+                    }
                 }
                 crate::inspector::NodeEffectAct::Key(ease) => {
-                    let mut more = json!({ "node": n, "at": self.snap.timeline.position });
-                    if let Some(ease) = ease {
-                        more["ease"] = json!(ease);
-                    }
                     self.color.graded = None;
-                    self.send(
-                        "grade.effect.key",
-                        super::qualifiers::params(of, "clip", more),
-                    );
+                    self.send_request(Request::Color(ColorCommand::GradeEffectKey {
+                        target: grade_target(of),
+                        node: Some(n),
+                        at: TimeSpec::Frames(self.snap.timeline.position),
+                        ease,
+                    }));
                 }
                 crate::inspector::NodeEffectAct::Step(dir) => {
                     let clip = of.clip().and_then(|id| self.project()?.clip(sheet_id, id));
@@ -1946,22 +2040,26 @@ impl Workspace {
                         self.snap.timeline.position,
                         dir,
                     ) {
-                        self.send("player.seek", json!({ "at": at }));
+                        self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                            at: TimeSpec::Frames(at),
+                            viewer: None,
+                            fast: false,
+                        }));
                     }
                 }
                 crate::inspector::NodeEffectAct::Reset => {
                     self.color.graded = None;
-                    self.send(
-                        "grade.effect.reset",
-                        super::qualifiers::params(of, "clip", json!({ "node": n })),
-                    );
+                    self.send_request(Request::Color(ColorCommand::GradeEffectReset {
+                        target: grade_target(of),
+                        node: Some(n),
+                    }));
                 }
                 crate::inspector::NodeEffectAct::Remove => {
                     self.color.graded = None;
-                    self.send(
-                        "grade.effect.remove",
-                        super::qualifiers::params(of, "clip", json!({ "node": n })),
-                    );
+                    self.send_request(Request::Color(ColorCommand::GradeEffectRemove {
+                        target: grade_target(of),
+                        node: Some(n),
+                    }));
                 }
             }
         }

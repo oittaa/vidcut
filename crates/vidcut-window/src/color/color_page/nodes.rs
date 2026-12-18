@@ -4,15 +4,20 @@ use crate::color::node_editor::{Dropped, Graph, Pick, SHOT_HEIGHT};
 use crate::workspace::Workspace;
 use egui::{Color32, CursorIcon, Rect, Response, Stroke, Ui};
 use egui_phosphor::regular as icon;
-use serde_json::{Value, json};
 use std::time::Instant;
-use vidcut_commands::{GradeAdd, GradePalette, Page};
+use vidcut_commands::{
+    ClipRef, ColorCommand, GradeAdd, GradeClear, GradeConnect, GradeNodeAdd, GradeNodeChange,
+    GradePalette, GradeQualifierPick, GradeRipple, GradeSet, GradeTargets, OneOrMany, Page,
+    ProjectCommand, Request, WindowCommand,
+};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    ClipId, Grade, GradeNode, Project, QualifierMode, QualifierPickOp, WindowKind,
+    Grade, GradeNode, Project, QualifierMode, QualifierPickOp, WindowKind,
 };
 use vidcut_project::scopes::{ShotsOf, ShotsWanted};
+use vidcut_project::time::TimeSpec;
+use vidcut_settings::preferences::{ColorPrefsPatch, PreferencesPatch};
 use vidcut_settings::shortcuts::{Action, Panel};
 
 use super::graph::{connect, field_menu, grade_links, grade_pick, leads, node_menu, tiles, wires};
@@ -20,7 +25,10 @@ use super::model::{
     ADDS, CURRENT, FieldAct, LANDING, LOAD_MEMORY_KEYS, MEMORY_KEYS, NodeAct, Port, SHOT_STEP,
     SWITCHING, WINDOW_ADDS, last_corrector, qualifier_held, stepped, switched_to,
 };
-use super::qualifiers::{command, from_number, params, to_number, window_target};
+use super::qualifiers::{
+    from_number, grade_clip_target, grade_group_target, grade_target, grade_targets,
+    grade_timeline_target, to_number,
+};
 use super::wheels::layer_dots;
 use vidcut_project::lookup;
 use vidcut_project::lookup::grade::GradeOf;
@@ -89,7 +97,7 @@ impl Workspace {
         self.color.ripple_base = base;
     }
 
-    pub(super) fn ripple_params(&self, sheet_id: &SheetId) -> Option<Value> {
+    pub(super) fn ripple_request(&self, sheet_id: &SheetId) -> Option<GradeRipple> {
         let (of, _, g) = self.grade_shown(sheet_id)?;
         let GradeOf::Clip(clip, layer) = &of else {
             return None;
@@ -99,18 +107,20 @@ impl Workspace {
         if *at != of || *node != n {
             return None;
         }
-        let clips: Vec<ClipId> = (self.snap.selection.thumbnails.iter().copied())
+        let clips: Vec<ClipRef> = (self.snap.selection.thumbnails.iter().copied())
             .filter(|c| c != clip)
+            .map(ClipRef::Id)
             .collect();
         (!clips.is_empty()).then(|| {
-            json!({
-                "clip": clip, "layer": layer, "node": n,
-                "before": before.raw(), "fps": before.fps(), "clips": clips,
-            })
+            let mut cmd = GradeRipple::new(ClipRef::Id(*clip), n, before.raw().clone());
+            cmd.layer = Some(*layer);
+            cmd.fps = Some(before.fps());
+            cmd.clips = Some(OneOrMany::Many(clips));
+            cmd
         })
     }
 
-    pub(super) fn ripple_group_params(&self, sheet_id: &SheetId) -> Option<Value> {
+    pub(super) fn ripple_group_request(&self, sheet_id: &SheetId) -> Option<GradeRipple> {
         let (of, _, g) = self.grade_shown(sheet_id)?;
         let GradeOf::Clip(clip, layer) = &of else {
             return None;
@@ -123,14 +133,15 @@ impl Workspace {
         let p = self.project()?;
         let peers = lookup::color_groups::peers(p, sheet_id, *clip).ok()?;
         (!peers.is_empty()).then(|| {
-            json!({
-                "clip": clip, "layer": layer, "node": n,
-                "before": before.raw(), "fps": before.fps(), "group": true,
-            })
+            let mut cmd = GradeRipple::new(ClipRef::Id(*clip), n, before.raw().clone());
+            cmd.layer = Some(*layer);
+            cmd.fps = Some(before.fps());
+            cmd.group = true;
+            cmd
         })
     }
 
-    pub(super) fn append_node_params(&self, sheet_id: &SheetId) -> Option<Value> {
+    pub(super) fn append_node_request(&self, sheet_id: &SheetId) -> Option<ColorCommand> {
         let (of, _, g) = self.grade_shown(sheet_id)?;
         let GradeOf::Clip(clip, layer) = &of else {
             return None;
@@ -139,11 +150,16 @@ impl Workspace {
             .color
             .current_grade_node(&g)
             .filter(|n| g.corrector(*n).is_some())?;
-        let clips: Vec<ClipId> = (self.snap.selection.thumbnails.iter().copied())
+        let clips: Vec<ClipRef> = (self.snap.selection.thumbnails.iter().copied())
             .filter(|c| c != clip)
+            .map(ClipRef::Id)
             .collect();
-        (!clips.is_empty())
-            .then(|| json!({ "clip": clip, "layer": layer, "node": n, "clips": clips }))
+        (!clips.is_empty()).then_some(ColorCommand::GradeAppendNode {
+            clip: ClipRef::Id(*clip),
+            layer: Some(*layer),
+            node: n,
+            clips: OneOrMany::Many(clips),
+        })
     }
 
     pub(super) fn select_added(&mut self, g: &Grade, add: GradeAdd, node: Option<u32>) {
@@ -269,22 +285,32 @@ impl Workspace {
         if resp.drag_stopped_by(egui::PointerButton::Primary)
             && let Some(pts) = self.color.pick_drag.take()
             && !pts.is_empty()
+            && let Some(target) = grade_group_target(&of)
         {
-            let mut params = of.fields("clip");
-            params.insert("node".into(), json!(n));
-            params.insert("places".into(), json!(pts));
-            params.insert("op".into(), json!(active_op));
-            self.send("grade.qualifier.pick", Value::Object(params));
+            self.send_request(Request::Color(ColorCommand::GradeQualifierPick(
+                GradeQualifierPick {
+                    target,
+                    node: Some(n),
+                    places: pts,
+                    op: active_op,
+                    ..Default::default()
+                },
+            )));
         } else if resp.clicked_by(egui::PointerButton::Primary)
             && let Some(p) = resp.interact_pointer_pos().filter(|p| picture.contains(*p))
+            && let Some(target) = grade_group_target(&of)
         {
             self.color.pick_drag = None;
             let at = to_norm(p);
-            let mut params = of.fields("clip");
-            params.insert("node".into(), json!(n));
-            params.insert("place".into(), json!(at));
-            params.insert("op".into(), json!(active_op));
-            self.send("grade.qualifier.pick", Value::Object(params));
+            self.send_request(Request::Color(ColorCommand::GradeQualifierPick(
+                GradeQualifierPick {
+                    target,
+                    node: Some(n),
+                    place: Some(at),
+                    op: active_op,
+                    ..Default::default()
+                },
+            )));
         }
         true
     }
@@ -399,7 +425,12 @@ impl Workspace {
             (Action::ApplyGradeTwoClipsPrior, 2),
         ] {
             if struck(action) {
-                self.send("grade.apply", json!({ "prior": prior }));
+                self.send_request(Request::Color(ColorCommand::GradeApply(
+                    vidcut_commands::GradeApply {
+                        prior: Some(prior),
+                        ..Default::default()
+                    },
+                )));
             }
         }
         for (action, go, _) in crate::color::window_tracker::TRACK_KEYS {
@@ -420,10 +451,22 @@ impl Workspace {
         let whole = self.strip_grades();
         if let Some((clip, clips)) = &whole {
             if struck(Action::Copy) {
-                self.send("grade.copy", json!({ "clip": clip }));
+                self.send_request(Request::Color(ColorCommand::GradeCopy {
+                    target: vidcut_commands::GradeTarget {
+                        clip: Some(ClipRef::Id(*clip)),
+                        ..Default::default()
+                    },
+                    node: None,
+                }));
             }
             if struck(Action::Paste) && self.snap.grade_clipboard {
-                self.send("grade.apply", json!({ "clips": clips }));
+                let clips: Vec<ClipRef> = clips.iter().copied().map(ClipRef::Id).collect();
+                self.send_request(Request::Color(ColorCommand::GradeApply(
+                    vidcut_commands::GradeApply {
+                        clips: Some(OneOrMany::Many(clips)),
+                        ..Default::default()
+                    },
+                )));
             }
         }
         let Some((of, _, g)) = self.grade_shown(sheet_id) else {
@@ -453,10 +496,18 @@ impl Workspace {
         }
         if let Some(n) = corrector.filter(|_| whole.is_none()) {
             if struck(Action::Copy) {
-                self.send("grade.copy", params(&of, "clip", json!({ "node": n })));
+                self.send_request(Request::Color(ColorCommand::GradeCopy {
+                    target: grade_target(&of),
+                    node: Some(n),
+                }));
             }
             if struck(Action::Paste) && self.snap.node_clipboard {
-                self.send("grade.paste", params(&of, "clips", json!({ "node": n })));
+                self.send_request(Request::Color(ColorCommand::GradePaste {
+                    target: grade_targets(&of),
+                    node: n,
+                    settings: None,
+                    fps: None,
+                }));
             }
         }
         if struck(Action::DeleteNode)
@@ -481,7 +532,10 @@ impl Workspace {
             if struck(action)
                 && let Some(n) = stepped(&g, self.color.current_grade_node(&g), forward)
             {
-                self.send("gui.grade_nodes", json!({ "nodes": [n] }));
+                self.send_request(Request::Window(WindowCommand::GuiGradeNodes {
+                    nodes: vec![n],
+                    current: None,
+                }));
             }
         }
         for (action, act) in [
@@ -495,13 +549,15 @@ impl Workspace {
     }
 
     pub(super) fn auto_color(&mut self, of: &GradeOf, n: u32) {
-        if let GradeOf::Timeline = of {
+        let Some(target) = grade_group_target(of) else {
             return;
-        }
-        let mut params = window_target(of);
-        params.insert("node".into(), json!(n));
-        params.insert("at".into(), json!(self.snap.timeline.position));
-        self.send("grade.auto_color", Value::Object(params));
+        };
+        self.send_request(Request::Color(ColorCommand::GradeAutoColor {
+            target,
+            node: Some(n),
+            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+            tool: false,
+        }));
     }
 
     pub(super) fn switch_grade_nodes(
@@ -522,15 +578,23 @@ impl Workspace {
             },
             None => !nodes.iter().any(|(_, on)| *on),
         };
+        let target = grade_targets(of);
         let commands = (nodes.iter())
             .filter(|(_, on)| *on != to)
             .map(|(n, _)| {
-                let more = json!({ "node": n, "on": to });
-                command("grade.set", params(of, "clips", more))
+                Request::Color(ColorCommand::GradeSet(GradeSet {
+                    target: target.clone(),
+                    node: Some(*n),
+                    node_change: Box::new(GradeNodeChange {
+                        on: Some(to),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }))
             })
             .collect();
         self.color.graded = None;
-        self.send_all(commands, label);
+        self.send_requests(commands, Some(label.into()));
     }
 
     pub(super) fn delete_grade_nodes(&mut self, of: &GradeOf, g: &Grade, gone: &[u32]) {
@@ -542,6 +606,7 @@ impl Workspace {
         order.dedup();
         let mut left = g.clone();
         let mut now: Vec<Option<u32>> = (0..=g.last()).map(Some).collect();
+        let target = grade_target(of);
         let mut commands = Vec::new();
         for n in order {
             let Some(at) = now.get(n as usize).copied().flatten() else {
@@ -550,10 +615,11 @@ impl Workspace {
             let Ok(out) = bridge::ask().node_removed(&mut left, at) else {
                 continue;
             };
-            commands.push(command(
-                "grade.remove",
-                params(of, "clip", json!({ "node": at })),
-            ));
+            commands.push(Request::Color(ColorCommand::GradeRemove {
+                target: target.clone(),
+                node: at,
+                extract: false,
+            }));
             for k in &mut now {
                 *k = k.filter(|c| !out.contains(c)).map(|c| {
                     let below = out.iter().filter(|o| **o < c).count();
@@ -564,7 +630,7 @@ impl Workspace {
         let last = last_corrector(&left, |_| true);
         self.color.pick_grade(last.into_iter().collect(), false);
         self.color.graded = None;
-        self.send_all(commands, "Delete Node");
+        self.send_requests(commands, Some("Delete Node".into()));
     }
 
     pub(super) fn add_grade_node(
@@ -597,16 +663,17 @@ impl Workspace {
         (add, node): (GradeAdd, Option<u32>),
         window: Option<WindowKind>,
     ) {
-        let mut more = match (add, node) {
-            (GradeAdd::Append, _) => json!({ "add": add }),
-            (_, Some(n)) => json!({ "add": add, "node": n }),
+        let target_node = match (add, node) {
+            (GradeAdd::Append, _) => None,
+            (_, Some(n)) => Some(n),
             (_, None) => return,
         };
-        if let Some(w) = window {
-            more["window"] = json!(w);
-        }
         self.select_added(g, add, node);
-        self.send("grade.add", params(of, "clip", more));
+        let mut cmd = GradeNodeAdd::new(add);
+        cmd.target = grade_target(of);
+        cmd.node = target_node;
+        cmd.window = window;
+        self.send_request(Request::Color(ColorCommand::GradeAdd(cmd)));
     }
 
     pub(super) fn grade_dropped(
@@ -617,17 +684,24 @@ impl Workspace {
     ) {
         match dropped {
             Dropped::Swap(Port::Node(a), Port::Node(b)) => {
-                let more = json!({ "node": a, "with": b });
-                self.send("grade.swap", params(of, "clip", more));
+                self.send_request(Request::Color(ColorCommand::GradeSwap {
+                    target: grade_target(of),
+                    node: a,
+                    with: b,
+                }));
             }
             Dropped::Copy(Port::Node(a), Port::Node(b)) => {
                 let copied = self
                     .project()
                     .map(|p| lookup::grade::copy(p, sheet_id, of, a));
                 if let Some(Ok(copied)) = copied {
-                    let mut more = copied.reply("settings");
-                    more["node"] = json!(b);
-                    self.send("grade.paste", params(of, "clips", more));
+                    let (settings, fps) = copied.parts();
+                    self.send_request(Request::Color(ColorCommand::GradePaste {
+                        target: grade_targets(of),
+                        node: b,
+                        settings,
+                        fps,
+                    }));
                 }
             }
             Dropped::Insert {
@@ -638,15 +712,28 @@ impl Workspace {
                 let (Some(from), Some(to)) = (from_number(from), to_number(to)) else {
                     return;
                 };
-                let set = json!({ "node": n, "place": place });
-                let take = json!({ "node": n, "from": from });
-                let give = json!({ "node": to, "input": slot, "from": n });
+                let target = grade_target(of);
+                let mut take = GradeConnect::new(n);
+                take.target = target.clone();
+                take.from = Some(from);
+                let mut give = GradeConnect::new(to);
+                give.target = target;
+                give.input = Some(slot as u32);
+                give.from = Some(n);
                 let commands = vec![
-                    command("grade.set", params(of, "clips", set)),
-                    command("grade.connect", params(of, "clip", take)),
-                    command("grade.connect", params(of, "clip", give)),
+                    Request::Color(ColorCommand::GradeSet(GradeSet {
+                        target: grade_targets(of),
+                        node: Some(n),
+                        node_change: Box::new(GradeNodeChange {
+                            place: Some(place),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    })),
+                    Request::Color(ColorCommand::GradeConnect(take)),
+                    Request::Color(ColorCommand::GradeConnect(give)),
                 ];
-                self.send_all(commands, "Insert Node");
+                self.send_requests(commands, Some("Insert Node".into()));
             }
             _ => {}
         }
@@ -675,14 +762,17 @@ impl Workspace {
             },
             _ => None,
         };
-        match act {
+        let req = match act {
             NodeAct::Add(add) => {
                 self.grade_add_sent(of, g, (add, Some(n)), None);
                 return;
             }
             NodeAct::AddMatte(_) => {
-                let more = json!({ "add": GradeAdd::Matte, "node": n, "matte": matte });
-                self.send("grade.add", params(of, "clip", more));
+                let mut cmd = GradeNodeAdd::new(GradeAdd::Matte);
+                cmd.target = grade_target(of);
+                cmd.node = Some(n);
+                cmd.matte = matte;
+                self.send_request(Request::Color(ColorCommand::GradeAdd(cmd)));
                 return;
             }
             NodeAct::Delete => {
@@ -694,77 +784,148 @@ impl Workspace {
                 page.grade_view.name(Port::Node(n), d.label.clone());
                 return;
             }
-            NodeAct::DeleteShared(s) => {
-                self.send("grade.shared.delete", json!({ "shared": s }));
+            NodeAct::DeleteShared(shared) => {
+                self.send_request(Request::Color(ColorCommand::GradeSharedDelete { shared }));
                 return;
             }
-            _ => {}
-        }
-        let set = |more: Value| {
-            let mut more = more;
-            more["node"] = json!(n);
-            ("grade.set", params(of, "clips", more))
-        };
-        let (method, p) = match act {
-            NodeAct::Add(_) | NodeAct::Delete | NodeAct::Label | NodeAct::DeleteShared(_) => return,
-            NodeAct::Share => ("grade.share", params(of, "clip", json!({ "node": n }))),
-            NodeAct::Unshare => ("grade.unshare", params(of, "clip", json!({ "node": n }))),
-            NodeAct::AddShared(s) => {
-                let more = json!({ "node": n, "shared": s });
-                ("grade.shared.add", params(of, "clip", more))
+            NodeAct::Share => Request::Color(ColorCommand::GradeShare {
+                target: grade_target(of),
+                node: n,
+            }),
+            NodeAct::Unshare => {
+                let Some(target) = grade_timeline_target(of) else {
+                    return;
+                };
+                Request::Color(ColorCommand::GradeUnshare { target, node: n })
             }
-            NodeAct::Reset => {
-                let more = json!({ "node": n, "at": self.snap.timeline.position });
-                ("grade.clear", params(of, "clips", more))
+            NodeAct::AddShared(shared) => Request::Color(ColorCommand::GradeSharedAdd {
+                target: grade_target(of),
+                node: n,
+                shared,
+            }),
+            NodeAct::Reset => Request::Color(ColorCommand::GradeClear(GradeClear {
+                target: grade_targets(of),
+                node: Some(n),
+                at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+                ..Default::default()
+            })),
+            NodeAct::RemoveEffect => Request::Color(ColorCommand::GradeEffectRemove {
+                target: grade_target(of),
+                node: Some(n),
+            }),
+            NodeAct::Toggle => Request::Color(ColorCommand::GradeSet(GradeSet {
+                target: grade_targets(of),
+                node: Some(n),
+                node_change: Box::new(GradeNodeChange {
+                    on: Some(!d.on),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })),
+            NodeAct::Lock => Request::Color(ColorCommand::GradeSet(GradeSet {
+                target: grade_targets(of),
+                node: Some(n),
+                node_change: Box::new(GradeNodeChange {
+                    locked: Some(!d.locked),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })),
+            NodeAct::SelectMatte(_) => Request::Color(ColorCommand::GradeSet(GradeSet {
+                target: grade_targets(of),
+                node: Some(n),
+                node_change: Box::new(GradeNodeChange {
+                    matte,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })),
+            NodeAct::Lum => {
+                let Some(m) = d.tool.matte() else {
+                    return;
+                };
+                Request::Color(ColorCommand::GradeSet(GradeSet {
+                    target: grade_targets(of),
+                    node: Some(n),
+                    node_change: Box::new(GradeNodeChange {
+                        lum: Some(!m.lum),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }))
             }
-            NodeAct::RemoveEffect => (
-                "grade.effect.remove",
-                params(of, "clip", json!({ "node": n })),
-            ),
-            NodeAct::Toggle => set(json!({ "on": !d.on })),
-            NodeAct::Lock => set(json!({ "locked": !d.locked })),
-            NodeAct::AddMatte(_) => return,
-            NodeAct::SelectMatte(_) => set(json!({ "matte": matte })),
-            NodeAct::Lum => match d.tool.matte() {
-                Some(m) => set(json!({ "lum": !m.lum })),
-                None => return,
-            },
-            NodeAct::Morph(to) => set(json!({ "mixer": to })),
-            NodeAct::Mode(mode) => set(json!({ "mode": mode })),
+            NodeAct::Morph(to) => Request::Color(ColorCommand::GradeSet(GradeSet {
+                target: grade_targets(of),
+                node: Some(n),
+                node_change: Box::new(GradeNodeChange {
+                    mixer: Some(to),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })),
+            NodeAct::Mode(mode) => Request::Color(ColorCommand::GradeSet(GradeSet {
+                target: grade_targets(of),
+                node: Some(n),
+                node_change: Box::new(GradeNodeChange {
+                    mode: Some(mode),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })),
             NodeAct::AddInput => {
-                let more = json!({ "node": n });
-                ("grade.connect", params(of, "clip", more))
+                let mut cmd = GradeConnect::new(n);
+                cmd.target = grade_target(of);
+                Request::Color(ColorCommand::GradeConnect(cmd))
             }
-            NodeAct::RemoveInput => {
-                let more = json!({ "node": n });
-                ("grade.input.remove", params(of, "clip", more))
-            }
-            NodeAct::Extract => {
-                let more = json!({ "node": n, "extract": true });
-                ("grade.remove", params(of, "clip", more))
-            }
+            NodeAct::RemoveInput => Request::Color(ColorCommand::GradeInputRemove {
+                target: grade_target(of),
+                node: n,
+            }),
+            NodeAct::Extract => Request::Color(ColorCommand::GradeRemove {
+                target: grade_target(of),
+                node: n,
+                extract: true,
+            }),
         };
         self.color.graded = None;
-        self.send(method, p);
+        self.send_request(req);
     }
 
     pub(super) fn grade_field_act(&mut self, of: &GradeOf, g: &Grade, act: FieldAct) {
-        let (method, more) = match act {
+        let req = match act {
             FieldAct::Zoom(zoom) => {
-                self.send("gui.node_view", json!({ "zoom": zoom }));
+                self.send_request(Request::Window(WindowCommand::GuiNodeView {
+                    zoom: Some(zoom),
+                    list: None,
+                    wide: None,
+                }));
                 return;
             }
             FieldAct::Wide => {
                 let wide = !self.color.grade_wide;
-                self.send("gui.node_view", json!({ "wide": wide }));
+                self.send_request(Request::Window(WindowCommand::GuiNodeView {
+                    zoom: None,
+                    list: None,
+                    wide: Some(wide),
+                }));
                 return;
             }
-            FieldAct::Cleanup => {
-                let area = self.color.grade_view.area();
-                ("grade.cleanup", json!({ "area": area }))
+            FieldAct::Cleanup => Request::Color(ColorCommand::GradeCleanup {
+                target: grade_target(of),
+                area: self.color.grade_view.area(),
+            }),
+            FieldAct::AlphaAdd => {
+                let Some(target) = grade_clip_target(of) else {
+                    return;
+                };
+                Request::Color(ColorCommand::GradeAlphaAdd { target })
             }
-            FieldAct::AlphaAdd => ("grade.alpha.add", json!({})),
-            FieldAct::AlphaRemove => ("grade.alpha.remove", json!({})),
+            FieldAct::AlphaRemove => {
+                let Some(target) = grade_clip_target(of) else {
+                    return;
+                };
+                Request::Color(ColorCommand::GradeAlphaRemove { target })
+            }
             FieldAct::Corrector | FieldAct::KeyMixer | FieldAct::Splitter | FieldAct::Combiner => {
                 let at = self.color.grade_spot.unwrap_or_default();
                 let add = match act {
@@ -776,15 +937,23 @@ impl Workspace {
                 if matches!(add, GradeAdd::Corrector | GradeAdd::KeyMixer) {
                     self.select_added(g, add, None);
                 }
-                ("grade.add", json!({ "add": add, "place": at }))
+                let mut cmd = GradeNodeAdd::new(add);
+                cmd.target = grade_target(of);
+                cmd.place = Some(at);
+                Request::Color(ColorCommand::GradeAdd(cmd))
             }
-            FieldAct::KeepNodes => {
-                let at = self.snap.timeline.position;
-                ("grade.clear", json!({ "keep_nodes": true, "at": at }))
-            }
+            FieldAct::KeepNodes => Request::Color(ColorCommand::GradeClear(GradeClear {
+                target: grade_targets(of),
+                keep_nodes: true,
+                at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+                ..Default::default()
+            })),
             FieldAct::ResetAll => {
                 self.color.pick_grade(vec![1], false);
-                ("grade.clear", json!({}))
+                Request::Color(ColorCommand::GradeClear(GradeClear {
+                    target: grade_targets(of),
+                    ..Default::default()
+                }))
             }
             FieldAct::ResetLayers => {
                 let GradeOf::Clip(id, _) = of else {
@@ -792,17 +961,19 @@ impl Workspace {
                 };
                 self.color.pick_grade(vec![1], false);
                 self.color.graded = None;
-                let params = json!({ "clips": id, "all_layers": true });
-                self.send("grade.clear", params);
+                self.send_request(Request::Color(ColorCommand::GradeClear(GradeClear {
+                    target: GradeTargets {
+                        clips: Some(OneOrMany::One(ClipRef::Id(*id))),
+                        ..Default::default()
+                    },
+                    all_layers: true,
+                    ..Default::default()
+                })));
                 return;
             }
         };
-        let field = match method {
-            "grade.add" | "grade.cleanup" | "grade.alpha.add" | "grade.alpha.remove" => "clip",
-            _ => "clips",
-        };
         self.color.graded = None;
-        self.send(method, params(of, field, more));
+        self.send_request(req);
     }
 
     pub(crate) fn grade_nodes_panel(&mut self, sheet_id: &SheetId, ui: &mut Ui) {
@@ -844,24 +1015,42 @@ impl Workspace {
                         }
                     });
                     if ui.checkbox(&mut thumbnails, "Show Thumbnails").clicked() {
-                        color_to = Some(json!({ "show_thumbnails": thumbnails }));
+                        color_to = Some(ColorPrefsPatch {
+                            show_thumbnails: Some(thumbnails),
+                            ..Default::default()
+                        });
                         ui.close();
                     }
                     let hold =
                         egui::Checkbox::new(&mut held, "Disable Thumbnail Refresh During Playback");
                     if ui.add_enabled(thumbnails, hold).clicked() {
-                        color_to = Some(json!({ "disable_thumbnail_refresh": held }));
+                        color_to = Some(ColorPrefsPatch {
+                            disable_thumbnail_refresh: Some(held),
+                            ..Default::default()
+                        });
                         ui.close();
                     }
                 });
             });
         });
         if let Some(value) = switch_to {
-            let more = json!({ "color": { "switching_clips": value } });
-            self.send("preferences.set", more);
+            self.send_request(Request::Project(ProjectCommand::PreferencesSet(
+                PreferencesPatch {
+                    color: Some(ColorPrefsPatch {
+                        switching_clips: Some(value),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )));
         }
         if let Some(color) = color_to {
-            self.send("preferences.set", json!({ "color": color }));
+            self.send_request(Request::Project(ProjectCommand::PreferencesSet(
+                PreferencesPatch {
+                    color: Some(color),
+                    ..Default::default()
+                },
+            )));
         }
         if self.snap.show_thumbnails {
             let zoom = match listed {
@@ -888,7 +1077,11 @@ impl Workspace {
             });
         }
         if let Some(list) = list_to {
-            self.send("gui.node_view", json!({ "list": list }));
+            self.send_request(Request::Window(WindowCommand::GuiNodeView {
+                zoom: None,
+                list: Some(list),
+                wide: None,
+            }));
         }
         let salt = egui::IdSalt::new(("grade-node", &of));
         let selected: Vec<Port> = (self.color.picked_grade().iter())
@@ -970,17 +1163,22 @@ impl Workspace {
         if let Some((to, slot)) = done.unlink {
             commands.extend(connect(&of, (to, Some(slot)), None));
         }
-        self.send_all(commands, "Link Nodes");
+        self.send_requests(commands, Some("Link Nodes".into()));
         let moves = (done.moved.into_iter())
             .filter_map(|(p, to)| match p {
-                Port::Node(n) => {
-                    let more = json!({ "node": n, "place": to });
-                    Some(command("grade.set", params(&of, "clips", more)))
-                }
+                Port::Node(n) => Some(Request::Color(ColorCommand::GradeSet(GradeSet {
+                    target: grade_targets(&of),
+                    node: Some(n),
+                    node_change: Box::new(GradeNodeChange {
+                        place: Some(to),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }))),
                 _ => None,
             })
             .collect();
-        self.send_all(moves, "Move Nodes");
+        self.send_requests(moves, Some("Move Nodes".into()));
         if let Some(d) = done.dropped {
             self.grade_dropped(sheet_id, &of, d);
         }
@@ -1000,8 +1198,15 @@ impl Workspace {
             node_act = Some((NodeAct::Lock, n));
         }
         if let Some((Port::Node(n), label)) = done.named {
-            let more = json!({ "node": n, "label": label });
-            self.send("grade.set", params(&of, "clips", more));
+            self.send_request(Request::Color(ColorCommand::GradeSet(GradeSet {
+                target: grade_targets(&of),
+                node: Some(n),
+                node_change: Box::new(GradeNodeChange {
+                    label: Some(label),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })));
         }
         if let Some(act) = node_act {
             self.grade_node_act(&of, &stored, act);
@@ -1043,11 +1248,14 @@ impl Workspace {
         if nodes == page.grade_nodes && loose == page.grade_loose {
             return;
         }
-        let p = match nodes.split_last() {
-            Some((c, held)) if loose => json!({ "nodes": held, "current": c }),
-            _ => json!({ "nodes": nodes }),
+        let (nodes, current) = match nodes.split_last() {
+            Some((c, held)) if loose => (held.to_vec(), Some(*c)),
+            _ => (nodes, None),
         };
-        self.send("gui.grade_nodes", p);
+        self.send_request(Request::Window(WindowCommand::GuiGradeNodes {
+            nodes,
+            current,
+        }));
     }
 }
 

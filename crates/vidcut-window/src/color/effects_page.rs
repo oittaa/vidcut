@@ -8,9 +8,11 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, PointerButton, Pos2, Rect, RichText, Sense,
     Stroke, StrokeKind, Vec2, pos2, vec2,
 };
-use serde_json::{Value, json};
 use vidcut_base::lru::Lru;
-use vidcut_commands::{GradePalette, Page, PathTool, PrimariesView, Viewers};
+use vidcut_commands::{
+    ClipRef, CompPaste, GradePalette, GuiNodes, NodeChange, Page, PathTool, PictureCommand,
+    PrimariesView, Request, ViewerMode, Viewers, WindowCommand,
+};
 use vidcut_project::composition::{Frames, NodeInput};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::grade::GradeLevel;
@@ -62,7 +64,6 @@ const PLAYHEAD: Color32 = Color32::from_rgb(230, 60, 60);
 const TOOLS: f32 = 30.0;
 const TRANSPORT: f32 = 36.0;
 const SETTLE: f64 = 2.0;
-const SIDES: [&str; 2] = ["left", "right"];
 const VIEWER_NAMES: [&str; 2] = ["Left Viewer", "Right Viewer"];
 const ACTIVE_VIEWER: Color32 = Color32::from_rgb(200, 40, 40);
 const TITLE: f32 = 24.0;
@@ -735,19 +736,16 @@ fn kept_input(comp: &Composition, node: &str, gone: &[String]) -> Option<String>
     next
 }
 
-fn command(method: &str, params: Value) -> Value {
-    json!({ "method": method, "params": params })
+fn join_command(clip: ClipId, (dst, which): (&str, NodeInput), src: Option<&str>) -> Request {
+    Request::Picture(PictureCommand::CompConnect {
+        clip: ClipRef::Id(clip),
+        node: dst.into(),
+        input: which,
+        from: src.map(Into::into),
+    })
 }
 
-fn join_command(clip: ClipId, (dst, which): (&str, NodeInput), src: Option<&str>) -> Value {
-    let mut params = json!({ "clip": clip, "node": dst, "input": which });
-    if let Some(src) = src {
-        params["from"] = json!(src);
-    }
-    command("comp.connect", params)
-}
-
-fn linked(comp: &Composition, clip: ClipId, l: &Link<String>) -> Vec<Value> {
+fn linked(comp: &Composition, clip: ClipId, l: &Link<String>) -> Vec<Request> {
     let new = match (&l.anchor, &l.spot) {
         (End::Output(src, _), Spot::Knot(End::Input(dst, s))) => {
             Some((dst.clone(), which(*s), src.clone()))
@@ -874,52 +872,62 @@ fn rounded_size(x: f64) -> f64 {
     x.clamp(lo, hi)
 }
 
-fn grip_change(tool: &Tool, grip: Grip) -> Vec<(&'static str, Value)> {
+fn grip_change(tool: &Tool, grip: Grip) -> NodeChange {
     if let Tool::Merge(m) = tool {
-        return vec![merge_change(m, grip)];
+        return merge_change(m, grip);
     }
     if let Tool::TextPlus(t) = tool {
         return text_change(t, grip);
     }
+    let mut out = NodeChange::default();
     if let Some(b) = tool.background() {
-        return match grip {
-            Grip::Start => vec![("start", json!(b.from()))],
-            Grip::End => vec![("end", json!(b.to()))],
-            _ => Vec::new(),
-        };
+        match grip {
+            Grip::Start => out.start = Some(b.from()),
+            Grip::End => out.end = Some(b.to()),
+            _ => {}
+        }
+        return out;
     }
     let Some(m) = tool.mask() else {
-        return Vec::new();
+        return out;
     };
-    vec![match grip {
-        Grip::Center | Grip::Across | Grip::Up => ("center", json!(m.middle())),
-        Grip::Width => ("width", json!(m.wide())),
-        Grip::Height => ("height", json!(m.high())),
-        Grip::Angle | Grip::Spoke => ("angle", json!(m.turn())),
-        Grip::Point(_) => ("points", json!(m.points)),
-        Grip::Start | Grip::End | Grip::Side(..) | Grip::Rim => return Vec::new(),
-    }]
-}
-
-fn text_change(t: &TextPlus, grip: Grip) -> Vec<(&'static str, Value)> {
-    let [width, height] = t.boxed();
     match grip {
-        Grip::Angle | Grip::Spoke => vec![("angle", json!(t.turn()))],
-        Grip::Side(x, y) => [(x != 0, ("width", width)), (y != 0, ("height", height))]
-            .into_iter()
-            .filter(|(on, _)| *on)
-            .map(|(_, (key, v))| (key, json!(v)))
-            .collect(),
-        Grip::Rim => vec![("width", json!(width))],
-        _ => vec![("center", json!(t.middle()))],
+        Grip::Center | Grip::Across | Grip::Up => out.values.center = Some(m.middle().to_vec()),
+        Grip::Width => out.width = Some(m.wide()),
+        Grip::Height => out.height = Some(m.high()),
+        Grip::Angle | Grip::Spoke => out.angle = Some(m.turn()),
+        Grip::Point(_) => out.points = Some(m.points.clone()),
+        Grip::Start | Grip::End | Grip::Side(..) | Grip::Rim => {}
     }
+    out
 }
 
-fn merge_change(m: &Merge, grip: Grip) -> (&'static str, Value) {
-    match grip.turns() {
-        true => ("angle", json!(m.turn())),
-        false => ("center", json!(m.middle())),
+fn text_change(t: &TextPlus, grip: Grip) -> NodeChange {
+    let [width, height] = t.boxed();
+    let mut out = NodeChange::default();
+    match grip {
+        Grip::Angle | Grip::Spoke => out.angle = Some(t.turn()),
+        Grip::Side(x, y) => {
+            if x != 0 {
+                out.width = Some(width);
+            }
+            if y != 0 {
+                out.height = Some(height);
+            }
+        }
+        Grip::Rim => out.width = Some(width),
+        _ => out.values.center = Some(t.middle().to_vec()),
     }
+    out
+}
+
+fn merge_change(m: &Merge, grip: Grip) -> NodeChange {
+    let mut out = NodeChange::default();
+    match grip.turns() {
+        true => out.angle = Some(m.turn()),
+        false => out.values.center = Some(m.middle().to_vec()),
+    }
+    out
 }
 
 fn grip_values(grip: Grip) -> &'static [EffectValue] {
@@ -1367,9 +1375,15 @@ impl Workspace {
     }
 
     fn set_view(&mut self, side: usize, node: &str) {
-        let mut params = json!({});
-        params[SIDES[side]] = json!(node);
-        self.send("gui.viewers", params);
+        let (left, right) = match side {
+            0 => (Some(node.into()), None),
+            _ => (None, Some(node.into())),
+        };
+        self.send_request(Request::Window(WindowCommand::GuiViewers {
+            left,
+            right,
+            shown: None,
+        }));
     }
 
     fn toggle_view(&mut self, sheet_id: &SheetId, node: &str, side: usize) {
@@ -1382,29 +1396,36 @@ impl Workspace {
             Some(side) => self.toggle_view(sheet_id, node, side),
             None => {
                 let viewed = self.viewers_now(sheet_id);
-                let mut params = json!({});
-                for (side, v) in viewed.iter().enumerate() {
-                    if v.as_deref() == Some(node) {
-                        params[SIDES[side]] = json!("");
-                    }
+                let mut left = None;
+                let mut right = None;
+                if viewed[0].as_deref() == Some(node) {
+                    left = Some(String::new());
                 }
-                if params != json!({}) {
-                    self.send("gui.viewers", params);
+                if viewed[1].as_deref() == Some(node) {
+                    right = Some(String::new());
+                }
+                if left.is_some() || right.is_some() {
+                    self.send_request(Request::Window(WindowCommand::GuiViewers {
+                        left,
+                        right,
+                        shown: None,
+                    }));
                 }
             }
         }
     }
 
     fn empty_viewers(&mut self) {
-        let params = match self.color.active_viewer {
-            Some(side) => {
-                let mut params = json!({});
-                params[SIDES[side]] = json!("");
-                params
-            }
-            None => json!({ "left": "", "right": "" }),
+        let (left, right) = match self.color.active_viewer {
+            Some(0) => (Some(String::new()), None),
+            Some(_) => (None, Some(String::new())),
+            None => (Some(String::new()), Some(String::new())),
         };
-        self.send("gui.viewers", params);
+        self.send_request(Request::Window(WindowCommand::GuiViewers {
+            left,
+            right,
+            shown: None,
+        }));
     }
 
     fn settle_page(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
@@ -1485,11 +1506,11 @@ impl Workspace {
         else {
             return;
         };
-        let mut params = json!({ "clip": clip, "tool": tool });
-        if let Some(after) = self.color.picked() {
-            params["after"] = json!(after);
-        }
-        let answer = self.live.request_answered("comp.add", params);
+        let answer = self.send_request_answered(Request::Picture(PictureCommand::CompAdd {
+            clip: ClipRef::Id(clip),
+            tool,
+            after: self.color.picked().map(Into::into),
+        }));
         self.color.asked.push((answer, Then::Select));
     }
 
@@ -1513,19 +1534,29 @@ impl Workspace {
         }
         let commands = gone
             .iter()
-            .map(|n| command("comp.remove", json!({ "clip": clip.id, "node": n })))
+            .map(|n| {
+                Request::Picture(PictureCommand::CompRemove {
+                    clip: ClipRef::Id(clip.id),
+                    node: n.clone(),
+                })
+            })
             .collect();
-        let mut views = json!({});
-        for (side, v) in self.viewers_now(sheet_id).iter().enumerate() {
-            if let Some(v) = v.as_ref().filter(|v| gone.contains(v)) {
-                views[SIDES[side]] = json!(kept_input(&comp, v, &gone).unwrap_or_default());
-            }
-        }
+        let viewed = self.viewers_now(sheet_id);
+        let kept = |v: &Option<String>| {
+            v.as_ref()
+                .filter(|v| gone.contains(v))
+                .map(|v| kept_input(&comp, v, &gone).unwrap_or_default())
+        };
+        let (left, right) = (kept(&viewed[0]), kept(&viewed[1]));
         let before = self.color.before_nodes(&comp, &gone);
         self.color.select(before);
-        self.send_all(commands, "Delete Nodes");
-        if views != json!({}) {
-            self.send("gui.viewers", views);
+        self.send_requests(commands, Some("Delete Nodes".into()));
+        if left.is_some() || right.is_some() {
+            self.send_request(Request::Window(WindowCommand::GuiViewers {
+                left,
+                right,
+                shown: None,
+            }));
         }
     }
 
@@ -1540,15 +1571,18 @@ impl Workspace {
             .filter_map(|n| comp.node(n))
             .filter(|n| !n.tool.is_media())
             .map(|n| {
-                let params = json!({
-                    "clip": clip.id,
-                    "node": n.name,
-                    "pass_through": !n.pass_through,
-                });
-                command("comp.set", params)
+                Request::Picture(PictureCommand::CompSet {
+                    clip: ClipRef::Id(clip.id),
+                    node: n.name.clone(),
+                    frame: None,
+                    change: Box::new(NodeChange {
+                        pass_through: Some(!n.pass_through),
+                        ..Default::default()
+                    }),
+                })
             })
             .collect();
-        self.send_all(commands, "Pass Through");
+        self.send_requests(commands, Some("Pass Through".into()));
     }
 
     fn lock_nodes(&mut self, sheet_id: &SheetId) {
@@ -1563,11 +1597,18 @@ impl Workspace {
             .iter()
             .filter(|n| n.locked != on)
             .map(|n| {
-                let params = json!({ "clip": clip.id, "node": n.name, "locked": on });
-                command("comp.set", params)
+                Request::Picture(PictureCommand::CompSet {
+                    clip: ClipRef::Id(clip.id),
+                    node: n.name.clone(),
+                    frame: None,
+                    change: Box::new(NodeChange {
+                        locked: Some(on),
+                        ..Default::default()
+                    }),
+                })
             })
             .collect();
-        self.send_all(commands, "Lock");
+        self.send_requests(commands, Some("Lock".into()));
     }
 
     fn start_rename(&mut self) {
@@ -1688,8 +1729,11 @@ impl Workspace {
         let old = queue.remove(0);
         let to = r.name.trim().to_string();
         if apply && to != old {
-            let params = json!({ "clip": r.clip, "node": old, "to": to });
-            let answer = self.live.request_answered("comp.rename", params);
+            let answer = self.send_request_answered(Request::Picture(PictureCommand::CompRename {
+                clip: ClipRef::Id(r.clip),
+                node: old.clone(),
+                to,
+            }));
             self.color.asked.push((answer, Then::Renamed(old)));
         }
         if let Some(next) = queue.first().cloned() {
@@ -1727,21 +1771,27 @@ impl Workspace {
         let clip = self.effects_clip();
         let spot = (self.color.spot.as_ref()).filter(|(c, _)| Some(*c) == clip);
         let to = match (self.color.picked(), spot) {
-            (Some(after), _) => json!({ "after": after }),
-            (None, Some((_, at))) => json!({ "place": at }),
-            (None, None) => json!({}),
+            (Some(after), _) => PasteTarget::After(after.into()),
+            (None, Some((_, at))) => PasteTarget::Place(*at),
+            (None, None) => PasteTarget::Default,
         };
         self.paste_to(to);
     }
 
-    fn paste_to(&mut self, mut params: Value) {
+    fn paste_to(&mut self, to: PasteTarget) {
         let copy = self.color.copied.clone();
         let Some(clip) = self.effects_clip().filter(|_| !copy.is_empty()) else {
             return;
         };
-        params["clip"] = json!(clip);
-        params["copy"] = json!(copy);
-        let answer = self.live.request_answered("comp.paste", params);
+        let mut paste = CompPaste::new(ClipRef::Id(clip));
+        paste.copy = copy;
+        match to {
+            PasteTarget::After(after) => paste.after = Some(after),
+            PasteTarget::Place(place) => paste.place = Some(place),
+            PasteTarget::Replace(name) => paste.replace = Some(name),
+            PasteTarget::Default => {}
+        }
+        let answer = self.send_request_answered(Request::Picture(PictureCommand::CompPaste(paste)));
         self.color.asked.push((answer, Then::Select));
     }
 
@@ -1766,7 +1816,7 @@ impl Workspace {
         }
         self.color.replacing = None;
         if apply && self.effects_clip() == Some(clip) {
-            self.paste_to(json!({ "replace": name }));
+            self.paste_to(PasteTarget::Replace(name));
         }
     }
 
@@ -1779,7 +1829,7 @@ impl Workspace {
         };
         let times = n.keys.iter().flat_map(|k| k.keys.iter()).map(|k| k.frame);
         if let Some(t) = crate::inspector::next_key(times, self.page_at(sheet_id), dir) {
-            self.page_ask(json!({ "at": t }));
+            self.page_ask(Some(t), false, None);
         }
     }
 
@@ -2014,7 +2064,11 @@ impl Workspace {
                 (false, 0) => Viewers::Left,
                 (false, _) => Viewers::Right,
             };
-            self.send("gui.viewers", json!({ "shown": shown }));
+            self.send_request(Request::Window(WindowCommand::GuiViewers {
+                left: None,
+                right: None,
+                shown: Some(shown),
+            }));
         }
         let area_resp = ui.interact(
             area,
@@ -2364,43 +2418,29 @@ impl Workspace {
             return;
         }
         b.sent = Some((rev, Instant::now()));
+        let mut change = NodeChange {
+            pattern: Some((b.pattern + 1) as u32),
+            ..Default::default()
+        };
         if let Some(o) = b.offset {
-            let params = json!({
-                "clip": clip.id,
-                "node": b.node,
-                "pattern": b.pattern + 1,
-                "pattern_offset": o,
-                "frame": at,
-            });
-            self.send("comp.set", params);
-            return;
+            change.pattern_offset = Some(o);
+        } else if let Some([w, h]) = b.search {
+            change.search_width = Some(w);
+            change.search_height = Some(h);
+        } else {
+            let a = b.area;
+            change.pattern_center = Some([a.center[0], 1.0 - a.center[1]]);
+            change.pattern_width = Some(a.size[0]);
+            change.pattern_height = Some(a.size[1]);
+            change.pattern_handle = b.handle;
         }
-        if let Some([w, h]) = b.search {
-            let params = json!({
-                "clip": clip.id,
-                "node": b.node,
-                "pattern": b.pattern + 1,
-                "search_width": w,
-                "search_height": h,
-                "frame": at,
-            });
-            self.send("comp.set", params);
-            return;
-        }
-        let a = b.area;
-        let mut params = json!({
-            "clip": clip.id,
-            "node": b.node,
-            "pattern": b.pattern + 1,
-            "pattern_center": [a.center[0], 1.0 - a.center[1]],
-            "pattern_width": a.size[0],
-            "pattern_height": a.size[1],
-            "frame": at,
-        });
-        if b.handle {
-            params["pattern_handle"] = json!(true);
-        }
-        self.send("comp.set", params);
+        let node = b.node.clone();
+        self.send_request(Request::Picture(PictureCommand::CompSet {
+            clip: ClipRef::Id(clip.id),
+            node,
+            frame: Some(at),
+            change: Box::new(change),
+        }));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2696,14 +2736,15 @@ impl Workspace {
         let change = held
             .composition
             .node(&name)
-            .map_or_else(Vec::new, |n| grip_change(&n.tool, held.grip));
+            .map_or_else(NodeChange::default, |n| grip_change(&n.tool, held.grip));
         held.sent = Some((rev, Instant::now()));
-        if !change.is_empty() {
-            let mut params = json!({ "clip": clip.id, "node": name, "frame": at });
-            for (key, value) in change {
-                params[key] = value;
-            }
-            self.send("comp.set", params);
+        if change != NodeChange::default() {
+            self.send_request(Request::Picture(PictureCommand::CompSet {
+                clip: ClipRef::Id(clip.id),
+                node: name,
+                frame: Some(at),
+                change: Box::new(change),
+            }));
         }
     }
 
@@ -2781,8 +2822,12 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn page_ask(&self, params: Value) {
-        self.send("gui.page_time", params);
+    pub(crate) fn page_ask(&self, at: Option<i64>, fast: bool, speed: Option<f64>) {
+        self.send_request(Request::Window(WindowCommand::GuiPageTime {
+            at,
+            fast,
+            speed,
+        }));
     }
 
     fn page_go(&mut self, c: &Clip, f: &Frames, n: i64, fast: bool) {
@@ -2801,7 +2846,9 @@ impl Workspace {
             return;
         }
         if self.snap.player(PlayerId::Timeline).playing {
-            self.send("player.pause", json!({ "viewer": "timeline" }));
+            self.send_request(Request::Window(WindowCommand::PlayerPause {
+                viewer: Some(ViewerMode::Timeline),
+            }));
         }
         self.color.away = Some(Away {
             clip: c.id,
@@ -2829,7 +2876,9 @@ impl Workspace {
                 stopped = paced.then_some(a.at.floor() as i64);
             }
             if self.snap.player(PlayerId::Timeline).playing {
-                self.send("player.pause", json!({ "viewer": "timeline" }));
+                self.send_request(Request::Window(WindowCommand::PlayerPause {
+                    viewer: Some(ViewerMode::Timeline),
+                }));
             }
             if let Some(n) = stopped {
                 self.page_go(c, f, n, false);
@@ -2839,7 +2888,9 @@ impl Workspace {
         let (head, tail) = (at < f.mark_in, at > f.mark_out);
         if paced {
             if self.snap.player(PlayerId::Timeline).playing {
-                self.send("player.pause", json!({ "viewer": "timeline" }));
+                self.send_request(Request::Window(WindowCommand::PlayerPause {
+                    viewer: Some(ViewerMode::Timeline),
+                }));
             }
             let from = match (head, tail) {
                 (true, _) if speed < 0.0 => f.mark_out,
@@ -2875,10 +2926,11 @@ impl Workspace {
             self.hand_off(c, f, f.mark_in, speed);
         } else {
             self.color.away = None;
-            self.send(
-                "player.play",
-                json!({ "speed": speed, "viewer": "timeline" }),
-            );
+            self.send_request(Request::Window(WindowCommand::PlayerPlay {
+                speed: Some(speed),
+                viewer: Some(ViewerMode::Timeline),
+                smooth: false,
+            }));
         }
     }
 
@@ -2892,10 +2944,11 @@ impl Workspace {
             on: Some(t),
         });
         self.seek(PlayerId::Timeline, t, false);
-        self.send(
-            "player.play",
-            json!({ "speed": speed, "viewer": "timeline" }),
-        );
+        self.send_request(Request::Window(WindowCommand::PlayerPlay {
+            speed: Some(speed),
+            viewer: Some(ViewerMode::Timeline),
+            smooth: false,
+        }));
     }
 
     fn page_tick(&mut self, ctx: &egui::Context, p: &Project, c: Timed<&Clip>) {
@@ -2980,16 +3033,21 @@ impl Workspace {
             return;
         }
         self.color.bounds = want;
-        let params = match want {
-            Some(((from, to), (looping, ping_pong))) => json!({
-                "from": from,
-                "to": to,
-                "loop": looping,
-                "ping_pong": ping_pong,
-            }),
-            None => json!({}),
+        let command = match want {
+            Some(((from, to), (looping, ping_pong))) => WindowCommand::PlayerBounds {
+                from: Some(from),
+                to: Some(to),
+                looping,
+                ping_pong,
+            },
+            None => WindowCommand::PlayerBounds {
+                from: None,
+                to: None,
+                looping: false,
+                ping_pong: false,
+            },
         };
-        self.send("player.bounds", params);
+        self.send_request(Request::Window(command));
     }
 
     fn time_ruler(
@@ -3097,7 +3155,7 @@ impl Workspace {
             let t = (a + f64::from(pos.x - rect.left()) / width * span).round() as i64;
             let t = t.clamp(first, last);
             if t != self.page_at(sheet_id) {
-                self.page_ask(json!({ "at": t, "fast": resp.dragged() }));
+                self.page_ask(Some(t), resp.dragged(), None);
             }
         }
         self.color.zoom_bar(ui, whole);
@@ -3122,19 +3180,19 @@ impl Workspace {
                 let big = |s: &str| RichText::new(s).size(16.0);
                 let mut ask = None;
                 if ui.button(big("⏮")).clicked() {
-                    ask = Some(json!({ "at": first }));
+                    ask = Some((Some(first), false, None));
                 }
                 if ui.selectable_label(speed < 0.0, big("◀")).clicked() {
-                    ask = Some(json!({ "speed": -1.0 }));
+                    ask = Some((None, false, Some(-1.0)));
                 }
                 if ui.button(big("⏹")).clicked() {
-                    ask = Some(json!({ "speed": 0.0 }));
+                    ask = Some((None, false, Some(0.0)));
                 }
                 if ui.selectable_label(speed > 0.0, big("▶")).clicked() {
-                    ask = Some(json!({ "speed": 1.0 }));
+                    ask = Some((None, false, Some(1.0)));
                 }
                 if ui.button(big("⏭")).clicked() {
-                    ask = Some(json!({ "at": last }));
+                    ask = Some((Some(last), false, None));
                 }
                 let icon = match comp.ping_pong {
                     true => egui_phosphor::regular::ARROWS_LEFT_RIGHT,
@@ -3143,19 +3201,22 @@ impl Workspace {
                 let r = ui.selectable_label(comp.loop_play, big(icon));
                 let mut looped = None;
                 if r.clicked() {
-                    looped = Some(json!({ "on": !comp.loop_play }));
+                    looped = Some((Some(!comp.loop_play), None));
                 }
                 r.context_menu(|ui| {
                     for (label, pp) in [("Loop", false), ("Ping Pong", true)] {
                         if ui.radio(comp.ping_pong == pp, label).clicked() {
-                            looped = Some(json!({ "ping_pong": pp }));
+                            looped = Some((None, Some(pp)));
                             ui.close();
                         }
                     }
                 });
-                if let Some(mut params) = looped {
-                    params["clip"] = json!(c.id);
-                    self.send("comp.loop", params);
+                if let Some((on, ping_pong)) = looped {
+                    self.send_request(Request::Picture(PictureCommand::CompLoop {
+                        clip: ClipRef::Id(c.id),
+                        on,
+                        ping_pong,
+                    }));
                 }
                 let tracker = |n: &String| comp.node(n).is_some_and(|n| n.tool.tracker().is_some());
                 if self.color.nodes.iter().any(tracker) {
@@ -3175,11 +3236,11 @@ impl Workspace {
                     let field = Number::new(&mut n).range(first..=last).speed(0.25);
                     let r = ui.add(field);
                     if r.changed() {
-                        ask = Some(json!({ "at": n, "fast": r.dragged() }));
+                        ask = Some((Some(n), r.dragged(), None));
                     }
                 });
-                if let Some(params) = ask {
-                    self.page_ask(params);
+                if let Some((at, fast, speed)) = ask {
+                    self.page_ask(at, fast, speed);
                 }
             });
         });
@@ -3286,28 +3347,39 @@ impl Workspace {
             } else {
                 nodes = inside;
             }
-            self.send("gui.nodes", json!({ "nodes": nodes, "active": active }));
+            self.send_request(Request::Window(WindowCommand::GuiNodes(GuiNodes {
+                nodes,
+                active: Some(active),
+                ..Default::default()
+            })));
         }
         if let Some(at) = done.spot {
             self.color.spot = Some((clip.id, at));
         }
         if paste_here && let Some((_, at)) = self.color.spot {
-            self.paste_to(json!({ "place": at }));
+            self.paste_to(PasteTarget::Place(at));
         }
         let commands = done
             .link
             .map(|l| linked(&comp, clip.id, &l))
             .unwrap_or_default();
-        self.send_all(commands, "Join Nodes");
+        self.send_requests(commands, Some("Join Nodes".into()));
         let moves = done
             .moved
             .into_iter()
-            .map(|(name, to)| {
-                let params = json!({ "clip": clip.id, "node": name, "place": to });
-                command("comp.set", params)
+            .map(|(node, to)| {
+                Request::Picture(PictureCommand::CompSet {
+                    clip: ClipRef::Id(clip.id),
+                    node,
+                    frame: None,
+                    change: Box::new(NodeChange {
+                        place: Some(to),
+                        ..Default::default()
+                    }),
+                })
             })
             .collect();
-        self.send_all(moves, "Move Nodes");
+        self.send_requests(moves, Some("Move Nodes".into()));
         if let Some(name) = done.pointed {
             self.color.select(vec![name]);
         }
@@ -3316,17 +3388,23 @@ impl Workspace {
         }
         if let Some((name, side)) = done.flung {
             self.set_view(side, &name);
-            self.send("gui.nodes", json!({ "nodes": [] }));
+            self.send_request(Request::Window(WindowCommand::GuiNodes(Default::default())));
         }
         if let Some((act, node)) = menu {
             self.menu_act(sheet_id, act, node);
         }
+        let send_nodes = |nodes: Vec<String>| {
+            Request::Window(WindowCommand::GuiNodes(GuiNodes {
+                nodes,
+                ..Default::default()
+            }))
+        };
         match done.picked {
             Some((name, Pick::Active)) => {
                 let mut nodes = self.color.nodes.clone();
                 nodes.retain(|n| *n != name);
                 nodes.push(name);
-                self.send("gui.nodes", json!({ "nodes": nodes }));
+                self.send_request(send_nodes(nodes));
             }
             Some((name, Pick::Toggle)) => {
                 let mut nodes = self.color.nodes.clone();
@@ -3336,16 +3414,16 @@ impl Workspace {
                     }
                     None => nodes.push(name),
                 }
-                self.send("gui.nodes", json!({ "nodes": nodes }));
+                self.send_request(send_nodes(nodes));
             }
-            Some((name, Pick::Only)) => self.send("gui.nodes", json!({ "nodes": [name] })),
+            Some((name, Pick::Only)) => self.send_request(send_nodes(vec![name])),
             None if done.clicked => match done.unlink {
                 Some((to, s)) => {
                     let off = join_command(clip.id, (&to, which(s)), None);
-                    self.send_all(vec![off], "Join Nodes");
+                    self.send_requests(vec![off], Some("Join Nodes".into()));
                 }
                 None if !self.color.nodes.is_empty() => {
-                    self.send("gui.nodes", json!({ "nodes": [] }));
+                    self.send_request(Request::Window(WindowCommand::GuiNodes(Default::default())));
                 }
                 None => {}
             },
@@ -3477,23 +3555,24 @@ impl Workspace {
         let fps = self.page_rate(&f).round().max(1.0) as i64;
         let speed = self.page_speed();
         let at = self.page_at(sheet_id);
-        let to = |t: i64| json!({ "at": t.clamp(first, last) });
+        let to = |t: i64| (Some(t.clamp(first, last)), None);
         let mut asks = Vec::new();
         if fired.pressed(Action::PlayOrStop) {
-            asks.push(json!({ "speed": if speed == 0.0 { 1.0 } else { 0.0 } }));
+            asks.push((None, Some(if speed == 0.0 { 1.0 } else { 0.0 })));
         }
         if fired.struck(Action::Stop) {
-            asks.push(json!({ "speed": 0.0 }));
+            asks.push((None, Some(0.0)));
         }
         let shuttle_step = self.snap.shuttle_step;
         for jkl in (self.viewer).jkl((fired, &bindings), input, false, (speed, shuttle_step)) {
             asks.push(match jkl {
-                Jkl::Play(dir) => {
-                    json!({ "speed": crate::timeline::tools::faster(speed, dir, shuttle_step) })
-                }
-                Jkl::Ramp(s) | Jkl::Slow(s) => json!({ "speed": s }),
+                Jkl::Play(dir) => (
+                    None,
+                    Some(crate::timeline::tools::faster(speed, dir, shuttle_step)),
+                ),
+                Jkl::Ramp(s) | Jkl::Slow(s) => (None, Some(s)),
                 Jkl::Step(dir) => to(at + dir as i64),
-                Jkl::Stop => json!({ "speed": 0.0 }),
+                Jkl::Stop => (None, Some(0.0)),
             });
         }
         self.viewer.repaint_for_jkl(ctx, input.time);
@@ -3516,10 +3595,17 @@ impl Workspace {
         for (_, t) in moves.into_iter().filter(|(on, _)| *on) {
             asks.push(to(t));
         }
-        for params in asks {
-            self.page_ask(params);
+        for (at, speed) in asks {
+            self.page_ask(at, false, speed);
         }
     }
+}
+
+enum PasteTarget {
+    After(String),
+    Place([f64; 2]),
+    Replace(String),
+    Default,
 }
 
 fn slid((v0, v1): (f64, f64), by: f64) -> (f64, f64) {
