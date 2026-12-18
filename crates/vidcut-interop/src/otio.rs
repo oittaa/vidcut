@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use vidcut_project::model::{ColorGroupId, MediaId, SheetId, Timed, TimelineId, TransitionId};
+use vidcut_project::model::{
+    ColorGroupId, MediaId, SheetId, Timed, TimelineId, TransitionId, TransitionKind,
+};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -1358,7 +1360,9 @@ pub struct ImportedTransition {
     pub to: Option<usize>,
     pub before: i64,
     pub after: i64,
-    pub otio: Value,
+    pub kind: TransitionKind,
+    pub name: String,
+    pub kept_otio: Option<Kept>,
 }
 
 fn track_head(otio: &Value, id: &str, kind: TrackKind, warnings: &mut Vec<String>) -> NamedTrack {
@@ -1833,6 +1837,8 @@ fn transitions_of(
                 metadata.remove(VIDCUT);
             }
         }
+        let kind = vidcut_project::transitions::kind_in(&otio, sound);
+        let name = vidcut_project::transitions::otio_name(&otio);
         out.push(ImportedTransition {
             id: TransitionId::deserialize(&b.item["metadata"][VIDCUT]["transition"]).ok(),
             sound,
@@ -1840,7 +1846,9 @@ fn transitions_of(
             to,
             before,
             after,
-            otio,
+            kind,
+            name,
+            kept_otio: Some(otio.into()),
         });
     }
 }
@@ -2096,8 +2104,8 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
             .any(|k| have.contains(&k))
     });
     let mut names: Vec<String> = Vec::new();
-    for t in (found.iter()).filter(|t| !vidcut_project::transitions::plays_in(&t.otio, t.sound)) {
-        warn(&mut names, &vidcut_project::transitions::otio_name(&t.otio));
+    for t in (found.iter()).filter(|t| matches!(t.kind, TransitionKind::Other)) {
+        warn(&mut names, &t.name);
     }
     if !names.is_empty() {
         warnings.push(format!(

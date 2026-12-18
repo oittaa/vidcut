@@ -886,20 +886,25 @@ mod tests {
 
     #[test]
     fn realigning_a_wipe_keeps_it_a_wipe() {
-        use vidcut_project::model::{Align, EdgeWipe, Transition};
+        use vidcut_project::model::{
+            Align, EdgeWipe, PictureTransition, Transition, TransitionKind,
+        };
         let wipe = EdgeWipe {
             angle: 90,
             ..EdgeWipe::PLAIN
         };
         let mut ids = NextIds::first();
         let v1 = ids.alloc_track();
+        let kind = PictureTransition::Wipe { wipe: wipe.clone() };
         let x = Transition {
             id: ids.alloc_transition(),
             from: Some(ids.alloc_clip()),
             to: Some(ids.alloc_clip()),
             before: 10,
             after: 10,
-            otio: vidcut_project::transitions::wipe_otio(&wipe, 20).into(),
+            name: kind.title().into(),
+            kind: TransitionKind::Picture(kind),
+            kept_otio: None,
         };
         assert_eq!(
             super::realigned(v1, 100, (&x, false), Align::End).transition,
@@ -941,7 +946,7 @@ mod tests {
 
     #[test]
     fn realigning_an_audio_cross_fade_keeps_its_mixed_curves() {
-        use vidcut_project::model::{Align, AudioTransition, FadeGain, Transition};
+        use vidcut_project::model::{Align, AudioTransition, FadeGain, Transition, TransitionKind};
         let mixed = AudioTransition::CrossFade {
             curve: FadeGain::Plus3Db,
             fade_in: Some(FadeGain::ZeroDb),
@@ -955,7 +960,9 @@ mod tests {
             to: Some(ids.alloc_clip()),
             before: 12,
             after: 12,
-            otio: vidcut_project::transitions::cross_fade_otio(mixed).into(),
+            kind: TransitionKind::Audio(mixed),
+            name: mixed.title().into(),
+            kept_otio: None,
         };
         let params = super::realigned_audio(a1, 100, &x, Align::Start);
         assert!(!params.picture);

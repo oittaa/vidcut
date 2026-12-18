@@ -35,8 +35,9 @@ pub(super) fn dissolve(
             to,
             before,
             after,
-            otio: json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Dissolve"})
-                .into(),
+            kind: TransitionKind::Picture(PictureTransition::Dissolve),
+            name: PictureTransition::Dissolve.title().into(),
+            kept_otio: None,
         });
     p
 }
@@ -60,12 +61,9 @@ pub(super) fn cross_fade(
             to,
             before,
             after,
-            otio: json!({
-                "OTIO_SCHEMA": "Transition.1",
-                "transition_type": "Custom_Transition",
-                "metadata": {"Resolve_OTIO": {"Effects": {"Type": 41}}}
-            })
-            .into(),
+            kind: TransitionKind::Audio(AudioTransition::cross_fade(FadeGain::Plus3Db)),
+            name: FadeGain::Plus3Db.title().into(),
+            kept_otio: None,
         });
     p
 }

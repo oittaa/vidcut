@@ -3,9 +3,16 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 
-/// A transition another editor put on an edit point, which vidcut keeps
-/// while it fits there, shown as a cut. `transitions`
-/// places and writes them.
+/// What a transition does at an edit point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    Picture(PictureTransition),
+    Audio(AudioTransition),
+    Other,
+}
+
+/// A transition on an edit point. `transitions` places and writes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Transition {
     pub id: TransitionId,
@@ -19,8 +26,14 @@ pub struct Transition {
     /// (`out_offset`).
     pub before: i64,
     pub after: i64,
-    /// The OTIO `Transition` as read.
-    pub otio: Kept,
+    /// What the transition does at the edit point.
+    pub kind: TransitionKind,
+    /// Display name shown in the window and answers.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Closed OTIO data from another editor, kept for round-tripping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_otio: Option<Kept>,
 }
 
 /// How the pictures of a transition meet.
@@ -486,6 +499,17 @@ pub fn hex([r, g, b]: [u8; 3]) -> String {
 impl PictureTransition {
     pub fn is_dissolve(&self) -> bool {
         matches!(self, Self::Dissolve)
+    }
+
+    pub const fn title(&self) -> &'static str {
+        match self {
+            Self::Dissolve => "Cross Dissolve",
+            Self::DipToColor { .. } => "Dip To Color Dissolve",
+            Self::Wipe { .. } => "Edge Wipe",
+            Self::SmoothCut { .. } => "Smooth Cut",
+            Self::Push { .. } => "Push",
+            Self::Slide { .. } => "Slide",
+        }
     }
 
     pub fn motion(&self) -> Option<&Motion> {

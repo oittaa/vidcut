@@ -368,7 +368,11 @@ impl Workspace {
             Stroke::new(1.0, Color32::from_white_alpha(190)),
             StrokeKind::Inside,
         );
-        let name = x.otio["name"].as_str().unwrap_or("Cross Dissolve");
+        let name = if x.name.is_empty() {
+            "Cross Dissolve"
+        } else {
+            &x.name
+        };
         painter.text(
             bar.left_center() + vec2(4.0, 0.0),
             Align2::LEFT_CENTER,
