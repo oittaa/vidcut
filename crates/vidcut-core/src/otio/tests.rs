@@ -372,7 +372,7 @@ fn with_pan(value: f64, enabled: bool, keys: Value) -> Value {
 #[test]
 fn the_pan_effect_of_a_file_sets_the_pan() {
     assert_eq!(
-        vidcut_project::clip_effects::pan(&with_pan(-37.5, true, json!({}))),
+        vidcut_interop::otio::clip_effects::pan(&with_pan(-37.5, true, json!({}))),
         Some(-37.5)
     );
 }
@@ -387,9 +387,12 @@ fn pan_keyframes_and_handles_come_from_the_pan_effect() {
             "24": {"Value": 100.0, "InBez": {"InBez": [-8.0, 0.0], "Variant Type": "POINTF"}},
         }),
     );
-    assert_eq!(vidcut_project::clip_effects::pan_on(&item), Some(false));
     assert_eq!(
-        vidcut_project::clip_effects::pan_keys(&item),
+        vidcut_interop::otio::clip_effects::pan_on(&item),
+        Some(false)
+    );
+    assert_eq!(
+        vidcut_interop::otio::clip_effects::pan_keys(&item),
         vec![
             Keyframe {
                 frame: 0,

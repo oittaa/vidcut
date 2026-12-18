@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::clip_effects;
 use super::*;
-use vidcut_project::clip_effects;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
@@ -213,7 +213,8 @@ impl Items<'_> {
         let (cut, origin) = ((s > c.start, e < c.end()), c.content_at(s));
         let kept = match &c.audio {
             Some(au) => clip_effects::sound(au, cut, origin),
-            None => (c.effects.as_ref()).map_or_else(Vec::new, |x| x.written(origin, cut.0, cut.1)),
+            None => (c.effects.as_ref())
+                .map_or_else(Vec::new, |x| clip_effects::written(x, origin, cut.0, cut.1)),
         };
         let all = with_speed(&c, m.map(|m| p.media_limit(m)), self.rate, kept);
         match c.video {

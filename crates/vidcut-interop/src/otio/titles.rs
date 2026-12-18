@@ -1,9 +1,7 @@
 use serde_json::{Value, json};
 
+use super::clip_effects::{group, handle_point, handle_value, keyed, plain, ranged, rounded};
 use super::picture::{file_curve, merge, read_keys};
-use vidcut_project::clip_effects::{
-    group, handle_point, handle_value, keyed, plain, ranged, rounded,
-};
 use vidcut_project::effect_keys::Keyed;
 use vidcut_project::lookup;
 use vidcut_project::model::{

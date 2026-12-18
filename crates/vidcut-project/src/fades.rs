@@ -28,7 +28,7 @@ impl SoundFade {
         }
     }
 
-    pub(crate) fn is_linear(&self) -> bool {
+    pub fn is_linear(&self) -> bool {
         self.x_level == USUAL_X_LEVEL && self.x_point == USUAL_X_POINT
     }
 

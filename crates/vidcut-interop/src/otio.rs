@@ -24,6 +24,7 @@ use vidcut_project::time::{MOST_FRAMES, Rational, near};
 use vidcut_system::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 
 mod clip;
+pub mod clip_effects;
 mod generators;
 mod picture;
 pub mod titles;
@@ -2458,7 +2459,7 @@ mod tests {
             {"Parameter ID": "videoFaderIn", "Parameter Value": fade_in},
             {"Parameter ID": "videoFaderOut", "Parameter Value": fade_out},
         ]);
-        vidcut_project::clip_effects::carried(
+        clip_effects::carried(
             vec![json!({
                 "OTIO_SCHEMA": "Effect.1",
                 "metadata": { EDITOR: { "Effect Name": "Transform", "Enabled": true, "Parameters": fades } },
@@ -2475,8 +2476,12 @@ mod tests {
         vidcut_project::clip_effects::cut(&mut second, true, false);
         let joined = vidcut_project::clip_effects::join(&first, &second).unwrap();
         assert_eq!(
-            joined.as_ref().map(|e| e.written(0, false, false)),
-            whole.as_ref().map(|e| e.written(0, false, false))
+            joined
+                .as_ref()
+                .map(|e| clip_effects::written(e, 0, false, false)),
+            whole
+                .as_ref()
+                .map(|e| clip_effects::written(e, 0, false, false))
         );
     }
 
