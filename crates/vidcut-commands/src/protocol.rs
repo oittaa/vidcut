@@ -817,7 +817,7 @@ impl serde::ser::SerializeStruct for CheckValues {
         key: &'static str,
         value: &T,
     ) -> Result<(), CheckError> {
-        if key == "kept_otio" {
+        if matches!(key, "otio" | "kept_otio") {
             return Ok(());
         }
         value.serialize(Self)
@@ -837,7 +837,7 @@ impl serde::ser::SerializeStructVariant for CheckValues {
         key: &'static str,
         value: &T,
     ) -> Result<(), CheckError> {
-        if key == "kept_otio" {
+        if matches!(key, "otio" | "kept_otio") {
             return Ok(());
         }
         value.serialize(Self)
@@ -1041,7 +1041,7 @@ impl serde::Serializer for IsOtioKey {
     }
 
     fn serialize_str(self, v: &str) -> Result<bool, CheckError> {
-        Ok(v == "kept_otio")
+        Ok(matches!(v, "otio" | "kept_otio"))
     }
 
     fn serialize_bytes(self, _: &[u8]) -> Result<bool, CheckError> {
