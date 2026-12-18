@@ -4,7 +4,7 @@ use vidcut_project::image::Image;
 
 use super::Answers;
 use vidcut_base::lru::Lru;
-use vidcut_draw::burn::{self, Arrangement, FontSet, Painted};
+use vidcut_draw::burn::{self, Arrangement, Painted};
 use vidcut_project::letters::{Letters, Sprite};
 use vidcut_project::model::{Place, SubtitleStyle, TextPlus, Title};
 use vidcut_project::subtitles::Shown;
@@ -15,7 +15,7 @@ type Laid = Lru<(u64, Arrangement), Option<Letters>, LETTERS_KEPT>;
 
 impl Titles for Answers {
     fn font_names(&self, fonts: &Fonts) -> FontNames {
-        let fonts = FontSet::of(fonts);
+        let fonts = crate::font_set(fonts);
         FontNames {
             all: fonts.families(),
             project: fonts.project_families(),
@@ -24,11 +24,11 @@ impl Titles for Answers {
     }
 
     fn usual_font(&self, fonts: &Fonts) -> Option<String> {
-        FontSet::of(fonts).usual_family()
+        crate::font_set(fonts).usual_family()
     }
 
     fn font_styles(&self, fonts: &Fonts, family: Option<&str>) -> Vec<String> {
-        FontSet::of(fonts).styles(family)
+        crate::font_set(fonts).styles(family)
     }
 
     fn title_picture(
@@ -38,17 +38,17 @@ impl Titles for Answers {
         (w, h): (u32, u32),
         timeline: u32,
     ) -> Option<Sprite> {
-        let drawn = burn::title(&FontSet::of(fonts), t, w, h, timeline);
+        let drawn = burn::title(&crate::font_set(fonts), t, w, h, timeline);
         drawn.into_iter().next()
     }
 
     fn title_letters(&self, fonts: &Fonts, t: &Title, (w, h): (u32, u32)) -> Vec<Letters> {
-        burn::title_letters(&FontSet::of(fonts), t, w, h, h)
+        burn::title_letters(&crate::font_set(fonts), t, w, h, h)
     }
 
     fn text_plus_letters(&self, fonts: &Fonts, t: &TextPlus, size: (u32, u32)) -> Option<Letters> {
         static LAID: Mutex<Laid> = Mutex::new(Lru::new());
-        let fonts = FontSet::of(fonts);
+        let fonts = crate::font_set(fonts);
         let key = (fonts.id(), Arrangement::of(t, size));
         let mut laid = LAID.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(l) = laid.get(&key) {
@@ -71,7 +71,7 @@ impl Titles for Answers {
             place: Place::Middle,
             style,
         };
-        burn::paint(&FontSet::of(fonts), &[cue], w, h, 1080).all()
+        burn::paint(&crate::font_set(fonts), &[cue], w, h, 1080).all()
     }
 
     fn still_picture(&self, path: &std::path::Path, height: u32) -> Option<Image> {

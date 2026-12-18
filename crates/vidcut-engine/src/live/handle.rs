@@ -517,6 +517,13 @@ pub(super) fn make_thumbs(
     if crate::thumbcache::has_thumbs(&file) {
         return Ok(true);
     }
+    if media.sequence.as_ref().is_some_and(|s| s.count == 0) {
+        return Ok(false);
+    }
+    let lut = lut
+        .map(crate::load_lut)
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let input = vidcut_media::decode::Input::of_media(media);
     let decoder = crate::preferences::gpu_decoding().own_decoder();
     let decoder = decoder.as_ref();
@@ -524,7 +531,7 @@ pub(super) fn make_thumbs(
     let look = (
         media.color_space,
         vidcut_project::fingerprint::drawn_alpha(media),
-        lut,
+        lut.as_ref(),
     );
     let (images, times) = match media.sequence.as_ref().map(|s| s.count) {
         Some(pictures) => {

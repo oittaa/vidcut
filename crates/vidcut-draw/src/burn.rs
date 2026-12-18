@@ -446,18 +446,15 @@ fn installed_fonts() -> &'static Installed {
     })
 }
 
-const PROJECT_FONTS_MAX_BYTES: usize = 128 << 20;
+pub const PROJECT_FONTS_MAX_BYTES: usize = 128 << 20;
 
 impl Fonts {
-    fn with(files: &[ProjectFont], max_bytes: usize) -> Self {
+    fn with(loaded: Vec<Vec<u8>>, max_bytes: usize) -> Self {
         let installed = installed_fonts();
         let (mut db, mut variations) = (installed.db.clone(), installed.variations.clone());
         let mut added = HashSet::new();
         let mut total_bytes = 0usize;
-        for file in files {
-            let Ok(bytes) = std::fs::read(&file.path) else {
-                continue;
-            };
+        for bytes in loaded {
             if total_bytes.saturating_add(bytes.len()) > max_bytes {
                 continue;
             }
@@ -511,6 +508,8 @@ pub struct FontSet(Arc<Held>);
 
 const FONT_SETS_KEPT: usize = 4;
 
+static FONT_SETS: Mutex<Lru<Vec<ProjectFont>, FontSet, FONT_SETS_KEPT>> = Mutex::new(Lru::new());
+
 impl Default for FontSet {
     fn default() -> Self {
         static PLAIN: OnceLock<FontSet> = OnceLock::new();
@@ -539,22 +538,29 @@ impl std::fmt::Debug for FontSet {
 }
 
 impl FontSet {
-    pub fn of(files: &[ProjectFont]) -> Self {
-        static SETS: Mutex<Lru<Vec<ProjectFont>, FontSet, FONT_SETS_KEPT>> = Mutex::new(Lru::new());
+    pub fn cached(files: &[ProjectFont]) -> Option<Self> {
+        if files.is_empty() {
+            return Some(Self::default());
+        }
+        let mut sets = FONT_SETS.lock().unwrap_or_else(|e| e.into_inner());
+        sets.get(files).cloned()
+    }
+
+    pub fn from_bytes(files: &[ProjectFont], fonts: Vec<Vec<u8>>) -> Self {
         if files.is_empty() {
             return Self::default();
         }
-        let mut sets = SETS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sets = FONT_SETS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(set) = sets.get(files) {
             return set.clone();
         }
-        let set = Self::loaded(files, PROJECT_FONTS_MAX_BYTES);
+        let set = Self::loaded(fonts, PROJECT_FONTS_MAX_BYTES);
         sets.insert(files.to_vec(), set.clone());
         set
     }
 
-    fn loaded(files: &[ProjectFont], max_bytes: usize) -> Self {
-        let fonts = Fonts::with(files, max_bytes);
+    fn loaded(fonts: Vec<Vec<u8>>, max_bytes: usize) -> Self {
+        let fonts = Fonts::with(fonts, max_bytes);
         Self::holding(OnceLock::from(Mutex::new(fonts)))
     }
 
@@ -571,7 +577,7 @@ impl FontSet {
     fn lock(&self) -> MutexGuard<'_, Fonts> {
         self.0
             .fonts
-            .get_or_init(|| Mutex::new(Fonts::with(&[], 0)))
+            .get_or_init(|| Mutex::new(Fonts::with(Vec::new(), 0)))
             .lock()
             .unwrap_or_else(|e| e.into_inner())
     }
@@ -616,9 +622,8 @@ impl FontSet {
     }
 }
 
-pub fn probe_font(path: &Path) -> Result<vidcut_project::model::FontFile, String> {
+pub fn probe_font(path: &Path, bytes: Vec<u8>) -> Result<vidcut_project::model::FontFile, String> {
     use skrifa::{MetadataProvider, string::StringId};
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let font = skrifa::FontRef::from_index(&bytes, 0)
         .map_err(|e| format!("{}: not a valid font ({e})", path.display()))?;
     let named = |id: StringId| {
@@ -4102,43 +4107,32 @@ mod tests {
         out
     }
 
-    fn font_file(path: &std::path::Path, ttf: &[u8]) -> ProjectFont {
-        std::fs::write(path, ttf).unwrap();
-        ProjectFont {
+    #[test]
+    fn a_font_set_has_the_fonts_of_its_own_files_alone() {
+        let path = std::path::Path::new("TestBrand-Bold.ttf");
+        let ttf = minimal_ttf("Test Brand Sans", "Bold", 700);
+        let file = ProjectFont {
             path: path.to_path_buf(),
             size: ttf.len() as u64,
             mtime_ns: 1,
-        }
-    }
-
-    #[test]
-    fn a_font_set_has_the_fonts_of_its_own_files_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("TestBrand-Bold.ttf");
-        let file = font_file(&path, &minimal_ttf("Test Brand Sans", "Bold", 700));
-        let probed = super::probe_font(&path).unwrap();
+        };
+        let probed = super::probe_font(path, ttf.clone()).unwrap();
         assert_eq!(probed.family, "Test Brand Sans");
         assert_eq!(probed.weight, 700);
         assert_eq!(probed.style, "Bold");
         assert!(!probed.italic);
-        let own = FontSet::of(&[file]);
+        let own = FontSet::from_bytes(&[file], vec![ttf]);
         assert!(own.has_family("Test Brand Sans"));
         assert_eq!(own.project_families(), ["Test Brand Sans"]);
-        assert!(!FontSet::of(&[]).has_family("Test Brand Sans"));
+        assert!(!FontSet::from_bytes(&[], Vec::new()).has_family("Test Brand Sans"));
     }
 
     #[test]
     fn a_font_past_the_byte_limit_stays_out_of_the_set() {
-        let dir = tempfile::tempdir().unwrap();
-        let ttf = minimal_ttf("CapFontA", "Regular", 400);
-        let files = [
-            font_file(&dir.path().join("A.ttf"), &ttf),
-            font_file(
-                &dir.path().join("B.ttf"),
-                &minimal_ttf("CapFontB", "Regular", 400),
-            ),
-        ];
-        let set = FontSet::loaded(&files, ttf.len());
+        let ttf_a = minimal_ttf("CapFontA", "Regular", 400);
+        let ttf_b = minimal_ttf("CapFontB", "Regular", 400);
+        let ttf_len = ttf_a.len();
+        let set = FontSet::loaded(vec![ttf_a, ttf_b], ttf_len);
         assert!(set.has_family("CapFontA"));
         assert!(!set.has_family("CapFontB"));
     }

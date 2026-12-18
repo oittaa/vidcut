@@ -63,11 +63,8 @@ impl Hash for Lut {
     }
 }
 
-pub fn load(path: &Path) -> Result<Lut> {
-    let stamp = cube::stamp(path);
-    let bytes =
-        std::fs::read(path).map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
-    let cube = cube::read(path, &bytes).map_err(Error::Invalid)?;
+pub fn load(path: &Path, stamp: String, bytes: &[u8]) -> Result<Lut> {
+    let cube = cube::read(path, bytes).map_err(Error::Invalid)?;
     Ok(Lut(Arc::new(Loaded {
         stamp,
         cube,

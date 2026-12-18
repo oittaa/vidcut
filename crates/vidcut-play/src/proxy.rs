@@ -748,7 +748,7 @@ pub(crate) fn encode_plan(
                 .deferred_memory()
                 .with_timeline(plan.colors)
                 .with_resize_filter(plan.resize_filter)
-                .with_fonts(&vidcut_draw::burn::FontSet::of(&plan.fonts));
+                .with_fonts(&crate::font_set(&plan.fonts));
         if let Some(d) = decoder {
             frames = frames.decode_on(d.clone());
         }

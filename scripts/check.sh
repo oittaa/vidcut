@@ -760,6 +760,112 @@ if [[ -n "$track_names" ]]; then
   exit 1
 fi
 
+step "drawing uses no std::fs"
+draw_fs=$(
+  grep -E '^crates/vidcut-draw/src/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '^crates/vidcut-draw/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
+    | LC_ALL=C xargs awk '
+      FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; in_std_use = 0; line = "" }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\.)*\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      /^[ \t]*#\[cfg\(test\)\]/ {
+        line = $0
+        sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
+        if (line == "") { pending = 1; next }
+        pending = 1
+      }
+      pending {
+        line = (line != "") ? line : $0
+        if (line ~ /^[ \t]*#\[/) { line = ""; next }
+        s = clean(line); line = ""
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) {
+          started = 1; in_test = 1; pending = 0; depth = o - c
+          if (depth <= 0) { in_test = 0; started = 0 }
+        } else if (s ~ /;[ \t]*$/) {
+          pending = 0
+        }
+        next
+      }
+      in_test {
+        s = clean($0)
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) started = 1
+        depth += o - c
+        if (started && depth <= 0) { in_test = 0; started = 0 }
+        next
+      }
+      {
+        s = clean($0)
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+std::/) in_std_use = 1
+        if (s ~ /(^|[^A-Za-z0-9_])std::fs([^A-Za-z0-9_]|$)/ || (in_std_use && s ~ /(^|[^A-Za-z0-9_])fs([^A-Za-z0-9_]|$)/)) {
+          printf "%s:%d:%s\n", FILENAME, FNR, $0
+        }
+        if (in_std_use && s ~ /;/) in_std_use = 0
+      }'
+)
+if [[ -n "$draw_fs" ]]; then
+  echo "drawing must not use std::fs:" >&2
+  printf '%s\n' "$draw_fs" | sed 's/^/  /' >&2
+  exit 1
+fi
+draw_reads=$(
+  grep -E '^crates/vidcut-draw/src/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '^crates/vidcut-draw/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
+    | LC_ALL=C xargs awk '
+      FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; line = "" }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\.)*\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      /^[ \t]*#\[cfg\(test\)\]/ {
+        line = $0
+        sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
+        if (line == "") { pending = 1; next }
+        pending = 1
+      }
+      pending {
+        line = (line != "") ? line : $0
+        if (line ~ /^[ \t]*#\[/) { line = ""; next }
+        s = clean(line); line = ""
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) {
+          started = 1; in_test = 1; pending = 0; depth = o - c
+          if (depth <= 0) { in_test = 0; started = 0 }
+        } else if (s ~ /;[ \t]*$/) {
+          pending = 0
+        }
+        next
+      }
+      in_test {
+        s = clean($0)
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) started = 1
+        depth += o - c
+        if (started && depth <= 0) { in_test = 0; started = 0 }
+        next
+      }
+      {
+        s = clean($0)
+        if (s ~ /vidcut_media::files::(read_lut|read_font|read_fonts)([^A-Za-z0-9_]|$)/) {
+          printf "%s:%d:%s\n", FILENAME, FNR, $0
+        }
+      }'
+)
+if [[ -n "$draw_reads" ]]; then
+  echo "drawing must get LUT and font contents from callers, not read them:" >&2
+  printf '%s\n' "$draw_reads" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "docs: names and links"
 scripts/check-docs.sh
 

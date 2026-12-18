@@ -34,7 +34,6 @@ use vidcut_system::temp::Temp;
 use audio::AudioMix;
 use encode::{AudioEncoder, Availability, Upload};
 use subtitles::{BurnNote, StreamNote, SubtitleOut, Subtitles};
-use vidcut_draw::burn::FontSet;
 use vidcut_media::cancel::is_cancelled;
 use vidcut_media::control::RenderControl;
 use vidcut_media::decode::ffmpeg_rate;
@@ -173,7 +172,14 @@ pub fn measured_light(
     if !needs_light(v, m) {
         return Measured::No;
     }
-    match lights.piece_level(piece, fps, measure_now, decoder, control, &mut |_| {}) {
+    match lights.piece_level(
+        piece,
+        (fps, crate::piece_stamp(piece)),
+        measure_now,
+        decoder,
+        control,
+        &mut |_| {},
+    ) {
         Ok(Some(l)) => Measured::Known(l),
         Ok(None) if !measure_now => Measured::Pending,
         Err(e) if is_cancelled(&e) => Measured::No,
@@ -420,7 +426,7 @@ fn frames_of(
     )
     .written_at(written)
     .with_resize_filter(plan.resize_filter)
-    .with_fonts(&FontSet::of(&plan.fonts))
+    .with_fonts(&crate::font_set(&plan.fonts))
     .with_timeline(plan.colors)
     .with_output_lut(plan.output_lut.as_deref())?
     .with_timeline_grade(plan.timeline_grade.as_ref())

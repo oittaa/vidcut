@@ -1,4 +1,3 @@
-use std::path::Path;
 use vidcut_project::image::Image;
 
 use vidcut_project::model::{AlphaMode, ColorSpace};
@@ -67,7 +66,7 @@ fn strip_on(
     if pictures == Some(0) {
         return Ok(Some((Vec::new(), Vec::new())));
     }
-    let lut = lut.map(crate::screen::load_lut).transpose()?;
+    let lut = lut.cloned();
     let path = source.path();
     let mut input = source.open()?;
     let stream = input
@@ -221,7 +220,7 @@ fn keep(
     Ok(())
 }
 
-pub(crate) type Look<'a> = (ColorSpace, AlphaMode, Option<&'a Path>);
+pub(crate) type Look<'a> = (ColorSpace, AlphaMode, Option<&'a crate::screen::Lut>);
 
 struct Fit {
     drawn: Option<crate::make::Single>,

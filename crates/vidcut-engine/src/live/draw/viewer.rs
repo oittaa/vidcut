@@ -281,7 +281,7 @@ impl MonitorLuts {
                 *shown = Some(lut.clone());
                 continue;
             }
-            match screen::load_lut(path) {
+            match crate::load_lut(path) {
                 Ok(lut) => {
                     self.kept.insert(stamp, lut.clone());
                     *shown = Some(lut);

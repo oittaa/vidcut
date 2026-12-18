@@ -46,7 +46,7 @@ impl Frame {
         ));
         let plan = vidcut_plan::render::flatten_video(p, sheet_id, t, t + 1)?;
         if let Some(lut) = &plan.output_lut {
-            vidcut_draw::screen::load_lut(lut).map_err(|e| Error::invalid(e.to_string()))?;
+            crate::load_lut(lut).map_err(|e| Error::invalid(e.to_string()))?;
         }
         let config = Config {
             audio_scrubbing: false,
@@ -181,10 +181,7 @@ pub(crate) fn scope(
     let size = scope_size(scope, size)?;
     let frame = Frame::of(p, sheet_id, at, None)?;
     let gpu = drawing(&frame.offscreen);
-    let lut = p
-        .settings
-        .scopes_lut_file()
-        .map(vidcut_draw::screen::load_lut);
+    let lut = p.settings.scopes_lut_file().map(crate::load_lut);
     let lut = lut.transpose().map_err(|e| Error::invalid(e.to_string()))?;
     let mut screen = Screen::new();
     screen.set_scopes_lut(lut);

@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
 
 use vidcut_base::lru::{ByBytes, Lru};
 use vidcut_project::model::{
@@ -67,14 +66,7 @@ static CLIP_READERS: OnceLock<Mutex<Lru<ReaderKey, CachedReader, CLIP_READERS_KE
 static CLIP_FRAMES: OnceLock<Mutex<ByBytes<FrameKey, Arc<PictureBuffer>>>> = OnceLock::new();
 
 pub(super) fn file_stamp(path: &Path) -> Option<(u64, i64)> {
-    let meta = std::fs::metadata(path).ok()?;
-    let secs = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
-        .unwrap_or(0);
-    Some((meta.len(), secs))
+    vidcut_media::files::stamp(path)
 }
 
 pub(super) fn clip_frame_index(target: i64, count: u64, extend: ClipExtend) -> Option<u64> {

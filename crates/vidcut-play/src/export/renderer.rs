@@ -27,7 +27,7 @@ impl Finish<'_> {
             lut: None,
             grade: None,
             filter: plan.resize_filter,
-            fonts: FontSet::of(&plan.fonts),
+            fonts: crate::font_set(&plan.fonts),
         }
     }
 }

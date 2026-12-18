@@ -9,7 +9,6 @@ use vidcut_base::{Error, Result};
 use vidcut_core::editor::GeneratedProxy;
 use vidcut_core::transcripts::Kept;
 use vidcut_core::{Env, ProbedMedia};
-use vidcut_draw::burn::FontSet;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Measured;
 use vidcut_play::export::audio::mixed;
@@ -666,7 +665,8 @@ impl Env for AvEnv {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_nanos() as i64);
         if vidcut_project::folder::is_font(&canonical) {
-            let font = vidcut_draw::burn::probe_font(&canonical).map_err(Error::media)?;
+            let bytes = vidcut_media::files::read_font(&canonical).map_err(Error::media)?;
+            let font = vidcut_draw::burn::probe_font(&canonical, bytes).map_err(Error::media)?;
             let format = canonical
                 .extension()
                 .and_then(|s| s.to_str())
@@ -1163,7 +1163,7 @@ impl Env for AvEnv {
         };
         let finish = Finish {
             filter: p.resize_filter(),
-            fonts: FontSet::of(&p.fonts()),
+            fonts: crate::font_set(&p.fonts()),
             ..Default::default()
         };
         rows.iter()
