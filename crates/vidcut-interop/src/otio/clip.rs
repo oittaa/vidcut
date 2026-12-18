@@ -242,7 +242,7 @@ impl Items<'_> {
                     .map(|ch| json!({ "Source Channel ID": ch, "Source Track ID": 0 }))
                     .collect()
             }),
-            None if !c.video => (c.generator()).and_then(generators::kept_channels).cloned(),
+            None if !c.video => (c.generator()).and_then(generators::kept_channels),
             None => None,
         };
         let channels: Option<Vec<Value>> = channels;
@@ -435,7 +435,7 @@ impl Reader<'_> {
             c.source = ClipSource::Generator(Generator::Carried {
                 name: carried_name(&reference),
                 offline: schema(&reference).starts_with("MissingReference"),
-                reference: Some(reference.into()),
+                reference: Some(keep(&reference)),
             });
         } else if block && !stack {
             let shown = reference["name"].as_str().unwrap_or_default();
@@ -453,7 +453,7 @@ impl Reader<'_> {
                 c.source = ClipSource::Generator(Generator::Carried {
                     name: carried_name(reference),
                     offline: schema(reference).starts_with("MissingReference"),
-                    reference: Some(reference.clone().into()),
+                    reference: Some(keep(reference)),
                 });
             }
         } else {
@@ -555,7 +555,10 @@ fn repaced(c: &mut Timed, (was, now): (f64, f64), len: i64, effect: Option<&Valu
         (None, None) => Some(1.0),
         (Some(own), Some(e)) => match (own.scalar(), e["time_scalar"].as_f64()) {
             (Some(x), Some(y)) if (x - y).abs() < SAME => Some(x),
-            (Some(x), None) if (x - 1.0).abs() < SAME && own.effect.as_deref() == Some(e) => {
+            (Some(x), None)
+                if (x - 1.0).abs() < SAME
+                    && own.effect.as_ref().and_then(open_kept).as_ref() == Some(e) =>
+            {
                 Some(x)
             }
             (None, None) => None,

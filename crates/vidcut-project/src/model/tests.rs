@@ -2,11 +2,17 @@ use super::{FRAME_PAD_MAX, ImageSequence, Kept, Settings, padded_frame};
 use crate::time::TimeSpec;
 
 #[test]
-fn kept_data_is_written_as_the_json_it_holds() {
-    let kept = Kept::from(serde_json::json!({"OTIO_SCHEMA": "Transition.1"}));
+fn kept_data_is_written_as_the_text_it_holds() {
+    let text = r#"{"OTIO_SCHEMA":"Transition.1"}"#;
+    let kept = Kept::from(text);
+    assert_eq!(kept.as_str(), text);
     assert_eq!(
         serde_json::to_string(&kept).unwrap(),
-        r#"{"OTIO_SCHEMA":"Transition.1"}"#
+        serde_json::to_string(text).unwrap()
+    );
+    assert_eq!(
+        serde_json::from_str::<Kept>(&serde_json::to_string(&kept).unwrap()).unwrap(),
+        kept
     );
 }
 

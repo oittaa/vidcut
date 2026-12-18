@@ -643,7 +643,7 @@ pub fn carried(list: Vec<Value>, from: i64) -> Option<Effects> {
     let items = list.iter().map(kept_item).collect();
     Some(Effects {
         from,
-        list: list.into_iter().map(Into::into).collect(),
+        list: list.iter().map(super::keep).collect(),
         items,
         ops: Vec::new(),
     })
@@ -733,7 +733,7 @@ fn apply_join(list: &mut Vec<Value>, second: &[Value]) {
 }
 
 fn applied_list(effects: &Effects) -> Vec<Value> {
-    let mut list: Vec<Value> = effects.list.iter().map(|k| (**k).clone()).collect();
+    let mut list: Vec<Value> = effects.list.iter().filter_map(super::open_kept).collect();
     for op in &effects.ops {
         match op {
             EffectOp::Cut { head, tail } => apply_cut(&mut list, *head, *tail),
