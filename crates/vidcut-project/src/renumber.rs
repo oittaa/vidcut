@@ -211,7 +211,12 @@ impl ClipAudio {
 
 impl Effects {
     fn renumber(&mut self, by: &dyn Renumber) {
-        let Effects { from, list: _ } = self;
+        let Effects {
+            from,
+            list: _,
+            items: _,
+            ops: _,
+        } = self;
         let ratio = by.ratio(*from);
         *from = by.key(*from);
         self.stretch(ratio);

@@ -8,8 +8,8 @@ use vidcut_project::clip_effects;
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    ClipAudio, ClipCache, ClipId, ClipRetime, ClipSource, Effects, ElasticWave, Generator, Marker,
-    Timed, TimelineId,
+    ClipAudio, ClipCache, ClipId, ClipRetime, ClipSource, ElasticWave, Generator, Marker, Timed,
+    TimelineId,
 };
 use vidcut_project::otio_json::is_compound_stack;
 
@@ -455,7 +455,7 @@ impl Reader<'_> {
         if lookup::picture::has_picture(c) {
             c.picture = picture::take(&mut effects, origin);
         }
-        c.effects = carried(effects, origin);
+        c.effects = clip_effects::carried(effects, origin);
     }
 
     fn sound(&mut self, c: Timed<&Clip>, item: &Value, mut effects: Vec<Value>) -> ClipAudio {
@@ -489,7 +489,7 @@ impl Reader<'_> {
             pan_on: clip_effects::pan_on(item).unwrap_or(true),
             pan_keys,
             equalizer,
-            effects: carried(effects, origin),
+            effects: clip_effects::carried(effects, origin),
             fade_in: clip_effects::sound_fade(item, true),
             fade_out: clip_effects::sound_fade(item, false),
             elastic_wave: match keyed {
@@ -499,13 +499,6 @@ impl Reader<'_> {
             ..ClipAudio::default()
         }
     }
-}
-
-fn carried(list: Vec<Value>, from: i64) -> Option<Effects> {
-    (!list.is_empty()).then(|| Effects {
-        from,
-        list: list.into_iter().map(Kept::from).collect(),
-    })
 }
 
 fn bare(item: &Value, place: &Place, id: ClipId) -> Timed {
