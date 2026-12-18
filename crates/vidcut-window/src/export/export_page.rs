@@ -4,8 +4,8 @@ use vidcut_project::model::SheetId;
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular::PENCIL_SIMPLE;
 use vidcut_commands::{
-    Envelope, ExportCommand, OneOrMany, PresetsSave, ProjectCommand, ProjectOpen, Request,
-    TimelineCommand, TimelineRef, TimelineSet, ViewerMode, ViewerSet, WindowCommand,
+    ExportCommand, OneOrMany, PresetsSave, ProjectCommand, ProjectOpen, Request, TimelineCommand,
+    TimelineRef, TimelineSet, ViewerMode, ViewerSet, WindowCommand,
 };
 use vidcut_project::model::{
     ClipFilter, RenderJob, RenderJobId, RenderRange, RenderStatus, SubtitleTrackRef, TimelineId,
@@ -227,14 +227,6 @@ impl Workspace {
             ],
             None,
         );
-    }
-
-    pub(crate) fn marks_set(&self, params: serde_json::Value) {
-        if let Ok(env) = Envelope::from_rpc("marks.set", Some(&params.to_string()))
-            && let Request::Timeline(marks) = env.request
-        {
-            self.set_marks_request(marks);
-        }
     }
 
     pub(crate) fn export_clear_marks(&self, sheet_id: &SheetId) {

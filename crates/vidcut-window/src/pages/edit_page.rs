@@ -1,8 +1,9 @@
 use eframe::egui::{self, Rect, Sense, pos2, vec2};
-use serde_json::json;
 use vidcut_project::model::SheetId;
 
-use vidcut_commands::{GuiPanel, Page, ViewerFrame};
+use vidcut_commands::{
+    ClipRef, GuiPanel, OneOrMany, Page, Request, SelectionSet, TimelineCommand, ViewerFrame,
+};
 use vidcut_project::model::ClipId;
 
 use super::screens::{Browsers, Screen};
@@ -233,7 +234,14 @@ impl Workspace {
         let mut clips = std::mem::take(slot);
         clips.retain(|&id| p.clip(&p.open_sheet(), id).is_some());
         if clips != self.snap.selection.clips {
-            self.send("selection.set", json!({ "clips": clips }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    clips: Some(OneOrMany::Many(
+                        clips.iter().copied().map(ClipRef::Id).collect(),
+                    )),
+                    ..Default::default()
+                },
+            )));
         }
     }
 

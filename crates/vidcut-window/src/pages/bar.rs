@@ -1,6 +1,9 @@
 use eframe::egui::{self, RichText};
 
-use vidcut_commands::{Page, ViewerFrame, ViewerFrameKey, viewer_frame_after};
+use vidcut_commands::{
+    GuiPanel, GuiShow, Page, Request, ViewerFrame, ViewerFrameKey, WindowCommand,
+    viewer_frame_after,
+};
 
 use super::edit_page::EditLeft;
 use crate::bridge;
@@ -181,10 +184,9 @@ impl Workspace {
                     )
                     .on_hover_text("Command Palette");
                 if r.clicked() {
-                    self.send(
-                        "gui.show",
-                        serde_json::json!({ "panel": "command_palette" }),
-                    );
+                    self.send_request(Request::Window(WindowCommand::GuiShow(GuiShow::new(
+                        GuiPanel::CommandPalette,
+                    ))));
                 }
                 r
             }
@@ -210,7 +212,9 @@ impl Workspace {
                 };
                 let r = ui.selectable_label(locked, icon).on_hover_text(tip);
                 if r.clicked() {
-                    self.send("gui.layout.lock", serde_json::json!({ "locked": !locked }));
+                    self.send_request(Request::Window(WindowCommand::GuiLayoutLock {
+                        locked: Some(!locked),
+                    }));
                 }
                 r
             }

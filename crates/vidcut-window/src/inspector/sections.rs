@@ -10,7 +10,6 @@ use crate::workspace::{Workspace, dim};
 use eframe::egui;
 use eframe::egui::{Align, Layout, RichText};
 use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, ARROW_DOWN, ARROW_UP, TRASH};
-use serde_json::Value;
 use std::time::Instant;
 use vidcut_commands::{
     ClipRef, ClipSet, EditCommand, EffectChange, ExportCommand, GeneratorSettings, GuiPanel,
@@ -28,10 +27,10 @@ use vidcut_project::sound_sets::{AudioPluginSet, CompressorSet, NoiseReductionSe
 use vidcut_project::time::TimeSpec;
 
 use super::controls::{
-    Act, Chosen, Finding, FindingAsk, GeneratorColor, Held, Inspector, KeyClick, Lists, Recolored,
-    Sound, Tab, Tinted, audio_group_mark, color_rows, composite, crop, dynamic_zoom,
-    ebu_level_label, ebu_level_of, field, field_rest, follow_section, gradient_of, group,
-    key_buttons, keyed_look, label, lens_correction, mark, name, scaling, shut_group, transform,
+    Act, Chosen, Finding, GeneratorColor, Held, Inspector, KeyClick, Lists, Recolored, Sound, Tab,
+    Tinted, audio_group_mark, color_rows, composite, crop, dynamic_zoom, ebu_level_label,
+    ebu_level_of, field, field_rest, follow_section, gradient_of, group, key_buttons, keyed_look,
+    label, lens_correction, mark, name, scaling, shut_group, transform,
 };
 use super::effects::{effects, speed_section, tab_has, tint_bytes};
 use super::fields::{Direction, Key};
@@ -270,30 +269,12 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn ask(&mut self, asks: Vec<(&'static str, Value)>, wanted: Model) {
-        if bridge::ask().missing(wanted).is_empty() {
-            for (method, params) in asks {
-                self.send(method, params);
-            }
-        } else {
-            let asks = asks
-                .into_iter()
-                .map(|(m, p)| FindingAsk::Json(m, p))
-                .collect();
-            self.inspector.finding = Some(Finding { asks, wanted });
-        }
-    }
-
     pub(crate) fn ask_request(&mut self, asks: Vec<vidcut_commands::Request>, wanted: Model) {
         if bridge::ask().missing(wanted).is_empty() {
             for request in asks {
                 self.send_request(request);
             }
         } else {
-            let asks = asks
-                .into_iter()
-                .map(|r| FindingAsk::Request(Box::new(r)))
-                .collect();
             self.inspector.finding = Some(Finding { asks, wanted });
         }
     }
@@ -321,34 +302,11 @@ impl Workspace {
             return;
         };
         self.inspector.finding = None;
-        for ask in finding.asks {
-            match ask {
-                FindingAsk::Request(mut request) => {
-                    if download {
-                        crate::inspector::upscale::with_download_request(&mut request);
-                    }
-                    self.send_request(*request);
-                }
-                FindingAsk::Json(method, mut params) => {
-                    if download
-                        && matches!(
-                            method,
-                            "motion.find"
-                                | "motion.track"
-                                | "edit.close_up"
-                                | "picture.reframe"
-                                | "multicam.smart_switch"
-                                | "grade.mask.click"
-                                | "grade.mask.set"
-                                | "grade.mask.clear"
-                                | "grade.mask.track"
-                        )
-                    {
-                        params["download"] = Value::Bool(true);
-                    }
-                    self.send(method, params);
-                }
+        for mut request in finding.asks {
+            if download {
+                crate::inspector::upscale::with_download_request(&mut request);
             }
+            self.send_request(request);
         }
     }
 
