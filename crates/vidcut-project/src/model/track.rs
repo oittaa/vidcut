@@ -196,10 +196,6 @@ pub struct Track<C = SharedVec<Timed>, R = TrackId, S = BusOrTrack> {
     pub adc: bool,
 }
 
-/// A compound clip definition: its tracks, markers and format live here once,
-/// and clips on timelines refer to it by `id` (`Clip::compound`). Its frame
-/// rate is the rate of the timeline where it was made. Its tracks are empty
-/// while offline, and its start timecode is left out at 0.
 /// Typed summary of a kept OTIO `Stack`, read once at import so the
 /// project does not open `kept_otio` outside the interop crate.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -215,6 +211,10 @@ pub struct KeptCompound {
     pub sequence_ids: Vec<String>,
 }
 
+/// A compound clip definition: its tracks, markers and format live here once,
+/// and clips on timelines refer to it by `id` (`Clip::compound`). Its frame
+/// rate is the rate of the timeline where it was made. Its tracks are empty
+/// while offline, and its start timecode is left out at 0.
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(bound(deserialize = "T: Default + Deserialize<'de>"))]
 #[schemars(rename = "Compound")]

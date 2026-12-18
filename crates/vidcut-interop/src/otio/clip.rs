@@ -554,7 +554,6 @@ fn repaced(c: &mut Timed, (was, now): (f64, f64), len: i64, effect: Option<&Valu
     let speed = match (&c.speed, effect) {
         (None, None) => Some(1.0),
         (Some(own), Some(e)) => match (own.scalar(), e["time_scalar"].as_f64()) {
-            _ if own.effect.as_ref().and_then(open_kept).as_ref() == Some(e) => own.scalar(),
             (Some(x), Some(y)) if (x - y).abs() < SAME => Some(x),
             (None, None) => None,
             _ => return changed_speed(c, pace, len),
