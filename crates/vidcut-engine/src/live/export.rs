@@ -797,6 +797,7 @@ impl Live {
                         vidcut_commands::RenderStartAnswer::Started {
                             started,
                             skipped: plan.skipped,
+                            notes: Vec::new(),
                         },
                     ),
                 ),

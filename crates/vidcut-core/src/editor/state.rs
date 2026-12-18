@@ -454,6 +454,7 @@ impl Editor {
                     ),
                 via: String::new(),
                 warnings: Vec::new(),
+                saved: None,
             });
         }
         match request {
@@ -628,6 +629,7 @@ impl Editor {
                 dry_run: true,
                 via: String::new(),
                 warnings,
+                saved: None,
             });
         }
         let same = changes == Changes::default() && working == self.project;
@@ -679,6 +681,7 @@ impl Editor {
             dry_run: false,
             via: String::new(),
             warnings,
+            saved: None,
         })
     }
 
@@ -789,6 +792,7 @@ impl Editor {
                 dry_run: true,
                 via: String::new(),
                 warnings: Vec::new(),
+                saved: None,
             });
         }
         powergrades_moved(env, &pg_ops)?;
@@ -946,6 +950,7 @@ impl Editor {
             dry_run,
             via: String::new(),
             warnings: Vec::new(),
+            saved: None,
         })
     }
 
@@ -985,6 +990,7 @@ impl Editor {
                 dry_run: true,
                 via: String::new(),
                 warnings: Vec::new(),
+                saved: None,
             });
         }
         powergrades_moved(env, &pg_ops)?;

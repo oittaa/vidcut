@@ -479,10 +479,14 @@ pub enum RenderStartAnswer {
     Started {
         started: Vec<StartedRender>,
         skipped: Vec<RenderJobId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notes: Vec<ExportNote>,
     },
     Rendered {
         rendered: Vec<RenderedJob>,
         skipped: Vec<RenderJobId>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notes: Vec<ExportNote>,
     },
 }
 
