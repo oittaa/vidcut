@@ -62,7 +62,7 @@ pub(super) fn keep_channels(reference: &mut Value, editor: &Value) {
     }
 }
 
-fn kept<'a>(g: &'a Generator, key: &str) -> Option<&'a Value> {
+pub(super) fn kept_channels(g: &Generator) -> Option<Vec<Value>> {
     let Generator::Carried {
         reference: Some(reference),
         ..
@@ -70,11 +70,8 @@ fn kept<'a>(g: &'a Generator, key: &str) -> Option<&'a Value> {
     else {
         return None;
     };
-    reference["metadata"][VIDCUT].get(key)
-}
-
-pub(super) fn kept_channels(g: &Generator) -> Option<&Vec<Value>> {
-    kept(g, CHANNELS)?.as_array()
+    let v = super::open_kept(reference)?;
+    v["metadata"][VIDCUT].get(CHANNELS)?.as_array().cloned()
 }
 
 fn made(kind: &str, shown: &str, effect: (&str, u32, u32), mut more: Vec<Value>) -> Value {
@@ -160,7 +157,8 @@ pub(super) fn reference(g: &Generator, origin: i64) -> Value {
             name, reference, ..
         } => match reference {
             Some(reference) => {
-                let mut written = (**reference).clone();
+                let mut written =
+                    super::open_kept(reference).unwrap_or_else(crate::otio_json::no_media);
                 if let Some(meta) = written["metadata"].as_object_mut() {
                     meta.remove(VIDCUT);
                 }

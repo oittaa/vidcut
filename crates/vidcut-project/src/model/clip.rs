@@ -686,25 +686,28 @@ pub struct PathSample {
     pub rotation: f64,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Kept(Arc<serde_json::Value>);
+#[derive(Debug, Clone, Default, Eq)]
+pub struct Kept(Arc<str>);
 
 impl Kept {
-    pub fn make_mut(&mut self) -> &mut serde_json::Value {
-        Arc::make_mut(&mut self.0)
+    pub fn from_text(text: impl Into<Arc<str>>) -> Self {
+        Self(text.into())
     }
-}
 
-impl std::ops::Deref for Kept {
-    type Target = serde_json::Value;
-    fn deref(&self) -> &serde_json::Value {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-impl From<serde_json::Value> for Kept {
-    fn from(v: serde_json::Value) -> Self {
-        Self(Arc::new(v))
+impl From<&str> for Kept {
+    fn from(s: &str) -> Self {
+        Self(Arc::from(s))
+    }
+}
+
+impl From<String> for Kept {
+    fn from(s: String) -> Self {
+        Self(Arc::from(s))
     }
 }
 
@@ -722,22 +725,22 @@ impl Serialize for Kept {
 
 impl<'de> Deserialize<'de> for Kept {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        serde_json::Value::deserialize(d).map(Self::from)
+        String::deserialize(d).map(Self::from)
     }
 }
 
 impl JsonSchema for Kept {
     fn inline_schema() -> bool {
-        serde_json::Value::inline_schema()
+        String::inline_schema()
     }
     fn schema_name() -> Cow<'static, str> {
-        serde_json::Value::schema_name()
+        String::schema_name()
     }
     fn schema_id() -> Cow<'static, str> {
-        serde_json::Value::schema_id()
+        String::schema_id()
     }
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        serde_json::Value::json_schema(generator)
+        String::json_schema(generator)
     }
 }
 

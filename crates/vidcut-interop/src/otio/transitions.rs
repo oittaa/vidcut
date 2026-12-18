@@ -656,9 +656,8 @@ fn written(t: &Transition, rate: f64) -> Value {
         kept_otio,
     } = t;
     let frames = *before + *after;
-    let mut v = match kept_otio {
-        Some(kept) => {
-            let mut v = (**kept).clone();
+    let mut v = match kept_otio.as_ref().and_then(super::open_kept) {
+        Some(mut v) => {
             apply_course(&mut v, kind, frames);
             v
         }
@@ -761,7 +760,7 @@ mod tests {
                 after: 12,
                 kind: kind_in(&otio, true),
                 name: otio_name(&otio),
-                kept_otio: Some(otio.clone().into()),
+                kept_otio: Some(crate::otio::keep(&otio)),
             };
             (t, otio)
         };

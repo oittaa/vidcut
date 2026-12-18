@@ -274,7 +274,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 9 | The engine reads and keeps commands without JSON | yes | done |
 | 10 | The window sends commands without JSON | yes | done |
 | 11 | One interop edge | no | done |
-| 12 | Typed transitions, and closed data from other editors | yes | open |
+| 12 | Typed transitions, and closed data from other editors | yes | done |
 | 13 | Each command has one home and a typed answer | no | open |
 | 14 | An edit is only a calculation | no | open |
 | | **Saving** | | |
@@ -549,15 +549,15 @@ Today every transition is stored as OTIO JSON, and its kind is read from that JS
 
 The five places holding `Kept` are `Transition.otio` (`model/transitions.rs`), `Effects.list` (`model/track.rs`), `Speed.effect` (`model/clip.rs`), `Generator::Carried.reference` (`model/titles.rs`) and `Compound.kept_otio` (`model/track.rs`).
 
-- [ ] Dissolves, wipes, dips to color, pushes, slides, smooth cuts and audio crossfades are stored as typed data.
-- [ ] Typed values are what vidcut uses. Kept data holds only what vidcut does not know. When interop writes a file, it puts the typed values into the kept data.
-- [ ] Kept data holds the OTIO JSON as text and gives out nothing else. Only the interop edge opens it, so OTIO files still round-trip.
-- [ ] Edits still move and cut the keyframes in that data, as today. What they do is kept as typed values beside it, and the interop edge applies it when writing. Nothing more is built for effects that vidcut can't show.
-- [ ] Names and facts that the rest of vidcut needs are read once at import and kept beside the data. Those are the name of a transition and the names of kept clip effects. Also kept are the name of a kept generator and whether it is a clip with no media.
-- [ ] For a kept compound stack, three facts are read once at import and kept beside it. Those are whether it has clips, whether it is a timeline, and the Sequence IDs inside it.
-- [ ] For kept clip effects, what a cut and a join need to know about their fades is read once at import. It stays beside the data.
-- [ ] Sequence IDs keep their values. Only the helper that formats them moves out of the OTIO helper file. New compound clips, multicam clips and nested timelines make them without OTIO JSON.
-- [ ] No other part than the interop edge reads or writes OTIO, OTIO bundles or subtitle files.
+- [x] Dissolves, wipes, dips to color, pushes, slides, smooth cuts and audio crossfades are stored as typed data.
+- [x] Typed values are what vidcut uses. Kept data holds only what vidcut does not know. When interop writes a file, it puts the typed values into the kept data.
+- [x] Kept data holds the OTIO JSON as text and gives out nothing else. Only the interop edge opens it, so OTIO files still round-trip.
+- [x] Edits still move and cut the keyframes in that data, as today. What they do is kept as typed values beside it, and the interop edge applies it when writing. Nothing more is built for effects that vidcut can't show.
+- [x] Names and facts that the rest of vidcut needs are read once at import and kept beside the data. Those are the name of a transition and the names of kept clip effects. Also kept are the name of a kept generator and whether it is a clip with no media.
+- [x] For a kept compound stack, three facts are read once at import and kept beside it. Those are whether it has clips, whether it is a timeline, and the Sequence IDs inside it.
+- [x] For kept clip effects, what a cut and a join need to know about their fades is read once at import. It stays beside the data.
+- [x] Sequence IDs keep their values. Only the helper that formats them moves out of the OTIO helper file. New compound clips, multicam clips and nested timelines make them without OTIO JSON.
+- [x] No other part than the interop edge reads or writes OTIO, OTIO bundles or subtitle files.
 
 Checked by:
 

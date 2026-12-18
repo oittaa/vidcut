@@ -37,6 +37,14 @@ pub const COMPOUNDS_KEPT: &str =
     "compound clips and nested timelines kept as blocks, playing their clips";
 const EFFECTS_KEPT: &str = "clip effects kept on their clips but not shown or played";
 
+pub(crate) fn keep(v: &Value) -> Kept {
+    Kept::from(v.to_string())
+}
+
+pub(crate) fn open_kept(k: &Kept) -> Option<Value> {
+    serde_json::from_str(k.as_str()).ok()
+}
+
 fn read_json<T: DeserializeOwned>(v: &Value) -> Option<T> {
     (!v.is_null()).then(|| T::deserialize(v).ok()).flatten()
 }
@@ -218,12 +226,15 @@ fn written_compound(p: &Project, k: &Compound, locations: Locations) -> Compound
         return k.clone();
     };
     let mut out = k.clone();
-    if let Some(kept) = out.kept_otio.as_mut() {
+    if let Some(kept) = out.kept_otio.as_mut()
+        && let Some(mut v) = open_kept(kept)
+    {
         let bundled: Vec<&Media> = (p.compound_files(k).into_iter())
             .filter(|id| names.contains_key(id))
             .filter_map(|id| p.media(id))
             .collect();
-        bundle_nested(kept.make_mut(), &bundled, names, k.sheet.fps);
+        bundle_nested(&mut v, &bundled, names, k.sheet.fps);
+        *kept = keep(&v);
     }
     out
 }
@@ -585,7 +596,7 @@ fn speed_of(
         }
     }
     let plain = speed.scalar().map(|x| time_effect(None, x));
-    speed.effect = (plain.as_ref() != Some(&effect)).then(|| effect.into());
+    speed.effect = (plain.as_ref() != Some(&effect)).then(|| keep(&effect));
     speed
 }
 
@@ -769,9 +780,10 @@ fn media_in(p: &Project, c: Timed<&Clip>, m: Option<&Media>, s: i64) -> Option<f
 
 fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> Vec<Value> {
     if let Some(speed) = &c.speed {
-        let effect = match (speed.scalar(), &speed.effect) {
-            (Some(x), e) => time_effect(e.as_deref(), x),
-            (None, Some(e)) if kept_ramp(c, e, fps) => (**e).clone(),
+        let kept_v = speed.effect.as_ref().and_then(open_kept);
+        let effect = match (speed.scalar(), kept_v.as_ref()) {
+            (Some(x), e) => time_effect(e, x),
+            (None, Some(e)) if kept_ramp(c, e, fps) => e.clone(),
             (None, _) => ramp_effect(c, end, fps),
         };
         effects.insert(0, effect);
@@ -1229,7 +1241,7 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
         fps,
         frames: inner.max(source_end),
         sequence_id: sequence_id.unwrap_or_else(|| stack_id(&stack)),
-        stack: stack.into(),
+        stack: keep(&stack),
         kept,
         stack_name,
         own,
@@ -1242,6 +1254,8 @@ pub fn stack_imported(
     base: Option<&Path>,
     fallback_fps: Rational,
 ) -> Result<Imported> {
+    let stack =
+        open_kept(stack).ok_or_else(|| Error::invalid("kept compound stack is not JSON"))?;
     let kind = video.map(|v| if v { "Video" } else { "Audio" });
     let tracks: Vec<Value> = stack["children"]
         .as_array()
@@ -1281,9 +1295,9 @@ fn stack_for(
     let tracks = k.contents().tracks;
     if tracks.is_empty()
         && k.sheet.marks.is_empty()
-        && let Some(kept) = &k.kept_otio
+        && let Some(kept) = k.kept_otio.as_ref().and_then(open_kept)
     {
-        return Ok((**kept).clone());
+        return Ok(kept);
     }
     let frames = k.frames.max(vidcut_project::nesting::end_of(tracks));
     let mut inner = Project::new(Settings {
@@ -1324,8 +1338,8 @@ fn stack_for(
     let mut meta = k
         .kept_otio
         .as_ref()
-        .and_then(|kept| kept["metadata"].as_object())
-        .cloned()
+        .and_then(open_kept)
+        .and_then(|kept| kept.get("metadata").and_then(Value::as_object).cloned())
         .unwrap_or_default();
     meta.remove(VIDCUT);
     stack["metadata"] = Value::Object(meta);
@@ -1406,14 +1420,17 @@ pub fn compound_kind(k: Played<'_>) -> String {
         return TIMELINE_CLIP.to_string();
     };
     match &k.kept_otio {
-        _ if k.multicam => MULTICAM,
-        Some(kept) => kept["metadata"][EDITOR]["Sequence Type"]
-            .as_str()
+        _ if k.multicam => MULTICAM.to_string(),
+        Some(kept) => open_kept(kept)
+            .and_then(|v| {
+                v["metadata"][EDITOR]["Sequence Type"]
+                    .as_str()
+                    .map(str::to_string)
+            })
             .filter(|n| !n.is_empty())
-            .unwrap_or("compound"),
-        None => "Compound Clip",
+            .unwrap_or_else(|| "compound".to_string()),
+        None => "Compound Clip".to_string(),
     }
-    .to_string()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1912,7 +1929,7 @@ fn transitions_of(
             after,
             kind,
             name,
-            kept_otio: Some(otio.into()),
+            kept_otio: Some(keep(&otio)),
         });
     }
 }
