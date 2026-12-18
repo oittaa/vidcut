@@ -1,15 +1,15 @@
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{EditCommand, Request};
+use vidcut_edit::ops::{self};
+use vidcut_project::model::Project;
 
 use super::import::*;
-use super::media::*;
 use super::resolve::*;
 use super::*;
-use vidcut_project::lookup;
 
 pub(super) fn try_edit(
     p: &mut Project,
@@ -18,7 +18,7 @@ pub(super) fn try_edit(
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
-    dry_run: bool,
+    _dry_run: bool,
 ) -> Option<Result<Value>> {
     let mut matched = true;
     let out = (|| -> Result<Value> {

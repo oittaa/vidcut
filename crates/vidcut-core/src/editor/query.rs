@@ -8,7 +8,7 @@ use vidcut_commands::{
     Answer, ColorCommand, EditCommand, PictureCommand, Request, TrackNames, WindowCommand,
 };
 use vidcut_edit::ops::{self};
-use vidcut_project::model::{Clip, Project, SubtitleTrack, TrackKind};
+use vidcut_project::model::{Clip, Project, TrackKind};
 use vidcut_project::time::RangeSpec;
 
 use super::resolve::*;
@@ -98,12 +98,11 @@ pub(crate) fn query(
         return res.map(|(a, n)| (Answer::Media(a), n));
     }
     if let Some(res) = super::project::try_query(p, sheet_id, history, request, env) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Project(a), n));
     }
     if let Some(res) = super::timeline::try_query(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
-    let tc = |f: i64| p.timecode(f);
     let value = (|| -> Result<Value> {
         Ok(match request {
             Request::Picture(PictureCommand::KeyframesList { clips }) => {

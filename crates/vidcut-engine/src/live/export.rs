@@ -1347,9 +1347,12 @@ impl Live {
 
     pub(super) fn answered(&mut self, job: Job, result: Result<Response>) {
         if matches!(job.request, Request::Project(ProjectCommand::LutsList {})) {
-            let read = result.as_ref().ok().map(|r| r.result.as_json().clone());
-            if let Some(Ok(list)) = read.map(serde_json::from_value) {
-                self.luts = Arc::new(list);
+            if let Ok(r) = &result
+                && let vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::LutsList(
+                    list,
+                )) = &r.result
+            {
+                self.luts = Arc::new(list.clone());
             }
             self.luts_read += 1;
             self.check_media();
@@ -1451,26 +1454,19 @@ impl Live {
             let project = self.project.as_ref().map(|o| o.project());
             vidcut_core::describe::describe(sheet_id, &job.request, project)
         });
-        let steps = |key: &str| {
-            result
-                .as_ref()
-                .ok()
-                .and_then(|r| r.result.as_json()[key].as_array())
-                .map(|labels| {
-                    labels
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                })
-        };
-        match &job.request {
-            Request::Project(ProjectCommand::HistoryUndo(_)) => {
-                steps("undone").map_or(said, |s| format!("Undo: {s}"))
-            }
-            Request::Project(ProjectCommand::HistoryRedo(_)) => {
-                steps("redone").map_or(said, |s| format!("Redo: {s}"))
-            }
+        match (&job.request, result.as_ref().ok().map(|r| &r.result)) {
+            (
+                Request::Project(ProjectCommand::HistoryUndo(_)),
+                Some(vidcut_commands::Answer::Project(
+                    vidcut_commands::ProjectAnswer::HistoryUndo(a),
+                )),
+            ) => format!("Undo: {}", a.undone.join("; ")),
+            (
+                Request::Project(ProjectCommand::HistoryRedo(_)),
+                Some(vidcut_commands::Answer::Project(
+                    vidcut_commands::ProjectAnswer::HistoryRedo(a),
+                )),
+            ) => format!("Redo: {}", a.redone.join("; ")),
             _ => said,
         }
     }
@@ -1541,39 +1537,50 @@ impl Live {
         if !matches!(job.origin, Origin::Gui { .. }) || job.dry_run {
             return;
         }
-        let v = r.result.as_json();
-        let said = |key: &str| v[key].as_str().unwrap_or_default().to_string();
-        match &job.request {
-            Request::Project(ProjectCommand::HistoryMark { .. }) => {
+        let vidcut_commands::Answer::Project(proj) = &r.result else {
+            return;
+        };
+        let (verb, labels, clips, spans) = match proj {
+            vidcut_commands::ProjectAnswer::HistoryMark(a) => {
                 return self.notice(
                     format!(
                         "Marked step {}: \u{201c}{}\u{201d}",
-                        v["step"],
-                        said("name")
+                        a.step,
+                        a.name.as_deref().unwrap_or_default()
                     ),
                     false,
                 );
             }
-            Request::Project(ProjectCommand::HistoryUnmark { .. }) => {
-                return self.notice(format!("Took the name off step {}", v["step"]), false);
+            vidcut_commands::ProjectAnswer::HistoryUnmark(a) => {
+                return self.notice(format!("Took the name off step {}", a.step), false);
             }
-            Request::Project(ProjectCommand::HistoryRestore { .. }) => {
-                let text = match v["restored"].as_array().map_or(0, Vec::len) {
+            vidcut_commands::ProjectAnswer::HistoryRestore(a) => {
+                let text = match a.restored.len() {
                     1 => "Restored a version: 1 step".to_string(),
                     n => format!("Restored a version: {n} steps"),
                 };
                 return self.notice(text, false);
             }
-            _ => {}
-        }
-        let (verb, labels) = match (v["undone"].as_array(), v["redone"].as_array()) {
-            (Some(l), _) => ("Undid", l),
-            (_, Some(l)) => ("Redid", l),
+            vidcut_commands::ProjectAnswer::HistoryUndo(a) => {
+                ("Undid", &a.undone, &a.clips, &a.spans)
+            }
+            vidcut_commands::ProjectAnswer::HistoryRedo(a) => {
+                ("Redid", &a.redone, &a.clips, &a.spans)
+            }
+            vidcut_commands::ProjectAnswer::HistoryGo(go) => match &**go {
+                vidcut_commands::HistoryGoAnswer::Undone(a) => {
+                    ("Undid", &a.undone, &a.clips, &a.spans)
+                }
+                vidcut_commands::HistoryGoAnswer::Redone(a) => {
+                    ("Redid", &a.redone, &a.clips, &a.spans)
+                }
+                vidcut_commands::HistoryGoAnswer::At { .. } => return,
+            },
             _ => return,
         };
         let text = match labels.as_slice() {
             [] => return,
-            [one] => format!("{verb}: {}", one.as_str().unwrap_or_default()),
+            [one] => format!("{verb}: {one}"),
             many => format!("{verb} {} steps", many.len()),
         };
         self.notice(text, false);
@@ -1581,8 +1588,8 @@ impl Live {
         self.flash = Some(Arc::new(Flash {
             seq: self.flash_seq,
             rev: r.rev,
-            clips: serde_json::from_value(v["clips"].clone()).unwrap_or_default(),
-            spans: serde_json::from_value(v["spans"].clone()).unwrap_or_default(),
+            clips: clips.clone(),
+            spans: spans.clone(),
         }));
     }
 

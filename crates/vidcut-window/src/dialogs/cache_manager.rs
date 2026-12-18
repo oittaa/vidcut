@@ -2,8 +2,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use eframe::egui::{self, RichText};
-use serde_json::Value;
-use vidcut_commands::{OneOrMany, ProjectCommand, Request};
+use vidcut_commands::{Answer, CacheListRow, OneOrMany, ProjectAnswer, ProjectCommand, Request};
 
 use crate::export::Ask;
 use crate::pool::clip_info::bytes;
@@ -48,10 +47,9 @@ struct Row {
     bytes: u64,
 }
 
-fn distinct(projects: &[Value], key: &str) -> Vec<String> {
+fn distinct(items: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for p in projects {
-        let v = p[key].as_str().unwrap_or("").to_string();
+    for v in items {
         if !out.contains(&v) {
             out.push(v);
         }
@@ -67,18 +65,23 @@ fn location_name(key: &str) -> &str {
 }
 
 impl Row {
-    fn of(v: &Value) -> Self {
-        let projects = v["projects"].as_array().cloned().unwrap_or_default();
+    fn of(r: &CacheListRow) -> Self {
         Self {
-            folder: PathBuf::from(v["folder"].as_str().unwrap_or("")),
-            projects: projects
-                .iter()
-                .filter_map(|p| p["path"].as_str().map(PathBuf::from))
-                .collect(),
-            locations: distinct(&projects, "location"),
-            libraries: distinct(&projects, "library"),
-            names: distinct(&projects, "name").join(", "),
-            bytes: v["bytes"].as_u64().unwrap_or(0),
+            folder: r.folder.clone(),
+            projects: r.projects.iter().map(|p| p.path.clone()).collect(),
+            locations: distinct(r.projects.iter().map(|p| p.location.clone())),
+            libraries: distinct(r.projects.iter().map(|p| {
+                p.library
+                    .as_deref()
+                    .map_or_else(String::new, |d| d.to_string_lossy().into_owned())
+            })),
+            names: distinct(
+                r.projects
+                    .iter()
+                    .map(|p| p.name.clone().unwrap_or_default()),
+            )
+            .join(", "),
+            bytes: r.bytes,
         }
     }
 
@@ -277,12 +280,12 @@ impl Workspace {
             m.asked = None;
             match answer {
                 Ok(r) => {
-                    m.rows = r.result.as_json()["rows"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(Row::of)
-                        .collect();
+                    m.rows = match &r.result {
+                        Answer::Project(ProjectAnswer::CacheList(a)) => {
+                            a.rows.iter().map(Row::of).collect()
+                        }
+                        _ => Vec::new(),
+                    };
                     let folders: BTreeSet<PathBuf> =
                         m.rows.iter().map(|r| r.folder.clone()).collect();
                     m.checked.retain(|f| folders.contains(f));

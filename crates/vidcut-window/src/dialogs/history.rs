@@ -12,7 +12,7 @@ use vidcut_commands::steps::{
     since_version,
 };
 use vidcut_commands::{Client, ClientKind, HistoryRedo, HistoryUndo, ProjectCommand, Request};
-use vidcut_project::model::{ClipId, Project};
+use vidcut_project::model::{AnyTrackId, ClipId, Project};
 use vidcut_project::shared::Shared;
 
 use crate::bridge::PreviewAt;
@@ -123,16 +123,16 @@ pub(crate) struct Lit {
     pub(crate) clips: HashSet<ClipId>,
     pub(crate) range: Option<(i64, i64)>,
     everywhere: Spans,
-    tracks: HashMap<String, Spans>,
+    tracks: HashMap<AnyTrackId, Spans>,
 }
 
 impl Lit {
     fn of(clips: &[ClipId], spans: &[Span]) -> Self {
         let mut everywhere = Vec::new();
-        let mut tracks: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
+        let mut tracks: HashMap<AnyTrackId, Vec<(i64, i64)>> = HashMap::new();
         for s in spans {
-            let list = match &s.track {
-                Some(track) => tracks.entry(track.clone()).or_default(),
+            let list = match s.track {
+                Some(track) => tracks.entry(track).or_default(),
                 None => &mut everywhere,
             };
             list.push((s.from, s.to));
@@ -152,8 +152,8 @@ impl Lit {
         self.everywhere.within(a, b)
     }
 
-    pub(crate) fn on(&self, track: &str, a: i64, b: i64) -> impl Iterator<Item = (i64, i64)> {
-        let spans = self.tracks.get(track).into_iter();
+    pub(crate) fn on(&self, track: AnyTrackId, a: i64, b: i64) -> impl Iterator<Item = (i64, i64)> {
+        let spans = self.tracks.get(&track).into_iter();
         spans.flat_map(move |s| s.within(a, b))
     }
 }

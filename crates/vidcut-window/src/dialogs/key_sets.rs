@@ -2,7 +2,6 @@ use std::collections::VecDeque;
 
 use eframe::egui;
 use egui_phosphor::regular as icon;
-use serde_json::Value;
 use vidcut_commands::{ProjectCommand, Request};
 use vidcut_settings::key_sets::{self, OWN, same};
 use vidcut_settings::shortcuts::{Bindings, Custom};
@@ -317,15 +316,10 @@ fn naming_row(ui: &mut egui::Ui, s: &mut KeySetsUi) {
     }
 }
 
-fn names(result: &Value) -> Vec<(String, bool)> {
-    result["sets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|s| {
-            let name = s["name"].as_str()?.to_string();
-            Some((name, s["built_in"].as_bool().unwrap_or(false)))
-        })
+fn names(a: &vidcut_commands::KeysSetsAnswer) -> Vec<(String, bool)> {
+    a.sets
+        .iter()
+        .map(|s| (s.name.clone(), s.built_in))
         .collect()
 }
 
@@ -339,7 +333,14 @@ impl Workspace {
         if let Some(answer) = s.listing.as_ref().and_then(Ask::take) {
             s.listing = None;
             match answer {
-                Ok(r) => s.sets = names(r.result.as_json()),
+                Ok(r) => {
+                    s.sets = match &r.result {
+                        vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::KeysSets(a),
+                        ) => names(a),
+                        _ => Vec::new(),
+                    }
+                }
                 Err(e) => s.error = Some(e.message),
             }
         }

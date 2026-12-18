@@ -1,8 +1,10 @@
-use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{Answer, EditCommand, ProjectCommand, Request, TrackNames};
+use vidcut_commands::{
+    Answer, ApplyAnswer, ApplyEntry, EditCommand, ProjectAnswer, ProjectCommand, Request,
+    TrackNames,
+};
 use vidcut_edit::ops::{self};
 use vidcut_project::model::{PowerGrades, Project};
 
@@ -44,8 +46,12 @@ pub(super) fn run(
 ) -> Result<(Answer, TrackNames)> {
     match request {
         Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            batch(p, pg, commands, env, playhead, pass, labels)
-                .map(|v| (Answer::Json(v), TrackNames::default()))
+            batch(p, pg, commands, env, playhead, pass, labels).map(|a| {
+                (
+                    Answer::Project(ProjectAnswer::Apply(a)),
+                    TrackNames::default(),
+                )
+            })
         }
         _ => mutate(p, pg, request, env, playhead, pass == Pass::DryRun),
     }
@@ -59,7 +65,7 @@ pub(super) fn batch(
     playhead: Option<i64>,
     pass: Pass,
     mut labels: Option<&mut Vec<String>>,
-) -> Result<Value> {
+) -> Result<ApplyAnswer> {
     let mut results = Vec::new();
     for (i, cmd) in commands.iter().enumerate() {
         if matches!(
@@ -90,22 +96,26 @@ pub(super) fn batch(
             }
             let was = vidcut_project::nesting::lengths(p);
             let r = mutate(p, pg, cmd, env, playhead, pass == Pass::DryRun)
-                .and_then(|(a, n)| need_timeline(p, &p.open_sheet()).map(|_| a.to_public_json(&n)));
+                .and_then(|(a, n)| need_timeline(p, &p.open_sheet()).map(|_| (a, n)));
             ops::nested::ends_kept(p, &was);
             r
         } else {
             let dry_run = pass != Pass::Edit;
             query(p, &Labels::default(), cmd, env, playhead, dry_run)
-                .map(|(a, n)| a.to_public_json(&n))
         };
-        results.push(r.map_err(|e| {
+        let (result, track_names) = r.map_err(|e| {
             Error::new(
                 e.code,
                 format!("entry {} ({}): {}", i + 1, cmd.method(), e.message),
             )
-        })?);
+        })?;
+        results.push(ApplyEntry {
+            method: cmd.method(),
+            result,
+            track_names,
+        });
     }
-    Ok(json!({ "results": results }))
+    Ok(ApplyAnswer { results })
 }
 
 pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<()> {
@@ -211,7 +221,7 @@ pub(super) fn edited(
         return res.map(|(a, n)| (Answer::Media(a), n));
     }
     if let Some(res) = super::project::try_edit(p, sheet_id, pg, request, env, playhead, dry_run) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Project(a), n));
     }
     if let Some(res) = super::timeline::try_edit(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Timeline(a), n));

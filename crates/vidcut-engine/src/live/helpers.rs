@@ -355,7 +355,7 @@ pub(crate) fn render_cache(
     project: (&Project, &Path),
     cancel: Arc<AtomicBool>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<vidcut_commands::CacheStatusAnswer> {
     let upscale = crate::preferences::load().is_ok_and(|p| p.viewer.upscale);
     render_cache::render_all(project, upscale, cancel, dry_run)
 }

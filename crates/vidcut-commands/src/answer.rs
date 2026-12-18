@@ -3,16 +3,18 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use vidcut_base::{Error, Result};
-use vidcut_project::model::{SubtitleTrackId, TrackId};
+use vidcut_project::model::{AnyTrackId, SubtitleTrackId, TrackId};
 
 pub mod export;
 pub mod media;
+pub mod project;
 pub mod sound;
 pub mod subtitles;
 pub mod timeline;
 
 pub use export::*;
 pub use media::*;
+pub use project::*;
 pub use sound::*;
 pub use subtitles::*;
 pub use timeline::*;
@@ -47,6 +49,13 @@ impl TrackNames {
         self.subtitle(id)
             .map_or_else(|| id.to_string(), ToString::to_string)
     }
+
+    pub fn any_track_name(&self, id: AnyTrackId) -> String {
+        match id {
+            AnyTrackId::Track(id) => self.track_name(id),
+            AnyTrackId::Subtitle(id) => self.subtitle_name(id),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +63,7 @@ pub enum Answer {
     Export(ExportAnswer),
     Media(MediaAnswer),
     Sound(SoundAnswer),
+    Project(ProjectAnswer),
     Subtitles(SubtitlesAnswer),
     Timeline(TimelineAnswer),
     Json(Value),
@@ -73,6 +83,7 @@ impl Answer {
             || matches!(self, Self::Sound(s) if s.is_null())
             || matches!(self, Self::Subtitles(s) if s.is_null())
             || matches!(self, Self::Timeline(t) if t.is_null())
+            || matches!(self, Self::Project(p) if p.is_null())
     }
 
     pub fn as_json(&self) -> &Value {
@@ -102,6 +113,7 @@ impl Answer {
             Self::Export(e) => e.to_public_json(),
             Self::Media(m) => m.to_public_json(names),
             Self::Sound(s) => s.to_public_json(names),
+            Self::Project(p) => p.to_public_json(names),
             Self::Subtitles(s) => s.to_public_json(names),
             Self::Timeline(t) => t.to_public_json(names),
             Self::Json(v) => v.clone(),
@@ -113,6 +125,7 @@ impl Answer {
             Self::Export(e) => e.to_ipc_json(),
             Self::Media(m) => m.to_ipc_json(),
             Self::Sound(s) => s.to_ipc_json(),
+            Self::Project(p) => p.to_ipc_json(),
             Self::Subtitles(s) => s.to_ipc_json(),
             Self::Timeline(t) => t.to_ipc_json(),
             Self::Json(v) => v.clone(),
@@ -186,6 +199,9 @@ impl Answer {
         ) {
             return SoundAnswer::from_ipc_json(method, value).map(Self::Sound);
         }
+        if project::is_project_method(method) {
+            return ProjectAnswer::from_ipc_json(method, value).map(Self::Project);
+        }
         if let Some(sub) = method.strip_prefix("subtitles.") {
             return SubtitlesAnswer::from_ipc_json(sub, value).map(Self::Subtitles);
         }
@@ -209,6 +225,7 @@ impl Answer {
     pub fn warning_messages(&self) -> &[String] {
         match self {
             Self::Media(m) => m.warning_messages(),
+            Self::Project(p) => p.warning_messages(),
             Self::Subtitles(s) => s.warning_messages(),
             Self::Timeline(t) => t.warning_messages(),
             Self::Export(_) | Self::Sound(_) | Self::Json(_) => &[],

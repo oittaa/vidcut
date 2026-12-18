@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, MarkerId, Marks, Project, Spot,
-    SubtitleTrack, SubtitleTrackId, Timed, TimelineId, Track, TrackId, TrackView, Tracks,
-    Transition, TransitionId, Transitions,
+    AnyTrackId, Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, MarkerId, Marks,
+    Project, Spot, SubtitleTrack, SubtitleTrackId, Timed, TimelineId, Track, TrackId, TrackView,
+    Tracks, Transition, TransitionId, Transitions,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
@@ -16,7 +16,7 @@ use vidcut_project::time::Rational;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Span {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub track: Option<String>,
+    pub track: Option<AnyTrackId>,
     pub from: i64,
     pub to: i64,
 }
@@ -251,7 +251,7 @@ impl Steps {
             .map(|m| m.name.as_str())
     }
 
-    pub(crate) fn position(&self, id: u64) -> Option<usize> {
+    pub fn position(&self, id: u64) -> Option<usize> {
         if id == 0 {
             return Some(0);
         }
@@ -381,15 +381,15 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
     let mut clips = Vec::new();
     let mut spans: Vec<Span> = Vec::new();
     let mut shifted = Vec::new();
-    let tracks: Vec<(TrackId, String)> = after
+    let tracks: Vec<TrackId> = after
         .tracks(sheet_id)
         .iter()
         .chain(before.tracks(sheet_id))
-        .map(|t| (t.id, t.place()))
+        .map(|t| t.id)
         .collect();
     let mut seen = HashSet::new();
     let edited = after.tracks(sheet_id).edited(before.tracks(sheet_id));
-    for (id, place) in tracks {
+    for id in tracks {
         if !seen.insert(id) {
             continue;
         }
@@ -398,7 +398,7 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
             after.tracks(sheet_id).by_id(id),
         );
         let on = |from: i64, to: i64| Span {
-            track: Some(place.clone()),
+            track: Some(AnyTrackId::Track(id)),
             from,
             to,
         };
@@ -509,16 +509,8 @@ pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<Cli
             let e = touched.entry(track).or_insert((c.start, c.end()));
             *e = (e.0.min(c.start), e.1.max(c.end()));
         }
-        let name = |id: SubtitleTrackId| {
-            after
-                .subtitles(sheet_id)
-                .iter()
-                .position(|t| t.id == id)
-                .or_else(|| before.subtitles(sheet_id).iter().position(|t| t.id == id))
-                .map(SubtitleTrack::place)
-        };
         spans.extend(touched.into_iter().map(|(track, (from, to))| Span {
-            track: name(track),
+            track: Some(AnyTrackId::Subtitle(track)),
             from,
             to,
         }));
@@ -920,6 +912,54 @@ fn transitions(
         .map(|x| (x.id, x))
 }
 
+pub fn span_track_name(p: &Project, track: AnyTrackId) -> String {
+    let sheet_id = p.open_sheet();
+    match track {
+        AnyTrackId::Track(id) => p
+            .tracks(&sheet_id)
+            .place_of(id)
+            .unwrap_or_else(|| id.to_string()),
+        AnyTrackId::Subtitle(id) => p
+            .subtitles(&sheet_id)
+            .iter()
+            .position(|t| t.id == id)
+            .map(SubtitleTrack::place)
+            .unwrap_or_else(|| id.to_string()),
+    }
+}
+
+pub fn note_span_tracks(p: &Project, names: &mut crate::TrackNames, spans: &[Span]) {
+    let sheet_id = p.open_sheet();
+    for s in spans {
+        match s.track {
+            Some(AnyTrackId::Track(id)) => {
+                if let Some(name) = p.tracks(&sheet_id).place_of(id) {
+                    names.tracks.insert(id, name);
+                }
+            }
+            Some(AnyTrackId::Subtitle(id)) => {
+                if let Some(pos) = p.subtitles(&sheet_id).iter().position(|t| t.id == id) {
+                    names.subtitles.insert(id, SubtitleTrack::place(pos));
+                }
+            }
+            None => {}
+        }
+    }
+}
+
+pub fn note_branch_tracks(
+    p: &Project,
+    names: &mut crate::TrackNames,
+    branch: &Branch<Shared<Step>>,
+) {
+    for s in &branch.steps {
+        note_span_tracks(p, names, &s.spans);
+    }
+    for sub in &branch.branches {
+        note_branch_tracks(p, names, sub);
+    }
+}
+
 pub fn listing(steps: &Steps, from: Option<usize>, limit: Option<usize>, p: &Project) -> Value {
     let n = steps.line.len();
     let limit = limit.unwrap_or(100);
@@ -935,7 +975,10 @@ pub fn listing(steps: &Steps, from: Option<usize>, limit: Option<usize>, p: &Pro
             v["step"] = json!(i + 1);
             v["done"] = json!(i < steps.done);
             if let Some(spans) = v.get_mut("spans").and_then(Value::as_array_mut) {
-                for span in spans {
+                for (span, raw) in spans.iter_mut().zip(&s.spans) {
+                    if let Some(track) = raw.track {
+                        span["track"] = json!(span_track_name(p, track));
+                    }
                     for key in ["from", "to"] {
                         if let Some(f) = span[key].as_i64() {
                             span[format!("{key}_tc")] = json!(p.timecode(f));
@@ -958,7 +1001,7 @@ pub fn listing(steps: &Steps, from: Option<usize>, limit: Option<usize>, p: &Pro
             .iter()
             .map(|g| json!({ "from": g.from + 1, "to": g.to, "by": g.by }))
             .collect::<Vec<_>>(),
-        "branches": steps.branches.iter().map(branch_json).collect::<Vec<_>>(),
+        "branches": steps.branches.iter().map(|b| branch_json(b, p)).collect::<Vec<_>>(),
         "marks": steps
             .marks
             .iter()
@@ -976,13 +1019,28 @@ fn holds(b: &Branch<Shared<Step>>, id: u64) -> bool {
     b.steps.iter().any(|s| s.id == Some(id)) || b.branches.iter().any(|x| holds(x, id))
 }
 
-fn branch_json(b: &Branch<Shared<Step>>) -> Value {
+fn branch_json(b: &Branch<Shared<Step>>, p: &Project) -> Value {
+    let steps: Vec<Value> = b
+        .steps
+        .iter()
+        .map(|s| {
+            let mut v = serde_json::to_value(s).unwrap_or_default();
+            if let Some(spans) = v.get_mut("spans").and_then(Value::as_array_mut) {
+                for (span, raw) in spans.iter_mut().zip(&s.spans) {
+                    if let Some(track) = raw.track {
+                        span["track"] = json!(span_track_name(p, track));
+                    }
+                }
+            }
+            v
+        })
+        .collect();
     json!({
         "id": b.id(),
         "after": b.after,
         "replaced": b.replaced,
-        "steps": b.steps,
-        "branches": b.branches.iter().map(branch_json).collect::<Vec<_>>(),
+        "steps": steps,
+        "branches": b.branches.iter().map(|x| branch_json(x, p)).collect::<Vec<_>>(),
     })
 }
 
@@ -1101,7 +1159,7 @@ mod tests {
     #[test]
     fn touching_spans_on_a_track_merge() {
         let on = |from, to| Span {
-            track: Some("V1".into()),
+            track: Some(vidcut_project::model::ParseRef::parse_ref("tr1").unwrap()),
             from,
             to,
         };

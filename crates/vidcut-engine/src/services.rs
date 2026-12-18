@@ -1,5 +1,5 @@
-use serde_json::{Value, json};
 use vidcut_base::{Error, Result};
+use vidcut_commands::{ServiceKeyAnswer, ServiceStatusInfo, ServicesInfo};
 use vidcut_project::speech::{SpeechModel, SpeechService};
 
 const KEYCHAIN: &str = "vidcut";
@@ -55,18 +55,23 @@ pub(crate) fn source(service: SpeechService) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn describe() -> Value {
-    let one = |service: SpeechService| {
-        json!({
-            "key": source(service),
-            "variable": variable(service),
-            "keychain": keyring::Entry::store_status().is_ok(),
-        })
+pub(crate) fn describe() -> ServicesInfo {
+    let one = |service: SpeechService| ServiceStatusInfo {
+        key: source(service).map(str::to_string),
+        variable: variable(service).to_string(),
+        keychain: keyring::Entry::store_status().is_ok(),
     };
-    json!({ "xai": one(SpeechService::Xai), "google": one(SpeechService::Google) })
+    ServicesInfo {
+        xai: one(SpeechService::Xai),
+        google: one(SpeechService::Google),
+    }
 }
 
-pub(crate) fn set_key(service: SpeechService, key: Option<&str>, dry_run: bool) -> Result<Value> {
+pub(crate) fn set_key(
+    service: SpeechService,
+    key: Option<&str>,
+    dry_run: bool,
+) -> Result<ServiceKeyAnswer> {
     let key = key.map(str::trim).unwrap_or_default();
     if key.is_empty() {
         return Err(Error::usage(
@@ -81,17 +86,20 @@ pub(crate) fn set_key(service: SpeechService, key: Option<&str>, dry_run: bool) 
             ))
         })?;
     }
-    Ok(json!({ "service": service, "key": "keychain" }))
+    Ok(ServiceKeyAnswer {
+        service,
+        key: Some("keychain".to_string()),
+    })
 }
 
-pub(crate) fn remove_key(service: SpeechService, dry_run: bool) -> Result<Value> {
+pub(crate) fn remove_key(service: SpeechService, dry_run: bool) -> Result<ServiceKeyAnswer> {
     if !dry_run {
         match entry(service)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
             Err(e) => return Err(Error::invalid(format!("the keychain: {e}"))),
         }
     }
-    Ok(json!({ "service": service, "key": Value::Null }))
+    Ok(ServiceKeyAnswer { service, key: None })
 }
 
 #[cfg(test)]

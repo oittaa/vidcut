@@ -114,7 +114,7 @@ pub(crate) struct PresetSave<'a> {
     pub dry_run: bool,
 }
 
-pub(crate) fn save_preset(s: &PresetSave<'_>) -> Result<Value> {
+pub(crate) fn save_preset(s: &PresetSave<'_>) -> Result<vidcut_commands::PresetFileAnswer> {
     if s.name.is_empty() {
         return Err(Error::usage("a preset needs a name"));
     }
@@ -148,17 +148,20 @@ pub(crate) fn save_preset(s: &PresetSave<'_>) -> Result<Value> {
         settings,
     };
     if s.dry_run {
-        return Ok(json!({ "preset": preset, "path": path }));
+        return Ok(vidcut_commands::PresetFileAnswer { preset, path });
     }
     let text = format_toml(&preset)?;
     let dir = path.parent().expect("has a parent");
     std::fs::create_dir_all(dir).map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
     vidcut_system::temp::write(&path, text.as_bytes())
         .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-    Ok(json!({ "preset": preset, "path": path }))
+    Ok(vidcut_commands::PresetFileAnswer { preset, path })
 }
 
-pub(crate) fn delete_preset(name: &str, dry_run: bool) -> Result<Value> {
+pub(crate) fn delete_preset(
+    name: &str,
+    dry_run: bool,
+) -> Result<vidcut_commands::PresetDeletedAnswer> {
     let path = user_preset_path(name);
     if !path.exists() {
         return Err(if builtin_presets().iter().any(|p| p.name == name) {
@@ -171,10 +174,18 @@ pub(crate) fn delete_preset(name: &str, dry_run: bool) -> Result<Value> {
         std::fs::remove_file(&path)
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     }
-    Ok(json!({ "deleted": name, "path": path }))
+    Ok(vidcut_commands::PresetDeletedAnswer {
+        deleted: name.to_string(),
+        path,
+    })
 }
 
-fn export_preset_from(p: &Preset, path: &Path, overwrite: bool, dry_run: bool) -> Result<Value> {
+fn export_preset_from(
+    p: &Preset,
+    path: &Path,
+    overwrite: bool,
+    dry_run: bool,
+) -> Result<vidcut_commands::PresetFileAnswer> {
     if path.exists() && !overwrite {
         return Err(Error::invalid(format!(
             "{} exists; pass overwrite to replace it",
@@ -190,7 +201,10 @@ fn export_preset_from(p: &Preset, path: &Path, overwrite: bool, dry_run: bool) -
         vidcut_system::temp::write(path, text.as_bytes())
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
     }
-    Ok(json!({ "preset": p, "path": path }))
+    Ok(vidcut_commands::PresetFileAnswer {
+        preset: p.clone(),
+        path: path.to_path_buf(),
+    })
 }
 
 pub(crate) fn export_preset(
@@ -198,7 +212,7 @@ pub(crate) fn export_preset(
     path: &Path,
     overwrite: bool,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<vidcut_commands::PresetFileAnswer> {
     let p = preset(name)?;
     export_preset_from(&p, path, overwrite, dry_run)
 }
@@ -209,7 +223,7 @@ fn import_preset_into(
     name: Option<&str>,
     overwrite: bool,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<vidcut_commands::PresetFileAnswer> {
     let p = read_preset_file_as(path, name)?;
     let dest = preset_file_in(dir, &p.name);
     let builtin = builtin_presets().iter().any(|b| b.name == p.name);
@@ -221,13 +235,19 @@ fn import_preset_into(
         )));
     }
     if dry_run {
-        return Ok(json!({ "preset": p, "path": dest }));
+        return Ok(vidcut_commands::PresetFileAnswer {
+            preset: p,
+            path: dest,
+        });
     }
     let text = format_toml(&p)?;
     std::fs::create_dir_all(dir).map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
     vidcut_system::temp::write(&dest, text.as_bytes())
         .map_err(|e| Error::usage(format!("{}: {e}", dest.display())))?;
-    Ok(json!({ "preset": p, "path": dest }))
+    Ok(vidcut_commands::PresetFileAnswer {
+        preset: p,
+        path: dest,
+    })
 }
 
 pub(crate) fn import_preset(
@@ -235,7 +255,7 @@ pub(crate) fn import_preset(
     name: Option<&str>,
     overwrite: bool,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<vidcut_commands::PresetFileAnswer> {
     import_preset_into(
         &dirs::config().join("presets"),
         path,
@@ -3078,29 +3098,31 @@ fn video_unavailable(
         .map(|e| e.to_string())
 }
 
-pub(crate) fn encodable(available: &Availability, gpu: bool) -> Value {
+pub(crate) fn encoders_list_answer(
+    detected: &Availability,
+    available: &Availability,
+    gpu: bool,
+) -> vidcut_commands::EncodersListAnswer {
+    use std::collections::BTreeMap;
     use vidcut_project::export::{AudioCodec, AudioSettings, VideoCodec, VideoSettings};
     let key = |v: Value| v.as_str().unwrap_or_default().to_string();
-    let video: serde_json::Map<String, Value> = VideoCodec::ALL
+    let video: BTreeMap<String, BTreeMap<String, Option<String>>> = VideoCodec::ALL
         .iter()
         .map(|&codec| {
-            let by_encoder: serde_json::Map<String, Value> = EncoderChoice::ALL
+            let by_encoder = EncoderChoice::ALL
                 .iter()
                 .map(|&encoder| {
                     let mut v = VideoSettings::new(codec, encoder);
                     if vidcut_project::export::bitrate_only(codec, encoder) {
                         v.bitrate = Some(20_000_000);
                     }
-                    (
-                        key(json!(encoder)),
-                        json!(video_unavailable(&v, available, gpu)),
-                    )
+                    (key(json!(encoder)), video_unavailable(&v, available, gpu))
                 })
                 .collect();
-            (key(json!(codec)), Value::Object(by_encoder))
+            (key(json!(codec)), by_encoder)
         })
         .collect();
-    let audio: serde_json::Map<String, Value> = AudioCodec::ALL
+    let audio: BTreeMap<String, Option<String>> = AudioCodec::ALL
         .iter()
         .map(|&codec| {
             let a = AudioSettings {
@@ -3110,11 +3132,29 @@ pub(crate) fn encodable(available: &Availability, gpu: bool) -> Value {
                 tracks: Vec::new(),
                 loudness: None,
             };
-            let why = vidcut_play::export::encode::resolve_audio(&a, 48_000, 2).err();
-            (key(json!(codec)), json!(why.map(|e| e.to_string())))
+            let why = vidcut_play::export::encode::resolve_audio(&a, 48_000, 2)
+                .err()
+                .map(|e| e.to_string());
+            (key(json!(codec)), why)
         })
         .collect();
-    json!({ "video": video, "audio": audio })
+    let encoders = detected
+        .encoders
+        .iter()
+        .map(|e| vidcut_commands::EncoderStatusInfo {
+            encoder: e.encoder.clone(),
+            kind: e.kind,
+            device: e.device.clone(),
+            pixel: e.pixel.clone(),
+            ok: e.ok,
+            error: e.error.clone(),
+        })
+        .collect();
+    vidcut_commands::EncodersListAnswer {
+        encoders,
+        video,
+        audio,
+    }
 }
 
 pub(crate) fn needs_gpu_info(prepared: &Prepared) -> bool {
@@ -3484,7 +3524,10 @@ mod tests {
                 error: None,
             }],
         };
-        assert_eq!(encodable(&intel, true)["video"]["vp9"]["qsv"], Value::Null);
+        assert_eq!(
+            encoders_list_answer(&intel, &intel, true).video["vp9"]["qsv"],
+            None
+        );
     }
 
     #[test]
@@ -4170,20 +4213,20 @@ mod tests {
             .find(|p| p.name == "h264-master")
             .unwrap();
         let exported = export_preset_from(&base, &out_file, false, false).unwrap();
-        assert_eq!(exported["preset"]["name"], json!("h264-master"));
+        assert_eq!(exported.preset.name, "h264-master");
         assert!(out_file.is_file());
         assert!(export_preset_from(&base, &out_file, false, false).is_err());
         assert!(import_preset_into(&presets_dir, &out_file, None, false, false).is_err());
         let imported =
             import_preset_into(&presets_dir, &out_file, Some("web-copy"), false, false).unwrap();
-        assert_eq!(imported["preset"]["name"], json!("web-copy"));
+        assert_eq!(imported.preset.name, "web-copy");
         assert!(presets_dir.join("web-copy.toml").is_file());
         assert!(
             import_preset_into(&presets_dir, &out_file, Some("web-copy"), false, false).is_err()
         );
         let replaced =
             import_preset_into(&presets_dir, &out_file, Some("web-copy"), true, false).unwrap();
-        assert_eq!(replaced["preset"]["settings"], json!(base.settings));
+        assert_eq!(replaced.preset.settings, base.settings);
     }
 
     #[test]
@@ -4245,8 +4288,8 @@ mod tests {
         .unwrap();
         let renamed =
             import_preset_into(&presets_dir, &minimal, Some("  web-copy  "), false, false).unwrap();
-        assert_eq!(renamed["preset"]["name"], json!("web-copy"));
-        assert_eq!(renamed["preset"]["title"], json!("web-copy"));
+        assert_eq!(renamed.preset.name, "web-copy");
+        assert_eq!(renamed.preset.title, "web-copy");
 
         let explicit = dir.0.join("explicit.toml");
         std::fs::write(
@@ -4255,8 +4298,8 @@ mod tests {
         )
         .unwrap();
         let trimmed = import_preset_into(&presets_dir, &explicit, None, false, false).unwrap();
-        assert_eq!(trimmed["preset"]["name"], json!("padded-name"));
-        assert_eq!(trimmed["preset"]["title"], json!("Client Delivery"));
+        assert_eq!(trimmed.preset.name, "padded-name");
+        assert_eq!(trimmed.preset.title, "Client Delivery");
         assert!(presets_dir.join("padded-name.toml").is_file());
     }
 

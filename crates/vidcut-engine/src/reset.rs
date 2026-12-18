@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
 use vidcut_base::{Error, Result};
+use vidcut_commands::ResetAnswer;
 
 pub(crate) struct Dirs {
     pub config: PathBuf,
@@ -19,7 +19,7 @@ impl Dirs {
     }
 }
 
-pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Value> {
+pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<ResetAnswer> {
     let running = crate::ipc::registry::list();
     if let Some(other) = running.iter().find(|i| i.pid != std::process::id()) {
         return Err(Error::conflict(format!(
@@ -65,7 +65,7 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Va
         }
         vidcut_log::new_file();
     }
-    Ok(json!({ "removed": removed, "kept": kept }))
+    Ok(ResetAnswer { removed, kept })
 }
 
 fn resolved(dirs: Dirs, keep: Vec<PathBuf>) -> (Dirs, Vec<PathBuf>) {

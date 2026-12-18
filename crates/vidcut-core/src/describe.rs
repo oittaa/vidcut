@@ -4,9 +4,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use vidcut_commands::{
-    AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, PictureCommand,
-    Request, StripRef, SubtitleTrackRef, TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef,
-    TrimSide, WindowCommand,
+    AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, PictureCommand, Request,
+    StripRef, SubtitleTrackRef, TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide,
+    WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
@@ -42,10 +42,6 @@ pub(crate) fn describe_at(
         Request::Subtitles(cmd) => crate::editor::subtitles::describe(&d, sheet_id, cmd),
         Request::Window(cmd) => describe_window(&d, sheet_id, cmd, request),
         Request::Export(cmd) => crate::editor::export::describe(&d, sheet_id, cmd),
-    }
-}
-
-        _ => fallback(request),
     }
 }
 

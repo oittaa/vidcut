@@ -749,7 +749,7 @@ impl Workspace {
             ui_state.ask = None;
             match answer {
                 Ok(r) => {
-                    let result = r.result.as_json();
+                    let result = r.result.to_public_json(&r.track_names);
                     let p = &result["preferences"];
                     let n = |v: &Value| v.as_u64().unwrap_or(0).to_string();
                     ui_state.limit = match p["cache"]["limit"].as_str() {
@@ -791,7 +791,7 @@ impl Workspace {
                         .as_str()
                         .unwrap_or_default()
                         .to_string();
-                    ui_state.state = r.result.take_json();
+                    ui_state.state = Some(result);
                     ui_state.error = None;
                 }
                 Err(e) => {
@@ -1079,7 +1079,12 @@ impl Workspace {
         self.dialogs.preferences.resetting = None;
         match answer {
             Ok(r) => {
-                let n = r.result.as_json()["removed"].as_array().map_or(0, Vec::len);
+                let n = match &r.result {
+                    vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::Reset(a)) => {
+                        a.removed.len()
+                    }
+                    _ => 0,
+                };
                 self.dialogs.preferences.forgotten = None;
                 self.after_reset();
                 self.update_luts();

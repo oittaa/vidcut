@@ -122,13 +122,30 @@ fn a_split_at_the_playhead_names_the_clip_and_the_time() {
 #[test]
 fn a_ripple_delete_takes_place_where_the_clip_was() {
     let mut f = trimmed();
+    let sheet_id = f.editor.project().open_sheet();
+    let a1 = f
+        .editor
+        .project()
+        .tracks(&sheet_id)
+        .iter()
+        .find(|t| t.place() == "A1")
+        .unwrap()
+        .id;
+    let v1 = f
+        .editor
+        .project()
+        .tracks(&sheet_id)
+        .iter()
+        .find(|t| t.place() == "V1")
+        .unwrap()
+        .id;
     f.ok(req("edit.delete", json!({"clips": "c1"})));
     let step = steps(&mut f).undo().cloned().unwrap();
     assert_eq!(
         serde_json::to_value(&step.spans).unwrap(),
         json!([
-            {"track": "A1", "from": 0, "to": 50},
-            {"track": "V1", "from": 0, "to": 50}
+            {"track": v1, "from": 0, "to": 50},
+            {"track": a1, "from": 0, "to": 50}
         ])
     );
 }

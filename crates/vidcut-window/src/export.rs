@@ -10,7 +10,6 @@ use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
 use serde_json::Value;
-use vidcut_base::Error;
 use vidcut_commands::{
     Envelope, ExportCommand, ImportMode, MediaAdd, MediaCommand, PresetsSave, ProjectCommand,
     Request, Response, TimelineCommand, TimelineImport,
@@ -1264,11 +1263,28 @@ impl Workspace {
             && let Some(r) = ask.take()
         {
             self.export.presets_ask = None;
-            match r.and_then(|r| {
-                serde_json::from_value::<Vec<PresetInfo>>(r.result.take_json().unwrap_or_default())
-                    .map_err(|e| Error::internal(e.to_string()))
-            }) {
-                Ok(list) => self.export.presets = list,
+            match r {
+                Ok(r) => match &r.result {
+                    vidcut_commands::Answer::Project(
+                        vidcut_commands::ProjectAnswer::PresetsList(list),
+                    ) => {
+                        self.export.presets = list
+                            .iter()
+                            .map(|p| PresetInfo {
+                                name: p.name.clone(),
+                                title: p.title.clone(),
+                                description: p.description.clone(),
+                                quick_export: p.quick_export,
+                                family: p.family.clone(),
+                                turns: p.turns,
+                                user: p.user,
+                                settings: p.settings.clone(),
+                                unavailable: p.unavailable.clone(),
+                            })
+                            .collect();
+                    }
+                    _ => self.export.presets = Vec::new(),
+                },
                 Err(e) => self.say(format!("presets: {}", e.message)),
             }
         }
@@ -1277,7 +1293,7 @@ impl Workspace {
         {
             self.export.encodable_ask = None;
             match r {
-                Ok(r) => self.export.encodable = r.result.take_json().unwrap_or_default(),
+                Ok(r) => self.export.encodable = r.result.to_public_json(&r.track_names),
                 Err(e) => self.say(format!("encoders: {}", e.message)),
             }
         }
@@ -2025,10 +2041,11 @@ impl Workspace {
             s.ask = None;
             match r {
                 Ok(r) => {
-                    if let Ok(p) =
-                        serde_json::from_value::<PresetInfo>(r.result.as_json()["preset"].clone())
+                    if let vidcut_commands::Answer::Project(
+                        vidcut_commands::ProjectAnswer::PresetsSave(a),
+                    ) = &r.result
                     {
-                        d.preset = p.name;
+                        d.preset = a.preset.name.clone();
                         d.base = d.settings.clone();
                     }
                     self.refresh_presets(ctx);
@@ -2121,11 +2138,23 @@ impl Workspace {
             PresetTransfer::Importing { ask, path } => match ask.take() {
                 None => Some(PresetTransfer::Importing { ask, path }),
                 Some(Ok(r)) => {
-                    if let Ok(p) =
-                        serde_json::from_value::<PresetInfo>(r.result.as_json()["preset"].clone())
+                    if let vidcut_commands::Answer::Project(
+                        vidcut_commands::ProjectAnswer::PresetsImport(a),
+                    ) = &r.result
                     {
-                        self.say(format!("Imported preset {}", p.title));
-                        d.use_preset(&p.on(size));
+                        self.say(format!("Imported preset {}", a.preset.title));
+                        let settings = a.preset.settings_for(size);
+                        d.use_preset(&PresetInfo {
+                            name: a.preset.name.clone(),
+                            title: a.preset.title.clone(),
+                            description: a.preset.description.clone(),
+                            quick_export: a.preset.quick_export,
+                            family: a.preset.family.clone(),
+                            turns: a.preset.turns,
+                            user: true,
+                            settings,
+                            unavailable: None,
+                        });
                         d.error = None;
                     }
                     self.refresh_presets(ctx);
@@ -2199,7 +2228,12 @@ impl Workspace {
             PresetTransfer::Exporting(ask) => match ask.take() {
                 None => Some(PresetTransfer::Exporting(ask)),
                 Some(Ok(r)) => {
-                    let path = r.result.as_json()["path"].as_str().unwrap_or_default();
+                    let path = match &r.result {
+                        vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::PresetsExport(a),
+                        ) => a.path.to_string_lossy().into_owned(),
+                        _ => String::new(),
+                    };
                     self.say(format!("Exported preset to {path}"));
                     d.error = None;
                     None

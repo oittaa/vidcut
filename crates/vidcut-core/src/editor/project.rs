@@ -1,13 +1,17 @@
 use std::path::Path;
 
-use serde_json::{Value, json};
 use vidcut_base::error::{Error, Result};
+use vidcut_commands::steps::{Branch, Step, note_branch_tracks, note_span_tracks};
 use vidcut_commands::{
-    Answer, HistoryRedo, HistoryUndo, ProjectCommand, ProjectSet, Request, Response,
+    Answer, HistoryGetAnswer, HistoryGroupInfo, HistoryLabelsAnswer, HistoryListedStep,
+    HistoryListingAnswer, HistoryMarkInfo, HistoryRedo, HistoryUndo, ProbeAnswer, ProjectAnswer,
+    ProjectCommand, ProjectRateAnswer, ProjectSet, ProjectSummaryAnswer, Request, Response,
+    SummarySubtitleTrack, TrackNames,
 };
 use vidcut_project::conform::Retimed;
 use vidcut_project::lookup;
 use vidcut_project::model::{ClipId, PowerGrades, Project, SheetId, SubtitleTrack, TrackView};
+use vidcut_project::shared::Shared;
 use vidcut_project::time::Rational;
 
 use crate::describe::{Words, compact_request, fallback, file_name, serde_str, set};
@@ -25,7 +29,7 @@ pub(super) fn try_edit(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<Value>> {
+) -> Option<Result<(ProjectAnswer, TrackNames)>> {
     let Request::Project(cmd) = request else {
         return None;
     };
@@ -33,6 +37,7 @@ pub(super) fn try_edit(
         ProjectCommand::ProjectSet(params) => set(p, sheet_id, params, env, playhead, dry_run),
         ProjectCommand::Apply { commands, .. } => {
             batch(p, pg, commands, env, playhead, Pass::edit(dry_run), None)
+                .map(|a| (ProjectAnswer::Apply(a), TrackNames::default()))
         }
         _ => return None,
     })
@@ -44,7 +49,7 @@ pub(super) fn try_query(
     history: &Labels,
     request: &Request,
     env: &dyn Env,
-) -> Option<Result<Value>> {
+) -> Option<Result<(ProjectAnswer, TrackNames)>> {
     let Request::Project(cmd) = request else {
         return None;
     };
@@ -71,42 +76,76 @@ pub(super) fn try_query(
     })
 }
 
-fn get(p: &Project) -> Result<Value> {
-    serde_json::to_value(p.named()).map_err(|e| Error::internal(e.to_string()))
+fn get(p: &Project) -> Result<(ProjectAnswer, TrackNames)> {
+    let v = serde_json::to_value(p.named()).map_err(|e| Error::internal(e.to_string()))?;
+    Ok((ProjectAnswer::Get(Box::new(v)), TrackNames::default()))
 }
 
-fn summary(p: &Project, sheet_id: &SheetId) -> Result<Value> {
-    let tc = |f: i64| p.timecode(f);
-    Ok(json!({
-        "rev": p.rev,
-        "settings": p.settings,
-        "media": p.pool_media().count(),
-        "clips": p.tracks(sheet_id).every_clip().count(),
-        "tracks": p.tracks(sheet_id).iter().map(|t| t.place()).collect::<Vec<_>>(),
-        "duration": p.end(sheet_id),
-        "duration_tc": tc(p.end(sheet_id)),
-        "marks": p.marks(sheet_id),
-        "markers": p.markers(sheet_id).len(),
-        "subtitles": p.subtitles(sheet_id).iter().enumerate().map(|(at, t)| json!({
-            "track": SubtitleTrack::place(at), "name": t.display_name(at),
-            "cues": t.cues.len(), "shown": t.shown,
-        })).collect::<Vec<_>>(),
-        "bins": p.bins,
-        "groups": p.groups.len(),
-        "tape_marks": p.tape_marks,
-    }))
+fn summary(p: &Project, sheet_id: &SheetId) -> Result<(ProjectAnswer, TrackNames)> {
+    let mut names = TrackNames::default();
+    let tracks = p
+        .tracks(sheet_id)
+        .iter()
+        .map(|t| {
+            names.tracks.insert(t.id, t.place());
+            t.id
+        })
+        .collect();
+    let subtitles = p
+        .subtitles(sheet_id)
+        .iter()
+        .enumerate()
+        .map(|(at, t)| {
+            names.subtitles.insert(t.id, SubtitleTrack::place(at));
+            SummarySubtitleTrack {
+                track: t.id,
+                name: t.display_name(at),
+                cues: t.cues.len(),
+                shown: t.shown,
+            }
+        })
+        .collect();
+    let duration = p.end(sheet_id);
+    Ok((
+        ProjectAnswer::Summary(Box::new(ProjectSummaryAnswer {
+            rev: p.rev,
+            settings: p.settings.clone(),
+            media: p.pool_media().count(),
+            clips: p.tracks(sheet_id).every_clip().count(),
+            tracks,
+            duration,
+            duration_tc: p.timecode(duration),
+            marks: p.marks(sheet_id).clone(),
+            markers: p.markers(sheet_id).len(),
+            subtitles,
+            bins: p.bins.clone(),
+            groups: p.groups.len(),
+            tape_marks: p.tape_marks.clone(),
+        })),
+        names,
+    ))
 }
 
-fn probe(env: &dyn Env, path: &Path) -> Result<Value> {
+fn probe(env: &dyn Env, path: &Path) -> Result<(ProjectAnswer, TrackNames)> {
     let probed = env.probe(path)?;
-    Ok(json!({ "path": probed.path, "size": probed.size, "info": probed.info }))
+    Ok((
+        ProjectAnswer::Probe(Box::new(ProbeAnswer {
+            path: probed.path,
+            size: probed.size,
+            info: probed.info,
+        })),
+        TrackNames::default(),
+    ))
 }
 
-fn history_get_labels(history: &Labels) -> Result<Value> {
-    Ok(json!({
-        "undo": history.undo.iter().rev().collect::<Vec<_>>(),
-        "redo": history.redo.iter().rev().collect::<Vec<_>>(),
-    }))
+fn history_get_labels(history: &Labels) -> Result<(ProjectAnswer, TrackNames)> {
+    Ok((
+        ProjectAnswer::HistoryGet(HistoryGetAnswer::Labels(HistoryLabelsAnswer {
+            undo: history.undo.iter().rev().cloned().collect(),
+            redo: history.redo.iter().rev().cloned().collect(),
+        })),
+        TrackNames::default(),
+    ))
 }
 
 fn set(
@@ -116,7 +155,7 @@ fn set(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(ProjectAnswer, TrackNames)> {
     let open = (p.open_sheet(), p.fps());
     let retimed = apply_project_set(p, set, env)?;
     if set.download && !dry_run {
@@ -130,26 +169,46 @@ fn set(
             env.ai_upscaler(upscaler, true)?;
         }
     }
-    Ok(rate_answer(p, open, retimed, playhead))
+    Ok((
+        ProjectAnswer::Set(rate_answer_typed(p, open, retimed, playhead)),
+        TrackNames::default(),
+    ))
 }
 
-pub(super) fn rate_answer(
+fn rate_answer_typed(
     p: &Project,
     (sheet_id, fps): (SheetId, Rational),
     retimed: Option<Retimed>,
     playhead: Option<i64>,
-) -> Value {
-    let Some(out) = retimed else {
-        return Value::Null;
-    };
-    let mut answer = json!({
-        "dropped_clips": out.clips,
-        "dropped_transitions": out.transitions,
-    });
-    if let Some(at) = playhead.filter(|_| p.open_sheet() == sheet_id && p.fps() != fps) {
-        answer["playhead"] = json!(vidcut_project::time::rescale(at, fps, p.fps()));
+) -> Option<ProjectRateAnswer> {
+    let out = retimed?;
+    let playhead = playhead
+        .filter(|_| p.open_sheet() == sheet_id && p.fps() != fps)
+        .map(|at| vidcut_project::time::rescale(at, fps, p.fps()));
+    Some(ProjectRateAnswer {
+        dropped_clips: out.clips,
+        dropped_transitions: out.transitions,
+        playhead,
+    })
+}
+
+fn branch_info(
+    b: &Branch<Shared<Step>>,
+    p: &Project,
+    names: &mut TrackNames,
+) -> vidcut_commands::HistoryBranchInfo {
+    note_branch_tracks(p, names, b);
+    vidcut_commands::HistoryBranchInfo {
+        id: b.id(),
+        after: b.after,
+        replaced: b.replaced,
+        steps: b.steps.iter().map(|s| (**s).clone()).collect(),
+        branches: b
+            .branches
+            .iter()
+            .map(|x| branch_info(x, p, names))
+            .collect(),
     }
-    answer
 }
 
 pub(super) fn history_get(
@@ -160,32 +219,113 @@ pub(super) fn history_get(
     branch: Option<u64>,
 ) -> Result<Response> {
     let steps = editor.history_steps()?;
-    let mut result = vidcut_commands::steps::listing(&steps, from, limit, editor.project());
-    match (since, branch) {
+    let p = editor.project();
+    let mut names = TrackNames::default();
+    let n = steps.line.len();
+    let limit = limit.unwrap_or(100);
+    let first = from.unwrap_or(n.saturating_sub(limit) + 1).max(1);
+    let listed: Vec<HistoryListedStep> = steps
+        .line
+        .iter()
+        .enumerate()
+        .skip(first - 1)
+        .take(limit)
+        .map(|(i, s)| {
+            note_span_tracks(p, &mut names, &s.spans);
+            let span_tcs = s
+                .spans
+                .iter()
+                .map(|sp| [p.timecode(sp.from), p.timecode(sp.to)])
+                .collect();
+            HistoryListedStep {
+                step: (**s).clone(),
+                step_number: i + 1,
+                done: i < steps.done,
+                span_tcs,
+            }
+        })
+        .collect();
+    let branches = steps
+        .branches
+        .iter()
+        .map(|b| branch_info(b, p, &mut names))
+        .collect();
+    let groups = vidcut_commands::steps::groups(&steps.line)
+        .into_iter()
+        .map(|g| HistoryGroupInfo {
+            from: g.from + 1,
+            to: g.to,
+            by: g.by,
+        })
+        .collect();
+    let marks = steps
+        .marks
+        .iter()
+        .filter_map(|m| {
+            let at = steps.position(m.step);
+            let has_branch = steps.branches.iter().any(|b| holds_step(b, m.step));
+            (at.is_some() || has_branch).then(|| HistoryMarkInfo {
+                step: at,
+                id: m.step,
+                name: m.name.clone(),
+                time: m.time,
+            })
+        })
+        .collect();
+    let since_json = match (since, branch) {
         (Some(step), Some(id)) => {
             let k = step
                 .checked_sub(1)
                 .ok_or_else(|| Error::invalid("a version's steps count from 1"))?;
             let then = crate::past::Past::default().version_at(editor, id, k)?;
-            result["since"] =
-                vidcut_commands::steps::since_version(&then, editor.project(), id).json(step);
+            Some(vidcut_commands::steps::since_version(&then, editor.project(), id).json(step))
         }
         (Some(step), None) => {
             let then = editor.project_at(step)?;
-            result["since"] =
+            Some(
                 vidcut_commands::steps::since_step(&then, editor.project(), step, steps.done)
-                    .json(step);
+                    .json(step),
+            )
         }
         (None, Some(_)) => {
             return Err(Error::usage("`branch` goes with `since`"));
         }
-        (None, None) => {}
-    }
+        (None, None) => None,
+    };
+    let label = |s: &Shared<Step>| s.label.clone();
+    let listing = HistoryListingAnswer {
+        at: steps.done,
+        undo_steps: steps.done,
+        redo_steps: n - steps.done,
+        undo: steps.line[..steps.done]
+            .iter()
+            .rev()
+            .take(100)
+            .map(label)
+            .collect(),
+        redo: steps.line[steps.done..]
+            .iter()
+            .take(100)
+            .map(label)
+            .collect(),
+        steps: listed,
+        groups,
+        branches,
+        marks,
+        since: since_json,
+    };
     Ok(Response {
         rev: editor.project().rev,
-        result: Answer::Json(result),
+        result: Answer::Project(ProjectAnswer::HistoryGet(HistoryGetAnswer::Full(Box::new(
+            listing,
+        )))),
+        track_names: names,
         ..Response::default()
     })
+}
+
+fn holds_step(b: &Branch<Shared<Step>>, id: u64) -> bool {
+    b.steps.iter().any(|s| s.id == Some(id)) || b.branches.iter().any(|x| holds_step(x, id))
 }
 
 pub(super) fn history_undo(

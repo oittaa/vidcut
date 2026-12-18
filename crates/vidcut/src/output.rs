@@ -4,6 +4,7 @@ use vidcut_commands::{Answer, Changes, Response};
 
 mod export;
 mod media;
+mod project;
 mod sound;
 mod subtitles;
 mod timeline;
@@ -43,6 +44,10 @@ pub fn print(method: &str, r: &Response, json: bool) {
         }
         Answer::Timeline(tl) => {
             timeline::print(method, r, tl);
+            return;
+        }
+        Answer::Project(proj) => {
+            project::print(method, r, proj);
             return;
         }
         Answer::Json(_) => {}
@@ -1780,7 +1785,7 @@ fn clip_line(c: &Value) -> String {
     )
 }
 
-fn rate(v: &Value) -> String {
+pub(super) fn rate(v: &Value) -> String {
     let text = v.as_str().unwrap_or_default();
     text.parse::<vidcut_project::time::Rational>()
         .map_or_else(|_| text.to_string(), |r| r.decimal())
@@ -1896,7 +1901,7 @@ fn key_line(s: &Value) -> String {
     }
 }
 
-fn flatten(prefix: &str, v: &Value, out: &mut Vec<String>) {
+pub(super) fn flatten(prefix: &str, v: &Value, out: &mut Vec<String>) {
     match v {
         Value::Object(m) => {
             for (k, v) in m {
@@ -1912,14 +1917,14 @@ fn flatten(prefix: &str, v: &Value, out: &mut Vec<String>) {
     }
 }
 
-fn number(v: f64) -> String {
+pub(super) fn number(v: f64) -> String {
     match v.fract() == 0.0 && v.abs() < 1e15 {
         true => format!("{}", v as i64),
         false => v.to_string(),
     }
 }
 
-fn size(bytes: u64) -> String {
+pub(super) fn size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["bytes", "kB", "MB", "GB", "TB"];
     let mut v = bytes as f64;
     let mut unit = 0;

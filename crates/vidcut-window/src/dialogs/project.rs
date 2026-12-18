@@ -871,12 +871,7 @@ impl Workspace {
             OpenOtio::Opening(f, ask) => match ask.take() {
                 None => Some(OpenOtio::Opening(f, ask)),
                 Some(Ok(r)) => {
-                    let warnings: Vec<String> = r.result.as_json()["warnings"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|w| w.as_str().map(String::from))
-                        .collect();
+                    let warnings = r.result.warning_messages().to_vec();
                     if !warnings.is_empty() {
                         self.export
                             .show_import_warnings(file_name(&f.otio), warnings);

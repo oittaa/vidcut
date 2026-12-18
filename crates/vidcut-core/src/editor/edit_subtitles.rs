@@ -19,7 +19,7 @@ pub(super) fn try_edit(
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
-    dry_run: bool,
+    _dry_run: bool,
 ) -> Option<Result<Value>> {
     let mut matched = true;
     let out = (|| -> Result<Value> {

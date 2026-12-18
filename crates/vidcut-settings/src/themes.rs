@@ -390,7 +390,7 @@ fn merge(base: &mut toml::Table, over: toml::Table) {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
     pub name: String,
     pub title: String,
