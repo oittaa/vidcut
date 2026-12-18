@@ -1,5 +1,5 @@
 use eframe::egui::{self, Align, Layout, Rect, RichText, vec2};
-use serde_json::{Value, json};
+use vidcut_commands::{ProjectCommand, Request, SoundCommand, StripRef};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Bus, FIRST_VCA, Project, Strip, TrackView, VCAS_MOST, VcaId};
 
@@ -74,41 +74,45 @@ pub(super) fn toggle_vca_command(
     sheet_id: &SheetId,
     strip: Strip,
     vca: VcaId,
-) -> Option<(&'static str, Value)> {
+) -> Option<Request> {
     let on = current_vca(p, sheet_id, strip) == Some(vca);
     let next = (!on).then_some(vca);
     if !can_assign_vca_strip(p, &strip, next) {
         return None;
     }
-    Some((
-        "vca.assign",
-        json!({ "strip": strip.place(p.tracks(sheet_id)), "vca": next }),
-    ))
+    Some(Request::Sound(SoundCommand::VcaAssign {
+        strip: StripRef::Id(strip),
+        vca: next,
+    }))
 }
 
-pub(super) fn unassign_all_vca_commands(p: &Project, sheet_id: &SheetId, id: VcaId) -> Vec<Value> {
+pub(super) fn unassign_all_vca_commands(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: VcaId,
+) -> Vec<Request> {
     let mut commands = Vec::new();
     for t in p.tracks(sheet_id).iter().filter(|t| t.has_sound()) {
         if t.vca == Some(id) {
-            commands.push(json!({
-                "method": "vca.assign",
-                "params": { "strip": t.place(), "vca": Value::Null },
+            commands.push(Request::Sound(SoundCommand::VcaAssign {
+                strip: t.id.into(),
+                vca: None,
             }));
         }
     }
     for b in p.buses().iter() {
         if b.vca == Some(id) {
-            commands.push(json!({
-                "method": "vca.assign",
-                "params": { "strip": b.id, "vca": Value::Null },
+            commands.push(Request::Sound(SoundCommand::VcaAssign {
+                strip: b.id.into(),
+                vca: None,
             }));
         }
     }
     for v in p.vcas() {
         if v.vca == Some(id) {
-            commands.push(json!({
-                "method": "vca.assign",
-                "params": { "strip": v.id, "vca": Value::Null },
+            commands.push(Request::Sound(SoundCommand::VcaAssign {
+                strip: v.id.into(),
+                vca: None,
             }));
         }
     }
@@ -216,8 +220,8 @@ impl Workspace {
         if !p.compound_path.is_empty() {
             return;
         }
-        let mut asked: Option<(&'static str, Value)> = None;
-        let mut batch: Option<(Vec<Value>, &'static str)> = None;
+        let mut asked: Option<Request> = None;
+        let mut batch: Option<(Vec<Request>, &'static str)> = None;
         let mut open = true;
         let mut done = false;
         dialog::window_of(ctx, "VCA Assign", &mut open, WIDTH, |ui| {
@@ -315,11 +319,14 @@ impl Workspace {
                 }
             });
         });
-        if let Some((method, params)) = asked {
-            self.send(method, params);
+        if let Some(req) = asked {
+            self.send_request(req);
         }
         if let Some((commands, label)) = batch {
-            self.send("apply", json!({ "commands": commands, "label": label }));
+            self.send_request(Request::Project(ProjectCommand::Apply {
+                commands,
+                label: Some(label.into()),
+            }));
         }
         if !open || done {
             return;
@@ -342,7 +349,8 @@ impl crate::sound::SoundUi {
 mod tests {
     use super::*;
     use crate::bridge;
-    use vidcut_project::model::{Settings, TrackKind, TrackSlot};
+    use serde_json::json;
+    use vidcut_project::model::{FIRST_BUS, Settings, TrackKind, TrackSlot};
 
     fn project() -> Project {
         let mut p = Project::new(Settings::default());
@@ -403,11 +411,17 @@ mod tests {
         let (v1, v2) = (vcas.next().unwrap(), vcas.next().unwrap());
         assert_eq!(
             toggle_vca_command(&p, &p.open_sheet(), Strip::Track(a1), v1),
-            Some(("vca.assign", json!({ "strip": "A1", "vca": Value::Null })))
+            Some(Request::Sound(SoundCommand::VcaAssign {
+                strip: a1.into(),
+                vca: None,
+            }))
         );
         assert_eq!(
             toggle_vca_command(&p, &p.open_sheet(), Strip::Bus(b2), v1),
-            Some(("vca.assign", json!({ "strip": "B2", "vca": "VCA1" })))
+            Some(Request::Sound(SoundCommand::VcaAssign {
+                strip: b2.into(),
+                vca: Some(v1),
+            }))
         );
         assert_eq!(
             toggle_vca_command(&p, &p.open_sheet(), Strip::Vca(v2), v1),
@@ -416,15 +430,22 @@ mod tests {
         assert_eq!(
             unassign_all_vca_commands(&p, &p.open_sheet(), v1),
             vec![
-                json!({ "method": "vca.assign", "params": { "strip": "A1", "vca": Value::Null } }),
-                json!({ "method": "vca.assign", "params": { "strip": "B1", "vca": Value::Null } }),
+                Request::Sound(SoundCommand::VcaAssign {
+                    strip: a1.into(),
+                    vca: None,
+                }),
+                Request::Sound(SoundCommand::VcaAssign {
+                    strip: FIRST_BUS.into(),
+                    vca: None,
+                }),
             ]
         );
         assert_eq!(
             unassign_all_vca_commands(&p, &p.open_sheet(), v2),
-            vec![
-                json!({ "method": "vca.assign", "params": { "strip": "VCA1", "vca": Value::Null } })
-            ]
+            vec![Request::Sound(SoundCommand::VcaAssign {
+                strip: v1.into(),
+                vca: None,
+            })]
         );
     }
 

@@ -5,15 +5,17 @@ use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use vidcut_base::lru::Lru;
-use vidcut_commands::{Page, ViewerMode};
+use vidcut_commands::{
+    BusSet, Page, ProjectCommand, Request, SendSet, SoundCommand, StripRef, TimelineCommand,
+    TrackSet, VcaSet, ViewerMode, WindowCommand,
+};
 use vidcut_project::automation::Param;
 pub(crate) use vidcut_project::fader::{FADER_TRAVEL, fader_db, fader_px};
 use vidcut_project::model::{
     Bus, BusId, BusOrTrack, BusSend, EffectsOrder, MediaId, Project, SENDS_MOST,
-    Strip as MixerStrip, StripStage, TrackFormat, TrackId, TrackOrVca, TrackView, Tracks, Vca,
-    VcaId, VcaLevel,
+    Strip as MixerStrip, StripStage, TrackFormat, TrackId, TrackOrVca, TrackView, Vca, VcaId,
+    VcaLevel,
 };
 
 use super::bus_sends::{SendOwner, can_add_send_target, send_add_commands, send_menu_bus_rows};
@@ -53,11 +55,9 @@ impl MixerOptions {
     pub(super) fn save(&self) {
         if let Some(dir) = mixer_options_path().parent()
             && std::fs::create_dir_all(dir).is_ok()
+            && let Ok(bytes) = serde_json::to_vec(self)
         {
-            let _ = vidcut_system::temp::write(
-                &mixer_options_path(),
-                json!(self).to_string().as_bytes(),
-            );
+            let _ = vidcut_system::temp::write(&mixer_options_path(), &bytes);
         }
     }
 }
@@ -342,16 +342,17 @@ impl Workspace {
         }
         let keys = r.ctx.input(|i| i.modifiers);
         if keys.command && keys.shift {
-            self.send(
-                "track.set",
-                json!({ "track": t.place(), "solo_safe": !t.solo_safe }),
-            );
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                solo_safe: Some(!t.solo_safe),
+                ..TrackSet::new(t.id.into())
+            })));
         } else {
             let exclusive = self.timeline.options().exclusive_solo;
-            self.send(
-                "track.set",
-                json!({ "track": t.place(), "solo": !t.solo, "exclusive": exclusive }),
-            );
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                solo: Some(!t.solo),
+                exclusive,
+                ..TrackSet::new(t.id.into())
+            })));
         }
     }
 }
@@ -513,7 +514,6 @@ impl Workspace {
         t: TrackView<'_>,
         above: f64,
     ) -> egui::Response {
-        let place = t.place();
         let key = DragKey::Track(t.id);
         let shown = shown_fader(t.volume_db, above);
         let mut value = self
@@ -538,17 +538,20 @@ impl Workspace {
         let value = (value * 10.0).round() / 10.0;
         if r.changed() && r.dragged() {
             if self.sound.mixer.dragging.get(&key) != Some(&value) {
-                self.send(
-                    "mixer.preview",
-                    json!({ "strip": &place, "volume_db": value }),
-                );
+                self.send_request(Request::Sound(SoundCommand::MixerPreview {
+                    strip: t.id.into(),
+                    volume_db: value,
+                }));
             }
             self.sound.mixer.dragging.insert(key.clone(), value);
         } else if r.changed() {
             self.sound.mixer.dragging.remove(&key);
             if value != shown {
                 let own = own_fader(value, above);
-                self.send("track.set", json!({ "track": &place, "volume_db": own }));
+                self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                    volume_db: Some(own),
+                    ..TrackSet::new(t.id.into())
+                })));
             }
         }
         if r.drag_stopped()
@@ -556,7 +559,10 @@ impl Workspace {
             && v != shown
         {
             let own = own_fader(v, above);
-            self.send("track.set", json!({ "track": &place, "volume_db": own }));
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                volume_db: Some(own),
+                ..TrackSet::new(t.id.into())
+            })));
         }
         r
     }
@@ -592,17 +598,20 @@ impl Workspace {
         let value = (value * 10.0).round() / 10.0;
         if r.changed() && r.dragged() {
             if self.sound.mixer.dragging.get(&key) != Some(&value) {
-                self.send(
-                    "mixer.preview",
-                    json!({ "strip": v.id, "volume_db": value }),
-                );
+                self.send_request(Request::Sound(SoundCommand::MixerPreview {
+                    strip: v.id.into(),
+                    volume_db: value,
+                }));
             }
             self.sound.mixer.dragging.insert(key.clone(), value);
         } else if r.changed() {
             self.sound.mixer.dragging.remove(&key);
             if value != shown {
                 let own = own_fader(value, above);
-                self.send("vca.set", json!({ "vca": v.id, "volume_db": own }));
+                self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                    volume_db: Some(own),
+                    ..VcaSet::new(v.id)
+                })));
             }
         }
         if r.drag_stopped()
@@ -610,7 +619,10 @@ impl Workspace {
             && val != shown
         {
             let own = own_fader(val, above);
-            self.send("vca.set", json!({ "vca": v.id, "volume_db": own }));
+            self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                volume_db: Some(own),
+                ..VcaSet::new(v.id)
+            })));
         }
         r
     }
@@ -824,10 +836,10 @@ impl Workspace {
                     let arm = RichText::new("Arm").small();
                     if ui.selectable_label(t.automation_armed, arm).clicked() {
                         let armed = !t.automation_armed;
-                        self.send(
-                            "track.set",
-                            json!({ "track": &place, "automation_armed": armed }),
-                        );
+                        self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                            automation_armed: Some(armed),
+                            ..TrackSet::new(t.id.into())
+                        })));
                     }
                 }
             });
@@ -842,7 +854,7 @@ impl Workspace {
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
                 self.channel_bars(ui, level, &held, bars, "track meter");
-                let f = Fader::Track(t.id, &place);
+                let f = Fader::Track(t.id);
                 let shown = rec_fader.as_ref().and_then(|r| r.value).or(fader_auto);
                 let held = shown.is_some() || (pass.is_some() && rec_fader.is_some());
                 let own = shown.unwrap_or(t.volume_db);
@@ -887,7 +899,12 @@ impl Workspace {
                     }
                     (None, None) => {
                         if ui.selectable_label(t.muted || vca.muted, "M").clicked() {
-                            self.send("track.set", json!({ "track": &place, "muted": !t.muted }));
+                            self.send_request(Request::Timeline(TimelineCommand::TrackSet(
+                                TrackSet {
+                                    muted: Some(!t.muted),
+                                    ..TrackSet::new(t.id.into())
+                                },
+                            )));
                         }
                     }
                 }
@@ -907,7 +924,7 @@ impl Workspace {
             {
                 let _ = self.open_path_settings(t.id);
             }
-            self.effects_order_row(ui, Fader::Track(t.id, &place), t.effects_order);
+            self.effects_order_row(ui, Fader::Track(t.id), t.effects_order);
             for stage in t.effects_order.stages() {
                 match stage {
                     StripStage::Fx => self.inserts_row(ui, t),
@@ -926,7 +943,7 @@ impl Workspace {
                     .recording
                     .hold(src, &rec_id, Param::Pan, now, dragged);
             }
-            self.outputs_row(ui, p, Fader::Track(t.id, &place), &t.outputs);
+            self.outputs_row(ui, p, Fader::Track(t.id), &t.outputs);
             if self.sound.mixer.options.vca {
                 self.vca_row(ui, p, sheet_id, &strip_id, t.vca);
             }
@@ -1012,15 +1029,14 @@ impl Workspace {
         if knob.double_clicked() {
             self.sound.mixer.dragging.remove(&key);
             if current != 0.0 {
-                self.send(
-                    f.method(),
-                    f.params("volume_db", json!(own_fader(0.0, above))),
-                );
+                self.send_request(f.volume_request(own_fader(0.0, above)));
             }
         } else if m.dragged() || m.changed() {
             if m.dragged() && self.sound.mixer.dragging.get(&key) != Some(&value) {
-                let strip = json!({ "strip": f.strip_json(), "volume_db": value });
-                self.send("mixer.preview", strip);
+                self.send_request(Request::Sound(SoundCommand::MixerPreview {
+                    strip: f.strip_ref(),
+                    volume_db: value,
+                }));
             }
             self.sound.mixer.dragging.insert(key.clone(), value);
         }
@@ -1028,10 +1044,7 @@ impl Workspace {
             && let Some(v) = self.sound.mixer.dragging.remove(&key)
             && v != current
         {
-            self.send(
-                f.method(),
-                f.params("volume_db", json!(own_fader(v, above))),
-            );
+            self.send_request(f.volume_request(own_fader(v, above)));
         }
         (value, r.rect, None)
     }
@@ -1093,7 +1106,10 @@ impl Workspace {
             let (value, fader, _) = row.inner;
             fader_number(ui, number, fader, value, None);
             if ui.selectable_label(b.muted || vca.muted, "M").clicked() {
-                self.send("bus.set", json!({ "bus": b.id, "muted": !b.muted }));
+                self.send_request(Request::Sound(SoundCommand::BusSet(BusSet {
+                    muted: Some(!b.muted),
+                    ..BusSet::new(b.id)
+                })));
             }
             ui.label(dim(b.format.title()));
             self.effects_order_row(ui, Fader::Bus(b.id), b.effects_order);
@@ -1134,8 +1150,9 @@ impl Workspace {
         .on_hover_text("Effects Order");
         if let Some(order) = chosen
             && order != current
+            && let Some(req) = f.effects_order_request(order)
         {
-            self.send(f.method(), f.params("effects_order", json!(order)));
+            self.send_request(req);
         }
     }
 
@@ -1188,7 +1205,10 @@ impl Workspace {
                     let arm = RichText::new("Arm").small();
                     if ui.selectable_label(v.automation_armed, arm).clicked() {
                         let armed = !v.automation_armed;
-                        self.send("vca.set", json!({ "vca": v.id, "automation_armed": armed }));
+                        self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                            automation_armed: Some(armed),
+                            ..VcaSet::new(v.id)
+                        })));
                     }
                 }
             });
@@ -1245,7 +1265,10 @@ impl Workspace {
                     }
                     (None, None) => {
                         if ui.selectable_label(v.muted || above.muted, "M").clicked() {
-                            self.send("vca.set", json!({ "vca": v.id, "muted": !v.muted }));
+                            self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                                muted: Some(!v.muted),
+                                ..VcaSet::new(v.id)
+                            })));
                         }
                     }
                 }
@@ -1256,7 +1279,10 @@ impl Workspace {
                     false => egui::Button::selectable(false, text),
                 };
                 if ui.add(solo).clicked() {
-                    self.send("vca.set", json!({ "vca": v.id, "solo": !v.solo }));
+                    self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                        solo: Some(!v.solo),
+                        ..VcaSet::new(v.id)
+                    })));
                 }
             });
             if self.sound.mixer.options.vca {
@@ -1300,8 +1326,8 @@ impl Workspace {
                 alt,
                 ctrl_alt,
             );
-            if let Some((method, params)) = vca_assign_command(p.tracks(sheet_id), &targets, vca) {
-                self.send(method, params);
+            if let Some(req) = vca_assign_command(&targets, vca) {
+                self.send_request(req);
             }
         }
     }
@@ -1345,8 +1371,10 @@ impl Workspace {
             .response
             .on_hover_text("Bus Outputs");
         });
-        if let Some(outputs) = chosen {
-            self.send(f.method(), f.params("outputs", json!(outputs)));
+        if let Some(outputs) = chosen
+            && let Some(req) = f.outputs_request(outputs)
+        {
+            self.send_request(req);
         }
     }
 
@@ -1364,7 +1392,7 @@ impl Workspace {
             return;
         };
         let buses = p.buses();
-        let mut asked: Option<(&str, Value)> = None;
+        let mut asked: Option<Request> = None;
         let mut open_sends = false;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -1453,7 +1481,7 @@ impl Workspace {
                                         room,
                                     )
                                 {
-                                    asked = send_add_commands(&owner.place, &chosen);
+                                    asked = send_add_commands(owner.track_ref(), &chosen);
                                     ui.close();
                                 }
                             }
@@ -1487,8 +1515,8 @@ impl Workspace {
         if open_sends {
             let _ = self.open_bus_sends(owner.id);
         }
-        if let Some((method, params)) = asked {
-            self.send(method, params);
+        if let Some(req) = asked {
+            self.send_request(req);
         }
     }
 
@@ -1550,7 +1578,9 @@ impl Workspace {
             egui::Button::selectable(muted, if muted { "🔇" } else { "🔊" }).small(),
         );
         if r.clicked() {
-            self.send("player.mute", json!({ "mute": !muted }));
+            self.send_request(Request::Window(WindowCommand::PlayerMute {
+                mute: Some(!muted),
+            }));
         }
         let playing = self.snap.active().playing;
         if self.sound.meters_live(&level, playing) {
@@ -1560,45 +1590,72 @@ impl Workspace {
 }
 
 #[derive(Clone, Copy)]
-enum Fader<'a> {
-    Track(TrackId, &'a str),
+enum Fader {
+    Track(TrackId),
     Bus(BusId),
     Vca(VcaId),
 }
 
-impl Fader<'_> {
+impl Fader {
     fn drag_key(&self) -> DragKey {
         match *self {
-            Self::Track(id, _) => DragKey::Track(id),
+            Self::Track(id) => DragKey::Track(id),
             Self::Bus(id) => DragKey::Bus(id),
             Self::Vca(id) => DragKey::Vca(id),
         }
     }
 
-    fn strip_json(&self) -> Value {
+    fn strip_ref(&self) -> StripRef {
         match *self {
-            Self::Track(_, place) => json!(place),
-            Self::Bus(id) => json!(id),
-            Self::Vca(id) => json!(id),
+            Self::Track(id) => id.into(),
+            Self::Bus(id) => id.into(),
+            Self::Vca(id) => id.into(),
         }
     }
 
-    fn method(&self) -> &'static str {
-        match self {
-            Self::Track(..) => "track.set",
-            Self::Bus(_) => "bus.set",
-            Self::Vca(_) => "vca.set",
+    fn volume_request(&self, volume_db: f64) -> Request {
+        match *self {
+            Self::Track(id) => Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                volume_db: Some(volume_db),
+                ..TrackSet::new(id.into())
+            })),
+            Self::Bus(id) => Request::Sound(SoundCommand::BusSet(BusSet {
+                volume_db: Some(volume_db),
+                ..BusSet::new(id)
+            })),
+            Self::Vca(id) => Request::Sound(SoundCommand::VcaSet(VcaSet {
+                volume_db: Some(volume_db),
+                ..VcaSet::new(id)
+            })),
         }
     }
 
-    fn params(&self, key: &str, value: serde_json::Value) -> serde_json::Value {
-        let mut params = match *self {
-            Self::Track(_, place) => json!({ "track": place }),
-            Self::Bus(id) => json!({ "bus": id }),
-            Self::Vca(id) => json!({ "vca": id }),
-        };
-        params[key] = value;
-        params
+    fn effects_order_request(&self, order: EffectsOrder) -> Option<Request> {
+        match *self {
+            Self::Track(id) => Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                effects_order: Some(order),
+                ..TrackSet::new(id.into())
+            }))),
+            Self::Bus(id) => Some(Request::Sound(SoundCommand::BusSet(BusSet {
+                effects_order: Some(order),
+                ..BusSet::new(id)
+            }))),
+            Self::Vca(_) => None,
+        }
+    }
+
+    fn outputs_request(&self, outputs: Vec<BusId>) -> Option<Request> {
+        match *self {
+            Self::Track(id) => Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                outputs: Some(outputs),
+                ..TrackSet::new(id.into())
+            }))),
+            Self::Bus(id) => Some(Request::Sound(SoundCommand::BusSet(BusSet {
+                outputs: Some(outputs),
+                ..BusSet::new(id)
+            }))),
+            Self::Vca(_) => None,
+        }
     }
 }
 
@@ -1701,32 +1758,31 @@ pub(super) fn vca_assign_targets(
     out
 }
 
-pub(super) fn vca_assign_command(
-    tracks: &Tracks,
-    targets: &[MixerStrip],
-    target: Option<VcaId>,
-) -> Option<(&'static str, Value)> {
+pub(super) fn vca_assign_command(targets: &[MixerStrip], target: Option<VcaId>) -> Option<Request> {
     match targets {
         [] => None,
-        [one] => Some((
-            "vca.assign",
-            json!({ "strip": one.place(tracks), "vca": target }),
-        )),
+        [one] => Some(Request::Sound(SoundCommand::VcaAssign {
+            strip: StripRef::Id(*one),
+            vca: target,
+        })),
         many => {
             let label = match target {
                 Some(vca) => format!("Assign to {}", vca.name()),
                 None => "Unassign VCA".into(),
             };
-            let commands: Vec<Value> = many
+            let commands = many
                 .iter()
-                .map(|id| {
-                    json!({
-                        "method": "vca.assign",
-                        "params": { "strip": id.place(tracks), "vca": target },
+                .map(|&strip| {
+                    Request::Sound(SoundCommand::VcaAssign {
+                        strip: StripRef::Id(strip),
+                        vca: target,
                     })
                 })
                 .collect();
-            Some(("apply", json!({ "commands": commands, "label": label })))
+            Some(Request::Project(ProjectCommand::Apply {
+                commands,
+                label: Some(label),
+            }))
         }
     }
 }
@@ -1911,20 +1967,26 @@ impl crate::sound::SoundUi {
         owner: &SendOwner,
         s: &BusSend,
         open_sends: &mut bool,
-    ) -> Option<(&'static str, Value)> {
+    ) -> Option<Request> {
         let target = s.primary();
-        let mut params = json!({ "track": owner.place, "bus": target });
-        let mut changed = |key: &str, value: Value| {
-            params[key] = value;
-            Some(("send.set", params.clone()))
-        };
+        let track = owner.track_ref();
         let mut asked = None;
         let (mut mute, mut pre) = (s.mute, s.pre);
-        if ui.checkbox(&mut mute, "Mute").clicked() {
-            asked = changed("mute", json!(mute));
+        if ui.checkbox(&mut mute, "Mute").clicked()
+            && let Some(bus) = target
+        {
+            asked = Some(Request::Sound(SoundCommand::SendSet(SendSet {
+                mute: Some(mute),
+                ..SendSet::new(track.clone(), bus)
+            })));
         }
-        if ui.checkbox(&mut pre, "Pre").clicked() {
-            asked = changed("pre", json!(pre));
+        if ui.checkbox(&mut pre, "Pre").clicked()
+            && let Some(bus) = target
+        {
+            asked = Some(Request::Sound(SoundCommand::SendSet(SendSet {
+                pre: Some(pre),
+                ..SendSet::new(track.clone(), bus)
+            })));
         }
         let level = Field {
             label: "Level",
@@ -1935,8 +1997,13 @@ impl crate::sound::SoundUi {
             text: send_text,
             typed: send_level,
         };
-        if let Some(v) = self.send_value(ui, level) {
-            asked = changed("level_db", json!((v * 10.0).round() / 10.0));
+        if let Some(v) = self.send_value(ui, level)
+            && let Some(bus) = target
+        {
+            asked = Some(Request::Sound(SoundCommand::SendSet(SendSet {
+                level_db: Some((v * 10.0).round() / 10.0),
+                ..SendSet::new(track.clone(), bus)
+            })));
         }
         let pan = Field {
             label: "Pan",
@@ -1947,8 +2014,13 @@ impl crate::sound::SoundUi {
             text: super::track_pan::pan_text,
             typed: super::track_pan::typed_pan,
         };
-        if let Some(v) = self.send_value(ui, pan) {
-            asked = changed("pan", json!(v.round()));
+        if let Some(v) = self.send_value(ui, pan)
+            && let Some(bus) = target
+        {
+            asked = Some(Request::Sound(SoundCommand::SendSet(SendSet {
+                pan: Some(v.round()),
+                ..SendSet::new(track.clone(), bus)
+            })));
         }
         ui.separator();
         if ui.button("Bus Sends…").clicked() {
@@ -1957,10 +2029,13 @@ impl crate::sound::SoundUi {
         }
         if ui.button("Remove Bus Send").clicked() {
             ui.close();
-            asked = Some((
-                "send.remove",
-                json!({ "track": owner.place, "bus": target }),
-            ));
+            if let Some(bus) = target {
+                asked = Some(Request::Sound(SoundCommand::SendRemove {
+                    track,
+                    bus,
+                    only: false,
+                }));
+            }
         }
         ui.separator();
         for (label, current) in send_menu_bus_rows(buses, &s.buses) {
@@ -2006,6 +2081,7 @@ impl crate::sound::SoundUi {
 mod tests {
     use super::*;
     use crate::bridge;
+    use serde_json::json;
 
     #[test]
     fn channels_map_onto_the_project() {
@@ -2128,16 +2204,22 @@ mod tests {
         let plain = vca_assign_targets(&p, &sheet, &a2, &[], v1, false, false);
         assert_eq!(plain, vec![a2]);
         assert_eq!(
-            vca_assign_command(p.tracks(&sheet), &plain, v1),
-            Some(("vca.assign", json!({ "strip": "A2", "vca": "VCA1" })))
+            vca_assign_command(&plain, v1),
+            Some(Request::Sound(SoundCommand::VcaAssign {
+                strip: StripRef::Id(a2),
+                vca: v1,
+            }))
         );
 
         let selected = vec![a2, b2];
         let alt = vca_assign_targets(&p, &sheet, &a1, &selected, v1, true, false);
         assert_eq!(alt, vec![a2, b2]);
-        let (method, params) = vca_assign_command(p.tracks(&sheet), &alt, v1).unwrap();
-        assert_eq!(method, "apply");
-        assert_eq!(params["commands"].as_array().unwrap().len(), 2);
+        let Request::Project(ProjectCommand::Apply { commands, .. }) =
+            vca_assign_command(&alt, v1).unwrap()
+        else {
+            panic!("expected apply");
+        };
+        assert_eq!(commands.len(), 2);
 
         let fallback = vca_assign_targets(&p, &sheet, &a2, &[], v1, true, false);
         assert_eq!(fallback, vec![a2]);

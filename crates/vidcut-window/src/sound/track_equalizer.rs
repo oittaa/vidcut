@@ -2,11 +2,12 @@ use std::time::Instant;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Sense, Shape, Stroke, vec2};
-use serde_json::{Value, json};
+use vidcut_commands::{Request, TimelineCommand, TrackSet};
 use vidcut_project::equalizer::track::{
     self, GAIN, Q, SLOPES, TYPES, kinds, label_of, takes_q, takes_slope,
 };
 use vidcut_project::model::{EqKind, Project, TrackEqualizer, TrackId, TrackView};
+use vidcut_project::sound_sets::TrackEqualizerSet;
 
 use super::compressor::value_row_if;
 use super::equalizer::{
@@ -27,36 +28,31 @@ pub(super) struct TrackEqualizerUi {
     draft: Option<Draft<TrackEqualizer, TrackId>>,
 }
 
-pub(super) fn full_track(eq: &TrackEqualizer) -> Value {
-    json!({
-        "on": eq.on,
-        "type": eq.r#type,
-        "hi_pass_slope": eq.hi_pass_slope,
-        "lo_pass_slope": eq.lo_pass_slope,
-        "gain_db": eq.gain_db,
-        "bands": full_bands(&eq.bands),
-    })
+pub(super) fn full_track(eq: &TrackEqualizer) -> TrackEqualizerSet {
+    TrackEqualizerSet {
+        on: Some(eq.on),
+        r#type: Some(eq.r#type),
+        hi_pass_slope: Some(eq.hi_pass_slope),
+        lo_pass_slope: Some(eq.lo_pass_slope),
+        gain_db: Some(eq.gain_db),
+        bands: full_bands(&eq.bands),
+        ..TrackEqualizerSet::default()
+    }
 }
 
-pub(super) fn change(from: &TrackEqualizer, to: &TrackEqualizer) -> Option<Value> {
-    let bands = band_changes(&from.bands, &to.bands);
-    let mut set = json!({ "on": to.on });
-    if from.r#type != to.r#type {
-        set["type"] = json!(to.r#type);
+pub(super) fn change(from: &TrackEqualizer, to: &TrackEqualizer) -> Option<TrackEqualizerSet> {
+    if from == to {
+        return None;
     }
-    if from.hi_pass_slope != to.hi_pass_slope {
-        set["hi_pass_slope"] = json!(to.hi_pass_slope);
-    }
-    if from.lo_pass_slope != to.lo_pass_slope {
-        set["lo_pass_slope"] = json!(to.lo_pass_slope);
-    }
-    if !bands.is_empty() {
-        set["bands"] = json!(bands);
-    }
-    if from.gain_db != to.gain_db {
-        set["gain_db"] = json!(to.gain_db);
-    }
-    (from != to).then_some(set)
+    Some(TrackEqualizerSet {
+        on: Some(to.on),
+        r#type: (from.r#type != to.r#type).then_some(to.r#type),
+        hi_pass_slope: (from.hi_pass_slope != to.hi_pass_slope).then_some(to.hi_pass_slope),
+        lo_pass_slope: (from.lo_pass_slope != to.lo_pass_slope).then_some(to.lo_pass_slope),
+        gain_db: (from.gain_db != to.gain_db).then_some(to.gain_db),
+        bands: band_changes(&from.bands, &to.bands),
+        ..TrackEqualizerSet::default()
+    })
 }
 
 fn slope_menu(ui: &mut egui::Ui, i: usize, slope: &mut u32) {
@@ -159,17 +155,20 @@ impl Workspace {
                     .as_ref()
                     .map(|c| c.for_track(&eq))
             {
-                self.send(
-                    "track.set",
-                    json!({ "track": t.place(), "equalizer": full_track(&target) }),
-                );
+                self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                    equalizer: Some(Some(full_track(&target))),
+                    ..TrackSet::new(t.id.into())
+                })));
             } else if r.double_clicked() {
                 let _ = self.open_track_equalizer(t.id);
             } else if r.clicked() {
-                self.send(
-                    "track.set",
-                    json!({ "track": t.place(), "equalizer": { "on": !eq.on } }),
-                );
+                self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                    equalizer: Some(Some(TrackEqualizerSet {
+                        on: Some(!eq.on),
+                        ..TrackEqualizerSet::default()
+                    })),
+                    ..TrackSet::new(t.id.into())
+                })));
             }
         });
     }
@@ -195,8 +194,7 @@ impl Workspace {
             .as_ref()
             .map_or_else(|| stored.clone(), |d| d.to.clone());
         let mut eq = shown.clone();
-        let place = t.place();
-        let name = t.name.clone().unwrap_or_else(|| place.clone());
+        let name = t.name.clone().unwrap_or_else(|| t.place());
         let rate = p.settings.sample_rate;
         let mut open = true;
         let (mut held, mut reset, mut close, mut copy, mut paste) =
@@ -288,20 +286,26 @@ impl Workspace {
                 .as_ref()
                 .map(|c| c.for_track(&shown))
         {
-            self.send(
-                "track.set",
-                json!({ "track": place, "equalizer": full_track(&target) }),
-            );
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                equalizer: Some(Some(full_track(&target))),
+                ..TrackSet::new(id.into())
+            })));
             Some(draft_of(stored, target, now))
         } else if reset {
-            self.send("track.set", json!({ "track": place, "equalizer": null }));
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                equalizer: Some(None),
+                ..TrackSet::new(id.into())
+            })));
             Some(draft_of(stored, track::usual(), now))
         } else if held {
             Some(draft_of(stored, eq, None))
         } else if eq != shown || draft.as_ref().is_some_and(|d| d.since.is_none()) {
             match change(&stored, &eq) {
                 Some(set) => {
-                    self.send("track.set", json!({ "track": place, "equalizer": set }));
+                    self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                        equalizer: Some(Some(set)),
+                        ..TrackSet::new(id.into())
+                    })));
                     Some(draft_of(stored, eq, now))
                 }
                 None => None,

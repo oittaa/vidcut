@@ -1,5 +1,5 @@
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
-use serde_json::json;
+use vidcut_commands::{Request, SoundCommand};
 use vidcut_project::loudness::{INTEGRATED_TOLERANCE, Reading, SHORT_LIMIT, TARGET};
 use vidcut_project::model::LoudnessScale;
 
@@ -144,7 +144,10 @@ impl Workspace {
                 ui.menu_button(egui_phosphor::regular::DOTS_THREE, |ui| {
                     let mut on = absolute;
                     if ui.checkbox(&mut on, "Absolute Scale").changed() {
-                        self.send("loudness.set", json!({ "absolute": on }));
+                        self.send_request(Request::Sound(SoundCommand::LoudnessSet {
+                            running: None,
+                            absolute: Some(on),
+                        }));
                         ui.close();
                     }
                 });
@@ -208,10 +211,13 @@ impl Workspace {
     fn loudness_buttons(&mut self, ui: &mut egui::Ui, reading: &Reading) {
         if ui.button(button_text(reading)).clicked() {
             let running = !reading.running;
-            self.send("loudness.set", json!({ "running": running }));
+            self.send_request(Request::Sound(SoundCommand::LoudnessSet {
+                running: Some(running),
+                absolute: None,
+            }));
         }
         if ui.button("Reset").clicked() {
-            self.send("loudness.reset", json!({}));
+            self.send_request(Request::Sound(SoundCommand::LoudnessReset {}));
         }
     }
 }

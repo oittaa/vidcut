@@ -6,15 +6,18 @@ use eframe::egui::{
     pos2, vec2,
 };
 use egui_phosphor::regular::{PLUS, X};
-use serde::Serialize;
-use serde_json::{Value, json};
+use vidcut_commands::{BusSet, Request, SoundCommand, TimelineCommand, TrackOrBusRef, TrackSet};
 use vidcut_project::compressor::{HOLD_MS, RELEASE_MS};
 use vidcut_project::dynamics::{
     self, EXPANDER_ATTACK_MS, EXPANDER_RATIO, EXPANDER_THRESHOLD_DB, LIMITER_ATTACK_MS,
     LIMITER_THRESHOLD_DB, MAKEUP_DB, RANGE_DB, steady_db_kind,
 };
 use vidcut_project::model::{
-    Bus, BusOrTrack, Project, Sidechain, TrackDynamics, TrackFormat, TrackView, Tracks,
+    Bus, BusOrTrack, Compressor, Expander, Limiter, Project, Sidechain, TrackDynamics, TrackFormat,
+    TrackView,
+};
+use vidcut_project::sound_sets::{
+    CompressorSet, ExpanderSet, LimiterSet, SidechainSet, TrackDynamicsSet,
 };
 use vidcut_settings::dynamics::{self as dynamics_presets, DynamicsUserPreset};
 
@@ -48,37 +51,61 @@ struct MeterView {
     sidechain: f32,
 }
 
-fn fields(from: &impl Serialize, to: &impl Serialize) -> Option<Value> {
-    let (Value::Object(from), Value::Object(to)) = (json!(from), json!(to)) else {
-        return None;
-    };
-    let set: serde_json::Map<String, Value> = to
-        .into_iter()
-        .filter(|(k, v)| from.get(k) != Some(v))
-        .collect();
-    (!set.is_empty()).then_some(Value::Object(set))
+fn expander_change(from: &Expander, to: &Expander) -> Option<ExpanderSet> {
+    (from != to).then(|| ExpanderSet {
+        on: (from.on != to.on).then_some(to.on),
+        gate: (from.gate != to.gate).then_some(to.gate),
+        threshold_db: (from.threshold_db != to.threshold_db).then_some(to.threshold_db),
+        range_db: (from.range_db != to.range_db).then_some(to.range_db),
+        ratio: (from.ratio != to.ratio).then_some(to.ratio),
+        attack_ms: (from.attack_ms != to.attack_ms).then_some(to.attack_ms),
+        hold_ms: (from.hold_ms != to.hold_ms).then_some(to.hold_ms),
+        release_ms: (from.release_ms != to.release_ms).then_some(to.release_ms),
+    })
 }
 
-fn change(from: &TrackDynamics, to: &TrackDynamics, tracks: &Tracks, bus: bool) -> Option<Value> {
-    let mut set = json!({ "on": to.on });
-    if !bus && let Some(changed) = fields(&from.expander, &to.expander) {
-        set["expander"] = changed;
+fn compressor_change(from: &Compressor, to: &Compressor) -> Option<CompressorSet> {
+    (from != to).then(|| CompressorSet {
+        on: (from.on != to.on).then_some(to.on),
+        threshold_db: (from.threshold_db != to.threshold_db).then_some(to.threshold_db),
+        ratio: (from.ratio != to.ratio).then_some(to.ratio),
+        knee: (from.knee != to.knee).then_some(to.knee),
+        mix: (from.mix != to.mix).then_some(to.mix),
+        attack_ms: (from.attack_ms != to.attack_ms).then_some(to.attack_ms),
+        hold_ms: (from.hold_ms != to.hold_ms).then_some(to.hold_ms),
+        release_ms: (from.release_ms != to.release_ms).then_some(to.release_ms),
+        makeup_db: None,
+    })
+}
+
+fn limiter_change(from: &Limiter, to: &Limiter) -> Option<LimiterSet> {
+    (from != to).then(|| LimiterSet {
+        on: (from.on != to.on).then_some(to.on),
+        threshold_db: (from.threshold_db != to.threshold_db).then_some(to.threshold_db),
+        attack_ms: (from.attack_ms != to.attack_ms).then_some(to.attack_ms),
+        hold_ms: (from.hold_ms != to.hold_ms).then_some(to.hold_ms),
+        release_ms: (from.release_ms != to.release_ms).then_some(to.release_ms),
+    })
+}
+
+fn change(from: &TrackDynamics, to: &TrackDynamics, bus: bool) -> Option<TrackDynamicsSet> {
+    if from == to {
+        return None;
     }
-    if let Some(changed) = fields(&from.compressor, &to.compressor) {
-        set["compressor"] = changed;
-    }
-    if let Some(changed) = fields(&from.limiter, &to.limiter) {
-        set["limiter"] = changed;
-    }
-    if from.makeup_db != to.makeup_db {
-        set["makeup_db"] = json!(to.makeup_db);
-    }
-    if from.sidechain != to.sidechain {
-        let c = &to.sidechain;
-        let source = c.source.map(|s| s.place(tracks));
-        set["sidechain"] = json!({ "on": c.on, "source": source });
-    }
-    (from != to).then_some(set)
+    Some(TrackDynamicsSet {
+        on: Some(to.on),
+        expander: (!bus)
+            .then(|| expander_change(&from.expander, &to.expander))
+            .flatten(),
+        compressor: compressor_change(&from.compressor, &to.compressor),
+        limiter: limiter_change(&from.limiter, &to.limiter),
+        makeup_db: (from.makeup_db != to.makeup_db).then_some(to.makeup_db),
+        sidechain: (from.sidechain != to.sidechain).then(|| SidechainSet {
+            on: Some(to.sidechain.on),
+            source: Some(to.sidechain.source.map(TrackOrBusRef::Id)),
+        }),
+        ..TrackDynamicsSet::default()
+    })
 }
 
 fn plot<S>(ui: &egui::Ui, rect: Rect, d: &TrackDynamics<S>, bus: bool) {
@@ -471,13 +498,13 @@ fn stored(
     p: &Project,
     sheet_id: &SheetId,
     id: BusOrTrack,
-) -> Option<(TrackDynamics, String, String, bool)> {
+) -> Option<(TrackDynamics, String, bool)> {
     match id {
         BusOrTrack::Bus(bus) => {
             let b = p.bus(bus)?;
             let mut d = b.dynamics.unwrap_or_else(dynamics::first);
             d.expander.on = false;
-            Some((d, b.id.to_string(), b.name, true))
+            Some((d, b.name, true))
         }
         BusOrTrack::Track(tid) => {
             p.tracks(sheet_id)
@@ -487,7 +514,6 @@ fn stored(
                     let place = t.place();
                     (
                         t.dynamics.clone().unwrap_or_else(dynamics::first),
-                        place.clone(),
                         t.name.clone().unwrap_or(place),
                         false,
                     )
@@ -570,10 +596,13 @@ impl Workspace {
             if r.double_clicked() {
                 let _ = self.open_track_dynamics(BusOrTrack::Track(t.id));
             } else if r.clicked() {
-                self.send(
-                    "track.set",
-                    json!({ "track": t.place(), "dynamics": { "on": !d.on } }),
-                );
+                self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                    dynamics: Some(Some(Box::new(TrackDynamicsSet {
+                        on: Some(!d.on),
+                        ..TrackDynamicsSet::default()
+                    }))),
+                    ..TrackSet::new(t.id.into())
+                })));
             }
         });
     }
@@ -589,10 +618,13 @@ impl Workspace {
             if r.double_clicked() {
                 let _ = self.open_track_dynamics(BusOrTrack::Bus(b.id));
             } else if r.clicked() {
-                self.send(
-                    "bus.set",
-                    json!({ "bus": b.id, "dynamics": { "on": !d.on } }),
-                );
+                self.send_request(Request::Sound(SoundCommand::BusSet(BusSet {
+                    dynamics: Some(Some(Box::new(TrackDynamicsSet {
+                        on: Some(!d.on),
+                        ..TrackDynamicsSet::default()
+                    }))),
+                    ..BusSet::new(b.id)
+                })));
             }
         });
     }
@@ -642,7 +674,7 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some((stored, place, name, bus)) = stored(&p, sheet_id, id) else {
+        let Some((stored, name, bus)) = stored(&p, sheet_id, id) else {
             self.sound.track_dynamics = TrackDynamicsUi::default();
             return;
         };
@@ -768,13 +800,19 @@ impl Workspace {
                 self.sound.track_dynamics.confirm_replace = Some((replace_name, snap));
             }
         }
-        let tracks = p.tracks(sheet_id);
-        let send_dynamics = |ws: &mut Workspace, set: Value| {
-            if bus {
-                ws.send("bus.set", json!({ "bus": place, "dynamics": set }));
-            } else {
-                ws.send("track.set", json!({ "track": place, "dynamics": set }));
-            }
+        let send_dynamics = |ws: &mut Workspace, set: Option<TrackDynamicsSet>| {
+            let dynamics = Some(set.map(Box::new));
+            let req = match id {
+                BusOrTrack::Bus(bid) => Request::Sound(SoundCommand::BusSet(BusSet {
+                    dynamics,
+                    ..BusSet::new(bid)
+                })),
+                BusOrTrack::Track(tid) => Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                    dynamics,
+                    ..TrackSet::new(tid.into())
+                })),
+            };
+            ws.send_request(req);
         };
         let now = Some(Instant::now());
         let draft_of = |from: TrackDynamics, to: TrackDynamics, since| Draft {
@@ -786,17 +824,17 @@ impl Workspace {
         self.sound.track_dynamics.draft = if reset_clicked {
             let to = reset(&stored);
             let set = match to.sidechain.source {
-                Some(_) => change(&stored, &to, tracks, bus).unwrap_or(Value::Null),
-                None => Value::Null,
+                Some(_) => change(&stored, &to, bus),
+                None => None,
             };
             send_dynamics(self, set);
             Some(draft_of(stored.clone(), to, now))
         } else if held {
             Some(draft_of(stored.clone(), d, None))
         } else if d != shown || draft.as_ref().is_some_and(|d| d.since.is_none()) {
-            match change(&stored, &d, tracks, bus) {
+            match change(&stored, &d, bus) {
                 Some(set) => {
-                    send_dynamics(self, set);
+                    send_dynamics(self, Some(set));
                     Some(draft_of(stored.clone(), d, now))
                 }
                 None => None,

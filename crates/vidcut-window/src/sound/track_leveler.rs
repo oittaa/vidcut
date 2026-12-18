@@ -1,10 +1,11 @@
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, UiBuilder, vec2};
-use serde_json::{Map, Value, json};
+use vidcut_commands::{Request, TimelineCommand, TrackSet};
 use vidcut_project::automation::Param;
 use vidcut_project::fader::{FADER, PAN};
 use vidcut_project::leveler::{OUTPUT_DB, PRESETS, fits, label, switched_on};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{BusOrTrack, DialogueLeveler, Project, TrackId, TrackView};
+use vidcut_project::sound_sets::{DialogueLevelerSet, TrackDynamicsSet, TrackEqualizerSet};
 
 use super::mixer::fader_text;
 use super::recording::Recorded;
@@ -68,7 +69,7 @@ fn shown(t: TrackView<'_>) -> DialogueLeveler {
     })
 }
 
-fn process_row(ui: &mut egui::Ui, name: &str, key: &str, now: bool) -> Option<Value> {
+fn process_row(ui: &mut egui::Ui, name: &str, now: bool) -> Option<bool> {
     let mut on = now;
     dialog::row(ui, name, |ui| {
         dialog::switch(ui, |ui| {
@@ -76,7 +77,7 @@ fn process_row(ui: &mut egui::Ui, name: &str, key: &str, now: bool) -> Option<Va
             ui.selectable_value(&mut on, true, "On");
         });
     });
-    (on != now).then(|| json!({ key: on }))
+    (on != now).then_some(on)
 }
 
 fn track_leveler_header(changed: bool) -> impl FnOnce(&mut egui::Ui) -> bool {
@@ -115,8 +116,8 @@ fn track_leveler_rows(
     id: TrackId,
     l: DialogueLeveler,
     drag: &mut Option<(TrackId, f64)>,
-) -> Map<String, Value> {
-    let mut put = Map::new();
+) -> DialogueLevelerSet {
+    let mut put = DialogueLevelerSet::default();
     row_label(ui, "Mode", false);
     egui::ComboBox::from_id_salt(("inspector-track-leveler-mode", id))
         .selected_text(label(l.preset))
@@ -124,24 +125,24 @@ fn track_leveler_rows(
             for preset in PRESETS {
                 let picked = ui.selectable_label(l.preset == preset, label(preset));
                 if picked.clicked() && l.preset != preset {
-                    put.insert("preset".into(), json!(preset));
+                    put.preset = Some(preset);
                 }
             }
         });
     ui.end_row();
-    for (name, key, now) in [
-        ("Reduce Loud Dialogue", "reduce_loud", l.reduce_loud),
-        ("Lift Soft Dialogue", "lift_soft", l.lift_soft),
-        (
-            "Reduce Background",
-            "background_reduction",
-            l.background_reduction,
-        ),
+    for (name, now, kind) in [
+        ("Reduce Loud Dialogue", l.reduce_loud, 0u8),
+        ("Lift Soft Dialogue", l.lift_soft, 1u8),
+        ("Reduce Background", l.background_reduction, 2u8),
     ] {
         row_label(ui, name, false);
         let mut on = now;
         if ui.checkbox(&mut on, "").clicked() {
-            put.insert(key.into(), json!(on));
+            match kind {
+                0 => put.reduce_loud = Some(on),
+                1 => put.lift_soft = Some(on),
+                _ => put.background_reduction = Some(on),
+            }
         }
         ui.end_row();
     }
@@ -167,11 +168,11 @@ fn track_leveler_rows(
         && owner == id
         && v != l.output_gain_db
     {
-        put.insert("output_gain_db".into(), json!(v));
+        put.output_gain_db = Some(v);
     }
     if reset_arrow(ui, l.output_gain_db != RESET_GAIN_DB) {
         *drag = None;
-        put.insert("output_gain_db".into(), json!(RESET_GAIN_DB));
+        put.output_gain_db = Some(RESET_GAIN_DB);
     }
     ui.end_row();
     put
@@ -184,7 +185,7 @@ fn audio_track_controls(
     state: &mut TrackLevelerUi,
     recording: &mut super::recording::Recorder,
     exclusive_solo: bool,
-) -> (Map<String, Value>, TrackButtons) {
+) -> (TrackSet, TrackButtons) {
     let id = t.id;
     let vol_shown = auto.rec_fader.as_ref().and_then(|r| r.value).or(auto.fader);
     let vol_rec = auto.pass.zip(auto.rec_fader.as_ref());
@@ -207,7 +208,7 @@ fn audio_track_controls(
         .as_ref()
         .and_then(Recorded::color)
         .or(auto.pan.map(|_| theme::AUTOMATION));
-    let mut changes = Map::new();
+    let mut changes = TrackSet::new(id.into());
     let mut buttons = TrackButtons::default();
     let base_vol = vol_shown.unwrap_or(t.volume_db);
     auto_label(ui, "Volume", base_vol != 0.0, vol_look);
@@ -285,7 +286,7 @@ fn audio_track_controls(
             && owner == id
             && v != t.volume_db
         {
-            changes.insert("volume_db".into(), json!(v));
+            changes.volume_db = Some(v);
         }
         let reset = ui.scope(|ui| reset_arrow(ui, t.volume_db != 0.0));
         #[cfg(test)]
@@ -294,7 +295,7 @@ fn audio_track_controls(
         }
         if reset.inner {
             state.volume = None;
-            changes.insert("volume_db".into(), json!(0.0));
+            changes.volume_db = Some(0.0);
         }
     }
     ui.end_row();
@@ -322,7 +323,7 @@ fn audio_track_controls(
             let mut muted = t.muted;
             let r = ui.checkbox(&mut muted, "");
             if r.clicked() {
-                changes.insert("muted".into(), json!(muted));
+                changes.muted = Some(muted);
             }
             r
         }
@@ -336,8 +337,8 @@ fn audio_track_controls(
     row_label(ui, "Solo", t.solo);
     let mut solo = t.solo;
     if ui.checkbox(&mut solo, "").clicked() {
-        changes.insert("solo".into(), json!(solo));
-        changes.insert("exclusive".into(), json!(exclusive_solo));
+        changes.solo = Some(solo);
+        changes.exclusive = exclusive_solo;
     }
     ui.end_row();
     let base_pan = pan_shown.unwrap_or(t.pan);
@@ -355,7 +356,7 @@ fn audio_track_controls(
         .horizontal(|ui| {
             let mut pan_on = t.pan_on;
             if ui.checkbox(&mut pan_on, "").clicked() {
-                changes.insert("pan_on".into(), json!(pan_on));
+                changes.pan_on = Some(pan_on);
             }
             let pr = ui.add_enabled(
                 pan_interactive,
@@ -422,7 +423,7 @@ fn audio_track_controls(
             && owner == id
             && v != t.pan
         {
-            changes.insert("pan".into(), json!(v));
+            changes.pan = Some(v);
         }
         let reset = ui.scope(|ui| reset_arrow(ui, t.pan_on && t.pan != 0.0));
         #[cfg(test)]
@@ -431,7 +432,7 @@ fn audio_track_controls(
         }
         if reset.inner {
             state.pan = None;
-            changes.insert("pan".into(), json!(0.0));
+            changes.pan = Some(0.0);
         }
     }
     ui.end_row();
@@ -445,7 +446,10 @@ fn audio_track_controls(
             buttons.rects.eq = Some(er.rect);
         }
         if er.clicked() {
-            changes.insert("equalizer".into(), json!({ "on": on }));
+            changes.equalizer = Some(Some(TrackEqualizerSet {
+                on: Some(on),
+                ..TrackEqualizerSet::default()
+            }));
         }
         if ui.button("Edit…").clicked() {
             buttons.open_eq = true;
@@ -457,7 +461,10 @@ fn audio_track_controls(
     ui.horizontal(|ui| {
         let mut on = dy_on;
         if ui.checkbox(&mut on, "").clicked() {
-            changes.insert("dynamics".into(), json!({ "on": on }));
+            changes.dynamics = Some(Some(Box::new(TrackDynamicsSet {
+                on: Some(on),
+                ..TrackDynamicsSet::default()
+            })));
         }
         if ui.button("Edit…").clicked() {
             buttons.open_dy = true;
@@ -483,11 +490,11 @@ impl Workspace {
         Ok(())
     }
 
-    fn put_leveler(&self, track: &str, change: Value) {
-        self.send(
-            "track.set",
-            json!({ "track": track, "dialogue_leveler": change }),
-        );
+    fn put_leveler(&self, track: TrackId, change: Option<DialogueLevelerSet>) {
+        self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+            dialogue_leveler: Some(change),
+            ..TrackSet::new(track.into())
+        })));
     }
 
     pub(super) fn leveler_controls(&mut self, ui: &mut egui::Ui, t: TrackView<'_>) {
@@ -520,7 +527,13 @@ impl Workspace {
                     .small()
                     .color(if on { ON } else { theme::colors().text_dim });
             if slot.small_button(dot).on_hover_text(tip).clicked() {
-                self.put_leveler(&t.place(), json!({ "on": !on }));
+                self.put_leveler(
+                    t.id,
+                    Some(DialogueLevelerSet {
+                        on: Some(!on),
+                        ..DialogueLevelerSet::default()
+                    }),
+                );
             }
             if slot.small_button("Controls").clicked() {
                 let _ = self.open_track_leveler(t.id);
@@ -538,7 +551,6 @@ impl Workspace {
         if t.locked {
             ui.label(dim("Track is locked"));
         }
-        let id = t.place();
         let now = self.snap.player(crate::bridge::PlayerId::Timeline).position as f64;
         let auto_at = |param: Param| {
             (!p.followed(t).points(param).is_empty())
@@ -553,7 +565,7 @@ impl Workspace {
             rec_mute: self.recorded(p, t, Param::Mute),
             rec_pan: self.recorded(p, t, Param::Pan),
         };
-        let mut changes = Map::new();
+        let mut changes = TrackSet::new(t.id.into());
         let mut buttons = TrackButtons::default();
         let exclusive_solo = self.timeline.options().exclusive_solo;
         ui.add_enabled_ui(!t.locked, |ui| {
@@ -591,9 +603,8 @@ impl Workspace {
                 self.track_leveler_section(ui, t);
             }
         });
-        if !changes.is_empty() {
-            changes.insert("track".into(), json!(id));
-            self.send("track.set", Value::Object(changes));
+        if changes != TrackSet::new(t.id.into()) {
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(changes)));
         }
         if buttons.open_eq {
             let _ = self.open_track_equalizer(t.id);
@@ -612,7 +623,7 @@ impl Workspace {
         let (cleared, put) = match active {
             Some(l) => {
                 let drag = &mut self.sound.track_leveler.gain;
-                let mut put = Map::new();
+                let mut put = DialogueLevelerSet::default();
                 let (flipped, cleared) = switched_group(
                     ui,
                     SECTION_NAME,
@@ -623,20 +634,29 @@ impl Workspace {
                     },
                 );
                 if let Some(on) = flipped {
-                    put.insert("on".into(), json!(on));
+                    put.on = Some(on);
                 }
-                (cleared, (!put.is_empty()).then_some(Value::Object(put)))
+                (
+                    cleared,
+                    (put != DialogueLevelerSet::default()).then_some(put),
+                )
             }
             None => {
                 let (flipped, cleared) = track_leveler_off(ui, changed);
-                (cleared, flipped.then(|| json!({ "on": true })))
+                (
+                    cleared,
+                    flipped.then(|| DialogueLevelerSet {
+                        on: Some(true),
+                        ..DialogueLevelerSet::default()
+                    }),
+                )
             }
         };
         if cleared {
             self.sound.track_leveler.gain = None;
-            self.put_leveler(&t.place(), Value::Null);
+            self.put_leveler(t.id, None);
         } else if let Some(change) = put {
-            self.put_leveler(&t.place(), change);
+            self.put_leveler(t.id, Some(change));
         }
     }
 
@@ -657,13 +677,13 @@ impl Workspace {
         };
         let l = shown(t);
         let changed = t.dialogue_leveler.is_some();
-        let place = t.place();
-        let name = t.name.clone().unwrap_or_else(|| place.clone());
+        let name = t.name.clone().unwrap_or_else(|| t.place());
         let mut gain = match &self.sound.track_leveler.gain {
             Some((owner, v)) if *owner == id => *v,
             _ => l.output_gain_db,
         };
-        let (mut put, mut sliding, mut slid, mut reset) = (None, false, false, false);
+        let mut put: Option<DialogueLevelerSet> = None;
+        let (mut sliding, mut slid, mut reset) = (false, false, false);
         let (mut close, mut open) = (false, true);
         let title = format!("Dialogue Leveler - {name}");
         dialog::window_of(ctx, &title, &mut open, WIDTH, |ui| {
@@ -676,7 +696,10 @@ impl Workspace {
                     });
                 });
                 if on != l.on {
-                    put = Some(json!({ "on": on }));
+                    put = Some(DialogueLevelerSet {
+                        on: Some(on),
+                        ..DialogueLevelerSet::default()
+                    });
                 }
                 if !l.on {
                     ui.disable();
@@ -688,23 +711,31 @@ impl Workspace {
                             for preset in PRESETS {
                                 let picked = ui.selectable_label(l.preset == preset, label(preset));
                                 if picked.clicked() && l.preset != preset {
-                                    put = Some(json!({ "preset": preset }));
+                                    put = Some(DialogueLevelerSet {
+                                        preset: Some(preset),
+                                        ..DialogueLevelerSet::default()
+                                    });
                                 }
                             }
                         });
                 });
-                for (name, key, now) in [
-                    ("Reduce Loud Dialogue", "reduce_loud", l.reduce_loud),
-                    ("Lift Soft Dialogue", "lift_soft", l.lift_soft),
-                    (
-                        "Reduce Background",
-                        "background_reduction",
-                        l.background_reduction,
-                    ),
-                ] {
-                    if let Some(change) = process_row(ui, name, key, now) {
-                        put = Some(change);
-                    }
+                if let Some(val) = process_row(ui, "Reduce Loud Dialogue", l.reduce_loud) {
+                    put = Some(DialogueLevelerSet {
+                        reduce_loud: Some(val),
+                        ..DialogueLevelerSet::default()
+                    });
+                }
+                if let Some(val) = process_row(ui, "Lift Soft Dialogue", l.lift_soft) {
+                    put = Some(DialogueLevelerSet {
+                        lift_soft: Some(val),
+                        ..DialogueLevelerSet::default()
+                    });
+                }
+                if let Some(val) = process_row(ui, "Reduce Background", l.background_reduction) {
+                    put = Some(DialogueLevelerSet {
+                        background_reduction: Some(val),
+                        ..DialogueLevelerSet::default()
+                    });
                 }
                 dialog::row(ui, "Output Gain", |ui| {
                     ui.spacing_mut().slider_width = SLIDER_WIDTH;
@@ -731,15 +762,21 @@ impl Workspace {
         });
         if reset {
             self.sound.track_leveler.gain = None;
-            self.put_leveler(&place, Value::Null);
+            self.put_leveler(id, None);
         } else {
             if let Some(change) = put {
-                self.put_leveler(&place, change);
+                self.put_leveler(id, Some(change));
             }
             if slid {
                 self.sound.track_leveler.gain = None;
                 if gain != l.output_gain_db {
-                    self.put_leveler(&place, json!({ "output_gain_db": gain }));
+                    self.put_leveler(
+                        id,
+                        Some(DialogueLevelerSet {
+                            output_gain_db: Some(gain),
+                            ..DialogueLevelerSet::default()
+                        }),
+                    );
                 }
             } else if sliding {
                 self.sound.track_leveler.gain = Some((id, gain));
@@ -807,8 +844,8 @@ mod tests {
         auto: &TrackAuto,
         state: &mut TrackLevelerUi,
         rec: &mut super::super::recording::Recorder,
-    ) -> (Map<String, Value>, TrackRects) {
-        let mut out = Map::new();
+    ) -> (TrackSet, TrackRects) {
+        let mut out = TrackSet::new(t.id.into());
         let mut rects = TrackRects::default();
         let mut full = ctx.run_ui(input, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
@@ -833,6 +870,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut t = Track::new(NextIds::first().alloc_track(), TrackKind::Audio);
         t.pan = 10.0;
+        let tid = t.id;
         let tracks = Tracks::from(vec![t]);
         let t = tracks.at(0);
         let auto = TrackAuto::default();
@@ -851,10 +889,10 @@ mod tests {
             ..Default::default()
         };
         let (pending, _) = run_controls(&ctx, type_vol, t, &auto, &mut state, &mut rec);
-        assert!(pending.is_empty());
+        assert_eq!(pending, TrackSet::new(tid.into()));
         let (both, _) = run_controls(&ctx, tap_input(mute_p), t, &auto, &mut state, &mut rec);
-        assert_eq!(both.get("volume_db"), Some(&json!(-6.0)));
-        assert_eq!(both.get("muted"), Some(&json!(true)));
+        assert_eq!(both.volume_db, Some(-6.0));
+        assert_eq!(both.muted, Some(true));
 
         let _ = run_controls(&ctx, tap_input(pan_p), t, &auto, &mut state, &mut rec);
         let type_pan = egui::RawInput {
@@ -863,8 +901,14 @@ mod tests {
         };
         let _ = run_controls(&ctx, type_pan, t, &auto, &mut state, &mut rec);
         let (both_pan, _) = run_controls(&ctx, tap_input(eq_p), t, &auto, &mut state, &mut rec);
-        assert_eq!(both_pan.get("pan"), Some(&json!(25.0)));
-        assert_eq!(both_pan.get("equalizer"), Some(&json!({ "on": true })));
+        assert_eq!(both_pan.pan, Some(25.0));
+        assert_eq!(
+            both_pan.equalizer,
+            Some(Some(TrackEqualizerSet {
+                on: Some(true),
+                ..TrackEqualizerSet::default()
+            }))
+        );
 
         let _ = run_controls(&ctx, tap_input(pan_p), t, &auto, &mut state, &mut rec);
         let type_pan2 = egui::RawInput {
@@ -873,7 +917,7 @@ mod tests {
         };
         let _ = run_controls(&ctx, type_pan2, t, &auto, &mut state, &mut rec);
         let (reset_wins, _) = run_controls(&ctx, tap_input(pan_r), t, &auto, &mut state, &mut rec);
-        assert_eq!(reset_wins.get("pan"), Some(&json!(0.0)));
+        assert_eq!(reset_wins.pan, Some(0.0));
     }
 
     #[test]
@@ -884,6 +928,7 @@ mod tests {
             TrackKind::Audio,
         )]);
         let t = tracks.at(0);
+        let tid = t.id;
         let mut state = TrackLevelerUi::default();
         let mut rec = super::super::recording::Recorder::default();
         let locked = TrackAuto {
@@ -898,7 +943,7 @@ mod tests {
             rects.vol_reset.unwrap().center(),
         );
         let (c_mute, _) = run_controls(&ctx, tap_input(mute_p), t, &locked, &mut state, &mut rec);
-        assert!(c_mute.is_empty());
+        assert_eq!(c_mute, TrackSet::new(tid.into()));
         assert!(rec.moves().is_empty());
 
         let pass = TrackAuto {
@@ -921,7 +966,8 @@ mod tests {
         let _ = run_controls(&ctx, Default::default(), t, &pass, &mut state, &mut rec);
         let (c1, _) = run_controls(&ctx, tap_input(mute_p), t, &pass, &mut state, &mut rec);
         let (c2, _) = run_controls(&ctx, tap_input(vol_r), t, &pass, &mut state, &mut rec);
-        assert!(c1.is_empty() && c2.is_empty());
+        assert_eq!(c1, TrackSet::new(tid.into()));
+        assert_eq!(c2, TrackSet::new(tid.into()));
         assert_eq!(rec.moves().len(), 2);
         assert_eq!(
             (rec.moves()[0].param, rec.moves()[0].points[0].frame),

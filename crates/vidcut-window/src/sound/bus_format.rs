@@ -1,5 +1,7 @@
 use eframe::egui::{self, CornerRadius, RichText, Sense, vec2};
-use serde_json::{Value, json};
+use vidcut_commands::{
+    BusSet, ProjectCommand, Request, SoundCommand, TimelineCommand, TimelineSet, TrackOrBusRef,
+};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     BUS_CHANNELS_MOST, BUSES_MOST, Bus, BusId, BusOrTrack, FIRST_BUS, Project, TrackFormat,
@@ -58,9 +60,14 @@ fn used(buses: &[Bus]) -> String {
     )
 }
 
-fn renamed(bus: BusId, old: &str, typed: &str) -> Option<Value> {
+fn renamed(bus: BusId, old: &str, typed: &str) -> Option<Request> {
     let name = typed.trim();
-    (!name.is_empty() && name != old).then(|| json!({ "bus": bus, "name": name }))
+    (!name.is_empty() && name != old).then(|| {
+        Request::Sound(SoundCommand::BusSet(BusSet {
+            name: Some(name.into()),
+            ..BusSet::new(bus)
+        }))
+    })
 }
 
 fn removable(selected: &[BusId]) -> bool {
@@ -129,24 +136,28 @@ fn bus_in_use(p: &Project, sheet_id: &SheetId, bus: BusId) -> bool {
     })
 }
 
-fn remove_command(ids: &[BusId]) -> Option<(&'static str, Value)> {
+fn remove_command(ids: &[BusId]) -> Option<Request> {
     match ids {
         [] => None,
-        [one] => Some(("bus.remove", json!({ "bus": one }))),
-        many => {
-            let commands: Vec<Value> = many
+        [one] => Some(Request::Sound(SoundCommand::BusRemove { bus: *one })),
+        many => Some(Request::Project(ProjectCommand::Apply {
+            commands: many
                 .iter()
-                .map(|id| json!({ "method": "bus.remove", "params": { "bus": id } }))
-                .collect();
-            Some((
-                "apply",
-                json!({ "label": "Delete Buses", "commands": commands }),
-            ))
-        }
+                .map(|&bus| Request::Sound(SoundCommand::BusRemove { bus }))
+                .collect(),
+            label: Some("Delete Buses".into()),
+        })),
     }
 }
 
-fn duplicate_command(buses: &[Bus], selected: &[BusId]) -> Option<(&'static str, Value)> {
+fn duplicate_command(buses: &[Bus], selected: &[BusId]) -> Option<Request> {
+    let add = |format| {
+        Request::Sound(SoundCommand::BusAdd {
+            format: Some(format),
+            name: None,
+            color: None,
+        })
+    };
     let formats: Vec<TrackFormat> = buses
         .iter()
         .filter(|b| selected.contains(&b.id))
@@ -154,17 +165,11 @@ fn duplicate_command(buses: &[Bus], selected: &[BusId]) -> Option<(&'static str,
         .collect();
     match formats.as_slice() {
         [] => None,
-        [one] => Some(("bus.add", json!({ "format": one }))),
-        many => {
-            let commands: Vec<Value> = many
-                .iter()
-                .map(|f| json!({ "method": "bus.add", "params": { "format": f } }))
-                .collect();
-            Some((
-                "apply",
-                json!({ "label": "Duplicate Buses", "commands": commands }),
-            ))
-        }
+        [one] => Some(add(*one)),
+        many => Some(Request::Project(ProjectCommand::Apply {
+            commands: many.iter().copied().map(add).collect(),
+            label: Some("Duplicate Buses".into()),
+        })),
     }
 }
 
@@ -270,10 +275,12 @@ impl Workspace {
             }
         });
         if let Some(target) = to.filter(|id| current_id != Some(*id)) {
-            self.send(
-                "timeline.set",
-                json!({ "monitor": target.place(p.tracks(sheet_id)) }),
-            );
+            self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                TimelineSet {
+                    monitor: Some(TrackOrBusRef::Id(target)),
+                    ..TimelineSet::default()
+                },
+            )));
         }
         r.response
     }
@@ -321,7 +328,7 @@ impl Workspace {
             .unwrap_or_default();
         let order: Vec<BusId> = buses.iter().map(|b| b.id).collect();
         d.prune(&order);
-        let mut asked: Vec<(&str, Value)> = Vec::new();
+        let mut asked: Vec<Request> = Vec::new();
         let mut open = true;
         let mut done = false;
         dialog::window_of(ctx, "Bus Format", &mut open, WIDTH, |ui| {
@@ -345,8 +352,8 @@ impl Workspace {
                                         let r =
                                             ui.add_sized(size, egui::TextEdit::singleline(text));
                                         if r.lost_focus() {
-                                            if let Some(p) = renamed(id, &b.name, text) {
-                                                asked.push(("bus.set", p));
+                                            if let Some(req) = renamed(id, &b.name, text) {
+                                                asked.push(req);
                                             }
                                             d.typing = None;
                                         } else if !r.has_focus() {
@@ -379,7 +386,10 @@ impl Workspace {
                                     d.anchor = Some(id);
                                 }
                                 if let Some(f) = format {
-                                    asked.push(("bus.set", json!({ "bus": id, "format": f })));
+                                    asked.push(Request::Sound(SoundCommand::BusSet(BusSet {
+                                        format: Some(f),
+                                        ..BusSet::new(id)
+                                    })));
                                 }
                                 ui.label(b.format.channels().to_string());
                                 let (color, color_clicked) = color_cell(ui, b);
@@ -388,7 +398,10 @@ impl Workspace {
                                     d.anchor = Some(id);
                                 }
                                 if let Some(c) = color {
-                                    asked.push(("bus.set", json!({ "bus": id, "color": c })));
+                                    asked.push(Request::Sound(SoundCommand::BusSet(BusSet {
+                                        color: Some(c),
+                                        ..BusSet::new(id)
+                                    })));
                                 }
                                 ui.end_row();
                             }
@@ -396,7 +409,11 @@ impl Workspace {
                 });
             ui.horizontal(|ui| {
                 if ui.button("Add Bus").clicked() {
-                    asked.push(("bus.add", json!({})));
+                    asked.push(Request::Sound(SoundCommand::BusAdd {
+                        format: None,
+                        name: None,
+                        color: None,
+                    }));
                     d.selected.clear();
                     d.anchor = None;
                 }
@@ -476,8 +493,8 @@ impl Workspace {
                 None => {}
             }
         }
-        for (method, params) in asked {
-            self.send(method, params);
+        for req in asked {
+            self.send_request(req);
         }
         if !open || done {
             return;
@@ -490,6 +507,7 @@ impl Workspace {
 mod tests {
     use super::*;
     use crate::bridge;
+    use serde_json::json;
 
     fn sample_buses(n: usize) -> Vec<Bus> {
         let mut buses = vec![Bus::first()];
@@ -510,8 +528,14 @@ mod tests {
     #[test]
     fn a_rename_sends_the_name_without_its_outer_spaces() {
         let b2 = sample_buses(2)[1].id;
-        let params = renamed(b2, "Bus 2", " Music ");
-        assert_eq!(params, Some(json!({ "bus": "B2", "name": "Music" })));
+        let req = renamed(b2, "Bus 2", " Music ");
+        assert_eq!(
+            req,
+            Some(Request::Sound(SoundCommand::BusSet(BusSet {
+                name: Some("Music".into()),
+                ..BusSet::new(b2)
+            })))
+        );
     }
 
     #[test]
@@ -611,33 +635,35 @@ mod tests {
         let buses = [b1, b2, b3];
         assert_eq!(
             remove_command(&[b2_id]),
-            Some(("bus.remove", json!({ "bus": "B2" })))
+            Some(Request::Sound(SoundCommand::BusRemove { bus: b2_id }))
         );
         assert_eq!(
             remove_command(&[b2_id, b3_id]),
-            Some((
-                "apply",
-                json!({
-                    "label": "Delete Buses",
-                    "commands": [
-                        { "method": "bus.remove", "params": { "bus": "B2" } },
-                        { "method": "bus.remove", "params": { "bus": "B3" } },
-                    ]
-                })
-            ))
+            Some(Request::Project(ProjectCommand::Apply {
+                commands: vec![
+                    Request::Sound(SoundCommand::BusRemove { bus: b2_id }),
+                    Request::Sound(SoundCommand::BusRemove { bus: b3_id }),
+                ],
+                label: Some("Delete Buses".into()),
+            }))
         );
         assert_eq!(
             duplicate_command(&buses, &[b3_id, b2_id]),
-            Some((
-                "apply",
-                json!({
-                    "label": "Duplicate Buses",
-                    "commands": [
-                        { "method": "bus.add", "params": { "format": "mono" } },
-                        { "method": "bus.add", "params": { "format": "5.1" } },
-                    ]
-                })
-            ))
+            Some(Request::Project(ProjectCommand::Apply {
+                commands: vec![
+                    Request::Sound(SoundCommand::BusAdd {
+                        format: Some(TrackFormat::Mono),
+                        name: None,
+                        color: None,
+                    }),
+                    Request::Sound(SoundCommand::BusAdd {
+                        format: Some(TrackFormat::FiveOne),
+                        name: None,
+                        color: None,
+                    }),
+                ],
+                label: Some("Duplicate Buses".into()),
+            }))
         );
     }
 

@@ -1,8 +1,9 @@
 use eframe::egui::{self, Color32};
-use serde_json::json;
+use vidcut_commands::{ProjectCommand, ProjectSet, Request, SoundCommand, TrackOrVcaRef};
 use vidcut_project::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{OpenCompound, Project, TimelineId, TrackOrVca};
+use vidcut_project::time::TimeSpec;
 
 use crate::theme;
 use crate::workspace::Workspace;
@@ -151,21 +152,26 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let moves: Vec<Move<String>> = (moves.into_iter())
+        let moves: Vec<Move<TrackOrVcaRef>> = (moves.into_iter())
             .filter(|m| {
                 Strip::of(&p, sheet_id, m.track)
                     .is_some_and(|s| lookup::recording::latched(&p, s, m.param).is_ok())
             })
             .map(|m| Move {
-                track: m.track.place(p.tracks(sheet_id)),
+                track: match m.track {
+                    TrackOrVca::Track(id) => id.into(),
+                    TrackOrVca::Vca(id) => id.into(),
+                },
                 param: m.param,
                 points: m.points,
                 release: m.release,
             })
             .collect();
         if !moves.is_empty() {
-            let stop = format!("{stop}f");
-            self.send("automation.record", json!({ "stop": stop, "moves": moves }));
+            self.send_request(Request::Sound(SoundCommand::AutomationRecord {
+                stop: Some(TimeSpec::Frames(stop)),
+                moves,
+            }));
             return;
         }
         for (track, _) in heard {
@@ -173,10 +179,10 @@ impl Workspace {
                 TrackOrVca::Track(id) => {
                     if let Some(t) = p.tracks(sheet_id).by_id(id) {
                         let level = p.fader_db(t);
-                        self.send(
-                            "mixer.preview",
-                            json!({ "strip": t.place(), "volume_db": level }),
-                        );
+                        self.send_request(Request::Sound(SoundCommand::MixerPreview {
+                            strip: id.into(),
+                            volume_db: level,
+                        }));
                     }
                 }
                 TrackOrVca::Vca(id) => {
@@ -187,10 +193,10 @@ impl Workspace {
                             .at(Param::Fader, at)
                             .unwrap_or(v.volume_db);
                         let above = p.vca_level_at(v.vca, at).volume_db;
-                        self.send(
-                            "mixer.preview",
-                            json!({ "strip": id, "volume_db": own + above }),
-                        );
+                        self.send_request(Request::Sound(SoundCommand::MixerPreview {
+                            strip: id.into(),
+                            volume_db: own + above,
+                        }));
                     }
                 }
             }
@@ -251,18 +257,22 @@ impl Workspace {
                 true => silent,
                 false => line + above,
             };
-            levels.push((track, strip.label(), level));
+            levels.push((track, level));
         }
-        for (track, label, level) in levels {
+        for (track, level) in levels {
             if (self.sound.recording.heard.iter()).any(|(t, l)| *t == track && *l == level) {
                 continue;
             }
             self.sound.recording.heard.retain(|(t, _)| *t != track);
             self.sound.recording.heard.push((track, level));
-            self.send(
-                "mixer.preview",
-                json!({ "strip": label, "volume_db": level }),
-            );
+            let strip = match track {
+                TrackOrVca::Track(id) => id.into(),
+                TrackOrVca::Vca(id) => id.into(),
+            };
+            self.send_request(Request::Sound(SoundCommand::MixerPreview {
+                strip,
+                volume_db: level,
+            }));
         }
     }
 
@@ -312,11 +322,14 @@ impl Workspace {
 
     pub(crate) fn recording_menu(&mut self, ui: &mut egui::Ui, p: &Project) -> egui::Response {
         let s = &p.settings;
-        let mut set = None;
+        let mut set: Option<ProjectSet> = None;
         let r = ui.menu_button("Recording", |ui| {
             for (m, name) in [(RecordMode::Write, "Write"), (RecordMode::Trim, "Trim")] {
                 if ui.radio(s.automation_mode == m, name).clicked() {
-                    set = Some(json!({ "automation_mode": m }));
+                    set = Some(ProjectSet {
+                        automation_mode: Some(m),
+                        ..ProjectSet::default()
+                    });
                 }
             }
             ui.separator();
@@ -328,7 +341,10 @@ impl Workspace {
                 (Touch::SnapLatch, "Snap Latch"),
             ] {
                 if ui.radio(s.automation_touch == m, name).clicked() {
-                    set = Some(json!({ "automation_touch": m }));
+                    set = Some(ProjectSet {
+                        automation_touch: Some(m),
+                        ..ProjectSet::default()
+                    });
                 }
             }
             ui.separator();
@@ -339,7 +355,10 @@ impl Workspace {
                 (OnStop::Return, "Return"),
             ] {
                 if ui.radio(s.automation_on_stop == m, name).clicked() {
-                    set = Some(json!({ "automation_on_stop": m }));
+                    set = Some(ProjectSet {
+                        automation_on_stop: Some(m),
+                        ..ProjectSet::default()
+                    });
                 }
             }
             ui.separator();
@@ -353,12 +372,15 @@ impl Workspace {
                             false => s.automation_enables.contains(x),
                         })
                         .collect();
-                    set = Some(json!({ "automation_enables": list }));
+                    set = Some(ProjectSet {
+                        automation_enables: Some(list),
+                        ..ProjectSet::default()
+                    });
                 }
             }
         });
         if let Some(v) = set {
-            self.send("project.set", v);
+            self.send_request(Request::Project(ProjectCommand::ProjectSet(v)));
         }
         r.response
     }

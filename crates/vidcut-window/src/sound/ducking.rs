@@ -4,10 +4,12 @@ use vidcut_project::catalog::{Need, listed};
 use vidcut_project::model::SheetId;
 
 use eframe::egui;
-use serde_json::{Value, json};
+use serde_json::Value;
+use vidcut_commands::{MediaCommand, Request, TimelineCommand, TrackRef, TrackSet};
 use vidcut_project::duck;
 use vidcut_project::model::{Duck, DuckDetect, Project, TrackId, TrackView};
 use vidcut_project::sound_sets::DuckSet;
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
 use crate::export::Ask;
 use crate::number::Number;
@@ -21,7 +23,7 @@ const FLOOR_DB: f64 = -60.0;
 
 #[derive(Default)]
 pub(super) struct DuckingUi {
-    asking: Option<(TrackId, Value)>,
+    asking: Option<(TrackId, DuckSet)>,
     amount: Option<(TrackId, f64)>,
     advanced: Option<Advanced>,
     graph: GraphUi,
@@ -36,7 +38,7 @@ struct GraphUi {
 }
 
 struct GraphAsk {
-    set: Value,
+    set: DuckSet,
     rev: u64,
     from: i64,
     to: i64,
@@ -168,15 +170,16 @@ impl Advanced {
         }
     }
 
-    fn set(&self) -> Value {
-        json!({
-            "detect": self.detect,
-            "threshold_db": tenths(self.threshold_db),
-            "lookahead_ms": self.lookahead_ms.round(),
-            "rise_ms": self.rise_ms.round(),
-            "hold_ms": self.hold_ms.round(),
-            "recovery_ms": self.recovery_ms.round(),
-        })
+    fn set(&self) -> DuckSet {
+        DuckSet {
+            detect: Some(self.detect),
+            threshold_db: Some(tenths(self.threshold_db)),
+            lookahead_ms: Some(self.lookahead_ms.round()),
+            rise_ms: Some(self.rise_ms.round()),
+            hold_ms: Some(self.hold_ms.round()),
+            recovery_ms: Some(self.recovery_ms.round()),
+            ..DuckSet::default()
+        }
     }
 }
 
@@ -224,33 +227,24 @@ fn millis(ui: &mut egui::Ui, value: &mut f64, range: RangeInclusive<f64>) -> egu
 }
 
 impl Workspace {
-    pub(super) fn duck(&mut self, sheet_id: &SheetId, track: TrackId, set: Value) {
+    pub(super) fn duck(&mut self, sheet_id: &SheetId, track: TrackId, set: DuckSet) {
         let speech = self
             .project()
-            .and_then(|p| {
-                let s: DuckSet = serde_json::from_value(set.clone()).ok()?;
-                duck::patched(p, sheet_id, track, &s, None).ok()
-            })
+            .and_then(|p| duck::patched(p, sheet_id, track, &set, None).ok())
             .is_some_and(|d| by_speech(&d));
         if speech && !speech_needs().is_empty() {
             self.sound.ducking.asking = Some((track, set));
             return;
         }
-        self.send_duck(sheet_id, track, set, false);
+        self.send_duck(track, set, false);
     }
 
-    fn send_duck(&self, sheet_id: &SheetId, track: TrackId, set: Value, download: bool) {
-        let Some(place) = self
-            .project()
-            .and_then(|p| p.tracks(sheet_id).place_of(track))
-        else {
-            return;
-        };
-        let mut params = json!({ "track": place, "duck": set });
-        if download {
-            params["download"] = json!(true);
-        }
-        self.send("track.set", params);
+    fn send_duck(&self, track: TrackId, set: DuckSet, download: bool) {
+        self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+            duck: Some(Some(set)),
+            download,
+            ..TrackSet::new(track.into())
+        })));
     }
 
     pub(crate) fn toggle_duck(&mut self, sheet_id: &SheetId, track: TrackId) {
@@ -258,8 +252,11 @@ impl Workspace {
             return;
         };
         let set = match &t.duck {
-            None => json!({}),
-            Some(d) => json!({ "on": !d.on }),
+            None => DuckSet::default(),
+            Some(d) => DuckSet {
+                on: Some(!d.on),
+                ..DuckSet::default()
+            },
         };
         self.duck(sheet_id, track, set);
     }
@@ -274,8 +271,11 @@ impl Workspace {
         let mut on = t.duck.as_ref().is_some_and(|d| d.on);
         if ui.checkbox(&mut on, "Ducking").clicked() {
             let set = match &t.duck {
-                None => json!({}),
-                Some(_) => json!({ "on": on }),
+                None => DuckSet::default(),
+                Some(_) => DuckSet {
+                    on: Some(on),
+                    ..DuckSet::default()
+                },
             };
             self.duck(sheet_id, t.id, set);
         }
@@ -288,7 +288,14 @@ impl Workspace {
                 .add_enabled(all != d.sources, egui::Button::new("All Other Tracks"))
                 .clicked()
             {
-                self.duck(sheet_id, t.id, json!({ "all_other_tracks": true }));
+                self.duck(
+                    sheet_id,
+                    t.id,
+                    DuckSet {
+                        all_other_tracks: true,
+                        ..DuckSet::default()
+                    },
+                );
             }
             ui.separator();
             for x in p
@@ -298,16 +305,23 @@ impl Workspace {
             {
                 let mut under = d.sources.contains(&x.id);
                 if ui.checkbox(&mut under, named(p, sheet_id, x.id)).clicked() {
-                    let sources: Vec<String> = p
+                    let sources: Vec<TrackRef> = p
                         .tracks(sheet_id)
                         .iter()
                         .filter(|y| match y.id == x.id {
                             true => under,
                             false => d.sources.contains(&y.id),
                         })
-                        .map(|y| y.place())
+                        .map(|y| TrackRef::Id(y.id))
                         .collect();
-                    self.duck(sheet_id, t.id, json!({ "sources": sources }));
+                    self.duck(
+                        sheet_id,
+                        t.id,
+                        DuckSet {
+                            sources: Some(sources),
+                            ..DuckSet::default()
+                        },
+                    );
                 }
             }
         });
@@ -332,10 +346,23 @@ impl Workspace {
             && let Some((id, v)) = self.sound.ducking.amount.take()
             && tenths(v) != stored
         {
-            self.duck(sheet_id, id, json!({ "amount_db": tenths(v) }));
+            self.duck(
+                sheet_id,
+                id,
+                DuckSet {
+                    amount_db: Some(tenths(v)),
+                    ..DuckSet::default()
+                },
+            );
         }
         if by_speech(d) && !speech_needs().is_empty() && ui.button("Download Speech").clicked() {
-            self.sound.ducking.asking = Some((t.id, json!({ "on": true })));
+            self.sound.ducking.asking = Some((
+                t.id,
+                DuckSet {
+                    on: Some(true),
+                    ..DuckSet::default()
+                },
+            ));
         }
         if ui.button("Advanced").clicked() {
             self.sound.ducking.advanced = Some(Advanced::of(t, d));
@@ -343,10 +370,11 @@ impl Workspace {
         }
     }
 
-    fn ask_graph(&mut self, sheet_id: &SheetId, ctx: &egui::Context, a: &Advanced, playhead: i64) {
-        let Some((rev, end, fps, place)) = self.project().and_then(|p| {
-            let place = p.tracks(sheet_id).place_of(a.track)?;
-            Some((p.rev, p.end(sheet_id), p.fps().as_f64(), place))
+    fn ask_graph(&mut self, ctx: &egui::Context, a: &Advanced, playhead: i64) {
+        let Some((rev, end, fps)) = self.project().and_then(|p| {
+            let sheet_id = p.open_sheet();
+            p.tracks(&sheet_id).by_id(a.track)?;
+            Some((p.rev, p.end(&sheet_id), p.fps().as_f64()))
         }) else {
             return;
         };
@@ -381,13 +409,16 @@ impl Workspace {
         if covered || to <= from {
             return;
         }
-        let params = json!({
-            "track": place,
-            "range": format!("{from}f..{to}f"),
-            "duck": set,
+        let req = Request::Media(MediaCommand::AnalyzeDucking {
+            track: TrackRef::Id(a.track),
+            range: Some(RangeSpec {
+                start: TimeSpec::Frames(from),
+                end: RangeEnd::At(TimeSpec::Frames(to)),
+            }),
+            duck: Some(set.clone()),
         });
         g.asked = Some(GraphAsk { set, rev, from, to });
-        g.ask = Some(Ask::send(&self.live, ctx, "analyze.ducking", params));
+        g.ask = Some(Ask::send_request(&self.live, ctx, req));
     }
 
     pub(crate) fn ducking_windows(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
@@ -395,13 +426,13 @@ impl Workspace {
             let needs = speech_needs();
             if needs.is_empty() {
                 self.sound.ducking.asking = None;
-                self.send_duck(sheet_id, track, set, false);
+                self.send_duck(track, set, false);
             } else {
                 match crate::text::speech::ask_download(ctx, "ducking-download", &needs, "Download")
                 {
                     Some(true) => {
                         self.sound.ducking.asking = None;
-                        self.send_duck(sheet_id, track, set, true);
+                        self.send_duck(track, set, true);
                     }
                     Some(false) => self.sound.ducking.asking = None,
                     None => {}
@@ -419,7 +450,7 @@ impl Workspace {
         };
         let playhead = self.drawn_playhead();
         if needs.is_empty() {
-            self.ask_graph(sheet_id, ctx, &a, playhead);
+            self.ask_graph(ctx, &a, playhead);
         }
         let at = self.glided_playhead(playhead);
         let fps = self.project().map_or(1.0, |p| p.fps().as_f64());

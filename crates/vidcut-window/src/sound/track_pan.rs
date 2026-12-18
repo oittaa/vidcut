@@ -1,5 +1,5 @@
 use eframe::egui::{self, Sense, Stroke, pos2, vec2};
-use serde_json::{Value, json};
+use vidcut_commands::{BusSet, Request, SoundCommand, TimelineCommand, TrackSet};
 use vidcut_project::fader::PAN;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Bus, BusOrTrack, Project, TrackView};
@@ -22,7 +22,6 @@ pub(super) struct TrackPanUi {
 
 pub(super) struct PanOf {
     id: BusOrTrack,
-    place: String,
     name: String,
     pan: f64,
     on: Option<bool>,
@@ -36,8 +35,7 @@ impl PanOf {
         let place = t.place();
         Self {
             id: BusOrTrack::Track(t.id),
-            name: t.name.clone().unwrap_or_else(|| place.clone()),
-            place,
+            name: t.name.clone().unwrap_or(place),
             pan: t.pan,
             on: Some(t.pan_on),
             automated: false,
@@ -63,7 +61,6 @@ impl PanOf {
     pub(super) fn bus(b: &Bus) -> Self {
         Self {
             id: BusOrTrack::Bus(b.id),
-            place: b.id.to_string(),
             name: b.name.clone(),
             pan: b.pan,
             on: None,
@@ -95,17 +92,18 @@ impl PanOf {
         }
     }
 
-    fn asked(&self, fields: Value) -> (&'static str, Value) {
-        let (method, key) = match self.on {
-            Some(_) => ("track.set", "track"),
-            None => ("bus.set", "bus"),
-        };
-        let mut params = serde_json::Map::new();
-        params.insert(key.into(), json!(self.place));
-        if let Value::Object(fields) = fields {
-            params.extend(fields);
+    fn request(&self, pan: Option<f64>, pan_on: Option<bool>) -> Request {
+        match self.id {
+            BusOrTrack::Track(tid) => Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                pan,
+                pan_on,
+                ..TrackSet::new(tid.into())
+            })),
+            BusOrTrack::Bus(bid) => Request::Sound(SoundCommand::BusSet(BusSet {
+                pan,
+                ..BusSet::new(bid)
+            })),
         }
-        (method, Value::Object(params))
     }
 }
 
@@ -165,8 +163,7 @@ impl Workspace {
     fn put_pan(&mut self, it: &PanOf, pan: f64) {
         self.sound.track_pan.dragging = None;
         if pan != it.pan {
-            let (method, params) = it.asked(json!({ "pan": pan }));
-            self.send(method, params);
+            self.send_request(it.request(Some(pan), None));
         }
     }
 
@@ -274,15 +271,14 @@ impl Workspace {
         });
         if reset {
             self.sound.track_pan.dragging = None;
-            let (method, params) = match it.on {
-                Some(_) => it.asked(json!({ "pan": 0.0, "pan_on": true })),
-                None => it.asked(json!({ "pan": 0.0 })),
+            let req = match it.on {
+                Some(_) => it.request(Some(0.0), Some(true)),
+                None => it.request(Some(0.0), None),
             };
-            self.send(method, params);
+            self.send_request(req);
         } else {
             if it.on.is_some_and(|was| was != on) {
-                let (method, params) = it.asked(json!({ "pan_on": on }));
-                self.send(method, params);
+                self.send_request(it.request(None, Some(on)));
             }
             if let Some(v) = typed {
                 self.put_pan(&it, v);
