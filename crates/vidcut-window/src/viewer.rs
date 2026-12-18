@@ -2907,28 +2907,39 @@ impl Workspace {
                 let submit = ui.input(|i| i.key_pressed(Key::Enter));
                 let text = self.viewer.duration_text.take().unwrap_or_default();
                 let text = text.trim();
-                if submit
-                    && !text.is_empty()
-                    && let Ok(duration) = DurationSpec::parse(text)
-                {
-                    match media {
-                        _ if multi => self.send_viewer_marks(ViewerMarksSet {
-                            duration: Some(duration),
-                            ..Default::default()
-                        }),
-                        Some(m) => self.send_request(Request::Media(MediaCommand::MediaMarksSet(
-                            MediaMarksSet {
-                                media: Some(m),
+                if submit && !text.is_empty() {
+                    match DurationSpec::parse(text) {
+                        Ok(duration) => match media {
+                            _ if multi => self.send_viewer_marks(ViewerMarksSet {
                                 duration: Some(duration),
                                 ..Default::default()
-                            },
-                        ))),
-                        None => self.send_request(Request::Timeline(TimelineCommand::MarksSet {
-                            part: None,
-                            mark_in: None,
-                            out: None,
-                            duration: Some(duration),
-                        })),
+                            }),
+                            Some(m) => self.send_request(Request::Media(
+                                MediaCommand::MediaMarksSet(MediaMarksSet {
+                                    media: Some(m),
+                                    duration: Some(duration),
+                                    ..Default::default()
+                                }),
+                            )),
+                            None => {
+                                self.send_request(Request::Timeline(TimelineCommand::MarksSet {
+                                    part: None,
+                                    mark_in: None,
+                                    out: None,
+                                    duration: Some(duration),
+                                }))
+                            }
+                        },
+                        Err(e) => {
+                            let method = if multi {
+                                "viewer.marks.set"
+                            } else if media.is_some() {
+                                "media.marks.set"
+                            } else {
+                                "marks.set"
+                            };
+                            self.say(format!("{method}: {e}"));
+                        }
                     }
                 }
             } else if !r.has_focus() && !ui.is_sizing_pass() {
