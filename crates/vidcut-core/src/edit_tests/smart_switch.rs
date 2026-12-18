@@ -310,7 +310,9 @@ fn heal_group_rewrites_outgoing_transition_across_angle_cut() {
         to: None,
         before: 12,
         after: 0,
-        otio: json!({ "OTIO_SCHEMA": "Transition.1" }).into(),
+        kind: vidcut_project::model::TransitionKind::Other,
+        name: "transition".into(),
+        kept_otio: None,
     });
     let p_sheet = &p.open_sheet();
     let kept = heal_group(&mut p, p_sheet, &[left_v, right_v]);

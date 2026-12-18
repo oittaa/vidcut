@@ -8,13 +8,17 @@ use crate::model::TrackView;
 use crate::model::{
     AudioTransition, Clip, ClipId, Course, EdgeWipe, FadeGain, Handle, Keyframe, MAX_ANGLE,
     MAX_BORDER, Motion, MotionEase, PictureTransition, Project, PushPreset, SlidePreset,
-    SmoothMode, SmoothProcess, Timed, TrackKind, Transition, WHITE,
+    SmoothMode, SmoothProcess, Timed, TrackKind, Transition, TransitionKind, WHITE,
 };
 use crate::otio_json::{EDITOR, VIDCUT, gap, rt, schema};
 use crate::time::Rational;
 
 pub fn name(t: &Transition) -> String {
-    otio_name(&t.otio)
+    if t.name.is_empty() {
+        "transition".to_string()
+    } else {
+        t.name.clone()
+    }
 }
 
 pub fn otio_name(o: &Value) -> String {
@@ -30,45 +34,54 @@ pub fn otio_name(o: &Value) -> String {
     .to_string()
 }
 
+pub fn kind_in(o: &Value, sound: bool) -> TransitionKind {
+    if sound {
+        audio_kind_in(o).map_or(TransitionKind::Other, TransitionKind::Audio)
+    } else {
+        picture_kind_in(o).map_or(TransitionKind::Other, TransitionKind::Picture)
+    }
+}
+
+fn picture_kind_in(o: &Value) -> Option<PictureTransition> {
+    if let Some(wipe) = wipe_in(o) {
+        return Some(PictureTransition::Wipe { wipe });
+    }
+    if let Some(color) = dip_in(o) {
+        return Some(PictureTransition::DipToColor { color });
+    }
+    if let Some(kind) = moving_in(o).or_else(|| smooth_in(o)) {
+        return Some(kind);
+    }
+    dissolves_in(o).then_some(PictureTransition::Dissolve)
+}
+
 pub fn dissolves(t: &Transition) -> bool {
-    dissolves_in(&t.otio)
+    matches!(t.kind, TransitionKind::Picture(PictureTransition::Dissolve))
 }
 
 pub fn wipe_of(t: &Transition) -> Option<EdgeWipe> {
-    wipe_in(&t.otio)
+    match &t.kind {
+        TransitionKind::Picture(PictureTransition::Wipe { wipe }) => Some(wipe.clone()),
+        _ => None,
+    }
 }
 
 pub fn dip_of(t: &Transition) -> Option<[u8; 3]> {
-    dip_in(&t.otio)
-}
-
-fn moving_of(t: &Transition) -> Option<PictureTransition> {
-    moving_in(&t.otio)
-}
-
-fn smooth_of(t: &Transition) -> Option<PictureTransition> {
-    smooth_in(&t.otio)
+    match &t.kind {
+        TransitionKind::Picture(PictureTransition::DipToColor { color }) => Some(*color),
+        _ => None,
+    }
 }
 
 pub fn kind_of(t: &Transition) -> Option<PictureTransition> {
-    if let Some(wipe) = wipe_of(t) {
-        return Some(PictureTransition::Wipe { wipe });
+    match &t.kind {
+        TransitionKind::Picture(kind) => Some(kind.clone()),
+        _ => None,
     }
-    if let Some(color) = dip_of(t) {
-        return Some(PictureTransition::DipToColor { color });
-    }
-    if let Some(kind) = moving_of(t).or_else(|| smooth_of(t)) {
-        return Some(kind);
-    }
-    dissolves(t).then_some(PictureTransition::Dissolve)
 }
 
 pub fn mixes(t: &Transition) -> bool {
-    dissolves(t)
-        || wipe_of(t).is_some()
-        || dip_of(t).is_some()
-        || moving_of(t).is_some()
-        || smooth_of(t).is_some()
+    matches!(t.kind, TransitionKind::Picture(_))
 }
 
 fn custom(name: &str, kind: i64, parameters: Vec<Value>) -> Value {
@@ -155,7 +168,7 @@ fn color(value: [u8; 3], default: [u8; 3]) -> Value {
 
 const DIP: &str = "Dip To Color Dissolve";
 
-pub fn dip_otio(c: [u8; 3]) -> Value {
+fn dip_otio(c: [u8; 3]) -> Value {
     let parameters = match c {
         [0, 0, 0] => Vec::new(),
         _ => vec![color(c, [0, 0, 0])],
@@ -321,27 +334,20 @@ fn curve_in(values: &[Value]) -> Vec<Keyframe> {
     keys
 }
 
-pub fn scale_curve(o: &mut Value, frame: impl Fn(i64) -> i64, ratio: f64) {
-    if curved_values(o).is_none() {
-        return;
+pub fn scale_curve(kind: &mut TransitionKind, frame: impl Fn(i64) -> i64, ratio: f64) {
+    if let TransitionKind::Picture(pic) = kind
+        && let Some(course) = pic.course_mut()
+    {
+        course.curve = crate::keyframes::scaled(&course.curve, frame, ratio);
     }
-    let Some(p) = o
-        .pointer_mut(&format!("/metadata/{EDITOR}/Effects/Parameters"))
-        .and_then(Value::as_array_mut)
-        .and_then(|ps| ps.iter_mut().find(|p| p["Parameter ID"] == CURVE))
-    else {
-        return;
-    };
-    let keys = crate::keyframes::scaled(&curve_in(std::slice::from_ref(p)), frame, ratio);
-    p["Key Frames"] = keys_otio(&keys);
 }
 
-pub fn push_otio(preset: PushPreset, motion: &Motion, frames: i64) -> Value {
+fn push_otio(preset: PushPreset, motion: &Motion, frames: i64) -> Value {
     let style = uint("push style", preset as usize);
     moving_otio((PUSH, 50), style, None, motion, frames)
 }
 
-pub fn slide_otio(preset: SlidePreset, out: bool, motion: &Motion, frames: i64) -> Value {
+fn slide_otio(preset: SlidePreset, out: bool, motion: &Motion, frames: i64) -> Value {
     let style = uint("slide style", preset as usize);
     let way = out.then(|| uint("transition direction", 1));
     moving_otio((SLIDE, 49), style, way, motion, frames)
@@ -432,12 +438,7 @@ const AI: &str = "smooth cut ai";
 
 const AI_SLOW: &str = "ai_slow";
 
-pub fn smooth_otio(
-    mode: SmoothMode,
-    process: SmoothProcess,
-    course: &Course,
-    frames: i64,
-) -> Value {
+fn smooth_otio(mode: SmoothMode, process: SmoothProcess, course: &Course, frames: i64) -> Value {
     let mut parameters = Vec::new();
     if !mode.is_better() {
         parameters.push(json!({
@@ -464,10 +465,6 @@ pub fn smooth_otio(
 }
 
 fn smooth_in(o: &Value) -> Option<PictureTransition> {
-    smooth_values(o).map(|(kind, _)| kind)
-}
-
-fn smooth_values(o: &Value) -> Option<(PictureTransition, &[Value])> {
     let values = values(o, SMOOTH_CUT, 39)?;
     let mode = *SmoothMode::ALL.get(index(values, MODE, SmoothMode::Better as usize)?)?;
     let ai = match value(values, AI) {
@@ -479,24 +476,14 @@ fn smooth_values(o: &Value) -> Option<(PictureTransition, &[Value])> {
         true if o["metadata"][VIDCUT]["process"] == AI_SLOW => SmoothProcess::AiSlow,
         true => SmoothProcess::Ai,
     };
-    let kind = PictureTransition::SmoothCut {
+    Some(PictureTransition::SmoothCut {
         mode,
         process,
         course: course_in(values)?,
-    };
-    Some((kind, values))
-}
-
-fn curved_values(o: &Value) -> Option<(PictureTransition, &[Value])> {
-    let wiped = || wipe_values(o).map(|(wipe, values)| (PictureTransition::Wipe { wipe }, values));
-    moving_values(o).or_else(|| smooth_values(o)).or_else(wiped)
+    })
 }
 
 fn moving_in(o: &Value) -> Option<PictureTransition> {
-    moving_values(o).map(|(kind, _)| kind)
-}
-
-fn moving_values(o: &Value) -> Option<(PictureTransition, &[Value])> {
     let motion = |values: &[Value]| -> Option<Motion> {
         let (border, feather, color) = band_in(values);
         Some(Motion {
@@ -510,14 +497,13 @@ fn moving_values(o: &Value) -> Option<(PictureTransition, &[Value])> {
         })
     };
     if let Some(values) = values(o, PUSH, 50) {
-        let kind = PictureTransition::Push {
+        return Some(PictureTransition::Push {
             preset: *PushPreset::ALL.get(index(values, "push style", 0)?)?,
             motion: motion(values)?,
-        };
-        return Some((kind, values));
+        });
     }
     let values = values(o, SLIDE, 49)?;
-    let kind = PictureTransition::Slide {
+    Some(PictureTransition::Slide {
         preset: *SlidePreset::ALL.get(index(values, "slide style", 0)?)?,
         out: match index(values, "transition direction", 0)? {
             0 => false,
@@ -525,27 +511,28 @@ fn moving_values(o: &Value) -> Option<(PictureTransition, &[Value])> {
             _ => return None,
         },
         motion: motion(values)?,
-    };
-    Some((kind, values))
+    })
 }
 
 pub fn course_played(t: &Transition, frames: i64) -> Option<(PictureTransition, Vec<Keyframe>)> {
-    let (kind, values) = curved_values(&t.otio)?;
+    let TransitionKind::Picture(ref kind) = t.kind else {
+        return None;
+    };
     let course = kind.course()?;
-    let keys = match (course.ease, curve_in(values)) {
-        (MotionEase::None, _) => eased(MotionEase::None, frames),
-        (_, keys) if keys.is_empty() => vec![Keyframe {
+    let keys = match course.ease {
+        MotionEase::Custom if course.curve.is_empty() => vec![Keyframe {
             value: course.progress,
             ..Keyframe::default()
         }],
-        (_, keys) => keys,
+        MotionEase::Custom => course.curve.clone(),
+        e => eased(e, frames),
     };
-    Some((kind, keys))
+    Some((kind.clone(), keys))
 }
 
 const EDGE_WIPE: &str = "Edge Wipe";
 
-pub fn wipe_otio(wipe: &EdgeWipe, frames: i64) -> Value {
+fn wipe_otio(wipe: &EdgeWipe, frames: i64) -> Value {
     let mut parameters = Vec::new();
     if wipe.angle != 0 {
         parameters.push(json!({
@@ -564,10 +551,6 @@ pub fn wipe_otio(wipe: &EdgeWipe, frames: i64) -> Value {
 }
 
 fn wipe_in(o: &Value) -> Option<EdgeWipe> {
-    wipe_values(o).map(|(wipe, _)| wipe)
-}
-
-fn wipe_values(o: &Value) -> Option<(EdgeWipe, &[Value])> {
     let editor = &o["metadata"][EDITOR];
     if editor["Transition Type"] != EDGE_WIPE {
         return None;
@@ -583,14 +566,13 @@ fn wipe_values(o: &Value) -> Option<(EdgeWipe, &[Value])> {
         return None;
     }
     let (border, feather, color) = band_in(values);
-    let wipe = EdgeWipe {
+    Some(EdgeWipe {
         angle,
         border,
         feather,
         color,
         course: course_in(values)?,
-    };
-    Some((wipe, values))
+    })
 }
 
 fn dissolves_in(o: &Value) -> bool {
@@ -599,24 +581,18 @@ fn dissolves_in(o: &Value) -> bool {
         && effect.as_str().is_none_or(|n| n == "Cross Dissolve")
 }
 
-pub fn plays_in(o: &Value, sound: bool) -> bool {
-    if sound {
-        cross_fade_in(o).is_some()
-    } else {
-        dissolves_in(o)
-            || wipe_in(o).is_some()
-            || dip_in(o).is_some()
-            || moving_in(o).is_some()
-            || smooth_in(o).is_some()
+pub fn cross_fade(t: &Transition) -> Option<Curve> {
+    match t.kind {
+        TransitionKind::Audio(kind) => Some(kind.curve().render_curve()),
+        _ => None,
     }
 }
 
-pub fn cross_fade(t: &Transition) -> Option<Curve> {
-    cross_fade_in(&t.otio)
-}
-
 pub fn audio_kind_of(t: &Transition) -> Option<AudioTransition> {
-    audio_kind_in(&t.otio)
+    match t.kind {
+        TransitionKind::Audio(kind) => Some(kind),
+        _ => None,
+    }
 }
 
 pub fn cross_fade_curves(t: &Transition) -> Option<(Curve, Curve)> {
@@ -644,7 +620,7 @@ fn fade_gain_from_code(code: u64) -> Option<FadeGain> {
     }
 }
 
-pub fn cross_fade_otio(kind: AudioTransition) -> Value {
+fn cross_fade_otio(kind: AudioTransition) -> Value {
     let kind = kind.normalized();
     let base = kind.curve();
     let (name, transition_type, otio_type, kind_num) = match base {
@@ -739,10 +715,6 @@ fn audio_kind_in(o: &Value) -> Option<AudioTransition> {
         }
         .normalized(),
     )
-}
-
-fn cross_fade_in(o: &Value) -> Option<Curve> {
-    cross_fade_base_in(o).map(FadeGain::render_curve)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1133,6 +1105,108 @@ pub fn dropped(n: usize) -> String {
     format!("{n} transition(s) no longer fit their edit points and were dropped")
 }
 
+fn dissolve_otio(frames: i64) -> Value {
+    let mut keys = serde_json::Map::new();
+    keys.insert("0".into(), json!({"Value": 0.0, "Variant Type": "Double"}));
+    keys.insert(
+        frames.to_string(),
+        json!({"Value": 1.0, "Variant Type": "Double"}),
+    );
+    json!({
+        "OTIO_SCHEMA": "Transition.1",
+        "name": "Cross Dissolve",
+        "transition_type": "SMPTE_Dissolve",
+        "metadata": { EDITOR: {
+            "Effects": {
+                "Display Type": 1,
+                "Effect Name": "Cross Dissolve",
+                "Enabled": true,
+                "Name": "Cross Dissolve",
+                "Parameters": [{
+                    "Default Parameter Value": 0.0,
+                    "Key Frames": keys,
+                    "Parameter ID": CURVE,
+                    "Parameter Value": 0.0,
+                    "Variant Type": "Double",
+                    "maxValue": 1.0,
+                    "minValue": 0.0
+                }],
+                "Type": 9
+            },
+            "Transition Type": "Cross Dissolve"
+        }}
+    })
+}
+
+fn otio_for(kind: &TransitionKind, name: &str, frames: i64) -> Value {
+    match kind {
+        TransitionKind::Picture(pic) => {
+            let mut v = match pic {
+                PictureTransition::Dissolve => dissolve_otio(frames),
+                PictureTransition::DipToColor { color } => dip_otio(*color),
+                PictureTransition::Wipe { wipe } => wipe_otio(wipe, frames),
+                PictureTransition::SmoothCut {
+                    mode,
+                    process,
+                    course,
+                } => smooth_otio(*mode, *process, course, frames),
+                PictureTransition::Push { preset, motion } => push_otio(*preset, motion, frames),
+                PictureTransition::Slide {
+                    preset,
+                    out,
+                    motion,
+                } => slide_otio(*preset, *out, motion, frames),
+            };
+            if !name.is_empty() {
+                v["name"] = Value::String(name.to_string());
+            }
+            v
+        }
+        TransitionKind::Audio(audio) => {
+            let mut v = cross_fade_otio(*audio);
+            if !name.is_empty() {
+                v["name"] = Value::String(name.to_string());
+            }
+            v
+        }
+        TransitionKind::Other => json!({
+            "OTIO_SCHEMA": "Transition.1",
+            "name": name,
+            "transition_type": "Custom_Transition",
+            "metadata": {},
+        }),
+    }
+}
+
+fn apply_course(v: &mut Value, kind: &TransitionKind, frames: i64) {
+    let TransitionKind::Picture(pic) = kind else {
+        return;
+    };
+    let Some(course) = pic.course() else {
+        return;
+    };
+    let Some(p) = v
+        .pointer_mut(&format!("/metadata/{EDITOR}/Effects/Parameters"))
+        .and_then(Value::as_array_mut)
+        .and_then(|ps| ps.iter_mut().find(|p| p["Parameter ID"] == CURVE))
+    else {
+        return;
+    };
+    if course.ease == MotionEase::Custom {
+        p["Key Frames"] = keys_otio(&course.curve);
+    } else if let Some(obj) = p["Key Frames"].as_object()
+        && !obj.is_empty()
+    {
+        let keys = curve_in(std::slice::from_ref(p));
+        if let Some(last) = keys.last().map(|k| k.frame)
+            && last > 0
+            && last != frames
+        {
+            p["Key Frames"] = keys_otio(&eased(course.ease, frames));
+        }
+    }
+}
+
 fn written(t: &Transition, rate: f64) -> Value {
     let Transition {
         id,
@@ -1140,9 +1214,19 @@ fn written(t: &Transition, rate: f64) -> Value {
         to: _,
         before,
         after,
-        otio,
+        kind,
+        name,
+        kept_otio,
     } = t;
-    let mut v = (**otio).clone();
+    let frames = *before + *after;
+    let mut v = match kept_otio {
+        Some(kept) => {
+            let mut v = (**kept).clone();
+            apply_course(&mut v, kind, frames);
+            v
+        }
+        None => otio_for(kind, name, frames),
+    };
     v["in_offset"] = rt(*before as f64, rate);
     v["out_offset"] = rt(*after as f64, rate);
     v["metadata"][VIDCUT]["transition"] = Value::String(id.to_string());
@@ -1225,17 +1309,23 @@ mod tests {
 
     #[test]
     fn cross_fade_otio_round_trips_presets_and_independent_curves() {
-        use super::{audio_kind_of, cross_fade_curves, cross_fade_otio};
+        use super::{audio_kind_of, cross_fade_curves, cross_fade_otio, kind_in, otio_name};
         use crate::fades::Curve;
         use crate::model::{AudioTransition, FadeGain};
 
-        let make = |k: AudioTransition| Transition {
-            id: TransitionId::new(1),
-            from: Some(ClipId::new(1)),
-            to: Some(ClipId::new(2)),
-            before: 12,
-            after: 12,
-            otio: cross_fade_otio(k).into(),
+        let make = |k: AudioTransition| {
+            let otio = cross_fade_otio(k);
+            let t = Transition {
+                id: TransitionId::new(1),
+                from: Some(ClipId::new(1)),
+                to: Some(ClipId::new(2)),
+                before: 12,
+                after: 12,
+                kind: kind_in(&otio, true),
+                name: otio_name(&otio),
+                kept_otio: Some(otio.clone().into()),
+            };
+            (t, otio)
         };
         for (gain, expected_type, expected_curve) in [
             (FadeGain::Plus3Db, 41, Curve::Plus3Db),
@@ -1243,9 +1333,9 @@ mod tests {
             (FadeGain::Minus3Db, 26, Curve::Minus3Db),
         ] {
             let k = AudioTransition::cross_fade(gain);
-            let t = make(k);
+            let (t, otio) = make(k);
             assert_eq!(
-                t.otio["metadata"]["Resolve_OTIO"]["Effects"]["Type"],
+                otio["metadata"]["Resolve_OTIO"]["Effects"]["Type"],
                 expected_type
             );
             assert_eq!(audio_kind_of(&t), Some(k));
@@ -1259,8 +1349,8 @@ mod tests {
             fade_in: Some(FadeGain::ZeroDb),
             fade_out: Some(FadeGain::Minus3Db),
         };
-        let t = make(mixed);
-        let params = t.otio["metadata"]["Resolve_OTIO"]["Effects"]["Parameters"]
+        let (t, otio) = make(mixed);
+        let params = otio["metadata"]["Resolve_OTIO"]["Effects"]["Parameters"]
             .as_array()
             .unwrap();
         assert_eq!(params.len(), 1);
@@ -1276,7 +1366,7 @@ mod tests {
             fade_in: Some(FadeGain::ZeroDb),
             fade_out: Some(FadeGain::ZeroDb),
         };
-        let t0 = make(both_zero);
+        let (t0, _) = make(both_zero);
         assert_eq!(audio_kind_of(&t0), Some(both_zero));
         assert_eq!(cross_fade_curves(&t0), Some((Curve::ZeroDb, Curve::ZeroDb)));
     }

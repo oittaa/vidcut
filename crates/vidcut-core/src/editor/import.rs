@@ -244,7 +244,7 @@ pub(super) fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep:
     if let Some(r) = scaled {
         for x in &mut t.transitions {
             (x.before, x.after) = (r.frame(x.before), r.frame(x.after));
-            vidcut_project::transitions::scale_curve(&mut x.otio, |f| r.frame(f), ratio);
+            vidcut_project::transitions::scale_curve(&mut x.kind, |f| r.frame(f), ratio);
         }
         t.markers
             .iter_mut()
@@ -969,7 +969,9 @@ pub(super) fn place_imported(
                 to: to.map(|g| g.0),
                 before: x.before,
                 after: x.after,
-                otio: x.otio.clone().into(),
+                kind: x.kind.clone(),
+                name: x.name.clone(),
+                kept_otio: x.kept_otio.clone(),
             });
     }
     let dropped = vidcut_project::transitions::prune(p, sheet_id);

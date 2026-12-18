@@ -291,7 +291,11 @@ fn preview_test_project() -> Project {
             to: Some(c2),
             before: 5,
             after: 5,
-            otio: json!({"transition_type": "SMPTE_Dissolve"}).into(),
+            kind: vidcut_project::model::TransitionKind::Picture(
+                vidcut_project::model::PictureTransition::Dissolve,
+            ),
+            name: "Cross Dissolve".into(),
+            kept_otio: None,
         });
     p
 }

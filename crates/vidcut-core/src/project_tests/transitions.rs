@@ -1,6 +1,6 @@
 use crate::test_support::{self, Fixture};
 use serde_json::json;
-use vidcut_project::model::Transition;
+use vidcut_project::model::{PictureTransition, Transition, TransitionKind};
 use vidcut_project::transitions::prune;
 
 #[test]
@@ -21,8 +21,9 @@ fn a_dissolve_needing_media_past_a_fast_clips_end_is_dropped() {
             to: Some(c2),
             before: 0,
             after: 12,
-            otio: json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Dissolve"})
-                .into(),
+            kind: TransitionKind::Picture(PictureTransition::Dissolve),
+            name: PictureTransition::Dissolve.title().into(),
+            kept_otio: None,
         });
     assert_eq!(prune(&mut p, &p_sheet), 1);
 }

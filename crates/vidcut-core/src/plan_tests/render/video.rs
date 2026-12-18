@@ -200,10 +200,11 @@ fn a_wipe_plays_as_a_cut() {
     let c1 = f.append("m1", 0, 50);
     let c2 = f.append("m2", 10, 60);
     let mut p = dissolve(&f, Some(c1), Some(c2), 5, 5);
-    let wipe = json!({"OTIO_SCHEMA": "Transition.1", "transition_type": "SMPTE_Wipe"});
     let sheet = p.open_sheet();
     let track = track_mut(&mut p, &sheet, "V1").unwrap();
-    track.transitions.change(|list| list[0].otio = wipe.into());
+    track
+        .transitions
+        .change(|list| list[0].kind = TransitionKind::Other);
     let plan = flatten(&p, &sheet, 0, 100).unwrap();
     assert_eq!(shown(&plan), ["m1@0+50", "m2@10+50"]);
 }

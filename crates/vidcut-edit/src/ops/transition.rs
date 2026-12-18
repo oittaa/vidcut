@@ -2,13 +2,13 @@ use std::collections::{BTreeMap, HashSet};
 use vidcut_project::model::SheetId;
 
 use serde::Serialize;
-use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::model::{
     Align, AudioTransition, Clip, ClipId, FadeGain, Handle, Keyframe, MAX_ANGLE, MAX_BORDER,
     MotionEase, PictureTransition, Project, Timed, TrackId, TrackKind, Transition, TransitionId,
+    TransitionKind,
 };
 use vidcut_project::transitions::{self, place};
 
@@ -36,69 +36,6 @@ fn wanted(shape: Shape, outgoing: bool, incoming: bool) -> Option<(i64, i64)> {
         (true, false, _) => Some((length, 0)),
         (false, true, _) => Some((0, length)),
         _ => Some(split(length, align)),
-    }
-}
-
-fn otio(
-    sound: bool,
-    frames: i64,
-    kind: &PictureTransition,
-    audio: Option<AudioTransition>,
-) -> Value {
-    if sound {
-        let audio = audio.unwrap_or_else(|| match kind {
-            PictureTransition::SmoothCut { .. } => AudioTransition::cross_fade(FadeGain::ZeroDb),
-            _ => AudioTransition::cross_fade(FadeGain::Plus3Db),
-        });
-        return transitions::cross_fade_otio(audio);
-    }
-    let mut keys = serde_json::Map::new();
-    keys.insert("0".into(), json!({"Value": 0.0, "Variant Type": "Double"}));
-    keys.insert(
-        frames.to_string(),
-        json!({"Value": 1.0, "Variant Type": "Double"}),
-    );
-    let dissolve = json!({
-        "OTIO_SCHEMA": "Transition.1",
-        "name": "Cross Dissolve",
-        "transition_type": "SMPTE_Dissolve",
-        "metadata": {"Resolve_OTIO": {
-            "Effects": {
-                "Display Type": 1,
-                "Effect Name": "Cross Dissolve",
-                "Enabled": true,
-                "Name": "Cross Dissolve",
-                "Parameters": [{
-                    "Default Parameter Value": 0.0,
-                    "Key Frames": keys,
-                    "Parameter ID": "transitionCustomCurvesKeyframes",
-                    "Parameter Value": 0.0,
-                    "Variant Type": "Double",
-                    "maxValue": 1.0,
-                    "minValue": 0.0
-                }],
-                "Type": 9
-            },
-            "Transition Type": "Cross Dissolve"
-        }}
-    });
-    match kind {
-        PictureTransition::Dissolve => dissolve,
-        PictureTransition::DipToColor { color } => transitions::dip_otio(*color),
-        PictureTransition::Wipe { wipe } => transitions::wipe_otio(wipe, frames),
-        PictureTransition::SmoothCut {
-            mode,
-            process,
-            course,
-        } => transitions::smooth_otio(*mode, *process, course, frames),
-        PictureTransition::Push { preset, motion } => {
-            transitions::push_otio(*preset, motion, frames)
-        }
-        PictureTransition::Slide {
-            preset,
-            out,
-            motion,
-        } => transitions::slide_otio(*preset, *out, motion, frames),
     }
 }
 
@@ -348,6 +285,20 @@ fn put(
     if !gone.is_empty() {
         replaced.0.entry(ti).or_default().extend(gone);
     }
+    let (kind, name) = if sound {
+        let audio = audio
+            .unwrap_or_else(|| match kind {
+                PictureTransition::SmoothCut { .. } => {
+                    AudioTransition::cross_fade(FadeGain::ZeroDb)
+                }
+                _ => AudioTransition::cross_fade(FadeGain::Plus3Db),
+            })
+            .normalized();
+        (TransitionKind::Audio(audio), audio.title().to_string())
+    } else {
+        let name = kind.title().to_string();
+        (TransitionKind::Picture(kind), name)
+    };
     let id = p.alloc_transition_id();
     let t = Transition {
         id,
@@ -355,7 +306,9 @@ fn put(
         to,
         before,
         after,
-        otio: otio(sound, before + after, &kind, audio).into(),
+        kind,
+        name,
+        kept_otio: None,
     };
     p.tracks_mut(sheet_id).head_mut(ti).transitions.push(t);
     Some(Made {
@@ -673,7 +626,9 @@ pub fn set_transition(
         .transitions
         .change(|list| {
             let t = &mut list[slot];
-            *t.otio.make_mut() = otio(false, t.before + t.after, kind, None);
+            t.kind = TransitionKind::Picture(kind.clone());
+            t.name = kind.title().to_string();
+            t.kept_otio = None;
             Made {
                 id: t.id,
                 track: name.clone(),
@@ -719,7 +674,10 @@ pub fn set_audio_transition(
         .transitions
         .change(|list| {
             let t = &mut list[slot];
-            *t.otio.make_mut() = transitions::cross_fade_otio(kind);
+            let kind = kind.normalized();
+            t.kind = TransitionKind::Audio(kind);
+            t.name = kind.title().to_string();
+            t.kept_otio = None;
             Made {
                 id: t.id,
                 track: name.clone(),
