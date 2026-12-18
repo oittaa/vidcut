@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
-use vidcut_commands::Request;
+use vidcut_commands::{ClipRef, EditCommand, EditTrim, ProjectCommand, Request, TrimEdge};
 use vidcut_project::model::{ClipId, Project, TrackId, TrackKind};
+use vidcut_project::time::TimeSpec;
 
 use crate::bridge;
 use crate::workspace;
@@ -28,19 +28,12 @@ impl Ripple {
         }
     }
 
-    pub(super) fn param(self, params: &mut Value) {
+    pub(super) fn apply(self, trim: &mut EditTrim) {
         match self {
             Self::Setting => {}
-            Self::Off => params["ripple"] = json!(false),
-            Self::Across => params["across"] = json!(true),
+            Self::Off => trim.ripple = Some(false),
+            Self::Across => trim.across = true,
         }
-    }
-}
-
-fn edge_name(edge: Edge) -> &'static str {
-    match edge {
-        Edge::Tail => "tail",
-        Edge::Head => "head",
     }
 }
 
@@ -112,24 +105,49 @@ impl Cut {
         }
     }
 
-    pub(super) fn command(&self, by: i64, ripple: Ripple) -> Value {
+    pub(super) fn command(&self, by: i64, ripple: Ripple) -> Request {
         if let Some(c) = self.as_trim(ripple) {
             return c.command(by, ripple);
         }
-        let (method, edge) = match self {
-            Self::Roll(_) => ("edit.roll", "tail"),
-            Self::Audio(_) => ("edit.audio_roll", "tail"),
-            Self::AudioHead(_) => ("edit.audio_roll", "head"),
-            Self::GapTail(_) => ("edit.roll", "tail"),
-            Self::GapHead(_) => ("edit.roll", "head"),
-            Self::Tail(_) => ("edit.trim", "tail"),
-            Self::Head(_) => ("edit.trim", "head"),
-        };
-        let mut params = json!({ "clip": self.clip(), "edge": edge, "by": by });
-        if !self.rolls() {
-            ripple.param(&mut params);
-        }
-        json!({ "method": method, "params": params })
+        let clip = ClipRef::Id(self.clip());
+        let by = TimeSpec::Frames(by);
+        Request::Edit(match self {
+            Self::Roll(_) | Self::GapTail(_) => EditCommand::EditRoll {
+                clip,
+                edge: Edge::Tail,
+                by,
+                alone: false,
+            },
+            Self::GapHead(_) => EditCommand::EditRoll {
+                clip,
+                edge: Edge::Head,
+                by,
+                alone: false,
+            },
+            Self::Audio(_) => EditCommand::EditAudioRoll {
+                clip,
+                edge: Edge::Tail,
+                by,
+            },
+            Self::AudioHead(_) => EditCommand::EditAudioRoll {
+                clip,
+                edge: Edge::Head,
+                by,
+            },
+            Self::Tail(_) | Self::Head(_) => {
+                let edge = if matches!(self, Self::Tail(_)) {
+                    Edge::Tail
+                } else {
+                    Edge::Head
+                };
+                let mut trim = EditTrim {
+                    by: Some(by),
+                    ..EditTrim::new(clip, edge)
+                };
+                ripple.apply(&mut trim);
+                EditCommand::EditTrim(trim)
+            }
+        })
     }
 
     pub(super) fn at(&self, p: &Project, sheet_id: &SheetId) -> Option<i64> {
@@ -299,10 +317,15 @@ fn frames(trims: &[Trim], ripple: Ripple) -> Option<Vec<Vec<&Trim>>> {
     Some(out)
 }
 
-fn edges(group: &[&Trim]) -> Vec<(ClipId, Edge)> {
+fn edges(group: &[&Trim]) -> Vec<TrimEdge> {
     group
         .iter()
-        .filter_map(|(_, c, _)| Some((c.clip(), c.edge()?)))
+        .filter_map(|(_, c, _)| {
+            Some(TrimEdge {
+                clip: ClipRef::Id(c.clip()),
+                edge: c.edge()?,
+            })
+        })
         .collect()
 }
 
@@ -312,31 +335,27 @@ pub(super) fn apply_all(
     alone: bool,
     ripple: Ripple,
 ) -> vidcut_base::Result<()> {
-    let command = |mut c: Value| {
-        let method = c["method"].as_str().unwrap_or_default().to_string();
-        let mut req = Request::from_parts(&method, Some(c["params"].take()))?;
-        if alone {
-            workspace::alone(&mut req);
+    let mut commands = commands(trims, ripple);
+    if alone {
+        for req in &mut commands {
+            workspace::alone(req);
         }
-        Ok::<_, vidcut_base::Error>(req)
-    };
-    let commands = commands(trims, ripple).into_iter().map(command);
-    bridge::ask().preview(p, &commands.collect::<Result<Vec<_>, _>>()?)
+    }
+    bridge::ask().preview(p, &commands)
 }
 
-fn commands(trims: &[Trim], ripple: Ripple) -> Vec<Value> {
+fn commands(trims: &[Trim], ripple: Ripple) -> Vec<Request> {
     match frames(trims, ripple) {
         Some(groups) => groups
             .iter()
             .map(|g| {
                 let (_, c, by) = g[0];
                 let mut command = c.command(*by, ripple);
-                let with: Vec<Value> = edges(&g[1..])
-                    .into_iter()
-                    .map(|(clip, edge)| json!({ "clip": clip, "edge": edge_name(edge) }))
-                    .collect();
-                if !with.is_empty() {
-                    command["params"]["with"] = json!(with);
+                let with = edges(&g[1..]);
+                if !with.is_empty()
+                    && let Request::Edit(EditCommand::EditTrim(trim)) = &mut command
+                {
+                    trim.with = with;
                 }
                 command
             })
@@ -349,18 +368,15 @@ fn commands(trims: &[Trim], ripple: Ripple) -> Vec<Value> {
     }
 }
 
-pub(super) fn request(trims: &[Trim], ripple: Ripple) -> Option<Value> {
+pub(super) fn request(trims: &[Trim], ripple: Ripple) -> Option<Request> {
     let commands = commands(trims, ripple);
     let edits = trims.iter().filter(|(.., by)| *by != 0).count();
     match commands.len() {
         0 => None,
         1 => commands.into_iter().next(),
-        _ => Some(json!({
-            "method": "apply",
-            "params": {
-                "commands": commands,
-                "label": format!("Trim {edits} edits"),
-            },
+        _ => Some(Request::Project(ProjectCommand::Apply {
+            commands,
+            label: Some(format!("Trim {edits} edits")),
         })),
     }
 }

@@ -1,4 +1,5 @@
 use crate::theme;
+use crate::timeline::EditSource;
 use crate::timeline::gesture::Gesture;
 use crate::timeline::gesture::split_whole;
 use crate::workspace::Workspace;
@@ -10,11 +11,11 @@ use eframe::egui::Rect;
 use eframe::egui::Sense;
 use eframe::egui::pos2;
 use eframe::egui::vec2;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::sync::Arc;
-use vidcut_commands::Page;
-use vidcut_commands::ViewerMode;
+use vidcut_commands::{Page, SourceParams, ViewerMode};
 use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
 const OVERLAY_WIDTH: f32 = 150.0;
 const OVERLAY_ROW: f32 = 34.0;
@@ -61,12 +62,16 @@ fn overlay_rows(area: Rect) -> impl Iterator<Item = Rect> {
     })
 }
 
-pub(crate) fn overlay_source(g: &Gesture) -> Option<Value> {
+pub(crate) fn overlay_source(g: &Gesture) -> Option<SourceParams> {
     if let Some((media, range)) = dragged(g) {
-        return Some(json!({
-            "media": media,
-            "range": format!("{}f..{}f", range.0, range.1),
-        }));
+        return Some(SourceParams {
+            media: Some(media),
+            range: Some(RangeSpec {
+                start: TimeSpec::Frames(range.0),
+                end: RangeEnd::At(TimeSpec::Frames(range.1)),
+            }),
+            ..Default::default()
+        });
     }
     match g {
         Gesture::Compound {
@@ -101,27 +106,36 @@ impl Workspace {
                     Some((m, f)) if m == media => f,
                     _ => range.0,
                 };
-                let source = json!({ "media": media, "source_at": format!("{frame}f") });
+                let source = EditSource {
+                    source: SourceParams {
+                        media: Some(media),
+                        ..Default::default()
+                    },
+                    keep_marks: false,
+                    source_at: Some(TimeSpec::Frames(frame)),
+                };
                 self.edit_from(sheet_id, "edit.replace_clip", vec![source]);
             }
             return;
         }
         if let (Some(method), Some(mut source)) = (OVERLAY[item].1, overlay_source(g)) {
-            if method == "edit.ripple_overwrite" {
-                source["keep_marks"] = json!(true);
-            }
+            let keep_marks = method == "edit.ripple_overwrite";
             if let Some((media, range)) = dragged(g) {
                 if self.backtimed(media) {
-                    source["backtime"] = json!(true);
+                    source.backtime = true;
                 }
                 if let Some(p) = self.project()
                     && split_whole(p, media, range).is_some()
-                    && let Some(s) = source.as_object_mut()
                 {
-                    s.remove("range");
+                    source.range = None;
                 }
             }
-            self.edit_from(sheet_id, method, vec![source]);
+            let item = EditSource {
+                source,
+                keep_marks,
+                source_at: None,
+            };
+            self.edit_from(sheet_id, method, vec![item]);
         }
     }
 

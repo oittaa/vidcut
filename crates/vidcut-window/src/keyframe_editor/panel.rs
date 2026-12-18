@@ -1210,10 +1210,21 @@ impl Workspace {
     }
 
     pub(super) fn commit(&mut self, sheet_id: &SheetId, clip: &Holder, rev: u64, shift: &Shift) {
-        if let Some((_, at, speed)) = shift.speed_drag {
-            let mut params = json!({ "clips": [clip.id], "at": at, "speed": speed });
+        if let Some((_, at, speed)) = shift.speed_drag
+            && let vidcut_project::model::KeyHolder::Clip(clip_id) = clip.id
+        {
+            let mut params = vidcut_commands::SpeedSet {
+                at: Some(vidcut_project::time::TimeSpec::Frames(at)),
+                ..vidcut_commands::SpeedSet::new(
+                    vidcut_commands::OneOrMany::One(vidcut_commands::ClipRef::Id(clip_id)),
+                    speed,
+                )
+            };
             self.retime_fit(&mut params);
-            self.send_asking(sheet_id, "speed.set", params);
+            self.send_asking_request(
+                sheet_id,
+                vidcut_commands::Request::Edit(vidcut_commands::EditCommand::SpeedSet(params)),
+            );
             return;
         }
         if let Some(s) = &shift.scaled {

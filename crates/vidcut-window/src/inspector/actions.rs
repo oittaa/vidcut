@@ -250,24 +250,25 @@ impl Workspace {
             }
             clips.push((c.id, c.stored, (to, length)));
         }
-        let mut commands: Vec<(&'static str, Value)> = groups
+        let mut commands: Vec<vidcut_commands::Request> = groups
             .iter()
-            .map(|(d, ids)| ("edit.change_speed", d.params(ids, across)))
+            .map(|(d, ids)| {
+                vidcut_commands::Request::Edit(vidcut_commands::EditCommand::EditChangeSpeed(
+                    d.params(ids, across),
+                ))
+            })
             .chain(sections)
             .collect();
         match commands.len() {
             0 => return,
-            1 => {
-                let (method, params) = commands.remove(0);
-                self.send_asking(sheet_id, method, params);
-            }
-            _ => {
-                let commands: Vec<Value> = commands
-                    .into_iter()
-                    .map(|(m, p)| json!({ "method": m, "params": p }))
-                    .collect();
-                self.send_asking(sheet_id, "apply", json!({ "commands": commands }));
-            }
+            1 => self.send_asking_request(sheet_id, commands.remove(0)),
+            _ => self.send_asking_request(
+                sheet_id,
+                vidcut_commands::Request::Project(vidcut_commands::ProjectCommand::Apply {
+                    commands,
+                    label: None,
+                }),
+            ),
         }
         self.inspector.retimed = Some(Retimed {
             since: Instant::now(),

@@ -7,8 +7,17 @@ use vidcut_project::model::{
 
 use crate::bridge::{self, Model};
 use crate::workspace::Workspace;
+use vidcut_commands::{
+    ColorCommand, EditCommand, MediaCommand, PictureCommand, ProjectCommand, Request, SoundCommand,
+    SubtitlesCommand, TimelineCommand,
+};
 use vidcut_project::catalog::Need;
 use vidcut_project::lookup;
+
+pub(super) enum AskingCommand {
+    Request(Box<Request>),
+    Json(&'static str, Value),
+}
 
 const NAMES: [(Upscaler, &str); 4] = [
     (Upscaler::Macos, "AI"),
@@ -145,6 +154,42 @@ fn with_download(method: &str, params: &mut Value) {
     }
 }
 
+pub(super) fn with_download_request(request: &mut Request) {
+    match request {
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            for c in commands {
+                with_download_request(c);
+            }
+        }
+        Request::Project(ProjectCommand::ProjectSet(p)) => p.download = true,
+        Request::Project(ProjectCommand::ModelsCheck { download, .. }) => *download = true,
+        Request::Media(MediaCommand::VoicesSave(p)) => p.download = true,
+        Request::Media(MediaCommand::MediaSet(p)) => p.download = true,
+        Request::Media(MediaCommand::AnalyzeSilence(p)) => p.download = true,
+        Request::Timeline(TimelineCommand::MulticamSmartSwitch(p)) => p.download = true,
+        Request::Timeline(TimelineCommand::TrackSet(p)) => p.download = true,
+        Request::Edit(EditCommand::EditCloseUp { download, .. }) => *download = true,
+        Request::Edit(EditCommand::EditDissolve(p)) => p.download = true,
+        Request::Edit(EditCommand::EditTransition(p)) => p.download = true,
+        Request::Edit(EditCommand::EditRippleDeleteSilence(p)) => p.download = true,
+        Request::Edit(EditCommand::EditChangeSpeed(p)) => p.download = true,
+        Request::Edit(EditCommand::SpeedSet(p)) => p.download = true,
+        Request::Edit(EditCommand::ClipSet(p)) => p.download = true,
+        Request::Picture(PictureCommand::PictureReframe(p)) => p.download = true,
+        Request::Picture(PictureCommand::MotionFind(p)) => p.download = true,
+        Request::Picture(PictureCommand::MotionTrack(p)) => p.download = true,
+        Request::Color(ColorCommand::GradeMaskClick(p)) => p.download = true,
+        Request::Color(ColorCommand::GradeMaskSet { download, .. })
+        | Request::Color(ColorCommand::GradeMaskTrack { download, .. })
+        | Request::Color(ColorCommand::GradeMaskRetrack { download, .. }) => *download = true,
+        Request::Color(ColorCommand::GradeMaskClear(p)) => p.download = true,
+        Request::Sound(SoundCommand::SpeakersMatch(p)) => p.download = true,
+        Request::Subtitles(SubtitlesCommand::SubtitlesRetime(p)) => p.download = true,
+        Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(p)) => p.download = true,
+        _ => {}
+    }
+}
+
 impl Workspace {
     fn models_of(&self, sheet_id: &SheetId, method: &str, params: &Value) -> bridge::Models {
         let Some(p) = self.project_shared() else {
@@ -165,27 +210,60 @@ impl Workspace {
             .unwrap_or_default()
     }
 
+    fn models_of_request(&self, sheet_id: &SheetId, request: &Request) -> bridge::Models {
+        let Some(p) = self.project_shared() else {
+            return Default::default();
+        };
+        if let Request::Media(MediaCommand::MediaSet(s)) = request {
+            let set = lookup::UpscaleSet {
+                on: s.upscale,
+                sharpness: None,
+                upscaler: s.upscaler,
+            };
+            let media = s.media.to_vec();
+            return (Vec::new(), lookup::ai_upscalers(&p, &media, &set));
+        }
+        bridge::ask()
+            .models_after(&p, sheet_id, request)
+            .unwrap_or_default()
+    }
+
     pub(crate) fn send_asking(&mut self, sheet_id: &SheetId, method: &'static str, params: Value) {
         let (retimes, upscalers) = self.models_of(sheet_id, method, &params);
         let needs = needed(&retimes, &upscalers);
         if needs.is_empty() {
             self.send(method, params);
         } else {
-            self.inspector.models_asking = Some((method, params, needs));
+            self.inspector.models_asking = Some((AskingCommand::Json(method, params), needs));
+        }
+    }
+
+    pub(crate) fn send_asking_request(&mut self, sheet_id: &SheetId, request: Request) {
+        let (retimes, upscalers) = self.models_of_request(sheet_id, &request);
+        let needs = needed(&retimes, &upscalers);
+        if needs.is_empty() {
+            self.send_request(request);
+        } else {
+            self.inspector.models_asking = Some((AskingCommand::Request(Box::new(request)), needs));
         }
     }
 
     pub(crate) fn models_prompt(&mut self, ctx: &egui::Context) {
-        let Some((method, params, needs)) = &self.inspector.models_asking else {
+        let Some((_, needs)) = &self.inspector.models_asking else {
             return;
         };
         match crate::text::speech::ask_download(ctx, "models-download", needs, "Download") {
-            Some(true) => {
-                let (method, mut params) = (*method, params.clone());
-                self.inspector.models_asking = None;
-                with_download(method, &mut params);
-                self.send(method, params);
-            }
+            Some(true) => match self.inspector.models_asking.take() {
+                Some((AskingCommand::Request(mut request), _)) => {
+                    with_download_request(&mut request);
+                    self.send_request(*request);
+                }
+                Some((AskingCommand::Json(method, mut params), _)) => {
+                    with_download(method, &mut params);
+                    self.send(method, params);
+                }
+                None => {}
+            },
             Some(false) => self.inspector.models_asking = None,
             None => {}
         }

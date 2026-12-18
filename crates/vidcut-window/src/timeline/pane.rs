@@ -5,10 +5,9 @@ use crate::theme;
 use crate::workspace::{Workspace, dim};
 use eframe::egui;
 use eframe::egui::{Color32, FontId, Pos2, Rect, RichText, Sense, pos2, vec2};
-use serde_json::json;
 use std::collections::HashSet;
 use std::sync::Arc;
-use vidcut_commands::{ClipView, EditTool, Page};
+use vidcut_commands::{ClipView, EditCommand, EditTool, Page, Request};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, CueId, Project, TrackKind, TrackView};
 use vidcut_project::render_cache::Part;
@@ -1247,7 +1246,9 @@ impl Workspace {
                         .add(egui::Button::new(root).frame(false))
                         .double_clicked()
                     {
-                        self.send("compound.close", json!({ "to": 0 }));
+                        self.send_request(Request::Edit(EditCommand::CompoundClose {
+                            to: Some(0),
+                        }));
                     }
                     for (i, oc) in p.compound_path.iter().enumerate() {
                         let name = p.played(oc.compound).map_or("Compound Clip", |k| k.name());
@@ -1258,7 +1259,9 @@ impl Workspace {
                             .add(egui::Button::new(name).frame(false))
                             .double_clicked()
                         {
-                            self.send("compound.close", json!({ "to": i + 1 }));
+                            self.send_request(Request::Edit(EditCommand::CompoundClose {
+                                to: Some(i + 1),
+                            }));
                         }
                     }
                 });

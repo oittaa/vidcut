@@ -1,9 +1,9 @@
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular::{CARET_DOWN, FLAG};
-use serde_json::{Value, json};
-use vidcut_commands::ViewerMode;
-use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, Project};
+use vidcut_commands::{
+    ClipRef, MediaCommand, OneOrMany, Request, SelectionSet, TimelineCommand, ViewerMode,
+};
+use vidcut_project::model::{ClipId, MediaId, Project, SheetId};
 use vidcut_settings::shortcuts::Action;
 
 use crate::shortcuts::Fired;
@@ -12,15 +12,20 @@ use crate::timeline::paint::marker_color;
 use crate::workspace::Workspace;
 use vidcut_project::lookup::MARKER_COLORS;
 
+enum FlagTarget {
+    Media(MediaId),
+    Clips(Vec<ClipId>),
+}
+
 impl Workspace {
-    fn flag_target(&self, sheet_id: &SheetId) -> Option<Value> {
+    fn flag_target(&self, sheet_id: &SheetId) -> Option<FlagTarget> {
         let p = self.project()?;
         if self.snap.viewer == ViewerMode::SourceClip {
             let (media, _) = self.snap.source_at()?;
-            return p.pooled(media).map(|_| json!({ "media": media }));
+            return p.pooled(media).map(|_| FlagTarget::Media(media));
         }
-        let clips = self.clips_to_flag(sheet_id);
-        (clips.clone().next().is_some()).then(|| json!({ "clips": clips.collect::<Vec<_>>() }))
+        let clips: Vec<ClipId> = self.clips_to_flag(sheet_id).collect();
+        (!clips.is_empty()).then_some(FlagTarget::Clips(clips))
     }
 
     fn clips_to_flag(&self, sheet_id: &SheetId) -> impl Iterator<Item = ClipId> + Clone {
@@ -34,16 +39,24 @@ impl Workspace {
         self.snap.selection.clips.iter().copied().filter(pooled)
     }
 
-    fn flag_clips(&self, sheet_id: &SheetId, method: &str, color: Option<&str>) {
-        let clips: Vec<ClipId> = self.clips_to_flag(sheet_id).collect();
+    fn flag_clips(&self, sheet_id: &SheetId, color: Option<&str>) {
+        let clips: Vec<ClipRef> = self.clips_to_flag(sheet_id).map(ClipRef::Id).collect();
         if clips.is_empty() {
             return;
         }
-        let mut params = json!({ "clips": clips });
-        if let Some(color) = color {
-            params["color"] = json!(color);
-        }
-        self.send(method, params);
+        let clips = Some(OneOrMany::Many(clips));
+        self.send_request(Request::Media(match color {
+            Some(color) => MediaCommand::MediaFlagsAdd {
+                media: None,
+                clips,
+                color: color.to_string(),
+            },
+            None => MediaCommand::MediaFlagsClear {
+                media: None,
+                clips,
+                color: None,
+            },
+        }));
     }
 
     pub(super) fn flag_tool(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) -> egui::Response {
@@ -57,12 +70,12 @@ impl Workspace {
             let r = ui.add(egui::Button::selectable(false, text));
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Flag"));
             if r.on_hover_text(tip).clicked() {
-                self.flag_clips(sheet_id, "media.flags.add", Some(&current));
+                self.flag_clips(sheet_id, Some(&current));
             }
             ui.menu_button(CARET_DOWN, |ui| {
                 let clear = ui.add_enabled(any, egui::Button::new("Clear All"));
                 if clear.clicked() {
-                    self.flag_clips(sheet_id, "media.flags.clear", None);
+                    self.flag_clips(sheet_id, None);
                     ui.close();
                 }
                 ui.separator();
@@ -82,10 +95,21 @@ impl Workspace {
     }
 
     fn add_flag(&self, sheet_id: &SheetId, color: &str) {
-        if let Some(mut params) = self.flag_target(sheet_id) {
-            params["color"] = json!(color);
-            self.send("media.flags.add", params);
-        }
+        let Some(target) = self.flag_target(sheet_id) else {
+            return;
+        };
+        let (media, clips) = match target {
+            FlagTarget::Media(m) => (Some(OneOrMany::One(m)), None),
+            FlagTarget::Clips(c) => (
+                None,
+                Some(OneOrMany::Many(c.into_iter().map(ClipRef::Id).collect())),
+            ),
+        };
+        self.send_request(Request::Media(MediaCommand::MediaFlagsAdd {
+            media,
+            clips,
+            color: color.to_string(),
+        }));
     }
 
     pub(crate) fn flag_keys(&self, sheet_id: &SheetId, fired: &Fired) {
@@ -125,14 +149,19 @@ impl Workspace {
     ) {
         for c in MARKER_COLORS {
             if ui.button(theme::color_title(c)).clicked() {
-                let clips: Vec<ClipId> = (p.tracks(sheet_id).low_clips())
+                let clips: Vec<ClipRef> = (p.tracks(sheet_id).low_clips())
                     .filter(|k| {
                         (k.media().and_then(|m| p.pooled(m)))
                             .is_some_and(|m| m.flags.iter().any(|f| f == c))
                     })
-                    .map(|k| k.id)
+                    .map(|k| ClipRef::Id(k.id))
                     .collect();
-                self.send("selection.set", json!({ "clips": clips }));
+                self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                    SelectionSet {
+                        clips: Some(OneOrMany::Many(clips)),
+                        ..SelectionSet::default()
+                    },
+                )));
                 ui.close();
             }
         }

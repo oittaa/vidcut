@@ -8,14 +8,20 @@ use crate::shortcuts::Fired;
 use crate::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Key, Pos2, Rect, vec2};
-use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use vidcut_commands::{EditTool, Page};
+use vidcut_commands::{
+    ClipRef, ClipSet, EditCommand, EditTool, HolderRef, KeyPicks, KeyframesAdd, KeyframesPick,
+    KeyframesSet, MediaCommand, OneOrMany, Page, PictureCommand, Request, SelectionSet, TakeAdd,
+    TimelineCommand, TimelineRef, ViewerLoad, WindowCommand,
+};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    ClipId, Ease, Project, Timed, TrackKind, TrackSlot, USUAL_X_LEVEL, USUAL_X_POINT,
+    ClipId, Ease, KeyParam, PictureTransition, PoolItemId, Project, Timed, TrackKind, TrackSlot,
+    USUAL_X_LEVEL, USUAL_X_POINT,
 };
+use vidcut_project::sound_sets::SoundFadeSet;
+use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{
@@ -245,7 +251,12 @@ impl Workspace {
                 Hit::Clip(clip) if tool == Some(EditTool::Trim) => {
                     let clips = if self.snap.selection.clips.contains(&clip) {
                         if !self.snap.selection.ranges.is_empty() {
-                            self.send("selection.set", json!({ "ranges": [] }));
+                            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                                SelectionSet {
+                                    ranges: Some(Vec::new()),
+                                    ..SelectionSet::default()
+                                },
+                            )));
                         }
                         self.snap.selection.clips.to_vec()
                     } else {
@@ -265,14 +276,23 @@ impl Workspace {
                 Hit::Clip(id) => {
                     let mut clips = if self.snap.selection.clips.contains(&id) {
                         if !self.snap.selection.ranges.is_empty() {
-                            self.send("selection.set", json!({ "ranges": [] }));
+                            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                                SelectionSet {
+                                    ranges: Some(Vec::new()),
+                                    ..SelectionSet::default()
+                                },
+                            )));
                         }
                         self.snap.selection.clips.to_vec()
                     } else {
-                        self.send(
-                            "selection.set",
-                            json!({ "clips": [id], "cues": [], "ranges": [] }),
-                        );
+                        self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                            SelectionSet {
+                                clips: Some(OneOrMany::One(ClipRef::Id(id))),
+                                cues: Some(OneOrMany::Many(Vec::new())),
+                                ranges: Some(Vec::new()),
+                                ..SelectionSet::default()
+                            },
+                        )));
                         vec![id]
                     };
                     clips.sort_by_key(|&c| p.any_clip(sheet_id, c).map_or(0, |c| c.start));
@@ -416,7 +436,9 @@ impl Workspace {
         if let Some(clear) = answer {
             self.timeline.clear_timing = None;
             if clear {
-                self.send("speed.clear", json!({ "clips": clips }));
+                self.send_request(Request::Edit(EditCommand::SpeedClear {
+                    clips: OneOrMany::Many(clips.into_iter().map(ClipRef::Id).collect()),
+                }));
             }
         }
     }
@@ -519,7 +541,7 @@ impl Workspace {
             let path = path.clone();
             if released {
                 if let Some(to) = self.pool.bin_rename_to(&path, pos) {
-                    self.send("bins.rename", json!({ "path": path, "to": to }));
+                    self.send_request(Request::Media(MediaCommand::BinsRename { path, to }));
                 }
                 self.timeline.snap_flipped = false;
                 self.timeline.ripple_flipped = false;
@@ -538,7 +560,10 @@ impl Workspace {
             } else {
                 vec![*media]
             };
-            self.send("media.move", json!({ "media": ids, "bin": bin }));
+            self.send_request(Request::Media(MediaCommand::MediaMove {
+                media: OneOrMany::Many(ids.into_iter().map(PoolItemId::Media).collect()),
+                bin,
+            }));
             self.timeline.snap_flipped = false;
             return true;
         }
@@ -557,17 +582,26 @@ impl Workspace {
                     compound,
                     nested: true,
                     ..
-                } => Some(json!({ "timeline": compound })),
+                } => Some(ViewerLoad {
+                    timeline: Some(TimelineRef::Id(*compound)),
+                    ..ViewerLoad::default()
+                }),
                 Gesture::Compound {
                     compound,
                     nested: false,
                     ..
-                } => Some(json!({ "compound": compound })),
-                Gesture::Media { media, .. } => Some(json!({ "media": media })),
+                } => Some(ViewerLoad {
+                    compound: Some(TimelineRef::Id(*compound)),
+                    ..ViewerLoad::default()
+                }),
+                Gesture::Media { media, .. } => Some(ViewerLoad {
+                    media: Some(*media),
+                    ..ViewerLoad::default()
+                }),
                 _ => None,
             };
             if let Some(params) = load {
-                self.send("viewer.load", params);
+                self.send_request(Request::Window(WindowCommand::ViewerLoad(params)));
                 self.timeline.snap_flipped = false;
                 return true;
             }
@@ -605,11 +639,16 @@ impl Workspace {
             return;
         };
         if released
-            && let Some(mut src) = crate::viewer::edit_viewers::overlay_source(&d.drag.gesture)
+            && let Some(src) = crate::viewer::edit_viewers::overlay_source(&d.drag.gesture)
             && let Some(clip) = self.timeline.take_drop(pos)
         {
-            src["clip"] = json!(clip);
-            self.send("take.add", src);
+            self.send_request(Request::Edit(EditCommand::TakeAdd(TakeAdd {
+                media: src.media,
+                compound: src.compound,
+                timeline: src.timeline,
+                range: src.range,
+                ..TakeAdd::new(ClipRef::Id(clip))
+            })));
             self.timeline.snap_flipped = false;
             return;
         }
@@ -694,17 +733,18 @@ impl Workspace {
         }
         if released {
             if let Some(r) = request {
-                let method = r["method"].as_str().unwrap_or_default().to_string();
-                let params = r["params"].clone();
-                match (
-                    method.as_str(),
-                    params["transition"]["type"] == "smooth_cut",
-                ) {
-                    ("edit.dissolve", true) => self.send_asking(sheet_id, "edit.dissolve", params),
-                    ("edit.transition", true) => {
-                        self.send_asking(sheet_id, "edit.transition", params)
+                match &r {
+                    Request::Edit(EditCommand::EditDissolve(p))
+                        if matches!(p.transition, PictureTransition::SmoothCut { .. }) =>
+                    {
+                        self.send_asking_request(sheet_id, r);
                     }
-                    _ => self.send_drag(&method, params),
+                    Request::Edit(EditCommand::EditTransition(p))
+                        if matches!(p.transition, Some(PictureTransition::SmoothCut { .. })) =>
+                    {
+                        self.send_asking_request(sheet_id, r);
+                    }
+                    _ => self.send_request_drag(r),
                 }
                 if (d.preview.gains.is_some()
                     || d.preview.fades.is_some()
@@ -919,7 +959,13 @@ impl Workspace {
                 if let Some(id) = id
                     && !self.snap.selection.clips.contains(&id)
                 {
-                    self.send("selection.set", json!({ "clips": [id], "cues": [] }));
+                    self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                        SelectionSet {
+                            clips: Some(OneOrMany::One(ClipRef::Id(id))),
+                            cues: Some(OneOrMany::Many(Vec::new())),
+                            ..SelectionSet::default()
+                        },
+                    )));
                 }
                 self.timeline.clip_menu = id.map(|id| (upper, id));
                 if self.timeline.clip_menu.is_none() && !self.snap.selection.ranges.is_empty() {
@@ -998,10 +1044,13 @@ impl Workspace {
                     return;
                 }
                 geometry::OnElastic::Clip(at) if mods.command => {
-                    self.send(
-                        "keyframes.add",
-                        json!({ "clips": [clip], "param": "speed", "at": at }),
-                    );
+                    self.send_request(Request::Picture(PictureCommand::KeyframesAdd(
+                        KeyframesAdd {
+                            param: KeyParam::Speed,
+                            at: Some(TimeSpec::Frames(at)),
+                            ..KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip))))
+                        },
+                    )));
                     return;
                 }
                 _ => {}
@@ -1028,13 +1077,16 @@ impl Workspace {
                 .filter(|_| !on_ruler);
             if let Some((clip, on)) = fade {
                 let (falling, set) = match on {
-                    geometry::OnFade::Length(falling) => (falling, Value::Null),
+                    geometry::OnFade::Length(falling) => (falling, None),
                     geometry::OnFade::Curve(falling) => (
                         falling,
-                        json!({ "x_level": USUAL_X_LEVEL, "x_point": USUAL_X_POINT }),
+                        Some(SoundFadeSet {
+                            x_level: Some(USUAL_X_LEVEL),
+                            x_point: Some(USUAL_X_POINT),
+                            ..SoundFadeSet::default()
+                        }),
                     ),
                 };
-                let key = if falling { "fade_out" } else { "fade_in" };
                 let faded = p
                     .clip(sheet_id, clip)
                     .and_then(|c| c.clip.audio.as_ref())
@@ -1046,7 +1098,13 @@ impl Workspace {
                         }
                     });
                 if faded {
-                    self.send("clip.set", json!({ "clips": [clip], key: set }));
+                    let mut clip_set = ClipSet::new(OneOrMany::One(ClipRef::Id(clip)));
+                    if falling {
+                        clip_set.fade_out = Some(set);
+                    } else {
+                        clip_set.fade_in = Some(set);
+                    }
+                    self.send_request(Request::Edit(EditCommand::ClipSet(clip_set)));
                 }
             } else if on_ruler {
                 if let Some(k) = p
@@ -1084,7 +1142,11 @@ impl Workspace {
                 && p.clip(sheet_id, id)
                     .is_some_and(|c| c.compound().is_some() || !c.is_generator())
             {
-                self.send("viewer.match_frame", json!({ "clip": id }));
+                self.send_request(Request::Window(WindowCommand::ViewerMatchFrame {
+                    clip: Some(ClipRef::Id(id)),
+                    viewer: None,
+                    inner: false,
+                }));
             } else if let Hit::Clip(id) | Hit::Slip(id) = what
                 && self.desk.page == Page::Edit
                 && p.clip(sheet_id, id).is_some_and(|c| {
@@ -1097,7 +1159,10 @@ impl Workspace {
                                 && c.media().is_some_and(|m| p.pooled(m).is_some())))
                 })
             {
-                self.send("viewer.load", json!({ "clip": id }));
+                self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                    clip: Some(ClipRef::Id(id)),
+                    ..ViewerLoad::default()
+                })));
             }
             return;
         }
@@ -1131,7 +1196,11 @@ impl Workspace {
                 && let Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) = what
             {
                 if let Some(at) = blade_at(p, sheet_id, id, &scale, pos.x, self.blade_snap()) {
-                    self.send("edit.split", json!({ "at": at, "clips": [id] }));
+                    self.send_request(Request::Edit(EditCommand::EditSplit {
+                        at: OneOrMany::One(TimeSpec::Frames(at)),
+                        clips: vec![ClipRef::Id(id)],
+                        alone: false,
+                    }));
                     if let Some(hold) = &mut self.timeline.tool_hold {
                         hold.acted = true;
                     }
@@ -1145,7 +1214,13 @@ impl Workspace {
                         if !self.snap.selection.clips.is_empty()
                             || !self.snap.selection.ranges.is_empty()
                         {
-                            self.send("selection.set", json!({ "clips": [], "ranges": [] }));
+                            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                                SelectionSet {
+                                    clips: Some(OneOrMany::Many(Vec::new())),
+                                    ranges: Some(Vec::new()),
+                                    ..SelectionSet::default()
+                                },
+                            )));
                         }
                         let held = self.timeline.selected_edits();
                         let kept =
@@ -1160,10 +1235,14 @@ impl Workspace {
                 Hit::Empty => {
                     if !mods.command {
                         self.timeline.set_edit(None);
-                        self.send(
-                            "selection.set",
-                            json!({ "clips": [], "cues": [], "ranges": [] }),
-                        );
+                        self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                            SelectionSet {
+                                clips: Some(OneOrMany::Many(Vec::new())),
+                                cues: Some(OneOrMany::Many(Vec::new())),
+                                ranges: Some(Vec::new()),
+                                ..SelectionSet::default()
+                            },
+                        )));
                         if !upper {
                             self.timeline.gap = self.gap_under(p, sheet_id, rows, &scale, pos);
                         }
@@ -1184,7 +1263,12 @@ impl Workspace {
         let Some(c) = p.clip(sheet_id, clip).filter(|c| c.sounds_at(at)) else {
             return;
         };
-        self.send("keyframes.add", json!({ "clips": [clip], "at": at }));
+        self.send_request(Request::Picture(PictureCommand::KeyframesAdd(
+            KeyframesAdd {
+                at: Some(TimeSpec::Frames(at)),
+                ..KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip))))
+            },
+        )));
         self.timeline.keys = vec![(clip, c.content_at(at))];
     }
 
@@ -1202,13 +1286,23 @@ impl Workspace {
         let Some((clip, frames)) = self.line_keys(&p, sheet_id) else {
             return false;
         };
-        let method = if cut {
-            "keyframes.cut"
+        let clip_ref = HolderRef::Clip(ClipRef::Id(clip));
+        let keys = Some(vec![KeyPicks {
+            param: KeyParam::Volume,
+            frames: Some(OneOrMany::Many(frames)),
+        }]);
+        let cmd = if cut {
+            PictureCommand::KeyframesCut {
+                clip: clip_ref,
+                keys,
+            }
         } else {
-            "keyframes.copy"
+            PictureCommand::KeyframesCopy {
+                clip: clip_ref,
+                keys,
+            }
         };
-        let keys = json!([{ "param": "volume", "frames": frames }]);
-        self.send(method, json!({ "clip": clip, "keys": keys }));
+        self.send_request(Request::Picture(cmd));
         if cut {
             self.timeline.keys.retain(|(id, _)| *id != clip);
         }
@@ -1231,7 +1325,12 @@ impl Workspace {
             None if p.clip(sheet_id, from).is_some() => from,
             None => return false,
         };
-        self.send("keyframes.paste", json!({ "clips": [clip] }));
+        self.send_request(Request::Picture(PictureCommand::KeyframesPaste {
+            clips: OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip))),
+            at: None,
+            keyframes: None,
+            fps: None,
+        }));
         true
     }
 
@@ -1253,34 +1352,27 @@ impl Workspace {
         out
     }
 
-    pub(crate) fn send_each(&self, method: &str, commands: Vec<Value>) {
-        match commands.as_slice() {
-            [] => {}
-            [only] => self.send(method, only.clone()),
-            _ => {
-                let commands: Vec<Value> = commands
-                    .into_iter()
-                    .map(|params| json!({ "method": method, "params": params }))
-                    .collect();
-                self.send("apply", json!({ "commands": commands }));
-            }
-        }
-    }
-
     pub(crate) fn delete_keys(&mut self, sheet_id: &SheetId) -> bool {
         let Some(p) = self.project_shared() else {
             return false;
         };
         let chosen = self.chosen_keys(&p, sheet_id);
         self.timeline.keys.clear();
-        if chosen.is_empty() {
+        let commands: Vec<Request> = chosen
+            .into_iter()
+            .map(|(id, frames)| {
+                Request::Picture(PictureCommand::KeyframesRemove {
+                    target: KeyframesPick {
+                        frames: Some(OneOrMany::Many(frames)),
+                        ..KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(id))))
+                    },
+                })
+            })
+            .collect();
+        if commands.is_empty() {
             return false;
         }
-        let commands = chosen
-            .into_iter()
-            .map(|(id, frames)| json!({ "clips": [id], "frames": frames }))
-            .collect();
-        self.send_each("keyframes.remove", commands);
+        self.send_requests(commands, None);
         true
     }
 
@@ -1328,9 +1420,19 @@ impl Workspace {
                 let commands = self
                     .chosen_keys(p, sheet_id)
                     .into_iter()
-                    .map(|(id, frames)| json!({ "clips": [id], "frames": frames, "ease": e }))
+                    .map(|(id, frames)| {
+                        Request::Picture(PictureCommand::KeyframesSet(KeyframesSet {
+                            ease: Some(e),
+                            ..KeyframesSet::new(KeyframesPick {
+                                frames: Some(OneOrMany::Many(frames)),
+                                ..KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(
+                                    id,
+                                ))))
+                            })
+                        }))
+                    })
                     .collect();
-                self.send_each("keyframes.set", commands);
+                self.send_requests(commands, None);
                 ui.close();
             }
         }

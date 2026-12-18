@@ -1,12 +1,15 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_commands::Page;
+use vidcut_commands::{
+    ClipRef, CueRef, EditCommand, EditCopy, EditCut, EditPaste, OneOrMany, Page, Request,
+};
+use vidcut_project::lookup;
 use vidcut_project::model::SheetId;
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
 use crate::bridge;
 use crate::workspace::Workspace;
-use vidcut_project::lookup;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Clipping {
@@ -43,17 +46,16 @@ impl Workspace {
         if self.active_tab_empty() {
             return;
         }
-        let method = match how {
-            Clipping::Copy => "edit.copy",
-            Clipping::Cut | Clipping::RippleCut => "edit.cut",
-        };
         if !self.snap.selection.ranges.is_empty() {
-            let specs: Vec<String> = self
+            let ranges: Vec<RangeSpec> = self
                 .snap
                 .selection
                 .ranges
                 .iter()
-                .map(|r| format!("{}f..{}f", r.start, r.end))
+                .map(|r| RangeSpec {
+                    start: TimeSpec::Frames(r.start),
+                    end: RangeEnd::At(TimeSpec::Frames(r.end)),
+                })
                 .collect();
             let auto_select = self.desk.page == Page::Edit;
             if let Some(p) = self.project()
@@ -68,21 +70,20 @@ impl Workspace {
             }
             match how {
                 Clipping::Copy => {
-                    self.send(
-                        "edit.copy_ranges",
-                        json!({ "ranges": specs, "auto_select": auto_select }),
-                    );
+                    self.send_request(Request::Edit(EditCommand::EditCopyRanges {
+                        ranges,
+                        timeline: None,
+                        auto_select,
+                    }));
                 }
                 Clipping::Cut | Clipping::RippleCut => {
-                    self.send(
-                        "edit.cut",
-                        json!({
-                            "ranges": specs,
-                            "lift": how == Clipping::Cut && self.desk.page != Page::Cut,
-                            "across": how == Clipping::RippleCut,
-                            "auto_select": auto_select,
-                        }),
-                    );
+                    self.send_request(Request::Edit(EditCommand::EditCut(EditCut {
+                        ranges: Some(ranges),
+                        lift: how == Clipping::Cut && self.desk.page != Page::Cut,
+                        across: how == Clipping::RippleCut,
+                        auto_select,
+                        ..Default::default()
+                    })));
                 }
             }
             return;
@@ -93,16 +94,29 @@ impl Workspace {
             {
                 ctx.copy_text(json!(data).to_string());
             }
-            let mut params = json!({
-                "range": format!("{a}f..{b}f"),
-                "auto_select": true,
+            let range = Some(RangeSpec {
+                start: TimeSpec::Frames(a),
+                end: RangeEnd::At(TimeSpec::Frames(b)),
             });
-            match how {
-                Clipping::Copy => {}
-                Clipping::Cut => params["lift"] = json!(true),
-                Clipping::RippleCut => params["across"] = json!(true),
-            }
-            self.send(method, params);
+            self.send_request(Request::Edit(match how {
+                Clipping::Copy => EditCommand::EditCopy(EditCopy {
+                    range,
+                    auto_select: true,
+                    ..Default::default()
+                }),
+                Clipping::Cut => EditCommand::EditCut(EditCut {
+                    range,
+                    lift: true,
+                    auto_select: true,
+                    ..Default::default()
+                }),
+                Clipping::RippleCut => EditCommand::EditCut(EditCut {
+                    range,
+                    across: true,
+                    auto_select: true,
+                    ..Default::default()
+                }),
+            }));
             return;
         }
         if !self.snap.selection.clips.is_empty() {
@@ -112,13 +126,25 @@ impl Workspace {
             {
                 ctx.copy_text(json!(data).to_string());
             }
-            let mut params = json!({ "clips": clips });
-            match how {
-                Clipping::Copy => {}
-                Clipping::Cut => params["lift"] = json!(self.desk.page == Page::Edit),
-                Clipping::RippleCut => params["across"] = json!(true),
-            }
-            self.send(method, params);
+            let clips = Some(OneOrMany::Many(
+                clips.into_iter().map(|&id| ClipRef::Id(id)).collect(),
+            ));
+            self.send_request(Request::Edit(match how {
+                Clipping::Copy => EditCommand::EditCopy(EditCopy {
+                    clips,
+                    ..Default::default()
+                }),
+                Clipping::Cut => EditCommand::EditCut(EditCut {
+                    clips,
+                    lift: self.desk.page == Page::Edit,
+                    ..Default::default()
+                }),
+                Clipping::RippleCut => EditCommand::EditCut(EditCut {
+                    clips,
+                    across: true,
+                    ..Default::default()
+                }),
+            }));
         } else if !self.snap.selection.cues.is_empty() {
             let cues = self.snap.selection.cues.clone();
             if let Some(p) = self.project()
@@ -126,7 +152,19 @@ impl Workspace {
             {
                 ctx.copy_text(json!(data).to_string());
             }
-            self.send(method, json!({ "cues": cues }));
+            let cues = Some(OneOrMany::Many(
+                cues.into_iter().map(|&id| CueRef::Id(id)).collect(),
+            ));
+            self.send_request(Request::Edit(match how {
+                Clipping::Copy => EditCommand::EditCopy(EditCopy {
+                    cues,
+                    ..Default::default()
+                }),
+                Clipping::Cut | Clipping::RippleCut => EditCommand::EditCut(EditCut {
+                    cues,
+                    ..Default::default()
+                }),
+            }));
         }
     }
 
@@ -135,19 +173,26 @@ impl Workspace {
             return;
         }
         let clips = self.snap.clipboard > 0;
-        let mut params = match self.desk.page {
-            Page::Cut => json!({ "insert": clips }),
-            Page::Edit if insert => json!({ "insert": clips, "across": clips }),
-            _ => json!({ "insert": false }),
+        let mut paste = match self.desk.page {
+            Page::Cut => EditPaste {
+                insert: clips,
+                ..Default::default()
+            },
+            Page::Edit if insert => EditPaste {
+                insert: clips,
+                across: clips,
+                ..Default::default()
+            },
+            _ => EditPaste::default(),
         };
         if clips && let Some((a, b)) = self.in_out_range() {
-            params["at"] = json!(format!("{a}f"));
-            params["duration"] = json!(format!("{}f", b - a));
+            paste.at = Some(TimeSpec::Frames(a));
+            paste.duration = Some(TimeSpec::Frames(b - a));
         }
         if self.desk.page == Page::Audio && self.layering() {
-            params["layered"] = json!(true);
+            paste.layered = true;
         }
-        self.send("edit.paste", params);
+        self.send_request(Request::Edit(EditCommand::EditPaste(paste)));
     }
 
     pub(crate) fn clipboard_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {

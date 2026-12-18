@@ -22,10 +22,10 @@ use vidcut_project::model::{
 };
 
 use super::controls::{
-    Act, Chosen, Finding, Held, Inspector, KeyClick, Lists, Recolored, Sound, Tab, Tinted,
-    audio_group_mark, color_rows, composite, crop, dynamic_zoom, ebu_level_label, ebu_level_of,
-    field, field_rest, follow_section, gradient_of, group, key_buttons, keyed_look, label,
-    lens_correction, mark, name, scaling, shut_group, transform,
+    Act, Chosen, Finding, FindingAsk, Held, Inspector, KeyClick, Lists, Recolored, Sound, Tab,
+    Tinted, audio_group_mark, color_rows, composite, crop, dynamic_zoom, ebu_level_label,
+    ebu_level_of, field, field_rest, follow_section, gradient_of, group, key_buttons, keyed_look,
+    label, lens_correction, mark, name, scaling, shut_group, transform,
 };
 use super::effects::{effects, speed_section, tab_has, tint_bytes, with_model};
 use super::fields::{Direction, Key};
@@ -250,6 +250,24 @@ impl Workspace {
                 self.send(method, params);
             }
         } else {
+            let asks = asks
+                .into_iter()
+                .map(|(m, p)| FindingAsk::Json(m, p))
+                .collect();
+            self.inspector.finding = Some(Finding { asks, wanted });
+        }
+    }
+
+    pub(crate) fn ask_request(&mut self, asks: Vec<vidcut_commands::Request>, wanted: Model) {
+        if bridge::ask().missing(wanted).is_empty() {
+            for request in asks {
+                self.send_request(request);
+            }
+        } else {
+            let asks = asks
+                .into_iter()
+                .map(|r| FindingAsk::Request(Box::new(r)))
+                .collect();
             self.inspector.finding = Some(Finding { asks, wanted });
         }
     }
@@ -277,11 +295,21 @@ impl Workspace {
             return;
         };
         self.inspector.finding = None;
-        for (method, mut params) in finding.asks {
-            if download {
-                with_model(method, &mut params);
+        for ask in finding.asks {
+            match ask {
+                FindingAsk::Request(mut request) => {
+                    if download {
+                        crate::inspector::upscale::with_download_request(&mut request);
+                    }
+                    self.send_request(*request);
+                }
+                FindingAsk::Json(method, mut params) => {
+                    if download {
+                        with_model(method, &mut params);
+                    }
+                    self.send(method, params);
+                }
             }
-            self.send(method, params);
         }
     }
 

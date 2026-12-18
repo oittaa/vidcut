@@ -1,7 +1,9 @@
 use eframe::egui::{self, Color32, Sense, Stroke, pos2, vec2};
-use serde_json::{Value, json};
+use serde_json::Value;
+use vidcut_commands::{ClipRef, EditCommand, OneOrMany, Request};
 use vidcut_project::fades::{SHAPES, shaped};
 use vidcut_project::model::ClipId;
+use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, CrossFadeKind};
 
 use crate::dialog;
 use crate::export::Ask;
@@ -63,35 +65,36 @@ pub(super) struct BatchDialog {
     error: Option<String>,
 }
 
-fn side(s: Side, falling: bool) -> Value {
+fn side(s: Side, falling: bool) -> Option<BatchFade> {
     if !s.on {
-        return Value::Null;
+        return None;
     }
     let f = shaped(s.frames as f64, s.shape, falling);
-    json!({
-        "frames": s.frames,
-        "x_level": f.map(|f| f.x_level),
-        "x_point": f.map(|f| f.x_point),
-        "overwrite": s.overwrite,
+    Some(BatchFade {
+        frames: s.frames,
+        x_level: f.map(|f| f.x_level),
+        x_point: f.map(|f| f.x_point),
+        overwrite: s.overwrite,
     })
 }
 
 impl Settings {
-    fn params(&self, clips: &[ClipId]) -> Value {
+    fn command(&self, clips: &[ClipId]) -> Request {
         let c = self.cross;
-        let mut p = json!({
-            "clips": clips,
-            "fade_in": side(self.fade_in, false),
-            "fade_out": side(self.fade_out, true),
-        });
-        if c.on {
-            p["cross_fade"] = json!({
-                "frames": c.frames,
-                "kind": if c.gain { "equal_gain" } else { "equal_power" },
-                "overwrite": c.overwrite,
-            });
-        }
-        p
+        Request::Edit(EditCommand::ClipBatchFades {
+            clips: OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect()),
+            fade_in: side(self.fade_in, false),
+            fade_out: side(self.fade_out, true),
+            cross_fade: c.on.then_some(BatchCrossFade {
+                frames: c.frames,
+                kind: if c.gain {
+                    CrossFadeKind::EqualGain
+                } else {
+                    CrossFadeKind::EqualPower
+                },
+                overwrite: c.overwrite,
+            }),
+        })
     }
 
     fn any(&self) -> bool {
@@ -212,8 +215,8 @@ impl Workspace {
             dialog::footer(ui, |ui| {
                 if dialog::main_button(ui, "Apply", !busy && d.settings.any()) {
                     d.error = None;
-                    let params = d.settings.params(&d.clips);
-                    d.asked = Some(Ask::send(&self.live, ctx, "clip.batch_fades", params));
+                    let request = d.settings.command(&d.clips);
+                    d.asked = Some(Ask::send_request(&self.live, ctx, request));
                 }
                 if ui.button("Cancel").clicked() {
                     done = true;

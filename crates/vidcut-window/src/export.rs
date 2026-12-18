@@ -51,8 +51,33 @@ impl Ask {
         Self::send_json(live, ctx, envelope)
     }
 
+    pub(crate) fn send_request(
+        live: &bridge::Bridge,
+        ctx: &egui::Context,
+        request: vidcut_commands::Request,
+    ) -> Self {
+        Self::send_envelope(live, ctx, Ok(Envelope::new(request)))
+    }
+
+    pub(crate) fn send_request_dry(
+        live: &bridge::Bridge,
+        ctx: &egui::Context,
+        request: vidcut_commands::Request,
+    ) -> Self {
+        let mut envelope = Envelope::new(request);
+        envelope.dry_run = true;
+        Self::send_envelope(live, ctx, Ok(envelope))
+    }
+
     fn send_json(live: &bridge::Bridge, ctx: &egui::Context, envelope: Value) -> Self {
-        let envelope = Envelope::from_json(envelope);
+        Self::send_envelope(live, ctx, Envelope::from_json(envelope))
+    }
+
+    fn send_envelope(
+        live: &bridge::Bridge,
+        ctx: &egui::Context,
+        envelope: vidcut_base::Result<Envelope>,
+    ) -> Self {
         let slot = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
         let (out, halt, live, ctx) = (slot.clone(), stop.clone(), live.clone(), ctx.clone());

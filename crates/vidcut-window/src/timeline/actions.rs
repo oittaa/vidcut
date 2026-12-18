@@ -10,47 +10,70 @@ use crate::workspace::Workspace;
 use crate::workspace::follow_selection;
 use eframe::egui;
 use eframe::egui::RichText;
-use serde::Deserialize;
-use serde_json::Value;
-use serde_json::json;
 use std::collections::HashSet;
-use vidcut_commands::EditTool;
-use vidcut_commands::Page;
+use vidcut_commands::{
+    ClipRef, EditCommand, EditDissolve, EditInsert, EditOverwrite, EditPlaceOnTop,
+    EditRippleOverwrite, EditSmartInsert, EditSourceOverwrite, EditTool, HistoryRedo, HistoryUndo,
+    OneOrMany, Page, ProjectCommand, Request, SelectionSet, SourceParams, TimelineCommand,
+    TimelineRef, TrackRef,
+};
 use vidcut_project::lookup;
 use vidcut_project::lookup::implied::Implied;
-use vidcut_project::model::AudioTransition;
-use vidcut_project::model::MediaId;
-use vidcut_project::model::PictureTransition;
-use vidcut_project::model::Project;
-use vidcut_project::model::SheetId;
-use vidcut_project::model::TimelineId;
-use vidcut_settings::shortcuts::Action;
-use vidcut_settings::shortcuts::Bindings;
+use vidcut_project::model::{
+    Align, AudioTransition, MediaId, PictureTransition, Project, SheetId, TrackId, TrackSlot,
+};
+use vidcut_project::time::TimeSpec;
+use vidcut_settings::shortcuts::{Action, Bindings};
+
+pub(crate) struct EditSource {
+    pub(crate) source: SourceParams,
+    pub(crate) keep_marks: bool,
+    pub(crate) source_at: Option<TimeSpec>,
+}
+
+impl From<SourceParams> for EditSource {
+    fn from(source: SourceParams) -> Self {
+        Self {
+            source,
+            keep_marks: false,
+            source_at: None,
+        }
+    }
+}
 
 impl Workspace {
-    pub(crate) fn dissolve_target(&self) -> Value {
+    pub(crate) fn dissolve_target(&self) -> EditDissolve {
         use crate::timeline::Side;
         if let Some(e) = self.timeline.edit
-            && let Some(track) = self
+            && self
                 .project()
-                .and_then(|p| p.tracks(&self.shown_sheet()).place_of(e.track))
+                .is_some_and(|p| p.tracks(&self.shown_sheet()).by_id(e.track).is_some())
         {
             let align = match e.side {
-                Side::Out => "end",
-                Side::In => "start",
-                Side::Both | Side::Audio => "center",
+                Side::Out => Align::End,
+                Side::In => Align::Start,
+                Side::Both | Side::Audio => Align::Center,
             };
-            return json!({
-                "at": e.at,
-                "track": track,
-                "align": align,
-                "picture": e.side != Side::Audio,
-            });
+            return EditDissolve {
+                at: Some(TimeSpec::Frames(e.at)),
+                track: Some(TrackRef::Id(e.track)),
+                align,
+                picture: e.side != Side::Audio,
+                ..EditDissolve::default()
+            };
         }
-        json!({
-            "at": self.snap.timeline.position,
-            "clips": self.snap.selection.clips,
-        })
+        EditDissolve {
+            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+            clips: self
+                .snap
+                .selection
+                .clips
+                .iter()
+                .copied()
+                .map(ClipRef::Id)
+                .collect(),
+            ..EditDissolve::default()
+        }
     }
 
     pub(crate) fn preview_mark(
@@ -64,24 +87,17 @@ impl Workspace {
 
     pub(super) fn source_tracks_to(
         &self,
-        source: &mut Value,
-        target: Option<vidcut_project::model::TrackSlot>,
+        sheet_id: &SheetId,
+        source: &mut SourceParams,
+        target: Option<TrackSlot>,
     ) {
         let Some(p) = self.project() else {
             return;
         };
-        let id = |key: &str| {
-            source
-                .get(key)
-                .and_then(|v| TimelineId::deserialize(v).ok())
-        };
-        let shape = if let Some(m) = source
-            .get("media")
-            .and_then(|m| MediaId::deserialize(m).ok())
-        {
+        let shape = if let Some(m) = source.media {
             p.media(m)
                 .map(|m| (m.info.video.is_some(), m.info.sound_tracks().len()))
-        } else if let Some(k) = id("compound") {
+        } else if let Some(TimelineRef::Id(k)) = source.compound {
             p.pooled_compound(k)
                 .filter(|_| !self.snap.decompose_on_edit)
                 .map(|k| {
@@ -90,7 +106,7 @@ impl Workspace {
                         usize::from(k.has_sound()),
                     )
                 })
-        } else if let Some(t) = id("timeline") {
+        } else if let Some(TimelineRef::Id(t)) = source.timeline {
             p.played(t)
                 .filter(|_| !self.snap.decompose_on_edit)
                 .map(|k| {
@@ -99,7 +115,7 @@ impl Workspace {
                         usize::from(k.has_sound()),
                     )
                 })
-        } else if source.get("generator").is_some() || source.get("adjustment").is_some() {
+        } else if source.generator.is_some() || source.adjustment {
             Some((true, 0))
         } else {
             None
@@ -115,11 +131,23 @@ impl Workspace {
         );
         let tracks = self.timeline.source_controls.edit_tracks(picture, &rows);
         if !tracks.is_empty() {
-            source["source_tracks"] = json!(tracks);
+            source.source_tracks = tracks
+                .into_iter()
+                .map(|(k, v)| {
+                    let v = v.map(|r| match r {
+                        TrackRef::Slot(slot) => p
+                            .tracks(sheet_id)
+                            .id_of_slot(slot)
+                            .map_or(TrackRef::Slot(slot), TrackRef::Id),
+                        other => other,
+                    });
+                    (k, v)
+                })
+                .collect();
         }
     }
 
-    pub(crate) fn edit_from(&mut self, sheet_id: &SheetId, method: &str, sources: Vec<Value>) {
+    pub(crate) fn edit_from(&mut self, sheet_id: &SheetId, method: &str, sources: Vec<EditSource>) {
         if self.active_tab_empty() {
             return;
         }
@@ -127,56 +155,83 @@ impl Workspace {
         let multi = self.multi_on();
         let cut = self.desk.page == Page::Cut;
         let edit = self.desk.page == Page::Edit;
-        let with_position = |mut s: Value| {
-            match method {
-                "edit.smart_insert" => s["playhead"] = json!(playhead),
-                "edit.insert" => {
-                    s["at"] = json!(playhead);
-                    s["use_marks"] = json!(true);
-                    if edit {
-                        s["across"] = json!(true);
-                    }
-                }
-                "edit.append" if edit => s["across"] = json!(true),
-                "edit.overwrite"
-                | "edit.ripple_overwrite"
-                | "edit.fit_to_fill"
-                | "edit.replace_clip" => s["at"] = json!(playhead),
-                "edit.place_on_top" => {
-                    s["at"] = json!(playhead);
-                    s["to_edit"] = json!(cut);
-                }
+        let build = |mut item: EditSource, force_keep_marks: bool| -> Request {
+            let keep_marks = item.keep_marks || force_keep_marks;
+            Request::Edit(match method {
+                "edit.smart_insert" => EditCommand::EditSmartInsert(EditSmartInsert {
+                    source: item.source,
+                    ..EditSmartInsert::new(TimeSpec::Frames(playhead))
+                }),
+                "edit.insert" => EditCommand::EditInsert(EditInsert {
+                    source: item.source,
+                    at: TimeSpec::Frames(playhead),
+                    use_marks: true,
+                    across: edit,
+                    gap: false,
+                }),
+                "edit.append" => EditCommand::EditAppend {
+                    source: item.source,
+                    keep_marks,
+                    across: edit,
+                },
+                "edit.overwrite" => EditCommand::EditOverwrite(EditOverwrite {
+                    source: item.source,
+                    at: Some(TimeSpec::Frames(playhead)),
+                    ..EditOverwrite::default()
+                }),
+                "edit.ripple_overwrite" => EditCommand::EditRippleOverwrite(EditRippleOverwrite {
+                    source: item.source,
+                    at: Some(TimeSpec::Frames(playhead)),
+                    keep_marks,
+                    ..EditRippleOverwrite::default()
+                }),
+                "edit.fit_to_fill" => EditCommand::EditFitToFill {
+                    source: item.source,
+                    at: Some(TimeSpec::Frames(playhead)),
+                },
+                "edit.replace_clip" => EditCommand::EditReplaceClip {
+                    source: item.source,
+                    at: Some(TimeSpec::Frames(playhead)),
+                    source_at: item.source_at.unwrap_or(TimeSpec::Frames(0)),
+                },
+                "edit.place_on_top" => EditCommand::EditPlaceOnTop(EditPlaceOnTop {
+                    source: item.source,
+                    at: Some(TimeSpec::Frames(playhead)),
+                    to_edit: cut,
+                    ..EditPlaceOnTop::default()
+                }),
                 "edit.source_overwrite" => {
-                    s["at"] = json!(playhead);
-                    if multi {
-                        s["grid"] = json!(true);
-                    } else if s.get("generator").is_none()
-                        && let Some(params) = s.as_object_mut()
-                    {
-                        params.remove("range");
+                    if !multi && item.source.generator.is_none() {
+                        item.source.range = None;
                     }
+                    EditCommand::EditSourceOverwrite(EditSourceOverwrite {
+                        source: item.source,
+                        at: Some(TimeSpec::Frames(playhead)),
+                        keep_marks,
+                        grid: multi,
+                        group: false,
+                    })
                 }
-                _ => {}
-            }
-            s
+                other => panic!("unexpected edit method: {other}"),
+            })
         };
-        let target = (!matches!(
+        let target: Option<(TrackId, TrackSlot)> = (!matches!(
             method,
             "edit.append" | "edit.place_on_top" | "edit.source_overwrite"
         ))
         .then(|| {
             self.project()
                 .and_then(|p| self.timeline.target(p, sheet_id))
-                .map(vidcut_project::model::TrackSlot::of)
+                .map(|t| (t.id, TrackSlot::of(t)))
         })
         .flatten();
-        let sources: Vec<Value> = sources
+        let sources: Vec<EditSource> = sources
             .into_iter()
             .map(|mut s| {
-                self.timeline.only_toggles(&mut s);
-                self.source_tracks_to(&mut s, target);
-                if let Some(t) = target {
-                    s["track"] = json!(t.to_string());
+                self.timeline.only_toggles(&mut s.source);
+                self.source_tracks_to(sheet_id, &mut s.source, target.map(|(_, slot)| slot));
+                if let Some((id, _)) = target {
+                    s.source.track = Some(TrackRef::Id(id));
                 }
                 s
             })
@@ -184,31 +239,22 @@ impl Workspace {
         match sources.len() {
             0 if self.sync_grid_on() => self.say("Select a Camera First"),
             0 => self.say("Open a clip or select pool media first"),
-            1 => self.send(
-                method,
-                with_position(sources.into_iter().next().expect("one")),
-            ),
+            1 => self.send_request(build(sources.into_iter().next().expect("one"), false)),
             _ if method == "edit.append" || method == "edit.source_overwrite" => {
                 let last = sources.len() - 1;
-                let commands: Vec<Value> = sources
+                let commands: Vec<Request> = sources
                     .into_iter()
                     .enumerate()
-                    .map(|(i, s)| {
-                        let mut params = with_position(s);
-                        if method == "edit.source_overwrite" && i < last {
-                            params["keep_marks"] = json!(true);
-                        }
-                        json!({ "method": method, "params": params })
-                    })
+                    .map(|(i, s)| build(s, method == "edit.source_overwrite" && i < last))
                     .collect();
                 let action = method.trim_start_matches("edit.").replace('_', " ");
                 let label = format!("{action} {} clips", commands.len());
-                self.send("apply", json!({ "commands": commands, "label": label }));
+                self.send_request(Request::Project(ProjectCommand::Apply {
+                    commands,
+                    label: Some(label),
+                }));
             }
-            _ => self.send(
-                method,
-                with_position(sources.into_iter().next().expect("one")),
-            ),
+            _ => self.send_request(build(sources.into_iter().next().expect("one"), false)),
         }
     }
 
@@ -216,13 +262,17 @@ impl Workspace {
         if fired.pressed(Action::Undo) {
             match &mut self.timeline.silence {
                 Some(d) => d.undo(),
-                None => self.send("history.undo", json!({})),
+                None => self.send_request(Request::Project(ProjectCommand::HistoryUndo(
+                    HistoryUndo::default(),
+                ))),
             }
         }
         if fired.pressed(Action::Redo) {
             match &mut self.timeline.silence {
                 Some(d) => d.redo(),
-                None => self.send("history.redo", json!({})),
+                None => self.send_request(Request::Project(ProjectCommand::HistoryRedo(
+                    HistoryRedo::default(),
+                ))),
             }
         }
     }
@@ -254,7 +304,15 @@ impl Workspace {
         if let Some(clips) = clips
             && clips != *self.snap.selection.clips
         {
-            self.send("selection.set", json!({ "clips": clips, "cues": [] }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    clips: Some(OneOrMany::Many(
+                        clips.into_iter().map(ClipRef::Id).collect(),
+                    )),
+                    cues: Some(OneOrMany::Many(Vec::new())),
+                    ..SelectionSet::default()
+                },
+            )));
         }
     }
 
@@ -351,7 +409,10 @@ impl Workspace {
         .response
     }
 
-    pub(crate) fn selected_transition_params(&self, kind: &PictureTransition) -> Option<Value> {
+    pub(crate) fn selected_transition_params(
+        &self,
+        kind: &PictureTransition,
+    ) -> Option<EditDissolve> {
         let audio = self.timeline.edit.is_some_and(|e| {
             e.side == Side::Audio
                 || self
@@ -364,19 +425,22 @@ impl Workspace {
             return None;
         }
         let mut params = self.dissolve_target();
-        params["transition"] = json!(kind);
-        params["sound"] = json!(false);
+        params.transition = kind.clone();
+        params.sound = false;
         Some(params)
     }
 
-    pub(crate) fn selected_audio_transition_params(&self, kind: AudioTransition) -> Option<Value> {
+    pub(crate) fn selected_audio_transition_params(
+        &self,
+        kind: AudioTransition,
+    ) -> Option<EditDissolve> {
         if self.timeline.edit.is_none() && self.snap.selection.clips.is_empty() {
             return None;
         }
         let mut params = self.dissolve_target();
-        params["picture"] = json!(false);
-        params["sound"] = json!(true);
-        params["audio_transition"] = json!(kind);
+        params.picture = false;
+        params.sound = true;
+        params.audio_transition = Some(kind);
         Some(params)
     }
 }
@@ -650,13 +714,17 @@ impl TimelineView {
 }
 
 impl crate::timeline::TimelineView {
-    pub(crate) fn only_toggles(&self, source: &mut Value) {
+    pub(crate) fn only_toggles(&self, source: &mut SourceParams) {
         if self.video_only {
-            source["video_only"] = json!(true);
+            source.video_only = true;
         }
         if self.audio_only {
-            source["audio_only"] = json!(true);
+            source.audio_only = true;
         }
+    }
+
+    pub(crate) fn only_flags(&self) -> (bool, bool) {
+        (self.video_only, self.audio_only)
     }
 
     pub(crate) fn release_tool_holds(&mut self) {

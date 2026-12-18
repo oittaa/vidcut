@@ -10,8 +10,9 @@ use eframe::egui::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vidcut_base::lru::Lru;
-use vidcut_commands::{Page, ViewerMode};
+use vidcut_commands::{Page, SourceParams, ViewerMode};
 use vidcut_project::model::{ClipId, MediaId, Project};
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::{Action, Bindings, Panel};
 
 use super::fillers::{FillerEditor, Lists, Scope};
@@ -1886,10 +1887,18 @@ impl Workspace {
                 let (Some(m), Some((_, _, a, b))) = (media, selected) else {
                     return;
                 };
-                let mut source = json!({ "media": m, "range": format!("{a}f..{b}f") });
-                if method == "edit.append" {
-                    source["keep_marks"] = json!(true);
-                }
+                let source = crate::timeline::EditSource {
+                    source: SourceParams {
+                        media: Some(m),
+                        range: Some(RangeSpec {
+                            start: TimeSpec::Frames(a),
+                            end: RangeEnd::At(TimeSpec::Frames(b)),
+                        }),
+                        ..Default::default()
+                    },
+                    keep_marks: method == "edit.append",
+                    source_at: None,
+                };
                 self.edit_from(sheet_id, method, vec![source]);
             }
         }

@@ -63,6 +63,23 @@ pub(crate) struct Template {
 }
 
 impl Template {
+    pub(crate) fn titles_add(&self) -> vidcut_commands::TitlesAdd {
+        let mut add = vidcut_commands::TitlesAdd::new(self.title.text.clone());
+        match &self.look {
+            Some(l) => add.look = Some(l.clone()),
+            None => {
+                if self.title.kind != TitleKind::Text {
+                    add.kind = Some(self.title.kind);
+                }
+                add.align = self.title.align;
+                if self.title.style != vidcut_project::model::TitleStyle::default() {
+                    add.style = Some(self.title.style.clone());
+                }
+            }
+        }
+        add
+    }
+
     pub(crate) fn params(&self) -> serde_json::Value {
         let mut params = json!({ "text": self.title.text });
         match &self.look {

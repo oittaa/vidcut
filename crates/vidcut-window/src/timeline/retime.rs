@@ -1,8 +1,9 @@
 use crate::bridge;
 use eframe::egui::{self, RichText};
-use serde_json::{Value, json};
+use serde_json::Value;
+use vidcut_commands::{Request, SubtitleTrackRef, SubtitlesCommand, SubtitlesRetime, TrackRef};
 use vidcut_project::catalog::{PARAKEET_ULTRA_GGUF, listed};
-use vidcut_project::model::{Project, SheetId, SubtitleTrack, SubtitleTrackId, TrackId};
+use vidcut_project::model::{Project, SheetId, SubtitleTrackId, TrackId};
 
 use crate::export::Ask;
 use crate::text::speech::Hear;
@@ -36,17 +37,21 @@ impl Retime {
         }
     }
 
-    fn params(&self, p: &Project, sheet_id: &SheetId, track: &str, download: bool) -> Value {
-        let tracks: Vec<String> = self
+    fn command(&self, p: &Project, sheet_id: &SheetId, download: bool) -> Request {
+        let tracks: Vec<TrackRef> = self
             .heard
             .iter()
-            .filter_map(|&id| p.tracks(sheet_id).place_of(id))
+            .copied()
+            .filter(|&id| p.tracks(sheet_id).by_id(id).is_some())
+            .map(TrackRef::Id)
             .collect();
-        let mut params = json!({ "track": track, "words": self.words, "tracks": tracks });
-        if download {
-            params["download"] = json!(true);
-        }
-        params
+        Request::Subtitles(SubtitlesCommand::SubtitlesRetime(SubtitlesRetime {
+            track: Some(SubtitleTrackRef::Id(self.track)),
+            tracks: Some(tracks),
+            words: self.words,
+            download,
+            ..SubtitlesRetime::default()
+        }))
     }
 
     fn current(&self) -> Option<&Value> {
@@ -286,16 +291,14 @@ impl Workspace {
                 cancel = ui.button("Cancel").clicked();
             });
         });
-        let place = SubtitleTrack::place(at);
         if find {
-            let mut dry = d.params(&p, sheet_id, &place, !needs.is_empty());
-            dry["dry_run"] = json!(true);
+            let dry = d.command(&p, sheet_id, !needs.is_empty());
             d.found = None;
             d.error = None;
-            d.asked = Some((d.key(), Ask::send(&self.live, ctx, "subtitles.retime", dry)));
+            d.asked = Some((d.key(), Ask::send_request_dry(&self.live, ctx, dry)));
         }
         if apply {
-            self.send("subtitles.retime", d.params(&p, sheet_id, &place, false));
+            self.send_request(d.command(&p, sheet_id, false));
         } else if open && !cancel {
             self.timeline.retime = Some(d);
         }

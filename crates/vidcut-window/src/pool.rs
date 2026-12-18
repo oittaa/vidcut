@@ -21,10 +21,10 @@ use eframe::egui::{
     self, Color32, CornerRadius, Pos2, Rangef, Rect, RichText, Sense, Stroke, UiBuilder, Vec2,
     pos2, vec2,
 };
-use serde::Deserialize;
 use serde_json::json;
-use vidcut_commands::{Page, PoolMode, PoolSort, ViewerMode};
+use vidcut_commands::{Page, PoolMode, PoolSort, SourceParams, ViewerMode};
 use vidcut_project::model::{Compound, CompoundTarget, Media, MediaId, Project, TimelineId};
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
 use super::workspace::{Workspace, dim, fit};
@@ -2980,7 +2980,7 @@ impl Workspace {
                     let (a, b) = g.range();
                     format!("Source: {} ({} long)", g.name(), self.src_tc(b - a))
                 }
-                None if sources[0]["compound"].is_string() => {
+                None if sources[0].source.compound.is_some() => {
                     let shown = self.project().zip(self.snap.open_compound()).map(|(p, k)| {
                         let (a, b) = lookup::compound::host_span(
                             p,
@@ -2992,7 +2992,7 @@ impl Workspace {
                     let (name, len) = shown.unwrap_or_default();
                     format!("Source: {} ({} long)", elide(&name, 30), self.src_tc(len))
                 }
-                None if sources[0]["timeline"].is_string() => {
+                None if sources[0].source.timeline.is_some() => {
                     let shown =
                         self.project()
                             .zip(self.snap.open_source_timeline())
@@ -3011,15 +3011,12 @@ impl Workspace {
                     format!("Source: {} ({} long)", elide(&name, 30), self.src_tc(len))
                 }
                 None => {
-                    let s = &sources[0];
-                    let name = MediaId::deserialize(&s["media"]).map_or_else(
-                        |_| String::new(),
-                        |id| {
-                            self.project()
-                                .and_then(|p| p.media(id))
-                                .map_or_else(|| id.to_string(), |m| m.name.clone())
-                        },
-                    );
+                    let s = &sources[0].source;
+                    let name = s.media.map_or_else(String::new, |id| {
+                        self.project()
+                            .and_then(|p| p.media(id))
+                            .map_or_else(|| id.to_string(), |m| m.name.clone())
+                    });
                     format!("Source: {} ({})", elide(&name, 30), range_text(self, s))
                 }
             },
@@ -3076,14 +3073,22 @@ fn edit_icon(ui: &mut egui::Ui, glyph: &str, name: &str) -> bool {
     r.clicked()
 }
 
-fn range_text(app: &Workspace, source: &serde_json::Value) -> String {
-    let r = source["range"].as_str().unwrap_or_default();
-    let mut parts = r
-        .split("..")
-        .map(|x| x.trim_end_matches('f').parse::<i64>().unwrap_or(0));
-    let (a, b) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-    let media = MediaId::deserialize(&source["media"]).ok();
-    let length = match app.project().and_then(|p| Some((p, p.media(media?)?))) {
+fn range_text(app: &Workspace, source: &SourceParams) -> String {
+    let (a, b) = match &source.range {
+        Some(RangeSpec {
+            start: TimeSpec::Frames(a),
+            end: RangeEnd::At(TimeSpec::Frames(b)),
+        }) => (*a, *b),
+        Some(RangeSpec {
+            start: TimeSpec::Frames(a),
+            end: RangeEnd::Length(TimeSpec::Frames(d)),
+        }) => (*a, *a + *d),
+        _ => (0, 0),
+    };
+    let length = match app
+        .project()
+        .and_then(|p| Some((p, p.media(source.media?)?)))
+    {
         Some((p, m)) => p.clip_timecode(m, b - a),
         None => app.src_tc(b - a),
     };

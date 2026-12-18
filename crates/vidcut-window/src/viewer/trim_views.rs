@@ -102,10 +102,10 @@ impl Workspace {
                 .moved(&p, &p.open_sheet())
                 .unwrap_or_else(|| Project::clone(&p)),
             (_, Some(r)) => {
-                let request =
-                    Request::from_parts(r["method"].as_str()?, Some(r["params"].clone())).ok()?;
                 let mut q = Project::clone(&p);
-                bridge::ask().preview(&mut q, &[request]).ok()?;
+                bridge::ask()
+                    .preview(&mut q, std::slice::from_ref(r))
+                    .ok()?;
                 q
             }
             (_, None) => Project::clone(&p),
@@ -302,7 +302,9 @@ impl Workspace {
             self.nudge_edit(sheet_id, side, by);
         }
         if transition {
-            self.send("edit.dissolve", self.dissolve_target());
+            self.send_request(Request::Edit(vidcut_commands::EditCommand::EditDissolve(
+                self.dissolve_target(),
+            )));
         }
         self.trim_dropped(sheet_id, e, held);
         self.transport(sheet_id, ui, PlayerId::Timeline, None);

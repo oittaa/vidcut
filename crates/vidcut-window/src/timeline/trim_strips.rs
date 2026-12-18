@@ -2,8 +2,8 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontId, Painter, Rect, Sense, Stroke,
     StrokeKind, pos2, vec2,
 };
-use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project, Timed, TrackId};
+use vidcut_commands::{EditCommand, Request};
+use vidcut_project::model::{Clip, ClipId, Project, SheetId, Timed, TrackId};
 
 use crate::bridge;
 use crate::bridge::{TileKey, Tiled};
@@ -202,9 +202,9 @@ impl Workspace {
     ) {
         ui.allocate_rect(band, Sense::hover());
         let (out, inc) = ends(p, sheet_id, e);
-        let Some(place) = p.tracks(sheet_id).place_of(e.track) else {
+        if p.tracks(sheet_id).by_id(e.track).is_none() {
             return;
-        };
+        }
         let (out_moved, in_moved) = self.anchored(e.track, (out, inc));
         let row = (band.height() - GAP) / 2.0;
         let h = (row - BAR).max(8.0);
@@ -289,7 +289,7 @@ impl Workspace {
                 roll: out.is_some() && inc.is_some(),
                 ppf: w / step as f32,
             };
-            self.fade_bar(ui, &painter, [gap, top, bottom], (&place, e), &bar, &fx);
+            self.fade_bar(ui, &painter, [gap, top, bottom], e, &bar, &fx);
         }
         if out.is_some() && inc.is_some() {
             mark(gap.shrink2(vec2(0.0, 4.0)), 3.0, Color32::WHITE);
@@ -302,7 +302,7 @@ impl Workspace {
         ui: &mut egui::Ui,
         painter: &Painter,
         [gap, top, bottom]: [Rect; 3],
-        (place, e): (&str, EditSel),
+        e: EditSel,
         bar: &FadeBar,
         fx: &dyn Fn(i64) -> f32,
     ) {
@@ -383,16 +383,15 @@ impl Workspace {
         if let Some((_, true)) = grow
             && (before, after) != (x.before, x.after)
         {
-            self.send(
-                "edit.dissolve",
+            self.send_request(Request::Edit(EditCommand::EditDissolve(
                 crate::timeline::fades::resized(
-                    place,
+                    e.track,
                     e.at,
                     (before, after),
                     sound,
                     &crate::timeline::fades::kind(x),
                 ),
-            );
+            )));
         }
     }
 

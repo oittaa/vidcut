@@ -4,9 +4,11 @@ use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Align2, Color32, CursorIcon, Rect, Sense, Stroke, pos2, vec2};
-use serde_json::{Value, json};
 use vidcut_base::lru::Lru;
-use vidcut_commands::IndexFilter;
+use vidcut_commands::{
+    AnyTrackRef, IndexFilter, MarkersExport, MarkersSet, Request, TimelineCommand, TimelineIndex,
+    TrackRef, TrackSet,
+};
 use vidcut_project::model::{
     Clip, ClipId, MarkerId, Project, SubtitleTrack, Timed, TrackFormat, TrackId, TrackKind,
     TrackSlot, TrackView, TransitionId,
@@ -38,6 +40,13 @@ enum MarkerMode {
     #[default]
     List,
     Thumbnails,
+}
+
+fn row_track_ref(track: RowTrack) -> AnyTrackRef {
+    match track {
+        RowTrack::Track(id) => AnyTrackRef::from(id),
+        RowTrack::Subtitle(id) => AnyTrackRef::from(id),
+    }
 }
 
 const ROW_HEIGHT: f32 = 22.0;
@@ -761,13 +770,15 @@ impl Workspace {
                 {
                     self.timeline.index.edit_cols.apply_edit_layout(&l);
                 }
-                self.send("index.layouts.use", json!({ "name": name }));
+                self.send_request(Request::Timeline(TimelineCommand::IndexLayoutsUse { name }));
             }
             LayoutAction::Create => {
                 self.timeline.index.creating_layout = Some((String::new(), true));
             }
             LayoutAction::Delete(name) => {
-                self.send("index.layouts.delete", json!({ "name": name }));
+                self.send_request(Request::Timeline(TimelineCommand::IndexLayoutsDelete {
+                    name,
+                }));
             }
         }
     }
@@ -789,15 +800,12 @@ impl Workspace {
                 let columns: Vec<IndexColumn> =
                     shown.iter().map(|&c| IndexColumn::ALL[c]).collect();
                 let widths: Vec<f32> = shown.iter().map(|&c| cols.widths[c]).collect();
-                self.send(
-                    "index.layouts.save",
-                    json!({
-                        "name": name.trim(),
-                        "columns": columns,
-                        "widths": widths,
-                        "overwrite": true,
-                    }),
-                );
+                self.send_request(Request::Timeline(TimelineCommand::IndexLayoutsSave {
+                    name: name.trim().to_owned(),
+                    columns,
+                    widths,
+                    overwrite: true,
+                }));
             }
             Some(false) => {}
             None => self.timeline.index.creating_layout = Some((name, focus)),
@@ -903,22 +911,22 @@ impl Workspace {
         };
         let cols = &self.timeline.index.edit_cols;
         let columns: Vec<IndexColumn> = cols.shown().iter().map(|&c| IndexColumn::ALL[c]).collect();
-        let mut params = json!({
-            "filter": self.timeline.index.filter,
-            "out": path,
-            "columns": columns,
-            "overwrite": true,
-        });
-        let tracks: Vec<String> = self
+        let tracks: Vec<TrackRef> = self
             .timeline
             .active_tracks(&p, sheet_id)
             .into_iter()
-            .filter_map(|id| p.tracks(sheet_id).place_of(id))
+            .map(TrackRef::Id)
             .collect();
-        if !tracks.is_empty() {
-            params["tracks"] = json!(tracks);
-        }
-        self.send("timeline.index", params);
+        self.send_request(Request::Timeline(TimelineCommand::TimelineIndex(
+            TimelineIndex {
+                filter: self.timeline.index.filter.clone(),
+                tracks,
+                out: Some(path),
+                columns,
+                layout: None,
+                overwrite: true,
+            },
+        )));
     }
 
     fn export_markers_pdf(&mut self, ctx: &egui::Context) {
@@ -946,24 +954,22 @@ impl Workspace {
         let Some(path) = path else {
             return;
         };
-        let mut params = json!({
-            "out": path,
-            "clips": true,
-            "overwrite": true,
-        });
-        if let Some(color) = &self.timeline.index.marker_color {
-            params["color"] = json!(color);
-        }
-        self.send("markers.export", params);
+        self.send_request(Request::Timeline(TimelineCommand::MarkersExport(
+            MarkersExport {
+                color: self.timeline.index.marker_color.clone(),
+                overwrite: true,
+                ..MarkersExport::new(path)
+            },
+        )));
     }
 
     fn track_index(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui, p: &Arc<Project>) {
         let rows = track_rows(p, sheet_id, self.timeline.index.kinds);
-        let mut sets: Vec<Value> = Vec::new();
-        let mut menu_sets: Vec<Value> = Vec::new();
-        let mut renamed = None;
-        let mut removed = None;
-        let mut moved: Option<(String, String)> = None;
+        let mut sets: Vec<TrackSet> = Vec::new();
+        let mut menu_sets: Vec<TrackSet> = Vec::new();
+        let mut renamed: Option<(RowTrack, String)> = None;
+        let mut removed: Option<Vec<RowTrack>> = None;
+        let mut moved: Option<(RowTrack, RowTrack)> = None;
         let mut clicked_row: Option<usize> = None;
         let mut row_rects: Vec<(usize, Rect)> = Vec::new();
         let IndexView {
@@ -986,7 +992,11 @@ impl Workspace {
             track_cols,
             &mut |ui, r, c| {
                 let row = &rows[r];
-                let set = |key: &str, on: bool| json!({ "track": row.place, key: on });
+                let set = |f: fn(&mut TrackSet, bool), on: bool| {
+                    let mut s = TrackSet::new(row_track_ref(row.track));
+                    f(&mut s, on);
+                    s
+                };
                 match c {
                     0 => {
                         let rect = ui.max_rect();
@@ -1015,7 +1025,7 @@ impl Workspace {
                         Some((_, text)) => {
                             let (done, gone) = text_cell(ui, text);
                             if done {
-                                renamed = Some((row.place.clone(), text.clone()));
+                                renamed = Some((row.track, text.clone()));
                             }
                             if done || gone {
                                 *renaming = None;
@@ -1029,38 +1039,38 @@ impl Workspace {
                     },
                     3 => {
                         if let Some(on) = switch(ui, Some(row.locked)) {
-                            sets.push(set("locked", on));
+                            sets.push(set(|s, on| s.locked = Some(on), on));
                         }
                     }
                     4 => {
-                        let key = if row.kind == 2 {
-                            "shown"
+                        let field: fn(&mut TrackSet, bool) = if row.kind == 2 {
+                            |s, on| s.shown = Some(on)
                         } else {
-                            "video_enabled"
+                            |s, on| s.video_enabled = Some(on)
                         };
                         if let Some(on) = switch(ui, row.enabled) {
-                            sets.push(set(key, on));
+                            sets.push(set(field, on));
                         }
                     }
                     5 => {
                         if let Some(on) = switch(ui, row.solo) {
-                            sets.push(set("solo", on));
+                            sets.push(set(|s, on| s.solo = Some(on), on));
                         }
                     }
                     6 => {
                         if let Some(on) = switch(ui, row.muted) {
-                            sets.push(set("muted", on));
+                            sets.push(set(|s, on| s.muted = Some(on), on));
                         }
                     }
                     7 => cell_text(ui, &row.format.map(TrackFormat::label).unwrap_or_default()),
                     8 => {
                         if let Some(on) = switch(ui, row.monitor) {
-                            sets.push(set("monitor", on));
+                            sets.push(set(|s, on| s.monitor = Some(on), on));
                         }
                     }
                     9 => {
                         if let Some(on) = switch(ui, row.adc) {
-                            sets.push(set("adc", on));
+                            sets.push(set(|s, on| s.adc = Some(on), on));
                         }
                         if row.adc.is_some() && row.adc_latency > 0 {
                             ui.label(dim(row.adc_latency.to_string()));
@@ -1076,19 +1086,22 @@ impl Workspace {
                         if let Some(color) =
                             crate::timeline::track_color_menu(ui, row.color.as_deref())
                         {
-                            let mut targets: Vec<String> = if picked_tracks.contains(&row.track) {
+                            let mut targets: Vec<RowTrack> = if picked_tracks.contains(&row.track) {
                                 rows.iter()
                                     .filter(|r| picked_tracks.contains(&r.track) && r.kind != 2)
-                                    .map(|r| r.place.clone())
+                                    .map(|r| r.track)
                                     .collect()
                             } else {
-                                vec![row.place.clone()]
+                                vec![row.track]
                             };
                             if targets.is_empty() {
-                                targets.push(row.place.clone());
+                                targets.push(row.track);
                             }
                             for id in targets {
-                                menu_sets.push(json!({ "track": id, "color": color }));
+                                menu_sets.push(TrackSet {
+                                    color: Some(color.clone()),
+                                    ..TrackSet::new(row_track_ref(id))
+                                });
                             }
                             ui.close();
                         }
@@ -1101,24 +1114,27 @@ impl Workspace {
                                 .selectable_label(row.format == Some(f), f.label())
                                 .clicked()
                             {
-                                menu_sets.push(json!({ "track": row.place, "format": f }));
+                                menu_sets.push(TrackSet {
+                                    format: Some(f),
+                                    ..TrackSet::new(row_track_ref(row.track))
+                                });
                                 ui.close();
                             }
                         }
                     });
                 }
                 if ui.button("Delete Tracks").clicked() {
-                    let mut ids: Vec<(usize, usize, String)> = if picked_tracks.contains(&row.track)
-                    {
-                        rows.iter()
-                            .filter(|r| picked_tracks.contains(&r.track))
-                            .map(|r| (r.kind, r.order, r.place.clone()))
-                            .collect()
-                    } else {
-                        vec![(row.kind, row.order, row.place.clone())]
-                    };
+                    let mut ids: Vec<(usize, usize, RowTrack)> =
+                        if picked_tracks.contains(&row.track) {
+                            rows.iter()
+                                .filter(|r| picked_tracks.contains(&r.track))
+                                .map(|r| (r.kind, r.order, r.track))
+                                .collect()
+                        } else {
+                            vec![(row.kind, row.order, row.track)]
+                        };
                     ids.sort_by_key(|(k, n, _)| (*k, std::cmp::Reverse(*n)));
-                    removed = Some(ids.into_iter().map(|(_, _, p)| p).collect::<Vec<_>>());
+                    removed = Some(ids.into_iter().map(|(_, _, t)| t).collect::<Vec<_>>());
                     ui.close();
                 }
             }),
@@ -1163,10 +1179,7 @@ impl Workspace {
             } else {
                 *dragging_track = None;
                 if let (Some(src), Some((dest, _, _))) = (src_slot, resolved) {
-                    moved = Some((
-                        rows[same_kind[src]].place.clone(),
-                        rows[same_kind[dest]].place.clone(),
-                    ));
+                    moved = Some((rows[same_kind[src]].track, rows[same_kind[dest]].track));
                 }
             }
         }
@@ -1182,19 +1195,35 @@ impl Workspace {
             }
         }
         if let Some((id, name)) = renamed {
-            sets.push(json!({ "track": id, "name": name }));
+            sets.push(TrackSet {
+                name: Some(name),
+                ..TrackSet::new(row_track_ref(id))
+            });
         }
         sets.extend(menu_sets);
-        self.send_each("track.set", sets);
+        let requests = sets
+            .into_iter()
+            .map(|s| Request::Timeline(TimelineCommand::TrackSet(s)))
+            .collect();
+        self.send_requests(requests, None);
         if let Some((from, to)) = moved {
-            self.send("track.move", json!({ "track": from, "to": to }));
+            self.send_request(Request::Timeline(TimelineCommand::TrackMove {
+                track: row_track_ref(from),
+                to: row_track_ref(to),
+            }));
         }
         if let Some(ids) = removed {
             self.timeline.index.picked_tracks.clear();
-            let gone: Vec<Value> = (ids.iter())
-                .map(|t| json!({ "track": t, "force": true }))
+            let gone = ids
+                .into_iter()
+                .map(|t| {
+                    Request::Timeline(TimelineCommand::TrackRemove {
+                        track: row_track_ref(t),
+                        force: true,
+                    })
+                })
                 .collect();
-            self.send_each("track.remove", gone);
+            self.send_requests(gone, None);
         }
     }
 
@@ -1215,7 +1244,7 @@ impl Workspace {
     fn marker_list(&mut self, ui: &mut egui::Ui, p: &Arc<Project>, rows: &[MarkerRow]) {
         let ctx = ui.ctx().clone();
         let tiles = self.desk.tiles.as_deref();
-        let mut sets: Vec<Value> = Vec::new();
+        let mut sets: Vec<MarkersSet> = Vec::new();
         let IndexView {
             marker_cols,
             editing,
@@ -1274,14 +1303,15 @@ impl Workspace {
                             Some((_, _, text)) => {
                                 let (done, gone) = text_cell(ui, text);
                                 if done && *text != now {
-                                    let payload = match c {
-                                        2 => json!({ "marker": k.id, "name": text }),
-                                        7 => json!({ "marker": k.id, "note": text }),
+                                    let mut payload = MarkersSet::new(k.id);
+                                    match c {
+                                        2 => payload.name = Some(text.clone()),
+                                        7 => payload.note = Some(text.clone()),
                                         _ => {
-                                            let kw = lookup::clean_keywords(vec![text.clone()]);
-                                            json!({ "marker": k.id, "keywords": kw })
+                                            payload.keywords =
+                                                Some(lookup::clean_keywords(vec![text.clone()]));
                                         }
-                                    };
+                                    }
                                     sets.push(payload);
                                 }
                                 if done || gone {
@@ -1310,7 +1340,11 @@ impl Workspace {
             *picked_marker = Some(marker_key(&rows[r]));
         }
         let seek = out.doubled.map(|r| rows[r].at);
-        self.send_each("markers.set", sets);
+        let requests = sets
+            .into_iter()
+            .map(|s| Request::Timeline(TimelineCommand::MarkersSet(s)))
+            .collect();
+        self.send_requests(requests, None);
         if let Some(at) = seek {
             self.seek(PlayerId::Timeline, at, false);
         }

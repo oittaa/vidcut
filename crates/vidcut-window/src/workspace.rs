@@ -5,13 +5,15 @@ use vidcut_project::when::{LocalTime, local_time};
 
 use eframe::egui::{self, Key, RichText};
 use serde_json::{Value, json};
-use vidcut_commands::{EditCommand, Envelope, Page, ProjectCommand, Request, ViewerMode};
+use vidcut_commands::{
+    EditCommand, Envelope, Page, ProjectCommand, Request, SourceParams, TimelineRef, ViewerMode,
+};
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
     ClipId, FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject, TrackId,
     TrackSlot,
 };
-use vidcut_project::time::{Rational, format_timecode};
+use vidcut_project::time::{RangeEnd, RangeSpec, Rational, TimeSpec, format_timecode};
 use vidcut_settings::shortcuts::{Action, Panel};
 
 use super::shortcuts::Fired;
@@ -21,6 +23,7 @@ use crate::bridge;
 use crate::bridge::{PlayerId, Snapshot};
 use crate::library::effect_browser::EffectsTab;
 use crate::library::title_browser::LeftTab;
+use crate::timeline::EditSource;
 use crate::timeline::clipboard::Clipping;
 use crate::viewer::shuttle::Jkl;
 use vidcut_project::lookup;
@@ -752,7 +755,6 @@ impl Workspace {
         s
     }
 
-    #[allow(dead_code)]
     pub(super) fn linked_request(&self, mut request: Request) -> Request {
         if !self.linked_selection() {
             alone(&mut request);
@@ -763,21 +765,56 @@ impl Workspace {
         request
     }
 
-    #[allow(dead_code)]
     pub(super) fn send_request(&self, request: Request) {
         self.live.send(Envelope::new(self.linked_request(request)));
     }
 
-    #[allow(dead_code)]
     pub(super) fn send_request_drag(&self, request: Request) {
         self.live
             .send_drag(Envelope::new(self.linked_request(request)));
     }
 
-    #[allow(dead_code)]
     pub(super) fn send_request_answered(&self, request: Request) -> bridge::Answer {
         self.live
             .send_answered(Envelope::new(self.linked_request(request)))
+    }
+
+    pub(crate) fn send_requests(&self, commands: Vec<Request>, label: Option<String>) {
+        let mut iter = commands.into_iter();
+        let Some(first) = iter.next() else {
+            return;
+        };
+        if iter.len() == 0 {
+            self.send_request(first);
+        } else {
+            let commands = std::iter::once(first).chain(iter).collect();
+            self.send_request(Request::Project(ProjectCommand::Apply { commands, label }));
+        }
+    }
+
+    pub(crate) fn send_all(&self, commands: Vec<Value>, label: &str) {
+        match commands.as_slice() {
+            [] => {}
+            [one] => self.send(
+                one["method"].as_str().unwrap_or_default(),
+                one["params"].clone(),
+            ),
+            _ => self.send("apply", json!({ "commands": commands, "label": label })),
+        }
+    }
+
+    pub(crate) fn send_each(&self, method: &str, commands: Vec<Value>) {
+        match commands.as_slice() {
+            [] => {}
+            [only] => self.send(method, only.clone()),
+            _ => {
+                let commands: Vec<Value> = commands
+                    .into_iter()
+                    .map(|params| json!({ "method": method, "params": params }))
+                    .collect();
+                self.send("apply", json!({ "commands": commands }));
+            }
+        }
     }
 
     pub(super) fn send(&self, method: &str, params: Value) {
@@ -953,41 +990,60 @@ impl Workspace {
             .part(self.snap.source_media?, &self.snap.multi_marks)
     }
 
-    pub(super) fn edit_sources(&self) -> Vec<Value> {
+    pub(super) fn edit_sources(&self) -> Vec<EditSource> {
         if self.sync_grid_on() {
             return Vec::new();
         }
         if self.snap.viewer == ViewerMode::SourceTape && self.crossing_span().is_some() {
-            return vec![json!({ "tape": true })];
+            return vec![EditSource::from(SourceParams {
+                tape: true,
+                ..Default::default()
+            })];
         }
         if let Some(g) = self.snap.open_generator() {
-            return vec![g.params()];
+            return vec![EditSource::from(g.source())];
         }
         if let Some(k) = self.snap.open_compound() {
-            return vec![json!({ "compound": k.id })];
+            return vec![EditSource::from(SourceParams {
+                compound: Some(TimelineRef::Id(k.id)),
+                ..Default::default()
+            })];
         }
         if let Some(t) = self.snap.open_source_timeline() {
-            return vec![json!({ "timeline": t.id })];
+            return vec![EditSource::from(SourceParams {
+                timeline: Some(TimelineRef::Id(t.id)),
+                ..Default::default()
+            })];
         }
         let Some(p) = self.project() else {
             return Vec::new();
         };
         let edit = self.desk.page == Page::Edit;
-        let range = |media: MediaId| -> Option<Value> {
+        let frames = |a: i64, b: i64| RangeSpec {
+            start: TimeSpec::Frames(a),
+            end: RangeEnd::At(TimeSpec::Frames(b)),
+        };
+        let range = |media: MediaId| -> Option<EditSource> {
             let m = p.media(media)?;
             let own = self
                 .snap
                 .open_timeline_clip()
                 .is_none_or(|t| t.media != Some(media));
             if own && m.marks.audio.is_some() {
-                return Some(json!({ "media": media }));
+                return Some(EditSource::from(SourceParams {
+                    media: Some(media),
+                    ..Default::default()
+                }));
             }
             let (a, b) = self.marked_range(media);
-            let mut s = json!({ "media": media, "range": format!("{a}f..{b}f") });
-            if edit && self.backtimed(media) {
-                s["backtime"] = json!(true);
-            }
-            (b > a).then_some(s)
+            (b > a).then(|| {
+                EditSource::from(SourceParams {
+                    media: Some(media),
+                    range: Some(frames(a, b)),
+                    backtime: edit && self.backtimed(media),
+                    ..Default::default()
+                })
+            })
         };
         if self.multi_on() {
             return self
@@ -997,10 +1053,11 @@ impl Workspace {
                         Some(m) => p.clip_span(m, part.range),
                         None => part.range,
                     };
-                    json!({
-                        "media": part.media,
-                        "range": format!("{a}f..{b}f"),
-                        "lead": part.lead,
+                    EditSource::from(SourceParams {
+                        media: Some(part.media),
+                        range: Some(frames(a, b)),
+                        lead: Some(part.lead),
+                        ..Default::default()
                     })
                 })
                 .into_iter()
@@ -1094,11 +1151,18 @@ impl Workspace {
     }
 
     pub(super) fn replace_clip(&mut self, sheet_id: &SheetId) {
-        let Some((media, frame)) = self.snap.source_at().map(|(m, f)| (m.to_string(), f)) else {
+        let Some((media, frame)) = self.snap.source_at() else {
             self.say("Open a clip in the Source Viewer first");
             return;
         };
-        let source = json!({ "media": media, "source_at": format!("{frame}f") });
+        let source = EditSource {
+            source: SourceParams {
+                media: Some(media),
+                ..Default::default()
+            },
+            keep_marks: false,
+            source_at: Some(TimeSpec::Frames(frame)),
+        };
         self.edit_from(sheet_id, "edit.replace_clip", vec![source]);
     }
 
@@ -2236,7 +2300,9 @@ impl Workspace {
             self.close_up(sheet_id);
         }
         if fired.pressed(Action::Dissolve) && !self.active_tab_empty() {
-            self.send("edit.dissolve", self.dissolve_target());
+            self.send_request(Request::Edit(EditCommand::EditDissolve(
+                self.dissolve_target(),
+            )));
         }
         self.tool_keys(sheet_id, fired, input);
         let transform =

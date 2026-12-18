@@ -5,12 +5,18 @@ use crate::shortcuts::Fired;
 use crate::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Color32, Key, Rect};
-use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
-use vidcut_commands::{EditTool, Page, ViewerMode};
+use vidcut_commands::{
+    ClipRef, EditChangeDuration, EditCommand, EditTool, EditTrim, EditTrimToPlayhead, MarkersSet,
+    OneOrMany, Page, ProjectCommand, Request, SelectionSet, TimelineCommand, ViewerMode,
+    WindowCommand,
+};
 use vidcut_project::model::SheetId;
-use vidcut_project::model::{ClipId, ClipRetime, MarkerId, Project, TrackId, TrackKind, TrackView};
+use vidcut_project::model::{
+    ClipId, ClipRetime, Edge, MarkerId, Project, TrackId, TrackKind, TrackView,
+};
+use vidcut_project::time::{Keyword, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{
@@ -39,10 +45,15 @@ impl Workspace {
         }
         if fired.pressed(Action::LinkClips)
             && !cut
-            && let Some((_, method, ids)) =
-                self.link_action(&p, sheet_id, &self.snap.selection.clips)
+            && let Some((unlink, ids)) = self.link_action(&p, sheet_id, &self.snap.selection.clips)
         {
-            self.send(method, json!({ "clips": ids }));
+            let clips = OneOrMany::Many(ids.into_iter().map(ClipRef::Id).collect());
+            let cmd = if unlink {
+                EditCommand::ClipUnlink { clips }
+            } else {
+                EditCommand::ClipLink { clips }
+            };
+            self.send_request(Request::Edit(cmd));
         }
         if fired.pressed(Action::NearestCut) {
             let now = self.snap.timeline.position;
@@ -50,7 +61,11 @@ impl Workspace {
             if let Some((at, sel)) = nearest_edit_on(&p, sheet_id, now, edit) {
                 self.timeline.set_edit(Some(sel));
                 self.timeline.transition = None;
-                self.send("player.seek", json!({ "at": at }));
+                self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                    at: TimeSpec::Frames(at),
+                    viewer: None,
+                    fast: false,
+                }));
             }
         }
         if fired.pressed(Action::CutSide) {
@@ -101,10 +116,10 @@ impl Workspace {
                 self.extend_edit(sheet_id);
             }
             for (action, edge, ripple) in [
-                (Action::TrimStart, "head", None),
-                (Action::TrimEnd, "tail", None),
-                (Action::RippleStart, "head", Some(true)),
-                (Action::RippleEnd, "tail", Some(true)),
+                (Action::TrimStart, Edge::Head, None),
+                (Action::TrimEnd, Edge::Tail, None),
+                (Action::RippleStart, Edge::Head, Some(true)),
+                (Action::RippleEnd, Edge::Tail, Some(true)),
             ] {
                 if fired.pressed(action) {
                     self.trim_start_end(edge, ripple);
@@ -160,9 +175,7 @@ impl Workspace {
             for (action, kind, track) in video.chain(audio) {
                 if fired.pressed(action) {
                     let (change, label) = track_toggle_plan(p, sheet_id, kind, track, true);
-                    let refs: Vec<(&str, bool)> =
-                        change.iter().map(|(id, on)| (id.as_str(), *on)).collect();
-                    self.set_tracks(&refs, "auto_select", label);
+                    self.set_tracks(&change, |s, on| s.auto_select = Some(on), label);
                 }
             }
         }
@@ -188,19 +201,22 @@ impl Workspace {
             for (action, kind, track) in video.chain(audio) {
                 if fired.pressed(action) {
                     let (change, label) = track_toggle_plan(p, sheet_id, kind, track, false);
-                    let refs: Vec<(&str, bool)> =
-                        change.iter().map(|(id, on)| (id.as_str(), *on)).collect();
-                    self.set_tracks(&refs, "locked", label);
+                    self.set_tracks(&change, |s, on| s.locked = Some(on), label);
                 }
             }
         }
     }
 
-    pub(super) fn trim_start_end(&self, edge: &str, ripple: Option<bool>) {
+    pub(super) fn trim_start_end(&self, edge: Edge, ripple: Option<bool>) {
         let ripple = ripple.unwrap_or(self.edit_tool() == Some(EditTool::Trim));
         let at = self.snap.timeline.position;
-        let params = json!({ "edge": edge, "at": at, "ripple": ripple, "across": true });
-        self.send("edit.trim_to_playhead", params);
+        self.send_request(Request::Edit(EditCommand::EditTrimToPlayhead(
+            EditTrimToPlayhead {
+                ripple: Some(ripple),
+                across: true,
+                ..EditTrimToPlayhead::new(edge, TimeSpec::Frames(at))
+            },
+        )));
     }
 
     pub(super) fn marquee_edits(
@@ -212,7 +228,13 @@ impl Workspace {
         if !additive {
             self.timeline.set_edit(None);
         }
-        self.send("selection.set", json!({ "clips": [], "cues": [] }));
+        self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+            SelectionSet {
+                clips: Some(OneOrMany::Many(Vec::new())),
+                cues: Some(OneOrMany::Many(Vec::new())),
+                ..SelectionSet::default()
+            },
+        )));
         let found = match self.shown_project() {
             Some(p) if self.linked_selection() => linked_edits(&p, sheet_id, found),
             _ => found,
@@ -237,7 +259,11 @@ impl Workspace {
                 && c.start < at
                 && at < c.end()
             {
-                self.send("edit.slip", json!({ "clip": id, "by": at - c.start }));
+                self.send_request(Request::Edit(EditCommand::EditSlip {
+                    clip: ClipRef::Id(id),
+                    by: TimeSpec::Frames(at - c.start),
+                    alone: false,
+                }));
             }
             return;
         };
@@ -252,12 +278,9 @@ impl Workspace {
         let Some(r) = self.extend_request(&p, sheet_id, &trims, ripple) else {
             return;
         };
-        let method = r["method"].as_str().unwrap_or_default().to_string();
-        let params = self.linked(&method, r["params"].clone());
-        let tried = vidcut_commands::Request::from_parts(&method, Some(params.clone()))
-            .ok()
-            .and_then(|r| bridge::ask().outcome(&p, &r).ok());
-        self.send(&method, params);
+        let linked = self.linked_request(r);
+        let tried = bridge::ask().outcome(&p, &linked).ok();
+        self.send_request(linked);
         let Some(q) = tried else {
             return;
         };
@@ -280,7 +303,7 @@ impl Workspace {
         sheet_id: &SheetId,
         trims: &[edits::Trim],
         ripple: edits::Ripple,
-    ) -> Option<Value> {
+    ) -> Option<Request> {
         let mut frames: Vec<i64> = trims.iter().map(|(e, ..)| e.at).collect();
         frames.sort_unstable();
         frames.dedup();
@@ -301,21 +324,24 @@ impl Workspace {
         let (group, rest): (Vec<edits::Trim>, Vec<edits::Trim>) =
             moving.partition(|(e, ..)| e.at == lead);
         let to = self.snap.timeline.position;
-        let commands: Vec<Value> = edits::request(&group, ripple)
+        let commands: Vec<Request> = edits::request(&group, ripple)
             .into_iter()
             .chain(rest.iter().map(|(_, c, _)| {
                 let edge = if matches!(c, edits::Cut::Head(_)) {
-                    "head"
+                    Edge::Head
                 } else {
-                    "tail"
+                    Edge::Tail
                 };
-                let params = json!({ "clip": c.clip(), "edge": edge, "to": to, "ripple": false });
-                json!({ "method": "edit.trim", "params": params })
+                Request::Edit(EditCommand::EditTrim(EditTrim {
+                    to: Some(TimeSpec::Frames(to)),
+                    ripple: Some(false),
+                    ..EditTrim::new(ClipRef::Id(c.clip()), edge)
+                }))
             }))
             .collect();
-        Some(json!({
-            "method": "apply",
-            "params": { "commands": commands, "label": "Extend Edit" },
+        Some(Request::Project(ProjectCommand::Apply {
+            commands,
+            label: Some("Extend Edit".to_owned()),
         }))
     }
 
@@ -325,10 +351,12 @@ impl Workspace {
             return;
         }
         let attached = self.desk.page == Page::Cut;
-        self.send(
-            "edit.nudge",
-            json!({ "clips": clips, "by": by, "attached": attached }),
-        );
+        self.send_request(Request::Edit(EditCommand::EditNudge {
+            clips: OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect()),
+            by: TimeSpec::Frames(by),
+            attached,
+            alone: false,
+        }));
     }
 
     pub(crate) fn nudge_edit(&mut self, sheet_id: &SheetId, side: Side, by: i64) {
@@ -356,10 +384,7 @@ impl Workspace {
             return;
         };
         let tried = edits::applied(&p, &trims, alone, ripple);
-        self.send(
-            r["method"].as_str().unwrap_or_default(),
-            r["params"].clone(),
-        );
+        self.send_request(r);
         let Ok(q) = tried else {
             return;
         };
@@ -413,23 +438,22 @@ impl Workspace {
                         .map(|s| s.trim().to_string())
                         .filter(|s| !s.is_empty())
                         .collect();
-                    self.send(
-                        "markers.set",
-                        json!({
-                            "marker": d.id,
-                            "name": d.name,
-                            "note": d.note,
-                            "keywords": keywords,
-                            "color": d.color,
-                        }),
-                    );
+                    self.send_request(Request::Timeline(TimelineCommand::MarkersSet(MarkersSet {
+                        name: Some(d.name.clone()),
+                        note: Some(d.note.clone()),
+                        keywords: Some(keywords),
+                        color: Some(d.color.clone()),
+                        ..MarkersSet::new(d.id)
+                    })));
                     done = true;
                 }
                 if ui.button("Cancel").clicked() {
                     done = true;
                 }
                 if ui.button("Remove Marker").clicked() {
-                    self.send("markers.remove", json!({ "marker": d.id }));
+                    self.send_request(Request::Timeline(TimelineCommand::MarkersRemove {
+                        marker: d.id,
+                    }));
                     done = true;
                 }
             });
@@ -449,19 +473,24 @@ impl Workspace {
         let mut extend = self.timeline.options.extend_beyond;
         let tool = self.edit_tool();
         crate::dialog::window(ctx, "Change Clip Duration", &mut open, |ui| {
-            let set = |d: Value, extend: bool| {
-                let mut params = json!({ "clips": clips, "duration": d, "extend": extend });
+            let set = |duration: TimeSpec, extend: bool| {
+                let mut cmd = EditChangeDuration {
+                    extend,
+                    ..EditChangeDuration::new(
+                        OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect()),
+                        duration,
+                    )
+                };
                 if let Some(tool) = tool {
                     let ripple = tool == EditTool::Trim;
-                    params["ripple"] = json!(ripple);
-                    if ripple {
-                        params["across"] = json!(true);
-                    }
+                    cmd.ripple = Some(ripple);
+                    cmd.across = ripple;
                 }
-                self.send("edit.change_duration", params);
+                self.send_request(Request::Edit(EditCommand::EditChangeDuration(cmd)));
             };
             let typed =
-                crate::viewer::timecode_input(&text, "", self.dropped(), self.frame_digits());
+                crate::viewer::timecode_input(&text, "", self.dropped(), self.frame_digits())
+                    .and_then(|s| TimeSpec::parse(&s).ok());
             let mut enter = false;
             crate::dialog::form(ui, "duration-form", |ui| {
                 crate::dialog::row(ui, "Clips", |ui| ui.label(clips.len().to_string()));
@@ -477,12 +506,12 @@ impl Workspace {
                 crate::dialog::row(ui, "Or", |ui| {
                     for s in [1, 5, 15] {
                         if ui.button(format!("{s} s")).clicked() {
-                            set(json!(format!("{s}s")), extend);
+                            set(TimeSpec::Seconds(f64::from(s)), extend);
                             done = true;
                         }
                     }
                     if ui.button("To the End").clicked() {
-                        set(json!("end"), extend);
+                        set(TimeSpec::Keyword(Keyword::End), extend);
                         done = true;
                     }
                 });
@@ -491,17 +520,18 @@ impl Workspace {
                 });
             });
             crate::dialog::footer(ui, |ui| {
+                let invalid = typed.is_none() && !text.trim().is_empty();
                 let change = crate::dialog::main_button(ui, "Change", typed.is_some());
                 if (change || enter)
-                    && let Some(spec) = &typed
+                    && let Some(spec) = typed
                 {
-                    set(json!(spec), extend);
+                    set(spec, extend);
                     done = true;
                 }
                 if ui.button("Cancel").clicked() {
                     done = true;
                 }
-                if typed.is_none() && !text.trim().is_empty() {
+                if invalid {
                     crate::dialog::why(ui, "not a duration");
                 }
             });
@@ -575,18 +605,27 @@ impl Workspace {
     }
 
     pub(super) fn set_section(&mut self, sheet_id: &SheetId, s: &SectionSpeed, percent: f64) {
-        let mut params = json!({ "clips": [s.clip], "at": s.at, "speed": percent / 100.0 });
+        let mut params = vidcut_commands::SpeedSet {
+            at: Some(vidcut_project::time::TimeSpec::Frames(s.at)),
+            ..vidcut_commands::SpeedSet::new(
+                vidcut_commands::OneOrMany::One(vidcut_commands::ClipRef::Id(s.clip)),
+                percent / 100.0,
+            )
+        };
         self.retime_fit(&mut params);
-        self.send_asking(sheet_id, "speed.set", params);
+        self.send_asking_request(
+            sheet_id,
+            vidcut_commands::Request::Edit(vidcut_commands::EditCommand::SpeedSet(params)),
+        );
     }
 
-    pub(crate) fn retime_fit(&self, params: &mut Value) {
+    pub(crate) fn retime_fit(&self, params: &mut vidcut_commands::SpeedSet) {
         match self.edit_tool() {
             Some(EditTool::Trim) => {
-                params["ripple"] = json!(true);
-                params["across"] = json!(true);
+                params.ripple = Some(true);
+                params.across = true;
             }
-            Some(_) => params["overwrite"] = json!(true),
+            Some(_) => params.overwrite = true,
             None => {}
         }
     }
@@ -719,16 +758,41 @@ impl Workspace {
                             .collect()
                     });
                     let across = self.desk.page == Page::Edit;
-                    let params = d.params(&clips, across);
+                    let change = d.params(&clips, across);
                     if d.freeze || retimed.is_empty() {
-                        self.send_asking(sheet_id, "edit.change_speed", params);
+                        self.send_asking_request(
+                            sheet_id,
+                            vidcut_commands::Request::Edit(
+                                vidcut_commands::EditCommand::EditChangeSpeed(change),
+                            ),
+                        );
                     } else {
-                        let set = json!({ "clips": retimed, "retime": d.retime });
-                        let commands = json!([
-                            { "method": "edit.change_speed", "params": params },
-                            { "method": "clip.set", "params": set },
-                        ]);
-                        self.send_asking(sheet_id, "apply", json!({ "commands": commands }));
+                        let set = vidcut_commands::ClipSet {
+                            retime: Some(d.retime),
+                            ..vidcut_commands::ClipSet::new(vidcut_commands::OneOrMany::Many(
+                                retimed
+                                    .into_iter()
+                                    .map(vidcut_commands::ClipRef::Id)
+                                    .collect(),
+                            ))
+                        };
+                        let commands = vec![
+                            vidcut_commands::Request::Edit(
+                                vidcut_commands::EditCommand::EditChangeSpeed(change),
+                            ),
+                            vidcut_commands::Request::Edit(vidcut_commands::EditCommand::ClipSet(
+                                set,
+                            )),
+                        ];
+                        self.send_asking_request(
+                            sheet_id,
+                            vidcut_commands::Request::Project(
+                                vidcut_commands::ProjectCommand::Apply {
+                                    commands,
+                                    label: None,
+                                },
+                            ),
+                        );
                     }
                     done = true;
                 }
@@ -881,7 +945,12 @@ impl Workspace {
         self.open_trim_editor(at, track);
         self.timeline.transition = Some((track, at));
         if !self.snap.selection.clips.is_empty() {
-            self.send("selection.set", json!({ "clips": [] }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    clips: Some(OneOrMany::Many(Vec::new())),
+                    ..SelectionSet::default()
+                },
+            )));
         }
     }
 
@@ -1208,7 +1277,7 @@ pub(super) fn track_toggle_plan(
     kind: TrackKind,
     track: Option<usize>,
     auto_select: bool,
-) -> (Vec<(String, bool)>, String) {
+) -> (Vec<(TrackId, bool)>, String) {
     let kind_name = match kind {
         TrackKind::Video => "Video",
         _ => "Audio",
@@ -1230,7 +1299,7 @@ pub(super) fn track_toggle_plan(
         } else {
             format!("Unlock {}", t.place())
         };
-        return (vec![(t.place(), on)], label);
+        return (vec![(t.id, on)], label);
     }
     let matching: Vec<TrackView<'_>> = p
         .tracks(sheet_id)
@@ -1241,10 +1310,10 @@ pub(super) fn track_toggle_plan(
         return (Vec::new(), String::new());
     }
     let on = !matching.iter().all(|t| current(*t));
-    let change: Vec<(String, bool)> = matching
+    let change: Vec<(TrackId, bool)> = matching
         .into_iter()
         .filter(|t| current(*t) != on)
-        .map(|t| (t.place(), on))
+        .map(|t| (t.id, on))
         .collect();
     let label = if auto_select {
         let what = if on { "On" } else { "Off" };

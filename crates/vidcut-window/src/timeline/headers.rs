@@ -5,14 +5,18 @@ use crate::theme;
 use crate::workspace::{Workspace, dim};
 use eframe::egui;
 use eframe::egui::{Align2, Rect, RichText, Sense, pos2, vec2};
-use serde_json::{Value, json};
-use vidcut_commands::GuiPanel;
-use vidcut_commands::{EditTool, Page};
+use vidcut_commands::{
+    AnyTrackRef, ClipRef, ClipSet, EditCommand, EditDetectSceneCuts, EditDissolve,
+    EditRemoveTransition, EditTool, GuiPanel, MarkersAdd, NewTrack, OneOrMany, Page,
+    ProjectCommand, ProjectSet, Request, Resync, TimelineCommand, TimelineSet, TrackAdd, TrackSet,
+    WindowCommand,
+};
 use vidcut_project::automation::Param;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ADAPTIVE_MOST, Clip, Project, TrackFormat, TrackId, TrackKind, TrackSlot, TrackView,
 };
+use vidcut_project::time::TimeSpec;
 use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::ZOOM;
@@ -131,7 +135,12 @@ impl Workspace {
                         to = crate::pool::clip_filter::menu(ui, &filter, &ctx);
                     });
                     if let Some(f) = to {
-                        ws.send("timeline.set", json!({ "clip_filter": f }));
+                        ws.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                            TimelineSet {
+                                clip_filter: Some(f),
+                                ..TimelineSet::default()
+                            },
+                        )));
                     }
                     r.response
                 }
@@ -162,7 +171,10 @@ impl Workspace {
                     let on = p.settings.automation_follows_edit;
                     let r = ui.selectable_label(on, "Follows Edit");
                     if r.clicked() {
-                        ws.send("project.set", json!({ "automation_follows_edit": !on }));
+                        ws.send_request(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+                            automation_follows_edit: Some(!on),
+                            ..ProjectSet::default()
+                        })));
                     }
                     r
                 }
@@ -360,7 +372,10 @@ impl Workspace {
                 off.remove(&label);
             }
             self.timeline.source_controls.off = off.clone();
-            self.send("gui.source_tracks", json!({ "off": off }));
+            self.send_request(Request::Window(WindowCommand::GuiSourceTracks {
+                off: Some(off),
+                rows: None,
+            }));
         }
         if id.kind != TrackKind::Audio {
             return;
@@ -373,7 +388,10 @@ impl Workspace {
                 let other_name = other.to_string();
                 if ui.button(&other_name).clicked() {
                     let next = self.timeline.source_controls.swapped(&label, &other_name);
-                    self.send("gui.source_tracks", json!({ "rows": next.rows }));
+                    self.send_request(Request::Window(WindowCommand::GuiSourceTracks {
+                        off: None,
+                        rows: Some(next.rows.clone()),
+                    }));
                     self.timeline.source_controls = next;
                     ui.close();
                 }
@@ -398,7 +416,10 @@ impl Workspace {
         let text = text.trim().to_string();
         self.timeline.track_naming = None;
         if !ui.input(|i| i.key_pressed(egui::Key::Escape)) && text != track_title(t) {
-            self.send("track.set", json!({ "track": t.place(), "name": text }));
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                name: Some(text),
+                ..TrackSet::new(AnyTrackRef::from(t.id))
+            })));
         }
     }
 
@@ -480,7 +501,10 @@ impl Workspace {
             if on {
                 self.timeline.audio_only = false;
             }
-            self.send("gui.only", json!({ "video_only": on }));
+            self.send_request(Request::Window(WindowCommand::GuiOnly {
+                video_only: Some(on),
+                audio_only: None,
+            }));
         }
         let audio = self.timeline.audio_only;
         let r = ui.add(egui::Button::selectable(
@@ -494,7 +518,10 @@ impl Workspace {
             if on {
                 self.timeline.video_only = false;
             }
-            self.send("gui.only", json!({ "audio_only": on }));
+            self.send_request(Request::Window(WindowCommand::GuiOnly {
+                video_only: None,
+                audio_only: Some(on),
+            }));
         }
     }
 
@@ -533,7 +560,10 @@ impl Workspace {
                     .on_hover_text("Ripple On")
                     .clicked()
                 {
-                    self.send("project.set", json!({ "ripple_on": !ripple }));
+                    self.send_request(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+                        ripple_on: Some(!ripple),
+                        ..ProjectSet::default()
+                    })));
                 }
             }
         }
@@ -581,7 +611,9 @@ impl Workspace {
             .on_hover_text("Add Marker")
             .clicked()
         {
-            self.send("markers.add", json!({ "at": self.snap.timeline.position }));
+            self.send_request(Request::Timeline(TimelineCommand::MarkersAdd(
+                MarkersAdd::new(TimeSpec::Frames(self.snap.timeline.position)),
+            )));
         }
         if self.edit_tool().is_none()
             && icon_toggle(&mut tool(ui), icon::SNAP, "Snap", self.timeline.snapping())
@@ -665,7 +697,10 @@ impl Workspace {
                 let r = icon_toggle(ui, icon::POSITION_LOCK, "Position Lock", on)
                     .on_hover_text("Position Lock");
                 if r.clicked() {
-                    self.send("project.set", json!({ "position_lock": !on }));
+                    self.send_request(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+                        position_lock: Some(!on),
+                        ..ProjectSet::default()
+                    })));
                 }
                 r
             }
@@ -691,7 +726,10 @@ impl Workspace {
     pub(super) fn options_menu(&mut self, ui: &mut egui::Ui, p: &Project) {
         let mut ripple = p.settings.ripple_on;
         if self.edit_tool().is_none() && ui.checkbox(&mut ripple, "Ripple On").changed() {
-            self.send("project.set", json!({ "ripple_on": ripple }));
+            self.send_request(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+                ripple_on: Some(ripple),
+                ..ProjectSet::default()
+            })));
         }
         let snap = self.snap.bindings.named("Snap", Action::Snapping);
         let linked = self
@@ -766,7 +804,11 @@ impl Workspace {
             .add_enabled(video, egui::Button::new("Detect Scene Cuts"))
             .clicked()
         {
-            self.send("edit.detect_scene_cuts", json!({ "clips": selected }));
+            self.send_request(Request::Edit(EditCommand::EditDetectSceneCuts(
+                EditDetectSceneCuts::new(OneOrMany::Many(
+                    selected.iter().copied().map(ClipRef::Id).collect(),
+                )),
+            )));
             ui.close();
         }
         if !video {
@@ -774,15 +816,21 @@ impl Workspace {
         }
         ui.separator();
         if ui.button("Add Video Track").clicked() {
-            self.send("track.add", json!({ "kind": "video" }));
+            self.send_request(Request::Timeline(TimelineCommand::TrackAdd(TrackAdd::new(
+                NewTrack::Video,
+            ))));
             ui.close();
         }
         if ui.button("Add Audio Track").clicked() {
-            self.send("track.add", json!({ "kind": "audio" }));
+            self.send_request(Request::Timeline(TimelineCommand::TrackAdd(TrackAdd::new(
+                NewTrack::Audio,
+            ))));
             ui.close();
         }
         if ui.button("Add Subtitle Track").clicked() {
-            self.send("track.add", json!({ "kind": "subtitle" }));
+            self.send_request(Request::Timeline(TimelineCommand::TrackAdd(TrackAdd::new(
+                NewTrack::Subtitle,
+            ))));
             ui.close();
         }
         ui.separator();
@@ -796,26 +844,43 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Join Match Edit Clips").clicked() {
-            self.send(
-                "edit.join",
-                json!({ "at": at, "clips": self.snap.selection.clips }),
-            );
+            self.send_request(Request::Edit(EditCommand::EditJoin {
+                at: Some(TimeSpec::Frames(at)),
+                clips: self
+                    .snap
+                    .selection
+                    .clips
+                    .iter()
+                    .copied()
+                    .map(ClipRef::Id)
+                    .collect(),
+            }));
             ui.close();
         }
         if ui
             .button(bindings.named("Add Marker", Action::AddMarker))
             .clicked()
         {
-            self.send("markers.add", json!({ "at": at }));
+            self.send_request(Request::Timeline(TimelineCommand::MarkersAdd(
+                MarkersAdd::new(TimeSpec::Frames(at)),
+            )));
             ui.close();
         }
         ui.separator();
         if ui.button("Clear Transition from All Edits").clicked() {
-            self.send("edit.remove_transition", json!({ "all": true }));
+            self.send_request(Request::Edit(EditCommand::EditRemoveTransition(
+                EditRemoveTransition {
+                    all: true,
+                    ..EditRemoveTransition::default()
+                },
+            )));
             ui.close();
         }
         if ui.button("Add Dissolve to All Edits").clicked() {
-            self.send("edit.dissolve", json!({ "all": true }));
+            self.send_request(Request::Edit(EditCommand::EditDissolve(EditDissolve {
+                all: true,
+                ..EditDissolve::default()
+            })));
             ui.close();
         }
         ui.separator();
@@ -862,16 +927,31 @@ impl Workspace {
     pub(super) fn edit_actions_menu(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
         let at = self.snap.timeline.position;
         for (label, edge) in [
-            ("Trim Start to Playhead", "head"),
-            ("Trim End to Playhead", "tail"),
+            ("Trim Start to Playhead", vidcut_project::model::Edge::Head),
+            ("Trim End to Playhead", vidcut_project::model::Edge::Tail),
         ] {
             if ui.button(label).clicked() {
                 if self.desk.page == Page::Edit {
                     self.trim_start_end(edge, None);
                 } else {
-                    let params =
-                        json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips });
-                    self.send("edit.trim_to_playhead", params);
+                    self.send_request(vidcut_commands::Request::Edit(
+                        vidcut_commands::EditCommand::EditTrimToPlayhead(
+                            vidcut_commands::EditTrimToPlayhead {
+                                clips: self
+                                    .snap
+                                    .selection
+                                    .clips
+                                    .iter()
+                                    .copied()
+                                    .map(vidcut_commands::ClipRef::Id)
+                                    .collect(),
+                                ..vidcut_commands::EditTrimToPlayhead::new(
+                                    edge,
+                                    vidcut_project::time::TimeSpec::Frames(at),
+                                )
+                            },
+                        ),
+                    ));
                 }
                 ui.close();
             }
@@ -886,10 +966,12 @@ impl Workspace {
         {
             if let Some(id) = target {
                 let gap = self.desk.page == Page::Edit;
-                self.send(
-                    "edit.resync",
-                    json!({ "clip": id, "how": "timecode", "gap": gap }),
-                );
+                self.send_request(Request::Edit(EditCommand::EditResync {
+                    clip: Some(ClipRef::Id(id)),
+                    how: Resync::Timecode,
+                    at: None,
+                    gap,
+                }));
             }
             ui.close();
         }
@@ -1039,34 +1121,32 @@ impl Workspace {
             let change = vec![(t.id, !t.auto_select)];
             (change, format!("Auto Select {}", t.place()))
         };
-        let change: Vec<(String, bool)> = change
+        let change: Vec<(TrackId, bool)> = change
             .into_iter()
-            .filter_map(|(id, on)| {
-                let x = p.tracks(sheet_id).by_id(id)?;
-                (x.auto_select != on).then(|| (x.place(), on))
+            .filter(|&(id, on)| {
+                p.tracks(sheet_id)
+                    .by_id(id)
+                    .is_some_and(|x| x.auto_select != on)
             })
             .collect();
-        let refs: Vec<(&str, bool)> = change.iter().map(|(id, on)| (id.as_str(), *on)).collect();
-        self.set_tracks(&refs, "auto_select", label);
+        self.set_tracks(&change, |s, on| s.auto_select = Some(on), label);
     }
 
-    pub(super) fn set_tracks(&mut self, change: &[(&str, bool)], field: &str, label: String) {
-        let params = |id: &str, on: bool| {
-            let mut params = json!({ "track": id });
-            params[field] = json!(on);
-            params
-        };
-        match change {
-            [] => {}
-            [(id, on)] => self.send("track.set", params(id, *on)),
-            _ => {
-                let commands: Vec<Value> = change
-                    .iter()
-                    .map(|(id, on)| json!({ "method": "track.set", "params": params(id, *on) }))
-                    .collect();
-                self.send("apply", json!({ "commands": commands, "label": label }));
-            }
-        }
+    pub(super) fn set_tracks(
+        &mut self,
+        change: &[(TrackId, bool)],
+        field: fn(&mut TrackSet, bool),
+        label: String,
+    ) {
+        let commands = change
+            .iter()
+            .map(|&(id, on)| {
+                let mut set = TrackSet::new(AnyTrackRef::from(id));
+                field(&mut set, on);
+                Request::Timeline(TimelineCommand::TrackSet(set))
+            })
+            .collect();
+        self.send_requests(commands, Some(label));
     }
 
     pub(super) fn track_headers(
@@ -1186,15 +1266,21 @@ impl Workspace {
             let sound_row = cut && t.kind == TrackKind::Audio;
             area.union(pick).context_menu(|ui| {
                 if !sound_row && ui.button("Add Video Track").clicked() {
-                    self.send("track.add", json!({ "kind": "video" }));
+                    self.send_request(Request::Timeline(TimelineCommand::TrackAdd(TrackAdd::new(
+                        NewTrack::Video,
+                    ))));
                     ui.close();
                 }
                 if (!cut || sound_row) && ui.button("Add Audio Track").clicked() {
-                    self.send("track.add", json!({ "kind": "audio" }));
+                    self.send_request(Request::Timeline(TimelineCommand::TrackAdd(TrackAdd::new(
+                        NewTrack::Audio,
+                    ))));
                     ui.close();
                 }
                 if !cut && ui.button("Add Subtitle Track").clicked() {
-                    self.send("track.add", json!({ "kind": "subtitle" }));
+                    self.send_request(Request::Timeline(TimelineCommand::TrackAdd(TrackAdd::new(
+                        NewTrack::Subtitle,
+                    ))));
                     ui.close();
                 }
                 let pair: Vec<TrackView<'_>> = std::iter::once(t)
@@ -1215,15 +1301,20 @@ impl Workspace {
                     .iter()
                     .any(|x| lookup::tracks::last_of_kind(p, sheet_id, *x));
                 if ui.add_enabled(!kept, egui::Button::new(text)).clicked() {
-                    let commands: Vec<Value> = pair
+                    let commands: Vec<Request> = pair
                         .iter()
                         .map(|x| {
-                            let params = json!({ "track": x.place(), "force": true });
-                            json!({ "method": "track.remove", "params": params })
+                            Request::Timeline(TimelineCommand::TrackRemove {
+                                track: AnyTrackRef::from(x.id),
+                                force: true,
+                            })
                         })
                         .collect();
                     let label = format!("Delete Track {}", t.place());
-                    self.send("apply", json!({ "commands": commands, "label": label }));
+                    self.send_request(Request::Project(ProjectCommand::Apply {
+                        commands,
+                        label: Some(label),
+                    }));
                     if pair.iter().all(|x| !x.locked) {
                         for x in &pair {
                             self.timeline.forget_track(x.id);
@@ -1237,7 +1328,12 @@ impl Workspace {
                 if edit {
                     ui.menu_button("Change Track Color", |ui| {
                         if let Some(color) = track_color_menu(ui, t.color.as_deref()) {
-                            self.send("track.set", json!({ "track": t.place(), "color": color }));
+                            self.send_request(Request::Timeline(TimelineCommand::TrackSet(
+                                TrackSet {
+                                    color: Some(color),
+                                    ..TrackSet::new(AnyTrackRef::from(t.id))
+                                },
+                            )));
                             ui.close();
                         }
                     });
@@ -1249,10 +1345,10 @@ impl Workspace {
                         .checkbox(&mut excluded, "Exclude Track from Caching")
                         .changed()
                     {
-                        self.send(
-                            "track.set",
-                            json!({ "track": t.place(), "render_cache": !excluded }),
-                        );
+                        self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                            render_cache: Some(!excluded),
+                            ..TrackSet::new(AnyTrackRef::from(t.id))
+                        })));
                         ui.close();
                     }
                 }
@@ -1285,15 +1381,36 @@ impl Workspace {
             let command = edit && child.input(|i| i.modifiers.command);
             let held = edit && (p.settings.position_lock || t.position_lock);
             let locks = match (shift, t.locked) {
-                _ if command => json!({ "track": t.place(), "position_lock": true }),
+                _ if command => Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                    position_lock: Some(true),
+                    ..TrackSet::new(AnyTrackRef::from(t.id))
+                }))),
                 _ if edit && t.position_lock => {
-                    json!({ "track": t.place(), "position_lock": false })
+                    Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                        position_lock: Some(false),
+                        ..TrackSet::new(AnyTrackRef::from(t.id))
+                    })))
                 }
-                (true, false) => every_track(p, sheet_id, None, "locked", true, "Lock All Tracks"),
-                (true, true) => {
-                    every_track(p, sheet_id, None, "locked", false, "Unlock All Tracks")
-                }
-                (false, _) => json!({ "track": t.place(), "locked": !t.locked }),
+                (true, false) => every_track(
+                    p,
+                    sheet_id,
+                    None,
+                    |s, on| s.locked = Some(on),
+                    true,
+                    "Lock All Tracks",
+                ),
+                (true, true) => every_track(
+                    p,
+                    sheet_id,
+                    None,
+                    |s, on| s.locked = Some(on),
+                    false,
+                    "Unlock All Tracks",
+                ),
+                (false, _) => Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                    locked: Some(!t.locked),
+                    ..TrackSet::new(AnyTrackRef::from(t.id))
+                }))),
             };
             let tip = if held { "Position Lock" } else { "Lock Track" };
             let mut buttons = vec![("Lock", tip, t.locked, lock, locks, lock_at)];
@@ -1301,9 +1418,19 @@ impl Workspace {
                 let syncs = match shift {
                     true => {
                         let label = format!("Sync Lock {}", kind_title(t.kind));
-                        every_track(p, sheet_id, Some(t.kind), "sync_lock", !t.sync_lock, &label)
+                        every_track(
+                            p,
+                            sheet_id,
+                            Some(t.kind),
+                            |s, on| s.sync_lock = Some(on),
+                            !t.sync_lock,
+                            &label,
+                        )
                     }
-                    false => json!({ "track": t.place(), "sync_lock": !t.sync_lock }),
+                    false => Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                        sync_lock: Some(!t.sync_lock),
+                        ..TrackSet::new(AnyTrackRef::from(t.id))
+                    }))),
                 };
                 let tip = "Sync Lock";
                 buttons.push((
@@ -1316,12 +1443,12 @@ impl Workspace {
                 ));
             }
             if t.has_sound() || self.paired_rows() {
-                let (shown, heard) = if t.has_sound() {
-                    (Some(t.id), vec![t.place()])
+                let (shown, heard_views) = if t.has_sound() {
+                    (Some(t.id), vec![t])
                 } else {
                     (
                         geometry::over(p, sheet_id, t),
-                        (geometry::heard_on(p, sheet_id, t).iter().map(|a| a.place())).collect(),
+                        geometry::heard_on(p, sheet_id, t),
                     )
                 };
                 let muted = shown
@@ -1332,24 +1459,29 @@ impl Workspace {
                 } else {
                     icon::AUDIO_ON
                 };
-                let commands: Vec<Value> = heard
+                let commands: Vec<Request> = heard_views
                     .iter()
-                    .map(|id| json!({ "track": id, "muted": !muted }))
+                    .map(|a| {
+                        Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                            muted: Some(!muted),
+                            ..TrackSet::new(AnyTrackRef::from(a.id))
+                        }))
+                    })
                     .collect();
-                let change = match commands.as_slice() {
-                    [] => Value::Null,
-                    [one] => one.clone(),
-                    _ => json!({
-                        "commands": commands
-                            .iter()
-                            .map(|c| json!({ "method": "track.set", "params": c }))
-                            .collect::<Vec<_>>(),
-                        "label": format!(
-                            "{} {}",
-                            if muted { "Unmute" } else { "Mute" },
-                            heard.join(", ")
-                        ),
-                    }),
+                let change = match commands.len() {
+                    0 => None,
+                    1 => commands.into_iter().next(),
+                    _ => {
+                        let names: Vec<String> = heard_views.iter().map(|a| a.place()).collect();
+                        Some(Request::Project(ProjectCommand::Apply {
+                            commands,
+                            label: Some(format!(
+                                "{} {}",
+                                if muted { "Unmute" } else { "Mute" },
+                                names.join(", ")
+                            )),
+                        }))
+                    }
                 };
                 let tip = if muted { "Unmute Track" } else { "Mute Track" };
                 buttons.push(("Audio", tip, muted, sound, change, parts.icons[3]));
@@ -1360,7 +1492,10 @@ impl Workspace {
                 } else {
                     icon::VIDEO_OFF
                 };
-                let change = json!({ "track": t.place(), "video_enabled": !t.video_enabled });
+                let change = Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                    video_enabled: Some(!t.video_enabled),
+                    ..TrackSet::new(AnyTrackRef::from(t.id))
+                })));
                 buttons.push((
                     "Video",
                     "Disable Track",
@@ -1376,14 +1511,9 @@ impl Workspace {
                 if colored_header_button(&mut child, at, glyph, &name, (lit, red))
                     .on_hover_text(tip)
                     .clicked()
-                    && !change.is_null()
+                    && let Some(req) = change
                 {
-                    let method = if change.get("commands").is_some() {
-                        "apply"
-                    } else {
-                        "track.set"
-                    };
-                    self.send(method, change);
+                    self.send_request(req);
                 }
             }
             let paired = geometry::over(p, sheet_id, t)
@@ -1507,14 +1637,25 @@ impl Workspace {
                     .then(|| lookup::automation::Strip::from(t).value_at(param, now))
             };
             let muted = auto(Param::Mute).map_or(t.muted, |v| v == 1.0);
-            let buttons = [
+            type AudioButton<'a> = (
+                &'a str,
+                &'a str,
+                &'a str,
+                bool,
+                bool,
+                bool,
+                fn(&mut TrackSet, bool),
+                Rect,
+            );
+            let buttons: [AudioButton<'_>; 2] = [
                 (
                     "Lock",
                     "Lock Track",
                     lock,
                     t.locked,
                     t.locked,
-                    "locked",
+                    false,
+                    |s, on| s.locked = Some(on),
                     lock_at,
                 ),
                 (
@@ -1523,13 +1664,14 @@ impl Workspace {
                     "M",
                     muted || vca.muted,
                     t.muted,
-                    "muted",
+                    true,
+                    |s, on| s.muted = Some(on),
                     mute_at,
                 ),
             ];
-            for (what, tip, glyph, lit, own, key, at) in buttons {
+            for (what, tip, glyph, lit, own, is_mute, field, at) in buttons {
                 let name = format!("{what} {}", t.place());
-                if key == "muted" && auto(Param::Mute).is_some() {
+                if is_mute && auto(Param::Mute).is_some() {
                     held_header_button(&mut child, at, glyph, &name, lit);
                     continue;
                 }
@@ -1537,7 +1679,9 @@ impl Workspace {
                     .on_hover_text(tip)
                     .clicked()
                 {
-                    self.send("track.set", json!({ "track": t.place(), key: !own }));
+                    let mut set = TrackSet::new(AnyTrackRef::from(t.id));
+                    field(&mut set, !own);
+                    self.send_request(Request::Timeline(TimelineCommand::TrackSet(set)));
                 }
             }
             self.solo_button(&mut child, solo_at, t, p, "Solo");
@@ -1610,7 +1754,10 @@ impl Workspace {
             });
         });
         if let Some(f) = chosen.filter(|&f| f != t.format) {
-            self.send("track.set", json!({ "track": t.place(), "format": f }));
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+                format: Some(f),
+                ..TrackSet::new(AnyTrackRef::from(t.id))
+            })));
         }
     }
 
@@ -1636,7 +1783,10 @@ impl Workspace {
             }
         });
         if let Some(n) = chosen.filter(|&n| n != current) {
-            self.send("clip.set", json!({ "clips": [c.id], "channel": n }));
+            self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                channel: Some(n),
+                ..ClipSet::new(OneOrMany::One(ClipRef::Id(c.id)))
+            })));
         }
     }
 
@@ -1648,7 +1798,9 @@ impl Workspace {
         t: TrackView<'_>,
     ) {
         if ui.button("Add Audio Track").clicked() {
-            self.send("track.add", json!({ "kind": "audio" }));
+            self.send_request(Request::Timeline(TimelineCommand::TrackAdd(TrackAdd::new(
+                NewTrack::Audio,
+            ))));
             ui.close();
         }
         self.timeline.automation.clear_item(ui, t.into());
@@ -1669,10 +1821,32 @@ impl Workspace {
     }
 
     pub(super) fn remove_track(&mut self, sheet_id: &SheetId, id: RowTrack) {
-        let Some(place) = self.project().and_then(|p| id.place(p, sheet_id)) else {
-            return;
+        let track = match id {
+            RowTrack::Track(tid) => {
+                if self
+                    .project()
+                    .and_then(|p| p.tracks(sheet_id).by_id(tid))
+                    .is_none()
+                {
+                    return;
+                }
+                AnyTrackRef::from(tid)
+            }
+            RowTrack::Subtitle(sid) => {
+                if self
+                    .project()
+                    .and_then(|p| p.subtitle_by_id(sheet_id, sid))
+                    .is_none()
+                {
+                    return;
+                }
+                AnyTrackRef::from(sid)
+            }
         };
-        self.send("track.remove", json!({ "track": place, "force": true }));
+        self.send_request(Request::Timeline(TimelineCommand::TrackRemove {
+            track,
+            force: true,
+        }));
         let locked = self.project().is_some_and(|p| match id {
             RowTrack::Track(tid) => p.tracks(sheet_id).by_id(tid).is_some_and(|t| t.locked),
             RowTrack::Subtitle(sid) => p.subtitle_by_id(sheet_id, sid).is_some_and(|t| t.locked),

@@ -51,7 +51,7 @@ use eframe::egui::Rect;
 use geometry::Scale;
 use gesture::{Drag, Gesture, Preview};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -60,6 +60,7 @@ use vidcut_project::lookup;
 use vidcut_project::model::{ClipId, ClipRetime, PictureTransition, Project, Speed, TrackId};
 use vidcut_settings::shortcuts::Action;
 
+pub(crate) use actions::EditSource;
 pub(crate) use geometry::RowTrack;
 
 pub(crate) fn track_of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<TrackId> {
@@ -537,15 +538,30 @@ impl SpeedDialog {
         }
     }
 
-    pub(crate) fn params(&self, clips: &[ClipId], across: bool) -> Value {
-        let keyframes = if self.stretch { "stretch" } else { "maintain" };
-        let mut params = json!({
-            "clips": clips, "speed": self.speed(), "ripple": self.ripple, "keyframes": keyframes,
-        });
-        if across && self.ripple {
-            params["across"] = json!(true);
+    pub(crate) fn params(
+        &self,
+        clips: &[ClipId],
+        across: bool,
+    ) -> vidcut_commands::EditChangeSpeed {
+        let keyframes = if self.stretch {
+            vidcut_commands::KeyTiming::Stretch
+        } else {
+            vidcut_commands::KeyTiming::Maintain
+        };
+        let clips = clips
+            .iter()
+            .copied()
+            .map(vidcut_commands::ClipRef::Id)
+            .collect();
+        vidcut_commands::EditChangeSpeed {
+            keyframes,
+            ripple: Some(self.ripple),
+            across: across && self.ripple,
+            ..vidcut_commands::EditChangeSpeed::new(
+                vidcut_commands::OneOrMany::Many(clips),
+                self.speed(),
+            )
         }
-        params
     }
 }
 

@@ -1,9 +1,8 @@
 use eframe::egui;
-use serde_json::{Value, json};
-use vidcut_project::model::SheetId;
-
-use vidcut_commands::{ClipAttribute, PasteKeyTiming};
-use vidcut_project::model::ClipId;
+use vidcut_commands::{
+    ClipAttribute, ClipPasteAttributes, ClipRef, EditCommand, OneOrMany, PasteKeyTiming, Request,
+};
+use vidcut_project::model::{ClipId, SheetId};
 
 use crate::dialog;
 use crate::workspace::Workspace;
@@ -72,16 +71,27 @@ pub(super) struct PasteChoice {
     hide: bool,
 }
 
-fn paste_request(clips: &[ClipId], picked: &[A], timing: PasteKeyTiming, ripple: bool) -> Value {
-    json!({
-        "clips": clips,
-        "attributes": picked,
-        "keyframes": timing,
-        "ripple": ripple && picked.contains(&A::Speed),
-    })
+fn paste_request(
+    clips: &[ClipId],
+    picked: &[A],
+    timing: PasteKeyTiming,
+    ripple: bool,
+) -> ClipPasteAttributes {
+    ClipPasteAttributes {
+        keyframes: timing,
+        ripple: ripple && picked.contains(&A::Speed),
+        ..ClipPasteAttributes::new(
+            OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect()),
+            picked.to_vec(),
+        )
+    }
 }
 
-fn instant_paste(last: Option<&PasteChoice>, copy: u64, clips: &[ClipId]) -> Option<Value> {
+fn instant_paste(
+    last: Option<&PasteChoice>,
+    copy: u64,
+    clips: &[ClipId],
+) -> Option<ClipPasteAttributes> {
     let l = last.filter(|l| l.copy == copy && l.hide && !l.picked.is_empty())?;
     (!clips.is_empty()).then(|| paste_request(clips, &l.picked, l.timing, l.ripple))
 }
@@ -179,7 +189,7 @@ impl Workspace {
         };
         let last = self.timeline.paste_last.clone();
         if let Some(params) = instant_paste(last.as_ref(), copied.copy, &clips) {
-            self.send("clip.paste_attributes", params);
+            self.send_request(Request::Edit(EditCommand::ClipPasteAttributes(params)));
             return;
         }
         let d = match last.filter(|l| l.copy == copied.copy) {
@@ -285,10 +295,9 @@ impl Workspace {
         if apply {
             match d.paste {
                 true => {
-                    self.send(
-                        "clip.paste_attributes",
+                    self.send_request(Request::Edit(EditCommand::ClipPasteAttributes(
                         paste_request(&d.clips, &d.picked, d.timing, d.ripple),
-                    );
+                    )));
                     self.timeline.paste_last = from.map(|(_, copy)| PasteChoice {
                         copy,
                         picked: d.picked.clone(),
@@ -299,10 +308,12 @@ impl Workspace {
                 }
                 false => {
                     let ripple = d.ripple && d.picked.contains(&A::Speed);
-                    self.send(
-                        "clip.remove_attributes",
-                        json!({ "clips": d.clips, "attributes": d.picked, "ripple": ripple }),
-                    );
+                    let clips = d.clips.iter().copied().map(ClipRef::Id).collect();
+                    self.send_request(Request::Edit(EditCommand::ClipRemoveAttributes {
+                        clips: OneOrMany::Many(clips),
+                        attributes: d.picked.clone(),
+                        ripple,
+                    }));
                 }
             }
         }
@@ -340,12 +351,14 @@ mod tests {
         let clips = vec![ids.alloc_clip()];
         assert_eq!(
             instant_paste(Some(&choice), 3, &clips),
-            Some(json!({
-                "clips": ["c2"],
-                "attributes": ["flags", "speed"],
-                "keyframes": "stretch",
-                "ripple": true,
-            }))
+            Some(ClipPasteAttributes {
+                keyframes: PasteKeyTiming::Stretch,
+                ripple: true,
+                ..ClipPasteAttributes::new(
+                    OneOrMany::Many(vec![ClipRef::Id(clips[0])]),
+                    vec![A::Flags, A::Speed],
+                )
+            })
         );
         assert_eq!(instant_paste(Some(&choice), 4, &clips), None);
         assert_eq!(instant_paste(Some(&choice), 3, &[]), None);
@@ -354,9 +367,6 @@ mod tests {
             ..choice
         };
         assert_eq!(instant_paste(Some(&shown_again), 3, &clips), None);
-        assert_eq!(
-            paste_request(&clips, &[A::Flags], PasteKeyTiming::Maintain, true)["ripple"],
-            json!(false)
-        );
+        assert!(!paste_request(&clips, &[A::Flags], PasteKeyTiming::Maintain, true).ripple);
     }
 }

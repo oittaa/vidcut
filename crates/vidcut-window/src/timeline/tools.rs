@@ -4,13 +4,16 @@ use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, Painter, Pos2, Stroke};
 use serde::Deserialize;
-use serde_json::{Value, json};
-use vidcut_commands::{ClipRef, EditCommand, OneOrMany, Page, Request};
+use serde_json::Value;
+use vidcut_commands::{
+    ClipPart, ClipRef, EditCommand, EditRippleDeleteSilence, OneOrMany, Page, Request,
+    SelectionSet, TimelineCommand, ViewerMode, WindowCommand,
+};
 use vidcut_project::analysis;
 use vidcut_project::model::{ClipId, Project, Timed, TrackId, TrackKind, TrackSlot};
 use vidcut_project::shared::SharedVec;
 use vidcut_project::speech::Detect;
-use vidcut_project::time::TimeSpec;
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
 use super::board::{Item, Of, Spot, Stage};
@@ -51,7 +54,7 @@ struct Shot {
     min_frames: i64,
     stripes: SharedVec<Stripe>,
     found: SharedVec<Stripe>,
-    found_for: Option<Value>,
+    found_for: Option<EditRippleDeleteSilence>,
     error: Option<String>,
 }
 
@@ -71,8 +74,8 @@ pub(crate) struct SilenceDialog {
     pub(super) stripes: SharedVec<Stripe>,
     found: SharedVec<Stripe>,
     pub(super) error: Option<String>,
-    asked: Option<(Value, Ask)>,
-    found_for: Option<Value>,
+    asked: Option<(EditRippleDeleteSilence, Ask)>,
+    found_for: Option<EditRippleDeleteSilence>,
     held: Option<(usize, Edge)>,
     skipped: Option<SharedVec<Stripe>>,
     undone: Vec<Shot>,
@@ -111,27 +114,26 @@ impl SilenceDialog {
         self.redone.clear();
     }
 
-    pub(super) fn params(&self) -> Value {
-        let mut p = json!({
-            "clips": self.clips,
-            "detect": self.detect,
-        });
+    pub(super) fn params(&self) -> EditRippleDeleteSilence {
+        let clips = OneOrMany::Many(self.clips.iter().copied().map(ClipRef::Id).collect());
+        let mut p = EditRippleDeleteSilence {
+            detect: self.detect,
+            ..EditRippleDeleteSilence::new(clips)
+        };
         match self.detect {
             Detect::Level => {
-                p["threshold_db"] = json!(self.threshold_db);
-                p["pre_head"] = json!(self.pre_frames);
-                p["post_tail"] = json!(self.post_frames);
-                p["min"] = json!(self.min_frames);
+                p.threshold_db = self.threshold_db;
+                p.pre_head = Some(TimeSpec::Frames(self.pre_frames));
+                p.post_tail = Some(TimeSpec::Frames(self.post_frames));
+                p.min = Some(TimeSpec::Frames(self.min_frames));
             }
             Detect::Speech => {
-                p["pre_head"] = json!(format!("{}s", self.pre_head));
-                p["post_tail"] = json!(format!("{}s", self.post_tail));
-                p["min"] = json!(format!("{}s", self.min));
-                p["speech_threshold"] = json!(self.speech_threshold);
-                p["min_speech"] = json!(format!("{}s", self.min_speech));
-                if self.download {
-                    p["download"] = json!(true);
-                }
+                p.pre_head = Some(TimeSpec::Seconds(self.pre_head));
+                p.post_tail = Some(TimeSpec::Seconds(self.post_tail));
+                p.min = Some(TimeSpec::Seconds(self.min));
+                p.speech_threshold = self.speech_threshold;
+                p.min_speech = TimeSpec::Seconds(self.min_speech);
+                p.download = self.download;
             }
         }
         p
@@ -231,9 +233,13 @@ impl SilenceDialog {
         self.stripes.iter().filter(|s| !s.keep)
     }
 
-    pub(super) fn cut_parts(&self) -> Value {
+    pub(super) fn cut_parts(&self) -> Vec<ClipPart> {
         self.cut()
-            .map(|s| json!({ "clip": s.clip, "start": s.start, "end": s.end }))
+            .map(|s| ClipPart {
+                clip: ClipRef::Id(s.clip),
+                start: vidcut_project::time::TimeSpec::Frames(s.start),
+                end: vidcut_project::time::TimeSpec::Frames(s.end),
+            })
             .collect()
     }
 
@@ -248,10 +254,10 @@ impl SilenceDialog {
         out
     }
 
-    pub(super) fn remove_params(&self) -> Value {
+    pub(super) fn remove_params(&self) -> EditRippleDeleteSilence {
         let mut p = self.params();
-        p["parts"] = self.cut_parts();
-        p["cross_fade"] = json!(self.cross_fade);
+        p.parts = Some(self.cut_parts());
+        p.cross_fade = self.cross_fade;
         p
     }
 
@@ -638,14 +644,22 @@ pub(crate) fn dynamic_preview(
 }
 
 fn silence_reads(p: &Project, sheet_id: &SheetId, clips: &[ClipId]) -> Value {
-    let read = clips
+    let read: Vec<_> = clips
         .iter()
         .filter_map(|&id| p.clip(sheet_id, id))
         .map(|c| {
             let media = p.clip_media(&c).map(|m| (&m.path, &m.info));
-            json!([c.start, c.duration, c.source_in, c.speed, c.audio, media])
-        });
-    json!([p.fps(), read.collect::<Vec<_>>()])
+            (
+                c.start,
+                c.duration,
+                c.source_in,
+                c.clip.speed.as_ref(),
+                c.clip.audio.as_ref(),
+                media,
+            )
+        })
+        .collect();
+    serde_json::to_value((p.fps(), read)).unwrap_or(Value::Null)
 }
 
 impl Workspace {
@@ -698,11 +712,13 @@ impl Workspace {
             false => Vec::new(),
         };
         if d.asked.is_none() && !d.current() && needs.is_empty() {
-            let mut dry = params.clone();
-            dry["dry_run"] = json!(true);
             d.asked = Some((
                 params.clone(),
-                Ask::send(&self.live, ctx, "edit.ripple_delete_silence", dry),
+                Ask::send_request_dry(
+                    &self.live,
+                    ctx,
+                    Request::Edit(EditCommand::EditRippleDeleteSilence(params.clone())),
+                ),
             ));
         }
         self.silence_skips(&mut d);
@@ -902,13 +918,23 @@ impl Workspace {
             self.live.preview(crate::bridge::Preview::Skip(None));
         }
         if remove {
-            self.send("edit.ripple_delete_silence", d.remove_params());
+            self.send_request(Request::Edit(EditCommand::EditRippleDeleteSilence(
+                d.remove_params(),
+            )));
         } else if select_ranges {
-            let specs: Vec<String> = d
+            let ranges = d
                 .cut()
-                .map(|s| format!("{}f..{}f", s.start, s.end))
+                .map(|s| RangeSpec {
+                    start: TimeSpec::Frames(s.start),
+                    end: RangeEnd::At(TimeSpec::Frames(s.end)),
+                })
                 .collect();
-            self.send("selection.set", json!({ "ranges": specs }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    ranges: Some(ranges),
+                    ..Default::default()
+                },
+            )));
         } else if open && !cancel {
             self.timeline.silence = Some(d);
         }
@@ -1143,7 +1169,7 @@ impl Workspace {
         d.stopped = None;
         d.run = Some((speed, now, d.pending));
         if playing && fresh {
-            self.send("player.pause", json!({}));
+            self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
         }
         self.show_timeline();
         self.dynamic_to_head(sheet_id);
@@ -1181,7 +1207,7 @@ impl Workspace {
             && d.around.take().is_some()
             && playing
         {
-            self.send("player.pause", json!({}));
+            self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
         }
         self.dynamic_hush();
         let trimmed = self
@@ -1205,30 +1231,30 @@ impl Workspace {
         match self.dynamic_target(sheet_id) {
             Some(DynamicTarget::Edits(_)) => self.nudge_edits(sheet_id, by),
             Some(DynamicTarget::Clips(ids)) => {
-                let (method, by) = match self.timeline.options.dynamic_mode {
-                    DynamicMode::Slip => ("edit.slip", -by),
+                let by = match self.timeline.options.dynamic_mode {
+                    DynamicMode::Slip => -by,
                     DynamicMode::Slide => {
                         let attached = self.desk.page != Page::Edit;
-                        self.send(
-                            "edit.slide",
-                            json!({ "clips": ids, "by": by, "attached": attached }),
-                        );
+                        self.send_request(Request::Edit(EditCommand::EditSlide {
+                            clips: OneOrMany::Many(ids.into_iter().map(ClipRef::Id).collect()),
+                            by: TimeSpec::Frames(by),
+                            alone: false,
+                            attached,
+                        }));
                         return;
                     }
                 };
-                match ids.as_slice() {
-                    [one] => self.send(method, json!({ "clip": one, "by": by })),
-                    many => self.send(
-                        "apply",
-                        json!({
-                            "label": "Dynamic Trim",
-                            "commands": many
-                                .iter()
-                                .map(|id| json!({ "method": method, "params": { "clip": id, "by": by } }))
-                                .collect::<Vec<_>>(),
-                        }),
-                    ),
-                }
+                let commands = ids
+                    .into_iter()
+                    .map(|id| {
+                        Request::Edit(EditCommand::EditSlip {
+                            clip: ClipRef::Id(id),
+                            by: TimeSpec::Frames(by),
+                            alone: false,
+                        })
+                    })
+                    .collect();
+                self.send_requests(commands, Some("Dynamic Trim".into()));
             }
             None => {}
         }
@@ -1253,7 +1279,7 @@ impl Workspace {
             Jkl::Stop if running => self.dynamic_stop(sheet_id),
             Jkl::Stop => {
                 if self.snap.timeline.playing {
-                    self.send("player.pause", json!({}));
+                    self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
                 }
             }
         }
@@ -1266,14 +1292,14 @@ impl Workspace {
             if running {
                 self.dynamic_stop(sheet_id);
             } else if playing {
-                self.send("player.pause", json!({}));
+                self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
             }
         }
         if fired.pressed(Action::PlayOrStop) {
             if running {
                 self.dynamic_stop(sheet_id);
             } else if playing {
-                self.send("player.pause", json!({}));
+                self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
             } else {
                 self.play_around();
             }
@@ -1286,7 +1312,11 @@ impl Workspace {
         let pre = (self.snap.pre_roll_secs * fps).round() as i64;
         let post = (self.snap.post_roll_secs * fps).round() as i64;
         self.seek(PlayerId::Timeline, (at - pre).max(0), false);
-        self.send("player.play", json!({ "speed": 1.0, "viewer": "timeline" }));
+        self.send_request(Request::Window(WindowCommand::PlayerPlay {
+            speed: Some(1.0),
+            viewer: Some(ViewerMode::Timeline),
+            smooth: false,
+        }));
         if let Some(d) = &mut self.timeline.dynamic {
             d.around = Some(Around {
                 until: at + post,
@@ -1355,7 +1385,7 @@ impl Workspace {
             let back = a.back;
             d.around = None;
             if playing {
-                self.send("player.pause", json!({}));
+                self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
             }
             self.seek(PlayerId::Timeline, back, false);
         }

@@ -3,6 +3,7 @@ use eframe::egui::{
     TextStyle, pos2, vec2,
 };
 use serde_json::json;
+use vidcut_commands::{EditCommand, Request};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AudioTransition, Course, EdgeWipe, FadeGain, Motion, PictureTransition, PushPreset,
@@ -322,7 +323,7 @@ impl Workspace {
             );
         }
         if let Some(params) = to_selected.and_then(|k| self.selected_transition_params(&k)) {
-            self.send_asking(sheet_id, "edit.dissolve", params);
+            self.send_asking_request(sheet_id, Request::Edit(EditCommand::EditDissolve(params)));
         }
         shown
     }
@@ -424,7 +425,7 @@ impl Workspace {
             );
         }
         if let Some(params) = to_selected.and_then(|k| self.selected_audio_transition_params(k)) {
-            self.send("edit.dissolve", params);
+            self.send_request(Request::Edit(EditCommand::EditDissolve(params)));
         }
         shown
     }

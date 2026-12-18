@@ -333,6 +333,31 @@ impl NamedCompound {
 }
 
 impl Compound {
+    pub fn to_named(&self) -> NamedCompound {
+        let tracks = (0..self.sheet.tracks.len())
+            .map(|i| self.sheet.tracks.write_track(i))
+            .collect();
+        NamedCompound {
+            id: self.id,
+            name: self.name.clone(),
+            bin: self.bin.clone(),
+            removed: self.removed,
+            sequence_id: self.sequence_id.clone(),
+            frames: self.frames,
+            sheet: Sheet {
+                fps: self.sheet.fps,
+                drop_frame: self.sheet.drop_frame,
+                start_tc: self.sheet.start_tc,
+                tracks,
+                marks: self.sheet.marks.clone(),
+                markers: self.sheet.markers.clone(),
+            },
+            kept_otio: self.kept_otio.clone(),
+            multicam: self.multicam,
+            multicam_audio: self.multicam_audio,
+        }
+    }
+
     pub fn named(&self) -> impl Serialize + '_ {
         CompoundOut::of(self, self.contents(), NamedTracks)
     }

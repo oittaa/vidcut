@@ -2,10 +2,14 @@ use std::collections::BTreeMap;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
-use serde_json::{Value, json};
-use vidcut_commands::{AutomationRow, Page};
+use vidcut_commands::{
+    AutomationClear, AutomationPaste, AutomationRemove, AutomationRow, AutomationSet,
+    AutomationTrim, OneOrMany, Page, ProjectCommand, ProjectSet, Request, SoundCommand,
+    TrackOrVcaRef,
+};
 use vidcut_project::automation::{Param, Point, line_at};
 use vidcut_project::model::{Project, TrackId, TrackOrVca};
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
 use super::Layout;
@@ -89,8 +93,11 @@ pub(super) struct Span {
 }
 
 impl Span {
-    pub(super) fn text(&self) -> String {
-        format!("{}f..{}f", self.from, self.to)
+    pub(super) fn range(&self) -> RangeSpec {
+        RangeSpec {
+            start: TimeSpec::Frames(self.from),
+            end: RangeEnd::At(TimeSpec::Frames(self.to)),
+        }
     }
 }
 
@@ -633,8 +640,11 @@ impl Workspace {
             return;
         };
         if self.desk.page == Page::Audio {
-            let at = format!("{}f", self.landed_playhead());
-            self.send("automation.button", json!({ "on": !on, "at": at }));
+            let at = TimeSpec::Frames(self.landed_playhead());
+            self.send_request(Request::Sound(SoundCommand::AutomationButton {
+                on: Some(!on),
+                at: Some(at),
+            }));
             self.timeline.automation.unpick();
         }
     }
@@ -659,16 +669,22 @@ impl Workspace {
             });
         });
         if clear {
-            let mode = if hold { "hold" } else { "reset" };
-            let at = format!("{}f", self.landed_playhead());
-            if let Some(place) = self
+            let mode = if hold {
+                AutomationClear::Hold
+            } else {
+                AutomationClear::Reset
+            };
+            let at = TimeSpec::Frames(self.landed_playhead());
+            if self
                 .project()
-                .and_then(|p| Strip::of(p, &p.open_sheet(), track).map(Strip::label))
+                .and_then(|p| Strip::of(p, &p.open_sheet(), track))
+                .is_some()
             {
-                self.send(
-                    "automation.clear",
-                    json!({ "track": place, "mode": mode, "at": at }),
-                );
+                self.send_request(Request::Sound(SoundCommand::AutomationClear {
+                    track: TrackOrVcaRef::Id(track),
+                    mode,
+                    at: Some(at),
+                }));
             }
             self.timeline
                 .automation
@@ -876,7 +892,7 @@ impl Workspace {
         (on_volume, selects): (bool, bool),
     ) -> bool {
         let (id, param, points) = (&lane.id, lane.param, lane.points);
-        let place = lane.strip.label();
+        let track = TrackOrVcaRef::Id(*id);
         let view = &mut self.timeline.automation;
         view.focus = Some((*id, param));
         let hit = lane.near_point(pos);
@@ -886,8 +902,11 @@ impl Workspace {
             let k = lane.drawn_point(pos);
             view.unpick();
             if resp.clicked() {
-                let params = json!({ "track": place, "param": param, "points": [k] });
-                self.send("automation.draw", params);
+                self.send_request(Request::Sound(SoundCommand::AutomationDraw {
+                    track,
+                    param,
+                    points: vec![k],
+                }));
                 return true;
             }
             let mut m = Moving::new(lane, How::Draw);
@@ -897,14 +916,25 @@ impl Workspace {
             return true;
         }
         if resp.clicked() && mods.alt {
-            let asked = match (mods.command, hit) {
-                (true, Some(k)) => Some(("automation.remove", k.frame)),
-                (true, None) => None,
-                (false, _) => Some(("automation.add", lane.scale.under(pos.x).max(0))),
-            };
-            if let Some((method, frame)) = asked {
-                let params = json!({ "track": place, "param": param, "at": format!("{frame}f") });
-                self.send(method, params);
+            match (mods.command, hit) {
+                (true, Some(k)) => {
+                    self.send_request(Request::Sound(SoundCommand::AutomationRemove(
+                        AutomationRemove {
+                            at: Some(OneOrMany::One(TimeSpec::Frames(k.frame))),
+                            ..AutomationRemove::new(track, param)
+                        },
+                    )));
+                }
+                (true, None) => {}
+                (false, _) => {
+                    let frame = lane.scale.under(pos.x).max(0);
+                    self.send_request(Request::Sound(SoundCommand::AutomationAdd {
+                        track,
+                        param,
+                        at: Some(TimeSpec::Frames(frame)),
+                        value: None,
+                    }));
+                }
             }
             return true;
         }
@@ -1008,62 +1038,75 @@ impl Workspace {
             return;
         }
         view.drag = None;
-        let place = lane.strip.label();
-        let mut params = json!({ "track": &place, "param": param });
+        let track = TrackOrVcaRef::Id(*id);
         let times = |frames: &mut dyn Iterator<Item = i64>| {
-            json!(frames.map(|f| format!("{f}f")).collect::<Vec<_>>())
+            OneOrMany::Many(frames.map(TimeSpec::Frames).collect())
         };
-        let method = match m.how {
+        let req = match m.how {
             How::Point if m.to != m.from => {
                 let (from, to) = (m.from[0], m.to[0]);
-                params["at"] = json!(format!("{}f", from.frame));
-                params["value"] = json!(to.value);
-                if to.frame != from.frame {
-                    params["to"] = json!(format!("{}f", to.frame));
-                }
                 view.picked = vec![(*id, param, to.frame)];
-                "automation.set"
+                Request::Sound(SoundCommand::AutomationSet(AutomationSet {
+                    value: Some(to.value),
+                    to: (to.frame != from.frame).then_some(TimeSpec::Frames(to.frame)),
+                    ..AutomationSet::new(track, param, OneOrMany::One(TimeSpec::Frames(from.frame)))
+                }))
             }
             How::Line if m.to != m.from => {
-                let commands = m.from.iter().zip(&m.to).map(|(from, to)| {
-                    json!({ "method": "automation.set", "params": {
-                        "track": &place, "param": param,
-                        "at": format!("{}f", from.frame), "value": to.value,
-                    }})
-                });
-                let commands: Vec<serde_json::Value> = commands.collect();
-                let label = format!("Move {} Line on {place}", param.title());
-                params = json!({ "commands": commands, "label": label });
-                "apply"
+                let commands = m
+                    .from
+                    .iter()
+                    .zip(&m.to)
+                    .map(|(from, to)| {
+                        Request::Sound(SoundCommand::AutomationSet(AutomationSet {
+                            value: Some(to.value),
+                            ..AutomationSet::new(
+                                track.clone(),
+                                param,
+                                OneOrMany::One(TimeSpec::Frames(from.frame)),
+                            )
+                        }))
+                    })
+                    .collect();
+                let label = format!("Move {} Line on {}", param.title(), lane.strip.label());
+                Request::Project(ProjectCommand::Apply {
+                    commands,
+                    label: Some(label),
+                })
             }
             How::Trim(by) if by != 0.0 && m.shown.is_some() => {
-                params["range"] = json!(range.map(|s| s.text()));
-                params["travel"] = json!(by);
-                "automation.trim"
+                Request::Sound(SoundCommand::AutomationTrim(AutomationTrim {
+                    range: range.as_ref().map(Span::range),
+                    travel: Some(by),
+                    ..AutomationTrim::new(track, param)
+                }))
             }
-            How::Draw => {
-                params["points"] = json!(m.to);
-                "automation.draw"
-            }
+            How::Draw => Request::Sound(SoundCommand::AutomationDraw {
+                track,
+                param,
+                points: m.to,
+            }),
             How::Group(shift, by) if shift != 0 || by != 0.0 => {
-                params["at"] = times(&mut frames.iter().copied());
-                if shift != 0 {
-                    params["shift"] = json!(shift);
-                }
-                if by != 0.0 {
-                    params["travel"] = json!(by);
-                }
                 view.shifted(id, param, shift);
-                "automation.set"
+                Request::Sound(SoundCommand::AutomationSet(AutomationSet {
+                    shift: (shift != 0).then_some(shift),
+                    travel: (by != 0.0).then_some(by),
+                    ..AutomationSet::new(track, param, times(&mut frames.iter().copied()))
+                }))
             }
             How::Whole(by) if by != 0.0 => {
-                params["at"] = times(&mut lane.points.iter().map(|k| k.frame));
-                params["travel"] = json!(by);
-                "automation.set"
+                Request::Sound(SoundCommand::AutomationSet(AutomationSet {
+                    travel: Some(by),
+                    ..AutomationSet::new(
+                        track,
+                        param,
+                        times(&mut lane.points.iter().map(|k| k.frame)),
+                    )
+                }))
             }
             _ => return,
         };
-        self.send(method, params);
+        self.send_request(req);
     }
 
     pub(crate) fn select_automation(&mut self, sheet_id: &SheetId, all: bool) -> bool {
@@ -1096,23 +1139,24 @@ impl Workspace {
             return false;
         }
         let frames = self.timeline.automation.picked_on(&track, param);
-        let Some((points, place)) = self.project().and_then(|p| {
-            Some((
-                target_points(p, sheet_id, &track, param)?,
-                track.place(p.tracks(sheet_id)),
-            ))
-        }) else {
+        let Some(points) = self
+            .project()
+            .and_then(|p| target_points(p, sheet_id, &track, param))
+        else {
             return false;
         };
+        let track_ref = TrackOrVcaRef::Id(track);
         if let Some(s) = self.timeline.automation.range.clone() {
             let Ok((points, (from, to))) = nudged(points, (s.from, s.to), by) else {
                 return true;
             };
             if (from, to) != (s.from, s.to) {
-                self.send(
-                    "automation.nudge",
-                    json!({ "track": place, "param": param, "range": s.text(), "by": by }),
-                );
+                self.send_request(Request::Sound(SoundCommand::AutomationNudge {
+                    track: track_ref,
+                    param,
+                    range: s.range(),
+                    by,
+                }));
             }
             self.timeline.automation.range = Some(Span { from, to, ..s });
             self.timeline.automation.picked = (points.iter())
@@ -1127,11 +1171,11 @@ impl Workspace {
         let (low, high) = shift_range(points, &frames);
         let by = by.clamp(low, high.max(low));
         if by != 0 {
-            let at: Vec<String> = frames.iter().map(|f| format!("{f}f")).collect();
-            self.send(
-                "automation.set",
-                json!({ "track": place, "param": param, "at": at, "shift": by }),
-            );
+            let at = OneOrMany::Many(frames.into_iter().map(TimeSpec::Frames).collect());
+            self.send_request(Request::Sound(SoundCommand::AutomationSet(AutomationSet {
+                shift: Some(by),
+                ..AutomationSet::new(track_ref, param, at)
+            })));
             self.timeline.automation.shifted(&track, param, by);
         }
         true
@@ -1147,28 +1191,41 @@ impl Workspace {
         if self.automation_row(&track) != Some(param) {
             return false;
         }
-        let Some(place) = self
+        if self
             .project()
-            .and_then(|p| Strip::of(p, &p.open_sheet(), track).map(Strip::label))
-        else {
+            .and_then(|p| Strip::of(p, &p.open_sheet(), track))
+            .is_none()
+        {
             return false;
-        };
-        let method = if cut {
-            "automation.cut"
-        } else {
-            "automation.copy"
-        };
-        let mut params = json!({ "track": place, "param": param });
-        match self.timeline.automation.range.as_ref() {
-            Some(s) => params["range"] = json!(s.text()),
-            None => {
-                let at: Vec<String> = (self.timeline.automation.picked_on(&track, param).iter())
-                    .map(|f| format!("{f}f"))
-                    .collect();
-                params["at"] = json!(at);
-            }
         }
-        self.send(method, params);
+        let track_ref = TrackOrVcaRef::Id(track);
+        let range = self.timeline.automation.range.as_ref().map(Span::range);
+        let at = range.is_none().then(|| {
+            OneOrMany::Many(
+                self.timeline
+                    .automation
+                    .picked_on(&track, param)
+                    .into_iter()
+                    .map(TimeSpec::Frames)
+                    .collect(),
+            )
+        });
+        let cmd = if cut {
+            SoundCommand::AutomationCut {
+                track: track_ref,
+                param,
+                at,
+                range,
+            }
+        } else {
+            SoundCommand::AutomationCopy {
+                track: track_ref,
+                param,
+                at,
+                range,
+            }
+        };
+        self.send_request(Request::Sound(cmd));
         if cut {
             self.timeline.automation.unpick();
         }
@@ -1203,12 +1260,14 @@ impl Workspace {
         if !held.contains(&param) || (track.is_vca() && param == Param::Pan) {
             return true;
         }
-        let place = track.place(p.tracks(sheet_id));
-        let at = format!("{}f", self.landed_playhead());
-        self.send(
-            "automation.paste",
-            json!({ "track": place, "at": at, "param": param }),
-        );
+        let at = TimeSpec::Frames(self.landed_playhead());
+        self.send_request(Request::Sound(SoundCommand::AutomationPaste(
+            AutomationPaste {
+                at: Some(at),
+                param: Some(param),
+                ..AutomationPaste::new(TrackOrVcaRef::Id(track))
+            },
+        )));
         self.timeline.automation.unpick();
         true
     }
@@ -1240,7 +1299,10 @@ impl Workspace {
         ui.separator();
         let mut follows = (self.project()).is_some_and(|p| p.settings.automation_follows_edit);
         if ui.checkbox(&mut follows, "Follows Edit").clicked() {
-            self.send("project.set", json!({ "automation_follows_edit": follows }));
+            self.send_request(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+                automation_follows_edit: Some(follows),
+                ..ProjectSet::default()
+            })));
             ui.close();
         }
     }
@@ -1251,17 +1313,20 @@ impl Workspace {
         }
         if let Some(s) = self.timeline.automation.range.take() {
             self.timeline.automation.picked.clear();
-            let Some(place) = self
+            if self
                 .project()
-                .and_then(|p| Strip::of(p, sheet_id, s.track).map(Strip::label))
-            else {
+                .and_then(|p| Strip::of(p, sheet_id, s.track))
+                .is_none()
+            {
                 return false;
-            };
-            let mut params = json!({ "track": place, "param": s.param, "range": s.text() });
-            if ripple {
-                params["ripple"] = json!(true);
             }
-            self.send("automation.remove", params);
+            self.send_request(Request::Sound(SoundCommand::AutomationRemove(
+                AutomationRemove {
+                    range: Some(s.range()),
+                    ripple,
+                    ..AutomationRemove::new(TrackOrVcaRef::Id(s.track), s.param)
+                },
+            )));
             return true;
         }
         if self.timeline.automation.picked.is_empty() {
@@ -1271,7 +1336,7 @@ impl Workspace {
         let Some(p) = self.project() else {
             return false;
         };
-        let mut by: BTreeMap<(TrackOrVca, &'static str), (Param, Vec<String>)> = BTreeMap::new();
+        let mut by: BTreeMap<(TrackOrVca, &'static str), (Param, Vec<TimeSpec>)> = BTreeMap::new();
         let found = |(track, param, frame): &(TrackOrVca, Param, i64)| {
             followed_target_points(p, sheet_id, track, *param)
                 .is_some_and(|pts| pts.binary_search_by_key(frame, |k| k.frame).is_ok())
@@ -1280,18 +1345,16 @@ impl Workspace {
             by.entry((track, param.title()))
                 .or_insert((param, Vec::new()))
                 .1
-                .push(format!("{frame}f"));
+                .push(TimeSpec::Frames(frame));
         }
         let any = !by.is_empty();
-        let tracks = p.tracks(sheet_id);
-        let sends: Vec<Value> = by
-            .into_iter()
-            .map(|((track, _), (param, at))| {
-                json!({ "track": track.place(tracks), "param": param, "at": at })
-            })
-            .collect();
-        for params in sends {
-            self.send("automation.remove", params);
+        for ((track, _), (param, at)) in by {
+            self.send_request(Request::Sound(SoundCommand::AutomationRemove(
+                AutomationRemove {
+                    at: Some(OneOrMany::Many(at)),
+                    ..AutomationRemove::new(TrackOrVcaRef::Id(track), param)
+                },
+            )));
         }
         any
     }

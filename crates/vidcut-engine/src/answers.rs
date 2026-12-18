@@ -57,6 +57,10 @@ impl Edits for Answers {
         vidcut_core::describe::describe(sheet_id, &request, Some(p))
     }
 
+    fn label_request(&self, request: &Request, p: &Project, sheet_id: &SheetId) -> String {
+        vidcut_core::describe::describe(sheet_id, request, Some(p))
+    }
+
     fn models_used(&self, p: &Project, sheet_id: &SheetId) -> Models {
         editor::models_used(p, sheet_id)
     }

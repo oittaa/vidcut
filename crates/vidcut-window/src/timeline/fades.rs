@@ -1,12 +1,14 @@
 use eframe::egui::{self, Key, RichText};
 use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, CARET_LEFT, CARET_RIGHT};
-use serde_json::{Value, json};
-use vidcut_project::model::SheetId;
-use vidcut_project::model::{
-    AudioTransition, FadeGain, MAX_ANGLE, MAX_BORDER, MotionEase, PictureTransition, Project,
-    PushPreset, SlidePreset, SmoothMode, SmoothProcess, TrackId, TrackKind, Transition,
+use vidcut_commands::{
+    EditCommand, EditDissolve, EditRemoveTransition, EditTransition, Request, TrackRef,
 };
-use vidcut_project::time::{Rational, format_timecode, parse_media_timecode};
+use vidcut_project::model::{
+    Align, AudioTransition, FadeGain, MAX_ANGLE, MAX_BORDER, MotionEase, PictureTransition,
+    Project, PushPreset, SheetId, SlidePreset, SmoothMode, SmoothProcess, TrackId, TrackKind,
+    Transition,
+};
+use vidcut_project::time::{Rational, TimeSpec, format_timecode, parse_media_timecode};
 use vidcut_project::transitions;
 
 use super::{EditSel, geometry};
@@ -53,10 +55,10 @@ fn ease_label(e: MotionEase) -> &'static str {
     }
 }
 
-const ALIGNMENTS: [(&str, &str); 3] = [
-    ("start", "Start on Edit"),
-    ("center", "Center on Edit"),
-    ("end", "End on Edit"),
+const ALIGNMENTS: [(Align, &str); 3] = [
+    (Align::Start, "Start on Edit"),
+    (Align::Center, "Center on Edit"),
+    (Align::End, "End on Edit"),
 ];
 
 fn same_type(a: &PictureTransition, b: &PictureTransition) -> bool {
@@ -92,72 +94,81 @@ pub(super) fn audio_kind(x: &Transition) -> AudioTransition {
 }
 
 pub(super) fn realigned(
-    track: &str,
+    track: TrackId,
     at: i64,
     (x, sound): (&Transition, bool),
-    align: &str,
-) -> Value {
-    json!({
-        "at": at,
-        "track": track,
-        "length": format!("{}f", x.before + x.after),
-        "align": align,
-        "sound": sound,
-        "transition": kind(x),
-    })
+    align: Align,
+) -> EditDissolve {
+    EditDissolve {
+        at: Some(TimeSpec::Frames(at)),
+        track: Some(TrackRef::Id(track)),
+        length: Some(TimeSpec::Frames(x.before + x.after)),
+        align,
+        sound,
+        transition: kind(x),
+        ..EditDissolve::default()
+    }
 }
 
-pub(super) fn realigned_audio(track: &str, at: i64, x: &Transition, align: &str) -> Value {
-    json!({
-        "at": at,
-        "track": track,
-        "length": format!("{}f", x.before + x.after),
-        "align": align,
-        "picture": false,
-        "sound": true,
-        "audio_transition": audio_kind(x),
-    })
+pub(super) fn realigned_audio(
+    track: TrackId,
+    at: i64,
+    x: &Transition,
+    align: Align,
+) -> EditDissolve {
+    EditDissolve {
+        at: Some(TimeSpec::Frames(at)),
+        track: Some(TrackRef::Id(track)),
+        length: Some(TimeSpec::Frames(x.before + x.after)),
+        align,
+        picture: false,
+        sound: true,
+        audio_transition: Some(audio_kind(x)),
+        ..EditDissolve::default()
+    }
 }
 
 pub(super) fn resized(
-    track: &str,
+    track: TrackId,
     at: i64,
     (before, after): (i64, i64),
     sound: bool,
     transition: &PictureTransition,
-) -> Value {
-    json!({
-        "at": at,
-        "track": track,
-        "before": format!("{before}f"),
-        "after": format!("{after}f"),
-        "sound": sound,
-        "transition": transition,
-    })
+) -> EditDissolve {
+    EditDissolve {
+        at: Some(TimeSpec::Frames(at)),
+        track: Some(TrackRef::Id(track)),
+        before: Some(TimeSpec::Frames(before)),
+        after: Some(TimeSpec::Frames(after)),
+        sound,
+        transition: transition.clone(),
+        ..EditDissolve::default()
+    }
 }
 
 pub(super) fn resized_audio(
-    track: &str,
+    track: TrackId,
     at: i64,
     (before, after): (i64, i64),
     audio: AudioTransition,
-) -> Value {
-    json!({
-        "at": at,
-        "track": track,
-        "before": format!("{before}f"),
-        "after": format!("{after}f"),
-        "picture": false,
-        "sound": true,
-        "audio_transition": audio,
-    })
+) -> EditDissolve {
+    EditDissolve {
+        at: Some(TimeSpec::Frames(at)),
+        track: Some(TrackRef::Id(track)),
+        before: Some(TimeSpec::Frames(before)),
+        after: Some(TimeSpec::Frames(after)),
+        picture: false,
+        sound: true,
+        audio_transition: Some(audio),
+        ..EditDissolve::default()
+    }
 }
 
-pub(super) fn alignment(x: &Transition) -> &'static str {
+pub(super) fn alignment(x: &Transition) -> Align {
     match (x.before, x.after) {
-        (0, _) => "start",
-        (_, 0) => "end",
-        _ => "center",
+        (0, _) => Align::Start,
+        (_, 0) => Align::End,
+        _ => Align::Center,
     }
 }
 
@@ -197,12 +208,12 @@ fn with_sound(
     sheet_id: &SheetId,
     track: TrackId,
     at: i64,
-) -> Option<(String, bool, Transition, bool)> {
+) -> Option<(bool, Transition, bool)> {
     let t = p.tracks(sheet_id).by_id(track)?;
     let x = geometry::track_transition(p, t, at)?;
     let audio = t.kind == TrackKind::Audio;
     let sound = audio || bridge::ask().sound_paired(p, sheet_id, x.from, x.to);
-    Some((t.place(), audio, x.clone(), sound))
+    Some((audio, x.clone(), sound))
 }
 
 impl Workspace {
@@ -215,25 +226,25 @@ impl Workspace {
         Some((e, x))
     }
 
-    fn realign_transition(&self, sheet_id: &SheetId, track: TrackId, at: i64, align: &str) {
-        let Some((place, audio, x, sound)) = self
+    fn realign_transition(&self, sheet_id: &SheetId, track: TrackId, at: i64, align: Align) {
+        let Some((audio, x, sound)) = self
             .project()
             .and_then(|p| with_sound(p, sheet_id, track, at))
         else {
             return;
         };
         let params = match audio {
-            true => realigned_audio(&place, at, &x, align),
-            false => realigned(&place, at, (&x, sound), align),
+            true => realigned_audio(track, at, &x, align),
+            false => realigned(track, at, (&x, sound), align),
         };
-        self.send("edit.dissolve", params);
+        self.send_request(Request::Edit(EditCommand::EditDissolve(params)));
     }
 
     fn resize_transition(&self, sheet_id: &SheetId, track: TrackId, at: i64, length: i64) {
         let Some(p) = self.project() else {
             return;
         };
-        let Some((place, audio, x, sound)) = with_sound(p, sheet_id, track, at) else {
+        let Some((audio, x, sound)) = with_sound(p, sheet_id, track, at) else {
             return;
         };
         let room = bridge::ask()
@@ -244,26 +255,29 @@ impl Workspace {
             return;
         }
         let params = match audio {
-            true => resized_audio(&place, at, (before, after), audio_kind(&x)),
-            false => resized(&place, at, (before, after), sound, &kind(&x)),
+            true => resized_audio(track, at, (before, after), audio_kind(&x)),
+            false => resized(track, at, (before, after), sound, &kind(&x)),
         };
-        self.send("edit.dissolve", params);
+        self.send_request(Request::Edit(EditCommand::EditDissolve(params)));
     }
 
     pub(crate) fn delete_transition(&self, sheet_id: &SheetId) -> bool {
         let Some((e, _)) = self.selected_transition(sheet_id) else {
             return false;
         };
-        let Some(place) = self
+        if self
             .project()
-            .and_then(|p| p.tracks(sheet_id).place_of(e.track))
-        else {
+            .is_none_or(|p| p.tracks(sheet_id).by_id(e.track).is_none())
+        {
             return false;
-        };
-        self.send(
-            "edit.remove_transition",
-            json!({ "at": e.at, "track": place }),
-        );
+        }
+        self.send_request(Request::Edit(EditCommand::EditRemoveTransition(
+            EditRemoveTransition {
+                at: Some(TimeSpec::Frames(e.at)),
+                track: Some(TrackRef::Id(e.track)),
+                ..EditRemoveTransition::default()
+            },
+        )));
         true
     }
 
@@ -356,16 +370,20 @@ impl Workspace {
         if self.transition_kind(track, at).as_ref() == Some(k) {
             return;
         }
-        let Some(place) = self
+        if self
             .project()
-            .and_then(|p| p.tracks(sheet_id).place_of(track))
-        else {
+            .is_none_or(|p| p.tracks(sheet_id).by_id(track).is_none())
+        {
             return;
-        };
-        self.send_asking(
+        }
+        self.send_asking_request(
             sheet_id,
-            "edit.transition",
-            json!({ "at": at, "track": place, "transition": k }),
+            Request::Edit(EditCommand::EditTransition(EditTransition {
+                at: Some(TimeSpec::Frames(at)),
+                track: Some(TrackRef::Id(track)),
+                transition: Some(k.clone()),
+                ..EditTransition::default()
+            })),
         );
     }
 
@@ -397,16 +415,18 @@ impl Workspace {
         if self.audio_transition_kind(track, at) == Some(k) {
             return;
         }
-        let Some(place) = self
+        if self
             .project()
-            .and_then(|p| p.tracks(&p.open_sheet()).place_of(track))
-        else {
+            .is_none_or(|p| p.tracks(&p.open_sheet()).by_id(track).is_none())
+        {
             return;
-        };
-        self.send(
-            "edit.transition",
-            json!({ "at": at, "track": place, "audio_transition": k }),
-        );
+        }
+        self.send_request(Request::Edit(EditCommand::EditTransition(EditTransition {
+            at: Some(TimeSpec::Frames(at)),
+            track: Some(TrackRef::Id(track)),
+            audio_transition: Some(k),
+            ..EditTransition::default()
+        })));
     }
 
     fn audio_transition_form(
@@ -866,12 +886,13 @@ mod tests {
 
     #[test]
     fn realigning_a_wipe_keeps_it_a_wipe() {
-        use vidcut_project::model::{EdgeWipe, Transition};
+        use vidcut_project::model::{Align, EdgeWipe, Transition};
         let wipe = EdgeWipe {
             angle: 90,
             ..EdgeWipe::PLAIN
         };
         let mut ids = NextIds::first();
+        let v1 = ids.alloc_track();
         let x = Transition {
             id: ids.alloc_transition(),
             from: Some(ids.alloc_clip()),
@@ -881,8 +902,8 @@ mod tests {
             otio: vidcut_project::transitions::wipe_otio(&wipe, 20).into(),
         };
         assert_eq!(
-            super::realigned("V1", 100, (&x, false), "end")["transition"],
-            serde_json::json!({"type": "wipe", "angle": 90})
+            super::realigned(v1, 100, (&x, false), Align::End).transition,
+            vidcut_project::model::PictureTransition::Wipe { wipe }
         );
     }
 
@@ -920,13 +941,14 @@ mod tests {
 
     #[test]
     fn realigning_an_audio_cross_fade_keeps_its_mixed_curves() {
-        use vidcut_project::model::{AudioTransition, FadeGain, Transition};
+        use vidcut_project::model::{Align, AudioTransition, FadeGain, Transition};
         let mixed = AudioTransition::CrossFade {
             curve: FadeGain::Plus3Db,
             fade_in: Some(FadeGain::ZeroDb),
             fade_out: Some(FadeGain::Minus3Db),
         };
         let mut ids = NextIds::first();
+        let a1 = ids.alloc_track();
         let x = Transition {
             id: ids.alloc_transition(),
             from: Some(ids.alloc_clip()),
@@ -935,17 +957,9 @@ mod tests {
             after: 12,
             otio: vidcut_project::transitions::cross_fade_otio(mixed).into(),
         };
-        let params = super::realigned_audio("A1", 100, &x, "start");
-        assert_eq!(params["picture"], false);
-        assert_eq!(params["sound"], true);
-        assert_eq!(
-            params["audio_transition"],
-            serde_json::json!({
-                "type": "cross_fade",
-                "curve": "plus_3_db",
-                "fade_in": "zero_db",
-                "fade_out": "minus_3_db"
-            })
-        );
+        let params = super::realigned_audio(a1, 100, &x, Align::Start);
+        assert!(!params.picture);
+        assert!(params.sound);
+        assert_eq!(params.audio_transition, Some(mixed));
     }
 }
