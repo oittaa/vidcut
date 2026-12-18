@@ -2458,16 +2458,13 @@ mod tests {
             {"Parameter ID": "videoFaderIn", "Parameter Value": fade_in},
             {"Parameter ID": "videoFaderOut", "Parameter Value": fade_out},
         ]);
-        Some(Effects {
-            from: 0,
-            list: vec![
-                json!({
-                    "OTIO_SCHEMA": "Effect.1",
-                    "metadata": { EDITOR: { "Effect Name": "Transform", "Enabled": true, "Parameters": fades } },
-                })
-                .into(),
-            ],
-        })
+        vidcut_project::clip_effects::carried(
+            vec![json!({
+                "OTIO_SCHEMA": "Effect.1",
+                "metadata": { EDITOR: { "Effect Name": "Transform", "Enabled": true, "Parameters": fades } },
+            })],
+            0,
+        )
     }
 
     #[test]
@@ -2476,9 +2473,10 @@ mod tests {
         let (mut first, mut second) = (whole.clone(), whole.clone());
         vidcut_project::clip_effects::cut(&mut first, false, true);
         vidcut_project::clip_effects::cut(&mut second, true, false);
+        let joined = vidcut_project::clip_effects::join(&first, &second).unwrap();
         assert_eq!(
-            vidcut_project::clip_effects::join(&first, &second),
-            Some(whole)
+            joined.as_ref().map(|e| e.written(0, false, false)),
+            whole.as_ref().map(|e| e.written(0, false, false))
         );
     }
 

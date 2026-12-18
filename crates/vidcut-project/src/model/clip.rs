@@ -693,10 +693,6 @@ impl Kept {
     pub fn make_mut(&mut self) -> &mut serde_json::Value {
         Arc::make_mut(&mut self.0)
     }
-
-    pub(crate) fn into_value(self) -> serde_json::Value {
-        Arc::try_unwrap(self.0).unwrap_or_else(|shared| (*shared).clone())
-    }
 }
 
 impl std::ops::Deref for Kept {

@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 
 use crate::fader::GAIN;
 use crate::model::{
-    ClipAudio, Effects, EqKind, Equalizer, Handle, Kept, Keyframe, SoundFade, USUAL_X_LEVEL,
-    USUAL_X_POINT,
+    ClipAudio, EffectOp, Effects, EqKind, Equalizer, Handle, KeptEffect, Keyframe, SoundFade,
+    USUAL_X_LEVEL, USUAL_X_POINT,
 };
 use crate::otio_json::{EDITOR, schema};
 
@@ -511,9 +511,9 @@ fn params_of(e: &mut Value) -> Option<&mut Vec<Value>> {
         .and_then(Value::as_array_mut)
 }
 
-fn params_mut(list: &mut [Kept]) -> impl Iterator<Item = &mut Value> {
+fn params_mut(list: &mut [Value]) -> impl Iterator<Item = &mut Value> {
     list.iter_mut()
-        .flat_map(|e| params_of(e.make_mut()).into_iter().flatten())
+        .flat_map(|e| params_of(e).into_iter().flatten())
 }
 
 fn fade(p: &Value) -> Option<bool> {
@@ -527,7 +527,129 @@ fn is_fade(p: &Value) -> bool {
     fade(p).is_some()
 }
 
-fn move_keys(list: &mut [Kept], f: &dyn Fn(f64) -> f64) {
+fn zero_fades(e: &mut Value) {
+    for p in params_of(e).into_iter().flatten() {
+        if is_fade(p) {
+            p["Parameter Value"] = json!(0.0);
+        }
+    }
+}
+
+fn hash_value(v: &Value, hasher: &mut sha2::Sha256) {
+    use sha2::Digest;
+    match v {
+        Value::Null => hasher.update([0]),
+        Value::Bool(b) => hasher.update([1, u8::from(*b)]),
+        Value::Number(n) => {
+            hasher.update([2]);
+            if let Some(i) = n.as_i64() {
+                hasher.update([0]);
+                hasher.update(i.to_le_bytes());
+            } else if let Some(u) = n.as_u64() {
+                hasher.update([1]);
+                hasher.update(u.to_le_bytes());
+            } else if let Some(f) = n.as_f64() {
+                let f = if f == 0.0 { 0.0 } else { f };
+                hasher.update([2]);
+                hasher.update(f.to_bits().to_le_bytes());
+            }
+        }
+        Value::String(s) => {
+            hasher.update([3]);
+            hasher.update((s.len() as u64).to_le_bytes());
+            hasher.update(s.as_bytes());
+        }
+        Value::Array(arr) => {
+            hasher.update([4]);
+            hasher.update((arr.len() as u64).to_le_bytes());
+            for x in arr {
+                hash_value(x, hasher);
+            }
+        }
+        Value::Object(map) => {
+            hasher.update([5]);
+            hasher.update((map.len() as u64).to_le_bytes());
+            for (k, x) in map {
+                hasher.update((k.len() as u64).to_le_bytes());
+                hasher.update(k.as_bytes());
+                hash_value(x, hasher);
+            }
+        }
+    }
+}
+
+fn value_hash(v: &Value) -> [u64; 2] {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    hash_value(v, &mut hasher);
+    let digest = hasher.finalize();
+    [
+        u64::from_le_bytes(digest[0..8].try_into().expect("8 bytes")),
+        u64::from_le_bytes(digest[8..16].try_into().expect("8 bytes")),
+    ]
+}
+
+fn kept_item(e: &Value) -> KeptEffect {
+    let mut head_fade = 0.0_f64;
+    let mut tail_fade_video = 0.0_f64;
+    let mut tail_fade_audio = 0.0_f64;
+    let mut has_tail_video_param = false;
+    let mut has_tail_audio_param = false;
+    for p in params(e) {
+        let val = p["Parameter Value"].as_f64().unwrap_or(0.0).max(0.0);
+        match p["Parameter ID"].as_str() {
+            Some("videoFaderIn" | "faderIn") => head_fade = head_fade.max(val),
+            Some("videoFaderOut") => {
+                has_tail_video_param = true;
+                tail_fade_video = tail_fade_video.max(val);
+            }
+            Some("faderOut") => {
+                has_tail_audio_param = true;
+                tail_fade_audio = tail_fade_audio.max(val);
+            }
+            _ => {}
+        }
+    }
+    let r = &e["metadata"][EDITOR];
+    let effect = r["Effect Name"].as_str();
+    let enabled = r["Enabled"] != false;
+    let eq_on = is_equalizer(e) && enabled;
+    let eq_band = is_eq_band(e);
+    let fade_keeps_active = effect.is_some() && enabled && !eq_band;
+    let mut zeroed = e.clone();
+    zero_fades(&mut zeroed);
+    let active_without_fades = in_use(&zeroed);
+    KeptEffect {
+        name: name(e),
+        head_fade,
+        tail_fade_video,
+        tail_fade_audio,
+        has_tail_video_param,
+        has_tail_audio_param,
+        active_without_fades,
+        fade_keeps_active,
+        eq_on,
+        eq_band,
+        has_keys: has_keys(e),
+        without_fades_hash: value_hash(&zeroed),
+        stretches: Vec::new(),
+    }
+}
+
+pub fn carried(list: Vec<Value>, from: i64) -> Option<Effects> {
+    if list.is_empty() {
+        return None;
+    }
+    let items = list.iter().map(kept_item).collect();
+    Some(Effects {
+        from,
+        list: list.into_iter().map(Into::into).collect(),
+        items,
+        ops: Vec::new(),
+    })
+}
+
+fn move_keys(list: &mut [Value], f: &dyn Fn(f64) -> f64) {
     for p in params_mut(list) {
         if let Some(Value::Object(keys)) = p.get_mut("Key Frames") {
             *keys = std::mem::take(keys)
@@ -552,28 +674,55 @@ fn frame_key(at: f64) -> String {
 pub fn cut(effects: &mut Option<Effects>, head: bool, tail: bool) {
     if let Some(e) = effects {
         e.cut(head, tail);
-        if e.list.is_empty() {
+        if e.items.is_empty() {
             *effects = None;
         }
     }
 }
 
 pub fn join(first: &Option<Effects>, second: &Option<Effects>) -> Option<Option<Effects>> {
-    let fades = |e: &Option<Effects>, head: bool| {
-        e.iter()
-            .flat_map(|e| &e.list)
-            .flat_map(|k| params(k))
-            .any(|p| {
-                fade(p) == Some(head) && p["Parameter Value"].as_f64().is_some_and(|v| v > 0.0)
+    let has_fade = |e: &Option<Effects>, head: bool| {
+        e.as_ref().is_some_and(|e| {
+            e.items.iter().any(|it| {
+                if head {
+                    it.head_fade > 0.0
+                } else {
+                    it.tail_fade() > 0.0
+                }
             })
+        })
     };
-    let without_fades = |e: &Option<Effects>| {
-        let mut e = e.clone();
-        cut(&mut e, true, true);
-        e
-    };
-    if fades(first, false) || fades(second, true) || without_fades(first) != without_fades(second) {
+    if has_fade(first, false) || has_fade(second, true) {
         return None;
+    }
+    fn non_fade(e: &Option<Effects>) -> Vec<&KeptEffect> {
+        let Some(e) = e.as_ref() else {
+            return Vec::new();
+        };
+        let eq_on = e.items.iter().any(|it| it.eq_on);
+        e.items
+            .iter()
+            .filter(|it| it.active_without_fades || (eq_on && it.eq_band))
+            .collect()
+    }
+    let (a_items, b_items) = (non_fade(first), non_fade(second));
+    if a_items.is_empty() != b_items.is_empty() {
+        return None;
+    }
+    if !a_items.is_empty() {
+        let (Some(a), Some(b)) = (first.as_ref(), second.as_ref()) else {
+            return None;
+        };
+        if a.from != b.from || a_items.len() != b_items.len() {
+            return None;
+        }
+        for (x, y) in a_items.iter().zip(&b_items) {
+            if x.without_fades_hash != y.without_fades_hash
+                || (x.has_keys && x.stretches != y.stretches)
+            {
+                return None;
+            }
+        }
     }
     let Some(second) = second else {
         return Some(first.clone());
@@ -581,94 +730,171 @@ pub fn join(first: &Option<Effects>, second: &Option<Effects>) -> Option<Option<
     let mut joined = first.clone().unwrap_or_else(|| Effects {
         from: second.from,
         list: Vec::new(),
+        items: Vec::new(),
+        ops: Vec::new(),
     });
-    for e in &second.list {
+    let mut changed = false;
+    for it in &second.items {
+        let mut missing = false;
+        if it.has_tail_video_param {
+            match joined.items.iter_mut().find(|q| q.has_tail_video_param) {
+                Some(q) => {
+                    q.tail_fade_video = it.tail_fade_video;
+                    changed = true;
+                }
+                None => missing = true,
+            }
+        }
+        if it.has_tail_audio_param {
+            match joined.items.iter_mut().find(|q| q.has_tail_audio_param) {
+                Some(q) => {
+                    q.tail_fade_audio = it.tail_fade_audio;
+                    changed = true;
+                }
+                None => missing = true,
+            }
+        }
+        if missing {
+            let mut added = it.clone();
+            added.head_fade = 0.0;
+            joined.items.push(added);
+            changed = true;
+        }
+    }
+    if changed {
+        joined.ops.push(EffectOp::Join {
+            second: Box::new(second.clone()),
+        });
+    }
+    Some(Some(joined))
+}
+
+fn apply_cut(list: &mut Vec<Value>, head: bool, tail: bool) {
+    for p in params_mut(list) {
+        if fade(p).is_some_and(|at_head| if at_head { head } else { tail }) {
+            p["Parameter Value"] = json!(0.0);
+        }
+    }
+    let eq_on = list
+        .iter()
+        .any(|k| is_equalizer(k) && k["metadata"][EDITOR]["Enabled"] != false);
+    list.retain(|k| in_use(k) || (eq_on && is_eq_band(k)));
+}
+
+fn scale_handles(list: &mut [Value], ratio: f64) {
+    for p in params_mut(list) {
+        let Some(Value::Object(keys)) = p.get_mut("Key Frames") else {
+            continue;
+        };
+        for k in keys.values_mut() {
+            for name in ["InBez", "OutBez"] {
+                if let Some(b) = k
+                    .get_mut(name)
+                    .and_then(|h| h.get_mut(name))
+                    .and_then(Value::as_array_mut)
+                    && let Some(frames) = b.first().and_then(Value::as_f64)
+                {
+                    b[0] = json!(frames * ratio);
+                }
+            }
+        }
+    }
+}
+
+fn apply_stretch(list: &mut [Value], ratio: f64) {
+    if ratio != 1.0 {
+        move_keys(list, &|x| (x * ratio).round());
+        for p in params_mut(list) {
+            if is_fade(p)
+                && let Some(v) = p["Parameter Value"].as_f64()
+            {
+                p["Parameter Value"] = json!((v * ratio).round());
+            }
+        }
+        scale_handles(list, ratio);
+    }
+}
+
+fn apply_join(list: &mut Vec<Value>, second: &[Value]) {
+    for e in second {
         let mut missing = false;
         for p in params(e).filter(|p| fade(p) == Some(false)) {
-            match params_mut(&mut joined.list).find(|q| q["Parameter ID"] == p["Parameter ID"]) {
+            match params_mut(list).find(|q| q["Parameter ID"] == p["Parameter ID"]) {
                 Some(q) => q["Parameter Value"] = p["Parameter Value"].clone(),
                 None => missing = true,
             }
         }
         if missing {
-            joined.list.push(e.clone());
+            list.push(e.clone());
         }
     }
-    Some(Some(joined))
 }
 
 impl Effects {
     pub fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
-        for n in self.list.iter().map(|k| name(k)) {
-            if !n.is_empty() && !names.contains(&n) {
-                names.push(n);
+        for n in self.items.iter().map(|it| &it.name) {
+            if !n.is_empty() && !names.contains(n) {
+                names.push(n.clone());
             }
         }
         names
     }
 
     fn cut(&mut self, head: bool, tail: bool) {
-        for p in params_mut(&mut self.list) {
-            if fade(p).is_some_and(|at_head| if at_head { head } else { tail }) {
-                p["Parameter Value"] = json!(0.0);
+        for it in &mut self.items {
+            if head {
+                it.head_fade = 0.0;
+            }
+            if tail {
+                it.tail_fade_video = 0.0;
+                it.tail_fade_audio = 0.0;
             }
         }
-        let eq_on = self
-            .list
-            .iter()
-            .any(|k| is_equalizer(k) && k["metadata"][EDITOR]["Enabled"] != false);
-        self.list.retain(|k| in_use(k) || (eq_on && is_eq_band(k)));
-    }
-
-    fn scale_handles(&mut self, ratio: f64) {
-        for p in params_mut(&mut self.list) {
-            let Some(Value::Object(keys)) = p.get_mut("Key Frames") else {
-                continue;
-            };
-            for k in keys.values_mut() {
-                for name in ["InBez", "OutBez"] {
-                    if let Some(b) = k
-                        .get_mut(name)
-                        .and_then(|h| h.get_mut(name))
-                        .and_then(Value::as_array_mut)
-                        && let Some(frames) = b.first().and_then(Value::as_f64)
-                    {
-                        b[0] = json!(frames * ratio);
-                    }
-                }
-            }
+        let eq_on = self.items.iter().any(|it| it.eq_on);
+        let before = self.items.len();
+        self.items.retain(|it| it.is_active(eq_on));
+        if head || tail || self.items.len() != before {
+            self.ops.push(EffectOp::Cut { head, tail });
         }
     }
 
     pub(crate) fn stretch(&mut self, ratio: f64) {
         if ratio != 1.0 {
-            self.retime(|x| (x * ratio).round());
-            self.scale_handles(ratio);
+            for it in &mut self.items {
+                it.head_fade = (it.head_fade * ratio).round();
+                it.tail_fade_video = (it.tail_fade_video * ratio).round();
+                it.tail_fade_audio = (it.tail_fade_audio * ratio).round();
+                if it.has_keys {
+                    it.stretches.push(ratio);
+                }
+            }
+            self.ops.push(EffectOp::Stretch { ratio });
         }
     }
 
-    fn retime(&mut self, f: impl Fn(f64) -> f64) {
-        move_keys(&mut self.list, &f);
-        for p in params_mut(&mut self.list) {
-            if is_fade(p)
-                && let Some(v) = p["Parameter Value"].as_f64()
-            {
-                p["Parameter Value"] = json!(f(v));
+    fn applied_list(&self) -> Vec<Value> {
+        let mut list: Vec<Value> = self.list.iter().map(|k| (**k).clone()).collect();
+        for op in &self.ops {
+            match op {
+                EffectOp::Cut { head, tail } => apply_cut(&mut list, *head, *tail),
+                EffectOp::Stretch { ratio } => apply_stretch(&mut list, *ratio),
+                EffectOp::Join { second } => apply_join(&mut list, &second.applied_list()),
             }
         }
+        list
     }
 
     pub fn written(&self, origin: i64, head: bool, tail: bool) -> Vec<Value> {
-        let mut e = self.clone();
+        let mut list = self.applied_list();
         let by = (self.from - origin) as f64;
         if by != 0.0 {
-            move_keys(&mut e.list, &|at| at + by);
+            move_keys(&mut list, &|at| at + by);
         }
         if head || tail {
-            e.cut(head, tail);
+            apply_cut(&mut list, head, tail);
         }
-        e.list.into_iter().map(Kept::into_value).collect()
+        list
     }
 }
 

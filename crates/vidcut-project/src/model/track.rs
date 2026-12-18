@@ -415,6 +415,68 @@ pub struct Effects {
     /// OTIO `Effect`s as read, keyframe times and fade lengths in project
     /// frames.
     pub list: Vec<Kept>,
+    /// Typed metadata for each active kept effect, read once at import.
+    pub items: Vec<KeptEffect>,
+    /// Typed edits applied after import, replayed when OTIO is written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ops: Vec<EffectOp>,
+}
+
+/// Typed metadata of one kept OTIO effect, read once at import so edits
+/// never open `Kept` JSON.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct KeptEffect {
+    /// Display name shown by `Effects::names`.
+    pub name: String,
+    /// Longest active head fade parameter value in project frames, or 0.
+    pub head_fade: f64,
+    /// Longest active video tail fade parameter value in project frames, or 0.
+    pub tail_fade_video: f64,
+    /// Longest active audio tail fade parameter value in project frames, or 0.
+    pub tail_fade_audio: f64,
+    /// Whether this effect has a video tail fade parameter.
+    pub has_tail_video_param: bool,
+    /// Whether this effect has an audio tail fade parameter.
+    pub has_tail_audio_param: bool,
+    /// Whether the effect stays active when all head and tail fades are zero.
+    pub active_without_fades: bool,
+    /// Whether a positive head or tail fade keeps this effect active.
+    pub fade_keeps_active: bool,
+    /// Whether this item is an enabled clip equalizer effect.
+    pub eq_on: bool,
+    /// Whether this item is a clip equalizer band effect.
+    pub eq_band: bool,
+    /// Whether this effect carries non-empty keyframes.
+    pub has_keys: bool,
+    /// SHA-256 prefix of the effect JSON with fade parameters zeroed.
+    pub without_fades_hash: [u64; 2],
+    /// Stretch ratios applied to this effect in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stretches: Vec<f64>,
+}
+
+impl KeptEffect {
+    pub fn tail_fade(&self) -> f64 {
+        self.tail_fade_video.max(self.tail_fade_audio)
+    }
+
+    pub fn is_active(&self, eq_on: bool) -> bool {
+        self.active_without_fades
+            || (self.fade_keeps_active && (self.head_fade > 0.0 || self.tail_fade() > 0.0))
+            || (eq_on && self.eq_band)
+    }
+}
+
+/// A typed edit recorded against kept clip effects.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum EffectOp {
+    /// Cut head and/or tail fades and drop effects no longer in use.
+    Cut { head: bool, tail: bool },
+    /// Scale keyframe times, Bezier handles, and fade lengths by `ratio`.
+    Stretch { ratio: f64 },
+    /// Transfer tail fades from a joined second half.
+    Join { second: Box<Effects> },
 }
 
 /// A value of a clip at one of its source frames (decision D81). Before
