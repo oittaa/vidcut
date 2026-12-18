@@ -4,10 +4,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use vidcut_commands::{
-    AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, ExportCommand, HolderRef,
-    MediaCommand, PictureCommand, ProjectCommand, Request, SoundCommand, StripRef,
-    SubtitleTrackRef, TimelineCommand, TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef,
-    TrimSide, WindowCommand,
+    AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, MediaCommand,
+    PictureCommand, ProjectCommand, Request, StripRef, SubtitleTrackRef, TimelineCommand,
+    TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide, WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
@@ -39,10 +38,10 @@ pub(crate) fn describe_at(
         Request::Edit(cmd) => describe_edit(&d, sheet_id, cmd),
         Request::Picture(cmd) => describe_picture(&d, sheet_id, cmd, request),
         Request::Color(cmd) => describe_color(&d, sheet_id, cmd, request),
-        Request::Sound(cmd) => describe_sound(&d, sheet_id, cmd, request),
+        Request::Sound(cmd) => crate::editor::sound::describe(&d, sheet_id, cmd, request),
         Request::Subtitles(cmd) => crate::editor::subtitles::describe(&d, sheet_id, cmd),
         Request::Window(cmd) => describe_window(&d, sheet_id, cmd, request),
-        Request::Export(cmd) => describe_export(&d, sheet_id, cmd, request),
+        Request::Export(cmd) => crate::editor::export::describe(&d, sheet_id, cmd, request),
     }
 }
 
@@ -2328,187 +2327,6 @@ fn describe_color(
     }
 }
 
-fn describe_sound(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &SoundCommand,
-    request: &Request,
-) -> String {
-    match cmd {
-        SoundCommand::SpeakersSet {
-            person,
-            name,
-            color,
-        } => set::speaker_set(d, person, name.as_deref(), color.as_deref()),
-        SoundCommand::SpeakersJoin { .. } => "Join speakers".into(),
-        SoundCommand::SpeakersLink { .. } => "Link speaker".into(),
-        SoundCommand::SpeakersAssign(_) => "Assign words to speaker".into(),
-        SoundCommand::SpeakersMatch(_) => "Match speakers by voice".into(),
-        SoundCommand::SpeakersReset {} => "Reset speaker data".into(),
-        SoundCommand::BusAdd { format, .. } => format!(
-            "Add Bus {}",
-            format.map_or_else(|| "?".into(), |f| serde_str(&f))
-        ),
-        SoundCommand::BusSet(p) => set::bus_set(
-            d,
-            sheet_id,
-            set::BusSet {
-                bus: p.bus,
-                name: p.name.as_deref(),
-                format: p.format,
-                volume_db: p.volume_db,
-                muted: p.muted,
-                outputs: p.outputs.as_deref(),
-                pan: p.pan,
-                effects_in: p.effects_in,
-                effects_order: p.effects_order,
-                inserts: p.inserts.as_deref(),
-                dynamics: &p.dynamics,
-            },
-        ),
-        SoundCommand::BusRemove { bus } => format!("Delete Bus {bus}"),
-        SoundCommand::SendAdd(p) => {
-            let target = p
-                .bus
-                .to_vec()
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(" + ");
-            format!(
-                "Add Bus Send {} to {target}",
-                d.track_or_bus_name(sheet_id, &p.track)
-            )
-        }
-        SoundCommand::SendSet(p) => {
-            format!(
-                "Bus Send {} to {}",
-                d.track_or_bus_name(sheet_id, &p.track),
-                p.bus
-            )
-        }
-        SoundCommand::SendRemove { track, bus, .. } => {
-            format!(
-                "Delete Bus Send {} to {bus}",
-                d.track_or_bus_name(sheet_id, track)
-            )
-        }
-        SoundCommand::AutomationButton { on, .. } => match on {
-            Some(true) => "Automation On".into(),
-            Some(false) => "Automation Off".into(),
-            None => "Toggle Automation".into(),
-        },
-        SoundCommand::AutomationAdd { track, param, .. } => {
-            format!(
-                "Add {} Point on {}",
-                param_title(*param),
-                d.track_or_vca_name(sheet_id, track)
-            )
-        }
-        SoundCommand::AutomationSet(a) => {
-            let p = param_title(a.param);
-            let what = match (a.to.is_some(), a.shift.is_some()) {
-                (true, _) => format!("Move {p} Point"),
-                (false, true) => format!("Move {p} Points"),
-                (false, false) => format!("Change {p} Points"),
-            };
-            format!("{what} on {}", d.track_or_vca_name(sheet_id, &a.track))
-        }
-        SoundCommand::AutomationRemove(p) => {
-            format!(
-                "Remove {} Points on {}",
-                param_title(p.param),
-                d.track_or_vca_name(sheet_id, &p.track)
-            )
-        }
-        SoundCommand::AutomationTrim(p) => {
-            format!(
-                "Trim {} Range on {}",
-                param_title(p.param),
-                d.track_or_vca_name(sheet_id, &p.track)
-            )
-        }
-        SoundCommand::AutomationNudge { track, param, .. } => {
-            format!(
-                "Nudge {} Range on {}",
-                param_title(*param),
-                d.track_or_vca_name(sheet_id, track)
-            )
-        }
-        SoundCommand::AutomationDraw { track, param, .. } => {
-            format!(
-                "Draw {} Points on {}",
-                param_title(*param),
-                d.track_or_vca_name(sheet_id, track)
-            )
-        }
-        SoundCommand::AutomationCut { track, param, .. } => {
-            format!(
-                "Cut {} Points on {}",
-                param_title(*param),
-                d.track_or_vca_name(sheet_id, track)
-            )
-        }
-        SoundCommand::AutomationPaste(p) => {
-            format!(
-                "Paste Automation on {}",
-                d.track_or_vca_name(sheet_id, &p.track)
-            )
-        }
-        SoundCommand::AutomationClear { track, .. } => {
-            format!(
-                "Clear Track Automation of {}",
-                d.track_or_vca_name(sheet_id, track)
-            )
-        }
-        SoundCommand::AutomationRecord { .. } => "Record Automation".into(),
-        SoundCommand::VcaAssign { strip, vca } => {
-            let s = d.strip_name(sheet_id, strip);
-            match vca {
-                Some(vca) => format!("Assign {s} to {vca}"),
-                None => format!("No VCA for {s}"),
-            }
-        }
-        SoundCommand::VcaSet(p) => set::vca_set(
-            d,
-            set::VcaSet {
-                vca: p.vca,
-                volume_db: p.volume_db,
-                muted: p.muted,
-                solo: p.solo,
-                automation_armed: p.automation_armed,
-            },
-        ),
-        SoundCommand::MixerPreview { strip, volume_db } => {
-            format!(
-                "{} fader at {} (heard, not kept)",
-                d.strip_name(sheet_id, strip),
-                db(*volume_db)
-            )
-        }
-        SoundCommand::LoudnessGet {} => "Read the loudness meter".into(),
-        SoundCommand::LoudnessReset {} => "Reset the loudness meter".into(),
-        SoundCommand::LoudnessSet { running, absolute } => {
-            let mut parts = Vec::new();
-            match running {
-                Some(true) => parts.push("start"),
-                Some(false) => parts.push("pause"),
-                None => {}
-            }
-            match absolute {
-                Some(true) => parts.push("show LUFS"),
-                Some(false) => parts.push("show LU"),
-                None => {}
-            }
-            match parts.is_empty() {
-                true => "Loudness meter".into(),
-                false => format!("Loudness meter: {}", parts.join(", ")),
-            }
-        }
-        _ => fallback(request),
-    }
-}
-
 fn describe_window(
     d: &Words<'_>,
     sheet_id: &SheetId,
@@ -2704,52 +2522,6 @@ fn describe_window(
             format!("Edit page layout: {}", compact_request(request))
         }
         WindowCommand::GuiScreenshot { .. } => "Screenshot".into(),
-        _ => fallback(request),
-    }
-}
-
-fn describe_export(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &ExportCommand,
-    request: &Request,
-) -> String {
-    match cmd {
-        ExportCommand::ExportStart(p) => format!("Export {}", file_name(&p.output)),
-        ExportCommand::ExportPlan(p) => format!("Plan an export to {}", file_name(&p.output)),
-        ExportCommand::JobsCancel { job } => format!("Cancel job {job}"),
-        ExportCommand::JobsPause { job } => format!("Pause job {job}"),
-        ExportCommand::JobsResume { job } => format!("Resume job {job}"),
-        ExportCommand::JobsRewind { job, to } => {
-            format!("Rewind job {job} to {}", d.time(sheet_id, Some(to)))
-        }
-        ExportCommand::RenderAdd(p) => format!("Add {} to the render queue", file_name(&p.output)),
-        ExportCommand::RenderUpdate { job, .. } => format!("Update render job {job}"),
-        ExportCommand::RenderRemove { jobs } => format!(
-            "Delete render jobs {}",
-            jobs.to_vec()
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        ExportCommand::RenderMove { job, to } => format!("Move render job {job} to {to}"),
-        ExportCommand::RenderRename { job, name } => format!("Rename render job {job} to {name}"),
-        ExportCommand::RenderClear { all: true } => "Clear the render queue".into(),
-        ExportCommand::RenderClear { all: false } => "Clear the rendered jobs".into(),
-        ExportCommand::RenderClearStatus { jobs } => match jobs {
-            None => "Clear the status of the render jobs".into(),
-            Some(j) => match j.to_vec().as_slice() {
-                [] => "Clear the status of the render jobs".into(),
-                list => format!(
-                    "Clear the status of render jobs {}",
-                    list.iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            },
-        },
         _ => fallback(request),
     }
 }
@@ -2960,7 +2732,7 @@ fn key_change(
     parts.join(", ")
 }
 
-fn serde_str<T: Serialize>(v: &T) -> String {
+pub(crate) fn serde_str<T: Serialize>(v: &T) -> String {
     match serde_json::to_value(v) {
         Ok(Value::String(s)) => s,
         Ok(other) => other.to_string(),
@@ -3018,7 +2790,7 @@ pub(crate) fn quoted(text: &str) -> String {
     }
 }
 
-fn db(d: f64) -> String {
+pub(crate) fn db(d: f64) -> String {
     format!("{d:+.1} dB")
 }
 
@@ -3038,7 +2810,7 @@ fn effect_title(effect: vidcut_project::model::InsertEffect) -> &'static str {
     }
 }
 
-fn param_title(param: vidcut_project::automation::Param) -> &'static str {
+pub(crate) fn param_title(param: vidcut_project::automation::Param) -> &'static str {
     match param {
         vidcut_project::automation::Param::Pan => "Pan",
         vidcut_project::automation::Param::Mute => "Mute",
@@ -3230,7 +3002,7 @@ impl Words<'_> {
         }
     }
 
-    pub(super) fn track_or_bus_name(&self, sheet_id: &SheetId, r: &TrackOrBusRef) -> String {
+    pub(crate) fn track_or_bus_name(&self, sheet_id: &SheetId, r: &TrackOrBusRef) -> String {
         match r {
             TrackOrBusRef::Id(BusOrTrack::Bus(id)) => id.to_string(),
             TrackOrBusRef::Id(BusOrTrack::Track(id)) => self.track_id_place(sheet_id, *id),
@@ -3239,7 +3011,7 @@ impl Words<'_> {
         }
     }
 
-    fn track_or_vca_name(&self, sheet_id: &SheetId, r: &TrackOrVcaRef) -> String {
+    pub(crate) fn track_or_vca_name(&self, sheet_id: &SheetId, r: &TrackOrVcaRef) -> String {
         match r {
             TrackOrVcaRef::Id(TrackOrVca::Track(id)) => self.track_id_place(sheet_id, *id),
             TrackOrVcaRef::Id(TrackOrVca::Vca(id)) => id.to_string(),
@@ -3248,7 +3020,7 @@ impl Words<'_> {
         }
     }
 
-    fn strip_name(&self, sheet_id: &SheetId, r: &StripRef) -> String {
+    pub(crate) fn strip_name(&self, sheet_id: &SheetId, r: &StripRef) -> String {
         match r {
             StripRef::Id(Strip::Track(id)) => self.track_id_place(sheet_id, *id),
             StripRef::Id(Strip::Bus(id)) => id.to_string(),

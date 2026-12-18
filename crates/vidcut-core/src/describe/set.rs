@@ -1378,21 +1378,21 @@ pub(super) fn track_set(w: &Words<'_>, sheet_id: &SheetId, p: TrackSet<'_>) -> S
     s.f.text()
 }
 
-pub(super) struct BusSet<'a> {
-    pub(super) bus: BusId,
-    pub(super) name: Option<&'a str>,
-    pub(super) format: Option<TrackFormat>,
-    pub(super) volume_db: Option<f64>,
-    pub(super) muted: Option<bool>,
-    pub(super) outputs: Option<&'a [BusId]>,
-    pub(super) pan: Option<f64>,
-    pub(super) effects_in: Option<bool>,
-    pub(super) effects_order: Option<EffectsOrder>,
-    pub(super) inserts: Option<&'a [Insert]>,
-    pub(super) dynamics: &'a Option<Option<Box<TrackDynamicsSet>>>,
+pub(crate) struct BusSet<'a> {
+    pub(crate) bus: BusId,
+    pub(crate) name: Option<&'a str>,
+    pub(crate) format: Option<TrackFormat>,
+    pub(crate) volume_db: Option<f64>,
+    pub(crate) muted: Option<bool>,
+    pub(crate) outputs: Option<&'a [BusId]>,
+    pub(crate) pan: Option<f64>,
+    pub(crate) effects_in: Option<bool>,
+    pub(crate) effects_order: Option<EffectsOrder>,
+    pub(crate) inserts: Option<&'a [Insert]>,
+    pub(crate) dynamics: &'a Option<Option<Box<TrackDynamicsSet>>>,
 }
 
-pub(super) fn bus_set(w: &Words<'_>, sheet_id: &SheetId, p: BusSet<'_>) -> String {
+pub(crate) fn bus_set(w: &Words<'_>, sheet_id: &SheetId, p: BusSet<'_>) -> String {
     let old = w.project.and_then(|pr| pr.bus(p.bus));
     let mut s = Set::new(Fields::new(p.bus.to_string(), "Bus"), old.iter().collect());
     s.put_str("Name", p.name, None, quote_text, |b| Some(b.name.as_str()));
@@ -1436,15 +1436,15 @@ pub(super) fn bus_set(w: &Words<'_>, sheet_id: &SheetId, p: BusSet<'_>) -> Strin
     s.f.text()
 }
 
-pub(super) struct VcaSet {
-    pub(super) vca: VcaId,
-    pub(super) volume_db: Option<f64>,
-    pub(super) muted: Option<bool>,
-    pub(super) solo: Option<bool>,
-    pub(super) automation_armed: Option<bool>,
+pub(crate) struct VcaSet {
+    pub(crate) vca: VcaId,
+    pub(crate) volume_db: Option<f64>,
+    pub(crate) muted: Option<bool>,
+    pub(crate) solo: Option<bool>,
+    pub(crate) automation_armed: Option<bool>,
 }
 
-pub(super) fn vca_set(w: &Words<'_>, p: VcaSet) -> String {
+pub(crate) fn vca_set(w: &Words<'_>, p: VcaSet) -> String {
     let old = w.project.and_then(|pr| pr.vca(p.vca));
     let mut s = Set::new(
         Fields::new(p.vca.to_string(), "VCA"),
@@ -1701,7 +1701,7 @@ pub(super) fn media_set(w: &Words<'_>, p: MediaSet<'_>) -> String {
     s.f.text()
 }
 
-pub(super) fn speaker_set(
+pub(crate) fn speaker_set(
     w: &Words<'_>,
     person: &str,
     name: Option<&str>,
