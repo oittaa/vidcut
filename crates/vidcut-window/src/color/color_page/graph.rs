@@ -4,8 +4,7 @@ use crate::color::node_editor::{
 };
 use crate::theme;
 use egui::{Stroke, Ui};
-use serde_json::{Value, json};
-use vidcut_commands::{GradeAdd, GradeMixer, NodeZoom};
+use vidcut_commands::{ColorCommand, GradeAdd, GradeConnect, GradeMixer, NodeZoom, Request};
 use vidcut_project::model::{
     BlendMode, Grade, GradeLink, GradeNode, GradeTool, MediaId, SharedNode,
 };
@@ -15,7 +14,7 @@ use super::model::{
     ADD_MENU, ADDS, FieldAct, KEY_PORT, MATTE_NAMES, MATTE_SLOT, MIXER_ADD_MENU, NodeAct, Port,
     SPLIT_NAMES, badges, key_out, key_slot, outlet_slot, output_of,
 };
-use super::qualifiers::{command, from_number, kind, params, port, to_number};
+use super::qualifiers::{from_number, grade_target, kind, port, to_number};
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_project::lookup::grade_mattes;
 use vidcut_project::lookup::grade_mattes::Choices;
@@ -268,25 +267,20 @@ pub(super) fn connect(
     of: &GradeOf,
     (to, slot): (Port, Option<usize>),
     from: Option<GradeLink>,
-) -> Option<Value> {
+) -> Option<Request> {
     let slot = if to == Port::Alpha { Some(1) } else { slot };
-    let mut more = json!({ "node": to_number(to)? });
-    if let Some(s) = slot {
-        more["input"] = json!(s);
-    }
+    let mut cmd = GradeConnect::new(to_number(to)?);
+    cmd.target = grade_target(of);
+    cmd.input = slot.map(|s| s as u32);
     if let Some(f) = from {
-        more["from"] = json!(f.node);
-        if f.key {
-            more["key"] = json!(true);
-        }
-        if f.output > 0 {
-            more["output"] = json!(f.output);
-        }
+        cmd.from = Some(f.node);
+        cmd.key = f.key;
+        cmd.output = (f.output > 0).then_some(f.output);
     }
-    Some(command("grade.connect", params(of, "clip", more)))
+    Some(Request::Color(ColorCommand::GradeConnect(cmd)))
 }
 
-pub(super) fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Value> {
+pub(super) fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Request> {
     let onto = |dst: Port, key: bool| -> Option<Option<usize>> {
         let tool = match dst {
             Port::Node(n) => &g.node(n)?.tool,

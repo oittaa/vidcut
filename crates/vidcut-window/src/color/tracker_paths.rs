@@ -2,8 +2,7 @@ use std::time::Instant;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, vec2};
-use serde_json::json;
-use vidcut_commands::PathTool;
+use vidcut_commands::{ClipRef, MotionSet, PathTool, PictureCommand, Request};
 use vidcut_project::model::{Clip, ClipId, Composition, MotionPath, PathBend};
 use vidcut_project::motion;
 
@@ -285,8 +284,8 @@ impl Workspace {
                 }
                 Some(hit) if picked.as_ref() == Some(&hit.pick) => {
                     self.color.path_points.clear();
-                    if let Some(params) = self.inserted(&hit, place(press)) {
-                        self.send("motion.set", params);
+                    if let Some(cmd) = self.inserted(&hit, place(press)) {
+                        self.send_request(Request::Picture(PictureCommand::MotionSet(cmd)));
                     }
                 }
                 Some(hit) => self.color.set_path_pick(Some(hit.pick)),
@@ -339,17 +338,14 @@ impl Workspace {
             return;
         }
         b.sent = Some((rev, Instant::now()));
-        let mut params = json!({
-            "clip": b.pick.clip,
-            "node": b.pick.node,
-            "pattern": b.pick.pattern + 1,
-        });
+        let mut cmd = MotionSet::new(ClipRef::Id(b.pick.clip), b.pick.node.clone());
+        cmd.pattern = Some(b.pick.pattern as u32 + 1);
         let shown = b.shown();
         match b.moving {
-            Moving::Bend(..) => params["bends"] = json!(shown.bends),
-            Moving::Frame(f, _) => params["samples"] = json!(b.path.moved(f, b.moved_to())),
+            Moving::Bend(..) => cmd.bends = Some(shown.bends),
+            Moving::Frame(f, _) => cmd.samples = Some(b.path.moved(f, b.moved_to())),
         }
-        self.send("motion.set", params);
+        self.send_request(Request::Picture(PictureCommand::MotionSet(cmd)));
     }
 
     fn grabbed(
@@ -365,16 +361,14 @@ impl Workspace {
         near.then(|| (Moving::Frame(f, center), path.clone()))
     }
 
-    fn inserted(&self, hit: &Hit, at: [f64; 2]) -> Option<serde_json::Value> {
+    fn inserted(&self, hit: &Hit, at: [f64; 2]) -> Option<MotionSet> {
         let s = hit.seg.filter(|_| hit.point.is_none())?;
         let mut path = hit.path.clone();
         self.color.bend_into(&mut path, s, at)?;
-        Some(json!({
-            "clip": hit.pick.clip,
-            "node": hit.pick.node,
-            "pattern": hit.pick.pattern + 1,
-            "bends": path.bends,
-        }))
+        let mut cmd = MotionSet::new(ClipRef::Id(hit.pick.clip), hit.pick.node.clone());
+        cmd.pattern = Some(hit.pick.pattern as u32 + 1);
+        cmd.bends = Some(path.bends);
+        Some(cmd)
     }
 
     pub(super) fn delete_path_points(&mut self, sheet_id: &SheetId) -> bool {
@@ -413,18 +407,15 @@ impl Workspace {
         if !cut && keys.is_empty() {
             return true;
         }
-        let mut params = json!({
-            "clip": pick.clip,
-            "node": pick.node,
-            "pattern": pick.pattern + 1,
-        });
+        let mut cmd = MotionSet::new(ClipRef::Id(pick.clip), pick.node);
+        cmd.pattern = Some(pick.pattern as u32 + 1);
         if cut {
-            params["bends"] = json!(bends);
+            cmd.bends = Some(bends);
         }
         if !keys.is_empty() {
-            params["remove"] = json!(keys);
+            cmd.remove = Some(keys);
         }
-        self.send("motion.set", params);
+        self.send_request(Request::Picture(PictureCommand::MotionSet(cmd)));
         true
     }
 

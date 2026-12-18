@@ -1,9 +1,8 @@
 use crate::color::node_editor::Badge;
 use egui::{Color32, Vec2};
 use egui_phosphor::regular as icon;
-use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
-use vidcut_commands::{CurveMode, GradeAdd, GradeMixer, NodeZoom};
+use vidcut_commands::{CurveMode, GradeAdd, GradeChange, GradeMixer, NodeZoom};
 use vidcut_project::lookup::grade::{GradeOf, corrector_checked};
 use vidcut_project::model::{
     BlendMode, Corrector, CustomCurveHandles, CustomCurves, FLAT_CURVE, FULL_INTENSITY, Grade,
@@ -587,20 +586,10 @@ pub(super) fn last_corrector(g: &Grade, kept: impl Fn(u32) -> bool) -> Option<u3
         .or_else(|| (1..=g.last()).rev().find(|k| kept(*k)))
 }
 
-pub(super) fn put_diff<T: PartialEq + serde::Serialize>(
-    out: &mut Map<String, Value>,
-    key: &str,
-    a: &T,
-    b: &T,
-) {
-    if a != b {
-        out.insert(key.into(), json!(b));
-    }
-}
-
-pub(super) fn differences(from: &Corrector, to: &Corrector) -> Map<String, Value> {
+pub(super) fn differences(from: &Corrector, to: &Corrector) -> GradeChange {
+    let mut out = GradeChange::default();
     if from == to {
-        return Map::new();
+        return out;
     }
     let Corrector {
         lift,
@@ -635,84 +624,58 @@ pub(super) fn differences(from: &Corrector, to: &Corrector) -> Map<String, Value
         sat_vs_lum,
         auto_color,
     } = to;
-    let mut out = Map::new();
-    put_diff(&mut out, "lift", &from.lift, lift);
-    put_diff(&mut out, "gamma", &from.gamma, gamma);
-    put_diff(&mut out, "gain", &from.gain, gain);
-    put_diff(&mut out, "offset", &from.offset, offset);
-    put_diff(&mut out, "contrast", &from.contrast, contrast);
-    put_diff(&mut out, "pivot", &from.pivot, pivot);
-    put_diff(&mut out, "saturation", &from.saturation, saturation);
-    put_diff(&mut out, "hue", &from.hue, hue);
-    put_diff(&mut out, "lum_mix", &from.lum_mix, lum_mix);
-    put_diff(&mut out, "temp", &from.temp, temp);
-    put_diff(&mut out, "tint", &from.tint, tint);
-    put_diff(&mut out, "color_boost", &from.color_boost, color_boost);
-    put_diff(&mut out, "shadows", &from.shadows, shadows);
-    put_diff(&mut out, "highlights", &from.highlights, highlights);
-    put_diff(
-        &mut out,
-        "midtone_detail",
-        &from.midtone_detail,
-        midtone_detail,
-    );
-    put_diff(&mut out, "log_shadow", &from.log_shadow, log_shadow);
-    put_diff(&mut out, "log_midtone", &from.log_midtone, log_midtone);
-    put_diff(
-        &mut out,
-        "log_highlight",
-        &from.log_highlight,
-        log_highlight,
-    );
-    put_diff(&mut out, "low_range", &from.low_range, low_range);
-    put_diff(&mut out, "high_range", &from.high_range, high_range);
-    put_diff(&mut out, "curves", &from.curves, curves);
-    put_diff(
-        &mut out,
-        "curve_handles",
-        &from.curve_handles,
-        curve_handles,
-    );
-    put_diff(
-        &mut out,
-        "curve_intensity",
-        &from.curve_intensity,
-        curve_intensity,
-    );
-    put_diff(
-        &mut out,
-        "soft_clip_low",
-        &from.soft_clip.low,
-        &soft_clip.low,
-    );
-    put_diff(
-        &mut out,
-        "soft_clip_low_soft",
+    macro_rules! put {
+        ($field:ident, $old:expr, $new:expr) => {
+            if $old != $new {
+                out.$field = Some($new.clone());
+            }
+        };
+    }
+    put!(lift, &from.lift, lift);
+    put!(gamma, &from.gamma, gamma);
+    put!(gain, &from.gain, gain);
+    put!(offset, &from.offset, offset);
+    put!(contrast, &from.contrast, contrast);
+    put!(pivot, &from.pivot, pivot);
+    put!(saturation, &from.saturation, saturation);
+    put!(hue, &from.hue, hue);
+    put!(lum_mix, &from.lum_mix, lum_mix);
+    put!(temp, &from.temp, temp);
+    put!(tint, &from.tint, tint);
+    put!(color_boost, &from.color_boost, color_boost);
+    put!(shadows, &from.shadows, shadows);
+    put!(highlights, &from.highlights, highlights);
+    put!(midtone_detail, &from.midtone_detail, midtone_detail);
+    put!(log_shadow, &from.log_shadow, log_shadow);
+    put!(log_midtone, &from.log_midtone, log_midtone);
+    put!(log_highlight, &from.log_highlight, log_highlight);
+    put!(low_range, &from.low_range, low_range);
+    put!(high_range, &from.high_range, high_range);
+    put!(curves, &from.curves, curves);
+    put!(curve_handles, &from.curve_handles, curve_handles);
+    put!(curve_intensity, &from.curve_intensity, curve_intensity);
+    put!(soft_clip_low, &from.soft_clip.low, &soft_clip.low);
+    put!(
+        soft_clip_low_soft,
         &from.soft_clip.low_soft,
-        &soft_clip.low_soft,
+        &soft_clip.low_soft
     );
-    put_diff(
-        &mut out,
-        "soft_clip_high",
-        &from.soft_clip.high,
-        &soft_clip.high,
-    );
-    put_diff(
-        &mut out,
-        "soft_clip_high_soft",
+    put!(soft_clip_high, &from.soft_clip.high, &soft_clip.high);
+    put!(
+        soft_clip_high_soft,
         &from.soft_clip.high_soft,
-        &soft_clip.high_soft,
+        &soft_clip.high_soft
     );
-    put_diff(&mut out, "hue_vs_hue", &from.hue_vs_hue, hue_vs_hue);
-    put_diff(&mut out, "hue_vs_sat", &from.hue_vs_sat, hue_vs_sat);
-    put_diff(&mut out, "hue_vs_lum", &from.hue_vs_lum, hue_vs_lum);
-    put_diff(&mut out, "lum_vs_sat", &from.lum_vs_sat, lum_vs_sat);
-    put_diff(&mut out, "sat_vs_sat", &from.sat_vs_sat, sat_vs_sat);
-    put_diff(&mut out, "sat_vs_lum", &from.sat_vs_lum, sat_vs_lum);
+    put!(hue_vs_hue, &from.hue_vs_hue, hue_vs_hue);
+    put!(hue_vs_sat, &from.hue_vs_sat, hue_vs_sat);
+    put!(hue_vs_lum, &from.hue_vs_lum, hue_vs_lum);
+    put!(lum_vs_sat, &from.lum_vs_sat, lum_vs_sat);
+    put!(sat_vs_sat, &from.sat_vs_sat, sat_vs_sat);
+    put!(sat_vs_lum, &from.sat_vs_lum, sat_vs_lum);
     if let Some(auto) = auto_color
         && from.auto_color.as_ref() != Some(auto)
     {
-        out.insert("auto_color".into(), json!(auto));
+        out.auto_color_on = Some(auto.on);
     }
     out
 }

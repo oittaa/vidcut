@@ -792,17 +792,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn send_all(&self, commands: Vec<Value>, label: &str) {
-        match commands.as_slice() {
-            [] => {}
-            [one] => self.send(
-                one["method"].as_str().unwrap_or_default(),
-                one["params"].clone(),
-            ),
-            _ => self.send("apply", json!({ "commands": commands, "label": label })),
-        }
-    }
-
     pub(crate) fn send_each(&self, method: &str, commands: Vec<Value>) {
         match commands.as_slice() {
             [] => {}

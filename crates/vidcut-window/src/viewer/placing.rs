@@ -2059,6 +2059,21 @@ fn paint_boxes(painter: &egui::Painter, s: &Shown) {
     }
 }
 
+pub(crate) fn follow_set(f: &vidcut_project::model::PathFollow) -> vidcut_commands::PathFollowSet {
+    vidcut_commands::PathFollowSet {
+        on: Some(f.on),
+        clip: Some(vidcut_commands::ClipRef::Id(f.clip)),
+        node: Some(f.node.clone()),
+        pattern: Some(f.pattern),
+        position: Some(f.position),
+        scale: Some(f.scale),
+        rotation: Some(f.rotation),
+        relative: Some(f.relative),
+        offset: Some(f.offset),
+        reference: Some(f.reference.map(vidcut_project::time::TimeSpec::Frames)),
+    }
+}
+
 pub(crate) fn follow_json(f: &vidcut_project::model::PathFollow) -> Value {
     json!({
         "on": f.on,

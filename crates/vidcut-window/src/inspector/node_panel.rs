@@ -1365,7 +1365,7 @@ impl Workspace {
                 self.ask(models, Model::Tracker);
             }
             if let Some(at) = stepped {
-                self.page_ask(json!({ "at": at }));
+                self.page_ask(Some(at), false, None);
             }
         }
         if let Some(found) = asked {

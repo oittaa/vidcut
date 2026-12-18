@@ -1,6 +1,6 @@
 use egui::{CursorIcon, Label, Response, RichText, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
-use serde_json::{Map, Value, json};
+use vidcut_commands::GradeWindowChange;
 use vidcut_project::model::{GradeWindow, PathFollow, WindowKind, WindowShape};
 
 use crate::number::Number;
@@ -174,22 +174,28 @@ pub(super) fn reset(w: &GradeWindow, frame: [f64; 2]) -> GradeWindow {
     }
 }
 
-pub(super) fn window_changes(from: &GradeWindow, to: &GradeWindow) -> Map<String, Value> {
-    let mut m = Map::new();
-    for (name, a, b) in [
-        ("size", from.size, to.size),
-        ("aspect", from.aspect, to.aspect),
-        ("pan", from.pan, to.pan),
-        ("tilt", from.tilt, to.tilt),
-        ("rotate", from.rotate, to.rotate),
-        ("opacity", from.opacity, to.opacity),
-    ] {
-        if a != b {
-            m.insert(name.into(), json!(b));
-        }
+pub(super) fn window_changes(from: &GradeWindow, to: &GradeWindow) -> GradeWindowChange {
+    let mut m = GradeWindowChange::default();
+    if from.size != to.size {
+        m.size = Some(to.size);
+    }
+    if from.aspect != to.aspect {
+        m.aspect = Some(to.aspect);
+    }
+    if from.pan != to.pan {
+        m.pan = Some(to.pan);
+    }
+    if from.tilt != to.tilt {
+        m.tilt = Some(to.tilt);
+    }
+    if from.rotate != to.rotate {
+        m.rotate = Some(to.rotate);
+    }
+    if from.opacity != to.opacity {
+        m.opacity = Some(to.opacity);
     }
     if from.invert != to.invert {
-        m.insert("invert".into(), json!(to.invert));
+        m.invert = Some(to.invert);
     }
     match (&from.shape, &to.shape) {
         (
@@ -203,17 +209,17 @@ pub(super) fn window_changes(from: &GradeWindow, to: &GradeWindow) -> Map<String
             },
         ) => {
             if a != b {
-                m.insert("soft".into(), json!(b));
+                m.soft = Some(b.to_vec());
             }
             if ap != bp {
-                m.insert("points".into(), json!(bp));
+                m.points = Some(bp.to_vec());
             }
         }
         (WindowShape::Circle { soft: a }, WindowShape::Circle { soft: b })
         | (WindowShape::Gradient { soft: a }, WindowShape::Gradient { soft: b })
             if a != b =>
         {
-            m.insert("soft".into(), json!([b]));
+            m.soft = Some(vec![*b]);
         }
         (
             WindowShape::Polygon {
@@ -228,13 +234,13 @@ pub(super) fn window_changes(from: &GradeWindow, to: &GradeWindow) -> Map<String
             },
         ) => {
             if ai != bi {
-                m.insert("inside".into(), json!(bi));
+                m.inside = Some(*bi);
             }
             if ao != bo {
-                m.insert("outside".into(), json!(bo));
+                m.outside = Some(*bo);
             }
             if ap != bp {
-                m.insert("points".into(), json!(bp));
+                m.points = Some(bp.clone());
             }
         }
         (
@@ -255,25 +261,27 @@ pub(super) fn window_changes(from: &GradeWindow, to: &GradeWindow) -> Map<String
                 outer: bu,
             },
         ) => {
-            for (name, x, y) in [("inner", an, bn), ("outer", au, bu)] {
-                if let Some(y) = y.as_ref().filter(|_| x != y) {
-                    m.insert(name.into(), json!(y));
-                }
+            if an != bn
+                && let Some(y) = bn
+            {
+                m.inner = Some(y.clone());
             }
-            for (name, x, y, cleared) in [
-                ("inside", ai, bi, an.is_some() && bn.is_none()),
-                ("outside", ao, bo, au.is_some() && bu.is_none()),
-            ] {
-                if x != y || cleared {
-                    m.insert(name.into(), json!(y));
-                }
+            if au != bu
+                && let Some(y) = bu
+            {
+                m.outer = Some(y.clone());
+            }
+            if ai != bi || (an.is_some() && bn.is_none()) {
+                m.inside = Some(*bi);
+            }
+            if ao != bo || (au.is_some() && bu.is_none()) {
+                m.outside = Some(*bo);
             }
             if a != b {
-                m.insert("soft".into(), json!([b]));
+                m.soft = Some(vec![*b]);
             }
             if ap != bp {
-                let flat: Vec<[f64; 2]> = bp.iter().flatten().copied().collect();
-                m.insert("points".into(), json!(flat));
+                m.points = Some(bp.iter().flatten().copied().collect());
             }
         }
         _ => {}

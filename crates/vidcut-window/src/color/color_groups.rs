@@ -1,6 +1,6 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
-use serde_json::json;
+use vidcut_commands::{ClipRef, ColorCommand, OneOrMany, Request};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, ColorGroupId, Project};
 
@@ -142,22 +142,33 @@ impl Workspace {
         if grouped.is_empty() && matches!(act, GroupAct::Collapse | GroupAct::Remove) {
             return;
         }
+        let clip_refs = |list: &[ClipId]| -> OneOrMany<ClipRef> {
+            OneOrMany::Many(list.iter().copied().map(ClipRef::Id).collect())
+        };
         match act {
-            GroupAct::Collapse => self.send("color_group.collapse", json!({ "clips": grouped })),
-            GroupAct::Remove => self.send("color_group.unassign", json!({ "clips": grouped })),
+            GroupAct::Collapse => {
+                self.send_request(Request::Color(ColorCommand::ColorGroupCollapse {
+                    clips: clip_refs(&grouped),
+                }))
+            }
+            GroupAct::Remove => {
+                self.send_request(Request::Color(ColorCommand::ColorGroupUnassign {
+                    clips: clip_refs(&grouped),
+                }))
+            }
             GroupAct::AddCurrent => {
                 if let Some(group) = self.current_color_group() {
-                    self.send(
-                        "color_group.assign",
-                        json!({ "group": group, "clips": clips }),
-                    );
+                    self.send_request(Request::Color(ColorCommand::ColorGroupAssign {
+                        group,
+                        clips: clip_refs(&clips),
+                    }));
                 }
             }
             GroupAct::Assign(group) => {
-                self.send(
-                    "color_group.assign",
-                    json!({ "group": group, "clips": clips }),
-                );
+                self.send_request(Request::Color(ColorCommand::ColorGroupAssign {
+                    group,
+                    clips: clip_refs(&clips),
+                }));
                 self.color.groups.current = Some(group);
             }
             GroupAct::AddNew => {
@@ -183,10 +194,12 @@ impl Workspace {
             GroupAct::Delete(group) => self.color.groups.deleting = Some(group),
             GroupAct::CreateVersion(group) => self.name_group_version(group, None),
             GroupAct::RenameVersion(group, n) => self.name_group_version(group, Some(n)),
-            GroupAct::LoadVersion(group, n) => self.send(
-                "color_group.version.load",
-                json!({ "group": group, "version": n }),
-            ),
+            GroupAct::LoadVersion(group, n) => {
+                self.send_request(Request::Color(ColorCommand::ColorGroupVersionLoad {
+                    group,
+                    version: n,
+                }))
+            }
             GroupAct::DeleteVersions(group) => {
                 self.color.groups.deleting_version = Some((group, None));
             }
@@ -228,11 +241,10 @@ impl Workspace {
             });
         });
         if delete {
-            let params = match n {
-                Some(n) => json!({ "group": id, "version": n }),
-                None => json!({ "group": id }),
-            };
-            self.send("color_group.version.remove", params);
+            self.send_request(Request::Color(ColorCommand::ColorGroupVersionRemove {
+                group: id,
+                version: n,
+            }));
         } else if open && !cancel {
             self.color.groups.deleting_version = Some((id, n));
         }
@@ -265,14 +277,18 @@ impl Workspace {
         let name = n.text.trim();
         match n.group {
             Some(group) => {
-                self.send(
-                    "color_group.rename",
-                    json!({ "group": group, "name": name }),
-                );
+                self.send_request(Request::Color(ColorCommand::ColorGroupRename {
+                    group,
+                    name: name.to_owned(),
+                }));
             }
             None => {
                 let next = (self.project()).map(|p| p.next_id.peek_color_group());
-                self.send("color_group.add", json!({ "clips": n.clips, "name": name }));
+                let clips = OneOrMany::Many(n.clips.into_iter().map(ClipRef::Id).collect());
+                self.send_request(Request::Color(ColorCommand::ColorGroupAdd {
+                    clips,
+                    name: Some(name.to_owned()),
+                }));
                 self.color.groups.current = next;
             }
         }
@@ -295,7 +311,7 @@ impl Workspace {
             });
         });
         if delete {
-            self.send("color_group.remove", json!({ "group": id }));
+            self.send_request(Request::Color(ColorCommand::ColorGroupRemove { group: id }));
         } else if open && !cancel {
             self.color.groups.deleting = Some(id);
         }

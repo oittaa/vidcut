@@ -5,11 +5,10 @@ use eframe::egui::{
 };
 use eframe::emath::GuiRounding;
 use egui_phosphor::regular as icon;
-use serde::Serialize;
-use serde_json::json;
+use vidcut_commands::{Request, WindowCommand};
 use vidcut_settings::preferences::{
     ChromaticityGamut, ChromaticityMode, HistogramMode, ParadeMode, Scope, ScopeScale, Scopes,
-    VectorscopeTone, WaveformMode,
+    ScopesPatch, VectorscopeTone, WaveformMode,
 };
 
 use crate::number::slider;
@@ -81,11 +80,23 @@ fn places(column: Rect, scopes: &[Scope], ppp: f32) -> Vec<(Scope, Rect)> {
 }
 
 impl Workspace {
+    fn send_scopes(&self, set: impl FnOnce(&mut ScopesPatch)) {
+        let mut patch = ScopesPatch::default();
+        set(&mut patch);
+        self.send_request(Request::Window(WindowCommand::ViewerScopes(patch)));
+    }
+
     pub(crate) fn scopes_menu(&mut self, ui: &mut egui::Ui) {
         for scope in Scope::ALL {
             let mut on = self.snap.scopes.has(scope);
             if ui.checkbox(&mut on, scope.name()).clicked() {
-                self.send("viewer.scopes", json!({ field(scope): on }));
+                self.send_scopes(|p| match scope {
+                    Scope::Waveform => p.waveform = Some(on),
+                    Scope::Parade => p.parade = Some(on),
+                    Scope::Vectorscope => p.vectorscope = Some(on),
+                    Scope::Histogram => p.histogram = Some(on),
+                    Scope::Chromaticity => p.chromaticity = Some(on),
+                });
             }
         }
         ui.separator();
@@ -96,27 +107,33 @@ impl Workspace {
             let now = self.snap.scopes.scale;
             for scale in ScopeScale::ALL {
                 if ui.radio(now == scale, scale.name()).clicked() && now != scale {
-                    self.send("viewer.scopes", json!({ "scale": scale }));
+                    self.send_scopes(|p| p.scale = Some(scale));
                 }
             }
             ui.separator();
             let video = self.snap.scopes.video_levels;
             for (on, name) in [(true, "Video Level Scopes"), (false, "Data Level Scopes")] {
                 if ui.radio(video == on, name).clicked() && video != on {
-                    self.send("viewer.scopes", json!({ "video_levels": on }));
+                    self.send_scopes(|p| p.video_levels = Some(on));
                 }
             }
         });
         let mut low_pass = self.snap.scopes.low_pass;
         if ui.checkbox(&mut low_pass, "Low Pass Filter").clicked() {
-            self.send("viewer.scopes", json!({ "low_pass": low_pass }));
+            self.send_scopes(|p| p.low_pass = Some(low_pass));
         }
     }
 
-    fn scope_toggle(&self, ui: &mut egui::Ui, label: &str, key: &str, value: bool) {
+    fn scope_toggle(
+        &self,
+        ui: &mut egui::Ui,
+        label: &str,
+        value: bool,
+        set: fn(&mut ScopesPatch, bool),
+    ) {
         let mut on = value;
         if ui.checkbox(&mut on, label).clicked() {
-            self.send("viewer.scopes", json!({ key: on }));
+            self.send_scopes(|p| set(p, on));
         }
     }
 
@@ -127,6 +144,7 @@ impl Workspace {
         key: &str,
         value: f64,
         range: std::ops::RangeInclusive<f64>,
+        set: fn(&mut ScopesPatch, f64),
     ) {
         let id = ui.scope_id().with(("scope_slider", key));
         let mut v = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(value);
@@ -140,21 +158,21 @@ impl Workspace {
                 ui.data_mut(|d| d.remove_temp::<f64>(id));
             }
             if (r.drag_stopped() && (v - value).abs() > 1e-9) || (r.changed() && !r.dragged()) {
-                self.send("viewer.scopes", json!({ key: v }));
+                self.send_scopes(|p| set(p, v));
             }
         });
     }
 
-    fn choose<T: Copy + PartialEq + Serialize>(
+    fn choose<T: Copy + PartialEq>(
         &self,
         ui: &mut egui::Ui,
-        key: &str,
         now: T,
         (all, name): (&[T], fn(T) -> &'static str),
+        set: fn(&mut ScopesPatch, T),
     ) {
         for &choice in all {
             if ui.radio(now == choice, name(choice)).clicked() && now != choice {
-                self.send("viewer.scopes", json!({ key: choice }));
+                self.send_scopes(|p| set(p, choice));
             }
         }
     }
@@ -164,26 +182,35 @@ impl Workspace {
         match scope {
             Scope::Waveform => {
                 let modes = (&WaveformMode::ALL[..], WaveformMode::name as fn(_) -> _);
-                self.choose(ui, "waveform_mode", s.waveform_mode, modes);
+                self.choose(ui, s.waveform_mode, modes, |p, v| p.waveform_mode = Some(v));
                 ui.separator();
                 ui.add_enabled_ui(s.waveform_mode == WaveformMode::Rgb, |ui| {
-                    for (name, key, on) in [
-                        ("R", "waveform_red", s.waveform_red),
-                        ("G", "waveform_green", s.waveform_green),
-                        ("B", "waveform_blue", s.waveform_blue),
+                    for (name, on, set) in [
+                        (
+                            "R",
+                            s.waveform_red,
+                            (|p, v| p.waveform_red = Some(v)) as fn(&mut ScopesPatch, bool),
+                        ),
+                        ("G", s.waveform_green, |p, v| p.waveform_green = Some(v)),
+                        ("B", s.waveform_blue, |p, v| p.waveform_blue = Some(v)),
                     ] {
-                        self.scope_toggle(ui, name, key, on);
+                        self.scope_toggle(ui, name, on, set);
                     }
                 });
                 ui.separator();
-                self.scope_toggle(ui, "Colorize", "waveform_colorize", s.waveform_colorize);
-                self.scope_toggle(ui, "Extents", "waveform_extents", s.waveform_extents);
+                self.scope_toggle(ui, "Colorize", s.waveform_colorize, |p, v| {
+                    p.waveform_colorize = Some(v)
+                });
+                self.scope_toggle(ui, "Extents", s.waveform_extents, |p, v| {
+                    p.waveform_extents = Some(v)
+                });
                 self.scope_slider(
                     ui,
                     "Waveform",
                     "waveform_brightness",
                     s.waveform_brightness,
                     0.0..=1.0,
+                    |p, v| p.waveform_brightness = Some(v),
                 );
                 self.scope_slider(
                     ui,
@@ -191,20 +218,26 @@ impl Workspace {
                     "waveform_graticule",
                     s.waveform_graticule,
                     0.0..=1.0,
+                    |p, v| p.waveform_graticule = Some(v),
                 );
             }
             Scope::Parade => {
                 let modes = (&ParadeMode::ALL[..], ParadeMode::name as fn(_) -> _);
-                self.choose(ui, "parade_mode", s.parade_mode, modes);
+                self.choose(ui, s.parade_mode, modes, |p, v| p.parade_mode = Some(v));
                 ui.separator();
-                self.scope_toggle(ui, "Colorize", "parade_colorize", s.parade_colorize);
-                self.scope_toggle(ui, "Extents", "parade_extents", s.parade_extents);
+                self.scope_toggle(ui, "Colorize", s.parade_colorize, |p, v| {
+                    p.parade_colorize = Some(v)
+                });
+                self.scope_toggle(ui, "Extents", s.parade_extents, |p, v| {
+                    p.parade_extents = Some(v)
+                });
                 self.scope_slider(
                     ui,
                     "Parade",
                     "parade_brightness",
                     s.parade_brightness,
                     0.0..=1.0,
+                    |p, v| p.parade_brightness = Some(v),
                 );
                 self.scope_slider(
                     ui,
@@ -212,6 +245,7 @@ impl Workspace {
                     "parade_graticule",
                     s.parade_graticule,
                     0.0..=1.0,
+                    |p, v| p.parade_graticule = Some(v),
                 );
             }
             Scope::Vectorscope => {
@@ -220,22 +254,24 @@ impl Workspace {
                     VectorscopeTone::name as fn(_) -> _,
                 );
                 ui.horizontal(|ui| {
-                    self.choose(ui, "vectorscope_tone", s.vectorscope_tone, tones);
+                    self.choose(ui, s.vectorscope_tone, tones, |p, v| {
+                        p.vectorscope_tone = Some(v)
+                    });
                 });
                 ui.separator();
-                self.scope_toggle(
-                    ui,
-                    "Colorize",
-                    "vectorscope_colorize",
-                    s.vectorscope_colorize,
-                );
-                self.scope_toggle(ui, "Extents", "vectorscope_extents", s.vectorscope_extents);
+                self.scope_toggle(ui, "Colorize", s.vectorscope_colorize, |p, v| {
+                    p.vectorscope_colorize = Some(v)
+                });
+                self.scope_toggle(ui, "Extents", s.vectorscope_extents, |p, v| {
+                    p.vectorscope_extents = Some(v)
+                });
                 self.scope_slider(
                     ui,
                     "Vectorscope",
                     "vectorscope_brightness",
                     s.vectorscope_brightness,
                     0.0..=1.0,
+                    |p, v| p.vectorscope_brightness = Some(v),
                 );
                 self.scope_slider(
                     ui,
@@ -243,6 +279,7 @@ impl Workspace {
                     "vectorscope_graticule",
                     s.vectorscope_graticule,
                     0.0..=1.0,
+                    |p, v| p.vectorscope_graticule = Some(v),
                 );
                 self.scope_slider(
                     ui,
@@ -250,6 +287,7 @@ impl Workspace {
                     "vectorscope_low",
                     s.vectorscope_low,
                     0.0..=s.vectorscope_high,
+                    |p, v| p.vectorscope_low = Some(v),
                 );
                 self.scope_slider(
                     ui,
@@ -257,28 +295,43 @@ impl Workspace {
                     "vectorscope_high",
                     s.vectorscope_high,
                     s.vectorscope_low..=1.0,
+                    |p, v| p.vectorscope_high = Some(v),
                 );
                 ui.separator();
-                self.scope_toggle(ui, "Show 2x Zoom", "vectorscope_zoom", s.vectorscope_zoom);
-                self.scope_toggle(ui, "Show Skin Tone Indicator", "skin_tone", s.skin_tone);
+                self.scope_toggle(ui, "Show 2x Zoom", s.vectorscope_zoom, |p, v| {
+                    p.vectorscope_zoom = Some(v)
+                });
+                self.scope_toggle(ui, "Show Skin Tone Indicator", s.skin_tone, |p, v| {
+                    p.skin_tone = Some(v)
+                });
                 self.scope_toggle(
                     ui,
                     "Show Graticule",
-                    "vectorscope_show_graticule",
                     s.vectorscope_show_graticule,
+                    |p, v| p.vectorscope_show_graticule = Some(v),
                 );
             }
             Scope::Histogram => {
                 let modes = (&HistogramMode::ALL[..], HistogramMode::name as fn(_) -> _);
-                self.choose(ui, "histogram_mode", s.histogram_mode, modes);
+                self.choose(ui, s.histogram_mode, modes, |p, v| {
+                    p.histogram_mode = Some(v)
+                });
                 ui.separator();
-                self.scope_slider(ui, "Gain", "histogram_gain", s.histogram_gain, 0.0..=1.0);
+                self.scope_slider(
+                    ui,
+                    "Gain",
+                    "histogram_gain",
+                    s.histogram_gain,
+                    0.0..=1.0,
+                    |p, v| p.histogram_gain = Some(v),
+                );
                 self.scope_slider(
                     ui,
                     "Graticule",
                     "histogram_graticule",
                     s.histogram_graticule,
                     0.0..=1.0,
+                    |p, v| p.histogram_graticule = Some(v),
                 );
             }
             Scope::Chromaticity => {
@@ -286,14 +339,18 @@ impl Workspace {
                     &ChromaticityMode::ALL[..],
                     ChromaticityMode::name as fn(_) -> _,
                 );
-                self.choose(ui, "chromaticity_mode", s.chromaticity_mode, modes);
+                self.choose(ui, s.chromaticity_mode, modes, |p, v| {
+                    p.chromaticity_mode = Some(v)
+                });
                 ui.separator();
                 let gamuts = (
                     &ChromaticityGamut::ALL[..],
                     ChromaticityGamut::name as fn(_) -> _,
                 );
                 ui.menu_button("Additional Gamut", |ui| {
-                    self.choose(ui, "chromaticity_gamut", s.chromaticity_gamut, gamuts);
+                    self.choose(ui, s.chromaticity_gamut, gamuts, |p, v| {
+                        p.chromaticity_gamut = Some(v)
+                    });
                 });
                 self.scope_slider(
                     ui,
@@ -301,6 +358,7 @@ impl Workspace {
                     "chromaticity_brightness",
                     s.chromaticity_brightness,
                     0.0..=1.0,
+                    |p, v| p.chromaticity_brightness = Some(v),
                 );
                 self.scope_slider(
                     ui,
@@ -308,21 +366,24 @@ impl Workspace {
                     "chromaticity_graticule",
                     s.chromaticity_graticule,
                     0.0..=1.0,
+                    |p, v| p.chromaticity_graticule = Some(v),
                 );
-                self.scope_toggle(ui, "Show 2x Zoom", "chromaticity_zoom", s.chromaticity_zoom);
+                self.scope_toggle(ui, "Show 2x Zoom", s.chromaticity_zoom, |p, v| {
+                    p.chromaticity_zoom = Some(v)
+                });
                 self.scope_toggle(
                     ui,
                     "Show Graticule",
-                    "chromaticity_show_graticule",
                     s.chromaticity_show_graticule,
+                    |p, v| p.chromaticity_show_graticule = Some(v),
                 );
             }
         }
         ui.separator();
-        if ui.button("Reset View").clicked()
-            && let Ok(v) = serde_json::to_value(Scopes::reset_patch(scope))
-        {
-            self.send("viewer.scopes", v);
+        if ui.button("Reset View").clicked() {
+            self.send_request(Request::Window(WindowCommand::ViewerScopes(
+                Scopes::reset_patch(scope),
+            )));
         }
     }
 
