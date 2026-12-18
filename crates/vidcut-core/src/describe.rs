@@ -4,9 +4,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use vidcut_commands::{
-    AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, PictureCommand, Request,
-    StripRef, SubtitleTrackRef, TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide,
-    WindowCommand,
+    AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, Request, StripRef,
+    SubtitleTrackRef, TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide, WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
@@ -36,7 +35,7 @@ pub(crate) fn describe_at(
         Request::Media(cmd) => crate::editor::media_cmd::describe(&d, sheet_id, cmd),
         Request::Timeline(cmd) => crate::editor::timeline::describe(&d, sheet_id, cmd),
         Request::Edit(cmd) => describe_edit(&d, sheet_id, cmd),
-        Request::Picture(cmd) => describe_picture(&d, sheet_id, cmd, request),
+        Request::Picture(cmd) => crate::editor::picture::describe(&d, sheet_id, cmd, request),
         Request::Color(cmd) => describe_color(&d, sheet_id, cmd, request),
         Request::Sound(cmd) => crate::editor::sound::describe(&d, sheet_id, cmd),
         Request::Subtitles(cmd) => crate::editor::subtitles::describe(&d, sheet_id, cmd),
@@ -678,299 +677,6 @@ fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String
         EditCommand::AdjustmentAdd { at, .. } => {
             format!("Adjustment clip at {}", d.time(sheet_id, at.as_ref()))
         }
-    }
-}
-
-fn describe_picture(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &PictureCommand,
-    request: &Request,
-) -> String {
-    match cmd {
-        PictureCommand::KeyframesAdd(vidcut_commands::KeyframesAdd {
-            clips,
-            param,
-            at,
-            value,
-            ..
-        }) => {
-            let ids = clips.to_vec();
-            format!(
-                "{} keyframe on {} at {}{}",
-                set::title_case(&key_param(*param)),
-                d.holders(sheet_id, &ids),
-                d.time(sheet_id, at.as_ref()),
-                match value {
-                    Some(v) => format!(", {}", key_value(*param, v)),
-                    None => String::new(),
-                }
-            )
-        }
-        PictureCommand::KeyframesAddAudio { at, .. } => {
-            format!("Add Audio Keyframe at {}", d.time(sheet_id, at.as_ref()))
-        }
-        PictureCommand::KeyframesSet(vidcut_commands::KeyframesSet {
-            target,
-            value,
-            by,
-            ease,
-            in_handle,
-            out_handle,
-            ..
-        }) => format!(
-            "Change {} of {}: {}",
-            d.keyframes(sheet_id, target),
-            d.holders(sheet_id, &target.clips.to_vec()),
-            key_change(
-                target.param,
-                value.as_ref(),
-                by.as_ref(),
-                *ease,
-                in_handle.is_some() || out_handle.is_some()
-            )
-        ),
-        PictureCommand::KeyframesMove { target, by, to } => format!(
-            "Move {} of {} {}",
-            d.keyframes(sheet_id, target),
-            d.holders(sheet_id, &target.clips.to_vec()),
-            d.by_i64(sheet_id, *by, to.as_ref())
-        ),
-        PictureCommand::KeyframesRemove { target } => format!(
-            "Remove {} of {}",
-            d.keyframes(sheet_id, target),
-            d.holders(sheet_id, &target.clips.to_vec())
-        ),
-        PictureCommand::KeyframesCut { clip, .. } => {
-            format!(
-                "Cut keyframes of {}",
-                d.holders(sheet_id, std::slice::from_ref(clip))
-            )
-        }
-        PictureCommand::KeyframesReverse { clip, .. } => {
-            format!(
-                "Reverse keyframes of {}",
-                d.holders(sheet_id, std::slice::from_ref(clip))
-            )
-        }
-        PictureCommand::KeyframesScale(vidcut_commands::KeyframesScale { clip, skew, .. }) => {
-            let verb = if skew.is_some() { "Skew" } else { "Scale" };
-            format!(
-                "{verb} keyframes of {}",
-                d.holders(sheet_id, std::slice::from_ref(clip))
-            )
-        }
-        PictureCommand::KeyframesStep { clip, .. } => {
-            format!(
-                "Step keyframes of {}",
-                d.holders(sheet_id, std::slice::from_ref(clip))
-            )
-        }
-        PictureCommand::KeyframesLoop { clip, .. } => {
-            format!(
-                "Loop keyframes of {}",
-                d.holders(sheet_id, std::slice::from_ref(clip))
-            )
-        }
-        PictureCommand::KeyframesPaste { clips, at, .. } => format!(
-            "Paste keyframes on {} at {}",
-            d.holders(sheet_id, &clips.to_vec()),
-            d.time(sheet_id, at.as_ref())
-        ),
-        PictureCommand::TitlesAdd(vidcut_commands::TitlesAdd { text, at, .. }) => format!(
-            "Title {} at {}",
-            quoted(text),
-            d.time(sheet_id, at.as_ref())
-        ),
-        PictureCommand::TitlesSet { clip, change, .. } => set::title_set(d, sheet_id, clip, change),
-        PictureCommand::GeneratorsAdd(vidcut_commands::GeneratorsAdd { at, .. }) => {
-            format!("Generator at {}", d.time(sheet_id, at.as_ref()))
-        }
-        PictureCommand::GeneratorsSet { clip, .. } => format!(
-            "Change generator {}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::PictureSet { clips, change, .. } => {
-            set::picture_set(d, sheet_id, &clips.to_vec(), change)
-        }
-        PictureCommand::EffectsAdd { clips, kind } => {
-            format!(
-                "Add {} to {}",
-                kind.name(),
-                d.clips(sheet_id, &clips.to_vec())
-            )
-        }
-        PictureCommand::EffectsSet { clip, effect, .. } => format!(
-            "Change effect {} of {}",
-            effect + 1,
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::EffectsKey { clip, effect, .. } => format!(
-            "Key effect {} of {}",
-            effect + 1,
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::EffectsReset { clip, effect } => format!(
-            "Reset effect {} of {}",
-            effect + 1,
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::EffectsRemove { clip, effect } => format!(
-            "Remove effect {} of {}",
-            effect + 1,
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::EffectsMove { clip, effect, to } => format!(
-            "Move effect {} of {} to {}",
-            effect + 1,
-            d.clips(sheet_id, std::slice::from_ref(clip)),
-            to + 1
-        ),
-        PictureCommand::CompAdd { clip, tool, .. } => format!(
-            "Add {} to the composition of {}",
-            serde_str(tool).replace('_', " "),
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::CompSet { clip, node, .. } => format!(
-            "Change {node} of {}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::CompConnect {
-            clip, node, from, ..
-        } => match from {
-            Some(from) => format!(
-                "Join {from} to {node} of {}",
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            ),
-            None => format!(
-                "Part an input of {node} of {}",
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            ),
-        },
-        PictureCommand::CompRename { clip, node, to } => format!(
-            "Rename {node} of {} to {to}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::CompRemove { clip, node } => format!(
-            "Remove {node} of {}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::CompPaste(vidcut_commands::CompPaste {
-            clip, node, copy, ..
-        }) => {
-            let what = match (node.as_deref(), copy.len()) {
-                (Some(n), _) => n.to_string(),
-                (None, 1) => copy[0].name.clone(),
-                (None, n) if n > 1 => format!("{n} nodes"),
-                _ => "a node".to_string(),
-            };
-            format!(
-                "Paste {what} into {}",
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            )
-        }
-        PictureCommand::CompKey(vidcut_commands::CompKey {
-            clip, node, value, ..
-        }) => match value {
-            Some(v) => format!(
-                "Key {} of {node} of {}",
-                serde_str(v).replace('_', " "),
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            ),
-            None => format!(
-                "Key {node} of {}",
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            ),
-        },
-        PictureCommand::CompReset { clip, node } => format!(
-            "Reset {node} of {}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::CompLoop {
-            clip,
-            on,
-            ping_pong,
-        } => {
-            let c = d.clips(sheet_id, std::slice::from_ref(clip));
-            match (*on, *ping_pong) {
-                (Some(false), _) => format!("Turn off the loop of {c}"),
-                (_, Some(true)) => format!("Loop {c} with Ping Pong"),
-                (_, Some(false)) => format!("Loop {c} without Ping Pong"),
-                (Some(true), None) => format!("Loop {c}"),
-                (None, None) => format!("Turn the loop of {c} on or off"),
-            }
-        }
-        PictureCommand::MotionAdd { clip, node, .. } => format!(
-            "Add a motion path to {node} of {}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::MotionSet(vidcut_commands::MotionSet {
-            clip,
-            node,
-            pattern,
-            ..
-        }) => format!(
-            "Change the motion path of pattern {} of {node} of {}",
-            pattern.unwrap_or(1),
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::MotionRemove { clip, node, .. } => format!(
-            "Remove motion paths of {node} of {}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::MotionFind(vidcut_commands::MotionFind {
-            clip,
-            node,
-            subject,
-            ..
-        }) => format!(
-            "Find {} paths in {node} of {}",
-            subject.map_or("face".to_string(), |s| serde_str(&s)),
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::MotionTrack(vidcut_commands::MotionTrack { clip, node, .. }) => format!(
-            "Track {node} of {}",
-            d.clips(sheet_id, std::slice::from_ref(clip))
-        ),
-        PictureCommand::PictureStabilize(vidcut_commands::PictureStabilize { clip, .. }) => {
-            format!(
-                "Stabilize {}",
-                d.clips(sheet_id, std::slice::from_ref(clip))
-            )
-        }
-        PictureCommand::PictureReframe(vidcut_commands::PictureReframe { clips, .. }) => {
-            format!("Smart Reframe {}", d.clips(sheet_id, &clips.to_vec()))
-        }
-        PictureCommand::PictureAnalyzeLens { clips, .. } => format!(
-            "Analyze lens distortion of {}",
-            d.clips(sheet_id, &clips.to_vec())
-        ),
-        PictureCommand::PictureClear { clips, tool } => {
-            let ids = d.clips(sheet_id, &clips.to_vec());
-            match tool {
-                Some(vidcut_project::model::PictureTool::Crop) => {
-                    format!("Reset the crop of {ids}")
-                }
-                Some(vidcut_project::model::PictureTool::LensCorrection) => {
-                    format!("Reset the lens correction of {ids}")
-                }
-                Some(vidcut_project::model::PictureTool::DynamicZoom) => {
-                    format!("Reset the Dynamic Zoom of {ids}")
-                }
-                Some(vidcut_project::model::PictureTool::Composite) => {
-                    format!("Reset the composite of {ids}")
-                }
-                Some(vidcut_project::model::PictureTool::Composition) => {
-                    format!("Remove the composition of {ids}")
-                }
-                Some(vidcut_project::model::PictureTool::Stabilization) => {
-                    format!("Reset the stabilization of {ids}")
-                }
-                Some(_) => format!("Reset the transform of {ids}"),
-                None => format!("Reset the picture of {ids}"),
-            }
-        }
-        _ => fallback(request),
     }
 }
 
@@ -2004,14 +1710,14 @@ fn viewer_desc(
     }
 }
 
-fn key_param(param: KeyParam) -> String {
+pub(crate) fn key_param(param: KeyParam) -> String {
     match param {
         KeyParam::Effect(e) => serde_str(&e.value).replace('_', " "),
         other => serde_str(&other).replace('_', " "),
     }
 }
 
-fn key_value(param: KeyParam, v: &KeyValue) -> String {
+pub(crate) fn key_value(param: KeyParam, v: &KeyValue) -> String {
     if param == KeyParam::Volume
         && let KeyValue::Scalar(n) = v
     {
@@ -2025,7 +1731,7 @@ fn key_value(param: KeyParam, v: &KeyValue) -> String {
     }
 }
 
-fn key_change(
+pub(crate) fn key_change(
     param: KeyParam,
     value: Option<&KeyValue>,
     by: Option<&KeyValue>,
@@ -2469,7 +2175,7 @@ impl Words<'_> {
         self.names_of(sheet_id, &self.resolve_clips(sheet_id, clips))
     }
 
-    fn holders(&self, sheet_id: &SheetId, holders: &[HolderRef]) -> String {
+    pub(crate) fn holders(&self, sheet_id: &SheetId, holders: &[HolderRef]) -> String {
         self.names_of(sheet_id, &self.resolve_holders(sheet_id, holders))
     }
 
@@ -2757,7 +2463,12 @@ impl Words<'_> {
         }
     }
 
-    fn by_i64(&self, sheet_id: &SheetId, by: Option<i64>, to: Option<&TimeSpec>) -> String {
+    pub(crate) fn by_i64(
+        &self,
+        sheet_id: &SheetId,
+        by: Option<i64>,
+        to: Option<&TimeSpec>,
+    ) -> String {
         match by {
             Some(n) if n > 0 => format!("by +{}", frames(n)),
             Some(n) => format!("by {}", frames(n)),
@@ -2765,7 +2476,11 @@ impl Words<'_> {
         }
     }
 
-    fn keyframes(&self, sheet_id: &SheetId, pick: &vidcut_commands::KeyframesPick) -> String {
+    pub(crate) fn keyframes(
+        &self,
+        sheet_id: &SheetId,
+        pick: &vidcut_commands::KeyframesPick,
+    ) -> String {
         let f_len = pick.frames.as_ref().map_or(0, |f| f.to_vec().len());
         let at_vec = pick.at.as_ref().map(|a| a.to_vec()).unwrap_or_default();
         let a_len = at_vec.len();

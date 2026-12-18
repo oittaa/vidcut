@@ -226,6 +226,9 @@ pub(super) fn edited(
     if let Some(res) = super::timeline::try_edit(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
+    if let Some(res) = super::picture::try_edit(p, sheet_id, request, env, playhead) {
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+    }
     if let Some(res) = super::edit_media::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
     {
         return res.map(|v| (Answer::Json(v), TrackNames::default()));
@@ -245,11 +248,6 @@ pub(super) fn edited(
         return res.map(|v| (Answer::Json(v), TrackNames::default()));
     }
     if let Some(res) = super::edit_gallery::try_edit(p, pg, request, env, dry_run) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
-    }
-    if let Some(res) =
-        super::edit_effects::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
-    {
         return res.map(|v| (Answer::Json(v), TrackNames::default()));
     }
     if let Some(res) =

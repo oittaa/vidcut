@@ -1,0 +1,1587 @@
+use serde_json::{Value, json};
+use vidcut_base::error::{Error, Result};
+use vidcut_commands::{
+    CompKey, CompPaste, EffectChange, GeneratorSettings, GeneratorsAdd, HolderRef, KeyPicks,
+    KeyframesAdd, KeyframesPick, KeyframesScale, KeyframesSet, LoopType, MotionFind, MotionSet,
+    MotionTrack, NodeChange, OneOrMany, PictureChange, PictureCommand, PictureReframe,
+    PictureStabilize, PluginsAdd, Request, StepType, TitlesAdd, TitlesChange, TrackRef,
+};
+use vidcut_edit::ops;
+use vidcut_project::composition::NodeInput;
+use vidcut_project::lookup;
+use vidcut_project::model::{
+    Clip, Copied, Ease, EffectType, PathSample, PictureTool, Project, SheetId, Title, ToolType,
+    TrackKind,
+};
+use vidcut_project::sound_sets::AudioPluginSet;
+use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
+
+use crate::describe::{Words, fallback, key_change, key_param, key_value, quoted, serde_str, set};
+
+use super::Env;
+use super::looks::*;
+use super::resolve::*;
+
+pub(super) fn try_edit(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    env: &dyn Env,
+    playhead: Option<i64>,
+) -> Option<Result<Value>> {
+    let Request::Picture(cmd) = request else {
+        return None;
+    };
+    Some(match cmd {
+        PictureCommand::KeyframesAdd(params) => keyframes_add(p, sheet_id, params, playhead),
+        PictureCommand::KeyframesAddAudio { clips, at } => {
+            keyframes_add_audio(p, sheet_id, clips, at.as_ref(), playhead)
+        }
+        PictureCommand::KeyframesSet(params) => keyframes_set(p, sheet_id, params, playhead),
+        PictureCommand::KeyframesMove { target, by, to } => {
+            keyframes_move(p, sheet_id, target, *by, to.as_ref(), playhead)
+        }
+        PictureCommand::KeyframesRemove { target } => {
+            keyframes_remove(p, sheet_id, target, playhead)
+        }
+        PictureCommand::KeyframesCut { clip, keys } => {
+            keyframes_cut(p, sheet_id, clip, keys.as_deref(), playhead)
+        }
+        PictureCommand::KeyframesReverse { clip, keys } => {
+            keyframes_reverse(p, sheet_id, clip, keys.as_deref(), playhead)
+        }
+        PictureCommand::KeyframesScale(params) => keyframes_scale(p, sheet_id, params, playhead),
+        PictureCommand::KeyframesStep { clip, keys, step } => {
+            keyframes_step(p, sheet_id, clip, keys.as_deref(), *step, playhead)
+        }
+        PictureCommand::KeyframesLoop {
+            clip,
+            keys,
+            loop_type,
+        } => keyframes_loop(p, sheet_id, clip, keys.as_deref(), *loop_type, playhead),
+        PictureCommand::KeyframesPaste {
+            clips,
+            at,
+            keyframes,
+            fps,
+        } => keyframes_paste(
+            p,
+            sheet_id,
+            clips,
+            at.as_ref(),
+            keyframes.as_deref(),
+            *fps,
+            playhead,
+        ),
+        PictureCommand::TitlesAdd(params) => titles_add(p, sheet_id, params, env, playhead),
+        PictureCommand::TitlesSet { clip, at, change } => {
+            titles_set(p, sheet_id, clip, at.as_ref(), change, env, playhead)
+        }
+        PictureCommand::GeneratorsAdd(params) => generators_add(p, sheet_id, params, playhead),
+        PictureCommand::GeneratorsSet { clip, settings, at } => {
+            generators_set(p, sheet_id, clip, settings, at.as_ref(), playhead)
+        }
+        PictureCommand::PictureSet { clips, at, change } => {
+            picture_set(p, sheet_id, clips, at.as_ref(), change, playhead)
+        }
+        PictureCommand::PictureClear { clips, tool } => {
+            picture_clear(p, sheet_id, clips, *tool, playhead)
+        }
+        PictureCommand::PictureStabilize(params) => {
+            picture_stabilize(p, sheet_id, request, params, env, playhead)
+        }
+        PictureCommand::PictureReframe(params) => {
+            picture_reframe(p, sheet_id, request, params, env, playhead)
+        }
+        PictureCommand::PictureAnalyzeLens { clips, at } => {
+            picture_analyze_lens(p, sheet_id, request, clips, at.as_ref(), env, playhead)
+        }
+        PictureCommand::EffectsAdd { clips, kind } => {
+            effects_add(p, sheet_id, clips, *kind, playhead)
+        }
+        PictureCommand::EffectsSet {
+            clip,
+            effect,
+            at,
+            change,
+        } => effects_set(p, sheet_id, clip, *effect, at.as_ref(), change, playhead),
+        PictureCommand::EffectsKey {
+            clip,
+            effect,
+            at,
+            ease,
+        } => effects_key(p, sheet_id, clip, *effect, at, *ease, playhead),
+        PictureCommand::EffectsReset { clip, effect } => {
+            effects_reset(p, sheet_id, clip, *effect, playhead)
+        }
+        PictureCommand::EffectsRemove { clip, effect } => {
+            effects_remove(p, sheet_id, clip, *effect, playhead)
+        }
+        PictureCommand::EffectsMove { clip, effect, to } => {
+            effects_move(p, sheet_id, clip, *effect, *to, playhead)
+        }
+        PictureCommand::PluginsAdd(params) => plugins_add(p, sheet_id, params, env, playhead),
+        PictureCommand::PluginsSet {
+            clip,
+            plugin,
+            change,
+        } => plugins_set(p, sheet_id, clip, *plugin, change, playhead),
+        PictureCommand::PluginsReset { clip, plugin } => {
+            plugins_reset(p, sheet_id, clip, *plugin, playhead)
+        }
+        PictureCommand::PluginsRemove { clip, plugin } => {
+            plugins_remove(p, sheet_id, clip, *plugin, playhead)
+        }
+        PictureCommand::PluginsMove { clip, plugin, to } => {
+            plugins_move(p, sheet_id, clip, *plugin, *to, playhead)
+        }
+        PictureCommand::CompAdd { clip, tool, after } => {
+            comp_add(p, sheet_id, clip, *tool, after.as_deref(), playhead)
+        }
+        PictureCommand::CompSet {
+            clip,
+            node,
+            frame,
+            change,
+        } => comp_set(p, sheet_id, clip, node, *frame, change, playhead),
+        PictureCommand::CompConnect {
+            clip,
+            node,
+            input,
+            from,
+        } => comp_connect(p, sheet_id, clip, node, *input, from.as_deref(), playhead),
+        PictureCommand::CompRename { clip, node, to } => {
+            comp_rename(p, sheet_id, clip, node, to, playhead)
+        }
+        PictureCommand::CompRemove { clip, node } => comp_remove(p, sheet_id, clip, node, playhead),
+        PictureCommand::CompPaste(params) => comp_paste(p, sheet_id, params, playhead),
+        PictureCommand::CompKey(params) => comp_key(p, sheet_id, params, playhead),
+        PictureCommand::CompReset { clip, node } => comp_reset(p, sheet_id, clip, node, playhead),
+        PictureCommand::CompLoop {
+            clip,
+            on,
+            ping_pong,
+        } => comp_loop(p, sheet_id, clip, *on, *ping_pong, playhead),
+        PictureCommand::MotionAdd {
+            clip,
+            node,
+            name,
+            samples,
+        } => motion_add(p, sheet_id, clip, node, name.as_deref(), samples, playhead),
+        PictureCommand::MotionSet(params) => motion_set(p, sheet_id, params, playhead),
+        PictureCommand::MotionRemove {
+            clip,
+            node,
+            patterns,
+        } => motion_remove(p, sheet_id, clip, node, patterns.as_ref(), playhead),
+        PictureCommand::MotionFind(params) => {
+            motion_find(p, sheet_id, request, params, env, playhead)
+        }
+        PictureCommand::MotionTrack(params) => motion_track(p, sheet_id, params, env, playhead),
+        _ => return None,
+    })
+}
+
+pub(super) fn try_query(
+    p: &Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Option<Result<Value>> {
+    let Request::Picture(cmd) = request else {
+        return None;
+    };
+    Some(match cmd {
+        PictureCommand::KeyframesList { clips } => {
+            keyframes_list(p, sheet_id, clips.as_ref(), playhead)
+        }
+        PictureCommand::KeyframesCopy { clip, keys } => {
+            keyframes_copy(p, sheet_id, clip, keys.as_deref(), playhead)
+        }
+        PictureCommand::PictureGet { clip } => picture_get(p, sheet_id, clip, playhead),
+        PictureCommand::MotionList { clips, at, samples } => {
+            motion_list(p, sheet_id, clips.as_ref(), at.as_ref(), *samples, playhead)
+        }
+        PictureCommand::TitlesList { track, range } => {
+            titles_list(p, sheet_id, track.as_ref(), range.as_ref(), playhead)
+        }
+        PictureCommand::GeneratorsList { track, range } => {
+            generators_list(p, sheet_id, track.as_ref(), range.as_ref(), playhead)
+        }
+        PictureCommand::LooksList { .. }
+        | PictureCommand::LooksSave { .. }
+        | PictureCommand::LooksDelete { .. }
+        | PictureCommand::PluginsList { .. }
+        | PictureCommand::PluginsParams { .. }
+        | PictureCommand::PluginsRescan { .. }
+        | PictureCommand::EffectsFavorites { .. } => Err(Error::internal(format!(
+            "{} is answered by the session, not the editor",
+            request.method()
+        ))),
+        _ => return None,
+    })
+}
+
+fn own_pictures(
+    p: &Project,
+    sheet_id: &SheetId,
+    track: Option<&TrackRef>,
+    range: Option<&RangeSpec>,
+    playhead: Option<i64>,
+    shown: impl Fn(&Clip) -> Option<(&'static str, Value)>,
+) -> Result<Value> {
+    let (a, b) = match range {
+        Some(r) => ctx(p, sheet_id, playhead).range(r)?,
+        None => (0, i64::MAX),
+    };
+    let wanted = match track {
+        Some(id) => {
+            let t = track_view(p, sheet_id, id)
+                .filter(|t| t.kind == TrackKind::Video)
+                .ok_or_else(|| Error::not_found(format!("no video track {id}")))?;
+            Some(t.id)
+        }
+        None => None,
+    };
+    let mut rows = Vec::new();
+    for t in p
+        .tracks(sheet_id)
+        .iter()
+        .filter(|t| wanted.is_none_or(|id| id == t.id))
+    {
+        for c in t.every_clip().filter(|c| c.start < b && c.end() > a) {
+            let Some((name, value)) = shown(&c) else {
+                continue;
+            };
+            rows.push(json!({
+                "clip": c.id,
+                "track": t.place(),
+                "start": c.start,
+                "end": c.end(),
+                "start_tc": p.timecode(c.start),
+                "end_tc": p.timecode(c.end()),
+                "enabled": c.enabled,
+                name: value,
+            }));
+        }
+    }
+    Ok(json!(rows))
+}
+
+fn keyframes_list(
+    p: &Project,
+    sheet_id: &SheetId,
+    clips: Option<&OneOrMany<HolderRef>>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let ids = clips
+        .map(|c| resolve_holders(p, sheet_id, &c.to_vec(), playhead))
+        .transpose()?;
+    ops::keyframes::list(p, sheet_id, ids.as_deref())
+}
+
+fn keyframes_copy(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip: &HolderRef,
+    keys: Option<&[KeyPicks]>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_holder(p, sheet_id, clip, playhead)?;
+    let picks = ops::keyframes::chosen(p, sheet_id, &id, keys)?;
+    let mut out = ops::keyframes::copy(p, sheet_id, &id, &picks)?.reply("keyframes");
+    out["clip"] = json!(id);
+    Ok(out)
+}
+
+fn keyframes_add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &KeyframesAdd,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let KeyframesAdd {
+        clips,
+        param,
+        at,
+        value,
+        ease,
+    } = params;
+    let ids = key_holders(p, sheet_id, &clips.to_vec(), playhead, *param)?;
+    let at = match at {
+        Some(t) => resolve(p, sheet_id, t, playhead)?,
+        None => playhead.ok_or_else(|| Error::usage("keyframes.add needs `at` (no playhead)"))?,
+    };
+    let added = ops::keyframes::on_line(p, sheet_id, &ids, *param, |p, param| {
+        ops::keyframes::add(p, sheet_id, &ids, param, at, *value, *ease)
+    })?;
+    let added: Vec<Value> = added
+        .into_iter()
+        .map(|(clip, frame)| json!({ "clip": clip, "frame": frame }))
+        .collect();
+    Ok(json!({ "at": at, "clips": added }))
+}
+
+fn keyframes_add_audio(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clips: &[HolderRef],
+    at: Option<&TimeSpec>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let at = match at {
+        Some(t) => resolve(p, sheet_id, t, playhead)?,
+        None => {
+            playhead.ok_or_else(|| Error::usage("keyframes.add_audio needs `at` (no playhead)"))?
+        }
+    };
+    let ids = audio_key_holders(p, sheet_id, clips, playhead, at)?;
+    let added = match ids.is_empty() {
+        true => Vec::new(),
+        false => ops::keyframes::add(
+            p,
+            sheet_id,
+            &ids,
+            vidcut_project::model::KeyParam::Volume,
+            at,
+            None,
+            None,
+        )?,
+    };
+    let added: Vec<Value> = added
+        .into_iter()
+        .map(|(clip, frame)| json!({ "clip": clip, "frame": frame }))
+        .collect();
+    Ok(json!({ "at": at, "clips": added }))
+}
+
+fn keyframes_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &KeyframesSet,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let KeyframesSet {
+        target,
+        value,
+        by,
+        ease,
+        flat,
+        smooth,
+        in_handle,
+        out_handle,
+    } = params;
+    let (ids, pick) = keyframe_target(p, sheet_id, target, playhead)?;
+    let change = ops::keyframes::KeyChange {
+        value: *value,
+        by: *by,
+        ease: *ease,
+        tilt: *flat == Some(false),
+        smooth: *smooth,
+        in_handle: *in_handle,
+        out_handle: *out_handle,
+    };
+    ops::keyframes::on_line(p, sheet_id, &ids, target.param, |p, param| {
+        ops::keyframes::set(p, sheet_id, &ids, param, &pick, &change)
+    })?;
+    Ok(Value::Null)
+}
+
+fn keyframes_move(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    target: &KeyframesPick,
+    by: Option<i64>,
+    to: Option<&TimeSpec>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let (ids, pick) = keyframe_target(p, sheet_id, target, playhead)?;
+    let to = to.map(|t| resolve(p, sheet_id, t, playhead)).transpose()?;
+    ops::keyframes::on_line(p, sheet_id, &ids, target.param, |p, param| {
+        ops::keyframes::shift(p, sheet_id, &ids, param, &pick, by, to)
+    })?;
+    Ok(Value::Null)
+}
+
+fn keyframes_remove(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    target: &KeyframesPick,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let (ids, pick) = keyframe_target(p, sheet_id, target, playhead)?;
+    ops::keyframes::on_line(p, sheet_id, &ids, target.param, |p, param| {
+        ops::keyframes::remove(p, sheet_id, &ids, param, &pick)
+    })?;
+    Ok(Value::Null)
+}
+
+fn keyframes_cut(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &HolderRef,
+    keys: Option<&[KeyPicks]>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_holder(p, sheet_id, clip, playhead)?;
+    let picks = ops::keyframes::chosen(p, sheet_id, &id, keys)?;
+    let copied = ops::keyframes::copy(p, sheet_id, &id, &picks)?;
+    let one = std::slice::from_ref(&id);
+    for (param, frames) in picks {
+        let pick = ops::keyframes::Pick {
+            frames: Some(frames),
+            at: None,
+        };
+        ops::keyframes::on_line(p, sheet_id, one, param, |p, param| {
+            ops::keyframes::remove(p, sheet_id, one, param, &pick)
+        })?;
+    }
+    let mut out = copied.reply("keyframes");
+    out["clip"] = json!(id);
+    Ok(out)
+}
+
+fn keyframes_reverse(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &HolderRef,
+    keys: Option<&[KeyPicks]>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_holder(p, sheet_id, clip, playhead)?;
+    let picks = ops::keyframes::chosen(p, sheet_id, &id, keys)?;
+    Ok(json!({ "clip": id, "keyframes": ops::keyframes::reverse(p, sheet_id, &id, &picks)? }))
+}
+
+fn keyframes_scale(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &KeyframesScale,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let KeyframesScale {
+        clip,
+        keys,
+        time,
+        value,
+        skew,
+    } = params;
+    let id = resolve_holder(p, sheet_id, clip, playhead)?;
+    let picks = ops::keyframes::chosen(p, sheet_id, &id, keys.as_deref())?;
+    let scaled = ops::keyframes::scale(p, sheet_id, &id, &picks, *time, *value, *skew)?;
+    Ok(json!({ "clip": id, "keyframes": scaled }))
+}
+
+fn keyframes_step(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &HolderRef,
+    keys: Option<&[KeyPicks]>,
+    step: StepType,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let shape = ops::keyframes::Shape::Step(step.step());
+    shaped_keys(
+        p,
+        sheet_id,
+        resolve_holder(p, sheet_id, clip, playhead)?,
+        keys,
+        shape,
+    )
+}
+
+fn keyframes_loop(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &HolderRef,
+    keys: Option<&[KeyPicks]>,
+    loop_type: LoopType,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let shape = ops::keyframes::Shape::Repeat(loop_type.repeat());
+    shaped_keys(
+        p,
+        sheet_id,
+        resolve_holder(p, sheet_id, clip, playhead)?,
+        keys,
+        shape,
+    )
+}
+
+fn keyframes_paste(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clips: &OneOrMany<HolderRef>,
+    at: Option<&TimeSpec>,
+    keyframes: Option<&[vidcut_project::model::CopiedKey]>,
+    fps: Option<Rational>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let keys = keyframes
+        .ok_or_else(|| {
+            Error::usage("keyframes.paste needs `keyframes` (the GUI pastes its clipboard)")
+        })?
+        .to_vec();
+    let ids = resolve_holders(p, sheet_id, &clips.to_vec(), playhead)?;
+    let at = match at {
+        Some(t) => resolve(p, sheet_id, t, playhead)?,
+        None => need(playhead, "at")?,
+    };
+    let keys = Copied::sent(keys, fps, p);
+    Ok(json!({ "at": at, "keyframes": ops::keyframes::paste(p, sheet_id, &ids, at, &keys)? }))
+}
+
+fn titles_list(
+    p: &Project,
+    sheet_id: &SheetId,
+    track: Option<&TrackRef>,
+    range: Option<&RangeSpec>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let title = |c: &Clip| Some(("title", json!(c.title()?)));
+    own_pictures(p, sheet_id, track, range, playhead, title)
+}
+
+fn titles_add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &TitlesAdd,
+    env: &dyn Env,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let TitlesAdd {
+        text,
+        kind,
+        align,
+        anchor,
+        style,
+        position,
+        zoom,
+        rotation,
+        opacity,
+        look,
+        at,
+        duration,
+        track,
+        gap,
+    } = params;
+    let start = match at {
+        Some(t) => resolve(p, sheet_id, t, playhead)?,
+        None => need(playhead, "at")?,
+    };
+    let frames = match duration {
+        Some(d) => length(p, sheet_id, d)?,
+        None => lookup::titles::default_length(p),
+    };
+    let look = look
+        .as_deref()
+        .map(|l| ops::looks::title_look(env.looks(vidcut_settings::looks::LookKind::Titles), l))
+        .transpose()?;
+    let base = match &look {
+        Some(l) => l.on(text),
+        None => Title::new(text.clone()),
+    };
+    let faded = opacity.or_else(|| look.and_then(|l| l.opacity));
+    let title = ops::titles::changed(
+        &base,
+        &ops::titles::TitleChange {
+            text: None,
+            kind: *kind,
+            align: *align,
+            anchor: *anchor,
+            style: style.clone(),
+            position: position.map(Some),
+            zoom: zoom
+                .as_ref()
+                .map(|z| ops::picture::zoom(&z.to_vec(), "title"))
+                .transpose()?,
+            zoom_link: None,
+            rotation: *rotation,
+            look: None,
+            line: None,
+        },
+    );
+    let slot = track
+        .as_ref()
+        .map(|t| resolve_track_slot(p, sheet_id, t))
+        .transpose()?;
+    let (id, track) = ops::titles::add(p, sheet_id, slot, start, frames, &title, faded, *gap)?;
+    Ok(json!({ "clip": id, "track": track }))
+}
+
+fn titles_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    at: Option<&TimeSpec>,
+    change: &TitlesChange,
+    env: &dyn Env,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let at = time_or_playhead(p, sheet_id, at, playhead)?;
+    let change = ops::titles::TitleChange {
+        text: change.text.clone(),
+        kind: change.kind,
+        align: change.align,
+        anchor: change.anchor,
+        style: change.style.clone(),
+        position: change
+            .position
+            .as_deref()
+            .map(ops::titles::position)
+            .transpose()?,
+        zoom: change
+            .zoom
+            .as_ref()
+            .map(|z| ops::picture::zoom(&z.to_vec(), "title"))
+            .transpose()?,
+        zoom_link: change.zoom_link,
+        rotation: change.rotation,
+        look: change
+            .look
+            .as_deref()
+            .map(|l| ops::looks::title_look(env.looks(vidcut_settings::looks::LookKind::Titles), l))
+            .transpose()?,
+        line: change.line,
+    };
+    ops::titles::set(p, sheet_id, id, &change, at)?;
+    Ok(Value::Null)
+}
+
+fn generators_list(
+    p: &Project,
+    sheet_id: &SheetId,
+    track: Option<&TrackRef>,
+    range: Option<&RangeSpec>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let made = |c: &Clip| {
+        let g = c.generator()?;
+        Some(("generator", json!(vidcut_project::generators::shown(g))))
+    };
+    own_pictures(p, sheet_id, track, range, playhead, made)
+}
+
+fn generators_add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &GeneratorsAdd,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let GeneratorsAdd {
+        kind,
+        settings,
+        at,
+        duration,
+        track,
+        gap,
+    } = params;
+    let start = match at {
+        Some(t) => resolve(p, sheet_id, t, playhead)?,
+        None => need(playhead, "at")?,
+    };
+    let frames = match duration {
+        Some(d) => length(p, sheet_id, d)?,
+        None => lookup::titles::default_length(p),
+    };
+    let made = ops::generators::made(*kind, settings)?;
+    let slot = track
+        .as_ref()
+        .map(|t| resolve_track_slot(p, sheet_id, t))
+        .transpose()?;
+    let (id, track) = ops::generators::add(p, sheet_id, slot, start, frames, made, *gap)?;
+    Ok(json!({ "clip": id, "track": track }))
+}
+
+fn generators_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    settings: &GeneratorSettings,
+    at: Option<&TimeSpec>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let at = match at {
+        Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
+        None => playhead,
+    };
+    ops::generators::set(p, sheet_id, id, settings, at)?;
+    Ok(Value::Null)
+}
+
+fn picture_get(
+    p: &Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::picture::get(p, sheet_id, id)
+}
+
+fn picture_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clips: &OneOrMany<vidcut_commands::ClipRef>,
+    at: Option<&TimeSpec>,
+    change: &PictureChange,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
+    let at = time_or_playhead(p, sheet_id, at, playhead)?;
+    let follow = resolve_follow_opt(p, sheet_id, &change.follow, playhead)?;
+    let change = ops::picture::PictureChange {
+        dynamic_zoom: change.dynamic_zoom,
+        stabilization: change.stabilization,
+        position: change
+            .position
+            .as_deref()
+            .map(|at| ops::picture::point("position", at))
+            .transpose()?,
+        zoom: change
+            .zoom
+            .as_ref()
+            .map(|z| ops::picture::zoom(&z.to_vec(), "picture"))
+            .transpose()?,
+        zoom_link: change.zoom_link,
+        rotation: change.rotation,
+        anchor: change
+            .anchor
+            .as_deref()
+            .map(|at| ops::picture::point("anchor", at))
+            .transpose()?,
+        pitch: change.pitch,
+        yaw: change.yaw,
+        flip_horizontal: change.flip_horizontal,
+        flip_vertical: change.flip_vertical,
+        transform_off: change.transform_off,
+        crop: [
+            change.crop_left,
+            change.crop_right,
+            change.crop_top,
+            change.crop_bottom,
+        ],
+        crop_off: change.crop_off,
+        crop_softness: change.crop_softness,
+        distortion: change.distortion,
+        lens_correction_off: change.lens_correction_off,
+        composite_mode: change.composite_mode,
+        opacity: change.opacity,
+        scaling: change.scaling,
+        resize_filter: change.resize_filter,
+        follow,
+    };
+    ops::picture::set(p, sheet_id, &ids, &change, at)?;
+    Ok(Value::Null)
+}
+
+fn picture_clear(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clips: &OneOrMany<vidcut_commands::ClipRef>,
+    tool: Option<PictureTool>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
+    ops::picture::clear(p, sheet_id, &ids, tool)?;
+    Ok(Value::Null)
+}
+
+fn picture_stabilize(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    _params: &PictureStabilize,
+    env: &dyn Env,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let s = stabilize_plan(p, sheet_id, request, playhead)?;
+    let shake = env.shake(&s.media, &s.plan, s.look)?;
+    let made = vidcut_project::stabilize::steadied(&shake, &s.stabilization.values, s.shot);
+    ops::picture::stabilized(p, sheet_id, s.id, s.stabilization, made)
+}
+
+fn picture_reframe(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    _params: &PictureReframe,
+    env: &dyn Env,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let mut done = Vec::new();
+    for r in reframe_plans(p, sheet_id, request, playhead)? {
+        let moved = reframe_move(env, &r)?;
+        done.push(ops::picture::reframed(p, sheet_id, r.id, moved)?);
+    }
+    Ok(json!({ "clips": done }))
+}
+
+fn picture_analyze_lens(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    _clips: &OneOrMany<vidcut_commands::ClipRef>,
+    _at: Option<&TimeSpec>,
+    env: &dyn Env,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let mut done = Vec::new();
+    for plan in lens_plans(p, sheet_id, request, playhead)? {
+        let d = env.lens_distortion(&plan.media, &plan.plan, plan.frame)?;
+        done.push(ops::picture::lens_analyzed(
+            p, sheet_id, plan.id, d, plan.at,
+        )?);
+    }
+    Ok(json!({ "clips": done }))
+}
+
+fn effects_add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clips: &OneOrMany<vidcut_commands::ClipRef>,
+    kind: EffectType,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
+    ops::effect::add(p, sheet_id, &ids, kind)
+}
+
+fn effects_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    effect: usize,
+    at: Option<&TimeSpec>,
+    change: &EffectChange,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let at = match at {
+        Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
+        None => playhead,
+    };
+    let mask = change
+        .mask
+        .as_ref()
+        .map(|o| {
+            o.as_deref()
+                .map(|m| resolve_mask_set(p, sheet_id, m, playhead))
+                .transpose()
+        })
+        .transpose()?;
+    let timeline = vidcut_plan::render::timeline_colors(p, sheet_id);
+    ops::effect::set(p, sheet_id, id, effect, change, mask.as_ref(), at, timeline)?;
+    Ok(Value::Null)
+}
+
+fn effects_key(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    effect: usize,
+    at: &TimeSpec,
+    ease: Option<Ease>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let at = resolve(p, sheet_id, at, playhead)?;
+    ops::effect::key(p, sheet_id, id, effect, at, ease)
+}
+
+fn effects_reset(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    effect: usize,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::effect::reset(p, sheet_id, id, effect)?;
+    Ok(Value::Null)
+}
+
+fn effects_remove(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    effect: usize,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::effect::remove(p, sheet_id, id, effect)?;
+    Ok(Value::Null)
+}
+
+fn effects_move(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    effect: usize,
+    to: usize,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::effect::shift(p, sheet_id, id, effect, to)?;
+    Ok(Value::Null)
+}
+
+fn plugins_add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &PluginsAdd,
+    env: &dyn Env,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let PluginsAdd {
+        clips,
+        plugin,
+        format,
+        name,
+        at,
+    } = params;
+    let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
+    let catalog = env.audio_plugins();
+    let resolved = ops::plugins::resolve(&catalog, plugin, *format, name.as_deref())?;
+    ops::plugins::add(p, sheet_id, &ids, &resolved, *at)
+}
+
+fn plugins_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    plugin: usize,
+    change: &AudioPluginSet,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::plugins::set(p, sheet_id, id, plugin, change)?;
+    Ok(Value::Null)
+}
+
+fn plugins_reset(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    plugin: usize,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::plugins::reset(p, sheet_id, id, plugin)?;
+    Ok(Value::Null)
+}
+
+fn plugins_remove(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    plugin: usize,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::plugins::remove(p, sheet_id, id, plugin)?;
+    Ok(Value::Null)
+}
+
+fn plugins_move(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    plugin: usize,
+    to: usize,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::plugins::shift(p, sheet_id, id, plugin, to)?;
+    Ok(Value::Null)
+}
+
+fn comp_add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    tool: ToolType,
+    after: Option<&str>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::comp::add(p, sheet_id, id, tool, after)
+}
+
+fn comp_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    node: &str,
+    frame: Option<i64>,
+    change: &NodeChange,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let frame = comp_frame(p, sheet_id, id, frame, playhead);
+    let timeline = vidcut_plan::render::timeline_colors(p, sheet_id);
+    ops::comp::set(p, sheet_id, id, node, change, frame, timeline)?;
+    Ok(Value::Null)
+}
+
+fn comp_connect(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    node: &str,
+    input: NodeInput,
+    from: Option<&str>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::comp::connect(p, sheet_id, id, node, input, from)?;
+    Ok(Value::Null)
+}
+
+fn comp_rename(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    node: &str,
+    to: &str,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::comp::rename(p, sheet_id, id, node, to)
+}
+
+fn comp_remove(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    node: &str,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::comp::remove(p, sheet_id, id, node)?;
+    Ok(Value::Null)
+}
+
+fn comp_paste(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &CompPaste,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let CompPaste {
+        clip,
+        node,
+        from,
+        after,
+        place,
+        replace,
+        copy,
+    } = params;
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let to = match (after.as_deref(), place, replace.as_deref()) {
+        (Some(a), None, None) => ops::comp::Landing::After(a),
+        (None, Some(at), None) => ops::comp::Landing::At(*at),
+        (None, None, Some(r)) => ops::comp::Landing::Over(r),
+        (None, None, None) => ops::comp::Landing::Apart,
+        _ => {
+            return Err(Error::usage(
+                "comp.paste takes one of `after`, `place` and `replace`",
+            ));
+        }
+    };
+    let pasted = match (copy.as_slice(), node) {
+        ([_, ..], None) if from.is_none() => copy.clone(),
+        ([], Some(name)) => {
+            let source = match from {
+                Some(f) => resolve_clip(p, sheet_id, f, playhead)?,
+                None => id,
+            };
+            vec![ops::comp::copied(p, sheet_id, source, name)?]
+        }
+        _ => {
+            return Err(Error::usage(
+                "comp.paste takes a `node`, with `from` or without, or a `copy`",
+            ));
+        }
+    };
+    ops::comp::paste(p, sheet_id, id, pasted, to)
+}
+
+fn comp_key(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &CompKey,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let CompKey {
+        clip,
+        node,
+        element,
+        modifier,
+        pattern,
+        frame,
+        value,
+        ease,
+    } = params;
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let frame = comp_frame(p, sheet_id, id, *frame, playhead)
+        .ok_or_else(|| Error::usage("comp.key needs `frame`, or a playhead"))?;
+    let part = match (modifier, element, pattern) {
+        (Some(_), _, Some(_)) | (_, Some(_), Some(_)) => {
+            return Err(Error::usage(
+                "comp.key cannot combine `pattern` with `element` or `modifier`",
+            ));
+        }
+        (Some(m), Some(e), None) => ops::comp::KeyPart::ModifierElement(*m, *e),
+        (Some(m), None, None) => ops::comp::KeyPart::Modifier(*m),
+        (None, Some(e), None) => ops::comp::KeyPart::Element(*e),
+        (None, None, Some(k)) => ops::comp::KeyPart::Pattern(*k),
+        (None, None, None) => ops::comp::KeyPart::Node,
+    };
+    ops::comp::key(p, sheet_id, id, (node, part), frame, (*value, *ease))
+}
+
+fn comp_reset(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    node: &str,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::comp::reset(p, sheet_id, id, node)?;
+    Ok(Value::Null)
+}
+
+fn comp_loop(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    on: Option<bool>,
+    ping_pong: Option<bool>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::comp::looping(p, sheet_id, id, on, ping_pong)?;
+    Ok(Value::Null)
+}
+
+fn motion_list(
+    p: &Project,
+    sheet_id: &SheetId,
+    clips: Option<&OneOrMany<vidcut_commands::ClipRef>>,
+    at: Option<&TimeSpec>,
+    samples: bool,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let ids = clips
+        .map(|c| resolve_clips(p, sheet_id, &c.to_vec(), playhead))
+        .transpose()?;
+    let at = at.map(|t| resolve(p, sheet_id, t, playhead)).transpose()?;
+    ops::motion::list(p, sheet_id, ids.as_deref(), at, samples)
+}
+
+fn motion_add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    node: &str,
+    name: Option<&str>,
+    samples: &[PathSample],
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    ops::motion::add(p, sheet_id, id, node, name, samples)
+}
+
+fn motion_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &MotionSet,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let MotionSet {
+        clip,
+        node,
+        pattern,
+        samples,
+        clear,
+        remove,
+        bends,
+    } = params;
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let change = ops::motion::PathChange {
+        samples: samples.as_deref(),
+        clear: *clear,
+        remove: remove.as_deref(),
+        bends: bends.as_deref(),
+    };
+    ops::motion::set(p, sheet_id, id, (node, pattern.unwrap_or(1)), change)?;
+    Ok(Value::Null)
+}
+
+fn motion_remove(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    clip: &vidcut_commands::ClipRef,
+    node: &str,
+    patterns: Option<&OneOrMany<u32>>,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let patterns = patterns.map(OneOrMany::to_vec);
+    ops::motion::remove(p, sheet_id, id, node, patterns.as_deref())?;
+    Ok(Value::Null)
+}
+
+fn motion_find(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    request: &Request,
+    params: &MotionFind,
+    env: &dyn Env,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let MotionFind { node, download, .. } = params;
+    let f = find_plan(p, sheet_id, request, playhead)?;
+    let found = env.subjects(&f.media, f.subject, f.look, *download)?;
+    let tracks =
+        vidcut_project::motion::joined(&found, f.media.origin(), f.rate, f.frames, &f.rules);
+    let mut out = ops::motion::found(p, sheet_id, f.id, (f.subject, node), tracks)?;
+    out["subject"] = json!(f.subject);
+    Ok(out)
+}
+
+fn motion_track(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &MotionTrack,
+    env: &dyn Env,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let MotionTrack {
+        clip,
+        node,
+        pattern,
+        frame,
+        way,
+        length,
+        download,
+    } = params;
+    let id = resolve_clip(p, sheet_id, clip, playhead)?;
+    let k = pattern.unwrap_or(1);
+    let on = (node.as_str(), k, *frame);
+    let (media, start, plan, follow) = track_start(p, sheet_id, id, on, playhead, (*way, *length))?;
+    let found = env.tracked(&media, &plan, follow.clone(), *download)?;
+    let (samples, score) =
+        vidcut_project::motion::followed(&found, start.base, &start.own, start.bounds);
+    let ends = (start.frames.0 - start.base, start.frames.1 - start.base);
+    let stop = |on: bool, reached: bool, edge: bool| match (on, reached, edge) {
+        (false, _, _) => "off",
+        (true, true, true) => "clip",
+        (true, true, false) => "length",
+        (true, false, _) => "stopped",
+    };
+    let stops = (
+        stop(
+            way.backward(),
+            found.first <= follow.frames.0,
+            follow.frames.0 <= ends.0,
+        ),
+        stop(
+            way.forward(),
+            found.end() >= follow.frames.1,
+            follow.frames.1 >= ends.1,
+        ),
+    );
+    let begun = (start.frame, start.select);
+    let mut out = ops::motion::tracked(p, sheet_id, id, (node, k), samples, begun)?;
+    out["clip"] = json!(id);
+    out["score"] = json!(score);
+    out["backward"] = json!(stops.0);
+    out["forward"] = json!(stops.1);
+    Ok(out)
+}
+
+pub(crate) fn describe(
+    d: &Words<'_>,
+    sheet_id: &SheetId,
+    cmd: &PictureCommand,
+    request: &Request,
+) -> String {
+    match cmd {
+        PictureCommand::KeyframesAdd(KeyframesAdd {
+            clips,
+            param,
+            at,
+            value,
+            ..
+        }) => {
+            let ids = clips.to_vec();
+            format!(
+                "{} keyframe on {} at {}{}",
+                set::title_case(&key_param(*param)),
+                d.holders(sheet_id, &ids),
+                d.time(sheet_id, at.as_ref()),
+                match value {
+                    Some(v) => format!(", {}", key_value(*param, v)),
+                    None => String::new(),
+                }
+            )
+        }
+        PictureCommand::KeyframesAddAudio { at, .. } => {
+            format!("Add Audio Keyframe at {}", d.time(sheet_id, at.as_ref()))
+        }
+        PictureCommand::KeyframesSet(KeyframesSet {
+            target,
+            value,
+            by,
+            ease,
+            in_handle,
+            out_handle,
+            ..
+        }) => format!(
+            "Change {} of {}: {}",
+            d.keyframes(sheet_id, target),
+            d.holders(sheet_id, &target.clips.to_vec()),
+            key_change(
+                target.param,
+                value.as_ref(),
+                by.as_ref(),
+                *ease,
+                in_handle.is_some() || out_handle.is_some()
+            )
+        ),
+        PictureCommand::KeyframesMove { target, by, to } => format!(
+            "Move {} of {} {}",
+            d.keyframes(sheet_id, target),
+            d.holders(sheet_id, &target.clips.to_vec()),
+            d.by_i64(sheet_id, *by, to.as_ref())
+        ),
+        PictureCommand::KeyframesRemove { target } => format!(
+            "Remove {} of {}",
+            d.keyframes(sheet_id, target),
+            d.holders(sheet_id, &target.clips.to_vec())
+        ),
+        PictureCommand::KeyframesCut { clip, .. } => {
+            format!(
+                "Cut keyframes of {}",
+                d.holders(sheet_id, std::slice::from_ref(clip))
+            )
+        }
+        PictureCommand::KeyframesReverse { clip, .. } => {
+            format!(
+                "Reverse keyframes of {}",
+                d.holders(sheet_id, std::slice::from_ref(clip))
+            )
+        }
+        PictureCommand::KeyframesScale(KeyframesScale { clip, skew, .. }) => {
+            let verb = if skew.is_some() { "Skew" } else { "Scale" };
+            format!(
+                "{verb} keyframes of {}",
+                d.holders(sheet_id, std::slice::from_ref(clip))
+            )
+        }
+        PictureCommand::KeyframesStep { clip, .. } => {
+            format!(
+                "Step keyframes of {}",
+                d.holders(sheet_id, std::slice::from_ref(clip))
+            )
+        }
+        PictureCommand::KeyframesLoop { clip, .. } => {
+            format!(
+                "Loop keyframes of {}",
+                d.holders(sheet_id, std::slice::from_ref(clip))
+            )
+        }
+        PictureCommand::KeyframesPaste { clips, at, .. } => format!(
+            "Paste keyframes on {} at {}",
+            d.holders(sheet_id, &clips.to_vec()),
+            d.time(sheet_id, at.as_ref())
+        ),
+        PictureCommand::TitlesAdd(TitlesAdd { text, at, .. }) => format!(
+            "Title {} at {}",
+            quoted(text),
+            d.time(sheet_id, at.as_ref())
+        ),
+        PictureCommand::TitlesSet { clip, change, .. } => set::title_set(d, sheet_id, clip, change),
+        PictureCommand::GeneratorsAdd(GeneratorsAdd { at, .. }) => {
+            format!("Generator at {}", d.time(sheet_id, at.as_ref()))
+        }
+        PictureCommand::GeneratorsSet { clip, .. } => format!(
+            "Change generator {}",
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::PictureSet { clips, change, .. } => {
+            set::picture_set(d, sheet_id, &clips.to_vec(), change)
+        }
+        PictureCommand::EffectsAdd { clips, kind } => {
+            format!(
+                "Add {} to {}",
+                kind.name(),
+                d.clips(sheet_id, &clips.to_vec())
+            )
+        }
+        PictureCommand::EffectsSet { clip, effect, .. } => format!(
+            "Change effect {} of {}",
+            effect + 1,
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::EffectsKey { clip, effect, .. } => format!(
+            "Key effect {} of {}",
+            effect + 1,
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::EffectsReset { clip, effect } => format!(
+            "Reset effect {} of {}",
+            effect + 1,
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::EffectsRemove { clip, effect } => format!(
+            "Remove effect {} of {}",
+            effect + 1,
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::EffectsMove { clip, effect, to } => format!(
+            "Move effect {} of {} to {}",
+            effect + 1,
+            d.clips(sheet_id, std::slice::from_ref(clip)),
+            to + 1
+        ),
+        PictureCommand::CompAdd { clip, tool, .. } => format!(
+            "Add {} to the composition of {}",
+            serde_str(tool).replace('_', " "),
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::CompSet { clip, node, .. } => format!(
+            "Change {node} of {}",
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::CompConnect {
+            clip, node, from, ..
+        } => match from {
+            Some(from) => format!(
+                "Join {from} to {node} of {}",
+                d.clips(sheet_id, std::slice::from_ref(clip))
+            ),
+            None => format!(
+                "Part an input of {node} of {}",
+                d.clips(sheet_id, std::slice::from_ref(clip))
+            ),
+        },
+        PictureCommand::CompRename { clip, node, to } => format!(
+            "Rename {node} of {} to {to}",
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::CompRemove { clip, node } => format!(
+            "Remove {node} of {}",
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::CompPaste(CompPaste {
+            clip, node, copy, ..
+        }) => {
+            let what = match (node.as_deref(), copy.len()) {
+                (Some(n), _) => n.to_string(),
+                (None, 1) => copy[0].name.clone(),
+                (None, n) if n > 1 => format!("{n} nodes"),
+                _ => "a node".to_string(),
+            };
+            format!(
+                "Paste {what} into {}",
+                d.clips(sheet_id, std::slice::from_ref(clip))
+            )
+        }
+        PictureCommand::CompKey(CompKey {
+            clip, node, value, ..
+        }) => match value {
+            Some(v) => format!(
+                "Key {} of {node} of {}",
+                serde_str(v).replace('_', " "),
+                d.clips(sheet_id, std::slice::from_ref(clip))
+            ),
+            None => format!(
+                "Key {node} of {}",
+                d.clips(sheet_id, std::slice::from_ref(clip))
+            ),
+        },
+        PictureCommand::CompReset { clip, node } => format!(
+            "Reset {node} of {}",
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::CompLoop {
+            clip,
+            on,
+            ping_pong,
+        } => {
+            let c = d.clips(sheet_id, std::slice::from_ref(clip));
+            match (*on, *ping_pong) {
+                (Some(false), _) => format!("Turn off the loop of {c}"),
+                (_, Some(true)) => format!("Loop {c} with Ping Pong"),
+                (_, Some(false)) => format!("Loop {c} without Ping Pong"),
+                (Some(true), None) => format!("Loop {c}"),
+                (None, None) => format!("Turn the loop of {c} on or off"),
+            }
+        }
+        PictureCommand::MotionAdd { clip, node, .. } => format!(
+            "Add a motion path to {node} of {}",
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::MotionSet(MotionSet {
+            clip,
+            node,
+            pattern,
+            ..
+        }) => format!(
+            "Change the motion path of pattern {} of {node} of {}",
+            pattern.unwrap_or(1),
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::MotionRemove { clip, node, .. } => format!(
+            "Remove motion paths of {node} of {}",
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::MotionFind(MotionFind {
+            clip,
+            node,
+            subject,
+            ..
+        }) => format!(
+            "Find {} paths in {node} of {}",
+            subject.map_or("face".to_string(), |s| serde_str(&s)),
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::MotionTrack(MotionTrack { clip, node, .. }) => format!(
+            "Track {node} of {}",
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::PictureStabilize(PictureStabilize { clip, .. }) => {
+            format!(
+                "Stabilize {}",
+                d.clips(sheet_id, std::slice::from_ref(clip))
+            )
+        }
+        PictureCommand::PictureReframe(PictureReframe { clips, .. }) => {
+            format!("Smart Reframe {}", d.clips(sheet_id, &clips.to_vec()))
+        }
+        PictureCommand::PictureAnalyzeLens { clips, .. } => format!(
+            "Analyze lens distortion of {}",
+            d.clips(sheet_id, &clips.to_vec())
+        ),
+        PictureCommand::PictureClear { clips, tool } => {
+            let ids = d.clips(sheet_id, &clips.to_vec());
+            match tool {
+                Some(PictureTool::Crop) => format!("Reset the crop of {ids}"),
+                Some(PictureTool::LensCorrection) => format!("Reset the lens correction of {ids}"),
+                Some(PictureTool::DynamicZoom) => format!("Reset the Dynamic Zoom of {ids}"),
+                Some(PictureTool::Composite) => format!("Reset the composite of {ids}"),
+                Some(PictureTool::Composition) => format!("Remove the composition of {ids}"),
+                Some(PictureTool::Stabilization) => format!("Reset the stabilization of {ids}"),
+                Some(_) => format!("Reset the transform of {ids}"),
+                None => format!("Reset the picture of {ids}"),
+            }
+        }
+        _ => fallback(request),
+    }
+}

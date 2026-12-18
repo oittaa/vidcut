@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{ColorCommand, PictureCommand, Request};
+use vidcut_commands::{ColorCommand, Request};
 use vidcut_edit::ops::{self};
 use vidcut_project::model::{Copied, Project};
 
@@ -26,84 +26,6 @@ pub(super) fn try_edit(
     let mut matched = true;
     let out = (|| -> Result<Value> {
         Ok(match request {
-            Request::Picture(PictureCommand::PictureSet { clips, at, change }) => {
-                let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
-                let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
-                let follow = resolve_follow_opt(p, sheet_id, &change.follow, playhead)?;
-                let change = ops::picture::PictureChange {
-                    dynamic_zoom: change.dynamic_zoom,
-                    stabilization: change.stabilization,
-                    position: change
-                        .position
-                        .as_deref()
-                        .map(|at| ops::picture::point("position", at))
-                        .transpose()?,
-                    zoom: change
-                        .zoom
-                        .as_ref()
-                        .map(|z| ops::picture::zoom(&z.to_vec(), "picture"))
-                        .transpose()?,
-                    zoom_link: change.zoom_link,
-                    rotation: change.rotation,
-                    anchor: change
-                        .anchor
-                        .as_deref()
-                        .map(|at| ops::picture::point("anchor", at))
-                        .transpose()?,
-                    pitch: change.pitch,
-                    yaw: change.yaw,
-                    flip_horizontal: change.flip_horizontal,
-                    flip_vertical: change.flip_vertical,
-                    transform_off: change.transform_off,
-                    crop: [
-                        change.crop_left,
-                        change.crop_right,
-                        change.crop_top,
-                        change.crop_bottom,
-                    ],
-                    crop_off: change.crop_off,
-                    crop_softness: change.crop_softness,
-                    distortion: change.distortion,
-                    lens_correction_off: change.lens_correction_off,
-                    composite_mode: change.composite_mode,
-                    opacity: change.opacity,
-                    scaling: change.scaling,
-                    resize_filter: change.resize_filter,
-                    follow,
-                };
-                ops::picture::set(p, sheet_id, &ids, &change, at)?;
-                Value::Null
-            }
-            Request::Picture(PictureCommand::PictureClear { clips, tool }) => {
-                let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
-                ops::picture::clear(p, sheet_id, &ids, *tool)?;
-                Value::Null
-            }
-            Request::Picture(PictureCommand::PictureStabilize(_)) => {
-                let s = stabilize_plan(p, sheet_id, request, playhead)?;
-                let shake = env.shake(&s.media, &s.plan, s.look)?;
-                let made =
-                    vidcut_project::stabilize::steadied(&shake, &s.stabilization.values, s.shot);
-                ops::picture::stabilized(p, sheet_id, s.id, s.stabilization, made)?
-            }
-            Request::Picture(PictureCommand::PictureReframe(_)) => {
-                let mut done = Vec::new();
-                for r in reframe_plans(p, sheet_id, request, playhead)? {
-                    let moved = reframe_move(env, &r)?;
-                    done.push(ops::picture::reframed(p, sheet_id, r.id, moved)?);
-                }
-                json!({ "clips": done })
-            }
-            Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) => {
-                let mut done = Vec::new();
-                for plan in lens_plans(p, sheet_id, request, playhead)? {
-                    let d = env.lens_distortion(&plan.media, &plan.plan, plan.frame)?;
-                    done.push(ops::picture::lens_analyzed(
-                        p, sheet_id, plan.id, d, plan.at,
-                    )?);
-                }
-                json!({ "clips": done })
-            }
             Request::Color(ColorCommand::GradeSet(vidcut_commands::GradeSet {
                 target,
                 node,

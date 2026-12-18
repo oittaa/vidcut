@@ -4,62 +4,13 @@ use vidcut_project::model::SheetId;
 use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{
-    Answer, ColorCommand, EditCommand, PictureCommand, Request, TrackNames, WindowCommand,
-};
+use vidcut_commands::{Answer, ColorCommand, EditCommand, Request, TrackNames, WindowCommand};
 use vidcut_edit::ops::{self};
-use vidcut_project::model::{Clip, Project, TrackKind};
-use vidcut_project::time::RangeSpec;
+use vidcut_project::model::Project;
 
 use super::resolve::*;
 use super::*;
 use vidcut_project::lookup;
-
-fn own_pictures(
-    p: &Project,
-    sheet_id: &SheetId,
-    track: Option<&vidcut_commands::TrackRef>,
-    range: Option<&RangeSpec>,
-    playhead: Option<i64>,
-    shown: impl Fn(&Clip) -> Option<(&'static str, Value)>,
-) -> Result<Value> {
-    let (a, b) = match range {
-        Some(r) => ctx(p, sheet_id, playhead).range(r)?,
-        None => (0, i64::MAX),
-    };
-    let wanted = match track {
-        Some(id) => {
-            let t = track_view(p, sheet_id, id)
-                .filter(|t| t.kind == TrackKind::Video)
-                .ok_or_else(|| Error::not_found(format!("no video track {id}")))?;
-            Some(t.id)
-        }
-        None => None,
-    };
-    let mut rows = Vec::new();
-    for t in p
-        .tracks(sheet_id)
-        .iter()
-        .filter(|t| wanted.is_none_or(|id| id == t.id))
-    {
-        for c in t.every_clip().filter(|c| c.start < b && c.end() > a) {
-            let Some((name, value)) = shown(&c) else {
-                continue;
-            };
-            rows.push(json!({
-                "clip": c.id,
-                "track": t.place(),
-                "start": c.start,
-                "end": c.end(),
-                "start_tc": p.timecode(c.start),
-                "end_tc": p.timecode(c.end()),
-                "enabled": c.enabled,
-                name: value,
-            }));
-        }
-    }
-    Ok(json!(rows))
-}
 
 fn shown_timeline<'a>(
     p: &'a Project,
@@ -103,22 +54,11 @@ pub(crate) fn query(
     if let Some(res) = super::timeline::try_query(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
+    if let Some(res) = super::picture::try_query(p, sheet_id, request, playhead) {
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+    }
     let value = (|| -> Result<Value> {
         Ok(match request {
-            Request::Picture(PictureCommand::KeyframesList { clips }) => {
-                let ids = clips
-                    .as_ref()
-                    .map(|c| resolve_holders(p, sheet_id, &c.to_vec(), playhead))
-                    .transpose()?;
-                ops::keyframes::list(p, sheet_id, ids.as_deref())?
-            }
-            Request::Picture(PictureCommand::KeyframesCopy { clip, keys }) => {
-                let id = resolve_holder(p, sheet_id, clip, playhead)?;
-                let picks = ops::keyframes::chosen(p, sheet_id, &id, keys.as_deref())?;
-                let mut out = ops::keyframes::copy(p, sheet_id, &id, &picks)?.reply("keyframes");
-                out["clip"] = json!(id);
-                out
-            }
             Request::Color(ColorCommand::GradeCopy { target, node }) => match node {
                 Some(n) => {
                     let of = target_of(p, sheet_id, target, playhead)?;
@@ -196,32 +136,6 @@ pub(crate) fn query(
             Request::Color(ColorCommand::GalleryMemoryList {}) => {
                 ops::gallery::memories(p, &env.stills_dir())
             }
-            Request::Picture(PictureCommand::PictureGet { clip }) => {
-                let id = resolve_clip(p, sheet_id, clip, playhead)?;
-                ops::picture::get(p, sheet_id, id)?
-            }
-            Request::Picture(PictureCommand::MotionList { clips, at, samples }) => {
-                let ids = clips
-                    .as_ref()
-                    .map(|c| resolve_clips(p, sheet_id, &c.to_vec(), playhead))
-                    .transpose()?;
-                let at = at
-                    .as_ref()
-                    .map(|t| resolve(p, sheet_id, t, playhead))
-                    .transpose()?;
-                ops::motion::list(p, sheet_id, ids.as_deref(), at, *samples)?
-            }
-            Request::Picture(PictureCommand::TitlesList { track, range }) => {
-                let title = |c: &Clip| Some(("title", json!(c.title()?)));
-                own_pictures(p, sheet_id, track.as_ref(), range.as_ref(), playhead, title)?
-            }
-            Request::Picture(PictureCommand::GeneratorsList { track, range }) => {
-                let made = |c: &Clip| {
-                    let g = c.generator()?;
-                    Some(("generator", json!(vidcut_project::generators::shown(g))))
-                };
-                own_pictures(p, sheet_id, track.as_ref(), range.as_ref(), playhead, made)?
-            }
             Request::Edit(EditCommand::EditCopy(vidcut_commands::EditCopy {
                 clips,
                 range,
@@ -277,19 +191,12 @@ pub(crate) fn query(
                     live.method()
                 )));
             }
-            Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
-            | Request::Picture(
-                PictureCommand::LooksList { .. }
-                | PictureCommand::LooksSave { .. }
-                | PictureCommand::LooksDelete { .. },
-            )
-            | Request::Picture(
-                PictureCommand::PluginsList { .. }
-                | PictureCommand::PluginsParams { .. }
-                | PictureCommand::PluginsRescan { .. },
-            )
-            | Request::Window(WindowCommand::ViewerGuides(_) | WindowCommand::ViewerScopes(_))
-            | Request::Picture(PictureCommand::EffectsFavorites { .. }) => {
+            Request::Window(
+                WindowCommand::FrameRender(_)
+                | WindowCommand::FrameScope(_)
+                | WindowCommand::ViewerGuides(_)
+                | WindowCommand::ViewerScopes(_),
+            ) => {
                 return Err(Error::internal(format!(
                     "{} is answered by the session, not the editor",
                     request.method()
