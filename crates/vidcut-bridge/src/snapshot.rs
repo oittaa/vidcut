@@ -6,7 +6,6 @@ use std::sync::Arc;
 use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
 
 use serde::Serialize;
-use serde_json::{Value, json};
 use vidcut_base::Error;
 use vidcut_commands::steps::{Span, Steps};
 use vidcut_commands::{GeneratorSettings, SourceParams, TimecodeDisplay, ViewerFrame, ViewerMode};
@@ -389,16 +388,6 @@ impl SourceGenerator {
             self.marks.mark_in.unwrap_or(0),
             self.marks.mark_out.unwrap_or(self.frames),
         )
-    }
-
-    pub fn params(&self) -> Value {
-        let mut v = json!(self.settings);
-        v["generator"] = json!(self.kind);
-        if !self.marks.is_empty() {
-            let (a, b) = self.range();
-            v["range"] = json!(format!("{a}f..{b}f"));
-        }
-        v
     }
 
     pub fn source(&self) -> SourceParams {

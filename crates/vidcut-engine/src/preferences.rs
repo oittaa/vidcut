@@ -3,7 +3,6 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use serde_json::{Value, json};
 use vidcut_base::{Error, Result};
 use vidcut_settings::key_sets::{self, OWN};
 use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout, Preferences, PreferencesPatch};
@@ -287,22 +286,23 @@ pub(crate) fn set(
 pub(crate) fn set_guides(
     patch: &vidcut_settings::preferences::GuidesPatch,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<vidcut_commands::ViewerGuidesAnswer> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     p.viewer.guides = p.viewer.guides.applied(patch);
     p.check()?;
-    if dry_run {
-        return Ok(json!({ "guides": p.viewer.guides }));
+    if !dry_run {
+        write(&p, &mut held.last)?;
     }
-    write(&p, &mut held.last)?;
-    Ok(json!({ "guides": p.viewer.guides }))
+    Ok(vidcut_commands::ViewerGuidesAnswer {
+        guides: p.viewer.guides,
+    })
 }
 
 pub(crate) fn set_scopes(
     patch: &vidcut_settings::preferences::ScopesPatch,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<vidcut_commands::ViewerScopesAnswer> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     p.viewer.scopes = p.viewer.scopes.patched(patch);
@@ -310,7 +310,9 @@ pub(crate) fn set_scopes(
     if !dry_run && *patch != Default::default() {
         write(&p, &mut held.last)?;
     }
-    Ok(json!({ "scopes": p.viewer.scopes }))
+    Ok(vidcut_commands::ViewerScopesAnswer {
+        scopes: p.viewer.scopes,
+    })
 }
 
 pub(crate) fn set_favorite_effects(

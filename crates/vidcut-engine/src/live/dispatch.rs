@@ -1,5 +1,5 @@
 use crate::env::{AvEnv, Handed};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -103,30 +103,32 @@ impl Live {
         match request {
             Request::Window(WindowCommand::ViewerGuides(patch)) => {
                 match crate::preferences::set_guides(&patch, envelope.dry_run) {
-                    Ok(v) => {
-                        if !envelope.dry_run
-                            && let Ok(guides) = serde_json::from_value::<
-                                vidcut_settings::preferences::Guides,
-                            >(v["guides"].clone())
-                        {
-                            self.guides = guides;
+                    Ok(a) => {
+                        if !envelope.dry_run {
+                            self.guides = a.guides;
                         }
-                        Step::Now(Ok(answer(v)))
+                        Step::Now(Ok(Response {
+                            result: vidcut_commands::Answer::Window(
+                                vidcut_commands::WindowAnswer::ViewerGuides(a),
+                            ),
+                            ..Response::default()
+                        }))
                     }
                     Err(e) => Step::Now(Err(e)),
                 }
             }
             Request::Window(WindowCommand::ViewerScopes(patch)) => {
                 match crate::preferences::set_scopes(&patch, envelope.dry_run) {
-                    Ok(v) => {
-                        if !envelope.dry_run
-                            && let Ok(scopes) = serde_json::from_value::<
-                                vidcut_settings::preferences::Scopes,
-                            >(v["scopes"].clone())
-                        {
-                            self.scopes = scopes;
+                    Ok(a) => {
+                        if !envelope.dry_run {
+                            self.scopes = a.scopes;
                         }
-                        Step::Now(Ok(answer(v)))
+                        Step::Now(Ok(Response {
+                            result: vidcut_commands::Answer::Window(
+                                vidcut_commands::WindowAnswer::ViewerScopes(a),
+                            ),
+                            ..Response::default()
+                        }))
                     }
                     Err(e) => Step::Now(Err(e)),
                 }
@@ -265,17 +267,18 @@ impl Live {
                     format
                         .and_then(|format| to_make(&path, create, force, &format))
                         .and_then(|new| self.open_project(&path, new))
-                        .map(|()| Response {
-                            rev: self.project.as_ref().map_or(0, |p| p.project().rev),
-                            result: vidcut_commands::Answer::Project(
-                                vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
-                                    vidcut_commands::ProjectOpenAnswer::State {
-                                        state: self.state_json(),
-                                        warnings: Vec::new(),
-                                    },
-                                )),
-                            ),
-                            ..Response::default()
+                        .map(|()| {
+                            let (state, track_names) = self.state_answer();
+                            Response {
+                                rev: self.project.as_ref().map_or(0, |p| p.project().rev),
+                                result: vidcut_commands::Answer::Project(
+                                    vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
+                                        vidcut_commands::ProjectOpenAnswer::State(Box::new(state)),
+                                    )),
+                                ),
+                                track_names,
+                                ..Response::default()
+                            }
                         }),
                 )
             }
@@ -324,7 +327,9 @@ impl Live {
                     true => self.viewer_set(mode, display, reset_timer1, paste, angle, alone),
                     false => {
                         self.dirty = true;
-                        Step::Now(Ok(self.state_response()))
+                        Step::Now(Ok(
+                            self.state_response_as(vidcut_commands::WindowAnswer::ViewerSet)
+                        ))
                     }
                 }
             }
@@ -362,7 +367,15 @@ impl Live {
                     timeline: None,
                     part: None,
                 });
-                Step::Now(self.edit(Envelope::new(clear), Origin::Session))
+                Step::Now(
+                    self.edit(Envelope::new(clear), Origin::Session)
+                        .map(|mut r| {
+                            r.result = vidcut_commands::Answer::Window(
+                                vidcut_commands::WindowAnswer::ViewerMarksClear(None),
+                            );
+                            r
+                        }),
+                )
             }
             Request::Window(WindowCommand::ViewerMarksClear {})
                 if self.open_source_timeline().is_some() =>
@@ -376,13 +389,28 @@ impl Live {
                     timeline,
                     part: None,
                 });
-                Step::Now(self.edit(Envelope::new(clear), Origin::Session))
+                Step::Now(
+                    self.edit(Envelope::new(clear), Origin::Session)
+                        .map(|mut r| {
+                            r.result = vidcut_commands::Answer::Window(
+                                vidcut_commands::WindowAnswer::ViewerMarksClear(None),
+                            );
+                            r
+                        }),
+                )
             }
             Request::Window(WindowCommand::ViewerMarksClear {}) => {
                 *self.viewer_marks_mut() = Marks::default();
                 self.sync_loop();
                 self.dirty = true;
-                Step::Now(Ok(answer(json!(Marks::default()))))
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Window(
+                        vidcut_commands::WindowAnswer::ViewerMarksClear(Some(
+                            vidcut_commands::MediaMarksAnswer::from(&Marks::default()),
+                        )),
+                    ),
+                    ..Response::default()
+                }))
             }
             Request::Window(WindowCommand::ViewerLoad(vidcut_commands::ViewerLoad {
                 media,
@@ -400,7 +428,9 @@ impl Live {
                 (generator, &settings),
                 at.as_ref(),
             ) {
-                Ok(motion) => self.end_multicam().shown(motion),
+                Ok(motion) => self
+                    .end_multicam()
+                    .shown_as(motion, vidcut_commands::WindowAnswer::ViewerLoad),
                 Err(e) => Step::Now(Err(e)),
             },
             Request::Window(WindowCommand::ViewerMatchFrame {
@@ -413,18 +443,26 @@ impl Live {
                 }
                 let opens = clip.is_some() || inner || self.viewer == ViewerMode::Timeline;
                 match self.match_frame(clip.as_ref(), inner) {
-                    Ok(motion) if opens => self.end_multicam().shown(motion),
-                    Ok(motion) => self.shown(motion),
+                    Ok(motion) if opens => self
+                        .end_multicam()
+                        .shown_as(motion, vidcut_commands::WindowAnswer::ViewerMatchFrame),
+                    Ok(motion) => {
+                        self.shown_as(motion, vidcut_commands::WindowAnswer::ViewerMatchFrame)
+                    }
                     Err(e) => Step::Now(Err(e)),
                 }
             }
             Request::Window(WindowCommand::ViewerSwap {}) => match self.swap_timeline_source() {
-                Ok(motion) => self.end_multicam().shown(motion),
+                Ok(motion) => self
+                    .end_multicam()
+                    .shown_as(motion, vidcut_commands::WindowAnswer::ViewerSwap),
                 Err(e) => Step::Now(Err(e)),
             },
             Request::Window(WindowCommand::ViewerFrame { mode }) => {
                 self.viewer_frame = mode;
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(
+                    self.state_response_as(vidcut_commands::WindowAnswer::ViewerFrame)
+                ))
             }
             Request::Window(WindowCommand::PlayerPlay {
                 speed,
@@ -447,7 +485,9 @@ impl Live {
                     self.review_speed = None;
                     self.play_with(speed, smooth);
                 }
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(
+                    self.state_response_as(vidcut_commands::WindowAnswer::PlayerPlay)
+                ))
             }
             Request::Window(WindowCommand::PlayerPause { viewer }) => {
                 if let Err(e) = self.use_viewer(viewer) {
@@ -455,7 +495,9 @@ impl Live {
                 }
                 self.review_speed = None;
                 self.player.pause();
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(
+                    self.state_response_as(vidcut_commands::WindowAnswer::PlayerPause)
+                ))
             }
             Request::Window(WindowCommand::PlayerToggle { viewer }) => {
                 if let Err(e) = self.use_viewer(viewer) {
@@ -470,7 +512,9 @@ impl Live {
                     self.review_speed = None;
                     self.play(1.0);
                 }
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(
+                    self.state_response_as(vidcut_commands::WindowAnswer::PlayerToggle)
+                ))
             }
             Request::Window(WindowCommand::PlayerSeek { at, viewer, .. }) => {
                 if let Err(e) = self.use_viewer(viewer) {
@@ -484,7 +528,7 @@ impl Live {
                 match target {
                     Ok(frame) => {
                         let motion = self.seek(id, frame, true);
-                        self.shown(motion)
+                        self.shown_as(motion, vidcut_commands::WindowAnswer::PlayerSeek)
                     }
                     Err(e) => Step::Now(Err(e.into())),
                 }
@@ -501,9 +545,11 @@ impl Live {
                     self.refresh_timeline(None);
                 }
                 let motion = self.player.step(frames);
-                self.shown(Some(motion))
+                self.shown_as(Some(motion), vidcut_commands::WindowAnswer::PlayerStep)
             }
-            Request::Window(WindowCommand::PlayerState {}) => Step::Now(Ok(self.state_response())),
+            Request::Window(WindowCommand::PlayerState {}) => Step::Now(Ok(
+                self.state_response_as(vidcut_commands::WindowAnswer::PlayerState)
+            )),
             Request::Sound(SoundCommand::MixerPreview { strip, volume_db }) => {
                 use vidcut_commands::StripRef;
                 use vidcut_project::model::Strip;
@@ -611,7 +657,9 @@ impl Live {
             Request::Window(WindowCommand::PlayerAudioScrubbing { on }) => {
                 self.audio_scrubbing = on.unwrap_or(!self.audio_scrubbing);
                 self.player.set_scrubbing(self.audio_scrubbing);
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(self.state_response_as(
+                    vidcut_commands::WindowAnswer::PlayerAudioScrubbing,
+                )))
             }
             Request::Window(WindowCommand::PlayerPostRoll { on }) => {
                 let next = on.unwrap_or(!self.playback_post_roll);
@@ -619,12 +667,16 @@ impl Live {
                     self.playback_post_roll = next;
                     self.schedule_timeline();
                 }
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(
+                    self.state_response_as(vidcut_commands::WindowAnswer::PlayerPostRoll)
+                ))
             }
             Request::Window(WindowCommand::PlayerLoop { on }) => {
                 self.looping = on.unwrap_or(!self.looping);
                 self.sync_loop();
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(
+                    self.state_response_as(vidcut_commands::WindowAnswer::PlayerLoop)
+                ))
             }
             Request::Window(WindowCommand::PlayerBounds {
                 from,
@@ -647,7 +699,9 @@ impl Live {
                     }
                 };
                 self.player.set_bounds(bounds);
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(
+                    self.state_response_as(vidcut_commands::WindowAnswer::PlayerBounds)
+                ))
             }
             Request::Window(WindowCommand::PlayerFastReview { on }) => {
                 self.fast_review = on.unwrap_or(!self.fast_review);
@@ -660,11 +714,15 @@ impl Live {
                 } else if self.review_speed.take().is_some() && snap.playing {
                     self.play(1.0);
                 }
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(self.state_response_as(
+                    vidcut_commands::WindowAnswer::PlayerFastReview,
+                )))
             }
             Request::Window(WindowCommand::PlayerStats { show }) => {
                 self.stats = show.unwrap_or(!self.stats);
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(
+                    self.state_response_as(vidcut_commands::WindowAnswer::PlayerStats)
+                ))
             }
             Request::Project(ProjectCommand::CacheStatus {}) => match &self.project {
                 Some(open) => {
@@ -706,7 +764,9 @@ impl Live {
             Request::Window(WindowCommand::PlayerMute { mute }) => {
                 let mute = mute.unwrap_or(!self.player.muted());
                 self.player.set_muted(mute);
-                Step::Now(Ok(self.state_response()))
+                Step::Now(Ok(
+                    self.state_response_as(vidcut_commands::WindowAnswer::PlayerMute)
+                ))
             }
             Request::Media(MediaCommand::PoolSet(vidcut_commands::PoolSet {
                 bin,
@@ -907,29 +967,31 @@ impl Live {
                 let kept = vidcut_log::commands_after(since.unwrap_or(0));
                 let limit = limit.unwrap_or(100).max(1);
                 let skip = kept.len().saturating_sub(limit);
-                let entries: Vec<Value> = kept[skip..]
+                let entries: Vec<vidcut_commands::GuiLogEntry> = kept[skip..]
                     .iter()
                     .map(|k| {
                         let c = &k.command;
                         let time = k.time.duration_since(SystemTime::UNIX_EPOCH);
-                        let mut entry = json!({
-                            "seq": k.seq,
-                            "time": time.map_or(0.0, |d| d.as_secs_f64()),
-                            "origin": c.origin,
-                            "method": c.name,
-                            "summary": c.summary,
-                            "ok": c.error.is_none(),
-                            "rev": c.rev,
-                            "changed": c.changed,
-                            "nanos": u64::try_from(c.took.as_nanos()).unwrap_or(u64::MAX),
-                        });
-                        if let Some(error) = &c.error {
-                            entry["error"] = json!(error);
+                        vidcut_commands::GuiLogEntry {
+                            seq: k.seq,
+                            time: time.map_or(0.0, |d| d.as_secs_f64()),
+                            origin: c.origin.to_string(),
+                            method: c.name.to_string(),
+                            summary: c.summary.clone(),
+                            ok: c.error.is_none(),
+                            rev: c.rev,
+                            changed: c.changed,
+                            nanos: u64::try_from(c.took.as_nanos()).unwrap_or(u64::MAX),
+                            error: c.error.clone(),
                         }
-                        entry
                     })
                     .collect();
-                Step::Now(Ok(answer(json!(entries))))
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Window(vidcut_commands::WindowAnswer::GuiLog(
+                        entries,
+                    )),
+                    ..Response::default()
+                }))
             }
             Request::Window(WindowCommand::GuiWindow(vidcut_commands::GuiWindow {
                 size,
@@ -957,11 +1019,19 @@ impl Live {
                     maximized,
                     fullscreen,
                 });
-                Step::Now(Ok(answer(Value::Null)))
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Window(
+                        vidcut_commands::WindowAnswer::GuiWindow,
+                    ),
+                    ..Response::default()
+                }))
             }
             Request::Window(WindowCommand::GuiQuit {}) => {
                 self.renderer.quit();
-                Step::Now(Ok(answer(Value::Null)))
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Window(vidcut_commands::WindowAnswer::GuiQuit),
+                    ..Response::default()
+                }))
             }
             Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
                 panel: GuiPanel::Inspector,
@@ -972,7 +1042,10 @@ impl Live {
                 sheet_id,
                 track,
             ) {
-                Ok(target) => self.gui_change(vec![GuiChange::InspectTrack(target)], |s| json!(s)),
+                Ok(target) => self.gui_state_change(
+                    vec![GuiChange::InspectTrack(target)],
+                    vidcut_commands::WindowAnswer::GuiShow,
+                ),
                 Err(e) => Step::Now(Err(e)),
             },
             Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow {
@@ -985,7 +1058,10 @@ impl Live {
                     sheet_id,
                     &t,
                 ) {
-                    Ok(id) => self.gui_change(vec![GuiChange::Equalizer(id)], |s| json!(s)),
+                    Ok(id) => self.gui_state_change(
+                        vec![GuiChange::Equalizer(id)],
+                        vidcut_commands::WindowAnswer::GuiShow,
+                    ),
                     Err(e) => Step::Now(Err(e)),
                 },
                 None => Step::Now(Err(Error::usage("give the track of the equalizer"))),
@@ -1000,7 +1076,10 @@ impl Live {
                     sheet_id,
                     &t,
                 ) {
-                    Ok(id) => self.gui_change(vec![GuiChange::Dynamics(id)], |s| json!(s)),
+                    Ok(id) => self.gui_state_change(
+                        vec![GuiChange::Dynamics(id)],
+                        vidcut_commands::WindowAnswer::GuiShow,
+                    ),
                     Err(e) => Step::Now(Err(e)),
                 },
                 None => Step::Now(Err(Error::usage(
@@ -1017,7 +1096,10 @@ impl Live {
                     sheet_id,
                     &t,
                 ) {
-                    Ok(id) => self.gui_change(vec![GuiChange::PathSettings(id)], |s| json!(s)),
+                    Ok(id) => self.gui_state_change(
+                        vec![GuiChange::PathSettings(id)],
+                        vidcut_commands::WindowAnswer::GuiShow,
+                    ),
                     Err(e) => Step::Now(Err(e)),
                 },
                 None => Step::Now(Err(Error::usage("give the track of Path Settings"))),
@@ -1032,7 +1114,10 @@ impl Live {
                         Step::Now(Err(Error::invalid("Close the compound clip first")))
                     }
                     p => match resolve_bus_or_track_ref(p, sheet_id, &t) {
-                        Ok(id) => self.gui_change(vec![GuiChange::BusSends(id)], |s| json!(s)),
+                        Ok(id) => self.gui_state_change(
+                            vec![GuiChange::BusSends(id)],
+                            vidcut_commands::WindowAnswer::GuiShow,
+                        ),
                         Err(e) => Step::Now(Err(e)),
                     },
                 },
@@ -1048,7 +1133,10 @@ impl Live {
                     sheet_id,
                     &t,
                 ) {
-                    Ok(id) => self.gui_change(vec![GuiChange::Pan(id)], |s| json!(s)),
+                    Ok(id) => self.gui_state_change(
+                        vec![GuiChange::Pan(id)],
+                        vidcut_commands::WindowAnswer::GuiShow,
+                    ),
                     Err(e) => Step::Now(Err(e)),
                 },
                 None => Step::Now(Err(Error::usage("give the track or the bus of the pan"))),
@@ -1063,7 +1151,10 @@ impl Live {
                     sheet_id,
                     &t,
                 ) {
-                    Ok(id) => self.gui_change(vec![GuiChange::Leveler(id)], |s| json!(s)),
+                    Ok(id) => self.gui_state_change(
+                        vec![GuiChange::Leveler(id)],
+                        vidcut_commands::WindowAnswer::GuiShow,
+                    ),
                     Err(e) => Step::Now(Err(e)),
                 },
                 None => Step::Now(Err(Error::usage("give the track of the Dialogue Leveler"))),
@@ -1081,9 +1172,10 @@ impl Live {
                         sheet_id,
                         &t,
                     ) {
-                        Ok(id) => {
-                            self.gui_change(vec![GuiChange::Insert(id, n, native)], |s| json!(s))
-                        }
+                        Ok(id) => self.gui_state_change(
+                            vec![GuiChange::Insert(id, n, native)],
+                            vidcut_commands::WindowAnswer::GuiShow,
+                        ),
                         Err(e) => Step::Now(Err(e)),
                     }
                 }
@@ -1099,22 +1191,29 @@ impl Live {
                 ..
             })) => match (clip, plugin) {
                 (Some(c), Some(n)) => match self.clip_of(&c) {
-                    Ok(id) => self.gui_change(vec![GuiChange::Plugin(id, n, native)], |s| json!(s)),
+                    Ok(id) => self.gui_state_change(
+                        vec![GuiChange::Plugin(id, n, native)],
+                        vidcut_commands::WindowAnswer::GuiShow,
+                    ),
                     Err(e) => Step::Now(Err(e)),
                 },
                 _ => Step::Now(Err(Error::usage(
                     "give the clip and the number of the audio plugin",
                 ))),
             },
-            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow { panel, .. })) => {
-                self.gui_change(vec![GuiChange::Show(panel)], |s| json!(s))
-            }
-            Request::Window(WindowCommand::GuiClose { panel }) => {
-                self.gui_change(vec![GuiChange::Close(panel)], |s| json!(s))
-            }
-            Request::Window(WindowCommand::GuiViewerOverlay { on }) => {
-                self.gui_change(vec![GuiChange::ViewerOverlay(on)], |s| json!(s))
-            }
+            Request::Window(WindowCommand::GuiShow(vidcut_commands::GuiShow { panel, .. })) => self
+                .gui_state_change(
+                    vec![GuiChange::Show(panel)],
+                    vidcut_commands::WindowAnswer::GuiShow,
+                ),
+            Request::Window(WindowCommand::GuiClose { panel }) => self.gui_state_change(
+                vec![GuiChange::Close(panel)],
+                vidcut_commands::WindowAnswer::GuiClose,
+            ),
+            Request::Window(WindowCommand::GuiViewerOverlay { on }) => self.gui_state_change(
+                vec![GuiChange::ViewerOverlay(on)],
+                vidcut_commands::WindowAnswer::GuiViewerOverlay,
+            ),
             Request::Window(WindowCommand::GuiAutomation { tracks, pencil }) => {
                 let resolved: Result<std::collections::BTreeMap<_, _>> = tracks
                     .into_iter()
@@ -1130,21 +1229,26 @@ impl Live {
                     })
                     .collect();
                 match resolved {
-                    Ok(tracks) => {
-                        self.gui_change(vec![GuiChange::Automation(tracks, pencil)], |s| json!(s))
-                    }
+                    Ok(tracks) => self.gui_state_change(
+                        vec![GuiChange::Automation(tracks, pencil)],
+                        vidcut_commands::WindowAnswer::GuiAutomation,
+                    ),
                     Err(e) => Step::Now(Err(e)),
                 }
             }
-            Request::Window(WindowCommand::GuiMixer { vca }) => {
-                self.gui_change(vec![GuiChange::MixerVca(vca)], |s| json!(s))
-            }
+            Request::Window(WindowCommand::GuiMixer { vca }) => self.gui_state_change(
+                vec![GuiChange::MixerVca(vca)],
+                vidcut_commands::WindowAnswer::GuiMixer,
+            ),
             Request::Window(WindowCommand::GuiElasticView { clip }) => {
                 let clip = match clip.map(|c| self.clip_of(&c)).transpose() {
                     Ok(clip) => clip,
                     Err(e) => return Step::Now(Err(e)),
                 };
-                self.gui_change(vec![GuiChange::ElasticView(clip)], |s| json!(s))
+                self.gui_state_change(
+                    vec![GuiChange::ElasticView(clip)],
+                    vidcut_commands::WindowAnswer::GuiElasticView,
+                )
             }
             Request::Window(WindowCommand::GuiPage(vidcut_commands::GuiPage {
                 tracker_height,
@@ -1232,7 +1336,7 @@ impl Live {
                 if let Some(job) = reveal_job {
                     changes.push(GuiChange::RevealJob(job));
                 }
-                self.gui_change(changes, |s| json!(s))
+                self.gui_state_change(changes, vidcut_commands::WindowAnswer::GuiPage)
             }
             Request::Window(WindowCommand::GuiNodes(vidcut_commands::GuiNodes {
                 nodes,
@@ -1252,18 +1356,20 @@ impl Live {
                     .chain(path.map(GuiChange::Path))
                     .chain(path_tool.map(GuiChange::PathTool))
                     .collect();
-                self.gui_change(changes, |s| json!(s))
+                self.gui_state_change(changes, vidcut_commands::WindowAnswer::GuiNodes)
             }
-            Request::Window(WindowCommand::GuiGradeNodes { nodes, current }) => {
-                self.gui_change(vec![GuiChange::GradeNodes(nodes, current)], |s| json!(s))
-            }
+            Request::Window(WindowCommand::GuiGradeNodes { nodes, current }) => self
+                .gui_state_change(
+                    vec![GuiChange::GradeNodes(nodes, current)],
+                    vidcut_commands::WindowAnswer::GuiGradeNodes,
+                ),
             Request::Window(WindowCommand::GuiNodeView { zoom, list, wide }) => {
                 let change = GuiChange::NodeView { zoom, list, wide };
-                self.gui_change(vec![change], |s| json!(s))
+                self.gui_state_change(vec![change], vidcut_commands::WindowAnswer::GuiNodeView)
             }
             Request::Window(WindowCommand::GuiViewers { left, right, shown }) => {
                 let change = GuiChange::Viewers { left, right, shown };
-                self.gui_change(vec![change], |s| json!(s))
+                self.gui_state_change(vec![change], vidcut_commands::WindowAnswer::GuiViewers)
             }
             Request::Window(WindowCommand::GuiGallery(vidcut_commands::GuiGallery {
                 album,
@@ -1281,7 +1387,7 @@ impl Live {
                     album_sort_order,
                     preview_memory,
                 };
-                self.gui_change(vec![change], |s| json!(s))
+                self.gui_state_change(vec![change], vidcut_commands::WindowAnswer::GuiGallery)
             }
             Request::Window(WindowCommand::GuiWipe(vidcut_commands::GuiWipe {
                 on,
@@ -1312,11 +1418,11 @@ impl Live {
                     angle,
                     box_rect,
                 };
-                self.gui_change(vec![change], |s| json!(s))
+                self.gui_state_change(vec![change], vidcut_commands::WindowAnswer::GuiWipe)
             }
             Request::Window(WindowCommand::GuiSplitScreen { on, mode, outline }) => {
                 let change = GuiChange::SplitScreen { on, mode, outline };
-                self.gui_change(vec![change], |s| json!(s))
+                self.gui_state_change(vec![change], vidcut_commands::WindowAnswer::GuiSplitScreen)
             }
             Request::Window(WindowCommand::GuiPageTime { at, fast, speed }) => {
                 if speed.is_some_and(|s| !s.is_finite() || s.abs() > MAX_SPEED) {
@@ -1325,7 +1431,10 @@ impl Live {
                     ))));
                 }
                 let time = PageTime { at, fast, speed };
-                self.gui_change(vec![GuiChange::PageTime(time)], |s| json!(s))
+                self.gui_state_change(
+                    vec![GuiChange::PageTime(time)],
+                    vidcut_commands::WindowAnswer::GuiPageTime,
+                )
             }
             Request::Window(WindowCommand::GuiKeyframes(vidcut_commands::GuiKeyframes {
                 tab_filter,
@@ -1343,10 +1452,10 @@ impl Live {
                     legacy_speed_mode,
                     reset,
                 };
-                self.gui_change(vec![change], |s| json!(s))
+                self.gui_state_change(vec![change], vidcut_commands::WindowAnswer::GuiKeyframes)
             }
             Request::Window(WindowCommand::GuiState {}) => {
-                self.gui_change(Vec::new(), |s| json!(s))
+                self.gui_state_change(Vec::new(), vidcut_commands::WindowAnswer::GuiState)
             }
             Request::Window(WindowCommand::GuiOnly {
                 video_only,
@@ -1356,10 +1465,17 @@ impl Live {
                     self.video_only = video;
                     self.audio_only = audio;
                     self.edit_only_rev = self.edit_only_rev.saturating_add(1);
-                    Step::Now(Ok(answer(json!({
-                        "video_only": video,
-                        "audio_only": audio,
-                    }))))
+                    Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiOnly(
+                                vidcut_commands::GuiOnlyAnswer {
+                                    video_only: video,
+                                    audio_only: audio,
+                                },
+                            ),
+                        ),
+                        ..Response::default()
+                    }))
                 }
                 Err(message) => Step::Now(Err(Error::usage(message))),
             },
@@ -1373,9 +1489,14 @@ impl Live {
                 }
                 match next.checked() {
                     Ok(()) => {
-                        self.source_controls = next;
+                        self.source_controls = next.clone();
                         self.source_controls_rev = self.source_controls_rev.saturating_add(1);
-                        Step::Now(Ok(answer(json!(self.source_controls))))
+                        Step::Now(Ok(Response {
+                            result: vidcut_commands::Answer::Window(
+                                vidcut_commands::WindowAnswer::GuiSourceTracks(next),
+                            ),
+                            ..Response::default()
+                        }))
                     }
                     Err(message) => Step::Now(Err(Error::usage(message))),
                 }
@@ -1388,7 +1509,10 @@ impl Live {
                 else {
                     return Step::Now(Err(Error::not_found(format!("there is no {track}"))));
                 };
-                self.gui_change(vec![GuiChange::Target(id)], |s| json!(s))
+                self.gui_state_change(
+                    vec![GuiChange::Target(id)],
+                    vidcut_commands::WindowAnswer::GuiTarget,
+                )
             }
             Request::Window(WindowCommand::GuiTimeline {
                 options,
@@ -1406,9 +1530,10 @@ impl Live {
                     })
                     .collect();
                 match heights {
-                    Ok(heights) => {
-                        self.gui_change(vec![GuiChange::Timeline(options, heights)], |s| json!(s))
-                    }
+                    Ok(heights) => self.gui_state_change(
+                        vec![GuiChange::Timeline(options, heights)],
+                        vidcut_commands::WindowAnswer::GuiTimeline,
+                    ),
                     Err(e) => Step::Now(Err(e)),
                 }
             }
@@ -1422,7 +1547,7 @@ impl Live {
                     to_tab,
                     source,
                 },
-            )) => self.gui_change(
+            )) => self.gui_state_change(
                 vec![GuiChange::StackedTimelines(StackedTimelinesChange {
                     action,
                     pane,
@@ -1432,11 +1557,12 @@ impl Live {
                     to_tab,
                     source,
                 })],
-                |s| json!(s),
+                vidcut_commands::WindowAnswer::GuiStackedTimelines,
             ),
-            Request::Window(WindowCommand::GuiAudioZoom { seconds }) => {
-                self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
-            }
+            Request::Window(WindowCommand::GuiAudioZoom { seconds }) => self.gui_state_change(
+                vec![GuiChange::AudioZoom(seconds)],
+                vidcut_commands::WindowAnswer::GuiAudioZoom,
+            ),
             Request::Window(WindowCommand::GuiOfflineRef {
                 compare,
                 position,
@@ -1450,7 +1576,7 @@ impl Live {
                     position,
                     invert,
                 };
-                self.gui_change(vec![change], |s| json!(s))
+                self.gui_state_change(vec![change], vidcut_commands::WindowAnswer::GuiOfflineRef)
             }
             Request::Window(WindowCommand::GuiWorkspace {
                 dual_screen,
@@ -1462,7 +1588,10 @@ impl Live {
                     timeline: full_screen_timeline,
                     display: primary_display,
                 };
-                self.gui_change(vec![GuiChange::Workspace(screens)], |s| json!(s))
+                self.gui_state_change(
+                    vec![GuiChange::Workspace(screens)],
+                    vidcut_commands::WindowAnswer::GuiWorkspace,
+                )
             }
             Request::Window(WindowCommand::GuiLayoutLock { locked }) => {
                 let (cur_locked, cur_active, cur_modified) = match self.renderer.gui_state() {
@@ -1471,13 +1600,19 @@ impl Live {
                 };
                 if envelope.dry_run {
                     let next = locked.unwrap_or(!cur_locked);
-                    let mut r = answer(json!({
-                        "locked": next,
-                        "active": cur_active,
-                        "modified": cur_modified,
+                    return Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiLayoutLock(
+                                vidcut_commands::GuiLayoutLockAnswer {
+                                    locked: next,
+                                    active: cur_active,
+                                    modified: cur_modified,
+                                },
+                            ),
+                        ),
+                        dry_run: true,
+                        ..Response::default()
                     }));
-                    r.dry_run = true;
-                    return Step::Now(Ok(r));
                 }
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
@@ -1491,11 +1626,18 @@ impl Live {
                         locked: Some(s.layout_locked),
                         active: None,
                     });
-                    Ok(answer(json!({
-                        "locked": s.layout_locked,
-                        "active": s.active_layout,
-                        "modified": s.layout_modified,
-                    })))
+                    Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiLayoutLock(
+                                vidcut_commands::GuiLayoutLockAnswer {
+                                    locked: s.layout_locked,
+                                    active: s.active_layout,
+                                    modified: s.layout_modified,
+                                },
+                            ),
+                        ),
+                        ..Response::default()
+                    })
                 })
             }
             Request::Window(WindowCommand::GuiLayoutList {}) => {
@@ -1504,12 +1646,19 @@ impl Live {
                     Some(s) => (s.layout_locked, s.active_layout, s.layout_modified),
                     None => (self.layout_locked, self.active_layout.clone(), false),
                 };
-                Step::Now(Ok(answer(json!({
-                    "locked": locked,
-                    "active": active,
-                    "modified": modified,
-                    "layouts": layouts,
-                }))))
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Window(
+                        vidcut_commands::WindowAnswer::GuiLayoutList(
+                            vidcut_commands::GuiLayoutListAnswer {
+                                locked,
+                                active,
+                                modified,
+                                layouts,
+                            },
+                        ),
+                    ),
+                    ..Response::default()
+                }))
             }
             Request::Window(WindowCommand::GuiLayoutSave { name, overwrite }) => {
                 let name = match vidcut_settings::looks::checked_name("layout", &name) {
@@ -1522,13 +1671,19 @@ impl Live {
                             "layout {name:?} already exists"
                         ))));
                     }
-                    let mut r = answer(json!({
-                        "name": name,
-                        "active": name,
-                        "layouts": vidcut_settings::layouts::list(),
+                    return Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiLayoutSave(
+                                vidcut_commands::GuiLayoutSaveAnswer {
+                                    active: name.clone(),
+                                    name,
+                                    layouts: vidcut_settings::layouts::list(),
+                                },
+                            ),
+                        ),
+                        dry_run: true,
+                        ..Response::default()
                     }));
-                    r.dry_run = true;
-                    return Step::Now(Ok(r));
                 }
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
@@ -1550,11 +1705,18 @@ impl Live {
                         locked: None,
                         active: Some(s.active_layout.clone()),
                     });
-                    Ok(answer(json!({
-                        "name": name,
-                        "active": s.active_layout,
-                        "layouts": vidcut_settings::layouts::list(),
-                    })))
+                    Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiLayoutSave(
+                                vidcut_commands::GuiLayoutSaveAnswer {
+                                    name,
+                                    active: s.active_layout,
+                                    layouts: vidcut_settings::layouts::list(),
+                                },
+                            ),
+                        ),
+                        ..Response::default()
+                    })
                 })
             }
             Request::Window(WindowCommand::GuiLayoutLoad { name }) => {
@@ -1571,14 +1733,20 @@ impl Live {
                         Ok(p) => p,
                         Err(e) => return Step::Now(Err(e)),
                     };
-                    let mut r = answer(json!({
-                        "name": name,
-                        "locked": cur_locked,
-                        "active": name,
-                        "page": preset.page,
+                    return Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiLayoutLoad(
+                                vidcut_commands::GuiLayoutLoadAnswer {
+                                    active: name.clone(),
+                                    name,
+                                    locked: cur_locked,
+                                    page: preset.page,
+                                },
+                            ),
+                        ),
+                        dry_run: true,
+                        ..Response::default()
                     }));
-                    r.dry_run = true;
-                    return Step::Now(Ok(r));
                 }
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
@@ -1596,12 +1764,19 @@ impl Live {
                         locked: None,
                         active: Some(s.active_layout.clone()),
                     });
-                    Ok(answer(json!({
-                        "name": name,
-                        "locked": s.layout_locked,
-                        "active": s.active_layout,
-                        "page": s.page,
-                    })))
+                    Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiLayoutLoad(
+                                vidcut_commands::GuiLayoutLoadAnswer {
+                                    name,
+                                    locked: s.layout_locked,
+                                    active: s.active_layout,
+                                    page: s.page,
+                                },
+                            ),
+                        ),
+                        ..Response::default()
+                    })
                 })
             }
             Request::Window(WindowCommand::GuiLayoutDelete { name }) => {
@@ -1620,13 +1795,23 @@ impl Live {
                         .gui_state()
                         .map_or_else(|| self.active_layout.clone(), |s| s.active_layout);
                     let was_active = cur_active.to_lowercase() == name.to_lowercase();
-                    let mut r = answer(json!({
-                        "deleted": name,
-                        "active": if was_active { "" } else { cur_active.as_str() },
-                        "layouts": vidcut_settings::layouts::list(),
+                    return Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiLayoutDelete(
+                                vidcut_commands::GuiLayoutDeleteAnswer {
+                                    deleted: name,
+                                    active: if was_active {
+                                        String::new()
+                                    } else {
+                                        cur_active
+                                    },
+                                    layouts: vidcut_settings::layouts::list(),
+                                },
+                            ),
+                        ),
+                        dry_run: true,
+                        ..Response::default()
                     }));
-                    r.dry_run = true;
-                    return Step::Now(Ok(r));
                 }
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
@@ -1648,11 +1833,18 @@ impl Live {
                         locked: None,
                         active: Some(s.active_layout.clone()),
                     });
-                    Ok(answer(json!({
-                        "deleted": name,
-                        "active": s.active_layout,
-                        "layouts": vidcut_settings::layouts::list(),
-                    })))
+                    Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiLayoutDelete(
+                                vidcut_commands::GuiLayoutDeleteAnswer {
+                                    deleted: name,
+                                    active: s.active_layout,
+                                    layouts: vidcut_settings::layouts::list(),
+                                },
+                            ),
+                        ),
+                        ..Response::default()
+                    })
                 })
             }
             Request::Window(WindowCommand::GuiLayoutReset {}) => {
@@ -1661,13 +1853,19 @@ impl Live {
                     .gui_state()
                     .map_or(self.layout_locked, |s| s.layout_locked);
                 if envelope.dry_run {
-                    let mut r = answer(json!({
-                        "reset": true,
-                        "locked": cur_locked,
-                        "active": "",
+                    return Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiLayoutReset(
+                                vidcut_commands::GuiLayoutResetAnswer {
+                                    reset: true,
+                                    locked: cur_locked,
+                                    active: String::new(),
+                                },
+                            ),
+                        ),
+                        dry_run: true,
+                        ..Response::default()
                     }));
-                    r.dry_run = true;
-                    return Step::Now(Ok(r));
                 }
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
@@ -1681,11 +1879,18 @@ impl Live {
                         locked: None,
                         active: Some(s.active_layout.clone()),
                     });
-                    Ok(answer(json!({
-                        "reset": true,
-                        "locked": s.layout_locked,
-                        "active": s.active_layout,
-                    })))
+                    Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiLayoutReset(
+                                vidcut_commands::GuiLayoutResetAnswer {
+                                    reset: true,
+                                    locked: s.layout_locked,
+                                    active: s.active_layout,
+                                },
+                            ),
+                        ),
+                        ..Response::default()
+                    })
                 })
             }
             Request::Window(WindowCommand::GuiInspectorPin { clip, pinned }) => {
@@ -1763,18 +1968,31 @@ impl Live {
                     },
                 };
                 if envelope.dry_run {
-                    let mut r = answer(json!({
-                        "pinned": target.is_some(),
-                        "clip": target,
+                    return Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiInspectorPin(
+                                vidcut_commands::GuiInspectorPinAnswer {
+                                    pinned: target.is_some(),
+                                    clip: target,
+                                },
+                            ),
+                        ),
+                        dry_run: true,
+                        ..Response::default()
                     }));
-                    r.dry_run = true;
-                    return Step::Now(Ok(r));
                 }
-                self.gui_change(vec![GuiChange::InspectorPin(target)], |s| {
-                    json!({
-                        "pinned": s.pinned_clip.is_some(),
-                        "clip": s.pinned_clip,
-                    })
+                self.gui_change_typed(vec![GuiChange::InspectorPin(target)], |s| {
+                    (
+                        vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiInspectorPin(
+                                vidcut_commands::GuiInspectorPinAnswer {
+                                    pinned: s.pinned_clip.is_some(),
+                                    clip: s.pinned_clip,
+                                },
+                            ),
+                        ),
+                        vidcut_commands::TrackNames::default(),
+                    )
                 })
             }
             Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
@@ -1890,7 +2108,12 @@ impl Live {
             })) => {
                 if close {
                     self.renderer.trim_editor(TrimEditor::Close);
-                    return Step::Now(Ok(answer(Value::Null)));
+                    return Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Window(
+                            vidcut_commands::WindowAnswer::GuiTrimEditor,
+                        ),
+                        ..Response::default()
+                    }));
                 }
                 let open = match self.project.as_ref() {
                     Some(o) => o,
@@ -1940,7 +2163,12 @@ impl Live {
                     side,
                     transition,
                 });
-                Step::Now(Ok(answer(Value::Null)))
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Window(
+                        vidcut_commands::WindowAnswer::GuiTrimEditor,
+                    ),
+                    ..Response::default()
+                }))
             }
             Request::Window(WindowCommand::GuiDynamicTrim(vidcut_commands::GuiDynamicTrim {
                 on,
@@ -1963,11 +2191,17 @@ impl Live {
                     run,
                     step,
                 });
-                Step::Now(Ok(answer(Value::Null)))
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Window(
+                        vidcut_commands::WindowAnswer::GuiDynamicTrim,
+                    ),
+                    ..Response::default()
+                }))
             }
-            Request::Window(WindowCommand::GuiEditTool { tool }) => {
-                self.gui_change(vec![GuiChange::EditTool(tool)], |s| json!(s))
-            }
+            Request::Window(WindowCommand::GuiEditTool { tool }) => self.gui_state_change(
+                vec![GuiChange::EditTool(tool)],
+                vidcut_commands::WindowAnswer::GuiEditTool,
+            ),
             Request::Export(ExportCommand::JobsList {}) => Step::Now(Ok(Response {
                 result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::JobsList(
                     self.jobs.iter().map(JobInfo::report).collect(),
@@ -2483,13 +2717,18 @@ impl Live {
         }
     }
 
-    pub(super) fn shown(&mut self, motion: Option<u64>) -> Step {
+    pub(super) fn shown_as(
+        &mut self,
+        motion: Option<u64>,
+        wrap: fn(Box<vidcut_commands::PlayerStateAnswer>) -> vidcut_commands::WindowAnswer,
+    ) -> Step {
         match motion {
             Some(m) => Step::Wait(Until::Shown {
                 motion: m,
                 at: self.player.target,
+                wrap,
             }),
-            None => Step::Now(Ok(self.state_response())),
+            None => Step::Now(Ok(self.state_response_as(wrap))),
         }
     }
 

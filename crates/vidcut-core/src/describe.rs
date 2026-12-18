@@ -39,7 +39,7 @@ pub(crate) fn describe_at(
         Request::Color(cmd) => describe_color(&d, sheet_id, cmd, request),
         Request::Sound(cmd) => crate::editor::sound::describe(&d, sheet_id, cmd),
         Request::Subtitles(cmd) => crate::editor::subtitles::describe(&d, sheet_id, cmd),
-        Request::Window(cmd) => crate::editor::window::describe(&d, sheet_id, cmd, request),
+        Request::Window(cmd) => crate::editor::window::describe(&d, sheet_id, cmd),
         Request::Export(cmd) => crate::editor::export::describe(&d, sheet_id, cmd),
     }
 }
@@ -1459,7 +1459,7 @@ fn printer_color(color: PrinterColor) -> &'static str {
     }
 }
 
-fn key_param(param: KeyParam) -> String {
+pub(crate) fn key_param(param: KeyParam) -> String {
     match param {
         KeyParam::Effect(e) => serde_str(&e.value).replace('_', " "),
         other => serde_str(&other).replace('_', " "),

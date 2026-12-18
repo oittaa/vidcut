@@ -58,7 +58,7 @@ pub(crate) fn query(
         return res.map(|(a, n)| (Answer::Picture(a), n));
     }
     if let Some(res) = super::window::try_query(request) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Window(a), n));
     }
     let value = (|| -> Result<Value> {
         Ok(match request {

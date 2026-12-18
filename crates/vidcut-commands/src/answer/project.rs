@@ -20,7 +20,7 @@ use vidcut_settings::themes;
 use crate::steps::{Span, Step};
 use crate::{Client, ClipAttribute, PasteKeyTiming, RegisterScope};
 
-use super::{Answer, TrackNames, json_err};
+use super::{Answer, PlayerStateAnswer, TrackNames, json_err, player_state_public_json};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProjectAnswer {
@@ -704,12 +704,7 @@ pub struct ApplyAnswer {
 #[serde(untagged)]
 pub enum ProjectOpenAnswer {
     Created(Box<ProjectCreateAnswer>),
-    State {
-        #[serde(flatten)]
-        state: Value,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        warnings: Vec<String>,
-    },
+    State(Box<PlayerStateAnswer>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -909,7 +904,7 @@ impl ProjectAnswer {
             Self::Create(a) => &a.warnings,
             Self::ProjectOpen(open) => match &**open {
                 ProjectOpenAnswer::Created(a) => &a.warnings,
-                ProjectOpenAnswer::State { warnings, .. } => warnings,
+                ProjectOpenAnswer::State(s) => s.warnings.as_deref().unwrap_or(&[]),
             },
             _ => &[],
         }
@@ -1011,6 +1006,10 @@ impl ProjectAnswer {
                     "redone", &a.redone, a.at, &a.clips, &a.spans, a.playhead, names,
                 ),
                 HistoryGoAnswer::At { at } => json!({ "at": at }),
+            },
+            Self::ProjectOpen(open) => match &**open {
+                ProjectOpenAnswer::State(s) => player_state_public_json(s, names),
+                ProjectOpenAnswer::Created(c) => serde_json::to_value(c).unwrap_or_default(),
             },
             Self::HistoryGet(HistoryGetAnswer::Full(a)) => listing_public_json(a, names),
             Self::Apply(a) => json!({

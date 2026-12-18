@@ -3296,7 +3296,7 @@ pub(crate) fn frame(
     generator: Option<&Generator>,
     width: Option<u32>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<vidcut_commands::FrameRenderAnswer> {
     let fps = p.fps();
     let (piece, (w, h), frame, colors, lut, grade, filter) = match (media, generator) {
         (Some(_), Some(_)) => {
@@ -3396,7 +3396,15 @@ pub(crate) fn frame(
     };
     vidcut_play::export::still::write_png(&piece, fps, sizes, finish, out, decoder.as_ref())
         .map_err(from_av)?;
-    Ok(json!({ "path": out, "frame": frame, "width": w, "height": h }))
+    Ok(vidcut_commands::FrameRenderAnswer {
+        path: out.to_path_buf(),
+        frame,
+        width: w,
+        height: h,
+        viewer: None,
+        renderer: None,
+        layers: None,
+    })
 }
 
 pub(crate) fn still(plan: &RenderPlan, out: &Path) -> Result<()> {
