@@ -1,4 +1,3 @@
-use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -1689,7 +1688,7 @@ impl Live {
                 target,
                 scale,
             })),
-            ..answer(Value::Null)
+            ..Response::default()
         }
     }
 

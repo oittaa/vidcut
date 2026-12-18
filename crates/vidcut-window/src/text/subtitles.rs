@@ -1316,17 +1316,6 @@ impl Workspace {
                             ) => Some(add.cue),
                             _ => None,
                         }),
-                        vidcut_commands::Answer::Json(v) => {
-                            v["results"][0]["cue"].as_str().and_then(|text| {
-                                self.live.snapshot().project().and_then(|p| {
-                                    p.subtitles(sheet_id)
-                                        .iter()
-                                        .flat_map(|t| t.cues.iter())
-                                        .find(|c| c.id.to_string() == text)
-                                        .map(|c| c.id)
-                                })
-                            })
-                        }
                         _ => None,
                     };
                     if let Some(id) = cue {

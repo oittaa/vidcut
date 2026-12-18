@@ -1,5 +1,4 @@
 use crate::env::{AvEnv, Hand};
-use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -588,7 +587,7 @@ impl Live {
             .as_ref()
             .filter(|_| !background)
             .map(|r| r.tx.clone());
-        let mut info = JobInfo::new(id.clone(), job.origin.name(), job_params(&job.request));
+        let mut info = JobInfo::new(id.clone(), job.origin.name(), job.request.clone());
         let timeline = project
             .compound_path
             .is_empty()
@@ -618,7 +617,7 @@ impl Live {
                     result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Start(
                         Box::new(vidcut_commands::ExportStartAnswer::Queued { job: id.clone() }),
                     )),
-                    ..answer(Value::Null)
+                    ..Response::default()
                 }),
             );
         }
@@ -739,7 +738,7 @@ impl Live {
                 job,
                 Ok(Response {
                     result: vidcut_commands::Answer::Export(plan.dry_run_answer()),
-                    ..answer(Value::Null)
+                    ..Response::default()
                 }),
             );
         }
@@ -755,7 +754,7 @@ impl Live {
             let id = format!("j{}", self.next_job);
             self.next_job += 1;
             let cancel = Arc::new(AtomicBool::new(false));
-            let params = serde_json::to_value(&picked.params).unwrap_or_default();
+            let params = Request::Export(ExportCommand::ExportStart(picked.params.clone()));
             let mut info = JobInfo::new(id.clone(), job.origin.name(), params);
             let timeline = picked.project.open_id();
             info.render = Some(picked.job);
@@ -801,7 +800,7 @@ impl Live {
                         },
                     ),
                 ),
-                ..answer(Value::Null)
+                ..Response::default()
             }),
         );
     }
@@ -939,7 +938,7 @@ impl Live {
             id.clone(),
             kind,
             job.origin.name(),
-            job_params(&job.request),
+            job.request.clone(),
             title.clone(),
         );
         self.add_job(info, jobs::JobControl::simple(cancel.clone()));
@@ -1080,7 +1079,7 @@ impl Live {
                 result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Start(
                     Box::new(vidcut_commands::ExportStartAnswer::Job(Box::new(r))),
                 )),
-                ..answer(Value::Null)
+                ..Response::default()
             });
             self.finish(job, r);
         }
@@ -1229,7 +1228,10 @@ impl Live {
         if j.kind == "proxy" {
             self.missing_watch.look_again();
         }
-        let output = j.params["output"].as_str().map(PathBuf::from);
+        let output = match j.params.as_ref() {
+            Request::Export(ExportCommand::ExportStart(p)) => Some(p.output.clone()),
+            _ => None,
+        };
         let rendered = j.render;
         let queued = j.render.map(|job| {
             Request::Export(ExportCommand::RenderEnded {
@@ -1261,16 +1263,11 @@ impl Live {
         match result {
             Ok(r) => {
                 self.notice(format!("{kind} {id} finished"), false);
-                let told = r.result.as_json()["warnings"]
-                    .as_array()
-                    .into_iter()
-                    .flatten();
                 for w in r
                     .result
                     .warning_messages()
                     .iter()
                     .map(String::as_str)
-                    .chain(told.filter_map(Value::as_str))
                     .chain(r.warnings.iter().map(String::as_str))
                 {
                     self.notice(format!("{kind} {id}: {w}"), false);
@@ -1601,7 +1598,6 @@ impl Live {
         if !matches!(job.origin, Origin::Gui { .. }) || job.dry_run {
             return;
         }
-        let v = r.result.as_json();
         let text = match &job.request {
             Request::Edit(EditCommand::EditDetectSceneCuts { .. }) => {
                 let vidcut_commands::Answer::Edit(
@@ -1692,10 +1688,7 @@ impl Live {
                         Some(retimed),
                     )) => (retimed.dropped_clips, retimed.dropped_transitions),
                     vidcut_commands::Answer::Project(_) => return,
-                    _ => (
-                        v["dropped_clips"].as_u64().unwrap_or(0) as usize,
-                        v["dropped_transitions"].as_u64().unwrap_or(0) as usize,
-                    ),
+                    _ => return,
                 };
                 let removed = |n: usize, one: &str| match n {
                     0 => None,
@@ -1812,20 +1805,15 @@ impl Live {
             .iter()
             .filter(|j| j.kind == "proxy" && j.unfinished())
         {
-            match &j.params["media"] {
-                Value::String(id) => {
+            match j.params.as_ref() {
+                Request::Media(MediaCommand::ProxyGenerate {
+                    media: Some(list), ..
+                }) => {
                     ids.extend(
-                        p.media
-                            .iter()
-                            .find(|m| m.id.to_string() == *id)
-                            .map(|m| m.id),
+                        list.to_vec()
+                            .into_iter()
+                            .filter(|id| p.media.iter().any(|m| m.id == *id)),
                     );
-                }
-                Value::Array(list) => {
-                    ids.extend(list.iter().filter_map(|v| {
-                        let s = v.as_str()?;
-                        p.media.iter().find(|m| m.id.to_string() == s).map(|m| m.id)
-                    }));
                 }
                 _ => ids.extend(p.media.iter().map(|m| m.id)),
             }
@@ -1847,11 +1835,4 @@ impl Live {
             });
         });
     }
-}
-
-fn job_params(request: &Request) -> Value {
-    serde_json::to_value(request)
-        .ok()
-        .and_then(|mut v| v.get_mut("params").map(Value::take))
-        .unwrap_or(Value::Null)
 }

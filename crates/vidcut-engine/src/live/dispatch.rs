@@ -1,5 +1,4 @@
 use crate::env::{AvEnv, Handed};
-use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -588,7 +587,7 @@ impl Live {
                                 vidcut_commands::MixerPreviewAnswer { live: false },
                             ),
                         ),
-                        ..answer(Value::Null)
+                        ..Response::default()
                     })),
                     Some(true) => Step::Now(Ok(Response {
                         result: vidcut_commands::Answer::Sound(
@@ -596,7 +595,7 @@ impl Live {
                                 vidcut_commands::MixerPreviewAnswer { live: true },
                             ),
                         ),
-                        ..answer(Value::Null)
+                        ..Response::default()
                     })),
                     Some(false) => match &strip {
                         StripRef::Id(Strip::Bus(id)) => Step::Now(Err(Error::not_found(format!(
@@ -2207,14 +2206,14 @@ impl Live {
                 result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::JobsList(
                     self.jobs.iter().map(JobInfo::report).collect(),
                 )),
-                ..answer(Value::Null)
+                ..Response::default()
             })),
             Request::Export(ExportCommand::JobsGet { job }) => {
                 Step::Now(self.job_report(&job).map(|r| Response {
                     result: vidcut_commands::Answer::Export(
                         vidcut_commands::ExportAnswer::JobsGet(Box::new(r)),
                     ),
-                    ..answer(Value::Null)
+                    ..Response::default()
                 }))
             }
             Request::Export(ExportCommand::JobsCancel { job }) => {
@@ -2228,7 +2227,7 @@ impl Live {
                     result: vidcut_commands::Answer::Export(
                         vidcut_commands::ExportAnswer::JobsCancel(Box::new(r)),
                     ),
-                    ..answer(Value::Null)
+                    ..Response::default()
                 }))
             }
             Request::Export(ExportCommand::JobsPause { job }) => {
@@ -2237,7 +2236,7 @@ impl Live {
                     result: vidcut_commands::Answer::Export(
                         vidcut_commands::ExportAnswer::JobsPause(Box::new(r)),
                     ),
-                    ..answer(Value::Null)
+                    ..Response::default()
                 }))
             }
             Request::Export(ExportCommand::JobsResume { job }) => {
@@ -2246,7 +2245,7 @@ impl Live {
                     result: vidcut_commands::Answer::Export(
                         vidcut_commands::ExportAnswer::JobsResume(Box::new(r)),
                     ),
-                    ..answer(Value::Null)
+                    ..Response::default()
                 }))
             }
             Request::Export(ExportCommand::JobsRewind { job, to }) => {
@@ -2255,7 +2254,7 @@ impl Live {
                     result: vidcut_commands::Answer::Export(
                         vidcut_commands::ExportAnswer::JobsRewind(Box::new(r)),
                     ),
-                    ..answer(Value::Null)
+                    ..Response::default()
                 }))
             }
             Request::Export(ExportCommand::JobsWait { job, .. }) => match self.job_report(&job) {

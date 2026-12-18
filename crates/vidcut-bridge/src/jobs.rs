@@ -1,9 +1,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use serde::Serialize;
-use serde_json::{Value, json};
 use vidcut_base::Error;
+use vidcut_commands::{ExportCommand, Request, Response};
 pub use vidcut_commands::{JobDetails, JobOutput, JobReport, JobState, ProgressReport};
 use vidcut_project::export::Copied;
 use vidcut_project::export::notes::{Progress, Stage};
@@ -16,13 +15,13 @@ pub struct JobPlan {
     pub rewindable: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct JobInfo {
     pub id: String,
     pub kind: &'static str,
     pub title: String,
     pub origin: &'static str,
-    pub params: Value,
+    pub params: Box<Request>,
     pub state: JobState,
     pub outputs: Vec<JobOutput>,
     pub output: usize,
@@ -31,33 +30,23 @@ pub struct JobInfo {
     pub pass: u8,
     pub passes: u8,
     pub measuring: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub stage: Option<Stage>,
     pub progress: f64,
     pub elapsed: f64,
     pub eta: Option<f64>,
     pub started: f64,
     pub finished: Option<f64>,
-    pub result: Option<Value>,
+    pub result: Option<Box<Response>>,
     pub error: Option<Error>,
     pub details: JobDetails,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub render: Option<RenderJobId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub timeline: Option<TimelineId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<(i64, i64)>,
-    #[serde(default)]
     pub rewindable: bool,
-    #[serde(skip)]
     pub project_path: Option<PathBuf>,
-    #[serde(skip)]
     pub clock: Instant,
-    #[serde(skip)]
     paused_since: Option<Instant>,
-    #[serde(skip)]
     paused_total: Duration,
-    #[serde(skip)]
     each: Vec<(i64, i64, Copied)>,
 }
 
@@ -92,13 +81,18 @@ fn now() -> f64 {
 }
 
 impl JobInfo {
-    pub fn new(id: String, origin: &'static str, params: Value) -> Self {
-        let output = params["output"].as_str().unwrap_or_default();
-        let path = std::path::Path::new(output);
+    pub fn new(id: String, origin: &'static str, params: Request) -> Self {
+        let (output, per_clip) = match &params {
+            Request::Export(ExportCommand::ExportStart(p)) => {
+                (p.output.to_string_lossy().into_owned(), p.per_clip)
+            }
+            _ => (String::new(), false),
+        };
+        let path = std::path::Path::new(&output);
         let name = path
             .file_name()
-            .map_or(output.to_string(), |n| n.to_string_lossy().into_owned());
-        let title = if params["per_clip"] == true {
+            .map_or(output.clone(), |n| n.to_string_lossy().into_owned());
+        let title = if per_clip {
             format!("{name}/ (one file per clip)")
         } else {
             name
@@ -108,7 +102,7 @@ impl JobInfo {
             kind: "export",
             title,
             origin,
-            params,
+            params: Box::new(params),
             state: JobState::Running,
             outputs: Vec::new(),
             output: 0,
@@ -142,7 +136,7 @@ impl JobInfo {
         id: String,
         kind: &'static str,
         origin: &'static str,
-        params: Value,
+        params: Request,
         title: String,
     ) -> Self {
         Self {
@@ -276,7 +270,7 @@ impl JobInfo {
                 self.state = JobState::Done;
                 self.frames = self.total;
                 self.progress = 1.0;
-                self.result = Some(r.result_public_json());
+                self.result = Some(Box::new(r.clone()));
             }
             Err(e) => {
                 self.state = if e.code == vidcut_base::ErrorCode::Cancelled {
@@ -296,7 +290,7 @@ impl JobInfo {
             kind: self.kind.to_string(),
             title: self.title.clone(),
             origin: self.origin.to_string(),
-            params: self.params.clone(),
+            params: self.params.params_json(),
             state: self.state,
             outputs: self.outputs.clone(),
             output: self.output,
@@ -311,7 +305,7 @@ impl JobInfo {
             eta: self.eta,
             started: self.started,
             finished: self.finished,
-            result: self.result.clone(),
+            result: self.result.as_deref().map(Response::result_public_json),
             error: self.error.clone(),
             details: self.details.clone(),
             render: self.render,
@@ -319,10 +313,6 @@ impl JobInfo {
             range: self.range,
             rewindable: self.rewindable,
         }
-    }
-
-    pub fn to_json(&self) -> Value {
-        serde_json::to_value(self).unwrap_or_else(|_| json!({ "id": self.id }))
     }
 }
 
@@ -401,9 +391,13 @@ mod tests {
         assert_eq!(d.fps, None);
     }
 
+    fn dummy_request() -> Request {
+        Request::Export(ExportCommand::JobsList {})
+    }
+
     #[test]
     fn a_download_fills_its_share() {
-        let mut j = JobInfo::new("j".into(), "gui", json!({}));
+        let mut j = JobInfo::new("j".into(), "gui", dummy_request());
         j.progressed(
             0,
             Progress::stage(
@@ -418,7 +412,7 @@ mod tests {
 
     #[test]
     fn a_speaker_pass_with_no_count_has_no_share() {
-        let mut j = JobInfo::new("j".into(), "gui", json!({}));
+        let mut j = JobInfo::new("j".into(), "gui", dummy_request());
         j.progressed(
             0,
             Progress::stage(
@@ -433,7 +427,7 @@ mod tests {
 
     #[test]
     fn waiting_for_a_reply_has_no_share() {
-        let mut j = JobInfo::new("j".into(), "gui", json!({}));
+        let mut j = JobInfo::new("j".into(), "gui", dummy_request());
         j.progressed(
             0,
             Progress::stage(Stage::Waiting, 80, 80, std::time::Duration::from_secs(5)),
@@ -443,7 +437,7 @@ mod tests {
 
     #[test]
     fn paused_job_stays_unfinished_and_excludes_pause_from_elapsed() {
-        let mut j = JobInfo::new("j".into(), "gui", json!({}));
+        let mut j = JobInfo::new("j".into(), "gui", dummy_request());
         let t0 = j.clock;
         assert!(j.unfinished());
         j.pause();

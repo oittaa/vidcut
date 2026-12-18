@@ -5427,7 +5427,6 @@ name = "vidcut-bridge"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
  "vidcut-base",
  "vidcut-commands",
  "vidcut-project",

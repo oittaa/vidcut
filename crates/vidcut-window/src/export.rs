@@ -867,10 +867,11 @@ fn approve_pending_reviews(
 }
 
 fn job_paths(j: &JobInfo) -> Option<&Path> {
-    if j.params["per_clip"] == true {
-        j.params["output"].as_str().map(Path::new)
-    } else {
-        j.outputs.first().map(|o| o.path.as_path())
+    match j.params.as_ref() {
+        Request::Export(vidcut_commands::ExportCommand::ExportStart(p)) if p.per_clip => {
+            Some(p.output.as_path())
+        }
+        _ => j.outputs.first().map(|o| o.path.as_path()),
     }
 }
 
@@ -3044,11 +3045,8 @@ pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: i
 }
 
 fn run_again(ui: &mut egui::Ui, j: &JobInfo, send: &impl Fn(Request)) {
-    if let Some(method) = job_method(j)
-        && ui.small_button("Run Again").clicked()
-        && let Ok(env) = Envelope::from_rpc(method, Some(&j.params.to_string()))
-    {
-        send(env.request);
+    if job_method(j).is_some() && ui.small_button("Run Again").clicked() {
+        send((*j.params).clone());
     }
 }
 
@@ -3127,7 +3125,7 @@ fn job_details(ui: &mut egui::Ui, j: &JobInfo, rate: Option<f64>, project: Optio
             ui.ctx().copy_text(super::workspace::vidcut_command(
                 project,
                 method,
-                &command_params(&j.params),
+                &command_params(&j.params.params_json()),
             ));
         }
     });
@@ -3161,8 +3159,9 @@ fn job_warnings(j: &JobInfo) -> Vec<String> {
 
 fn job_lines(j: &JobInfo, field: &str) -> Vec<String> {
     j.result
-        .as_ref()
-        .and_then(|r| r[field].as_array())
+        .as_deref()
+        .map(Response::result_public_json)
+        .and_then(|r| r[field].as_array().cloned())
         .into_iter()
         .flatten()
         .filter_map(|w| w.as_str().map(String::from))
@@ -3234,18 +3233,46 @@ fn speech_of(j: &JobInfo) -> Option<SpeechNote> {
     if let Some(n) = &j.details.speech {
         return Some(n.clone());
     }
-    let r = j.result.as_ref()?;
-    let r = match r["model"].is_string() {
-        true => r,
-        false => r["media"].get(0)?,
-    };
-    Some(SpeechNote {
-        model: r["model"].as_str()?.to_string(),
-        find: serde_json::from_value(r["find"].clone()).unwrap_or_default(),
-        device: r["device"].as_str().map(String::from),
-        language: r["language"].as_str().map(String::from),
-        speakers_by: r["speakers_by"].as_str().map(String::from),
-    })
+    match &j.result.as_deref()?.result {
+        vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaTranscribe(a)) => {
+            let m = a.media.first()?;
+            Some(SpeechNote {
+                model: m.model.clone(),
+                find: m.find,
+                device: Some(m.device.clone()),
+                language: m.language.clone(),
+                speakers_by: m.speakers_by.clone(),
+            })
+        }
+        vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::AnalyzeWords(
+            vidcut_commands::AnalyzeWordsAnswer::Mix(a),
+        )) => Some(SpeechNote {
+            model: a.model.clone(),
+            find: Default::default(),
+            device: Some(a.device.clone()),
+            language: a.language.clone(),
+            speakers_by: None,
+        }),
+        vidcut_commands::Answer::Subtitles(vidcut_commands::SubtitlesAnswer::Transcribe(a)) => {
+            Some(SpeechNote {
+                model: a.model.clone(),
+                find: a.find,
+                device: a.device.clone(),
+                language: a.language.clone(),
+                speakers_by: a.speakers_by.clone(),
+            })
+        }
+        vidcut_commands::Answer::Subtitles(vidcut_commands::SubtitlesAnswer::TimeWords(a)) => {
+            Some(SpeechNote {
+                model: a.model.clone(),
+                find: Default::default(),
+                device: a.device.clone(),
+                language: a.language.clone(),
+                speakers_by: None,
+            })
+        }
+        _ => None,
+    }
 }
 
 fn speakers_name(by: &str) -> &str {
@@ -5094,7 +5121,11 @@ mod tests {
     use crate::bridge::JobInfo;
 
     fn job() -> JobInfo {
-        JobInfo::new("j1".into(), "gui", json!({ "output": "out.mp4" }))
+        let req =
+            vidcut_commands::Envelope::from_rpc("export.start", Some(r#"{"output":"out.mp4"}"#))
+                .unwrap()
+                .request;
+        JobInfo::new("j1".into(), "gui", req)
     }
 
     fn speech(

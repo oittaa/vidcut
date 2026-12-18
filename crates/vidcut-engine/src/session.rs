@@ -405,7 +405,7 @@ pub(crate) fn run_with(
                         path: dir,
                     },
                 )),
-                ..answer(Value::Null)
+                ..Response::default()
             }
         }
         Request::Sound(SoundCommand::DynamicsPresetsSave {
@@ -432,7 +432,7 @@ pub(crate) fn run_with(
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsSave(
                     DynamicsPresetSavedAnswer { preset, path },
                 )),
-                ..answer(Value::Null)
+                ..Response::default()
             }
         }
         Request::Sound(SoundCommand::DynamicsPresetsDelete { name }) => {
@@ -445,7 +445,7 @@ pub(crate) fn run_with(
                         path,
                     },
                 )),
-                ..answer(Value::Null)
+                ..Response::default()
             }
         }
         Request::Media(MediaCommand::VoicesList {}) => {
@@ -869,7 +869,7 @@ pub(crate) fn run_with(
                 };
                 Response {
                     result,
-                    ..answer(Value::Null)
+                    ..Response::default()
                 }
             } else {
                 crate::queue::refuse_existing(&files)?;
@@ -973,7 +973,7 @@ fn render_queue(
     if dry_run {
         return Ok(Response {
             result: Answer::Export(plan.dry_run_answer()),
-            ..answer(Value::Null)
+            ..Response::default()
         });
     }
     plan.refuse(again)?;
@@ -1036,7 +1036,7 @@ fn render_queue(
                     skipped: plan.skipped,
                     notes: Vec::new(),
                 })),
-                ..answer(Value::Null)
+                ..Response::default()
             };
             r.rev = rev;
             noted(&mut r, note);
@@ -1105,16 +1105,6 @@ pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>)
         Answer::Export(ExportAnswer::RenderStart(
             RenderStartAnswer::Rendered { notes, .. } | RenderStartAnswer::Started { notes, .. },
         )) => notes.insert(0, note),
-        Answer::Json(Value::Object(m)) => {
-            if let Ok(v) = serde_json::to_value(note) {
-                match m.get_mut("notes").and_then(Value::as_array_mut) {
-                    Some(notes) => notes.insert(0, v),
-                    None => {
-                        m.insert("notes".into(), json!([v]));
-                    }
-                }
-            }
-        }
         _ => {}
     }
 }
@@ -1172,7 +1162,7 @@ pub(crate) fn render(
                         notes: planned.notes,
                     },
                 )))),
-                ..answer(Value::Null)
+                ..Response::default()
             }
         }
         Request::Export(ExportCommand::ExportStart(params))
@@ -1221,7 +1211,7 @@ pub(crate) fn render(
                 result: Answer::Export(ExportAnswer::Plan(Box::new(ExportPlanAnswer::Media(
                     Box::new(plan),
                 )))),
-                ..answer(Value::Null)
+                ..Response::default()
             }
         }
         Request::Export(ExportCommand::ExportStart(params)) => export_media(
@@ -1237,7 +1227,7 @@ pub(crate) fn render(
             result: Answer::Export(ExportAnswer::RenderList(crate::queue::list_all(
                 project, path,
             ))),
-            ..answer(Value::Null)
+            ..Response::default()
         },
         Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
             at,
@@ -1409,7 +1399,7 @@ pub(crate) fn export_media(
                     notes: written.notes,
                 },
             )))),
-            ..answer(Value::Null)
+            ..Response::default()
         };
         r.rev = p.rev;
         return Ok(r);
@@ -1488,7 +1478,7 @@ pub(crate) fn export_media(
                 subtitles: export::subtitle_files(&subtitles),
             }),
         )))),
-        ..answer(Value::Null)
+        ..Response::default()
     };
     r.rev = rev;
     Ok(r)
@@ -1681,10 +1671,6 @@ pub(crate) fn size(width: Option<u32>, height: Option<u32>) -> Result<Option<(u3
         (None, None) => Ok(None),
         _ => Err(Error::usage("give both width and height, or neither")),
     }
-}
-
-fn answer(result: Value) -> Response {
-    Response::json_result(result)
 }
 
 fn project_answer(result: vidcut_commands::ProjectAnswer) -> Response {

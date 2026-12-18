@@ -1,6 +1,5 @@
 use crate::env::AvEnv;
 use crate::ipc::Instance;
-use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vidcut_base::lru::Lru;
 use vidcut_base::{Error, Result};
-use vidcut_commands::{Envelope, Response, TimecodeDisplay, ViewerFrame, ViewerMode};
+use vidcut_commands::{
+    Envelope, ProgressReport, Response, TimecodeDisplay, ViewerFrame, ViewerMode,
+};
 use vidcut_core::editor::Env;
 use vidcut_project::model::{Format, Marks, MediaId};
 use vidcut_project::sources::Sources;
@@ -49,7 +50,7 @@ impl Engine for Handle {
         envelope: Envelope,
         origin: Origin,
         project: Option<PathBuf>,
-        progress: &mut dyn FnMut(Option<Value>) -> bool,
+        progress: &mut dyn FnMut(Option<ProgressReport>) -> bool,
     ) -> Result<Response> {
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -71,7 +72,7 @@ impl Engine for Handle {
         loop {
             match rx.recv_timeout(CLIENT_POLL) {
                 Ok(ReplyEvent::Progress(r)) => {
-                    if !progress(serde_json::to_value(r).ok()) {
+                    if !progress(Some(r)) {
                         cancel.store(true, Ordering::Relaxed);
                     }
                 }

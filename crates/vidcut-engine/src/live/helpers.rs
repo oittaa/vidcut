@@ -1,5 +1,4 @@
 use crate::env::Handed;
-use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -65,10 +64,6 @@ pub(super) fn proxies_title(project: &Project, request: &Request) -> String {
             .map_or_else(|| id.to_string(), |m| m.name.clone()),
         ids => format!("proxies for {} media", ids.len()),
     }
-}
-
-pub(super) fn answer(result: Value) -> Response {
-    Response::json_result(result)
 }
 
 pub(super) fn job_answer(j: &JobInfo) -> Result<Response> {

@@ -78,19 +78,17 @@ pub enum Answer {
     Subtitles(SubtitlesAnswer),
     Timeline(TimelineAnswer),
     Window(WindowAnswer),
-    Json(Value),
 }
 
 impl Default for Answer {
     fn default() -> Self {
-        Self::Json(Value::Null)
+        Self::Project(ProjectAnswer::Set(None))
     }
 }
 
 impl Answer {
     pub fn is_null(&self) -> bool {
-        matches!(self, Self::Json(Value::Null))
-            || matches!(self, Self::Color(c) if c.is_null())
+        matches!(self, Self::Color(c) if c.is_null())
             || matches!(self, Self::Edit(e) if e.is_null())
             || matches!(self, Self::Export(e) if e.is_null())
             || matches!(self, Self::Media(m) if m.is_null())
@@ -100,28 +98,6 @@ impl Answer {
             || matches!(self, Self::Timeline(t) if t.is_null())
             || matches!(self, Self::Project(p) if p.is_null())
             || matches!(self, Self::Window(w) if w.is_null())
-    }
-
-    pub fn as_json(&self) -> &Value {
-        static NULL: Value = Value::Null;
-        match self {
-            Self::Json(v) => v,
-            _ => &NULL,
-        }
-    }
-
-    pub fn as_json_mut(&mut self) -> Option<&mut Value> {
-        match self {
-            Self::Json(v) => Some(v),
-            _ => None,
-        }
-    }
-
-    pub fn take_json(self) -> Option<Value> {
-        match self {
-            Self::Json(v) => Some(v),
-            _ => None,
-        }
     }
 
     pub fn to_public_json(&self, names: &TrackNames) -> Value {
@@ -136,7 +112,6 @@ impl Answer {
             Self::Subtitles(s) => s.to_public_json(names),
             Self::Timeline(t) => t.to_public_json(names),
             Self::Window(w) => w.to_public_json(names),
-            Self::Json(v) => v.clone(),
         }
     }
 
@@ -152,7 +127,6 @@ impl Answer {
             Self::Subtitles(s) => s.to_ipc_json(),
             Self::Timeline(t) => t.to_ipc_json(),
             Self::Window(w) => w.to_ipc_json(),
-            Self::Json(v) => v.clone(),
         }
     }
 
@@ -255,7 +229,7 @@ impl Answer {
         if window::is_window_method(method) {
             return WindowAnswer::from_ipc_json(method, value).map(Self::Window);
         }
-        Ok(Self::Json(value))
+        Err(Error::internal(format!("unknown method {method}")))
     }
 
     pub fn warning_messages(&self) -> &[String] {
@@ -266,11 +240,7 @@ impl Answer {
             Self::Subtitles(s) => s.warning_messages(),
             Self::Timeline(t) => t.warning_messages(),
             Self::Window(w) => w.warning_messages(),
-            Self::Color(_)
-            | Self::Export(_)
-            | Self::Picture(_)
-            | Self::Sound(_)
-            | Self::Json(_) => &[],
+            Self::Color(_) | Self::Export(_) | Self::Picture(_) | Self::Sound(_) => &[],
         }
     }
 }

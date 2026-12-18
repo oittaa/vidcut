@@ -746,6 +746,28 @@ if [[ -n "$bridge_json" ]]; then
   exit 1
 fi
 
+step "Response.result is typed"
+no_field "Response.result must be typed Answer, not Value" crates/vidcut-commands/src/protocol.rs Response result '(serde_json::)?Value'
+answer_json=$(
+  awk '/^[ \t]*(Json|Value)\(/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }' crates/vidcut-commands/src/answer.rs
+)
+if [[ -n "$answer_json" ]]; then
+  echo "Answer must not hold untyped JSON:" >&2
+  printf '%s\n' "$answer_json" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "no serde_json in vidcut-bridge"
+bridge_serde_json=$(
+  grep -E '^crates/vidcut-bridge/(Cargo\.toml|src/.*\.rs)$' "$tmp_check/all_files" \
+    | LC_ALL=C xargs awk '/serde_json/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }'
+)
+if [[ -n "$bridge_serde_json" ]]; then
+  echo "vidcut-bridge must not use serde_json:" >&2
+  printf '%s\n' "$bridge_serde_json" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "window commands name existing tracks by id"
 track_names=$(
   grep -E '^crates/vidcut-window/src/.*\.rs$' "$tmp_check/rs_files" \

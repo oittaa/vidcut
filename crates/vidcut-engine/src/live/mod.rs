@@ -936,7 +936,7 @@ impl Live {
                         result: vidcut_commands::Answer::Export(
                             vidcut_commands::ExportAnswer::JobsWait(Box::new(r)),
                         ),
-                        ..answer(serde_json::Value::Null)
+                        ..Response::default()
                     }),
                 }),
                 None => None,

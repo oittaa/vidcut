@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use serde_json::Value;
 use vidcut_base::Result;
 use vidcut_commands::{Envelope, Response};
 
@@ -27,7 +26,7 @@ pub trait Engine: Send + Sync {
         command: Envelope,
         origin: Origin,
         project: Option<PathBuf>,
-        progress: &mut dyn FnMut(Option<Value>) -> bool,
+        progress: &mut dyn FnMut(Option<ProgressReport>) -> bool,
     ) -> Result<Response>;
     fn send(&self, command: Envelope);
     fn send_drag(&self, command: Envelope);
