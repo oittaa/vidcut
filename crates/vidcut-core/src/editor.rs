@@ -22,7 +22,7 @@ mod tapes;
 pub(crate) use diff::climb;
 pub use diff::{Chain, moved_to};
 pub use edit::{outcome, preview};
-pub use env::{Env, GeneratedProxy, ProbedMedia, TimelineFile, Unpacked, read_timeline_file};
+pub use env::{Env, GeneratedProxy, ProbedMedia};
 #[cfg(test)]
 pub(crate) use import::open_otio;
 pub use import::project_from_otio;

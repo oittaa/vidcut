@@ -453,7 +453,7 @@ pub trait Env: Sources {
         path: &Path,
         unpack: Option<&Path>,
         write: bool,
-    ) -> Result<TimelineFile> {
+    ) -> Result<vidcut_interop::TimelineFile> {
         let _ = (unpack, write);
         if lookup::timelines::is_otioz(path) {
             return Err(Error::usage(format!(
@@ -461,42 +461,6 @@ pub trait Env: Sources {
                 path.display()
             )));
         }
-        read_timeline_file(path)
+        vidcut_interop::read_timeline_file(path)
     }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct TimelineFile {
-    pub text: String,
-    pub base: PathBuf,
-    pub bundle: Option<Unpacked>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct Unpacked {
-    pub folder: PathBuf,
-    pub files: usize,
-    pub bytes: u64,
-    pub unpacked: bool,
-}
-
-pub fn read_timeline_file(path: &Path) -> Result<TimelineFile> {
-    let (file, base) = if path.is_dir() {
-        (path.join("content.otio"), path.to_path_buf())
-    } else {
-        let base = path.parent().unwrap_or(Path::new("")).to_path_buf();
-        (path.to_path_buf(), base)
-    };
-    let text = std::fs::read_to_string(&file).map_err(|e| {
-        let message = format!("{}: {e}", file.display());
-        match e.kind() {
-            std::io::ErrorKind::NotFound => Error::not_found(message),
-            _ => Error::usage(message),
-        }
-    })?;
-    Ok(TimelineFile {
-        text,
-        base,
-        bundle: None,
-    })
 }
