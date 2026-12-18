@@ -957,14 +957,12 @@ pub fn export_stills(
             .then(|| out_dir.join(format!("{stem}.{}", format.ext())));
         if !dry_run {
             let sidecar = StillSidecar::of_still(s);
-            let bytes = serde_json::to_vec_pretty(&sidecar)
-                .map_err(|e| Error::internal(format!("serializing .drx: {e}")))?;
             if let Some(img) = &image_path {
                 let src_dir = if is_pg { &pg_dir } else { &still_dir };
                 let src_exr = src_dir.join(&s.picture);
                 env.export_still_image(&src_exr, format, display_lut, img)?;
             }
-            env.write_file(&drx_path, &bytes)?;
+            env.write_still_sidecar(&drx_path, &sidecar)?;
         }
         exported.push(json!({
             "still": s.id,
@@ -1142,9 +1140,7 @@ pub fn import_stills(
         let image = g.image.or_else(|| find_sibling_image(env, &g.dir, &g.stem));
         let sidecar = match &drx {
             Some(path) => {
-                let bytes = env.read_file(path)?;
-                let mut sc = StillSidecar::parse(&bytes, p.fps())
-                    .map_err(|e| Error::invalid(format!("{}: {e}", path.display())))?;
+                let mut sc = env.read_still_sidecar(path, p.fps())?;
                 validate_sidecar(&mut sc, path)?;
                 Some(sc)
             }

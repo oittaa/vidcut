@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::analysis::{AudioLevels, Detections, Look, VoiceActivity};
-use crate::model::{Media, Subject};
+use crate::model::{Media, StillSidecar, Subject};
+use crate::time::Rational;
 use vidcut_base::error::{Error, ErrorCode, Result};
 
 pub const STILLS_FOLDER: &str = "stills";
@@ -115,6 +116,20 @@ pub trait Sources {
         let _ = (src_image, output_lut, dest_dir);
         Err(Error::usage(
             "importing still images runs in the vidcut program",
+        ))
+    }
+
+    fn write_still_sidecar(&self, path: &Path, sidecar: &StillSidecar) -> Result<()> {
+        let _ = (path, sidecar);
+        Err(Error::usage(
+            "exporting still sidecars runs in the vidcut program",
+        ))
+    }
+
+    fn read_still_sidecar(&self, path: &Path, fps: Rational) -> Result<StillSidecar> {
+        let _ = (path, fps);
+        Err(Error::usage(
+            "importing still sidecars runs in the vidcut program",
         ))
     }
 }

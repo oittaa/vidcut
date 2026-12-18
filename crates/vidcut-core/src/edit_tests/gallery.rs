@@ -959,7 +959,7 @@ fn gallery_export_drx_creates_parent_dir_and_strips_shared_nodes() {
     }));
     assert_eq!(exp.result["exported"][0]["image"], serde_json::Value::Null);
     let raw = std::fs::read(&nested).unwrap();
-    let sc = vidcut_project::model::StillSidecar::parse(&raw, f.editor.project().fps()).unwrap();
+    let sc = vidcut_interop::still::parse(&raw, f.editor.project().fps()).unwrap();
     assert!(
         sc.grab
             .raw()
