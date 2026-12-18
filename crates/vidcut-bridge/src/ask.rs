@@ -6,7 +6,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use vidcut_project::model::SheetId;
 
-use serde_json::Value;
 use vidcut_base::Result;
 use vidcut_commands::{
     FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request,
@@ -123,8 +122,7 @@ pub struct FontNames {
 pub trait Edits {
     fn preview(&self, p: &mut Project, commands: &[Request]) -> Result<()>;
     fn outcome(&self, p: &Project, command: &Request) -> Result<Project>;
-    fn label(&self, method: &str, params: &Value, p: &Project, sheet_id: &SheetId) -> String;
-    fn label_request(&self, request: &Request, p: &Project, sheet_id: &SheetId) -> String;
+    fn label(&self, request: &Request, p: &Project, sheet_id: &SheetId) -> String;
     fn models_used(&self, p: &Project, sheet_id: &SheetId) -> Models;
     fn models_after(&self, p: &Project, sheet_id: &SheetId, command: &Request) -> Result<Models>;
     fn mask_size(
@@ -307,7 +305,7 @@ pub trait Exports {
         project: Option<&Project>,
         recorded: Option<&[PathBuf]>,
     ) -> (PathBuf, bool);
-    fn command_line(&self, project: &Path, method: &str, params: &Value) -> Option<String>;
+    fn command_line(&self, project: &Path, request: &Request) -> Option<String>;
     fn more_refused(&self, per_clip: bool, settings: &ExportSettings) -> Option<MoreRefused>;
 }
 

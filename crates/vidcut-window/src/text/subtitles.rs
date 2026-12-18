@@ -542,7 +542,7 @@ pub(crate) fn new_cue(
     if commands.len() == 1 {
         return commands.pop().unwrap();
     }
-    let label = bridge::ask().label_request(&commands[0], p, sheet_id);
+    let label = bridge::ask().label(&commands[0], p, sheet_id);
     Request::Project(ProjectCommand::Apply {
         commands,
         label: Some(label),
@@ -1778,7 +1778,7 @@ impl Workspace {
             Edge::Out => set.end = Some(TimeSpec::Frames(at)),
         }
         let first = Request::Subtitles(SubtitlesCommand::SubtitlesSet(set));
-        let label = bridge::ask().label_request(&first, p, sheet_id);
+        let label = bridge::ask().label(&first, p, sheet_id);
         let mut commands = vec![first];
         commands.extend(overwrite_requests(cues, Some(d.cue), was, now));
         d.pending.sent.push(

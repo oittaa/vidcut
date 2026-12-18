@@ -799,12 +799,11 @@ fn overrides(base: &ExportSettings, settings: &ExportSettings) -> Vec<String> {
 }
 
 fn command(project: &Path, p: &ExportParams) -> String {
-    let mut val = serde_json::to_value(p).unwrap_or_default();
-    if let Some(m) = val.as_object_mut() {
-        m.remove("background");
-    }
+    let mut params = p.clone();
+    params.background = false;
+    let request = Request::Export(ExportCommand::ExportStart(params));
     bridge::ask()
-        .command_line(project, "export.start", &val)
+        .command_line(project, &request)
         .unwrap_or_default()
 }
 

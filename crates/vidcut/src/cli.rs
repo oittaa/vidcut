@@ -1740,15 +1740,16 @@ fn value(m: &ArgMatches, p: &Param) -> Result<Option<Value>> {
     })
 }
 
-pub(crate) fn command_line(
-    project: &std::path::Path,
-    method: &str,
-    params: &Value,
-) -> Option<String> {
-    if CUSTOM.contains(&method) {
+pub(crate) fn command_line(project: &std::path::Path, request: &Request) -> Option<String> {
+    let method = request.method();
+    if CUSTOM.contains(&method.as_str()) {
         return None;
     }
-    let m = self::method(method)?;
+    let m = self::method(&method)?;
+    let params = serde_json::to_value(request)
+        .ok()
+        .and_then(|mut v| v.as_object_mut()?.remove("params"))
+        .unwrap_or(Value::Null);
     let mut words: Vec<String> = vec!["vidcut".into(), "-p".into(), project.display().to_string()];
     words.extend(m.name.split('.').map(cli_name));
     let mut flags = Vec::new();

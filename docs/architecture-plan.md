@@ -272,7 +272,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 8 | Settings, helpers and system leave the data model | no | done |
 | | **Commands and editing** | | |
 | 9 | The engine reads and keeps commands without JSON | yes | done |
-| 10 | The window sends commands without JSON | yes | open |
+| 10 | The window sends commands without JSON | yes | done |
 | 11 | One interop edge | no | open |
 | 12 | Typed transitions, and closed data from other editors | yes | open |
 | 13 | Each command has one home and a typed answer | no | open |
@@ -513,11 +513,11 @@ Checked by:
 
 Today the window builds JSON in 2,330 places in 131 files. Each page or group of panels is a PR of its own. Until the last of these PRs, the bridge takes both typed commands and JSON.
 
-- [ ] The window builds each command as typed data, and the engine uses it as it is.
-- [ ] Command fields for tracks, subtitle tracks, timelines and compound clips hold either an id or a name. The window always sends ids, which the engine uses directly. Only names are looked up. A track that does not exist yet still uses its slot.
-- [ ] Real track and subtitle track ids stay everywhere, including in saved undo history. In JSON they look like `"tr5"` and `"st2"`, alongside names like `"V1"` and `"S1"`. Copy as Command and `history.get` show ids; labels, errors and answers still show names.
-- [ ] The bridge no longer takes a command name and JSON.
-- [ ] The checks that run while a command is read from JSON, such as too large numbers, also cover typed commands where they are needed.
+- [x] The window builds each command as typed data, and the engine uses it as it is.
+- [x] Command fields for tracks, subtitle tracks, timelines and compound clips hold either an id or a name. The window always sends ids, which the engine uses directly. Only names are looked up. A track that does not exist yet still uses its slot.
+- [x] Real track and subtitle track ids stay everywhere, including in saved undo history. In JSON they look like `"tr5"` and `"st2"`, alongside names like `"V1"` and `"S1"`. Copy as Command and `history.get` show ids; labels, errors and answers still show names.
+- [x] The bridge no longer takes a command name and JSON.
+- [x] The checks that run while a command is read from JSON, such as too large numbers, also cover typed commands where they are needed.
 
 Checked by:
 

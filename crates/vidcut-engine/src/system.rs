@@ -2,10 +2,11 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use serde_json::{Value, json};
+use vidcut_commands::Request;
 
 pub struct Program {
     pub build: &'static str,
-    pub command_line: fn(&Path, &str, &Value) -> Option<String>,
+    pub command_line: fn(&Path, &Request) -> Option<String>,
 }
 
 static PROGRAM: OnceLock<Program> = OnceLock::new();
@@ -18,8 +19,8 @@ pub fn build() -> &'static str {
     PROGRAM.get().map_or(env!("CARGO_PKG_VERSION"), |p| p.build)
 }
 
-pub(crate) fn command_line(project: &Path, method: &str, params: &Value) -> Option<String> {
-    (PROGRAM.get()?.command_line)(project, method, params)
+pub(crate) fn command_line(project: &Path, request: &Request) -> Option<String> {
+    (PROGRAM.get()?.command_line)(project, request)
 }
 
 pub fn version() -> String {

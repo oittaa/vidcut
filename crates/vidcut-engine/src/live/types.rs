@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
 use serde_json::Value;
-use vidcut_base::{Error, Result};
+use vidcut_base::Result;
 use vidcut_bridge::{JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
 use vidcut_commands::{Envelope, Request, Response};
 use vidcut_plan::render::ducking::Unmeasured;
@@ -147,13 +147,6 @@ pub(crate) enum Msg {
         rendered_clips: Vec<ClipId>,
     },
     Preview(Preview),
-    Rejected {
-        started: std::time::Instant,
-        method: String,
-        origin: Origin,
-        reply: Option<Reply>,
-        error: Error,
-    },
     RenderCache(render_cache::Event),
     Shutdown,
 }
