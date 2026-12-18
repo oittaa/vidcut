@@ -1,13 +1,41 @@
 use serde_json::Value;
 
-use vidcut_commands::Response;
+use vidcut_commands::{Answer, Changes, Response};
+
+mod subtitles;
+
+struct Legacy<'a> {
+    rev: u64,
+    changes: &'a Changes,
+    result: &'a Value,
+    dry_run: bool,
+    warnings: &'a [String],
+}
 
 pub fn print(method: &str, r: &Response, json: bool) {
     if json {
-        println!("{}", serde_json::to_string_pretty(r).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&r.to_public_json()).unwrap_or_default()
+        );
         return;
     }
-    for w in &r.warnings {
+    if let Answer::Subtitles(sub) = &r.result {
+        subtitles::print(r, sub);
+        return;
+    }
+    let legacy = Legacy {
+        rev: r.rev,
+        changes: &r.changes,
+        result: r.result.as_json(),
+        dry_run: r.dry_run,
+        warnings: &r.warnings,
+    };
+    print_legacy(method, &legacy);
+}
+
+fn print_legacy(method: &str, r: &Legacy<'_>) {
+    for w in r.warnings {
         eprintln!("vidcut: warning: {w}");
     }
     let notes = r.result["notes"].as_array().into_iter().flatten();
@@ -112,7 +140,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
             println!("  on       {track}");
         }
         if method == "project.set" {
-            removed_at_new_rate(&r.result);
+            removed_at_new_rate(r.result);
         }
         if method == "motion.add" {
             println!(
@@ -122,7 +150,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
             );
         }
         if method == "motion.find" {
-            found_paths(&r.result);
+            found_paths(r.result);
         }
         if method == "grade.add" {
             println!("  node     {}", r.result["node"]);
@@ -204,7 +232,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
                 "{verb} {}",
                 r.result["project"].as_str().unwrap_or_default()
             );
-            warnings(&r.result);
+            warnings(r.result);
         }
         "track.list" => {
             for t in r.result.as_array().into_iter().flatten() {
@@ -311,7 +339,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
         }
         "timeline.open" | "timeline.rename" | "timeline.set" => {
             println!("ok {method} (rev {})", r.rev);
-            removed_at_new_rate(&r.result);
+            removed_at_new_rate(r.result);
         }
         "compound.open" | "compound.close" => {
             let names: Vec<&str> = r.result["path"]
@@ -424,10 +452,10 @@ pub fn print(method: &str, r: &Response, json: bool) {
                     size(b["bytes"].as_u64().unwrap_or(0))
                 );
             }
-            warnings(&r.result);
+            warnings(r.result);
         }
         "export.start" if r.result.get("id").is_some() => {
-            println!("{}", job_line(&r.result));
+            println!("{}", job_line(r.result));
         }
         "export.start" => {
             for o in r.result["outputs"].as_array().into_iter().flatten() {
@@ -718,7 +746,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
                 println!("  {}", key_line(s));
             }
             println!();
-            println!("{}", set_line(&r.result));
+            println!("{}", set_line(r.result));
         }
         "keys.set" | "keys.reset" | "keys.use" => {
             let changed = r.result["changed_keys"]
@@ -730,7 +758,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
             for s in changed {
                 println!("{}", key_line(s));
             }
-            println!("{}", set_line(&r.result));
+            println!("{}", set_line(r.result));
         }
         "keys.sets" => {
             for s in r.result["sets"].as_array().into_iter().flatten() {
@@ -747,7 +775,7 @@ pub fn print(method: &str, r: &Response, json: bool) {
                     f["why"].as_str().unwrap_or_default()
                 );
             }
-            println!("{}", set_line(&r.result));
+            println!("{}", set_line(r.result));
         }
         "keys.save" => println!(
             "saved key set {} ({})",
@@ -1265,102 +1293,6 @@ pub fn print(method: &str, r: &Response, json: bool) {
                 println!("  {}f–{}f", part["start"], part["end"]);
             }
         }
-        "subtitles.transcribe" => {
-            let v = &r.result;
-            for w in v["warnings"].as_array().into_iter().flatten() {
-                eprintln!("vidcut: warning: {}", w.as_str().unwrap_or_default());
-            }
-            let cues = v["cues"].as_array().map_or(0, Vec::len);
-            let verb = if r.dry_run { "would add" } else { "added" };
-            match v["track"].as_str() {
-                Some(track) => println!("{verb} {cues} cue(s) on {track} (rev {})", r.rev),
-                None => println!("no speech found (rev {})", r.rev),
-            }
-            let timing = match v["timing"].as_str() {
-                Some("words") => "its words",
-                Some("phrases") => "its phrases",
-                _ => "the pauses",
-            };
-            println!(
-                "  {} on {}, language {}{}, timed by {timing}, {} piece(s) of up to {:.0} s",
-                v["model"].as_str().unwrap_or_default(),
-                v["device"].as_str().unwrap_or_default(),
-                v["language"].as_str().unwrap_or("not told"),
-                speakers_by(v),
-                v["pieces"],
-                v["longest_piece"].as_f64().unwrap_or_default()
-            );
-        }
-        "subtitles.time_words" => {
-            let v = &r.result;
-            for w in v["warnings"].as_array().into_iter().flatten() {
-                eprintln!("vidcut: warning: {}", w.as_str().unwrap_or_default());
-            }
-            println!(
-                "timed {} cue(s) on {}: {} of {} word(s) matched the speech (rev {})",
-                v["cues"],
-                v["track"].as_str().unwrap_or_default(),
-                v["matched"],
-                v["words"],
-                r.rev
-            );
-            if let Some(u) = v["unmatched"].as_array().filter(|u| !u.is_empty()) {
-                let ids: Vec<&str> = u.iter().filter_map(Value::as_str).collect();
-                println!("  no word heard, spread: {}", ids.join(", "));
-            }
-        }
-        "subtitles.retime" => {
-            let v = &r.result;
-            for w in v["warnings"].as_array().into_iter().flatten() {
-                eprintln!("vidcut: warning: {}", w.as_str().unwrap_or_default());
-            }
-            let verb = if r.dry_run { "would move" } else { "moved" };
-            println!(
-                "{verb} {} of {} cue(s) on {}: {} (rev {})",
-                v["moved"],
-                v["cues"],
-                v["track"].as_str().unwrap_or_default(),
-                retime_correction(&v["correction"]),
-                r.rev
-            );
-            let s = &v["speech"];
-            if s.is_object() {
-                println!(
-                    "  speech: {}, scoring {} against {} at {}: {} times as high, {} needed",
-                    retime_secs(&s["offset"]),
-                    s["peak"],
-                    s["rival"],
-                    retime_secs(&s["rival_offset"]),
-                    s["clarity"]
-                        .as_f64()
-                        .map_or("far".into(), |c| format!("{c:.2}")),
-                    s["needed"]
-                );
-            }
-            let w = &v["words"];
-            if w.is_object() {
-                let matched = w["matched"].as_u64().unwrap_or(0);
-                println!(
-                    "  words: {matched} of {} cue(s) matched, heard by {} on {}, language {}",
-                    v["cues"],
-                    w["model"].as_str().unwrap_or_default(),
-                    w["device"].as_str().unwrap_or_default(),
-                    w["language"].as_str().unwrap_or("not told")
-                );
-                if w["speech_errors"].is_object() {
-                    println!(
-                        "  after the speech's offset: {}",
-                        retime_errors(&w["speech_errors"])
-                    );
-                }
-                if v["correction"]["errors"].is_object() {
-                    println!(
-                        "  after the correction: {}",
-                        retime_errors(&v["correction"]["errors"])
-                    );
-                }
-            }
-        }
         "proxy.remove" => {
             let cleared = r.result["cleared"].as_array().cloned().unwrap_or_default();
             let ids: Vec<&str> = cleared.iter().filter_map(|v| v.as_str()).collect();
@@ -1376,10 +1308,10 @@ pub fn print(method: &str, r: &Response, json: bool) {
                 r.rev
             );
         }
-        "timeline.get" => timeline(&r.result),
-        "media.list" => media_list(&r.result),
-        "media.details" => media_details(&r.result),
-        "project.summary" => summary(&r.result),
+        "timeline.get" => timeline(r.result),
+        "media.list" => media_list(r.result),
+        "media.details" => media_details(r.result),
+        "project.summary" => summary(r.result),
         "timeline.at" => {
             println!(
                 "{} ({})",
@@ -1746,7 +1678,7 @@ fn loudness_line(v: &Value) -> String {
     )
 }
 
-fn live(method: &str, r: &Response) -> Option<()> {
+fn live(method: &str, r: &Legacy<'_>) -> Option<()> {
     let v = &r.result;
     match method {
         "player.state"
@@ -2237,47 +2169,6 @@ fn speakers_by(v: &Value) -> String {
 fn clock(secs: f64) -> String {
     let s = secs.max(0.0).round() as u64;
     format!("{}:{:02}", s / 60, s % 60)
-}
-
-fn retime_secs(v: &Value) -> String {
-    format!("{:+.2} s", v.as_f64().unwrap_or_default())
-}
-
-fn retime_errors(e: &Value) -> String {
-    format!(
-        "median {:.2} s, 90% within {:.2} s, {:.1}% within 0.5 s",
-        e["median"].as_f64().unwrap_or_default(),
-        e["p90"].as_f64().unwrap_or_default(),
-        e["within"].as_f64().unwrap_or_default() * 100.0
-    )
-}
-
-fn retime_correction(c: &Value) -> String {
-    let speed = match (c["speed"].as_f64(), c["ratio"].as_str()) {
-        (Some(s), Some(r)) if s != 1.0 => format!(" at {r} the speed (×{s:.5})"),
-        (Some(s), None) if s != 1.0 => format!(" at ×{s:.5} the speed"),
-        _ => String::new(),
-    };
-    let sections = c["sections"].as_array().cloned().unwrap_or_default();
-    let base = match sections.as_slice() {
-        [one] => format!("{}{speed}", retime_secs(&one["offset"])),
-        many => format!(
-            "{} sections{speed}: {}",
-            many.len(),
-            many.iter()
-                .map(|s| format!(
-                    "{} from {}",
-                    retime_secs(&s["offset"]),
-                    clock(s["from"].as_f64().unwrap_or_default())
-                ))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    };
-    match c["snapped"].as_u64().unwrap_or(0) {
-        0 => base,
-        n => format!("{n} cue(s) to their words, the others {base}"),
-    }
 }
 
 fn job_line(j: &Value) -> String {

@@ -75,7 +75,7 @@ pub(crate) enum Msg {
     },
     TaskDone {
         job: Job,
-        result: Result<Response>,
+        result: Box<Result<Response>>,
     },
     Made {
         job: Job,

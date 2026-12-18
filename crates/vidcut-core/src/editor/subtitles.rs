@@ -1,17 +1,21 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
-
-use crate::describe::{Words, fallback, file_name, quoted, set};
+use crate::describe::{Words, file_name, quoted, set};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    CueRef, Request, SubtitleTrackRef, SubtitlesAdd, SubtitlesCommand, SubtitlesExport,
-    SubtitlesImport, SubtitlesRetime, SubtitlesSet, SubtitlesTimeWords, SubtitlesTranscribe,
+    CueAnswer, CueOnTrack, CueRef, CuesAnswer, ListedCue, RetimeCorrection, RetimeErrors,
+    RetimeLevel, RetimePlan, RetimeSection, RetimeSpeech, RetimeWords, SubtitleTrackList,
+    SubtitleTrackRef, SubtitlesAdd, SubtitlesAnswer, SubtitlesCommand, SubtitlesExport,
+    SubtitlesExportAnswer, SubtitlesImport, SubtitlesImportAnswer, SubtitlesRetime,
+    SubtitlesRetimeAnswer, SubtitlesSet, SubtitlesTimeWords, SubtitlesTimeWordsAnswer,
+    SubtitlesTranscribe, SubtitlesTranscribeAnswer, TrackNames,
 };
 use vidcut_edit::ops;
 use vidcut_project::lookup;
-use vidcut_project::model::{CueId, Project, SheetId, SubtitleStyle, SubtitleTrack};
+use vidcut_project::model::{
+    CueId, Project, SheetId, SubtitleSlot, SubtitleStyle, SubtitleTrack, SubtitleTrackId, TrackId,
+};
 use vidcut_project::retime;
 use vidcut_project::speech::HearFrom;
 use vidcut_project::time::{RangeSpec, TimeSpec};
@@ -21,14 +25,33 @@ use super::Env;
 use super::resolve::*;
 use super::speech::*;
 
+fn note_subtitle(
+    names: &mut TrackNames,
+    p: &Project,
+    sheet_id: &SheetId,
+    ti: usize,
+) -> SubtitleTrackId {
+    let id = p.subtitles(sheet_id)[ti].id;
+    names.subtitles.insert(id, SubtitleTrack::place(ti));
+    id
+}
+
+fn note_heard(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, heard: &[TrackId]) {
+    for &id in heard {
+        if let Some(t) = p.tracks(sheet_id).by_id(id) {
+            names.tracks.insert(id, t.place());
+        }
+    }
+}
+
 pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
-    request: &Request,
+    request: &vidcut_commands::Request,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Option<Result<Value>> {
-    let Request::Subtitles(cmd) = request else {
+) -> Option<Result<(SubtitlesAnswer, TrackNames)>> {
+    let vidcut_commands::Request::Subtitles(cmd) = request else {
         return None;
     };
     Some(match cmd {
@@ -76,12 +99,12 @@ pub(super) fn try_edit(
 pub(super) fn try_query(
     p: &Project,
     sheet_id: &SheetId,
-    request: &Request,
+    request: &vidcut_commands::Request,
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<Value>> {
-    let Request::Subtitles(cmd) = request else {
+) -> Option<Result<(SubtitlesAnswer, TrackNames)>> {
+    let vidcut_commands::Request::Subtitles(cmd) = request else {
         return None;
     };
     Some(match cmd {
@@ -101,8 +124,7 @@ fn list(
     track: Option<&SubtitleTrackRef>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
-    let tc = |f: i64| p.timecode(f);
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let (a, b) = match range {
         Some(r) => ctx(p, sheet_id, playhead).range(r)?,
         None => (0, i64::MAX),
@@ -111,30 +133,32 @@ fn list(
         Some(id) => vec![resolve_subtitle_index(p, sheet_id, id)?],
         None => (0..p.subtitles(sheet_id).len()).collect(),
     };
-    Ok(json!(
-        tracks
-            .into_iter()
-            .map(|at| (at, &p.subtitles(sheet_id)[at]))
-            .map(|(at, t)| json!({
-                "track": SubtitleTrack::place(at),
-                "name": t.display_name(at),
-                "language": t.language,
-                "shown": t.shown,
-                "locked": t.locked,
-                "cues": t.cues
-                    .iter()
-                    .filter(|c| c.start < b && c.end() > a)
-                    .map(|c| {
-                        let mut v = serde_json::to_value(c).unwrap_or_default();
-                        v["end"] = json!(c.end());
-                        v["start_tc"] = json!(tc(c.start));
-                        v["end_tc"] = json!(tc(c.end()));
-                        v
-                    })
-                    .collect::<Vec<_>>(),
-            }))
-            .collect::<Vec<_>>()
-    ))
+    let mut names = TrackNames::default();
+    let mut out = Vec::with_capacity(tracks.len());
+    for at in tracks {
+        let t = &p.subtitles(sheet_id)[at];
+        let id = note_subtitle(&mut names, p, sheet_id, at);
+        let cues = t
+            .cues
+            .iter()
+            .filter(|c| c.start < b && c.end() > a)
+            .map(|c| ListedCue {
+                end: c.end(),
+                start_tc: p.timecode(c.start),
+                end_tc: p.timecode(c.end()),
+                cue: c.clone(),
+            })
+            .collect();
+        out.push(SubtitleTrackList {
+            track: id,
+            name: t.display_name(at),
+            language: t.language.clone(),
+            shown: t.shown,
+            locked: t.locked,
+            cues,
+        });
+    }
+    Ok((SubtitlesAnswer::List(out), names))
 }
 
 fn add(
@@ -142,7 +166,7 @@ fn add(
     sheet_id: &SheetId,
     params: &SubtitlesAdd,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesAdd {
         text,
         at,
@@ -192,7 +216,9 @@ fn add(
         words.clone().unwrap_or_default(),
     )?;
     ops::subtitles::set_who(p, sheet_id, id, speaker.as_deref(), color.as_deref())?;
-    Ok(json!({ "cue": id, "track": SubtitleTrack::place(ti) }))
+    let mut names = TrackNames::default();
+    let track = note_subtitle(&mut names, p, sheet_id, ti);
+    Ok((SubtitlesAnswer::Add(CueOnTrack { cue: id, track }), names))
 }
 
 fn set(
@@ -201,7 +227,7 @@ fn set(
     params: &SubtitlesSet,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesSet {
         cue,
         text,
@@ -239,7 +265,7 @@ fn set(
     if let Some(style) = style {
         ops::subtitles::set_style(p, sheet_id, id, style.clone())?;
     }
-    Ok(Value::Null)
+    Ok((SubtitlesAnswer::Set, TrackNames::default()))
 }
 
 fn set_word(
@@ -249,10 +275,10 @@ fn set_word(
     word: usize,
     style: &SubtitleStyle,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let id = resolve_cue(p, sheet_id, cue, playhead)?;
     ops::subtitles::set_word_style(p, sheet_id, id, word, style.clone())?;
-    Ok(Value::Null)
+    Ok((SubtitlesAnswer::SetWord, TrackNames::default()))
 }
 
 fn match_speaker(
@@ -260,9 +286,13 @@ fn match_speaker(
     sheet_id: &SheetId,
     cue: &CueRef,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let id = resolve_cue(p, sheet_id, cue, playhead)?;
-    Ok(json!({ "cues": ops::subtitles::match_speaker(p, sheet_id, id)? }))
+    let cues = ops::subtitles::match_speaker(p, sheet_id, id)?;
+    Ok((
+        SubtitlesAnswer::MatchSpeaker(CuesAnswer { cues }),
+        TrackNames::default(),
+    ))
 }
 
 fn move_cues(
@@ -273,7 +303,7 @@ fn move_cues(
     to: Option<&TimeSpec>,
     track: Option<&SubtitleTrackRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let ids = resolve_cues(p, sheet_id, cues, playhead)?;
     let by = by.map(|d| length(p, sheet_id, d)).transpose()?;
     let to = to.map(|t| resolve(p, sheet_id, t, playhead)).transpose()?;
@@ -281,7 +311,7 @@ fn move_cues(
         .map(|t| resolve_subtitle_track(p, sheet_id, t))
         .transpose()?;
     ops::subtitles::move_cues(p, sheet_id, &ids, by, to, dest)?;
-    Ok(Value::Null)
+    Ok((SubtitlesAnswer::Move, TrackNames::default()))
 }
 
 fn remove(
@@ -289,10 +319,10 @@ fn remove(
     sheet_id: &SheetId,
     cues: &[CueRef],
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let ids = resolve_cues(p, sheet_id, cues, playhead)?;
     ops::subtitles::remove_cues(p, sheet_id, &ids)?;
-    Ok(Value::Null)
+    Ok((SubtitlesAnswer::Remove, TrackNames::default()))
 }
 
 fn split(
@@ -301,13 +331,17 @@ fn split(
     cue: &CueRef,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let id = resolve_cue(p, sheet_id, cue, playhead)?;
     let at = match at {
         Some(t) => resolve(p, sheet_id, t, playhead)?,
         None => need(playhead, "at")?,
     };
-    Ok(json!({ "cue": ops::subtitles::split_cue(p, sheet_id, id, at)? }))
+    let cue = ops::subtitles::split_cue(p, sheet_id, id, at)?;
+    Ok((
+        SubtitlesAnswer::Split(CueAnswer { cue }),
+        TrackNames::default(),
+    ))
 }
 
 fn join(
@@ -315,9 +349,13 @@ fn join(
     sheet_id: &SheetId,
     cues: &[CueRef],
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let ids = resolve_cues(p, sheet_id, cues, playhead)?;
-    Ok(json!({ "cue": ops::subtitles::join_cues(p, sheet_id, &ids)? }))
+    let cue = ops::subtitles::join_cues(p, sheet_id, &ids)?;
+    Ok((
+        SubtitlesAnswer::Join(CueAnswer { cue }),
+        TrackNames::default(),
+    ))
 }
 
 fn import(
@@ -326,7 +364,7 @@ fn import(
     params: &SubtitlesImport,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesImport {
         path,
         media,
@@ -364,25 +402,31 @@ fn import(
             placed.before_start
         ));
     }
+    let mut names = TrackNames::default();
+    let track_id = placed
+        .track
+        .as_deref()
+        .and_then(|s| SubtitleSlot::parse(s).ok())
+        .and_then(|s| p.subtitles(sheet_id).get(s.index()).map(|_| s.index()))
+        .map(|ti| note_subtitle(&mut names, p, sheet_id, ti));
     let fps = p.fps().as_f64();
-    let mut v = json!({
-        "track": placed.track,
-        "cues": placed.cues,
-        "placed": placed.placed,
-        "format": format,
-        "encoding": encoding.name(),
-        "time_base": placed.time_base,
-        "time_base_why": placed.why,
-        "moved_by": format!("{:+.3}s", 0.0 - placed.offset as f64 / fps),
-        "moved_by_frames": -placed.offset,
-        "warnings": warnings,
-    });
-    if at.is_none()
-        && let Some(end) = placed.end
-    {
-        v["playhead"] = json!(end);
-    }
-    Ok(v)
+    let playhead = at.is_none().then_some(placed.end).flatten();
+    Ok((
+        SubtitlesAnswer::Import(Box::new(SubtitlesImportAnswer {
+            track: track_id,
+            cues: placed.cues,
+            placed: placed.placed.to_string(),
+            format,
+            encoding: encoding.name().to_string(),
+            time_base: placed.time_base,
+            time_base_why: placed.why,
+            moved_by: format!("{:+.3}s", 0.0 - placed.offset as f64 / fps),
+            moved_by_frames: -placed.offset,
+            warnings,
+            playhead,
+        })),
+        names,
+    ))
 }
 
 fn export(
@@ -392,7 +436,7 @@ fn export(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesExport {
         out,
         track,
@@ -439,12 +483,22 @@ fn export(
     if !dry_run {
         env.write_file(out, written.text.as_bytes())?;
     }
-    let track = SubtitleTrack::place(ti);
-    let mut answer = json!({ "path": out, "track": track, "format": format, "cues": cues.len() });
-    if !written.warnings.is_empty() {
-        answer["warnings"] = json!(written.warnings);
-    }
-    Ok(answer)
+    let mut names = TrackNames::default();
+    let track = note_subtitle(&mut names, p, sheet_id, ti);
+    Ok((
+        SubtitlesAnswer::Export(SubtitlesExportAnswer {
+            path: out.clone(),
+            track,
+            format,
+            cues: cues.len(),
+            warnings: written.warnings,
+        }),
+        names,
+    ))
+}
+
+fn device_opt(device: &str) -> Option<String> {
+    (!device.is_empty()).then(|| device.to_string())
 }
 
 fn transcribe(
@@ -453,7 +507,7 @@ fn transcribe(
     params: &SubtitlesTranscribe,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesTranscribe {
         range,
         tracks,
@@ -512,7 +566,7 @@ fn transcribe(
             if asked.speakers {
                 p.speakers = sp;
             }
-            (Arc::new(s), json!(media), people)
+            (Arc::new(s), Some(media), people)
         }
         HearFrom::Mix => {
             upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
@@ -580,7 +634,7 @@ fn transcribe(
                 }
                 None => Vec::new(),
             };
-            (s, Value::Null, people)
+            (s, None, people)
         }
     };
     let made = transcript::cues(
@@ -595,6 +649,7 @@ fn transcribe(
     let mut warnings = speech.warnings.clone();
     let made: Vec<_> = made.into_iter().filter(|m| a + m.start < b).collect();
     let mut ids = Vec::new();
+    let mut names = TrackNames::default();
     let mut on = None;
     if made.is_empty() {
         warnings.push("no speech found".into());
@@ -633,29 +688,31 @@ fn transcribe(
             ops::subtitles::set_who(p, sheet_id, id, who.map(String::as_str), None)?;
             ids.push(id);
         }
-        on = Some(SubtitleTrack::place(ti));
+        on = Some(note_subtitle(&mut names, p, sheet_id, ti));
     }
-    let mut v = json!({
-        "track": on,
-        "cues": ids,
-        "from": a, "to": b,
-        "heard": sounding(p, sheet_id, &heard),
-        "hear": from,
-        "media": media,
-        "model": speech.model,
-        "device": device_json(&speech),
-        "language": speech.language,
-        "timing": speech.timing,
-        "find": speech.found,
-        "pieces": speech.pieces,
-        "longest_piece": speech.longest_piece,
-        "warnings": warnings,
-        "notes": speech.notes,
-    });
-    if let Some(by) = &speech.speakers_by {
-        v["speakers_by"] = json!(by);
-    }
-    Ok(v)
+    note_heard(&mut names, p, sheet_id, &heard);
+    Ok((
+        SubtitlesAnswer::Transcribe(Box::new(SubtitlesTranscribeAnswer {
+            track: on,
+            cues: ids,
+            from: a,
+            to: b,
+            heard,
+            hear: from,
+            media,
+            model: speech.model.clone(),
+            device: device_opt(&speech.device),
+            language: speech.language.clone(),
+            timing: speech.timing,
+            find: speech.found,
+            pieces: speech.pieces,
+            longest_piece: speech.longest_piece,
+            warnings,
+            notes: speech.notes.clone(),
+            speakers_by: speech.speakers_by.clone(),
+        })),
+        names,
+    ))
 }
 
 fn time_words_cmd(
@@ -664,7 +721,7 @@ fn time_words_cmd(
     params: &SubtitlesTimeWords,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesTimeWords {
         track,
         cues,
@@ -740,20 +797,26 @@ fn time_words_cmd(
     let asked = parakeet_asked(language.clone(), *download, *find, *sound_db);
     let (speech, media, from) = hear_speech(p, sheet_id, env, (a, b), &heard, &asked, *hear)?;
     let (words, matched, unmatched) = time_words(p, sheet_id, ti, &which, &speech.said, a);
-    Ok(json!({
-        "track": SubtitleTrack::place(ti),
-        "cues": which.len(),
-        "words": words,
-        "matched": matched,
-        "unmatched": unmatched,
-        "heard": sounding(p, sheet_id, &heard),
-        "hear": from,
-        "media": media,
-        "model": speech.model,
-        "device": device_json(&speech),
-        "language": speech.language,
-        "warnings": speech.warnings,
-    }))
+    let mut names = TrackNames::default();
+    let track = note_subtitle(&mut names, p, sheet_id, ti);
+    note_heard(&mut names, p, sheet_id, &heard);
+    Ok((
+        SubtitlesAnswer::TimeWords(Box::new(SubtitlesTimeWordsAnswer {
+            track,
+            cues: which.len(),
+            words,
+            matched,
+            unmatched,
+            heard,
+            hear: from,
+            media,
+            model: speech.model.clone(),
+            device: device_opt(&speech.device),
+            language: speech.language.clone(),
+            warnings: speech.warnings.clone(),
+        })),
+        names,
+    ))
 }
 
 fn signed(secs: f64) -> String {
@@ -803,30 +866,33 @@ fn rounded(x: f64) -> f64 {
     (x * 1000.0).round() / 1000.0
 }
 
-fn errors_json(e: Option<retime::Errors>) -> Value {
-    e.map_or(Value::Null, |e| {
-        json!({
-            "median": rounded(e.median),
-            "p90": rounded(e.p90),
-            "within": rounded(e.within),
-        })
+fn retime_errors(e: Option<retime::Errors>) -> Option<RetimeErrors> {
+    e.map(|e| RetimeErrors {
+        median: rounded(e.median),
+        p90: rounded(e.p90),
+        within: rounded(e.within),
     })
 }
 
-fn plan_json(plan: &retime::Plan, cues: &[(f64, f64)]) -> Value {
+fn retime_plan(plan: &retime::Plan, cues: &[(f64, f64)]) -> RetimePlan {
     let counts = plan.counts(cues);
-    json!({
-        "kind": plan.kind,
-        "speed": plan.speed,
-        "ratio": plan.ratio,
-        "offset": (plan.sections.len() == 1).then(|| rounded(plan.sections[0].offset)),
-        "sections": plan.sections.iter().zip(counts).map(|(s, n)| json!({
-            "from": rounded(s.from),
-            "offset": rounded(s.offset),
-            "cues": n,
-        })).collect::<Vec<_>>(),
-        "snapped": plan.snapped.len(),
-    })
+    RetimePlan {
+        kind: plan.kind,
+        speed: plan.speed,
+        ratio: plan.ratio.map(str::to_string),
+        offset: (plan.sections.len() == 1).then(|| rounded(plan.sections[0].offset)),
+        sections: plan
+            .sections
+            .iter()
+            .zip(counts)
+            .map(|(s, n)| RetimeSection {
+                from: rounded(s.from),
+                offset: rounded(s.offset),
+                cues: n,
+            })
+            .collect(),
+        snapped: plan.snapped.len(),
+    }
 }
 
 fn retime_cmd(
@@ -834,7 +900,7 @@ fn retime_cmd(
     sheet_id: &SheetId,
     r: &SubtitlesRetime,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<(SubtitlesAnswer, TrackNames)> {
     let ti = match &r.track {
         Some(id) => resolve_subtitle_index(p, sheet_id, id)?,
         None => lookup::subtitles::shown(p, sheet_id)?,
@@ -862,7 +928,7 @@ fn retime_cmd(
     let lined = retime::line_up(&speech, (0.0, p.end(sheet_id) as f64 / fps), &cues, max);
     let clear = lined.ok().filter(|l| l.clear);
     let mut warnings = Vec::new();
-    let mut words = Value::Null;
+    let mut words = None;
     let mut chosen_errors = None;
     let plan = if r.words {
         let asked = parakeet_asked(r.language.clone(), r.download, r.find, r.sound_db);
@@ -892,23 +958,28 @@ fn retime_cmd(
             .iter()
             .position(|l| l.fits)
             .unwrap_or(levels.len().saturating_sub(1));
-        words = json!({
-            "media": media,
-            "model": heard.model,
-            "device": device_json(&heard),
-            "language": heard.language,
-            "matched": anchors.len(),
-            "unmatched": p.subtitles(sheet_id)[ti].cues.iter().enumerate()
+        words = Some(RetimeWords {
+            media,
+            model: heard.model.clone(),
+            device: device_opt(&heard.device),
+            language: heard.language.clone(),
+            matched: anchors.len(),
+            unmatched: p.subtitles(sheet_id)[ti]
+                .cues
+                .iter()
+                .enumerate()
                 .filter(|(i, _)| !matched.contains(i))
                 .map(|(_, c)| c.id)
-                .collect::<Vec<_>>(),
-            "speech_errors": errors_json(checked),
-            "levels": levels.iter().map(|l| {
-                let mut v = plan_json(&l.plan, &cues);
-                v["errors"] = errors_json(Some(l.errors));
-                v["fits"] = json!(l.fits);
-                v
-            }).collect::<Vec<_>>(),
+                .collect(),
+            speech_errors: retime_errors(checked),
+            levels: levels
+                .iter()
+                .map(|l| RetimeLevel {
+                    plan: retime_plan(&l.plan, &cues),
+                    errors: retime_errors(Some(l.errors)),
+                    fits: l.fits,
+                })
+                .collect(),
         });
         match (enough, clear) {
             (true, _) => {
@@ -972,37 +1043,41 @@ fn retime_cmd(
             "{cut} cue(s) would start before the timeline starts, cut to its start"
         ));
     }
-    let mut correction = plan_json(&plan, &cues);
-    correction["errors"] = errors_json(chosen_errors);
-    Ok(json!({
-        "track": id,
-        "cues": cues.len(),
-        "heard": sounding(p, sheet_id, &heard),
-        "speech": lined.ok().map(|l| json!({
-            "offset": rounded(l.offset),
-            "speed": l.speed,
-            "ratio": l.ratio,
-            "peak": rounded(l.peak),
-            "rival": rounded(l.rival),
-            "rival_offset": rounded(l.rival_offset),
-            "clarity": l.clarity.map(rounded),
-            "clear": l.clear,
-            "needed": retime::CLEAR,
+    let mut names = TrackNames::default();
+    let track = note_subtitle(&mut names, p, sheet_id, ti);
+    note_heard(&mut names, p, sheet_id, &heard);
+    let speech = lined.ok().map(|l| RetimeSpeech {
+        offset: rounded(l.offset),
+        speed: l.speed,
+        ratio: l.ratio.map(str::to_string),
+        peak: rounded(l.peak),
+        rival: rounded(l.rival),
+        rival_offset: rounded(l.rival_offset),
+        clarity: l.clarity.map(rounded),
+        clear: l.clear,
+        needed: retime::CLEAR,
+    });
+    let correction = RetimeCorrection {
+        plan: retime_plan(&plan, &cues),
+        errors: retime_errors(chosen_errors),
+    };
+    Ok((
+        SubtitlesAnswer::Retime(Box::new(SubtitlesRetimeAnswer {
+            track,
+            cues: cues.len(),
+            heard,
+            speech,
+            words,
+            correction,
+            moved,
+            removed,
+            warnings,
         })),
-        "words": words,
-        "correction": correction,
-        "moved": moved,
-        "removed": removed,
-        "warnings": warnings,
-    }))
+        names,
+    ))
 }
 
-pub(crate) fn describe(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &SubtitlesCommand,
-    request: &Request,
-) -> String {
+pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &SubtitlesCommand) -> String {
     match cmd {
         SubtitlesCommand::SubtitlesAdd(p) => {
             format!(
@@ -1089,6 +1164,6 @@ pub(crate) fn describe(
             ),
             _ => "Synchronize Word Timings".into(),
         },
-        SubtitlesCommand::SubtitlesList { .. } => fallback(request),
+        SubtitlesCommand::SubtitlesList { .. } => "subtitles.list".into(),
     }
 }

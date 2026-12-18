@@ -75,7 +75,7 @@ impl Engine for Handle {
                         cancel.store(true, Ordering::Relaxed);
                     }
                 }
-                Ok(ReplyEvent::Done(r)) => return r,
+                Ok(ReplyEvent::Done(r)) => return *r,
                 Err(RecvTimeoutError::Timeout) => {
                     if !progress(None) {
                         cancel.store(true, Ordering::Relaxed);

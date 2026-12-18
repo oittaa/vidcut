@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::editor::GeneratedProxy;
 use crate::editor::{Editor, Env, History, ProbedMedia};
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{Envelope, Response};
+use vidcut_commands::{Changes, Envelope, Response};
 use vidcut_plan::render::{AudioPiece, RenderPlan};
 use vidcut_project::analysis::{AudioLevels, Loudness, PictureStats};
 use vidcut_project::folder::Folder;
@@ -528,6 +528,30 @@ impl Env for FakeEnv {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TestResponse {
+    pub rev: u64,
+    pub changes: Changes,
+    pub result: Value,
+    pub dry_run: bool,
+    pub via: String,
+    pub warnings: Vec<String>,
+}
+
+impl From<Response> for TestResponse {
+    fn from(r: Response) -> Self {
+        let result = r.result_public_json();
+        Self {
+            rev: r.rev,
+            changes: r.changes,
+            result,
+            dry_run: r.dry_run,
+            via: r.via,
+            warnings: r.warnings,
+        }
+    }
+}
+
 pub(crate) struct Fixture {
     pub editor: Editor,
     pub env: FakeEnv,
@@ -566,12 +590,14 @@ impl Fixture {
         f
     }
 
-    fn try_req(&mut self, req: Value) -> Result<Response> {
+    fn try_req(&mut self, req: Value) -> Result<TestResponse> {
         let env = Envelope::from_json(req)?;
-        self.editor.apply(env, &self.env, None)
+        self.editor
+            .apply(env, &self.env, None)
+            .map(TestResponse::from)
     }
 
-    pub(crate) fn ok(&mut self, req: Value) -> Response {
+    pub(crate) fn ok(&mut self, req: Value) -> TestResponse {
         let desc = req.to_string();
         self.try_req(req).unwrap_or_else(|e| panic!("{desc}: {e}"))
     }

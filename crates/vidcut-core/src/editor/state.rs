@@ -1,14 +1,14 @@
 use std::sync::{Arc, Mutex};
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::history::{Added, EntryCache, HistoryDb, HistoryMeta};
 use vidcut_base::error::{Error, ErrorCode, Result};
 use vidcut_base::lru::ByBytes;
 use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
 use vidcut_commands::{
-    Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request, Response,
-    SoundCommand, SubtitlesCommand, TimelineCommand,
+    Answer, Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request,
+    Response, SoundCommand, SubtitlesCommand, TimelineCommand, TrackNames,
 };
 use vidcut_edit::ops::{self};
 use vidcut_edit::validate;
@@ -422,12 +422,12 @@ impl Editor {
             }
             return Ok(Response {
                 rev: self.project.rev,
-                result,
+                result: Answer::Json(result),
                 ..Response::default()
             });
         }
         if !request.is_mutation() {
-            let result = query(
+            let (result, track_names) = query(
                 &self.project,
                 &Labels::default(),
                 &request,
@@ -439,6 +439,7 @@ impl Editor {
                 rev: self.project.rev,
                 changes: Changes::default(),
                 result,
+                track_names,
                 dry_run: dry_run
                     && matches!(
                         request,
@@ -488,7 +489,7 @@ impl Editor {
         };
         let mut working = self.project.clone();
         let mut parts = Vec::new();
-        let result = run(
+        let (result, track_names) = run(
             &mut working,
             &mut working_pg,
             &request,
@@ -518,9 +519,13 @@ impl Editor {
                 playhead,
             ),
         };
-        let moved = playhead
-            .filter(|_| env.follows_edits())
-            .zip(moved_to(&request, &result, &working, sheet_id));
+        let result_json = result.to_public_json(&track_names);
+        let moved = playhead.filter(|_| env.follows_edits()).zip(moved_to(
+            &request,
+            &result_json,
+            &working,
+            sheet_id,
+        ));
         let step = Step {
             label,
             kind: Some(request.method()),
@@ -565,7 +570,15 @@ impl Editor {
         let pg_change = held.and_then(|held| {
             PowerGradesDelta::between(&held.now, &working_pg).map(|delta| (held, delta))
         });
-        self.commit_with_pg(working, step, result, warnings, dry_run, pg_change)
+        self.commit_with_pg(
+            working,
+            step,
+            result,
+            track_names,
+            warnings,
+            dry_run,
+            pg_change,
+        )
     }
 
     pub fn prepare(
@@ -592,11 +605,13 @@ impl Editor {
         run(&mut copy, &mut pg, &request, env, playhead, pass, None).map(drop)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn commit_with_pg(
         &mut self,
         working: Project,
         step: Step,
-        result: Value,
+        result: Answer,
+        track_names: TrackNames,
         warnings: Vec<String>,
         dry_run: bool,
         pg_change: Option<(HeldPowerGrades, PowerGradesDelta)>,
@@ -609,6 +624,7 @@ impl Editor {
                 rev: self.project.rev,
                 changes,
                 result,
+                track_names,
                 dry_run: true,
                 via: String::new(),
                 warnings,
@@ -624,6 +640,7 @@ impl Editor {
                 rev: self.project.rev,
                 changes,
                 result,
+                track_names,
                 ..Response::default()
             });
         }
@@ -658,6 +675,7 @@ impl Editor {
             rev: self.project.rev,
             changes,
             result,
+            track_names,
             dry_run: false,
             via: String::new(),
             warnings,
@@ -717,7 +735,7 @@ impl Editor {
         }
         Ok(Response {
             rev: self.project.rev,
-            result: json!({ "step": at, "name": name, "was": was }),
+            result: Answer::Json(json!({ "step": at, "name": name, "was": was })),
             dry_run,
             ..Response::default()
         })
@@ -761,12 +779,13 @@ impl Editor {
             .flat_map(|(_, entries)| entries.iter().map(|e| e.step.label.as_str()))
             .collect();
         let changes = diff(&self.project, &project.open_sheet(), &project);
-        let result = json!({ "restored": labels, "at": at });
+        let result = Answer::Json(json!({ "restored": labels, "at": at }));
         if dry_run {
             return Ok(Response {
                 rev: self.project.rev,
                 changes,
                 result,
+                track_names: TrackNames::default(),
                 dry_run: true,
                 via: String::new(),
                 warnings: Vec::new(),
@@ -844,7 +863,7 @@ impl Editor {
             s if s > u => self.step_history((s - u) as u32, false, dry_run, env),
             _ => Ok(Response {
                 rev: self.project.rev,
-                result: json!({ "at": u }),
+                result: Answer::Json(json!({ "at": u })),
                 dry_run,
                 ..Response::default()
             }),
@@ -913,7 +932,8 @@ impl Editor {
         Ok(Response {
             rev: self.project.rev,
             changes,
-            result,
+            result: Answer::Json(result),
+            track_names: TrackNames::default(),
             dry_run,
             via: String::new(),
             warnings: Vec::new(),
@@ -946,11 +966,13 @@ impl Editor {
         if let Some([before, after]) = moved.iter().rev().find_map(|s| s.playhead) {
             result["playhead"] = json!(if undo { before } else { after });
         }
+        let result = Answer::Json(result);
         if dry_run {
             return Ok(Response {
                 rev: self.project.rev,
                 changes,
                 result,
+                track_names: TrackNames::default(),
                 dry_run: true,
                 via: String::new(),
                 warnings: Vec::new(),

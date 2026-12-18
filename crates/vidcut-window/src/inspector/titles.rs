@@ -833,7 +833,7 @@ impl Workspace {
             self.inspector.adding_title = None;
             match result {
                 Ok(r) => {
-                    if let Ok(id) = ClipId::deserialize(&r.result["clip"]) {
+                    if let Ok(id) = ClipId::deserialize(&r.result.as_json()["clip"]) {
                         self.open_title(sheet_id, id);
                     }
                 }

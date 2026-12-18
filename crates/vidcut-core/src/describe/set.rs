@@ -914,7 +914,11 @@ pub(crate) fn cue_set(w: &Words<'_>, sheet_id: &SheetId, p: CueSet<'_>) -> Strin
     s.put_val(
         "Place",
         p.place,
-        |pl: Place| word(&serde_str(&pl)),
+        |pl: Place| match pl {
+            Place::Top => "Top".into(),
+            Place::Middle => "Middle".into(),
+            Place::Bottom => "Bottom".into(),
+        },
         |c| Some(c.place),
     );
     if let Some(words) = p.words {

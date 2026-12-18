@@ -1156,7 +1156,7 @@ impl Workspace {
         if let Some(answer) = self.pages.palette.prefs_ask.as_ref().and_then(Ask::take) {
             self.pages.palette.prefs_ask = None;
             if let Ok(r) = answer {
-                self.pages.palette.prefs_state = Some(r.result);
+                self.pages.palette.prefs_state = r.result.take_json();
             }
         }
         if let Some(answer) = self.pages.palette.rebind_ask.as_ref().and_then(Ask::take) {

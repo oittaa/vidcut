@@ -681,7 +681,7 @@ impl Workspace {
         {
             match result {
                 Ok(r) => {
-                    d.stripes = r.result["removed"]
+                    d.stripes = r.result.as_json()["removed"]
                         .as_array()
                         .into_iter()
                         .flatten()

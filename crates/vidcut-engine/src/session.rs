@@ -473,7 +473,7 @@ pub(crate) fn run_with(
                 *ripple,
             )?;
             let mut resp = store.transact(|editor| editor.apply(next, &env, None))?;
-            resp.result = meta;
+            resp.result = vidcut_commands::Answer::Json(meta);
             resp
         }
         Request::Project(ProjectCommand::RegistersClear { slot, scope }) => {
@@ -875,7 +875,7 @@ fn tracked_first(store: &Store, first: Option<Request>) -> Result<Option<Value>>
     };
     let env = AvEnv::for_project(store.path());
     let r = store.transact(|editor| editor.apply(Envelope::new(first), &env, None))?;
-    Ok(masks_note(&r.result))
+    Ok(masks_note(r.result.as_json()))
 }
 
 pub(crate) fn masks_note(result: &Value) -> Option<Value> {
@@ -887,7 +887,8 @@ pub(crate) fn masks_note(result: &Value) -> Option<Value> {
 }
 
 pub(crate) fn noted(r: &mut Response, note: Option<Value>) {
-    let (Some(note), Some(m)) = (note, r.result.as_object_mut()) else {
+    let (Some(note), Some(m)) = (note, r.result.as_json_mut().and_then(Value::as_object_mut))
+    else {
         return;
     };
     match m.get_mut("notes").and_then(Value::as_array_mut) {
@@ -1407,10 +1408,7 @@ pub(crate) fn size(width: Option<u32>, height: Option<u32>) -> Result<Option<(u3
 }
 
 fn answer(result: Value) -> Response {
-    Response {
-        result,
-        ..Response::default()
-    }
+    Response::json_result(result)
 }
 
 fn describe_plugins(

@@ -1636,7 +1636,7 @@ impl Workspace {
                 None => Some(QueueStep::Checking { jobs, again, ask }),
                 Some(Err(e)) => Some(QueueStep::Error(e.message)),
                 Some(Ok(r)) => {
-                    let existing: Vec<String> = (r.result["existing"].as_array())
+                    let existing: Vec<String> = (r.result.as_json()["existing"].as_array())
                         .into_iter()
                         .flatten()
                         .filter_map(|v| v.as_str().map(String::from))
@@ -1672,7 +1672,7 @@ impl Workspace {
                         d.output_tab = 0;
                     }
                     Some(QueueStep::Rendering {
-                        started: (r.result["started"].as_array())
+                        started: (r.result.as_json()["started"].as_array())
                             .into_iter()
                             .flatten()
                             .filter_map(|s| s["id"].as_str().map(String::from))

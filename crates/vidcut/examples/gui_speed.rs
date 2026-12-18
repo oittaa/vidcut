@@ -192,7 +192,7 @@ impl Renderer for NoWindow {
 fn call(live: &dyn Engine, method: &str, params: Value) -> Result<Value> {
     let request = serde_json::from_value(json!({ "method": method, "params": params }))?;
     live.call(Envelope::new(request), Origin::Ipc, None, &mut |_| true)
-        .map(|r| r.result)
+        .map(|r| r.result_public_json())
         .map_err(|e| anyhow!("{method}: {}", e.message))
 }
 

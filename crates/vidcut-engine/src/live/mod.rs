@@ -396,12 +396,14 @@ impl Live {
                 changed = false;
             }
             Msg::Captured { id, result } => self.captured(id, result),
-            Msg::TaskDone { job, result } => self.answered(job, result),
+            Msg::TaskDone { job, result } => self.answered(job, *result),
             Msg::Made { job, result } => {
                 let result = result.and_then(|(path, warnings)| {
                     self.open_project(&path, None)?;
                     let mut r = self.state_response();
-                    r.result["warnings"] = json!(warnings);
+                    if let Some(m) = r.result.as_json_mut() {
+                        m["warnings"] = json!(warnings);
+                    }
                     Ok(r)
                 });
                 self.finish(job, result);
@@ -435,7 +437,7 @@ impl Live {
                     .and_then(|id| self.after_tracks.iter().position(|a| a.0 == *id))
                     .map(|i| self.after_tracks.remove(i));
                 let tracked = match &result {
-                    Ok(r) => Ok(crate::session::masks_note(&r.result)),
+                    Ok(r) => Ok(crate::session::masks_note(r.result.as_json())),
                     Err(e) => Err(e.clone()),
                 };
                 self.finish(job, result);
@@ -1087,8 +1089,10 @@ impl Live {
             for a in self.answers.iter_mut().filter(waiting) {
                 a.save = None;
                 if let (Some(warning), Ok(r)) = (&warning, &mut a.result) {
-                    if r.result.is_object() || r.result.is_null() {
-                        r.result["saved"] = json!(false);
+                    if let Some(m) = r.result.as_json_mut()
+                        && (m.is_object() || m.is_null())
+                    {
+                        m["saved"] = json!(false);
                     }
                     r.warnings.push(warning.clone());
                 }

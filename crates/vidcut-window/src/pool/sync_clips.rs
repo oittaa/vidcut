@@ -412,12 +412,16 @@ impl Workspace {
             return;
         };
         let lock = what == Waiting::AutoSync;
-        if let Err(message) = self.pool.sync_clips.take_layout(&p, &answer.result, lock) {
+        if let Err(message) = self
+            .pool
+            .sync_clips
+            .take_layout(&p, answer.result.as_json(), lock)
+        {
             self.say(message);
             return;
         }
         if lock {
-            self.pool.sync_clips.failed = answer.result["unmatched"]
+            self.pool.sync_clips.failed = answer.result.as_json()["unmatched"]
                 .as_array()
                 .into_iter()
                 .flatten()

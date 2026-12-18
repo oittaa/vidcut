@@ -1305,17 +1305,24 @@ impl Workspace {
             self.text.adding = None;
             match result {
                 Ok(r) => {
-                    if let Some(text) = r.result["cue"]
-                        .as_str()
-                        .or_else(|| r.result["results"][0]["cue"].as_str())
-                        && let Some(id) = self.live.snapshot().project().and_then(|p| {
-                            p.subtitles(sheet_id)
-                                .iter()
-                                .flat_map(|t| t.cues.iter())
-                                .find(|c| c.id.to_string() == text)
-                                .map(|c| c.id)
-                        })
-                    {
+                    let cue = match &r.result {
+                        vidcut_commands::Answer::Subtitles(
+                            vidcut_commands::SubtitlesAnswer::Add(a),
+                        ) => Some(a.cue),
+                        vidcut_commands::Answer::Json(v) => {
+                            v["results"][0]["cue"].as_str().and_then(|text| {
+                                self.live.snapshot().project().and_then(|p| {
+                                    p.subtitles(sheet_id)
+                                        .iter()
+                                        .flat_map(|t| t.cues.iter())
+                                        .find(|c| c.id.to_string() == text)
+                                        .map(|c| c.id)
+                                })
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(id) = cue {
                         self.open_cue(sheet_id, id);
                         if let Some(d) = &mut self.text.cue_dialog {
                             d.select = true;
@@ -2156,7 +2163,7 @@ impl Workspace {
                     let name = path
                         .file_name()
                         .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                    MediaId::deserialize(&r.result["media"][0])
+                    MediaId::deserialize(&r.result.as_json()["media"][0])
                         .ok()
                         .map(|id| Files::Added(id, name))
                 }
@@ -2205,15 +2212,16 @@ impl Workspace {
             Files::Exporting(ask) => match ask.take() {
                 None => Some(Files::Exporting(ask)),
                 Some(Ok(r)) => {
-                    let mut said = format!(
-                        "Wrote {} ({} subtitles)",
-                        r.result["path"].as_str().unwrap_or_default(),
-                        r.result["cues"]
-                    );
-                    for w in r.result["warnings"].as_array().into_iter().flatten() {
-                        said.push_str(&format!("; {}", w.as_str().unwrap_or_default()));
+                    if let vidcut_commands::Answer::Subtitles(
+                        vidcut_commands::SubtitlesAnswer::Export(a),
+                    ) = &r.result
+                    {
+                        let mut said = format!("Wrote {} ({} subtitles)", a.path.display(), a.cues);
+                        for w in &a.warnings {
+                            said.push_str(&format!("; {w}"));
+                        }
+                        self.say(said);
                     }
-                    self.say(said);
                     None
                 }
                 Some(Err(e)) => {

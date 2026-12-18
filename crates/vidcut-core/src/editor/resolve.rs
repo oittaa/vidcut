@@ -805,17 +805,21 @@ pub(super) fn hear_speech(
     heard: &[TrackId],
     asked: &transcript::Asked,
     hear: Option<HearFrom>,
-) -> Result<(Arc<Speech>, Value, HearFrom)> {
+) -> Result<(
+    Arc<Speech>,
+    Option<Vec<vidcut_commands::HeardMedia>>,
+    HearFrom,
+)> {
     let from = hearing(hear, asked)?;
     let (speech, media) = match from {
         HearFrom::Media | HearFrom::Transcript => {
             let (s, media, _) =
                 clip_speech(p, sheet_id, env, span, heard, asked, reuse(from), None)?;
-            (Arc::new(s), json!(media))
+            (Arc::new(s), Some(media))
         }
         HearFrom::Mix => (
             env.transcribe(&sound_plan(p, sheet_id, span.0, span.1, heard)?, asked)?,
-            Value::Null,
+            None,
         ),
     };
     Ok((speech, media, from))

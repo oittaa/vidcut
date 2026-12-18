@@ -93,7 +93,7 @@ impl Workspace {
             Some(State::Searching(ask, folder)) => match ask.take() {
                 None => Some(State::Searching(ask, folder)),
                 Some(Ok(r)) if folder.as_os_str().is_empty() => {
-                    self.say(self.relinked_one(&r.result));
+                    self.say(self.relinked_one(r.result.as_json()));
                     None
                 }
                 Some(Err(e)) if folder.as_os_str().is_empty() => {
@@ -137,7 +137,12 @@ impl Workspace {
         };
         match result {
             Ok(r) => {
-                let list = |key: &str| r.result[key].as_array().cloned().unwrap_or_default();
+                let list = |key: &str| {
+                    r.result.as_json()[key]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                };
                 report.relinked = list("relinked").len();
                 for d in list("different") {
                     let Ok(id) = MediaId::deserialize(&d["media"]) else {

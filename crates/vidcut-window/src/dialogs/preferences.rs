@@ -749,7 +749,8 @@ impl Workspace {
             ui_state.ask = None;
             match answer {
                 Ok(r) => {
-                    let p = &r.result["preferences"];
+                    let result = r.result.as_json();
+                    let p = &result["preferences"];
                     let n = |v: &Value| v.as_u64().unwrap_or(0).to_string();
                     ui_state.limit = match p["cache"]["limit"].as_str() {
                         Some("gb") => n(&p["cache"]["gb"]),
@@ -757,7 +758,7 @@ impl Workspace {
                     };
                     let size = |key: &str, auto: &str| match p["player"][key].as_u64().unwrap_or(0)
                     {
-                        0 => gb(r.result[auto].as_u64().unwrap_or(1024)),
+                        0 => gb(result[auto].as_u64().unwrap_or(1024)),
                         mb => gb(mb),
                     };
                     ui_state.player_memory = size("memory_mb", "player_memory_auto_mb");
@@ -790,7 +791,7 @@ impl Workspace {
                         .as_str()
                         .unwrap_or_default()
                         .to_string();
-                    ui_state.state = Some(r.result);
+                    ui_state.state = r.result.take_json();
                     ui_state.error = None;
                 }
                 Err(e) => {
@@ -1078,7 +1079,7 @@ impl Workspace {
         self.dialogs.preferences.resetting = None;
         match answer {
             Ok(r) => {
-                let n = r.result["removed"].as_array().map_or(0, Vec::len);
+                let n = r.result.as_json()["removed"].as_array().map_or(0, Vec::len);
                 self.dialogs.preferences.forgotten = None;
                 self.after_reset();
                 self.update_luts();

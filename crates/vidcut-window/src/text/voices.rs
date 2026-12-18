@@ -117,7 +117,7 @@ impl Workspace {
         {
             match answer {
                 Ok(r) => {
-                    self.text.voices.voices = parse_voices(&r.result);
+                    self.text.voices.voices = parse_voices(r.result.as_json());
                     self.text.voices.error = None;
                 }
                 Err(e) => self.text.voices.error = Some(e.message),

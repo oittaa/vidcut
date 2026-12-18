@@ -361,7 +361,7 @@ impl JobInfo {
                 self.state = JobState::Done;
                 self.frames = self.total;
                 self.progress = 1.0;
-                self.result = Some(r.result.clone());
+                self.result = Some(r.result_public_json());
             }
             Err(e) => {
                 self.state = if e.code == vidcut_base::ErrorCode::Cancelled {

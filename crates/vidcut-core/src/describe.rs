@@ -40,7 +40,7 @@ pub(crate) fn describe_at(
         Request::Picture(cmd) => describe_picture(&d, sheet_id, cmd, request),
         Request::Color(cmd) => describe_color(&d, sheet_id, cmd, request),
         Request::Sound(cmd) => describe_sound(&d, sheet_id, cmd, request),
-        Request::Subtitles(cmd) => crate::editor::subtitles::describe(&d, sheet_id, cmd, request),
+        Request::Subtitles(cmd) => crate::editor::subtitles::describe(&d, sheet_id, cmd),
         Request::Window(cmd) => describe_window(&d, sheet_id, cmd, request),
         Request::Export(cmd) => describe_export(&d, sheet_id, cmd, request),
     }

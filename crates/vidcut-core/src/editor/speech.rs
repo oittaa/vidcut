@@ -164,13 +164,6 @@ pub(super) fn upload_check(
     ))
 }
 
-pub(super) fn device_json(s: &Speech) -> Value {
-    match s.device.is_empty() {
-        true => Value::Null,
-        false => json!(s.device),
-    }
-}
-
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Reuse {
     Any,
@@ -199,7 +192,7 @@ pub(super) fn clip_speech(
     asked: &transcript::Asked,
     use_kept: Reuse,
     mut speakers_out: Option<&mut vidcut_project::model::Speakers>,
-) -> Result<(Speech, Vec<Value>, Vec<String>)> {
+) -> Result<(Speech, Vec<vidcut_commands::HeardMedia>, Vec<String>)> {
     let fps = p.fps();
     let mut speech = Speech {
         model: asked.model_name(),
@@ -343,18 +336,15 @@ pub(super) fn clip_speech(
                 speech.notes.push(n.clone());
             }
         }
-        let mut entry = json!({
-            "media": m.id,
-            "stream": stream,
-            "model": s.model,
-            "device": s.device,
-            "language": s.language,
-            "words": transcript::spoken(s).map_or(0, |w| w.len()),
+        media.push(vidcut_commands::HeardMedia {
+            media: m.id,
+            stream: *stream,
+            model: s.model.clone(),
+            device: s.device.clone(),
+            language: s.language.clone(),
+            words: transcript::spoken(s).map_or(0, |w| w.len()),
+            speakers_by: s.speakers_by.clone(),
         });
-        if let Some(by) = &s.speakers_by {
-            entry["speakers_by"] = json!(by);
-        }
-        media.push(entry);
     }
     let mut placed = Vec::new();
     for (track, c, m, stream, (from, to)) in clips {

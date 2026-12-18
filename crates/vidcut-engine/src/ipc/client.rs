@@ -34,12 +34,13 @@ pub(crate) fn call(
         Some(c) => Some((c, stream.try_clone().map_err(lost)?)),
         None => None,
     };
+    let method = envelope.request.method();
     if let Err(e) = stream
         .write_all(line.as_bytes())
         .and_then(|()| stream.flush())
     {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-        return match read_answer(BufReader::new(stream), progress) {
+        return match read_answer(BufReader::new(stream), &method, progress) {
             Err(answer) if answer.code == ErrorCode::NoInstance => Err(lost(e)),
             answer => answer,
         };
@@ -61,7 +62,7 @@ pub(crate) fn call(
             })
             .map_err(|e| Error::internal(format!("starting the cancel watcher: {e}")))?;
         }
-        let answer = read_answer(BufReader::new(stream), progress);
+        let answer = read_answer(BufReader::new(stream), &method, progress);
         drop(answered);
         match answer {
             Err(_) if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) => {
@@ -74,6 +75,7 @@ pub(crate) fn call(
 
 fn read_answer(
     mut reader: BufReader<Stream>,
+    method: &str,
     progress: &mut dyn FnMut(&Value),
 ) -> Result<Response> {
     let lost = |e: std::io::Error| Error::no_instance(format!("lost the vidcut GUI: {e}"));
@@ -104,7 +106,7 @@ fn read_answer(
             }
             continue;
         }
-        return serde_json::from_value(v["result"].clone())
+        return Response::from_ipc_json(method, v["result"].clone())
             .map_err(|e| Error::internal(format!("bad reply from the vidcut GUI: {e}")));
     }
 }

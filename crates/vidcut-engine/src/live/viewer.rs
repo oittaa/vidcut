@@ -537,7 +537,8 @@ impl Live {
             }),
         };
         let mut done = self.edit(Envelope::new(request), Origin::Session)?;
-        done.result = json!(self.source_timeline.as_ref().map(|t| &t.marks));
+        done.result =
+            vidcut_commands::Answer::Json(json!(self.source_timeline.as_ref().map(|t| &t.marks)));
         Ok(done)
     }
 
@@ -1575,12 +1576,12 @@ impl Live {
                 vidcut_system::temp::write(&out, &png)
                     .map_err(|e| Error::usage(format!("{}: {e}", out.display())))?;
                 let mut r = state;
-                r.result = json!({
+                r.result = vidcut_commands::Answer::Json(json!({
                     "path": out,
                     "width": image.width,
                     "height": image.height,
-                    "state": r.result,
-                });
+                    "state": r.result.as_json(),
+                }));
                 Ok(r)
             }),
         );

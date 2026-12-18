@@ -21,7 +21,7 @@ fn run(store: &Store, method: &str, params: Value) -> Value {
     let r = store
         .transact(|ed| ed.apply(e, &FakeEnv::default(), None))
         .unwrap_or_else(|e| panic!("{method}: {e}"));
-    r.result
+    r.result_public_json()
 }
 
 fn bins(store: &Store, names: &[&str]) {

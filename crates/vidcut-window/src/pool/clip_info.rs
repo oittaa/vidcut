@@ -494,9 +494,9 @@ impl Workspace {
         if let Some((id, ask)) = &self.pool.clip_info.asked
             && let Some(answer) = ask.take()
         {
-            let read = answer
-                .map_err(|e| e.message)
-                .and_then(|r| serde_json::from_value(r.result).map_err(|e| e.to_string()));
+            let read = answer.map_err(|e| e.message).and_then(|r| {
+                serde_json::from_value(r.result.as_json().clone()).map_err(|e| e.to_string())
+            });
             self.pool.clip_info.read = Some((*id, read));
             self.pool.clip_info.asked = None;
         }

@@ -225,7 +225,7 @@ impl Workspace {
         self.pool.multicam_ask = None;
         match result {
             Ok(answer) => {
-                let any = answer.result["unmatched"]
+                let any = answer.result.as_json()["unmatched"]
                     .as_array()
                     .is_some_and(|list| list.iter().any(|v| v.as_str().is_some()));
                 if any {

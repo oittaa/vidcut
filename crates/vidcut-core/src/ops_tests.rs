@@ -1203,7 +1203,7 @@ fn edit_gap_delete_ripples_only_tracks_with_sync_lock_on() {
     assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (50, 100)]);
     assert_eq!(spans_of(&f, "V2"), vec![(0, 150)]);
     assert_eq!(spans_of(&f, "A2"), vec![(0, 50), (50, 100)]);
-    assert_eq!(out.result["playhead"], json!(70));
+    assert_eq!(out.result.as_json()["playhead"], json!(70));
 }
 
 #[test]
