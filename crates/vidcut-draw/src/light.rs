@@ -981,12 +981,7 @@ pub fn cache_in(dir: PathBuf) {
 
 fn origin(input: &Input, space: ColorSpace) -> Origin {
     let path = input.path();
-    let meta = std::fs::metadata(path).ok();
-    let size = meta.as_ref().map_or(0, std::fs::Metadata::len);
-    let mtime = meta
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_nanos() as i64);
+    let (size, mtime) = vidcut_media::files::stamp(path).unwrap_or((0, 0));
     let origin = vidcut_project::fingerprint::origin(path, size, mtime);
     let origin = match input {
         Input::File { .. } => origin,

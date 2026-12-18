@@ -455,7 +455,7 @@ impl Fonts {
         let mut added = HashSet::new();
         let mut total_bytes = 0usize;
         for file in files {
-            let Ok(bytes) = std::fs::read(&file.path) else {
+            let Ok(bytes) = vidcut_media::files::read_font(&file.path) else {
                 continue;
             };
             if total_bytes.saturating_add(bytes.len()) > max_bytes {
@@ -616,9 +616,8 @@ impl FontSet {
     }
 }
 
-pub fn probe_font(path: &Path) -> Result<vidcut_project::model::FontFile, String> {
+pub fn probe_font(path: &Path, bytes: Vec<u8>) -> Result<vidcut_project::model::FontFile, String> {
     use skrifa::{MetadataProvider, string::StringId};
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let font = skrifa::FontRef::from_index(&bytes, 0)
         .map_err(|e| format!("{}: not a valid font ({e})", path.display()))?;
     let named = |id: StringId| {
@@ -4115,8 +4114,9 @@ mod tests {
     fn a_font_set_has_the_fonts_of_its_own_files_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("TestBrand-Bold.ttf");
-        let file = font_file(&path, &minimal_ttf("Test Brand Sans", "Bold", 700));
-        let probed = super::probe_font(&path).unwrap();
+        let ttf = minimal_ttf("Test Brand Sans", "Bold", 700);
+        let file = font_file(&path, &ttf);
+        let probed = super::probe_font(&path, ttf).unwrap();
         assert_eq!(probed.family, "Test Brand Sans");
         assert_eq!(probed.weight, 700);
         assert_eq!(probed.style, "Bold");

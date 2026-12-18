@@ -15,6 +15,7 @@ pub mod decode;
 pub mod dovi;
 pub mod error;
 mod ffmpeg_log;
+pub mod files;
 pub mod first;
 pub mod fixture;
 #[cfg(target_os = "macos")]

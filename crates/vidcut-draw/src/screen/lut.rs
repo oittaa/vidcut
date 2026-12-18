@@ -65,8 +65,7 @@ impl Hash for Lut {
 
 pub fn load(path: &Path) -> Result<Lut> {
     let stamp = cube::stamp(path);
-    let bytes =
-        std::fs::read(path).map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
+    let bytes = vidcut_media::files::read_lut(path)?;
     let cube = cube::read(path, &bytes).map_err(Error::Invalid)?;
     Ok(Lut(Arc::new(Loaded {
         stamp,

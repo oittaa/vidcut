@@ -666,7 +666,8 @@ impl Env for AvEnv {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_nanos() as i64);
         if vidcut_project::folder::is_font(&canonical) {
-            let font = vidcut_draw::burn::probe_font(&canonical).map_err(Error::media)?;
+            let bytes = vidcut_media::files::read_font(&canonical).map_err(Error::media)?;
+            let font = vidcut_draw::burn::probe_font(&canonical, bytes).map_err(Error::media)?;
             let format = canonical
                 .extension()
                 .and_then(|s| s.to_str())
