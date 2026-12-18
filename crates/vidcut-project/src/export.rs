@@ -2569,10 +2569,10 @@ pub struct ExportParams {
     pub version_folders: bool,
     /// The number of folders of each clip's source path to make again in
     /// `output`. 0 makes none.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub source_levels: u32,
     /// How `source_levels` counts. Default: `tail`.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "LevelsFrom::is_default")]
     pub levels_from: LevelsFrom,
     /// Replace existing output files.
     #[serde(default)]
@@ -2648,6 +2648,16 @@ pub enum LevelsFrom {
     /// level 1: 1 keeps all the folders, 2 also drops the first folder.
     /// Only on a path with a drive letter.
     Head,
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+impl LevelsFrom {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// How subtitle tracks go out with an export.

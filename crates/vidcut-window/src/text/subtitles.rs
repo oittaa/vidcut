@@ -1305,7 +1305,9 @@ impl Workspace {
             self.text.adding = None;
             match result {
                 Ok(r) => {
-                    if let Some(text) = r.result["results"][0]["cue"].as_str()
+                    if let Some(text) = r.result["cue"]
+                        .as_str()
+                        .or_else(|| r.result["results"][0]["cue"].as_str())
                         && let Some(id) = self.live.snapshot().project().and_then(|p| {
                             p.subtitles(sheet_id)
                                 .iter()
