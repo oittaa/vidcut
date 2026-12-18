@@ -530,11 +530,12 @@ Checked by:
 Today OTIO code is in `vidcut-core` and `vidcut-project`, OTIO bundles are in `vidcut-engine`, and the subtitle formats are in `vidcut-project`.
 
 - [ ] Reading and writing OTIO files, OTIO bundles and subtitle files happens in one crate, the interop edge.
-- [ ] The side files of exported stills, which are JSON, are read and written by the interop edge.
-- [ ] Checks of values that both an import and an edit use move to the data model.
-- [ ] The styling inside subtitle text stays in the data model, because the export uses it too.
+- [ ] An edit gives and gets a still side file as typed data. The interop edge reads and writes the JSON.
+- [ ] Value checks that OTIO import takes from `vidcut-edit` move to the data model. Those are `ops::NewMarker`, `values`, `ops::subtitles::within`, `ops::picture::checked` and `ops::titles::checked`.
+- [ ] Cue text styling, language codes (`three_letter`) and WebVTT position settings (`vtt::settings`) stay in the data model. The export uses them too.
 - [ ] The window asks the engine for the contents of a subtitle file.
-- [ ] LUT files and fonts are read by the media part. Drawing gets their contents and reads no files.
+- [ ] LUT files and fonts are read by the media part. Drawing gets their contents, plus file sizes and times, and reads no files.
+- [ ] The LUT folder list (`LutList::read`) and `cube::stamp` stay in the data model until step 14. The disk cache in `light.rs` stays until step 19.
 - [ ] Apart from that, this step only moves code.
 
 Checked by:
