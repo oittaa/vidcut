@@ -7,8 +7,6 @@ use eframe::egui::{
     self, Color32, FontId, Galley, Key, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2, pos2,
     text::{CCursor, LayoutJob, TextFormat},
 };
-use serde::Deserialize;
-use serde_json::Value;
 use vidcut_base::lru::Lru;
 use vidcut_commands::{
     AnalyzeWords, ClipRef, EditCommand, EditCopy, EditCut, EditPaste, MarkersAdd, MediaCommand,
@@ -358,33 +356,27 @@ impl TranscriptionUi {
     }
 }
 
-fn word(entry: &Value, w: &Value) -> Option<Item> {
-    let text = w["text"].as_str()?;
-    Some(Item {
-        start: w["start"].as_i64()?,
-        end: w["end"].as_i64()?,
-        text: text.to_string(),
-        lower: text.to_lowercase(),
-        joined: w["joined"].as_bool().unwrap_or(false),
+fn word(entry: &vidcut_commands::AnalyzeWordsTarget, w: &vidcut_commands::AnalyzedWord) -> Item {
+    Item {
+        start: w.start,
+        end: w.end,
+        text: w.text.clone(),
+        lower: w.text.to_lowercase(),
+        joined: w.joined,
         silence: false,
-        filler: w["filler"].as_bool().unwrap_or(false),
-        heard: MediaId::deserialize(&entry["media"])
-            .ok()
-            .map(|media| Heard {
-                media,
-                stream: entry["stream"].as_u64().unwrap_or(0) as u32,
-                file: (
-                    w["file_time"][0].as_f64().unwrap_or(0.0),
-                    w["file_time"][1].as_f64().unwrap_or(0.0),
-                ),
-            }),
-        who: w["person"].as_str().map(|person| Who {
-            person: person.to_string(),
-            name: w["name"].as_str().unwrap_or(person).to_string(),
-            speaker: w["speaker"].as_u64().unwrap_or(0) as u32,
+        filler: w.filler,
+        heard: Some(Heard {
+            media: entry.media,
+            stream: entry.stream,
+            file: w.file_time.map_or((0.0, 0.0), |[start, end]| (start, end)),
+        }),
+        who: w.person.as_ref().map(|person| Who {
+            person: person.clone(),
+            name: w.name.clone().unwrap_or_else(|| person.clone()),
+            speaker: w.speaker.unwrap_or(0),
         }),
         differs: None,
-    })
+    }
 }
 
 fn silence(start: i64, end: i64) -> Item {
@@ -397,50 +389,46 @@ fn silence(start: i64, end: i64) -> Item {
     }
 }
 
-fn differences(entry: &Value, at: impl Fn(u64) -> Option<usize>) -> Vec<Difference> {
-    let main = entry["transcript"].as_str().unwrap_or_default();
-    let labels: HashMap<&str, &str> = entry["transcripts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|t| Some((t["key"].as_str()?, t["label"].as_str()?)))
+fn differences(
+    entry: &vidcut_commands::AnalyzeWordsTarget,
+    at: impl Fn(usize) -> Option<usize>,
+) -> Vec<Difference> {
+    let main = entry.transcript.as_str();
+    let labels: HashMap<&str, &str> = entry
+        .transcripts
+        .iter()
+        .map(|t| (t.key.as_str(), t.label.as_str()))
         .collect();
-    let pick = |o: &Value| {
-        let keys: Vec<&str> = o["transcripts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        let from = match keys.contains(&main) {
+    let pick = |o: &vidcut_commands::WordDifferenceOption| {
+        let from = match o.transcripts.iter().any(|k| k == main) {
             true => main,
-            false => keys.first().copied().unwrap_or_default(),
+            false => o.transcripts.first().map_or("", String::as_str),
         };
-        let names: Vec<&str> = keys
+        let names: Vec<&str> = o
+            .transcripts
             .iter()
-            .map(|k| labels.get(k).copied().unwrap_or(k))
+            .map(|k| labels.get(k.as_str()).copied().unwrap_or(k.as_str()))
             .collect();
         Pick {
             from: from.to_string(),
-            text: o["text"].as_str().unwrap_or_default().to_string(),
+            text: o.text.clone(),
             names: names.join(", "),
         }
     };
-    entry["differences"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    entry
+        .differences
+        .iter()
         .filter_map(|d| {
-            let first = at(d["words"][0].as_u64()?)?;
-            let last = at(d["words"][1].as_u64()?)?;
+            let first = at(d.words[0])?;
+            let last = at(d.words[1])?;
             Some(Difference {
-                media: MediaId::deserialize(&entry["media"]).ok()?,
-                stream: entry["stream"].as_u64().unwrap_or(0) as u32,
+                media: entry.media,
+                stream: entry.stream,
                 first: first.min(last),
                 last: first.max(last),
-                start: d["start"].as_f64()?,
-                end: d["end"].as_f64()?,
-                picks: d["options"].as_array()?.iter().map(pick).collect(),
+                start: d.start,
+                end: d.end,
+                picks: d.options.iter().map(pick).collect(),
             })
         })
         .collect()
@@ -466,23 +454,26 @@ fn holes(p: &Project, sheet_id: &SheetId) -> Vec<(i64, i64)> {
     out
 }
 
-fn parse(answer: &Value, pause: i64, bounds: Option<(i64, i64)>, holes: &[(i64, i64)]) -> Read {
-    let entries: Vec<&Value> = answer.as_array().into_iter().flatten().collect();
-    let mut words: Vec<(usize, u64, Item)> = entries
+fn parse(
+    entries: &[vidcut_commands::AnalyzeWordsTarget],
+    pause: i64,
+    bounds: Option<(i64, i64)>,
+    holes: &[(i64, i64)],
+) -> Read {
+    let mut words: Vec<(usize, usize, Item)> = entries
         .iter()
         .enumerate()
         .flat_map(|(e, entry)| {
-            entry["words"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .zip(0..)
-                .filter_map(move |(w, k)| Some((e, k, word(entry, w)?)))
+            entry
+                .words
+                .iter()
+                .enumerate()
+                .map(move |(k, w)| (e, k, word(entry, w)))
         })
         .collect();
     words.sort_by_key(|(_, _, w)| (w.start, w.end));
     let mut items: Vec<Item> = Vec::with_capacity(words.len() * 2);
-    let mut at: HashMap<(usize, u64), usize> = HashMap::with_capacity(words.len());
+    let mut at: HashMap<(usize, usize), usize> = HashMap::with_capacity(words.len());
     let mut last = bounds.map(|(a, _)| a);
     for (e, k, w) in words {
         if let Some(end) = last {
@@ -520,23 +511,23 @@ fn parse(answer: &Value, pause: i64, bounds: Option<(i64, i64)>, holes: &[(i64, 
         }
     }
     let first = entries.first();
-    let file = |e: &Value| (e["media"].clone(), e["stream"].clone());
-    let one = first.filter(|f| entries.iter().all(|e| file(e) == file(f)));
+    let one = first.filter(|f| {
+        entries
+            .iter()
+            .all(|e| e.media == f.media && e.stream == f.stream)
+    });
     Read {
         items,
         differences: found,
-        media: one.and_then(|e| MediaId::deserialize(&e["media"]).ok()),
-        stream: first.and_then(|e| e["stream"].as_u64()).unwrap_or(0) as u32,
+        media: one.map(|e| e.media),
+        stream: first.map_or(0, |e| e.stream),
         transcripts: first
-            .and_then(|e| e["transcripts"].as_array())
             .into_iter()
-            .flatten()
-            .filter_map(|t| {
-                Some(Transcript {
-                    key: t["key"].as_str()?.to_string(),
-                    label: t["label"].as_str()?.to_string(),
-                    main: t["main"].as_bool().unwrap_or(false),
-                })
+            .flat_map(|e| e.transcripts.iter())
+            .map(|t| Transcript {
+                key: t.key.clone(),
+                label: t.label.clone(),
+                main: t.main,
             })
             .collect(),
     }
@@ -897,17 +888,25 @@ impl Workspace {
                 Shown::Media(m) => (p.media(*m).map(|m| (0, p.clip_frames(m))), Vec::new()),
                 Shown::Timeline => (None, holes(&p, sheet_id)),
             };
-            if let Ok(r) = &answer {
-                t.detected = r
-                    .result
-                    .as_json()
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .find_map(|e| e["filler_language"].as_str().map(String::from));
+            if let Ok(r) = &answer
+                && let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::AnalyzeWords(
+                    vidcut_commands::AnalyzeWordsAnswer::Targets(entries),
+                )) = &r.result
+            {
+                t.detected = entries.iter().find_map(|e| e.filler_language.clone());
             }
             let read = answer
-                .map(|r| Arc::new(parse(r.result.as_json(), pause, bounds, &gaps)))
+                .map(|r| {
+                    let entries = match &r.result {
+                        vidcut_commands::Answer::Media(
+                            vidcut_commands::MediaAnswer::AnalyzeWords(
+                                vidcut_commands::AnalyzeWordsAnswer::Targets(entries),
+                            ),
+                        ) => entries.as_slice(),
+                        _ => &[],
+                    };
+                    Arc::new(parse(entries, pause, bounds, &gaps))
+                })
                 .map_err(|e| e.message);
             let keep = match (&t.shown, &read) {
                 (Some((a, Ok(old))), Ok(new)) if a.shown == asked.shown => {

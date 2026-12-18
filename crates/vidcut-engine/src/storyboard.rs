@@ -2,12 +2,12 @@ use std::path::Path;
 use vidcut_project::model::SheetId;
 use vidcut_system::threads::Work;
 
-use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
+use vidcut_commands::{StoryboardCell, StoryboardRenderAnswer, TrackNames};
 use vidcut_plan::render::{self, VideoPiece};
 use vidcut_play::export::renderer::{Finish, FrameReader};
 use vidcut_play::export::video::Sizes;
-use vidcut_project::model::{ClipId, Project, TrackKind};
+use vidcut_project::model::{ClipId, Project, TrackId, TrackKind};
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
 const MAX_CELLS: usize = 200;
@@ -43,7 +43,7 @@ pub(crate) fn render(
     every: Option<&TimeSpec>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(StoryboardRenderAnswer, TrackNames)> {
     let ctx = p.time_context(sheet_id, playhead);
     let (a, b) = match range {
         Some(r) => ctx.range(r)?,
@@ -120,6 +120,7 @@ pub(crate) fn render(
     let pictures = pictures(&cells, p.fps(), sizes, &finish)?;
     let mut canvas: Vec<u8> = BACKGROUND.repeat(cw * ch);
     let mut out_cells = Vec::new();
+    let mut names = TrackNames::default();
     for (i, (cell, rgba)) in cells.iter().zip(&pictures).enumerate() {
         let (x, y) = (
             PAD + (i % columns) * (w + PAD),
@@ -132,25 +133,45 @@ pub(crate) fn render(
         let tc = p.timecode(cell.frame);
         let clip = shown_clip(p, sheet_id, cell.frame);
         let label = match &clip {
-            Some((id, track)) if track != "V1" => format!("{tc} {id} {track}"),
-            Some((id, _)) => format!("{tc} {id}"),
+            Some((id, _, place)) if place != "V1" => format!("{tc} {id} {place}"),
+            Some((id, _, _)) => format!("{tc} {id}"),
             None => tc.clone(),
         };
         text(&mut canvas, cw, x, y + h + 4, &label, w);
-        out_cells.push(json!({
-            "frame": cell.frame, "tc": tc,
-            "clip": clip.as_ref().map(|c| &c.0), "track": clip.as_ref().map(|c| &c.1),
-            "x": x, "y": y, "width": w, "height": h,
-        }));
+        let (clip_id, track_id) = match clip {
+            Some((id, track, place)) => {
+                names.tracks.insert(track, place);
+                (Some(id), Some(track))
+            }
+            None => (None, None),
+        };
+        out_cells.push(StoryboardCell {
+            frame: cell.frame,
+            tc,
+            clip: clip_id,
+            track: track_id,
+            x,
+            y,
+            width: w,
+            height: h,
+        });
     }
     let png = vidcut_media::buffers::png_rgba(cw as u32, ch as u32, &canvas)
         .map_err(|e| crate::export::av_error(&e, ErrorCode::Export, String::new()))?;
     vidcut_system::temp::write(out, &png)
         .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", out.display())))?;
-    Ok(json!({
-        "path": out, "width": cw, "height": ch, "columns": columns,
-        "from": a, "to": b, "cells": out_cells,
-    }))
+    Ok((
+        StoryboardRenderAnswer {
+            path: out.to_path_buf(),
+            width: cw,
+            height: ch,
+            columns,
+            from: a,
+            to: b,
+            cells: out_cells,
+        },
+        names,
+    ))
 }
 
 fn pictures(
@@ -213,7 +234,7 @@ fn from_av(e: vidcut_media::error::Error) -> Error {
     }
 }
 
-fn shown_clip(p: &Project, sheet_id: &SheetId, frame: i64) -> Option<(ClipId, String)> {
+fn shown_clip(p: &Project, sheet_id: &SheetId, frame: i64) -> Option<(ClipId, TrackId, String)> {
     p.tracks(sheet_id)
         .iter()
         .rev()
@@ -222,7 +243,7 @@ fn shown_clip(p: &Project, sheet_id: &SheetId, frame: i64) -> Option<(ClipId, St
             t.clips
                 .iter()
                 .find(|c| c.video && c.enabled && c.start <= frame && frame < c.end())
-                .map(|c| (c.id, t.place()))
+                .map(|c| (c.id, t.id, t.place()))
         })
 }
 

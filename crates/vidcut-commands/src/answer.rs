@@ -6,10 +6,12 @@ use vidcut_base::{Error, Result};
 use vidcut_project::model::{SubtitleTrackId, TrackId};
 
 pub mod export;
+pub mod media;
 pub mod sound;
 pub mod subtitles;
 
 pub use export::*;
+pub use media::*;
 pub use sound::*;
 pub use subtitles::*;
 
@@ -48,6 +50,7 @@ impl TrackNames {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
     Export(ExportAnswer),
+    Media(MediaAnswer),
     Sound(SoundAnswer),
     Subtitles(SubtitlesAnswer),
     Json(Value),
@@ -63,6 +66,7 @@ impl Answer {
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Json(Value::Null))
             || matches!(self, Self::Export(e) if e.is_null())
+            || matches!(self, Self::Media(m) if m.is_null())
             || matches!(self, Self::Sound(s) if s.is_null())
             || matches!(self, Self::Subtitles(s) if s.is_null())
     }
@@ -92,6 +96,7 @@ impl Answer {
     pub fn to_public_json(&self, names: &TrackNames) -> Value {
         match self {
             Self::Export(e) => e.to_public_json(),
+            Self::Media(m) => m.to_public_json(names),
             Self::Sound(s) => s.to_public_json(names),
             Self::Subtitles(s) => s.to_public_json(names),
             Self::Json(v) => v.clone(),
@@ -101,6 +106,7 @@ impl Answer {
     pub fn to_ipc_json(&self) -> Value {
         match self {
             Self::Export(e) => e.to_ipc_json(),
+            Self::Media(m) => m.to_ipc_json(),
             Self::Sound(s) => s.to_ipc_json(),
             Self::Subtitles(s) => s.to_ipc_json(),
             Self::Json(v) => v.clone(),
@@ -177,11 +183,15 @@ impl Answer {
         if let Some(sub) = method.strip_prefix("subtitles.") {
             return SubtitlesAnswer::from_ipc_json(sub, value).map(Self::Subtitles);
         }
+        if let Some(res) = MediaAnswer::from_ipc_json(method, value.clone()) {
+            return res.map(Self::Media);
+        }
         Ok(Self::Json(value))
     }
 
     pub fn warning_messages(&self) -> &[String] {
         match self {
+            Self::Media(m) => m.warning_messages(),
             Self::Subtitles(s) => s.warning_messages(),
             Self::Export(_) | Self::Sound(_) | Self::Json(_) => &[],
         }

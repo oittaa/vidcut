@@ -3,10 +3,12 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use vidcut_project::model::{MediaId, SheetId};
 
-use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{ClipRef, OneOrMany, ProjectSet};
+use vidcut_commands::{
+    ClipRef, GeneratedProxyInfo, MediaRelinkAnswer, OneOrMany, ProjectSet, ProxyGenerateAnswer,
+    ProxyRemoveAnswer, RawGetAnswer, RawSidecarAnswer, RelinkDifferent, RelinkMissing,
+    RelinkedItem, SkippedFile,
+};
 use vidcut_edit::ops::{self};
 use vidcut_edit::validate;
 use vidcut_project::conform::Retimed;
@@ -187,12 +189,15 @@ pub(super) struct FolderImport {
     pub(super) fps: Option<Rational>,
     pub(super) media: Vec<MediaId>,
     pub(super) named: HashSet<MediaId>,
-    pub(super) skipped: Vec<Value>,
+    pub(super) skipped: Vec<SkippedFile>,
 }
 
 impl FolderImport {
     fn skip(&mut self, path: &Path, why: &str) {
-        self.skipped.push(json!({ "path": path, "why": why }));
+        self.skipped.push(SkippedFile {
+            path: path.to_path_buf(),
+            why: why.to_string(),
+        });
     }
 }
 
@@ -273,15 +278,14 @@ pub(super) fn add_folder(
     Ok(())
 }
 
-pub(super) fn no_media(path: &Path, skipped: &[Value]) -> String {
+pub(super) fn no_media(path: &Path, skipped: &[SkippedFile]) -> String {
     let mut text = format!("no media in {} or the folders in it", path.display());
     let shown: Vec<String> = skipped
         .iter()
         .take(3)
         .map(|s| {
-            let file = Path::new(s["path"].as_str().unwrap_or_default());
-            let name = file.file_name().unwrap_or_default().to_string_lossy();
-            format!("{name}: {}", s["why"].as_str().unwrap_or_default())
+            let name = s.path.file_name().unwrap_or_default().to_string_lossy();
+            format!("{name}: {}", s.why)
         })
         .collect();
     if !shown.is_empty() {
@@ -302,7 +306,7 @@ pub(super) fn relink(
     path: Option<&Path>,
     search: &[PathBuf],
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<MediaRelinkAnswer> {
     let ids = match media {
         Some(m) => m.to_vec(),
         None => p
@@ -329,10 +333,14 @@ pub(super) fn relink(
             };
             let probed = probed_as(env, m, path)?;
             let why = differs(m, &probed);
-            relinked.push(json!({
-                "media": m.id, "path": probed.path, "same": why.is_none(), "why": why,
-            }));
-            replace_file(p, sheet_id, env, m.id, probed, why.is_none(), dry_run)?;
+            let same = why.is_none();
+            relinked.push(RelinkedItem {
+                media: m.id,
+                path: probed.path.clone(),
+                same,
+                why,
+            });
+            replace_file(p, sheet_id, env, m.id, probed, same, dry_run)?;
         }
         (None, false) => {
             let name = |m: &Media| m.path.file_name().map(OsStr::to_os_string);
@@ -342,13 +350,25 @@ pub(super) fn relink(
                 let named = name(m).and_then(|n| found.get(&n));
                 match named.and_then(|paths| best_match(env, m, paths)) {
                     Some((probed, None)) => {
-                        relinked.push(json!({ "media": m.id, "path": probed.path, "same": true }));
+                        relinked.push(RelinkedItem {
+                            media: m.id,
+                            path: probed.path.clone(),
+                            same: true,
+                            why: None,
+                        });
                         replace_file(p, sheet_id, env, m.id, probed, true, dry_run)?;
                     }
                     Some((probed, Some(why))) => {
-                        different.push(json!({ "media": m.id, "path": probed.path, "why": why }));
+                        different.push(RelinkDifferent {
+                            media: m.id,
+                            path: probed.path,
+                            why,
+                        });
                     }
-                    None => not_found.push(json!({ "media": m.id, "name": m.name })),
+                    None => not_found.push(RelinkMissing {
+                        media: m.id,
+                        name: m.name.clone(),
+                    }),
                 }
             }
         }
@@ -358,7 +378,11 @@ pub(super) fn relink(
             ));
         }
     }
-    Ok(json!({ "relinked": relinked, "different": different, "not_found": not_found }))
+    Ok(MediaRelinkAnswer {
+        relinked,
+        different,
+        not_found,
+    })
 }
 
 fn probed_as(env: &dyn Env, m: &Media, path: &Path) -> Result<ProbedMedia> {
@@ -781,7 +805,7 @@ pub(super) fn clip_raw_media<'a>(
     Ok((clip.clip, media, info))
 }
 
-pub(super) fn raw_get_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<Value> {
+pub(super) fn raw_get_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Result<RawGetAnswer> {
     let (clip, media, info) = clip_raw_media(p, sheet_id, id)?;
     let resolved = vidcut_project::camera_raw::ResolvedCameraRaw::resolve(
         &p.settings.camera_raw,
@@ -791,16 +815,16 @@ pub(super) fn raw_get_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Resul
     );
     let sidecar_path = (info.format == vidcut_project::camera_raw::RawFormat::BlackmagicRaw)
         .then(|| vidcut_project::camera_raw::sidecar_path(&media.path));
-    Ok(json!({
-        "clip": clip.id,
-        "media": media.id,
-        "format": info.format,
-        "info": info,
-        "raw": clip.camera_raw,
-        "resolved": resolved,
-        "project": p.settings.camera_raw,
-        "sidecar_path": sidecar_path,
-    }))
+    Ok(RawGetAnswer {
+        clip: clip.id,
+        media: media.id,
+        format: info.format,
+        info: info.clone(),
+        raw: clip.camera_raw.clone(),
+        resolved,
+        project: p.settings.camera_raw.clone(),
+        sidecar_path,
+    })
 }
 
 pub(super) fn raw_set_clip(
@@ -835,7 +859,7 @@ pub(super) fn raw_sidecar(
     action: vidcut_commands::SidecarAction,
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<RawSidecarAnswer> {
     let (media_id, media_path, resolved_braw, base_braw) = {
         let (clip, media, info) = clip_raw_media(p, sheet_id, id)?;
         if info.format != vidcut_project::camera_raw::RawFormat::BlackmagicRaw {
@@ -876,7 +900,11 @@ pub(super) fn raw_sidecar(
                     raw.iso = Some(iso);
                 }
             }
-            Ok(json!({ "path": path, "action": "save" }))
+            Ok(RawSidecarAnswer {
+                path,
+                action: vidcut_commands::SidecarAction::Save,
+                settings: None,
+            })
         }
         vidcut_commands::SidecarAction::Reload => {
             let bytes = env.read_file(&path)?;
@@ -893,7 +921,11 @@ pub(super) fn raw_sidecar(
                     raw.iso = Some(iso);
                 }
             }
-            Ok(json!({ "path": path, "action": "reload", "settings": parsed }))
+            Ok(RawSidecarAnswer {
+                path,
+                action: vidcut_commands::SidecarAction::Reload,
+                settings: Some(parsed),
+            })
         }
     }
 }
@@ -962,7 +994,7 @@ pub(super) fn proxy_generate(
     width: Option<u32>,
     auto: bool,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ProxyGenerateAnswer> {
     let rules = env.proxy_rules();
     let longest = proxy_longest(width, rules.size)?;
     let mut ids = proxy_targets(p, media)?;
@@ -1009,21 +1041,16 @@ pub(super) fn proxy_generate(
             env.remove_proxy_file(&old.path_in(&dir))?;
         }
         m.proxy = Some(entry);
-        let mut done = json!({
-            "media": id,
-            "path": made.path,
-            "width": made.width,
-            "height": made.height,
+        proxies.push(GeneratedProxyInfo {
+            media: id,
+            path: made.path,
+            width: made.width,
+            height: made.height,
+            made_with: made.made_with,
+            copies: made.copies,
         });
-        if let Some(how) = made.made_with {
-            done["made_with"] = json!(how);
-        }
-        if let Some(copies) = made.copies {
-            done["copies"] = json!(copies);
-        }
-        proxies.push(done);
     }
-    Ok(json!({ "proxies": proxies }))
+    Ok(ProxyGenerateAnswer { proxies })
 }
 
 pub(super) fn proxy_remove(
@@ -1031,7 +1058,7 @@ pub(super) fn proxy_remove(
     env: &dyn Env,
     media: Option<&OneOrMany<MediaId>>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ProxyRemoveAnswer> {
     let ids = match media {
         None => p
             .media
@@ -1065,5 +1092,5 @@ pub(super) fn proxy_remove(
         }
         cleared.push(id);
     }
-    Ok(json!({ "cleared": cleared }))
+    Ok(ProxyRemoveAnswer { cleared })
 }

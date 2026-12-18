@@ -4,7 +4,6 @@ use vidcut_project::catalog::{Need, listed};
 use vidcut_project::model::SheetId;
 
 use eframe::egui;
-use serde_json::Value;
 use vidcut_commands::{MediaCommand, Request, TimelineCommand, TrackRef, TrackSet};
 use vidcut_project::duck;
 use vidcut_project::model::{Duck, DuckDetect, Project, TrackId, TrackView};
@@ -52,13 +51,12 @@ struct Curve {
 }
 
 impl Curve {
-    fn of(v: &Value) -> Self {
-        let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+    fn of(a: &vidcut_commands::AnalyzeDuckingAnswer) -> Self {
         Self {
-            from: v["from"].as_i64().unwrap_or(0),
-            per_second: v["per_second"].as_f64().unwrap_or(1.0),
-            source_db: list("source_db").iter().map(Value::as_f64).collect(),
-            duck_db: list("duck_db").iter().filter_map(Value::as_f64).collect(),
+            from: a.from,
+            per_second: f64::from(a.per_second),
+            source_db: a.source_db.clone(),
+            duck_db: a.duck_db.clone(),
         }
     }
 }
@@ -383,7 +381,12 @@ impl Workspace {
             g.ask = None;
             match result {
                 Ok(r) => {
-                    g.curve = Some(Curve::of(r.result.as_json()));
+                    if let vidcut_commands::Answer::Media(
+                        vidcut_commands::MediaAnswer::AnalyzeDucking(a),
+                    ) = &r.result
+                    {
+                        g.curve = Some(Curve::of(a));
+                    }
                     g.failed = None;
                 }
                 Err(e) => g.failed = Some(e.message),

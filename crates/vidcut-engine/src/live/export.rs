@@ -1640,7 +1640,14 @@ impl Live {
                 let keys: i64 = clips.iter().filter_map(|c| c["keys"].as_i64()).sum();
                 format!("Smart Reframe: {keys} keyframes")
             }
-            Request::Media(MediaCommand::MediaAddFolder { .. }) => folder_notice(v),
+            Request::Media(MediaCommand::MediaAddFolder { .. }) => {
+                let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaAddFolder(a)) =
+                    &r.result
+                else {
+                    return;
+                };
+                folder_notice(a)
+            }
             Request::Project(ProjectCommand::ProjectSet(_))
             | Request::Timeline(TimelineCommand::TimelineSet(_)) => {
                 let removed = |key: &str, one: &str| match v[key].as_u64().unwrap_or(0) {

@@ -1,10 +1,8 @@
 use std::borrow::Cow;
-use std::path::Path;
 use vidcut_project::model::{SheetId, Timed};
 
 use serde_json::{Value, json};
 
-use crate::transcripts;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     Answer, ColorCommand, EditCommand, PictureCommand, ProjectCommand, Request, TimelineCommand,
@@ -14,9 +12,8 @@ use vidcut_edit::ops::{self};
 use vidcut_interop::otio;
 use vidcut_project::analysis;
 use vidcut_project::model::{Clip, Clips, Marks, Media, Project, SubtitleTrack, TrackKind};
-use vidcut_project::time::{RangeSpec, format_timecode, now_ms};
+use vidcut_project::time::{RangeSpec, now_ms};
 
-use super::import::automation_pick;
 use super::resolve::*;
 use super::speech::*;
 use super::*;
@@ -102,7 +99,7 @@ pub(crate) fn query(
         return res.map(|(a, n)| (Answer::Subtitles(a), n));
     }
     if let Some(res) = super::media_cmd::try_query(p, sheet_id, request, env, playhead, dry_run) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Media(a), n));
     }
     let tc = |f: i64| p.timecode(f);
     let value = (|| -> Result<Value> {
@@ -736,142 +733,6 @@ pub(super) fn measured_range(
         return Err(Error::invalid("nothing to measure: the range is empty"));
     }
     Ok((a, b))
-}
-
-pub(super) fn finite(db: f64) -> Value {
-    if db.is_finite() {
-        json!(db)
-    } else {
-        Value::Null
-    }
-}
-
-pub(super) fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) -> Value {
-    let frames = p.clip_frames(m);
-    let mut v = json!({
-        "id": m.id,
-        "name": m.name,
-        "path": m.path,
-        "frames": frames,
-        "duration_tc": p.clip_timecode(m, frames),
-        "video": m.info.video.as_ref().map(|v| {
-            let (width, height) = v.display_size();
-            json!({ "width": width, "height": height, "fps": v.fps.to_string(), "codec": v.codec,
-                    "rotation": v.rotation, "fields": v.fields,
-                    "hdr": m.video_as_read().and_then(|r| r.hdr) })
-        }),
-        "audio_streams": m.info.audio.len(),
-    });
-    if let Some(s) = &m.subtitles {
-        v["subtitles"] = json!(s);
-    }
-    if let Some(f) = &m.font {
-        v["font"] = json!(f);
-    }
-    if !env.present(m) {
-        v["missing"] = json!(true);
-    }
-    if !m.marks.is_empty() {
-        v["marks"] = json!(m.marks);
-    }
-    if !m.bin.is_empty() {
-        v["bin"] = json!(m.bin);
-    }
-    if let Some(x) = &m.matte {
-        v["matte"] = json!(x);
-    }
-    if let Some(c) = &m.color {
-        v["color"] = json!(c);
-    }
-    if !m.flags.is_empty() {
-        v["flags"] = json!(m.flags);
-    }
-    if let Some(c) = &m.camera {
-        v["camera"] = json!(c);
-    }
-    for (key, value) in [
-        ("reel", &m.reel),
-        ("created", &m.created),
-        ("scene", &m.scene),
-        ("shot", &m.shot),
-        ("take", &m.take),
-        ("comment", &m.comment),
-    ] {
-        if let Some(value) = value {
-            v[key] = json!(value);
-        }
-    }
-    if let Some(g) = p.group_of(m.id) {
-        v["group"] = json!(g.id);
-    }
-    if !m.color_space.is_tagged() {
-        v["color_space"] = json!(m.color_space);
-    }
-    if let Some(l) = &m.input_lut {
-        v["input_lut"] = json!(l);
-    }
-    if !m.alpha_mode.is_straight() {
-        v["alpha_mode"] = json!(m.alpha_mode);
-    }
-    if !m.upscale.is_off() {
-        v["upscale"] = json!(m.upscale);
-    }
-    if m.is_still() {
-        v["still"] = json!(true);
-        v["video"]["fps"] = Value::Null;
-    }
-    if let Some(s) = &m.sequence {
-        v["sequence"] = json!({
-            "pattern": s.pattern, "first": s.first, "count": s.count,
-        });
-    }
-    if let Some(px) = &m.proxy {
-        let path = px.path_in(proxies);
-        v["proxy"] = json!({
-            "file": px.file,
-            "path": path,
-            "width": px.width,
-            "height": px.height,
-            "codec": px.codec,
-            "stale": m.fresh_proxy().is_none(),
-        });
-        if !env.proxy_present(&path) {
-            v["proxy"]["missing"] = json!(true);
-        }
-    }
-    if let Some(tc) = m.info.timecode {
-        let fps = match &m.info.video {
-            Some(v) if v.fps == tc.rate => v.fps,
-            _ => p.fps(),
-        };
-        let frames = m.timecode_at(fps).round() as i64;
-        v["timecode"] = json!(format_timecode(frames, fps, 0, tc.drop_frame));
-    }
-    if let Some(s) = m.subclip {
-        v["subclip"] = json!(s);
-    }
-    if !m.markers.is_empty() {
-        v["markers"] = json!(m.markers);
-    }
-    let kept: Vec<Value> = (0..m.info.audio.len() as u32)
-        .flat_map(|s| {
-            let kept = env.transcripts(m, s).unwrap_or_default();
-            let main = transcripts::main(&kept, transcripts::choice(m, s))
-                .map(|k| k.key.clone())
-                .unwrap_or_default();
-            kept_json(s, &kept, &main)
-        })
-        .collect();
-    if !kept.is_empty() {
-        v["transcripts"] = json!(kept);
-    }
-    if !m.words.is_empty() {
-        v["words"] = json!(m.words);
-    }
-    if !m.left_out.is_empty() {
-        v["left_out"] = json!(m.left_out);
-    }
-    v
 }
 
 pub(crate) fn clip_json(

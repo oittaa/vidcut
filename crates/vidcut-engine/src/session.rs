@@ -390,12 +390,17 @@ pub(crate) fn run_with(
         Request::Media(MediaCommand::VoicesList {}) => {
             let path = vidcut_project::voices::path();
             let lib = vidcut_project::voices::read(&path)?;
-            let list: Vec<Value> = lib
+            let voices = lib
                 .voices
                 .iter()
-                .map(vidcut_core::editor::known_voice_json)
+                .map(vidcut_commands::KnownVoiceInfo::of)
                 .collect();
-            answer(json!({ "path": path, "voices": list }))
+            Response {
+                result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::VoicesList(
+                    vidcut_commands::VoicesListAnswer { path, voices },
+                )),
+                ..Response::default()
+            }
         }
         Request::Media(MediaCommand::VoicesRename { voice, name, color }) => {
             let color_patch = match color.as_deref().map(str::trim) {
@@ -409,19 +414,29 @@ pub(crate) fn run_with(
             let updated = vidcut_project::voices::change(&path, envelope.dry_run, |lib| {
                 lib.rename(voice, name.as_deref(), color_patch)
             })?;
-            answer(json!({
-                "voice": vidcut_core::editor::known_voice_json(&updated),
-                "path": path,
-            }))
+            Response {
+                result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::VoicesRename(
+                    vidcut_commands::VoicesRenameAnswer {
+                        voice: vidcut_commands::KnownVoiceInfo::of(&updated),
+                        path,
+                    },
+                )),
+                ..Response::default()
+            }
         }
         Request::Media(MediaCommand::VoicesRemove { voice }) => {
             let path = vidcut_project::voices::path();
             let removed =
                 vidcut_project::voices::change(&path, envelope.dry_run, |lib| lib.remove(voice))?;
-            answer(json!({
-                "removed": vidcut_core::editor::known_voice_json(&removed),
-                "path": path,
-            }))
+            Response {
+                result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::VoicesRemove(
+                    vidcut_commands::VoicesRemoveAnswer {
+                        removed: vidcut_commands::KnownVoiceInfo::of(&removed),
+                        path,
+                    },
+                )),
+                ..Response::default()
+            }
         }
         Request::Project(ProjectCommand::RegistersList { scope }) => {
             let store = match scope {
@@ -1131,16 +1146,25 @@ pub(crate) fn render(
             width,
             every,
             range,
-        })) => answer(crate::storyboard::render(
-            project,
-            sheet_id,
-            out,
-            *columns,
-            *width,
-            every.as_ref(),
-            range.as_ref(),
-            None,
-        )?),
+        })) => {
+            let (rendered, track_names) = crate::storyboard::render(
+                project,
+                sheet_id,
+                out,
+                *columns,
+                *width,
+                every.as_ref(),
+                range.as_ref(),
+                None,
+            )?;
+            Response {
+                result: vidcut_commands::Answer::Media(
+                    vidcut_commands::MediaAnswer::StoryboardRender(rendered),
+                ),
+                track_names,
+                ..Response::default()
+            }
+        }
         _ => {
             if envelope.request.is_mutation() {
                 return Err(Error::internal(format!(

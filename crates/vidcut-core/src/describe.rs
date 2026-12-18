@@ -33,7 +33,7 @@ pub(crate) fn describe_at(
     let d = Words { project, playhead };
     match request {
         Request::Project(cmd) => describe_project(&d, sheet_id, cmd, request),
-        Request::Media(cmd) => crate::editor::media_cmd::describe(&d, sheet_id, cmd, request),
+        Request::Media(cmd) => crate::editor::media_cmd::describe(&d, sheet_id, cmd),
         Request::Timeline(cmd) => describe_timeline(&d, sheet_id, cmd, request),
         Request::Edit(cmd) => describe_edit(&d, sheet_id, cmd),
         Request::Picture(cmd) => describe_picture(&d, sheet_id, cmd, request),

@@ -175,7 +175,7 @@ fn an_empty_clip_plays_at_normal_speed() {
 
 #[test]
 fn the_folder_notice_names_the_files_skipped() {
-    let result = json!({
+    let result: vidcut_commands::MediaAddFolderAnswer = serde_json::from_value(json!({
         "bin": "Shoot",
         "media": ["m1", "m2"],
         "skipped": [
@@ -183,7 +183,8 @@ fn the_folder_notice_names_the_files_skipped() {
             { "path": "/shoot/notes.txt", "why": "not a media file" },
             { "path": "/shoot/Docs/readme.txt", "why": "not a media file" },
         ],
-    });
+    }))
+    .unwrap();
     assert_eq!(
         folder_notice(&result),
         "Import Media Folder: 2 clips in bin Shoot; skipped 2 files that aren't media: \

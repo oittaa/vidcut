@@ -1,22 +1,28 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use serde_json::{Value, json};
-
-use crate::describe::{Words, bin_name, compact_request, fallback, file_name, files, set};
+use crate::describe::{Words, bin_name, file_name, files, set};
 use crate::transcripts;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    AnalyzeBlack, AnalyzeScenes, AnalyzeSilence, AnalyzeWords, ClipRef, MediaAdd, MediaCommand,
-    MediaMarksSet, MediaSet, MediaSubclip, MediaWordsSet, OneOrMany, Request, SidecarAction,
-    StoryboardRender, TimelineRef, TrackRef, VoicesSave,
+    AnalyzeBlack, AnalyzeDuckingAnswer, AnalyzeLoudnessAnswer, AnalyzeRangesEntry, AnalyzeScenes,
+    AnalyzeScenesEntry, AnalyzeSilence, AnalyzeWords, AnalyzeWordsAnswer, AnalyzeWordsMix,
+    AnalyzeWordsTarget, AnalyzedSceneCut, ClipRef, DuckShownAnswer, KnownVoiceInfo, MediaAdd,
+    MediaAddFolderAnswer, MediaAnswer, MediaCommand, MediaCompoundAnswer,
+    MediaCompoundRemoveAnswer, MediaDetailsAnswer, MediaGetAnswer, MediaIdAnswer, MediaIdsAnswer,
+    MediaItemAnswer, MediaLeaveOutAnswer, MediaMarksAnswer, MediaMarksSet, MediaProxySummary,
+    MediaSequenceSummary, MediaSet, MediaSubclip, MediaTranscriptsListAnswer,
+    MediaTranscriptsMainAnswer, MediaTranscriptsRemoveAnswer, MediaUser, MediaVideoSummary,
+    MediaWordsSet, MediaWordsSetAnswer, OneOrMany, PoolMode, PoolSet, PoolSort, Request,
+    SidecarAction, StoryboardRender, TimelineRef, TrackNames, TrackRef, VoicesSave,
+    VoicesSaveAnswer,
 };
 use vidcut_edit::ops;
 use vidcut_project::analysis::{self, SilenceSettings};
 use vidcut_project::lookup;
 use vidcut_project::model::{Media, MediaId, PoolItemId, Project, SheetId, WordsChange};
 use vidcut_project::speech::{Detect, SpeechParams, SpokenWord};
-use vidcut_project::time::{RangeSpec, Rational, TimeContext, TimeSpec};
+use vidcut_project::time::{RangeSpec, Rational, TimeContext, TimeSpec, format_timecode};
 use vidcut_project::transcript;
 
 use super::Env;
@@ -26,7 +32,7 @@ use super::media::{
     proxy_generate, proxy_remove, raw_get_clip, raw_reset_clip, raw_set_clip, raw_sidecar,
     raw_target, raw_targets, relink, still_secs,
 };
-use super::query::{finite, measured_range, media_json};
+use super::query::measured_range;
 use super::resolve::*;
 use super::speech::*;
 
@@ -37,11 +43,11 @@ pub(super) fn try_edit(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<Value>> {
+) -> Option<Result<(MediaAnswer, TrackNames)>> {
     let Request::Media(cmd) = request else {
         return None;
     };
-    Some(match cmd {
+    let res = match cmd {
         MediaCommand::MediaAdd(params) => media_add(p, sheet_id, params, env),
         MediaCommand::MediaAddFolder {
             path,
@@ -120,8 +126,11 @@ pub(super) fn try_edit(
         MediaCommand::MediaMove { media, bin } => media_move(p, media, bin),
         MediaCommand::ProxyGenerate { media, width, auto } => {
             proxy_generate(p, env, media.as_ref(), *width, *auto, dry_run)
+                .map(MediaAnswer::ProxyGenerate)
         }
-        MediaCommand::ProxyRemove { media } => proxy_remove(p, env, media.as_ref(), dry_run),
+        MediaCommand::ProxyRemove { media } => {
+            proxy_remove(p, env, media.as_ref(), dry_run).map(MediaAnswer::ProxyRemove)
+        }
         MediaCommand::BinsAdd { path } => bins_add(p, path),
         MediaCommand::BinsRemove { path } => bins_remove(p, path),
         MediaCommand::BinsRename { path, to } => bins_rename(p, path, to),
@@ -146,7 +155,8 @@ pub(super) fn try_edit(
             raw_sidecar_cmd(p, sheet_id, clip.as_ref(), *action, env, playhead, dry_run)
         }
         _ => return None,
-    })
+    };
+    Some(res.map(|a| (a, TrackNames::default())))
 }
 
 pub(super) fn try_query(
@@ -156,35 +166,45 @@ pub(super) fn try_query(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<Value>> {
+) -> Option<Result<(MediaAnswer, TrackNames)>> {
     let Request::Media(cmd) = request else {
         return None;
     };
+    let plain = |res: Result<MediaAnswer>| res.map(|a| (a, TrackNames::default()));
     Some(match cmd {
-        MediaCommand::MediaList {} => Ok(media_list(p, env)),
-        MediaCommand::MediaGet { media } => media_get(p, sheet_id, *media, env),
-        MediaCommand::MediaDetails { media } => media_details(p, *media, env),
+        MediaCommand::MediaList {} => Ok((media_list(p, env), TrackNames::default())),
+        MediaCommand::MediaGet { media } => plain(media_get(p, sheet_id, *media, env)),
+        MediaCommand::MediaDetails { media } => plain(media_details(p, *media, env)),
         MediaCommand::MediaTranscribe {
             media,
             stream,
             speech,
             again,
-        } => media_transcribe_query(p, media, *stream, speech, *again, env),
-        MediaCommand::VoicesSave(params) => voices_save(p, params, env, dry_run),
+        } => plain(media_transcribe_query(
+            p, media, *stream, speech, *again, env,
+        )),
+        MediaCommand::VoicesSave(params) => plain(voices_save(p, params, env, dry_run)),
         MediaCommand::MediaTranscriptsList { media, stream } => {
-            media_transcripts_list(p, *media, *stream, env)
+            plain(media_transcripts_list(p, *media, *stream, env))
         }
         MediaCommand::MediaTranscriptsRemove {
             media,
             stream,
             transcripts,
-        } => media_transcripts_remove(p, *media, *stream, transcripts, env, dry_run),
-        MediaCommand::BinsList {} => Ok(bins_list(p)),
+        } => plain(media_transcripts_remove(
+            p,
+            *media,
+            *stream,
+            transcripts,
+            env,
+            dry_run,
+        )),
+        MediaCommand::BinsList {} => Ok((bins_list(p), TrackNames::default())),
         MediaCommand::AnalyzeSilence(params) => analyze_silence(p, sheet_id, params, env, playhead),
         MediaCommand::AnalyzeScenes(params) => analyze_scenes(p, sheet_id, params, env, playhead),
         MediaCommand::AnalyzeBlack(params) => analyze_black(p, sheet_id, params, env, playhead),
         MediaCommand::AnalyzeLoudness { range } => {
-            analyze_loudness(p, sheet_id, range.as_ref(), env, playhead)
+            plain(analyze_loudness(p, sheet_id, range.as_ref(), env, playhead))
         }
         MediaCommand::AnalyzeDucking { track, range, duck } => analyze_ducking(
             p,
@@ -196,7 +216,7 @@ pub(super) fn try_query(
             playhead,
         ),
         MediaCommand::AnalyzeWords(params) => analyze_words(p, sheet_id, params, env, playhead),
-        MediaCommand::RawGet { clip } => raw_get(p, sheet_id, clip.as_ref(), playhead),
+        MediaCommand::RawGet { clip } => plain(raw_get(p, sheet_id, clip.as_ref(), playhead)),
         MediaCommand::VoicesList {}
         | MediaCommand::VoicesRename { .. }
         | MediaCommand::VoicesRemove { .. }
@@ -209,12 +229,101 @@ pub(super) fn try_query(
     })
 }
 
+fn finite(db: f64) -> Option<f64> {
+    db.is_finite().then_some(db)
+}
+
+pub(super) fn media_item(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) -> MediaItemAnswer {
+    let frames = p.clip_frames(m);
+    let still = m.is_still();
+    let video = m.info.video.as_ref().map(|v| {
+        let (width, height) = v.display_size();
+        MediaVideoSummary {
+            width,
+            height,
+            fps: (!still).then(|| v.fps.to_string()),
+            codec: v.codec.clone(),
+            rotation: v.rotation,
+            fields: v.fields,
+            hdr: m.video_as_read().and_then(|r| r.hdr),
+        }
+    });
+    let proxy = m.proxy.as_ref().map(|px| {
+        let path = px.path_in(proxies);
+        let missing = !env.proxy_present(&path);
+        MediaProxySummary {
+            file: px.file.clone(),
+            path,
+            width: px.width,
+            height: px.height,
+            codec: px.codec.clone(),
+            stale: m.fresh_proxy().is_none(),
+            missing,
+        }
+    });
+    let timecode = m.info.timecode.map(|tc| {
+        let fps = match &m.info.video {
+            Some(v) if v.fps == tc.rate => v.fps,
+            _ => p.fps(),
+        };
+        let frames = m.timecode_at(fps).round() as i64;
+        format_timecode(frames, fps, 0, tc.drop_frame)
+    });
+    let transcripts = (0..m.info.audio.len() as u32)
+        .flat_map(|s| {
+            let kept = env.transcripts(m, s).unwrap_or_default();
+            let main = transcripts::main(&kept, transcripts::choice(m, s))
+                .map(|k| k.key.clone())
+                .unwrap_or_default();
+            kept_info(s, &kept, &main)
+        })
+        .collect();
+    MediaItemAnswer {
+        id: m.id,
+        name: m.name.clone(),
+        path: m.path.clone(),
+        frames,
+        duration_tc: p.clip_timecode(m, frames),
+        video,
+        audio_streams: m.info.audio.len(),
+        subtitles: m.subtitles.clone(),
+        font: m.font.clone(),
+        missing: !env.present(m),
+        marks: m.marks.clone(),
+        bin: m.bin.clone(),
+        matte: m.matte.clone(),
+        color: m.color.clone(),
+        flags: m.flags.clone(),
+        camera: m.camera.clone(),
+        reel: m.reel.clone(),
+        created: m.created.clone(),
+        scene: m.scene.clone(),
+        shot: m.shot.clone(),
+        take: m.take.clone(),
+        comment: m.comment.clone(),
+        group: p.group_of(m.id).map(|g| g.id),
+        color_space: m.color_space,
+        input_lut: m.input_lut.clone(),
+        alpha_mode: m.alpha_mode,
+        upscale: m.upscale,
+        still,
+        sequence: m.sequence.as_ref().map(MediaSequenceSummary::from),
+        proxy,
+        timecode,
+        subclip: m.subclip,
+        markers: m.markers.clone(),
+        transcripts,
+        words: m.words.clone(),
+        left_out: m.left_out.clone(),
+    }
+}
+
 fn media_add(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &MediaAdd,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let MediaAdd {
         paths,
         bin,
@@ -252,7 +361,7 @@ fn media_add(
     if let Some(bin) = bin {
         ops::move_media(p, &pool_items(&ids), bin)?;
     }
-    Ok(json!({ "media": ids }))
+    Ok(MediaAnswer::MediaAdd(MediaIdsAnswer { media: ids }))
 }
 
 fn media_add_folder(
@@ -263,7 +372,7 @@ fn media_add_folder(
     sequence: bool,
     fps: Option<Rational>,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     if fps.is_some() && !sequence {
         return Err(Error::usage(
             "fps is the frame rate of image sequences: add them with sequence",
@@ -297,54 +406,65 @@ fn media_add_folder(
     if out.media.is_empty() {
         return Err(Error::media(no_media(path, &out.skipped)));
     }
-    Ok(json!({ "bin": top, "media": out.media, "skipped": out.skipped }))
+    Ok(MediaAnswer::MediaAddFolder(MediaAddFolderAnswer {
+        bin: top,
+        media: out.media,
+        skipped: out.skipped,
+    }))
 }
 
-fn media_list(p: &Project, env: &dyn Env) -> Value {
-    json!(
+fn media_list(p: &Project, env: &dyn Env) -> MediaAnswer {
+    let proxies = env.proxy_dir();
+    MediaAnswer::MediaList(
         p.pool_media()
-            .map(|m| media_json(p, m, env, &env.proxy_dir()))
-            .collect::<Vec<_>>()
+            .map(|m| media_item(p, m, env, &proxies))
+            .collect(),
     )
 }
 
-fn media_get(p: &Project, sheet_id: &SheetId, media: MediaId, env: &dyn Env) -> Result<Value> {
+fn media_get(
+    p: &Project,
+    sheet_id: &SheetId,
+    media: MediaId,
+    env: &dyn Env,
+) -> Result<MediaAnswer> {
     let m = pool_item(p, media)?;
-    let mut v = media_json(p, m, env, &env.proxy_dir());
-    v["info"] = serde_json::to_value(&m.info).unwrap_or_default();
+    let item = media_item(p, m, env, &env.proxy_dir());
     let pooled = p
         .pool_compounds()
-        .filter(|k| p.compound_files(*k).contains(&media));
-    let users = p.clips_using(sheet_id, media).map(|c| json!(c.id));
-    let timelines = p.timelines_using(media).map(|t| json!(t.id));
-    v["used_by"] = json!(
-        users
-            .chain(pooled.map(|k| json!(k.id)))
-            .chain(timelines)
-            .collect::<Vec<_>>()
-    );
-    Ok(v)
+        .filter(|k| p.compound_files(*k).contains(&media))
+        .map(|k| MediaUser::Timeline(k.id));
+    let users = p
+        .clips_using(sheet_id, media)
+        .map(|c| MediaUser::Clip(c.id));
+    let timelines = p.timelines_using(media).map(|t| MediaUser::Timeline(t.id));
+    Ok(MediaAnswer::MediaGet(Box::new(MediaGetAnswer {
+        item,
+        info: m.info.clone(),
+        used_by: users.chain(pooled).chain(timelines).collect(),
+    })))
 }
 
-fn media_details(p: &Project, media: MediaId, env: &dyn Env) -> Result<Value> {
+fn media_details(p: &Project, media: MediaId, env: &dyn Env) -> Result<MediaAnswer> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
-    let mut v = serde_json::to_value(env.media_details(m)?).unwrap_or_default();
-    v["media"] = json!(m.id);
-    v["path"] = json!(m.path);
-    v["size"] = json!(m.size);
-    Ok(v)
+    Ok(MediaAnswer::MediaDetails(Box::new(MediaDetailsAnswer {
+        media: m.id,
+        path: m.path.clone(),
+        size: m.size,
+        details: env.media_details(m)?,
+    })))
 }
 
-fn media_remove(p: &mut Project, media: &OneOrMany<MediaId>) -> Result<Value> {
+fn media_remove(p: &mut Project, media: &OneOrMany<MediaId>) -> Result<MediaAnswer> {
     let media = media.to_vec();
     for &m in &media {
         p.pooled(m)
             .ok_or_else(|| Error::not_found(format!("no media {m}")))?;
     }
     remove_media(p, &media);
-    Ok(Value::Null)
+    Ok(MediaAnswer::MediaRemove)
 }
 
 fn media_relink(
@@ -355,21 +475,25 @@ fn media_relink(
     path: Option<&Path>,
     search: &[std::path::PathBuf],
     dry_run: bool,
-) -> Result<Value> {
-    relink(p, sheet_id, env, media, path, search, dry_run)
+) -> Result<MediaAnswer> {
+    relink(p, sheet_id, env, media, path, search, dry_run).map(MediaAnswer::MediaRelink)
 }
 
-fn media_rename(p: &mut Project, media: MediaId, name: &str) -> Result<Value> {
+fn media_rename(p: &mut Project, media: MediaId, name: &str) -> Result<MediaAnswer> {
     let m = p
         .media
         .get_mut(media)
         .filter(|m| !m.removed)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
     m.name = name.to_string();
-    Ok(Value::Null)
+    Ok(MediaAnswer::MediaRename)
 }
 
-fn media_subclip(p: &mut Project, sheet_id: &SheetId, params: &MediaSubclip) -> Result<Value> {
+fn media_subclip(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &MediaSubclip,
+) -> Result<MediaAnswer> {
     let MediaSubclip {
         media,
         range,
@@ -394,7 +518,7 @@ fn media_subclip(p: &mut Project, sheet_id: &SheetId, params: &MediaSubclip) -> 
     if *full_extents {
         ops::use_full_extents(p, sheet_id, id)?;
     }
-    Ok(json!({ "media": id }))
+    Ok(MediaAnswer::MediaSubclip(MediaIdAnswer { media: id }))
 }
 
 fn media_subclip_set(
@@ -403,7 +527,7 @@ fn media_subclip_set(
     media: MediaId,
     range: Option<&RangeSpec>,
     full_extents: bool,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     match (range, full_extents) {
         (Some(_), true) => {
             return Err(Error::usage("give range or full_extents, not both"));
@@ -423,7 +547,7 @@ fn media_subclip_set(
         }
     }
     forget_tape_marks(p, media);
-    Ok(Value::Null)
+    Ok(MediaAnswer::MediaSubclipSet)
 }
 
 fn media_transcribe_edit(
@@ -433,7 +557,7 @@ fn media_transcribe_edit(
     speech: &SpeechParams,
     again: bool,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let mut sp = p.speakers.clone();
     let ask = MediaTranscribeParams {
         media,
@@ -443,7 +567,7 @@ fn media_transcribe_edit(
     };
     let out = run_media_transcribe(p, Some(&mut sp), env, &ask)?;
     p.speakers = sp;
-    Ok(out)
+    Ok(MediaAnswer::MediaTranscribe(out))
 }
 
 fn media_transcribe_query(
@@ -453,17 +577,22 @@ fn media_transcribe_query(
     speech: &SpeechParams,
     again: bool,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let ask = MediaTranscribeParams {
         media,
         stream,
         again,
         asked: speech.to_asked(),
     };
-    run_media_transcribe(p, None, env, &ask)
+    run_media_transcribe(p, None, env, &ask).map(MediaAnswer::MediaTranscribe)
 }
 
-fn voices_save(p: &Project, params: &VoicesSave, env: &dyn Env, dry_run: bool) -> Result<Value> {
+fn voices_save(
+    p: &Project,
+    params: &VoicesSave,
+    env: &dyn Env,
+    dry_run: bool,
+) -> Result<MediaAnswer> {
     let VoicesSave {
         person,
         media,
@@ -605,10 +734,10 @@ fn voices_save(p: &Project, params: &VoicesSave, env: &dyn Env, dry_run: bool) -
         vidcut_project::voices::MODEL,
         dry_run,
     )?;
-    Ok(json!({
-        "voice": known_voice_json(&saved),
-        "created": created,
-        "path": path,
+    Ok(MediaAnswer::VoicesSave(VoicesSaveAnswer {
+        voice: KnownVoiceInfo::of(&saved),
+        created,
+        path,
     }))
 }
 
@@ -617,7 +746,7 @@ fn media_leave_out(
     media: MediaId,
     words: &[SpokenWord],
     back: bool,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     if words.is_empty() {
         return Err(Error::usage("name the words to leave out"));
     }
@@ -628,7 +757,7 @@ fn media_leave_out(
         spans.push((c.resolve(&w.start)?, c.resolve(&w.end)?));
     }
     let left_out = ops::leave_out(p, media, &spans, back)?;
-    Ok(json!({ "left_out": left_out }))
+    Ok(MediaAnswer::MediaLeaveOut(MediaLeaveOutAnswer { left_out }))
 }
 
 fn media_transcripts_list(
@@ -636,7 +765,7 @@ fn media_transcripts_list(
     media: MediaId,
     stream: Option<u32>,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let m = pool_item(p, media)?;
     let streams: Vec<u32> = match stream {
         Some(s) => vec![s],
@@ -648,9 +777,14 @@ fn media_transcripts_list(
         let main = transcripts::main(&kept, transcripts::choice(m, s))
             .map(|k| k.key.clone())
             .unwrap_or_default();
-        list.extend(kept_json(s, &kept, &main));
+        list.extend(kept_info(s, &kept, &main));
     }
-    Ok(json!({ "media": media, "transcripts": list }))
+    Ok(MediaAnswer::MediaTranscriptsList(
+        MediaTranscriptsListAnswer {
+            media,
+            transcripts: list,
+        },
+    ))
 }
 
 fn media_transcripts_main(
@@ -659,7 +793,7 @@ fn media_transcripts_main(
     stream: u32,
     transcript: Option<&str>,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let kept = env.transcripts(pool_item(p, media)?, stream)?;
     if let Some(key) = transcript {
         known_transcript(&kept, media, key)?;
@@ -667,8 +801,14 @@ fn media_transcripts_main(
     let m = pool_item_mut(p, media)?;
     transcripts::choice_mut(m, stream).main = transcript.map(str::to_string);
     transcripts::forget_empty(m);
-    let main = transcripts::main(&kept, transcripts::choice(m, stream));
-    Ok(json!({ "media": media, "stream": stream, "transcript": main.map(|k| &k.key) }))
+    let main = transcripts::main(&kept, transcripts::choice(m, stream)).map(|k| k.key.clone());
+    Ok(MediaAnswer::MediaTranscriptsMain(
+        MediaTranscriptsMainAnswer {
+            media,
+            stream,
+            transcript: main,
+        },
+    ))
 }
 
 fn media_transcripts_remove(
@@ -678,7 +818,7 @@ fn media_transcripts_remove(
     keys: &[String],
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let m = pool_item(p, media)?;
     let kept = env.transcripts(m, stream)?;
     for key in keys {
@@ -689,10 +829,16 @@ fn media_transcripts_remove(
             env.remove_transcript(m, stream, key)?;
         }
     }
-    Ok(json!({ "media": media, "stream": stream, "removed": keys }))
+    Ok(MediaAnswer::MediaTranscriptsRemove(
+        MediaTranscriptsRemoveAnswer {
+            media,
+            stream,
+            removed: keys.to_vec(),
+        },
+    ))
 }
 
-fn media_words_set(p: &mut Project, params: &MediaWordsSet, env: &dyn Env) -> Result<Value> {
+fn media_words_set(p: &mut Project, params: &MediaWordsSet, env: &dyn Env) -> Result<MediaAnswer> {
     let MediaWordsSet {
         media,
         stream,
@@ -754,10 +900,19 @@ fn media_words_set(p: &mut Project, params: &MediaWordsSet, env: &dyn Env) -> Re
     transcripts::put(choice, start, end, new);
     let changes = choice.changes.len();
     transcripts::forget_empty(m);
-    Ok(json!({ "media": media, "stream": stream, "changes": changes }))
+    Ok(MediaAnswer::MediaWordsSet(MediaWordsSetAnswer {
+        media: *media,
+        stream: *stream,
+        changes,
+    }))
 }
 
-fn media_set(p: &mut Project, params: &MediaSet, env: &dyn Env, dry_run: bool) -> Result<Value> {
+fn media_set(
+    p: &mut Project,
+    params: &MediaSet,
+    env: &dyn Env,
+    dry_run: bool,
+) -> Result<MediaAnswer> {
     let MediaSet {
         media,
         color,
@@ -844,10 +999,14 @@ fn media_set(p: &mut Project, params: &MediaSet, env: &dyn Env, dry_run: bool) -
     if !set.is_empty() {
         ops::set_media_upscale(p, &media.to_vec(), set)?;
     }
-    Ok(Value::Null)
+    Ok(MediaAnswer::MediaSet)
 }
 
-fn media_marks_set(p: &mut Project, sheet_id: &SheetId, params: &MediaMarksSet) -> Result<Value> {
+fn media_marks_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &MediaMarksSet,
+) -> Result<MediaAnswer> {
     let MediaMarksSet {
         media,
         compound,
@@ -904,7 +1063,7 @@ fn media_marks_set(p: &mut Project, sheet_id: &SheetId, params: &MediaMarksSet) 
             p.media(id).expect("exists").marks.clone()
         }
     };
-    Ok(marks_json(&marks))
+    Ok(MediaAnswer::MediaMarksSet(MediaMarksAnswer::from(&marks)))
 }
 
 fn media_flags_add(
@@ -914,10 +1073,10 @@ fn media_flags_add(
     clips: Option<&OneOrMany<ClipRef>>,
     color: &str,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let ids = flag_targets(p, sheet_id, media, clips, playhead)?;
     ops::add_flag(p, &ids, color)?;
-    Ok(json!({ "media": ids }))
+    Ok(MediaAnswer::MediaFlagsAdd(MediaIdsAnswer { media: ids }))
 }
 
 fn media_flags_clear(
@@ -927,10 +1086,10 @@ fn media_flags_clear(
     clips: Option<&OneOrMany<ClipRef>>,
     color: Option<&str>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let ids = flag_targets(p, sheet_id, media, clips, playhead)?;
     ops::clear_flags(p, &ids, color)?;
-    Ok(json!({ "media": ids }))
+    Ok(MediaAnswer::MediaFlagsClear(MediaIdsAnswer { media: ids }))
 }
 
 fn media_marks_clear(
@@ -940,7 +1099,7 @@ fn media_marks_clear(
     compound: Option<&TimelineRef>,
     timeline: Option<&TimelineRef>,
     part: Option<vidcut_project::model::MarkPart>,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     match mark_target(p, media, compound, timeline)? {
         MarkTarget::Compound(id) => {
             ops::compound::set_marks(p, sheet_id, id, part, Some(None), Some(None))?;
@@ -950,24 +1109,24 @@ fn media_marks_clear(
         }
         MarkTarget::Media(id) => ops::set_media_marks(p, id, part, Some(None), Some(None))?,
     }
-    Ok(Value::Null)
+    Ok(MediaAnswer::MediaMarksClear)
 }
 
-fn media_move(p: &mut Project, media: &OneOrMany<PoolItemId>, bin: &str) -> Result<Value> {
+fn media_move(p: &mut Project, media: &OneOrMany<PoolItemId>, bin: &str) -> Result<MediaAnswer> {
     ops::move_media(p, &media.to_vec(), bin)?;
-    Ok(Value::Null)
+    Ok(MediaAnswer::MediaMove)
 }
 
-fn bins_list(p: &Project) -> Value {
-    json!(p.bins)
+fn bins_list(p: &Project) -> MediaAnswer {
+    MediaAnswer::BinsList(p.bins.clone())
 }
 
-fn bins_add(p: &mut Project, path: &str) -> Result<Value> {
+fn bins_add(p: &mut Project, path: &str) -> Result<MediaAnswer> {
     ops::add_bin(p, path)?;
-    Ok(Value::Null)
+    Ok(MediaAnswer::BinsAdd)
 }
 
-fn bins_remove(p: &mut Project, path: &str) -> Result<Value> {
+fn bins_remove(p: &mut Project, path: &str) -> Result<MediaAnswer> {
     if path.is_empty() || !ops::has_bin(p, path) {
         return Err(Error::not_found(format!("no bin {path:?}")));
     }
@@ -975,12 +1134,12 @@ fn bins_remove(p: &mut Project, path: &str) -> Result<Value> {
     let media: Vec<MediaId> = inside.map(|m| m.id).collect();
     remove_media(p, &media);
     ops::remove_bin(p, path)?;
-    Ok(Value::Null)
+    Ok(MediaAnswer::BinsRemove)
 }
 
-fn bins_rename(p: &mut Project, path: &str, to: &str) -> Result<Value> {
+fn bins_rename(p: &mut Project, path: &str, to: &str) -> Result<MediaAnswer> {
     ops::rename_bin(p, path, to)?;
-    Ok(Value::Null)
+    Ok(MediaAnswer::BinsRename)
 }
 
 fn analyze_silence(
@@ -989,7 +1148,7 @@ fn analyze_silence(
     params: &AnalyzeSilence,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(MediaAnswer, TrackNames)> {
     let AnalyzeSilence {
         media,
         clips,
@@ -1014,6 +1173,7 @@ fn analyze_silence(
         min: least,
     };
     let speech = speech_settings(p, sheet_id, *detect, *speech_threshold, min_speech)?;
+    let mut names = TrackNames::default();
     let mut out = Vec::new();
     for target in targets(p, sheet_id, *media, clips, playhead, Needs::Sound)? {
         let ranges = silent_parts(
@@ -1025,9 +1185,15 @@ fn analyze_silence(
             speech.as_ref(),
             *download,
         )?;
-        out.push(target.json(p, sheet_id, json!({ "ranges": target.ranges(p, &ranges) })));
+        let (media, clip, track) = target.placed_track(p, sheet_id, &mut names);
+        out.push(AnalyzeRangesEntry {
+            media,
+            clip,
+            track,
+            ranges: target.analyzed_ranges(p, &ranges),
+        });
     }
-    Ok(json!(out))
+    Ok((MediaAnswer::AnalyzeSilence(out), names))
 }
 
 fn analyze_scenes(
@@ -1036,21 +1202,32 @@ fn analyze_scenes(
     params: &AnalyzeScenes,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(MediaAnswer, TrackNames)> {
     let AnalyzeScenes {
         media,
         clips,
         threshold,
     } = params;
+    let mut names = TrackNames::default();
     let mut out = Vec::new();
     for target in targets(p, sheet_id, *media, clips, playhead, Needs::Picture)? {
-        let cuts: Vec<Value> = scene_cuts(p, env, &target, *threshold)?
+        let cuts = scene_cuts(p, env, &target, *threshold)?
             .into_iter()
-            .map(|(f, score)| json!({ "frame": f, "tc": target.tc(p, f), "score": score }))
+            .map(|(f, score)| AnalyzedSceneCut {
+                frame: f,
+                tc: target.tc(p, f),
+                score,
+            })
             .collect();
-        out.push(target.json(p, sheet_id, json!({ "cuts": cuts })));
+        let (media, clip, track) = target.placed_track(p, sheet_id, &mut names);
+        out.push(AnalyzeScenesEntry {
+            media,
+            clip,
+            track,
+            cuts,
+        });
     }
-    Ok(json!(out))
+    Ok((MediaAnswer::AnalyzeScenes(out), names))
 }
 
 fn analyze_black(
@@ -1059,7 +1236,7 @@ fn analyze_black(
     params: &AnalyzeBlack,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(MediaAnswer, TrackNames)> {
     let AnalyzeBlack {
         media,
         clips,
@@ -1067,6 +1244,7 @@ fn analyze_black(
         min,
     } = params;
     let min = length(p, sheet_id, min)?.max(1);
+    let mut names = TrackNames::default();
     let mut out = Vec::new();
     for target in targets(p, sheet_id, *media, clips, playhead, Needs::Picture)? {
         let m = target.media(p)?;
@@ -1074,9 +1252,15 @@ fn analyze_black(
         let ranges = analysis::joined(&target.spans(p)?, |span| {
             analysis::black_parts(span, &stats, *share, min)
         });
-        out.push(target.json(p, sheet_id, json!({ "ranges": target.ranges(p, &ranges) })));
+        let (media, clip, track) = target.placed_track(p, sheet_id, &mut names);
+        out.push(AnalyzeRangesEntry {
+            media,
+            clip,
+            track,
+            ranges: target.analyzed_ranges(p, &ranges),
+        });
     }
-    Ok(json!(out))
+    Ok((MediaAnswer::AnalyzeBlack(out), names))
 }
 
 fn analyze_loudness(
@@ -1085,17 +1269,22 @@ fn analyze_loudness(
     range: Option<&RangeSpec>,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
-    let tc = |f: i64| p.timecode(f);
+) -> Result<MediaAnswer> {
     let (a, b) = measured_range(p, sheet_id, playhead, range)?;
     let mut plan = vidcut_plan::render::flatten(p, sheet_id, a, b)?;
     vidcut_plan::render::ducking::hear_with(&mut plan, p, env, false)?;
     let l = env.loudness(&plan)?;
-    Ok(json!({
-        "integrated": finite(l.integrated), "range": l.range,
-        "momentary_max": finite(l.momentary_max), "short_max": finite(l.short_max),
-        "true_peak": finite(l.true_peak), "sample_peak": finite(l.sample_peak),
-        "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
+    Ok(MediaAnswer::AnalyzeLoudness(AnalyzeLoudnessAnswer {
+        integrated: finite(l.integrated),
+        range: l.range,
+        momentary_max: finite(l.momentary_max),
+        short_max: finite(l.short_max),
+        true_peak: finite(l.true_peak),
+        sample_peak: finite(l.sample_peak),
+        from: a,
+        to: b,
+        from_tc: p.timecode(a),
+        to_tc: p.timecode(b),
     }))
 }
 
@@ -1107,21 +1296,45 @@ fn analyze_ducking(
     duck: Option<&vidcut_project::sound_sets::DuckSet>,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
-    let tc = |f: i64| p.timecode(f);
+) -> Result<(MediaAnswer, TrackNames)> {
     let (a, b) = measured_range(p, sheet_id, playhead, range)?;
     let id = resolve_track(p, sheet_id, track)?;
-    let place = p
-        .tracks(sheet_id)
-        .place_of(id)
-        .unwrap_or_else(|| id.to_string());
+    let tracks = p.tracks(sheet_id);
+    let mut names = TrackNames::default();
+    if let Some(place) = tracks.place_of(id) {
+        names.tracks.insert(id, place);
+    }
     let d = patch_duck(p, sheet_id, id, &duck.cloned().unwrap_or_default())?;
+    for &src in &d.sources {
+        if let Some(place) = tracks.place_of(src) {
+            names.tracks.insert(src, place);
+        }
+    }
     let g = vidcut_plan::render::ducking::graph(p, sheet_id, id, &d, (a, b), env)?;
-    Ok(json!({
-        "track": place, "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
-        "per_second": vidcut_plan::render::ducking::GRAPH_POINTS_PER_SECOND,
-        "duck": d.shown(p.tracks(sheet_id)), "source_db": g.source_db, "duck_db": g.duck_db,
-    }))
+    Ok((
+        MediaAnswer::AnalyzeDucking(AnalyzeDuckingAnswer {
+            track: id,
+            from: a,
+            to: b,
+            from_tc: p.timecode(a),
+            to_tc: p.timecode(b),
+            per_second: vidcut_plan::render::ducking::GRAPH_POINTS_PER_SECOND,
+            duck: DuckShownAnswer {
+                on: d.on,
+                sources: d.sources.clone(),
+                amount_db: d.amount(),
+                lookahead_ms: d.lookahead(),
+                rise_ms: d.rise(),
+                hold_ms: d.hold(),
+                recovery_ms: d.recovery(),
+                detect: d.detect(),
+                threshold_db: d.threshold(),
+            },
+            source_db: g.source_db,
+            duck_db: g.duck_db,
+        }),
+        names,
+    ))
 }
 
 fn analyze_words(
@@ -1130,7 +1343,7 @@ fn analyze_words(
     params: &AnalyzeWords,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(MediaAnswer, TrackNames)> {
     let AnalyzeWords {
         media,
         stream,
@@ -1139,6 +1352,7 @@ fn analyze_words(
         tracks,
         speech,
     } = params;
+    let mut names = TrackNames::default();
     if media.is_some() || clips.is_some() {
         if range.is_some() || tracks.is_some() {
             return Err(Error::usage(
@@ -1177,42 +1391,42 @@ fn analyze_words(
             let placed: Vec<_> = (target.spans(p)?.iter())
                 .flat_map(|span| analysis::words_in(span, &timed, m.skipped()))
                 .collect();
-            let words: Vec<Value> = placed
+            let words = placed
                 .iter()
                 .map(|&(i, a, b)| {
                     let w = &timed[i];
-                    let mut v = word_json(w, a, b, &fillers);
-                    v["file_time"] = json!([w.start, w.end]);
+                    let mut out = analyzed_word(w, a, b, &fillers);
+                    out.file_time = Some([w.start, w.end]);
                     let run = speech_out.speakers.as_deref();
                     if let Some(person) = p.speakers.word(m.id, stream, run, w) {
-                        if let Some(n) = w.speaker {
-                            v["speaker"] = json!(n);
-                        }
-                        v["name"] = json!(p.speakers.name(&person));
-                        v["person"] = json!(person);
+                        out.speaker = w.speaker;
+                        out.name = Some(p.speakers.name(&person));
+                        out.person = Some(person);
                     }
-                    v
+                    out
                 })
                 .collect();
-            out.push(target.json(
-                p,
-                sheet_id,
-                json!({
-                    "media": m.id,
-                    "stream": stream,
-                    "words": words,
-                    "model": speech_out.model,
-                    "language": speech_out.language,
-                    "filler_language": tongue,
-                    "filler_words": fillers,
-                    "fillers_from": fillers_from,
-                    "transcript": chosen.key,
-                    "transcripts": kept_json(stream, &kept, &chosen.key),
-                    "differences": differences_json(&timed, &kept, &placed),
-                }),
-            ));
+            let (_, clip, track) = target.placed_track(p, sheet_id, &mut names);
+            out.push(AnalyzeWordsTarget {
+                media: m.id,
+                clip,
+                track,
+                stream,
+                words,
+                model: speech_out.model.clone(),
+                language: speech_out.language.clone(),
+                filler_language: tongue,
+                filler_words: fillers,
+                fillers_from: fillers_from.to_string(),
+                transcript: chosen.key.clone(),
+                transcripts: kept_info(stream, &kept, &chosen.key),
+                differences: word_differences(&timed, &kept, &placed),
+            });
         }
-        return Ok(json!(out));
+        return Ok((
+            MediaAnswer::AnalyzeWords(AnalyzeWordsAnswer::Targets(out)),
+            names,
+        ));
     }
     let (a, b) = transcribed_range(p, sheet_id, range.as_ref(), playhead)?;
     let heard = heard_tracks(p, sheet_id, tracks.as_deref())?;
@@ -1222,20 +1436,20 @@ fn analyze_words(
     let timed = transcript::spoken(&speech).map_err(Error::invalid)?;
     let tongue = filler_language(&None, &speech);
     let (fillers, fillers_from) = filler_words(p, env, tongue.as_deref());
-    let words: Vec<Value> = timed
+    let words: Vec<_> = timed
         .iter()
         .flat_map(|w| {
             transcript::word_frames(std::slice::from_ref(w), p.fps(), a, b)
                 .into_iter()
                 .map(|(_, start, end)| {
-                    let mut v = word_json(w, start, end, &fillers);
+                    let mut out = analyzed_word(w, start, end, &fillers);
                     if let (Some(n), Some(run)) = (w.speaker, &speech.speakers) {
                         let person = vidcut_project::speakers::heard_person(run, n);
-                        v["speaker"] = json!(n);
-                        v["name"] = json!(p.speakers.name(&person));
-                        v["person"] = json!(person);
+                        out.speaker = Some(n);
+                        out.name = Some(p.speakers.name(&person));
+                        out.person = Some(person);
                     }
-                    v
+                    out
                 })
         })
         .collect();
@@ -1243,23 +1457,32 @@ fn analyze_words(
     if words.is_empty() {
         warnings.push("no speech found".into());
     }
-    Ok(json!({
-        "words": words,
-        "from": a,
-        "to": b,
-        "heard": sounding(p, sheet_id, &heard),
-        "model": speech.model,
-        "device": speech.device,
-        "language": speech.language,
-        "filler_language": tongue,
-        "filler_words": fillers,
-        "fillers_from": fillers_from,
-        "timing": speech.timing,
-        "pieces": speech.pieces,
-        "longest_piece": speech.longest_piece,
-        "warnings": warnings,
-        "notes": speech.notes,
-    }))
+    let sounding = sounding_ids(p, sheet_id, &heard);
+    for &id in &sounding {
+        if let Some(t) = p.tracks(sheet_id).by_id(id) {
+            names.tracks.insert(id, t.place());
+        }
+    }
+    Ok((
+        MediaAnswer::AnalyzeWords(AnalyzeWordsAnswer::Mix(Box::new(AnalyzeWordsMix {
+            words,
+            from: a,
+            to: b,
+            heard: sounding,
+            model: speech.model.clone(),
+            device: speech.device.clone(),
+            language: speech.language.clone(),
+            filler_language: tongue,
+            filler_words: fillers,
+            fillers_from: fillers_from.to_string(),
+            timing: speech.timing,
+            pieces: speech.pieces,
+            longest_piece: speech.longest_piece,
+            warnings,
+            notes: speech.notes.clone(),
+        }))),
+        names,
+    ))
 }
 
 fn media_compound(
@@ -1270,7 +1493,7 @@ fn media_compound(
     bin: Option<&str>,
     start_tc: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let span = marked_span(p, sheet_id, playhead, range)?;
     let bin = bin.unwrap_or("");
     let start_tc = match start_tc {
@@ -1278,15 +1501,20 @@ fn media_compound(
         None => 0,
     };
     let (id, warnings) = ops::compound::pool_range(p, sheet_id, span, name, bin, start_tc)?;
-    Ok(json!({ "compound": id, "warnings": warnings }))
+    Ok(MediaAnswer::MediaCompound(MediaCompoundAnswer {
+        compound: id,
+        warnings,
+    }))
 }
 
 fn media_compound_remove(
     p: &mut Project,
     compound: vidcut_project::model::TimelineId,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     ops::compound::remove_pooled(p, compound)?;
-    Ok(json!({ "removed": compound }))
+    Ok(MediaAnswer::MediaCompoundRemove(
+        MediaCompoundRemoveAnswer { removed: compound },
+    ))
 }
 
 fn raw_get(
@@ -1294,9 +1522,9 @@ fn raw_get(
     sheet_id: &SheetId,
     clip: Option<&ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let id = raw_target(p, sheet_id, clip, playhead)?;
-    raw_get_clip(p, sheet_id, id)
+    raw_get_clip(p, sheet_id, id).map(|a| MediaAnswer::RawGet(Box::new(a)))
 }
 
 fn raw_set(
@@ -1305,12 +1533,12 @@ fn raw_set(
     clips: Option<&OneOrMany<ClipRef>>,
     raw: &vidcut_project::camera_raw::ClipRawChange,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let ids = raw_targets(p, sheet_id, clips, playhead)?;
     for id in &ids {
         raw_set_clip(p, sheet_id, *id, raw)?;
     }
-    Ok(Value::Null)
+    Ok(MediaAnswer::RawSet)
 }
 
 fn raw_reset(
@@ -1318,12 +1546,12 @@ fn raw_reset(
     sheet_id: &SheetId,
     clips: Option<&OneOrMany<ClipRef>>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let ids = raw_targets(p, sheet_id, clips, playhead)?;
     for id in &ids {
         raw_reset_clip(p, sheet_id, *id)?;
     }
-    Ok(Value::Null)
+    Ok(MediaAnswer::RawReset)
 }
 
 fn raw_sidecar_cmd(
@@ -1334,17 +1562,57 @@ fn raw_sidecar_cmd(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<MediaAnswer> {
     let id = raw_target(p, sheet_id, clip, playhead)?;
-    raw_sidecar(p, sheet_id, id, action, env, dry_run)
+    raw_sidecar(p, sheet_id, id, action, env, dry_run).map(MediaAnswer::RawSidecar)
 }
 
-pub(crate) fn describe(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &MediaCommand,
-    request: &Request,
-) -> String {
+fn pool_sort_name(sort: PoolSort) -> &'static str {
+    match sort {
+        PoolSort::Added => "added",
+        PoolSort::Name => "name",
+        PoolSort::Duration => "duration",
+        PoolSort::Date => "date",
+        PoolSort::Timecode => "timecode",
+        PoolSort::Camera => "camera",
+        PoolSort::DateTime => "date_time",
+        PoolSort::Bin => "bin",
+        PoolSort::SceneShot => "scene_shot",
+        PoolSort::ClipColor => "clip_color",
+        PoolSort::OnlineStatus => "online_status",
+    }
+}
+
+fn pool_mode_name(mode: PoolMode) -> &'static str {
+    match mode {
+        PoolMode::Thumbnail => "thumbnail",
+        PoolMode::Filmstrip => "filmstrip",
+        PoolMode::List => "list",
+        PoolMode::Metadata => "metadata",
+    }
+}
+
+fn describe_pool_set(s: &PoolSet) -> String {
+    let mut parts = Vec::new();
+    if let Some(bin) = &s.bin {
+        parts.push(format!("bin {bin}"));
+    }
+    if let Some(descending) = s.descending {
+        parts.push(format!("descending {descending}"));
+    }
+    if let Some(search) = &s.search {
+        parts.push(format!("search {search}"));
+    }
+    if let Some(sort) = s.sort {
+        parts.push(format!("sort {}", pool_sort_name(sort)));
+    }
+    if let Some(view) = s.view {
+        parts.push(format!("view {}", pool_mode_name(view)));
+    }
+    format!("Media: {}", parts.join(", "))
+}
+
+pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &MediaCommand) -> String {
     match cmd {
         MediaCommand::MediaAdd(MediaAdd { paths, .. }) => format!("Import {}", files(paths)),
         MediaCommand::MediaAddFolder { path, .. } => format!("Import folder {}", file_name(path)),
@@ -1591,7 +1859,22 @@ pub(crate) fn describe(
             words.len(),
             d.media(&[*media])
         ),
-        MediaCommand::PoolSet(_) => format!("Media: {}", compact_request(request)),
-        _ => fallback(request),
+        MediaCommand::PoolSet(s) => describe_pool_set(s),
+        MediaCommand::MediaList {} => "media.list".into(),
+        MediaCommand::MediaGet { .. } => "media.get".into(),
+        MediaCommand::MediaDetails { .. } => "media.details".into(),
+        MediaCommand::VoicesList {} => "voices.list".into(),
+        MediaCommand::VoicesSave(_) => "voices.save".into(),
+        MediaCommand::VoicesRename { .. } => "voices.rename".into(),
+        MediaCommand::VoicesRemove { .. } => "voices.remove".into(),
+        MediaCommand::MediaTranscriptsList { .. } => "media.transcripts.list".into(),
+        MediaCommand::MediaTranscriptsRemove { .. } => "media.transcripts.remove".into(),
+        MediaCommand::BinsList {} => "bins.list".into(),
+        MediaCommand::AnalyzeSilence(_) => "analyze.silence".into(),
+        MediaCommand::AnalyzeScenes(_) => "analyze.scenes".into(),
+        MediaCommand::AnalyzeBlack(_) => "analyze.black".into(),
+        MediaCommand::AnalyzeLoudness { .. } => "analyze.loudness".into(),
+        MediaCommand::AnalyzeDucking { .. } => "analyze.ducking".into(),
+        MediaCommand::RawGet { .. } => "raw.get".into(),
     }
 }
