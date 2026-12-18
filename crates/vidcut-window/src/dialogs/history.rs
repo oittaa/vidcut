@@ -7,12 +7,11 @@ use eframe::egui::{
     StrokeKind, pos2, vec2,
 };
 use egui_phosphor::regular as icon;
-use serde_json::json;
 use vidcut_commands::steps::{
     Branch, Group, KINDS, Span, Step, Steps, category, every_step, groups, since_step,
     since_version,
 };
-use vidcut_commands::{Client, ClientKind};
+use vidcut_commands::{Client, ClientKind, HistoryRedo, HistoryUndo, ProjectCommand, Request};
 use vidcut_project::model::{ClipId, Project};
 use vidcut_project::shared::Shared;
 
@@ -339,7 +338,7 @@ impl Workspace {
     pub(super) fn history_go(&mut self, step: usize) {
         self.dialogs.history.cursor = None;
         if self.steps().is_some_and(|s| s.done != step) {
-            self.send("history.go", json!({ "step": step }));
+            self.send_request(Request::Project(ProjectCommand::HistoryGo { step }));
         }
     }
 
@@ -562,7 +561,10 @@ impl Workspace {
             Some(true) if !naming.name.trim().is_empty() => {
                 let (step, name) = (naming.step, naming.name.trim().to_string());
                 self.dialogs.history.naming = None;
-                self.send("history.mark", json!({ "step": step, "name": name }));
+                self.send_request(Request::Project(ProjectCommand::HistoryMark {
+                    step: Some(step),
+                    name,
+                }));
             }
             Some(_) => self.dialogs.history.naming = None,
             None => {}
@@ -578,14 +580,18 @@ impl Workspace {
                 egui::Button::new(format!("{} Undo", icon::ARROW_COUNTER_CLOCKWISE)),
             );
             if undo.clicked() {
-                self.send("history.undo", json!({}));
+                self.send_request(Request::Project(ProjectCommand::HistoryUndo(
+                    HistoryUndo::default(),
+                )));
             }
             let redo = ui.add_enabled(
                 steps.done < n,
                 egui::Button::new(format!("{} Redo", icon::ARROW_CLOCKWISE)),
             );
             if redo.clicked() {
-                self.send("history.redo", json!({}));
+                self.send_request(Request::Project(ProjectCommand::HistoryRedo(
+                    HistoryRedo::default(),
+                )));
             }
             if ui.button(format!("{} Mark…", icon::FLAG)).clicked() {
                 self.history_name(None);
@@ -706,9 +712,17 @@ impl Workspace {
                         self.dialogs.history.twigs.insert(id);
                     }
                 }
-                Act::Restore(id) => self.send("history.restore", json!({ "branch": id })),
+                Act::Restore(id) => {
+                    self.send_request(Request::Project(ProjectCommand::HistoryRestore {
+                        branch: id,
+                    }))
+                }
                 Act::Name(step) => self.history_name(Some(step)),
-                Act::Unname(step) => self.send("history.unmark", json!({ "step": step })),
+                Act::Unname(step) => {
+                    self.send_request(Request::Project(ProjectCommand::HistoryUnmark {
+                        step: Some(step),
+                    }))
+                }
             }
         }
     }

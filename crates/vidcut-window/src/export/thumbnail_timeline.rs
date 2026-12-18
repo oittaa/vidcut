@@ -3,9 +3,12 @@ use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Rect, RichText, Sense, pos2, vec2};
-use serde_json::json;
-use vidcut_commands::{ClipLabel, Page};
-use vidcut_project::model::{Clip, ClipId, Media, MediaId, Project, RenderRange, Timed};
+use vidcut_commands::{
+    ClipLabel, ClipRef, ColorCommand, GradeApply, OneOrMany, Page, Request, SelectionSet,
+    TimelineCommand,
+};
+use vidcut_project::model::{Clip, ClipId, Media, MediaId, Project, Timed};
+use vidcut_project::time::TimeSpec;
 
 use crate::bridge::PlayerId;
 use crate::color::color_groups::group_items;
@@ -398,9 +401,12 @@ impl Workspace {
             self.export.strip_focus = shown.inner_rect.contains(spot);
         }
         let pick = picked.and_then(|(i, mods)| pick(list, selected, current, at, i, mods));
-        let apply = apply.map(|from| {
-            let clips = takers(Some(from));
-            json!({ "from": from, "clips": clips })
+        let apply = apply.map(|from| GradeApply {
+            from: Some(ClipRef::Id(from)),
+            clips: Some(OneOrMany::Many(
+                takers(Some(from)).into_iter().map(ClipRef::Id).collect(),
+            )),
+            ..Default::default()
         });
         let grouping = grouping.map(|(act, _)| (act, takers(None)));
         let versioning = versioning.map(|(act, clip)| {
@@ -413,7 +419,7 @@ impl Workspace {
         });
         self.export.strip = Some(strip);
         if let Some(params) = apply {
-            self.send("grade.apply", params);
+            self.send_request(Request::Color(ColorCommand::GradeApply(params)));
         }
         if let Some((act, clips)) = grouping {
             self.group_act(sheet_id, act, clips);
@@ -429,14 +435,21 @@ impl Workspace {
             };
         }
         if let Some(p) = pick {
-            self.send("selection.set", json!({ "thumbnails": p.clips }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    thumbnails: Some(OneOrMany::Many(
+                        p.clips.into_iter().map(ClipRef::Id).collect(),
+                    )),
+                    ..Default::default()
+                },
+            )));
             if let Some(frame) = p.seek {
                 self.seek(PlayerId::Timeline, frame, false);
             }
         }
         match action {
-            Some((Mark::In, a, _)) => self.mark_in_out("in", a),
-            Some((Mark::Out, _, b)) => self.mark_in_out("out", b),
+            Some((Mark::In, a, _)) => self.mark_in_out_frame(true, a),
+            Some((Mark::Out, _, b)) => self.mark_in_out_frame(false, b),
             Some((Mark::Clip, a, b)) => self.render_clip(a, b),
             None => {}
         }
@@ -463,16 +476,12 @@ impl Workspace {
     }
 
     fn render_clip(&self, a: i64, b: i64) {
-        let marks = json!({ "in": a, "out": b });
-        if self.render_mode() == RenderRange::InOut {
-            self.send("marks.set", marks);
-            return;
-        }
-        let commands = json!([
-            { "method": "marks.set", "params": marks },
-            { "method": "timeline.set", "params": { "render": RenderRange::InOut } },
-        ]);
-        self.send("apply", json!({ "commands": commands }));
+        self.set_marks_request(TimelineCommand::MarksSet {
+            part: None,
+            mark_in: Some(TimeSpec::Frames(a)),
+            out: Some(TimeSpec::Frames(b)),
+            duration: None,
+        });
     }
 
     pub(crate) fn strip_targets(&self) -> Vec<ClipId> {
@@ -605,6 +614,7 @@ enum Mark {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vidcut_project::model::{GradeVersion, GradeVersions, MediaInfo, Settings};
 
     #[test]

@@ -1,5 +1,4 @@
 use eframe::egui;
-use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     MediaId, MediaUpscaler, ProjectUpscaler, Retime, Sharpness, Upscale, Upscaler,
@@ -13,11 +12,6 @@ use vidcut_commands::{
 };
 use vidcut_project::catalog::Need;
 use vidcut_project::lookup;
-
-pub(super) enum AskingCommand {
-    Request(Box<Request>),
-    Json(&'static str, Value),
-}
 
 const NAMES: [(Upscaler, &str); 4] = [
     (Upscaler::Macos, "AI"),
@@ -128,12 +122,6 @@ pub(crate) fn unfit<'a>(
         .map(|why| format!("{} can't take {why}", label_of(&NAMES, s.upscaler)))
 }
 
-pub(super) fn field<T: serde::de::DeserializeOwned>(params: &Value, key: &str) -> Option<T> {
-    params
-        .get(key)
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-}
-
 pub(crate) fn needed(retimes: &[Retime], upscalers: &[Upscaler]) -> Vec<Need> {
     let retimes = retimes.iter().map(|r| Model::Retime(*r));
     let upscalers = upscalers.iter().map(|u| Model::Upscale(*u));
@@ -141,17 +129,6 @@ pub(crate) fn needed(retimes: &[Retime], upscalers: &[Upscaler]) -> Vec<Need> {
         .chain(upscalers)
         .flat_map(|m| bridge::ask().missing(m))
         .collect()
-}
-
-fn with_download(method: &str, params: &mut Value) {
-    match params.get_mut("commands").and_then(Value::as_array_mut) {
-        Some(commands) if method == "apply" => {
-            for c in commands {
-                c["params"]["download"] = json!(true);
-            }
-        }
-        _ => params["download"] = json!(true),
-    }
 }
 
 pub(super) fn with_download_request(request: &mut Request) {
@@ -191,25 +168,6 @@ pub(super) fn with_download_request(request: &mut Request) {
 }
 
 impl Workspace {
-    fn models_of(&self, sheet_id: &SheetId, method: &str, params: &Value) -> bridge::Models {
-        let Some(p) = self.project_shared() else {
-            return Default::default();
-        };
-        if method == "media.set" {
-            let media: Vec<MediaId> = field(params, "media").unwrap_or_default();
-            let set = lookup::UpscaleSet {
-                on: field(params, "upscale"),
-                sharpness: None,
-                upscaler: field(params, "upscaler"),
-            };
-            return (Vec::new(), lookup::ai_upscalers(&p, &media, &set));
-        }
-        serde_json::from_value(json!({ "method": method, "params": params }))
-            .ok()
-            .and_then(|r| bridge::ask().models_after(&p, sheet_id, &r).ok())
-            .unwrap_or_default()
-    }
-
     fn models_of_request(&self, sheet_id: &SheetId, request: &Request) -> bridge::Models {
         let Some(p) = self.project_shared() else {
             return Default::default();
@@ -228,23 +186,13 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    pub(crate) fn send_asking(&mut self, sheet_id: &SheetId, method: &'static str, params: Value) {
-        let (retimes, upscalers) = self.models_of(sheet_id, method, &params);
-        let needs = needed(&retimes, &upscalers);
-        if needs.is_empty() {
-            self.send(method, params);
-        } else {
-            self.inspector.models_asking = Some((AskingCommand::Json(method, params), needs));
-        }
-    }
-
     pub(crate) fn send_asking_request(&mut self, sheet_id: &SheetId, request: Request) {
         let (retimes, upscalers) = self.models_of_request(sheet_id, &request);
         let needs = needed(&retimes, &upscalers);
         if needs.is_empty() {
             self.send_request(request);
         } else {
-            self.inspector.models_asking = Some((AskingCommand::Request(Box::new(request)), needs));
+            self.inspector.models_asking = Some((Box::new(request), needs));
         }
     }
 
@@ -253,17 +201,12 @@ impl Workspace {
             return;
         };
         match crate::text::speech::ask_download(ctx, "models-download", needs, "Download") {
-            Some(true) => match self.inspector.models_asking.take() {
-                Some((AskingCommand::Request(mut request), _)) => {
+            Some(true) => {
+                if let Some((mut request, _)) = self.inspector.models_asking.take() {
                     with_download_request(&mut request);
                     self.send_request(*request);
                 }
-                Some((AskingCommand::Json(method, mut params), _)) => {
-                    with_download(method, &mut params);
-                    self.send(method, params);
-                }
-                None => {}
-            },
+            }
             Some(false) => self.inspector.models_asking = None,
             None => {}
         }
