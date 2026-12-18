@@ -1,19 +1,18 @@
-use crate::bridge;
 use eframe::egui::{self, Align, Align2, FontId, Layout, Rect, RichText, Sense};
 use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
-use serde_json::{Value, json};
 use vidcut_commands::{
-    SMART_SWITCH_DELAY_RANGE, SMART_SWITCH_MIN_DURATION_RANGE, SmartSwitchFrequency,
-    SmartSwitchQuality, SmartSwitchSettings, SmartSwitchTracks, ViewerMode,
+    ClipRef, MulticamSmartSwitch, Request, SMART_SWITCH_DELAY_RANGE,
+    SMART_SWITCH_MIN_DURATION_RANGE, SmartSwitchFrequency, SmartSwitchQuality, SmartSwitchSettings,
+    SmartSwitchTracks, TimelineCommand, ViewerMode, ViewerSet, WindowCommand,
 };
-use vidcut_project::model::SheetId;
 use vidcut_project::model::{
-    AngleStep, AngleTracks, Clip, ClipId, FindModel, MulticamGrid, Project, Subject, Timed,
-    TrackKind,
+    AngleChoice, AngleStep, AngleTracks, Clip, ClipId, FindModel, MulticamGrid, Project, SheetId,
+    Subject, Timed, TrackKind,
 };
-use vidcut_project::time::format_timecode;
+use vidcut_project::time::{TimeSpec, format_timecode};
 use vidcut_settings::shortcuts::Action;
 
+use crate::bridge;
 use crate::bridge::PlayerId;
 use crate::number::Number;
 use crate::pool::timelines::timeline_title;
@@ -163,16 +162,15 @@ impl Workspace {
         if angle > self.angles_here(sheet_id) {
             return;
         }
-        let params = json!({
-            "angle": angle,
-            "at": format!("{}f", self.timeline_at()),
-            "tracks": self.snap.angle_tracks,
-        });
-        self.send("multicam.cut", params);
+        self.send_request(Request::Timeline(TimelineCommand::MulticamCut {
+            angle,
+            at: Some(TimeSpec::Frames(self.timeline_at())),
+            tracks: self.snap.angle_tracks,
+        }));
     }
 
-    fn switch_angle(&self, sheet_id: &SheetId, angle: Value, selected: bool) {
-        let clips: Vec<ClipId> = match selected {
+    fn switch_angle(&self, sheet_id: &SheetId, angle: AngleChoice, selected: bool) {
+        let clips: Vec<ClipRef> = match selected {
             true => self.project().map_or_else(Vec::new, |p| {
                 (self.snap.selection.clips.iter())
                     .copied()
@@ -180,23 +178,31 @@ impl Workspace {
                         p.clip(sheet_id, id)
                             .is_some_and(|c| angle_count(p, &c).is_some())
                     })
+                    .map(ClipRef::Id)
                     .collect()
             }),
             false => Vec::new(),
         };
-        let mut params = json!({ "angle": angle, "tracks": self.snap.angle_tracks });
-        if !clips.is_empty() {
-            params["clips"] = json!(clips);
-        } else if self.angles_here(sheet_id) > 0 {
-            params["at"] = json!(format!("{}f", self.timeline_at()));
-        } else {
+        let at = if clips.is_empty() && self.angles_here(sheet_id) > 0 {
+            Some(TimeSpec::Frames(self.timeline_at()))
+        } else if clips.is_empty() {
             return;
-        }
-        self.send("multicam.switch", params);
+        } else {
+            None
+        };
+        self.send_request(Request::Timeline(TimelineCommand::MulticamSwitch {
+            angle,
+            clips,
+            at,
+            tracks: self.snap.angle_tracks,
+        }));
     }
 
     fn set_angle_tracks(&self, tracks: AngleTracks) {
-        self.send("viewer.set", json!({ "tracks": tracks }));
+        self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+            tracks: Some(tracks),
+            ..Default::default()
+        })));
     }
 
     pub(crate) fn multicam_in_source(&self) -> bool {
@@ -312,7 +318,7 @@ impl Workspace {
         {
             let angle = n as u32;
             match ui.input(|x| x.modifiers.alt) {
-                true => self.switch_angle(sheet_id, json!(angle), false),
+                true => self.switch_angle(sheet_id, AngleChoice::Number(angle), false),
                 false => self.cut_to_angle(sheet_id, angle),
             }
         }
@@ -334,10 +340,10 @@ impl Workspace {
                     .add_enabled(page > 1, egui::Button::new(CARET_LEFT))
                     .clicked()
                 {
-                    self.send(
-                        "viewer.set",
-                        json!({ "multicam_page": AngleStep::Previous }),
-                    );
+                    self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                        multicam_page: Some(AngleChoice::Step(AngleStep::Previous)),
+                        ..Default::default()
+                    })));
                 }
                 for n in 1..=pages {
                     let dot = match n == page {
@@ -345,14 +351,20 @@ impl Workspace {
                         false => "\u{25cb}",
                     };
                     if ui.add(egui::Button::new(dot).frame(false)).clicked() {
-                        self.send("viewer.set", json!({ "multicam_page": n }));
+                        self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                            multicam_page: Some(AngleChoice::Number(n)),
+                            ..Default::default()
+                        })));
                     }
                 }
                 if ui
                     .add_enabled(page < pages, egui::Button::new(CARET_RIGHT))
                     .clicked()
                 {
-                    self.send("viewer.set", json!({ "multicam_page": AngleStep::Next }));
+                    self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                        multicam_page: Some(AngleChoice::Step(AngleStep::Next)),
+                        ..Default::default()
+                    })));
                 }
             });
         }
@@ -371,7 +383,12 @@ impl Workspace {
                     .show_ui(ui, |ui| {
                         for g in MulticamGrid::ALL {
                             if ui.selectable_label(g == grid, g.title()).clicked() {
-                                self.send("viewer.set", json!({ "multicam_grid": g }));
+                                self.send_request(Request::Window(WindowCommand::ViewerSet(
+                                    ViewerSet {
+                                        multicam_grid: Some(g),
+                                        ..Default::default()
+                                    },
+                                )));
                             }
                         }
                     });
@@ -410,7 +427,7 @@ impl Workspace {
                 let item = egui::Button::new(label)
                     .shortcut_text(bindings.first(action).unwrap_or_default());
                 if ui.add_enabled(n <= switch_count, item).clicked() {
-                    self.switch_angle(sheet_id, json!(n), true);
+                    self.switch_angle(sheet_id, AngleChoice::Number(n), true);
                     ui.close();
                 }
             }
@@ -428,7 +445,7 @@ impl Workspace {
                 let item = egui::Button::new(label)
                     .shortcut_text(bindings.first(action).unwrap_or_default());
                 if ui.add_enabled(here, item).clicked() {
-                    self.switch_angle(sheet_id, json!(step), false);
+                    self.switch_angle(sheet_id, AngleChoice::Step(step), false);
                     ui.close();
                 }
             }
@@ -454,7 +471,10 @@ impl Workspace {
                 let item = egui::Button::new(label)
                     .shortcut_text(bindings.first(action).unwrap_or_default());
                 if ui.add_enabled(on && paged, item).clicked() {
-                    self.send("viewer.set", json!({ "multicam_page": step }));
+                    self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                        multicam_page: Some(AngleChoice::Step(step)),
+                        ..Default::default()
+                    })));
                     ui.close();
                 }
             }
@@ -508,12 +528,12 @@ impl Workspace {
             for (i, name) in names.iter().enumerate() {
                 let n = i as u32 + 1;
                 if ui.radio(c.angle() == Some(n), name).clicked() {
-                    let params = json!({
-                        "angle": n,
-                        "clips": [c.id],
-                        "tracks": self.snap.angle_tracks,
-                    });
-                    self.send("multicam.switch", params);
+                    self.send_request(Request::Timeline(TimelineCommand::MulticamSwitch {
+                        angle: AngleChoice::Number(n),
+                        clips: vec![ClipRef::Id(c.id)],
+                        at: None,
+                        tracks: self.snap.angle_tracks,
+                    }));
                     ui.close();
                 }
             }
@@ -664,30 +684,33 @@ impl Workspace {
             });
         });
         if apply {
-            let mut params = json!({
-                "min_duration": d.settings.min_duration,
-                "delay": d.settings.delay,
-                "auto_wide": d.settings.auto_wide,
-                "wide_frequency": d.settings.wide_frequency,
-                "wide_intro_outro": d.settings.wide_intro_outro,
-                "wide_silence": d.settings.wide_silence,
-                "switch": d.settings.switch,
-                "quality": d.settings.quality,
-                "audio_only": d.settings.audio_only,
-            });
-            if !d.clips.is_empty() {
-                params["clips"] = json!(d.clips);
-            } else if let Some(at) = d.at {
-                params["at"] = json!(format!("{at}f"));
-            }
-            if let Some(wide) = &d.settings.wide_angle {
-                params["wide_angle"] = json!(wide);
-            }
-            if d.settings.audio_only {
-                self.send("multicam.smart_switch", params);
+            let clips = d.clips.into_iter().map(ClipRef::Id).collect::<Vec<_>>();
+            let at = if clips.is_empty() {
+                d.at.map(TimeSpec::Frames)
             } else {
-                self.ask(
-                    vec![("multicam.smart_switch", params)],
+                None
+            };
+            let request =
+                Request::Timeline(TimelineCommand::MulticamSmartSwitch(MulticamSmartSwitch {
+                    clips,
+                    at,
+                    min_duration: d.settings.min_duration,
+                    delay: d.settings.delay,
+                    auto_wide: d.settings.auto_wide,
+                    wide_angle: d.settings.wide_angle,
+                    wide_frequency: d.settings.wide_frequency,
+                    wide_intro_outro: d.settings.wide_intro_outro,
+                    wide_silence: d.settings.wide_silence,
+                    switch: d.settings.switch,
+                    quality: d.settings.quality,
+                    audio_only: d.settings.audio_only,
+                    download: false,
+                }));
+            if d.settings.audio_only {
+                self.send_request(request);
+            } else {
+                self.ask_request(
+                    vec![request],
                     bridge::Model::Finder(Subject::Face, FindModel::Fast),
                 );
             }
@@ -705,7 +728,7 @@ impl Workspace {
                 self.cut_to_angle(sheet_id, n);
             }
             if fired.pressed(switch) && n <= self.switch_angles(sheet_id) {
-                self.switch_angle(sheet_id, json!(n), true);
+                self.switch_angle(sheet_id, AngleChoice::Number(n), true);
             }
         }
         for (action, step) in [
@@ -713,7 +736,7 @@ impl Workspace {
             (Action::NextAngle, AngleStep::Next),
         ] {
             if fired.pressed(action) {
-                self.switch_angle(sheet_id, json!(step), false);
+                self.switch_angle(sheet_id, AngleChoice::Step(step), false);
             }
         }
         for ((tracks, _), action) in ANGLE_TRACKS.into_iter().zip([
@@ -730,7 +753,10 @@ impl Workspace {
             (Action::NextAnglePage, AngleStep::Next),
         ] {
             if fired.pressed(action) && self.multicam_in_source() {
-                self.send("viewer.set", json!({ "multicam_page": step }));
+                self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                    multicam_page: Some(AngleChoice::Step(step)),
+                    ..Default::default()
+                })));
             }
         }
     }

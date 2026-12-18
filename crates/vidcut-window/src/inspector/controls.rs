@@ -148,8 +148,14 @@ pub(super) struct Chosen {
 }
 
 #[derive(Debug, Clone)]
+pub(super) enum FindingAsk {
+    Request(Box<vidcut_commands::Request>),
+    Json(&'static str, Value),
+}
+
+#[derive(Debug, Clone)]
 pub(super) struct Finding {
-    pub(super) asks: Vec<(&'static str, Value)>,
+    pub(super) asks: Vec<FindingAsk>,
     pub(super) wanted: Model,
 }
 
@@ -253,8 +259,7 @@ pub(crate) struct Inspector {
     pub(super) looks: crate::inspector::looks::Looks,
     pub(super) isolation: crate::inspector::isolation::IsolationUi,
     pub(super) models_asking: Option<(
-        &'static str,
-        serde_json::Value,
+        crate::inspector::upscale::AskingCommand,
         Vec<vidcut_project::catalog::Need>,
     )>,
     pub(super) path_settings: crate::inspector::path_settings::PathSettingsUi,

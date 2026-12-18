@@ -1,12 +1,13 @@
 use eframe::egui;
 use serde_json::json;
-use vidcut_commands::Page;
+use vidcut_commands::{ClipRef, EditCommand, EditDissolve, Page, Request};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AudioTransition, Clip, ClipId, EffectType, GeneratorKind, GradeTool, PictureTransition,
     PluginFormat, TrackKind,
 };
 use vidcut_project::plugins::PluginInfo;
+use vidcut_project::time::TimeSpec;
 
 use super::effect_browser::GROUPS as EFFECT_GROUPS;
 use super::generator_browser::CARDS as GENERATOR_CARDS;
@@ -247,26 +248,15 @@ impl Workspace {
             .collect()
     }
 
-    fn audio_dissolve_params(
-        &self,
-        audio_clips: &[ClipId],
-        kind: AudioTransition,
-    ) -> serde_json::Value {
-        if !audio_clips.is_empty() {
-            return json!({
-                "at": self.snap.timeline.position,
-                "clips": audio_clips,
-                "picture": false,
-                "sound": true,
-                "audio_transition": kind,
-            });
+    fn audio_dissolve_params(&self, audio_clips: &[ClipId], kind: AudioTransition) -> EditDissolve {
+        EditDissolve {
+            at: Some(TimeSpec::Frames(self.snap.timeline.position)),
+            clips: audio_clips.iter().copied().map(ClipRef::Id).collect(),
+            picture: false,
+            sound: true,
+            audio_transition: Some(kind),
+            ..EditDissolve::default()
         }
-        json!({
-            "at": self.snap.timeline.position,
-            "picture": false,
-            "sound": true,
-            "audio_transition": kind,
-        })
     }
 
     pub(crate) fn effects_search_window(&mut self, sheet_id: &SheetId, ctx: &egui::Context) {
@@ -469,14 +459,19 @@ impl Workspace {
             Some(SearchHit::VideoTransition(_, kind)) => {
                 let p = self
                     .selected_transition_params(&kind)
-                    .unwrap_or_else(|| json!({ "at": at, "transition": kind, "sound": false }));
-                self.send_asking(sheet_id, "edit.dissolve", p);
+                    .unwrap_or_else(|| EditDissolve {
+                        at: Some(TimeSpec::Frames(at)),
+                        transition: kind,
+                        sound: false,
+                        ..EditDissolve::default()
+                    });
+                self.send_asking_request(sheet_id, Request::Edit(EditCommand::EditDissolve(p)));
             }
             Some(SearchHit::AudioTransition(_, kind)) => {
                 let p = self
                     .selected_audio_transition_params(kind)
                     .unwrap_or_else(|| self.audio_dissolve_params(&audio_clips, kind));
-                self.send_asking(sheet_id, "edit.dissolve", p);
+                self.send_asking_request(sheet_id, Request::Edit(EditCommand::EditDissolve(p)));
             }
             Some(SearchHit::BuiltInAudio(_, "reverb")) if !reverb_clips.is_empty() => {
                 self.send(

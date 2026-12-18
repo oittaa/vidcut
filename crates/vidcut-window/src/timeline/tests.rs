@@ -239,25 +239,28 @@ mod suite {
     #[test]
     fn track_toggle_plan_handles_single_and_all_video_and_audio_tracks() {
         let mut p = Project::new(vidcut_project::model::Settings::default());
+        let (v1, v2, a1, a2) = (
+            p.alloc_track_id(),
+            p.alloc_track_id(),
+            p.alloc_track_id(),
+            p.alloc_track_id(),
+        );
         let tracks = vec![
-            Track::new(p.alloc_track_id(), TrackKind::Video),
-            Track::new(p.alloc_track_id(), TrackKind::Video),
-            Track::new(p.alloc_track_id(), TrackKind::Audio),
-            Track::new(p.alloc_track_id(), TrackKind::Audio),
+            Track::new(v1, TrackKind::Video),
+            Track::new(v2, TrackKind::Video),
+            Track::new(a1, TrackKind::Audio),
+            Track::new(a2, TrackKind::Audio),
         ];
         *p.tracks_mut(&p.open_sheet()) = tracks.into();
         let (c, label) = track_toggle_plan(&p, &p.open_sheet(), TrackKind::Video, Some(1), true);
-        assert_eq!(
-            (c, label),
-            (vec![("V1".into(), false)], "Auto Select V1".into())
-        );
+        assert_eq!((c, label), (vec![(v1, false)], "Auto Select V1".into()));
         let (c, _) = track_toggle_plan(&p, &p.open_sheet(), TrackKind::Video, Some(5), true);
         assert!(c.is_empty());
         let (c, label) = track_toggle_plan(&p, &p.open_sheet(), TrackKind::Video, None, true);
         assert_eq!(
             (c, label),
             (
-                vec![("V1".into(), false), ("V2".into(), false)],
+                vec![(v1, false), (v2, false)],
                 "Auto Select Off for Video".into(),
             )
         );
@@ -265,15 +268,12 @@ mod suite {
         let (c, label) = track_toggle_plan(&p, &p.open_sheet(), TrackKind::Video, None, true);
         assert_eq!(
             (c, label),
-            (vec![("V1".into(), true)], "Auto Select On for Video".into())
+            (vec![(v1, true)], "Auto Select On for Video".into())
         );
         let (c, label) = track_toggle_plan(&p, &p.open_sheet(), TrackKind::Audio, None, false);
         assert_eq!(
             (c, label),
-            (
-                vec![("A1".into(), true), ("A2".into(), true)],
-                "Lock All Audio Tracks".into(),
-            )
+            (vec![(a1, true), (a2, true)], "Lock All Audio Tracks".into(),)
         );
         p.tracks_mut(&p.open_sheet()).head_mut(2).locked = true;
         p.tracks_mut(&p.open_sheet()).head_mut(3).locked = true;
@@ -281,7 +281,7 @@ mod suite {
         assert_eq!(
             (c, label),
             (
-                vec![("A1".into(), false), ("A2".into(), false)],
+                vec![(a1, false), (a2, false)],
                 "Unlock All Audio Tracks".into(),
             )
         );

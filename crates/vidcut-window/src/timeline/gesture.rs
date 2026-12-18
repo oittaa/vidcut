@@ -3,23 +3,29 @@ use std::time::{Duration, Instant};
 use vidcut_project::model::{CueId, MarkerId, SheetId, Timed, TimelineId};
 
 use eframe::egui::{Modifiers, Pos2, Rect};
-use serde::Deserialize;
-use serde_json::{Value, json};
-use vidcut_commands::{ClipRef, EditCommand, GeneratorSettings, OneOrMany, Request};
+use vidcut_commands::{
+    AnyTrackRef, ClipRef, ClipSet, CueRef, EditCommand, EditDissolve, EditInsert, EditMove,
+    EditOverwrite, EditRateStretch, EditRippleOverwrite, EditTransition, EditTrim,
+    GeneratorSettings, GeneratorsAdd, HolderRef, KeyframesAdd, KeyframesPick, KeyframesSet,
+    MediaCommand, MediaMarksSet, MoveMode, OneOrMany, PictureCommand, ProjectCommand, Request,
+    SelectionSet, SourceParams, SubtitleTrackRef, SubtitlesCommand, SubtitlesImport, SubtitlesSet,
+    TimelineCommand, TimelineRef, TitlesAdd, TrackRef, TrackSet,
+};
 use vidcut_project::fader::GAIN;
 use vidcut_project::fades::{X_LEVEL, X_POINT};
 use vidcut_project::model::{
-    AudioTransition, Clip, ClipId, EffectType, GeneratorKind, Handle, Keyframe, MarkPart, Marks,
-    Media, MediaId, PictureTransition, Project, SoundFade, Speed, SubtitleTrack, SubtitleTrackId,
-    TrackId, TrackKind, TrackSlot, TrackView,
+    AudioTransition, Clip, ClipId, EffectType, GeneratorKind, Handle, KeyValue, Keyframe, MarkPart,
+    Marks, Media, MediaId, PictureTransition, Project, SoundFade, Speed, SubtitleSlot,
+    SubtitleTrackId, TrackId, TrackKind, TrackSlot, TrackView,
 };
-use vidcut_project::time::TimeSpec;
+use vidcut_project::sound_sets::SoundFadeSet;
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
 use super::edits::{Plan, Ripple, Trim, applied};
 use super::geometry::{
-    DropTarget, Hit, PreviewRow, Rows, SNAP_PX, Scale, Snap, clip_edge_near, edit_near, fade_gain,
-    fade_span, hit_rows, in_drop_row, level_at, sound_band, transition_over, transition_span,
-    volume_gain, volume_level, volume_span, volume_y,
+    DropTarget, Hit, PreviewRow, Rows, SNAP_PX, Scale, Snap, SubtitleDropTarget, clip_edge_near,
+    edit_near, fade_gain, fade_span, hit_rows, in_drop_row, level_at, sound_band, transition_over,
+    transition_span, volume_gain, volume_level, volume_span, volume_y,
 };
 use super::{EditSel, Side};
 use crate::bridge;
@@ -245,7 +251,7 @@ pub(super) enum Target {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Preview {
-    pub(crate) request: Option<Value>,
+    pub(crate) request: Option<Request>,
     pub(super) target: Target,
     pub(super) ghost: Option<(i64, i64)>,
     pub(super) snapped: Option<i64>,
@@ -447,10 +453,6 @@ impl Ctx<'_> {
     }
 }
 
-fn request(method: &str, params: Value) -> Option<Value> {
-    Some(json!({ "method": method, "params": params }))
-}
-
 pub(super) fn swipe(from: f64, dx: f32, ppf: f64, drag_content: bool, end: i64) -> f64 {
     let frames = f64::from(dx) / ppf;
     let to = if drag_content {
@@ -650,21 +652,21 @@ impl Drag {
             Gesture::Subtitles { media, cues } => {
                 subtitles_preview(sheet_id, ctx, pos, *media, cues)
             }
-            Gesture::Title { template, len } => {
-                block_preview(sheet_id, ctx, pos, *len, "titles.add", template.params())
-            }
+            Gesture::Title { template, len } => block_preview(
+                sheet_id,
+                ctx,
+                pos,
+                *len,
+                Block::Title(Box::new(template.titles_add())),
+            ),
             Gesture::Generator {
                 kind,
                 settings,
                 len,
                 ..
-            } => {
-                let mut params = json!(settings);
-                params["kind"] = json!(kind);
-                block_preview(sheet_id, ctx, pos, *len, "generators.add", params)
-            }
+            } => block_preview(sheet_id, ctx, pos, *len, Block::Generator(*kind, settings)),
             Gesture::Adjustment { len } => {
-                block_preview(sheet_id, ctx, pos, *len, "adjustment.add", json!({}))
+                block_preview(sheet_id, ctx, pos, *len, Block::Adjustment)
             }
             Gesture::Transition { kind, .. } => transition_preview(sheet_id, ctx, pos, kind),
             Gesture::AudioTransition { kind, .. } => {
@@ -748,20 +750,19 @@ impl Drag {
                 let is_audio = track_obj.is_some_and(|t| t.kind == TrackKind::Audio);
                 let existing =
                     track_obj.and_then(|t| super::geometry::track_transition(ctx.project, t, *at));
-                let place = track_obj.map(|t| t.place());
                 Preview {
                     request: ((b, a) != (*before, *after))
                         .then(|| {
-                            let place = place.as_deref()?;
+                            track_obj?;
                             let params = if is_audio {
                                 let kind =
                                     existing.map(super::fades::audio_kind).unwrap_or_default();
-                                super::fades::resized_audio(place, *at, (b, a), kind)
+                                super::fades::resized_audio(*track, *at, (b, a), kind)
                             } else {
                                 let kind = existing.map(super::fades::kind).unwrap_or_default();
-                                super::fades::resized(place, *at, (b, a), *sound, &kind)
+                                super::fades::resized(*track, *at, (b, a), *sound, &kind)
                             };
-                            request("edit.dissolve", params)
+                            Some(Request::Edit(EditCommand::EditDissolve(params)))
                         })
                         .flatten(),
                     delta: Some((edge, Some(b + a))),
@@ -800,9 +801,12 @@ impl Drag {
             Gesture::Marker { id, from } => {
                 let (to, snapped) = ctx.snapped(sheet_id, ctx.scale.boundary(pos.x).max(0));
                 Preview {
-                    request: (to != *from)
-                        .then(|| request("markers.move", json!({ "marker": id, "to": to })))
-                        .flatten(),
+                    request: (to != *from).then_some(Request::Timeline(
+                        TimelineCommand::MarkersMove {
+                            marker: *id,
+                            to: TimeSpec::Frames(to),
+                        },
+                    )),
                     snapped,
                     delta: Some((to - from, None)),
                     marker: Some((*id, to)),
@@ -818,19 +822,23 @@ impl Drag {
                     return Preview::default();
                 };
                 let mut marks = m.marks.clone();
-                let (key, old) = match set.is_in() {
-                    true => ("in", marks.mark_in.replace(set.frame())),
-                    false => ("out", marks.mark_out.replace(set.frame())),
+                let mut req = MediaMarksSet {
+                    media: Some(*media),
+                    ..MediaMarksSet::default()
+                };
+                let old = match set.is_in() {
+                    true => {
+                        req.mark_in = Some(TimeSpec::Frames(set.frame()));
+                        marks.mark_in.replace(set.frame())
+                    }
+                    false => {
+                        req.out = Some(TimeSpec::Frames(set.frame()));
+                        marks.mark_out.replace(set.frame())
+                    }
                 };
                 Preview {
                     request: (old != Some(set.frame()))
-                        .then(|| {
-                            request(
-                                "media.marks.set",
-                                json!({ "media": media, key: set.frame() }),
-                            )
-                        })
-                        .flatten(),
+                        .then_some(Request::Media(MediaCommand::MediaMarksSet(req))),
                     snapped,
                     source_marks: Some((*media, marks)),
                     ..Preview::default()
@@ -845,17 +853,22 @@ impl Drag {
                 } else {
                     pair.mark_in.map_or(f.max(1), |i| f.max(i + 1))
                 };
-                let key = if *is_in { "in" } else { "out" };
                 let moved = match is_in {
                     true => marks.with(*part, Some(Some(f)), None),
                     false => marks.with(*part, None, Some(Some(f))),
                 };
-                let mut params = json!({ key: f });
-                if let Some(part) = part {
-                    params["part"] = json!(part);
-                }
+                let (mark_in, out) = if *is_in {
+                    (Some(TimeSpec::Frames(f)), None)
+                } else {
+                    (None, Some(TimeSpec::Frames(f)))
+                };
                 Preview {
-                    request: (f != *from).then(|| request("marks.set", params)).flatten(),
+                    request: (f != *from).then_some(Request::Timeline(TimelineCommand::MarksSet {
+                        part: *part,
+                        mark_in,
+                        out,
+                        duration: None,
+                    })),
                     snapped,
                     marks: Some(moved),
                     ..Preview::default()
@@ -919,19 +932,18 @@ impl Drag {
             (Edge::Head, false) => (c.start + delta, c.end()),
             (Edge::Tail, _) => (c.start, c.start + duration),
         };
-        let mut params = json!({
-            "clip": id,
-            "edge": if edge == Edge::Head { "head" } else { "tail" },
-            "by": delta,
-        });
+        let mut trim = EditTrim {
+            by: Some(TimeSpec::Frames(delta)),
+            ..EditTrim::new(ClipRef::Id(id), edge)
+        };
         match how {
             Ripple::Setting if ctx.project.settings.ripple_on && !ripple => {
-                params["ripple"] = json!(false);
+                trim.ripple = Some(false);
             }
-            _ => how.param(&mut params),
+            _ => how.apply(&mut trim),
         }
         Preview {
-            request: (delta != 0).then(|| request("edit.trim", params)).flatten(),
+            request: (delta != 0).then_some(Request::Edit(EditCommand::EditTrim(trim))),
             ghost: Some(ghost),
             snapped,
             delta: Some((delta, Some(duration))),
@@ -1011,21 +1023,18 @@ impl Drag {
         };
         let cur_pct = lead.constant_speed().unwrap_or(1.0).abs() * 100.0;
         let pct = cur_pct * (lead.duration as f64 / length as f64);
-        let mut params = json!({
-            "clip": id,
-            "edge": if edge == Edge::Head { "head" } else { "tail" },
-            "to": target,
-        });
+        let mut stretch_cmd = EditRateStretch::new(ClipRef::Id(id), edge, TimeSpec::Frames(target));
         match how {
             Ripple::Setting if ctx.project.settings.ripple_on && !ripple => {
-                params["ripple"] = json!(false);
+                stretch_cmd.ripple = Some(false);
             }
-            _ => how.param(&mut params),
+            Ripple::Setting => {}
+            Ripple::Off => stretch_cmd.ripple = Some(false),
+            Ripple::Across => stretch_cmd.across = true,
         }
         Preview {
             request: (length != lead.duration)
-                .then(|| request("edit.rate_stretch", params))
-                .flatten(),
+                .then_some(Request::Edit(EditCommand::EditRateStretch(stretch_cmd))),
             ghost: Some(ghost),
             snapped,
             blocked,
@@ -1042,7 +1051,7 @@ impl Drag {
         pos: Pos2,
         now: Instant,
         ctx: &Ctx,
-    ) -> Option<Value> {
+    ) -> Option<Request> {
         self.update(sheet_id, pos, now, ctx).request
     }
 }
@@ -1114,17 +1123,47 @@ fn range_select_preview(
         ranges.push(vidcut_commands::FrameRange { start, end });
     }
     let merged = vidcut_commands::FrameRange::coalesce(ranges);
-    let specs: Vec<String> = merged
+    let specs: Vec<RangeSpec> = merged
         .iter()
-        .map(|r| format!("{}f..{}f", r.start, r.end))
+        .map(|r| RangeSpec {
+            start: TimeSpec::Frames(r.start),
+            end: RangeEnd::At(TimeSpec::Frames(r.end)),
+        })
         .collect();
     Preview {
-        request: (start < end)
-            .then(|| request("selection.set", json!({ "ranges": specs })))
-            .flatten(),
+        request: (start < end).then_some(Request::Timeline(TimelineCommand::SelectionSet(
+            SelectionSet {
+                ranges: Some(specs),
+                ..SelectionSet::default()
+            },
+        ))),
         range: (start < end).then_some((start, end)),
         snapped,
         ..Preview::default()
+    }
+}
+
+fn drop_track_ref(dest: DropTarget, p: &Project, sheet_id: &SheetId) -> Option<TrackRef> {
+    match dest {
+        DropTarget::Track(id) => p.tracks(sheet_id).by_id(id).map(|t| TrackRef::Id(t.id)),
+        DropTarget::New(kind) => {
+            TrackSlot::new(kind, p.tracks_of(sheet_id, kind).len() + 1).map(TrackRef::Slot)
+        }
+    }
+}
+
+fn subtitle_drop_ref(
+    dest: SubtitleDropTarget,
+    p: &Project,
+    sheet_id: &SheetId,
+) -> Option<SubtitleTrackRef> {
+    match dest {
+        SubtitleDropTarget::Track(id) => p
+            .subtitle_by_id(sheet_id, id)
+            .map(|t| SubtitleTrackRef::Id(t.id)),
+        SubtitleDropTarget::New => {
+            SubtitleSlot::new(p.subtitles(sheet_id).len() + 1).map(SubtitleTrackRef::Slot)
+        }
     }
 }
 
@@ -1182,14 +1221,9 @@ fn move_preview(
     let ghost = ghost.max(least);
     let row = Some(dest.into());
     let elsewhere = (!same_track)
-        .then(|| dest.place(ctx.project, sheet_id))
+        .then(|| drop_track_ref(dest, ctx.project, sheet_id))
         .flatten();
-    let with_track = |mut params: Value| {
-        if let Some(t) = &elsewhere {
-            params["track"] = json!(t);
-        }
-        params
-    };
+    let clip_refs = OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect());
     let Some(t) = ctx.v1(sheet_id) else {
         return Preview::default();
     };
@@ -1199,10 +1233,10 @@ fn move_preview(
         let end = t.end();
         if let Some(e) = edit_near(t, &ctx.scale, pos.x, DROP_EDIT_PX).filter(|&e| !own(e)) {
             return Preview {
-                request: request(
-                    "edit.move",
-                    with_track(json!({ "clips": clips, "to": e, "mode": "insert" })),
-                ),
+                request: Some(Request::Edit(EditCommand::EditMove(EditMove {
+                    track: elsewhere,
+                    ..EditMove::new(clip_refs, TimeSpec::Frames(e))
+                }))),
                 target: Target::Insert(e),
                 ghost: Some((e, e + len)),
                 row,
@@ -1218,14 +1252,17 @@ fn move_preview(
                     .clip(sheet_id, id)
                     .map_or((ghost, ghost + len), |c| (c.start, c.end()));
                 return Preview {
-                    request: request("edit.replace", json!({ "clip": clips[0], "onto": id })),
+                    request: Some(Request::Edit(EditCommand::EditReplace {
+                        clip: ClipRef::Id(clips[0]),
+                        onto: ClipRef::Id(id),
+                    })),
                     target: Target::Replace(id),
                     ghost: Some((target.0, target.0 + len)),
                     row,
                     ..Preview::default()
                 };
             }
-            return overwrite_move(clips, ghost, len, snapped, dest, &elsewhere, false);
+            return overwrite_move(clip_refs, ghost, len, snapped, dest, &elsewhere, false);
         }
         if from_main && ghost == start {
             return Preview {
@@ -1244,17 +1281,17 @@ fn move_preview(
                 };
             }
             return Preview {
-                request: request(
-                    "edit.move",
-                    with_track(json!({ "clips": clips, "to": end, "mode": "insert" })),
-                ),
+                request: Some(Request::Edit(EditCommand::EditMove(EditMove {
+                    track: elsewhere,
+                    ..EditMove::new(clip_refs, TimeSpec::Frames(end))
+                }))),
                 target: Target::Append,
                 ghost: Some((end, end + len)),
                 row,
                 ..Preview::default()
             };
         }
-        return overwrite_move(clips, ghost, len, snapped, dest, &elsewhere, false);
+        return overwrite_move(clip_refs, ghost, len, snapped, dest, &elsewhere, false);
     }
     if elsewhere.is_none() && ghost == start {
         return Preview {
@@ -1264,7 +1301,15 @@ fn move_preview(
             ..Preview::default()
         };
     }
-    overwrite_move(clips, ghost, len, snapped, dest, &elsewhere, ctx.edit_page)
+    overwrite_move(
+        clip_refs,
+        ghost,
+        len,
+        snapped,
+        dest,
+        &elsewhere,
+        ctx.edit_page,
+    )
 }
 
 fn raises(sheet_id: &SheetId, ctx: &Ctx, clip: ClipId) -> bool {
@@ -1303,10 +1348,11 @@ fn raise_preview(
     };
     let at = at.max(0);
     Preview {
-        request: request(
-            "edit.raise",
-            json!({ "clip": clip, "at": at, "keep_row": keep_row }),
-        ),
+        request: Some(Request::Edit(EditCommand::EditRaise {
+            clip: ClipRef::Id(clip),
+            at: Some(TimeSpec::Frames(at)),
+            keep_row,
+        })),
         target: Target::Overwrite(at, at + len),
         ghost: Some((at, at + len)),
         snapped,
@@ -1316,23 +1362,21 @@ fn raise_preview(
 }
 
 fn overwrite_move(
-    clips: &[ClipId],
+    clips: OneOrMany<ClipRef>,
     ghost: i64,
     len: i64,
     snapped: Option<i64>,
     dest: DropTarget,
-    track: &Option<String>,
+    track: &Option<TrackRef>,
     gap: bool,
 ) -> Preview {
-    let mut params = json!({ "clips": clips, "to": ghost, "mode": "overwrite" });
-    if let Some(t) = track {
-        params["track"] = json!(t);
-    }
-    if gap {
-        params["gap"] = json!(true);
-    }
     Preview {
-        request: request("edit.move", params),
+        request: Some(Request::Edit(EditCommand::EditMove(EditMove {
+            mode: MoveMode::Overwrite,
+            track: track.clone(),
+            gap,
+            ..EditMove::new(clips, TimeSpec::Frames(ghost))
+        }))),
         target: Target::Overwrite(ghost, ghost + len),
         ghost: Some((ghost, ghost + len)),
         snapped,
@@ -1355,7 +1399,7 @@ fn subtitles_preview(
     else {
         return Preview::default();
     };
-    let Some(place) = dest.place(ctx.project, sheet_id) else {
+    let Some(track) = subtitle_drop_ref(dest, ctx.project, sheet_id) else {
         return Preview::default();
     };
     let len = cues.iter().map(|c| c.1).max().unwrap_or(1).max(1);
@@ -1365,9 +1409,15 @@ fn subtitles_preview(
         None => (raw, None),
     };
     let at = at.max(0);
-    let params = json!({ "media": media, "at": format!("{at}f"), "track": place });
     Preview {
-        request: request("subtitles.import", params),
+        request: Some(Request::Subtitles(SubtitlesCommand::SubtitlesImport(
+            SubtitlesImport {
+                media: Some(media),
+                track: Some(track),
+                at: Some(TimeSpec::Frames(at)),
+                ..SubtitlesImport::default()
+            },
+        ))),
         ghost: Some((at, at + len)),
         cues: cues.iter().map(|&(a, b)| (at + a, at + b)).collect(),
         snapped,
@@ -1376,14 +1426,13 @@ fn subtitles_preview(
     }
 }
 
-fn block_preview(
-    sheet_id: &SheetId,
-    ctx: &Ctx,
-    pos: Pos2,
-    len: i64,
-    method: &str,
-    mut params: Value,
-) -> Preview {
+enum Block<'a> {
+    Title(Box<TitlesAdd>),
+    Generator(GeneratorKind, &'a GeneratorSettings),
+    Adjustment,
+}
+
+fn block_preview(sheet_id: &SheetId, ctx: &Ctx, pos: Pos2, len: i64, block: Block<'_>) -> Preview {
     let Some(dest) = ctx
         .rows
         .target(pos.y)
@@ -1398,18 +1447,41 @@ fn block_preview(
         None => (raw, None),
     };
     let at = at.max(0);
-    params["at"] = json!(at);
-    params["duration"] = json!(len);
-    if ctx.edit_page {
-        params["gap"] = json!(true);
-    }
-    if let DropTarget::Track(id) = dest
-        && let Some(place) = ctx.project.tracks(sheet_id).place_of(id)
-    {
-        params["track"] = json!(place);
-    }
+    let track = match dest {
+        DropTarget::Track(id) if ctx.project.tracks(sheet_id).by_id(id).is_some() => {
+            Some(TrackRef::Id(id))
+        }
+        _ => None,
+    };
+    let duration = Some(TimeSpec::Frames(len));
+    let at_spec = Some(TimeSpec::Frames(at));
+    let req = match block {
+        Block::Title(mut add) => {
+            add.at = at_spec;
+            add.duration = duration;
+            add.gap = ctx.edit_page;
+            add.track = track;
+            Request::Picture(PictureCommand::TitlesAdd(*add))
+        }
+        Block::Generator(kind, settings) => {
+            Request::Picture(PictureCommand::GeneratorsAdd(GeneratorsAdd {
+                settings: settings.clone(),
+                at: at_spec,
+                duration,
+                track,
+                gap: ctx.edit_page,
+                ..GeneratorsAdd::new(kind)
+            }))
+        }
+        Block::Adjustment => Request::Edit(EditCommand::AdjustmentAdd {
+            at: at_spec,
+            duration,
+            track,
+            gap: ctx.edit_page,
+        }),
+    };
     Preview {
-        request: request(method, params),
+        request: Some(req),
         target: Target::Overwrite(at, at + len),
         ghost: Some((at, at + len)),
         snapped,
@@ -1434,13 +1506,15 @@ fn transition_preview(
     else {
         return Preview::default();
     };
-    let place = track.place();
+    let track_ref = Some(TrackRef::Id(track.id));
     if let Some(at) = transition_over(ctx.project, track, &ctx.scale, pos.x) {
         return Preview {
-            request: request(
-                "edit.transition",
-                json!({ "at": at, "track": place, "transition": kind }),
-            ),
+            request: Some(Request::Edit(EditCommand::EditTransition(EditTransition {
+                at: Some(TimeSpec::Frames(at)),
+                track: track_ref,
+                transition: Some(kind.clone()),
+                ..EditTransition::default()
+            }))),
             ghost: transition_span(ctx.project, track, at),
             row: Some(track.id.into()),
             ..Preview::default()
@@ -1465,16 +1539,14 @@ fn transition_preview(
         return Preview::default();
     };
     Preview {
-        request: request(
-            "edit.dissolve",
-            json!({
-                "at": at,
-                "track": place,
-                "align": align,
-                "transition": kind,
-                "sound": false,
-            }),
-        ),
+        request: Some(Request::Edit(EditCommand::EditDissolve(EditDissolve {
+            at: Some(TimeSpec::Frames(at)),
+            track: track_ref,
+            align,
+            transition: kind.clone(),
+            sound: false,
+            ..EditDissolve::default()
+        }))),
         ghost: Some((at - before, at + after)),
         row: Some(track.id.into()),
         ..Preview::default()
@@ -1497,13 +1569,15 @@ fn audio_transition_preview(
     else {
         return Preview::default();
     };
-    let place = track.place();
+    let track_ref = Some(TrackRef::Id(track.id));
     if let Some(at) = transition_over(ctx.project, track, &ctx.scale, pos.x) {
         return Preview {
-            request: request(
-                "edit.transition",
-                json!({ "at": at, "track": place, "audio_transition": kind }),
-            ),
+            request: Some(Request::Edit(EditCommand::EditTransition(EditTransition {
+                at: Some(TimeSpec::Frames(at)),
+                track: track_ref,
+                audio_transition: Some(kind),
+                ..EditTransition::default()
+            }))),
             ghost: transition_span(ctx.project, track, at),
             row: Some(track.id.into()),
             ..Preview::default()
@@ -1528,17 +1602,15 @@ fn audio_transition_preview(
         return Preview::default();
     };
     Preview {
-        request: request(
-            "edit.dissolve",
-            json!({
-                "at": at,
-                "track": place,
-                "align": align,
-                "picture": false,
-                "sound": true,
-                "audio_transition": kind,
-            }),
-        ),
+        request: Some(Request::Edit(EditCommand::EditDissolve(EditDissolve {
+            at: Some(TimeSpec::Frames(at)),
+            track: track_ref,
+            align,
+            picture: false,
+            sound: true,
+            audio_transition: Some(kind),
+            ..EditDissolve::default()
+        }))),
         ghost: Some((at - before, at + after)),
         row: Some(track.id.into()),
         ..Preview::default()
@@ -1564,7 +1636,10 @@ fn effect_preview(sheet_id: &SheetId, ctx: &Ctx, pos: Pos2, kind: EffectType) ->
         return Preview::default();
     };
     Preview {
-        request: request("effects.add", json!({ "clips": [c.id], "kind": kind })),
+        request: Some(Request::Picture(PictureCommand::EffectsAdd {
+            clips: OneOrMany::One(ClipRef::Id(c.id)),
+            kind,
+        })),
         ghost: Some((c.start, c.end())),
         row: Some(track.id.into()),
         ..Preview::default()
@@ -1596,10 +1671,12 @@ fn audio_plugin_preview(
         return Preview::default();
     };
     Preview {
-        request: request(
-            "plugins.add",
-            json!({ "clips": [c.id], "plugin": id, "format": format }),
-        ),
+        request: Some(Request::Picture(PictureCommand::PluginsAdd(
+            vidcut_commands::PluginsAdd {
+                format: Some(format),
+                ..vidcut_commands::PluginsAdd::new(OneOrMany::One(ClipRef::Id(c.id)), id)
+            },
+        ))),
         ghost: Some((c.start, c.end())),
         row: Some(track.id.into()),
         ..Preview::default()
@@ -1615,18 +1692,18 @@ fn look_preview(sheet_id: &SheetId, ctx: &Ctx, pos: Pos2, name: &str) -> Preview
     else {
         return Preview::default();
     };
-    let Some(ti) = ctx
+    if ctx
         .project
-        .subtitle_index_of(sheet_id, sub_id)
-        .filter(|&ti| !ctx.project.subtitles(sheet_id)[ti].locked)
-    else {
+        .subtitle_by_id(sheet_id, sub_id)
+        .is_none_or(|s| s.locked)
+    {
         return Preview::default();
-    };
+    }
     Preview {
-        request: request(
-            "track.set",
-            json!({ "track": SubtitleTrack::place(ti), "look": name }),
-        ),
+        request: Some(Request::Timeline(TimelineCommand::TrackSet(TrackSet {
+            look: Some(name.to_owned()),
+            ..TrackSet::new(AnyTrackRef::from(sub_id))
+        }))),
         row: Some(sub_id.into()),
         ..Preview::default()
     }
@@ -1706,7 +1783,7 @@ fn media_preview(
         true => all,
         false => &with_part,
     };
-    let items: Vec<(Value, i64)> = (all.iter())
+    let items: Vec<(SourceParams, i64)> = (all.iter())
         .map(|&(media, range)| {
             let split = split_whole(ctx.project, media, range);
             let span = split.map_or(range, |m| {
@@ -1719,19 +1796,17 @@ fn media_preview(
                 }
                 None => range.1 - range.0,
             };
-            let mut source = match split {
-                Some(_) => json!({ "media": media }),
-                None => json!({ "media": media, "range": format!("{}f..{}f", range.0, range.1) }),
+            let source = SourceParams {
+                media: Some(media),
+                range: split.is_none().then_some(RangeSpec {
+                    start: TimeSpec::Frames(range.0),
+                    end: RangeEnd::At(TimeSpec::Frames(range.1)),
+                }),
+                video_only,
+                audio_only,
+                audio_stream,
+                ..SourceParams::default()
             };
-            if video_only {
-                source["video_only"] = json!(true);
-            }
-            if audio_only {
-                source["audio_only"] = json!(true);
-            }
-            if let Some(stream) = audio_stream {
-                source["audio_stream"] = json!(stream);
-            }
             (source, len)
         })
         .collect();
@@ -1762,12 +1837,8 @@ fn compound_preview(
             .played(compound)
             .is_some_and(|k| k.has_picture() || !k.has_sound());
     let mut source = compound_source(compound, nested);
-    if video_only {
-        source["video_only"] = json!(true);
-    }
-    if audio_only {
-        source["audio_only"] = json!(true);
-    }
+    source.video_only = video_only;
+    source.audio_only = audio_only;
     source_preview(
         sheet_id,
         ctx,
@@ -1779,21 +1850,16 @@ fn compound_preview(
     )
 }
 
-fn with(mut v: Value, extra: Value) -> Value {
-    if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
-        o.extend(e.clone());
-    }
-    v
-}
-
-fn picture_and_sound(p: &Project, source: &Value) -> bool {
-    if source["video_only"] == true || source["audio_only"] == true {
+fn picture_and_sound(p: &Project, source: &SourceParams) -> bool {
+    if source.video_only || source.audio_only {
         return false;
     }
-    let compound = (TimelineId::deserialize(&source["compound"]))
-        .or_else(|_| TimelineId::deserialize(&source["timeline"]))
-        .ok();
-    match (MediaId::deserialize(&source["media"]).ok(), compound) {
+    let timeline = source.compound.as_ref().or(source.timeline.as_ref());
+    let tid = match timeline {
+        Some(TimelineRef::Id(id)) => Some(*id),
+        _ => None,
+    };
+    match (source.media, tid) {
         (Some(m), _) => p
             .media(m)
             .is_some_and(|m| m.info.video.is_some() && !m.info.audio.is_empty()),
@@ -1808,15 +1874,15 @@ fn page_drop(
     sheet_id: &SheetId,
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
-    items: Vec<(Value, i64)>,
+    items: Vec<(SourceParams, i64)>,
     dest: DropTarget,
 ) -> Preview {
     let p = ctx.project;
     let is_audio = dest.kind(p, sheet_id) == Some(TrackKind::Audio);
-    if is_audio && items.iter().all(|(s, _)| s["video_only"] == true) {
+    if is_audio && items.iter().all(|(s, _)| s.video_only) {
         return Preview::default();
     }
-    let Some(dest_place) = dest.place(p, sheet_id) else {
+    let Some(dest_ref) = drop_track_ref(dest, p, sheet_id) else {
         return Preview::default();
     };
     let len: i64 = items.iter().map(|(_, l)| l).sum();
@@ -1830,11 +1896,10 @@ fn page_drop(
         false => MarkPart::Video,
     };
     let lead = (items.first())
-        .filter(|(s, _)| s.get("range").is_none())
-        .and_then(|(s, _)| Some((s, p.media(MediaId::deserialize(&s["media"]).ok()?)?)))
+        .filter(|(s, _)| s.range.is_none())
+        .and_then(|(s, _)| Some((s, p.media(s.media?)?)))
         .map_or(0, |(s, m)| {
-            let (vo, ao) = (s["video_only"] == true, s["audio_only"] == true);
-            lookup::parts::lead(p, m, part, vo, ao)
+            lookup::parts::lead(p, m, part, s.video_only, s.audio_only)
         });
     let at = at.max(0) - lead;
     let insert = keys.command && keys.shift;
@@ -1850,30 +1915,51 @@ fn page_drop(
     let on_top = dest == DropTarget::New(TrackKind::Video);
     let paired = TrackSlot::new(TrackKind::Audio, number)
         .is_some_and(|s| p.tracks(sheet_id).by_slot(s).is_some());
-    let after = format!("A{}", p.tracks_of(sheet_id, TrackKind::Audio).len() + 1);
+    let after = TrackSlot::new(
+        TrackKind::Audio,
+        p.tracks_of(sheet_id, TrackKind::Audio).len() + 1,
+    );
     let mut next = at;
-    let commands = (items.into_iter())
-        .map(|(source, l)| {
+    let commands: Vec<Request> = (items.into_iter())
+        .map(|(mut source, l)| {
             let both = picture_and_sound(p, &source);
             let track = match is_audio && both {
-                true => format!("V{number}"),
-                false => dest_place.clone(),
+                true => match TrackSlot::new(TrackKind::Video, number) {
+                    Some(slot) => match p.tracks(sheet_id).by_slot(slot) {
+                        Some(v) => TrackRef::Id(v.id),
+                        None => TrackRef::Slot(slot),
+                    },
+                    None => dest_ref.clone(),
+                },
+                false => dest_ref.clone(),
             };
-            let mut params = with(
-                source,
-                json!({ "at": next, "use_marks": false, "track": track }),
-            );
-            if on_top && both && !paired {
-                params["source_tracks"] = json!({ "A1": after });
+            source.track = Some(track);
+            if on_top
+                && both
+                && !paired
+                && let Some(slot) = after
+            {
+                source
+                    .source_tracks
+                    .insert("A1".to_owned(), Some(TrackRef::Slot(slot)));
             }
-            if layered {
-                params["layered"] = json!(true);
-            }
+            let frame = TimeSpec::Frames(next);
             next += l;
-            match insert {
-                true => command("edit.insert", with(params, json!({ "across": true }))),
-                false => command("edit.overwrite", params),
-            }
+            Request::Edit(if insert {
+                EditCommand::EditInsert(EditInsert {
+                    source,
+                    use_marks: false,
+                    across: true,
+                    ..EditInsert::new(frame)
+                })
+            } else {
+                EditCommand::EditOverwrite(EditOverwrite {
+                    source,
+                    at: Some(frame),
+                    use_marks: false,
+                    layered,
+                })
+            })
         })
         .collect();
     let target = match insert {
@@ -1901,10 +1987,16 @@ pub(crate) fn split_whole(p: &Project, media: MediaId, range: (i64, i64)) -> Opt
     })
 }
 
-pub(crate) fn compound_source(compound: TimelineId, nested: bool) -> Value {
+pub(crate) fn compound_source(compound: TimelineId, nested: bool) -> vidcut_commands::SourceParams {
     match nested {
-        true => json!({ "timeline": compound }),
-        false => json!({ "compound": compound }),
+        true => vidcut_commands::SourceParams {
+            timeline: Some(vidcut_commands::TimelineRef::Id(compound)),
+            ..Default::default()
+        },
+        false => vidcut_commands::SourceParams {
+            compound: Some(vidcut_commands::TimelineRef::Id(compound)),
+            ..Default::default()
+        },
     }
 }
 
@@ -1912,7 +2004,7 @@ fn source_preview(
     sheet_id: &SheetId,
     ctx: &Ctx,
     (pos, keys): (Pos2, Modifiers),
-    items: Vec<(Value, i64)>,
+    items: Vec<(SourceParams, i64)>,
     has_video: bool,
     under: &Option<ClipId>,
     hovered: &dyn Fn(ClipId) -> Duration,
@@ -1931,12 +2023,12 @@ fn source_preview(
     if ctx.edit_page {
         return page_drop(sheet_id, ctx, (pos, keys), items, dest);
     }
-    let (Some(t), Some((source, len))) = (ctx.v1(sheet_id), items.into_iter().next()) else {
+    let (Some(t), Some((mut source, len))) = (ctx.v1(sheet_id), items.into_iter().next()) else {
         return Preview::default();
     };
     let row = Some(dest.into());
     if dest != DropTarget::Track(t.id) {
-        let Some(place) = dest.place(ctx.project, sheet_id) else {
+        let Some(track) = drop_track_ref(dest, ctx.project, sheet_id) else {
             return Preview::default();
         };
         let raw = ctx.scale.boundary(pos.x).max(0);
@@ -1945,17 +2037,19 @@ fn source_preview(
             None => (raw, None),
         };
         let at = at.max(0);
-        let mut place = json!({ "at": at, "use_marks": false, "track": place });
-        if ctx.rows.layered
+        source.track = Some(track);
+        let layered = ctx.rows.layered
             && (ctx.rows.audio_page
                 || dest
                     .track()
-                    .is_some_and(|id| in_drop_row(ctx.project, sheet_id, ctx.rows, id, pos.y)))
-        {
-            place["layered"] = json!(true);
-        }
+                    .is_some_and(|id| in_drop_row(ctx.project, sheet_id, ctx.rows, id, pos.y)));
         return Preview {
-            request: request("edit.overwrite", with(source, place)),
+            request: Some(Request::Edit(EditCommand::EditOverwrite(EditOverwrite {
+                source,
+                at: Some(TimeSpec::Frames(at)),
+                use_marks: false,
+                layered,
+            }))),
             target: Target::Overwrite(at, at + len),
             ghost: Some((at, at + len)),
             snapped,
@@ -1966,7 +2060,11 @@ fn source_preview(
     let end = t.end();
     if t.clips.is_empty() || pos.x > ctx.scale.xf(end) + DROP_EDIT_PX {
         return Preview {
-            request: request("edit.append", with(source, json!({ "keep_marks": true }))),
+            request: Some(Request::Edit(EditCommand::EditAppend {
+                source,
+                keep_marks: true,
+                across: false,
+            })),
             target: Target::Append,
             ghost: Some((end, end + len)),
             row,
@@ -1976,7 +2074,10 @@ fn source_preview(
     let first = t.clips.at(0).start;
     if pos.x < ctx.scale.xf(first) - DROP_EDIT_PX {
         return Preview {
-            request: request("edit.insert", with(source, json!({ "at": first }))),
+            request: Some(Request::Edit(EditCommand::EditInsert(EditInsert {
+                source,
+                ..EditInsert::new(TimeSpec::Frames(first))
+            }))),
             target: Target::Insert(first),
             ghost: Some((first, first + len)),
             row,
@@ -1985,7 +2086,10 @@ fn source_preview(
     }
     if let Some(e) = edit_near(t, &ctx.scale, pos.x, DROP_EDIT_PX) {
         return Preview {
-            request: request("edit.insert", with(source, json!({ "at": e }))),
+            request: Some(Request::Edit(EditCommand::EditInsert(EditInsert {
+                source,
+                ..EditInsert::new(TimeSpec::Frames(e))
+            }))),
             target: Target::Insert(e),
             ghost: Some((e, e + len)),
             row,
@@ -1999,10 +2103,14 @@ fn source_preview(
     {
         if !ctx.edit_page && hovered(id) < HOVER {
             return Preview {
-                request: request(
-                    "edit.ripple_overwrite",
-                    with(source, json!({ "at": c.start, "use_marks": false })),
-                ),
+                request: Some(Request::Edit(EditCommand::EditRippleOverwrite(
+                    EditRippleOverwrite {
+                        source,
+                        at: Some(TimeSpec::Frames(c.start)),
+                        use_marks: false,
+                        keep_marks: false,
+                    },
+                ))),
                 target: Target::Replace(id),
                 ghost: Some((c.start, c.start + len)),
                 row,
@@ -2015,10 +2123,12 @@ fn source_preview(
             None => (raw, None),
         };
         return Preview {
-            request: request(
-                "edit.overwrite",
-                with(source, json!({ "at": at, "use_marks": false })),
-            ),
+            request: Some(Request::Edit(EditCommand::EditOverwrite(EditOverwrite {
+                source,
+                at: Some(TimeSpec::Frames(at)),
+                use_marks: false,
+                layered: false,
+            }))),
             target: Target::Overwrite(at, at + len),
             ghost: Some((at, at + len)),
             snapped,
@@ -2028,10 +2138,12 @@ fn source_preview(
     }
     let at = ctx.scale.boundary(pos.x).max(0);
     Preview {
-        request: request(
-            "edit.overwrite",
-            with(source, json!({ "at": at, "use_marks": false })),
-        ),
+        request: Some(Request::Edit(EditCommand::EditOverwrite(EditOverwrite {
+            source,
+            at: Some(TimeSpec::Frames(at)),
+            use_marks: false,
+            layered: false,
+        }))),
         target: Target::Overwrite(at, at + len),
         ghost: Some((at, at + len)),
         row,
@@ -2055,15 +2167,14 @@ fn band_of(sheet_id: &SheetId, ctx: &Ctx, clip: ClipId) -> Option<Rect> {
     sound_band(&r.rect, &ctx.scale, c)
 }
 
-fn command(method: &str, params: Value) -> Value {
-    json!({ "method": method, "params": params })
-}
-
-fn one_or_all(commands: Vec<Value>) -> Option<Value> {
-    match commands.as_slice() {
-        [] => None,
-        [only] => Some(only.clone()),
-        _ => request("apply", json!({ "commands": commands })),
+fn one_or_all(mut commands: Vec<Request>) -> Option<Request> {
+    match commands.len() {
+        0 => None,
+        1 => commands.pop(),
+        _ => Some(Request::Project(ProjectCommand::Apply {
+            commands,
+            label: None,
+        })),
     }
 }
 
@@ -2128,11 +2239,15 @@ fn volume_preview(
             }
             let frames = (id == clip).then(|| segment(c, at));
             keys.push((id, raised(&a.gain_keys, frames.as_deref(), by)));
-            let mut params = json!({ "clips": [id], "by": kept(by) });
-            if let Some(f) = frames {
-                params["frames"] = json!(f);
-            }
-            commands.push(command("keyframes.set", params));
+            commands.push(Request::Picture(PictureCommand::KeyframesSet(
+                KeyframesSet {
+                    by: Some(KeyValue::Scalar(kept(by))),
+                    ..KeyframesSet::new(KeyframesPick {
+                        frames: frames.map(OneOrMany::Many),
+                        ..KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(id))))
+                    })
+                },
+            )));
             continue;
         }
         let g = match a.gain_db {
@@ -2142,7 +2257,10 @@ fn volume_preview(
         };
         flat.push((id, g));
         if g != a.gain_db {
-            commands.push(command("clip.set", json!({ "clips": [id], "gain_db": g })));
+            commands.push(Request::Edit(EditCommand::ClipSet(ClipSet {
+                gain_db: Some(g),
+                ..ClipSet::new(OneOrMany::One(ClipRef::Id(id)))
+            })));
         }
     }
     let y = band_of(sheet_id, ctx, clip).and_then(|band| volume_y(band, to));
@@ -2237,12 +2355,25 @@ fn key_preview(
             }
         });
         if dv != 0.0 {
-            let params = json!({ "clips": [c.id], "frames": moving, "by": kept(dv) });
-            commands.push(command("keyframes.set", params));
+            commands.push(Request::Picture(PictureCommand::KeyframesSet(
+                KeyframesSet {
+                    by: Some(KeyValue::Scalar(kept(dv))),
+                    ..KeyframesSet::new(KeyframesPick {
+                        frames: Some(OneOrMany::Many(moving.clone())),
+                        ..KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))))
+                    })
+                },
+            )));
         }
         if dt != 0 {
-            let params = json!({ "clips": [c.id], "frames": moving, "by": dt });
-            commands.push(command("keyframes.move", params));
+            commands.push(Request::Picture(PictureCommand::KeyframesMove {
+                target: KeyframesPick {
+                    frames: Some(OneOrMany::Many(moving.clone())),
+                    ..KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))))
+                },
+                by: Some(dt),
+                to: None,
+            }));
         }
         shown.push((c.id, next));
     }
@@ -2299,10 +2430,13 @@ fn new_key_preview(
     });
     next.sort_by_key(|k| k.frame);
     Preview {
-        request: request(
-            "keyframes.add",
-            json!({ "clips": [clip], "at": at, "value": kept(to) }),
-        ),
+        request: Some(Request::Picture(PictureCommand::KeyframesAdd(
+            KeyframesAdd {
+                at: Some(TimeSpec::Frames(at)),
+                value: Some(KeyValue::Scalar(kept(to))),
+                ..KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip))))
+            },
+        ))),
         gains: Some(Gains {
             clips: Vec::new(),
             keys: vec![(c.id, next)],
@@ -2314,11 +2448,15 @@ fn new_key_preview(
     }
 }
 
-fn fade_set(c: &Clip, falling: bool, fade: Option<SoundFade>, set: Value) -> Preview {
+fn fade_set(
+    c: &Clip,
+    falling: bool,
+    fade: Option<SoundFade>,
+    set: Option<SoundFadeSet>,
+) -> Preview {
     let Some(a) = c.audio.as_ref() else {
         return Preview::default();
     };
-    let key = if falling { "fade_out" } else { "fade_in" };
     let (mut fade_in, mut fade_out) = (a.fade_in, a.fade_out);
     let (old, slot) = if falling {
         (a.fade_out, &mut fade_out)
@@ -2326,8 +2464,14 @@ fn fade_set(c: &Clip, falling: bool, fade: Option<SoundFade>, set: Value) -> Pre
         (a.fade_in, &mut fade_in)
     };
     *slot = fade;
+    let mut clip_set = ClipSet::new(OneOrMany::One(ClipRef::Id(c.id)));
+    if falling {
+        clip_set.fade_out = Some(set);
+    } else {
+        clip_set.fade_in = Some(set);
+    }
     Preview {
-        request: (fade != old).then(|| command("clip.set", json!({ "clips": [c.id], key: set }))),
+        request: (fade != old).then_some(Request::Edit(EditCommand::ClipSet(clip_set))),
         fades: Some(Fades {
             clip: c.id,
             fade_in,
@@ -2360,19 +2504,31 @@ fn fade_length_preview(
     let frames = to.round().clamp(0.0, room.max(0.0));
     let old = if falling { a.fade_out } else { a.fade_in };
     if frames <= 0.0 {
-        return fade_set(&c, falling, None, Value::Null);
+        return fade_set(&c, falling, None, None);
     }
     let fade = old.map_or(SoundFade::linear(frames), |f| SoundFade { frames, ..f });
-    fade_set(&c, falling, Some(fade), json!({ "frames": frames }))
+    fade_set(
+        &c,
+        falling,
+        Some(fade),
+        Some(SoundFadeSet {
+            frames: Some(frames),
+            ..SoundFadeSet::default()
+        }),
+    )
 }
 
 fn elastic_preview(clip: ClipId, at: i64, to: i64, slide: bool) -> Preview {
     if to == at {
         return Preview::default();
     }
-    let params = json!({ "clips": [clip], "at": at, "to": to, "slide": slide });
     Preview {
-        request: Some(command("speed.move", params)),
+        request: Some(Request::Edit(EditCommand::SpeedMove {
+            clips: OneOrMany::One(ClipRef::Id(clip)),
+            at: TimeSpec::Frames(at),
+            to: TimeSpec::Frames(to),
+            slide,
+        })),
         elastic: Some(Elastic {
             clip,
             at,
@@ -2412,8 +2568,16 @@ fn fade_curve_preview(
         x_point,
         ..old
     };
-    let set = json!({ "x_level": x_level, "x_point": x_point });
-    fade_set(&c, falling, Some(fade), set)
+    fade_set(
+        &c,
+        falling,
+        Some(fade),
+        Some(SoundFadeSet {
+            x_level: Some(x_level),
+            x_point: Some(x_point),
+            ..SoundFadeSet::default()
+        }),
+    )
 }
 
 fn handle_preview(
@@ -2460,10 +2624,17 @@ fn handle_preview(
     };
     let changed = *side != Some(h);
     *side = Some(h);
-    let mut params = json!({ "clips": [clip], "frames": [frame] });
-    params[if out { "out" } else { "in" }] = json!(h);
+    let mut set = KeyframesSet::new(KeyframesPick {
+        frames: Some(OneOrMany::One(frame)),
+        ..KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(clip))))
+    });
+    if out {
+        set.out_handle = Some(Some(h));
+    } else {
+        set.in_handle = Some(Some(h));
+    }
     Preview {
-        request: changed.then(|| command("keyframes.set", params)),
+        request: changed.then_some(Request::Picture(PictureCommand::KeyframesSet(set))),
         gains: Some(Gains {
             clips: Vec::new(),
             keys: vec![(clip, next)],
@@ -2500,14 +2671,12 @@ fn roll_preview(
     let (lo, hi) = bridge::ask().roll_reach(ctx.project, sheet_id, outgoing, ctx.alone);
     let delta = (target - from).clamp(lo, hi);
     Preview {
-        request: (delta != 0)
-            .then(|| {
-                request(
-                    "edit.roll",
-                    json!({ "clip": outgoing, "edge": "tail", "by": delta }),
-                )
-            })
-            .flatten(),
+        request: (delta != 0).then_some(Request::Edit(EditCommand::EditRoll {
+            clip: ClipRef::Id(outgoing),
+            edge: Edge::Tail,
+            by: TimeSpec::Frames(delta),
+            alone: false,
+        })),
         snapped,
         delta: Some((delta, None)),
         ghost: Some((a.start, a.end() + delta)),
@@ -2573,14 +2742,24 @@ fn slip_preview(
     let req = match clips.as_slice() {
         [] => None,
         _ if by == 0 => None,
-        [one] => request("edit.slip", json!({ "clip": one, "by": by })),
-        many => request(
-            "apply",
-            json!({
-                "commands": many.iter().map(|c| json!({ "method": "edit.slip", "params": { "clip": c, "by": by } })).collect::<Vec<_>>(),
-                "label": format!("slip {} clips", many.len()),
-            }),
-        ),
+        [one] => Some(Request::Edit(EditCommand::EditSlip {
+            clip: ClipRef::Id(*one),
+            by: TimeSpec::Frames(by),
+            alone: false,
+        })),
+        many => Some(Request::Project(ProjectCommand::Apply {
+            commands: many
+                .iter()
+                .map(|&c| {
+                    Request::Edit(EditCommand::EditSlip {
+                        clip: ClipRef::Id(c),
+                        by: TimeSpec::Frames(by),
+                        alone: false,
+                    })
+                })
+                .collect(),
+            label: Some(format!("slip {} clips", many.len())),
+        })),
     };
     Preview {
         request: req,
@@ -2607,9 +2786,14 @@ fn slide_preview(
     let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
     let by = moved.clamp(least, most);
     Preview {
-        request: (by != 0)
-            .then(|| request("edit.slide", json!({ "clips": clips, "by": by })))
-            .flatten(),
+        request: (by != 0).then(|| {
+            Request::Edit(EditCommand::EditSlide {
+                clips: OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect()),
+                by: TimeSpec::Frames(by),
+                alone: false,
+                attached: false,
+            })
+        }),
         ghost: Some((c.start + by, c.end() + by)),
         delta: Some((by, None)),
         row: Some(t.id.into()),
@@ -2625,9 +2809,9 @@ fn gap_preview(
     (a, b): (i64, i64),
     edge: Edge,
 ) -> Preview {
-    let Some(place) = ctx.project.tracks(sheet_id).place_of(track) else {
+    if ctx.project.tracks(sheet_id).by_id(track).is_none() {
         return Preview::default();
-    };
+    }
     let (target, snapped) = ctx.snapped(sheet_id, target);
     let by = match edge {
         Edge::Head => (target - a).min(b - a),
@@ -2637,11 +2821,13 @@ fn gap_preview(
         Edge::Head => b - a - by,
         Edge::Tail => b - a + by,
     };
-    let params = json!({ "track": place, "at": a, "edge": edge, "by": by });
     Preview {
-        request: (by != 0)
-            .then(|| request("edit.ripple_gap", params))
-            .flatten(),
+        request: (by != 0).then_some(Request::Edit(EditCommand::EditRippleGap {
+            track: TrackRef::Id(track),
+            at: TimeSpec::Frames(a),
+            edge,
+            by: TimeSpec::Frames(by),
+        })),
         ghost: Some((a, a + len)),
         snapped,
         delta: Some((by, Some(len))),
@@ -2664,14 +2850,11 @@ fn audio_roll_preview(
     let (target, snapped) = ctx.snapped(sheet_id, target);
     let delta = (target - from).clamp(least, most);
     Preview {
-        request: (delta != 0)
-            .then(|| {
-                request(
-                    "edit.audio_roll",
-                    json!({ "clip": clip, "edge": edge, "by": delta }),
-                )
-            })
-            .flatten(),
+        request: (delta != 0).then_some(Request::Edit(EditCommand::EditAudioRoll {
+            clip: ClipRef::Id(clip),
+            edge,
+            by: TimeSpec::Frames(delta),
+        })),
         snapped,
         delta: Some((delta, None)),
         ..Preview::default()
@@ -2704,16 +2887,17 @@ fn cue_move_preview(
         None => (raw, None),
     };
     let by = at.max(0) - start;
-    let mut params = json!({ "cues": cues, "by": by });
-    if dest != from
-        && let Some(ti) = p.subtitle_index_of(sheet_id, dest)
-    {
-        params["track"] = json!(SubtitleTrack::place(ti));
-    }
+    let track = (dest != from && p.subtitle_by_id(sheet_id, dest).is_some())
+        .then_some(SubtitleTrackRef::Id(dest));
     Preview {
-        request: (by != 0 || dest != from)
-            .then(|| request("subtitles.move", params))
-            .flatten(),
+        request: (by != 0 || dest != from).then(|| {
+            Request::Subtitles(SubtitlesCommand::SubtitlesMove {
+                cues: OneOrMany::Many(cues.iter().copied().map(CueRef::Id).collect()),
+                by: Some(TimeSpec::Frames(by)),
+                to: None,
+                track,
+            })
+        }),
         ghost: Some((start + by, start + by + len)),
         snapped,
         delta: Some((by, None)),
@@ -2733,14 +2917,17 @@ fn cue_trim_preview(sheet_id: &SheetId, ctx: &Ctx, target: i64, cue: CueId, edge
         Edge::Head => (target.clamp(0, c.end() - 1), c.end()),
         Edge::Tail => (c.start, target.max(c.start + 1)),
     };
-    let (key, value, delta) = match edge {
-        Edge::Head => ("start", start, start - c.start),
-        Edge::Tail => ("end", end, end - c.end()),
+    let delta = match edge {
+        Edge::Head => start - c.start,
+        Edge::Tail => end - c.end(),
     };
+    let mut set = SubtitlesSet::new(CueRef::Id(cue));
+    match edge {
+        Edge::Head => set.start = Some(TimeSpec::Frames(start)),
+        Edge::Tail => set.end = Some(TimeSpec::Frames(end)),
+    }
     Preview {
-        request: (delta != 0)
-            .then(|| request("subtitles.set", json!({ "cue": cue, key: value })))
-            .flatten(),
+        request: (delta != 0).then_some(Request::Subtitles(SubtitlesCommand::SubtitlesSet(set))),
         ghost: Some((start, end)),
         snapped,
         delta: Some((delta, Some(end - start))),
@@ -2793,7 +2980,15 @@ fn marquee_preview(
         }
     }
     Preview {
-        request: request("selection.set", json!({ "clips": clips, "cues": cues })),
+        request: Some(Request::Timeline(TimelineCommand::SelectionSet(
+            SelectionSet {
+                clips: Some(OneOrMany::Many(
+                    clips.into_iter().map(ClipRef::Id).collect(),
+                )),
+                cues: Some(OneOrMany::Many(cues.into_iter().map(CueRef::Id).collect())),
+                ..SelectionSet::default()
+            },
+        ))),
         marquee: Some(rect),
         ..Preview::default()
     }
@@ -2838,6 +3033,7 @@ fn edits_marquee(sheet_id: &SheetId, ctx: &Ctx, press: Pos2, pos: Pos2) -> Previ
 #[cfg(test)]
 mod tests {
     use eframe::egui::{pos2, vec2};
+    use serde_json::json;
     use vidcut_project::model::{
         AudioInfo, Marks, Media, MediaInfo, Settings, Track, TrackKind, VideoInfo,
     };
@@ -3118,7 +3314,7 @@ mod tests {
             from: Pos2,
             path: &[Pos2],
             pause: Duration,
-        ) -> Option<Value> {
+        ) -> Option<Request> {
             let ctx = self.ctx();
             let t0 = Instant::now();
             let mut d = Drag::new(gesture, from);
@@ -3158,7 +3354,7 @@ mod tests {
         };
         let r = w.drag(
             Gesture::Transition {
-                kind: wipe,
+                kind: wipe.clone(),
                 label: "Edge Wipe",
             },
             pos2(200.0, 20.0),
@@ -3167,11 +3363,12 @@ mod tests {
         );
         assert_eq!(
             r,
-            Some(json!({"method": "edit.transition", "params": {
-                "at": 100,
-                "track": "V1",
-                "transition": {"type": "wipe"},
-            }}))
+            Some(Request::Edit(EditCommand::EditTransition(EditTransition {
+                at: Some(TimeSpec::Frames(100)),
+                track: Some(TrackRef::Id(w.v1())),
+                transition: Some(wipe),
+                ..EditTransition::default()
+            })))
         );
     }
 
@@ -3205,8 +3402,11 @@ mod tests {
             Duration::ZERO,
         );
         assert_eq!(
-            r.map(|r| r["params"]["transition"].clone()),
-            Some(json!({"type": "wipe", "angle": 90}))
+            r.map(|r| match r {
+                Request::Edit(EditCommand::EditDissolve(d)) => d.transition,
+                other => panic!("{other:?}"),
+            }),
+            Some(wipe)
         );
     }
 
@@ -3224,13 +3424,14 @@ mod tests {
         );
         assert_eq!(
             r,
-            Some(json!({"method": "edit.dissolve", "params": {
-                "at": 100,
-                "track": "V1",
-                "align": "end",
-                "transition": {"type": "dissolve"},
-                "sound": false,
-            }}))
+            Some(Request::Edit(EditCommand::EditDissolve(EditDissolve {
+                at: Some(TimeSpec::Frames(100)),
+                track: Some(TrackRef::Id(w.v1())),
+                align: model::Align::End,
+                transition: PictureTransition::Dissolve,
+                sound: false,
+                ..EditDissolve::default()
+            })))
         );
     }
 
@@ -3253,17 +3454,19 @@ mod tests {
     fn dropping_a_clip_on_an_edit_inserts_there() {
         let w = World::new();
         let v1 = w.v1();
+        let c3 = w.clip_id(v1, 2);
         let r = w.drag(
-            mv(v1, &[w.clip_id(v1, 2)], 400.0, 150, 100),
+            mv(v1, &[c3], 400.0, 150, 100),
             pos2(400.0, 150.0),
             &[pos2(250.0, 150.0), pos2(201.0, 150.0)],
             Duration::ZERO,
         );
         assert_eq!(
             r,
-            Some(
-                json!({"method": "edit.move", "params": {"clips": ["c3"], "to": 100, "mode": "insert"}})
-            )
+            Some(Request::Edit(EditCommand::EditMove(EditMove::new(
+                OneOrMany::Many(vec![ClipRef::Id(c3)]),
+                TimeSpec::Frames(100),
+            ))))
         );
     }
 
@@ -3271,7 +3474,7 @@ mod tests {
     fn dropping_on_a_clip_replaces_it_and_hovering_overwrites() {
         let w = World::new();
         let v1 = w.v1();
-        let c3 = w.clip_id(v1, 2);
+        let (c1, c3) = (w.clip_id(v1, 0), w.clip_id(v1, 2));
         let quick = w.drag(
             mv(v1, &[c3], 400.0, 150, 100),
             pos2(400.0, 150.0),
@@ -3280,7 +3483,10 @@ mod tests {
         );
         assert_eq!(
             quick,
-            Some(json!({"method": "edit.replace", "params": {"clip": "c3", "onto": "c1"}}))
+            Some(Request::Edit(EditCommand::EditReplace {
+                clip: ClipRef::Id(c3),
+                onto: ClipRef::Id(c1),
+            }))
         );
         let slow = w.drag(
             mv(v1, &[c3], 400.0, 150, 100),
@@ -3290,9 +3496,10 @@ mod tests {
         );
         assert_eq!(
             slow,
-            Some(
-                json!({"method": "edit.move", "params": {"clips": ["c3"], "to": 10, "mode": "overwrite"}})
-            )
+            Some(Request::Edit(EditCommand::EditMove(EditMove {
+                mode: MoveMode::Overwrite,
+                ..EditMove::new(OneOrMany::Many(vec![ClipRef::Id(c3)]), TimeSpec::Frames(10),)
+            })))
         );
     }
 
@@ -3310,8 +3517,11 @@ mod tests {
             HOVER,
         );
         assert_eq!(
-            r.as_ref().map(|v| v["params"]["to"].clone()),
-            Some(json!(250)),
+            r.as_ref().and_then(|v| match v {
+                Request::Edit(EditCommand::EditMove(m)) => Some(&m.to),
+                _ => None,
+            }),
+            Some(&TimeSpec::Frames(250)),
             "{r:?}"
         );
     }
@@ -3339,7 +3549,12 @@ mod tests {
             &ctx,
         );
         assert!(!p.blocked);
-        assert_eq!(p.request.unwrap()["params"]["by"], json!(15));
+        match p.request {
+            Some(Request::Edit(EditCommand::EditTrim(t))) => {
+                assert_eq!(t.by, Some(TimeSpec::Frames(15)));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -3356,21 +3571,28 @@ mod tests {
             grab: 0,
         };
         let at = |x: f32, pause: Duration| w.drag(g(), pos2(x, 150.0), &[pos2(x, 150.0)], pause);
-        let method = |v: Option<Value>| v.map(|v| (v["method"].clone(), v["params"].clone()));
-        assert_eq!(
-            method(at(700.0, Duration::ZERO)).unwrap().0,
-            json!("edit.append")
-        );
-        let (m, p) = method(at(299.0, Duration::ZERO)).unwrap();
-        assert_eq!((m, p["at"].clone()), (json!("edit.insert"), json!(150)));
-        let (m, p) = method(at(400.0, Duration::ZERO)).unwrap();
-        assert_eq!(m, json!("edit.ripple_overwrite"));
-        assert_eq!(
-            (p["at"].clone(), p["use_marks"].clone()),
-            (json!(150), json!(false))
-        );
-        let (m, p) = method(at(400.0, HOVER)).unwrap();
-        assert_eq!((m, p["at"].clone()), (json!("edit.overwrite"), json!(200)));
+        assert!(matches!(
+            at(700.0, Duration::ZERO),
+            Some(Request::Edit(EditCommand::EditAppend { .. }))
+        ));
+        match at(299.0, Duration::ZERO) {
+            Some(Request::Edit(EditCommand::EditInsert(i))) => {
+                assert_eq!(i.at, TimeSpec::Frames(150));
+            }
+            other => panic!("{other:?}"),
+        }
+        match at(400.0, Duration::ZERO) {
+            Some(Request::Edit(EditCommand::EditRippleOverwrite(o))) => {
+                assert_eq!((o.at, o.use_marks), (Some(TimeSpec::Frames(150)), false));
+            }
+            other => panic!("{other:?}"),
+        }
+        match at(400.0, HOVER) {
+            Some(Request::Edit(EditCommand::EditOverwrite(o))) => {
+                assert_eq!(o.at, Some(TimeSpec::Frames(200)));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -3403,10 +3625,10 @@ mod tests {
             )
         );
         assert_eq!(pv.target, Target::Overwrite(330, 370));
-        assert!(
-            pv.request
-                .is_some_and(|r| r["params"].get("track").is_none())
-        );
+        assert!(matches!(
+            pv.request,
+            Some(Request::Edit(EditCommand::EditMove(ref m))) if m.track.is_none()
+        ));
     }
 
     #[test]
@@ -3428,7 +3650,13 @@ mod tests {
         let r = w
             .drag(g, pos2(100.0, 150.0), &[pos2(100.0, 150.0)], Duration::ZERO)
             .unwrap();
-        assert_eq!(r["params"]["track"], "A1");
+        match r {
+            Request::Edit(EditCommand::EditOverwrite(o)) => {
+                let a1 = TrackSlot::new(TrackKind::Audio, 1).unwrap();
+                assert_eq!(o.source.track, Some(TrackRef::Slot(a1)));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -3445,10 +3673,18 @@ mod tests {
                 Duration::ZERO,
             )
             .unwrap();
-        assert_eq!(
-            r["params"]["clips"],
-            json!([w.clip_id(w.v2(), 0), w.clip_id(w.v1(), 0)])
-        );
+        match r {
+            Request::Timeline(TimelineCommand::SelectionSet(s)) => {
+                assert_eq!(
+                    s.clips,
+                    Some(OneOrMany::Many(vec![
+                        ClipRef::Id(w.clip_id(w.v2(), 0)),
+                        ClipRef::Id(w.clip_id(w.v1(), 0)),
+                    ]))
+                );
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -3517,14 +3753,15 @@ mod tests {
         );
         assert_eq!(
             add,
-            Some(json!({"method": "edit.dissolve", "params": {
-                "at": 100,
-                "track": "A1",
-                "align": "center",
-                "picture": false,
-                "sound": true,
-                "audio_transition": {"type": "cross_fade", "curve": "minus_3_db"},
-            }}))
+            Some(Request::Edit(EditCommand::EditDissolve(EditDissolve {
+                at: Some(TimeSpec::Frames(100)),
+                track: Some(TrackRef::Id(w.a1())),
+                align: model::Align::Center,
+                picture: false,
+                sound: true,
+                audio_transition: Some(minus3),
+                ..EditDissolve::default()
+            })))
         );
         bridge::given(
             &mut w.p,
@@ -3545,11 +3782,12 @@ mod tests {
         );
         assert_eq!(
             swap,
-            Some(json!({"method": "edit.transition", "params": {
-                "at": 100,
-                "track": "A1",
-                "audio_transition": {"type": "cross_fade", "curve": "zero_db"},
-            }}))
+            Some(Request::Edit(EditCommand::EditTransition(EditTransition {
+                at: Some(TimeSpec::Frames(100)),
+                track: Some(TrackRef::Id(w.a1())),
+                audio_transition: Some(zero),
+                ..EditTransition::default()
+            })))
         );
     }
 
@@ -3583,19 +3821,11 @@ mod tests {
             Duration::ZERO,
         );
         assert_eq!(
-            r.map(|r| (
-                r["params"]["picture"].clone(),
-                r["params"]["audio_transition"].clone()
-            )),
-            Some((
-                json!(false),
-                json!({
-                    "type": "cross_fade",
-                    "curve": "plus_3_db",
-                    "fade_in": "zero_db",
-                    "fade_out": "minus_3_db",
-                })
-            ))
+            r.map(|r| match r {
+                Request::Edit(EditCommand::EditDissolve(d)) => (d.picture, d.audio_transition),
+                other => panic!("{other:?}"),
+            }),
+            Some((false, Some(mixed)))
         );
     }
 
@@ -3754,11 +3984,12 @@ mod tests {
     #[test]
     fn rate_stretch_preview_emits_request_and_speed_note() {
         let w = World::new();
+        let c1 = w.clip_id(w.v1(), 0);
         let ctx = w.ctx();
         let t0 = Instant::now();
         let mut drag = Drag::new(
             Gesture::RateStretch {
-                clip: w.clip_id(w.v1(), 0),
+                clip: c1,
                 edge: Edge::Tail,
                 from: 100,
                 ripple: Ripple::Off,
@@ -3769,15 +4000,12 @@ mod tests {
         assert_eq!(preview.note.as_deref(), Some("50%"));
         assert_eq!(
             preview.request,
-            Some(json!({
-                "method": "edit.rate_stretch",
-                "params": {
-                    "clip": "c1",
-                    "edge": "tail",
-                    "to": 200,
-                    "ripple": false
+            Some(Request::Edit(EditCommand::EditRateStretch(
+                EditRateStretch {
+                    ripple: Some(false),
+                    ..EditRateStretch::new(ClipRef::Id(c1), Edge::Tail, TimeSpec::Frames(200))
                 }
-            }))
+            )))
         );
     }
 
@@ -3797,10 +4025,15 @@ mod tests {
         let preview = drag.update(&ctx.project.open_sheet(), pos2(200.0, 150.0), t0, &ctx);
         assert_eq!(
             preview.request,
-            Some(json!({
-                "method": "selection.set",
-                "params": { "ranges": ["10f..100f"] }
-            }))
+            Some(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    ranges: Some(vec![RangeSpec {
+                        start: TimeSpec::Frames(10),
+                        end: RangeEnd::At(TimeSpec::Frames(100)),
+                    }]),
+                    ..SelectionSet::default()
+                }
+            )))
         );
     }
 
@@ -3822,7 +4055,12 @@ mod tests {
         );
         let p = ripple_head.update(&ctx.project.open_sheet(), pos2(100.0, 150.0), t0, &ctx);
         assert_eq!(p.ghost, Some((0, 150)));
-        assert_eq!(p.request.unwrap()["params"]["to"], json!(-50));
+        match p.request {
+            Some(Request::Edit(EditCommand::EditRateStretch(s))) => {
+                assert_eq!(s.to, TimeSpec::Frames(-50));
+            }
+            other => panic!("{other:?}"),
+        }
 
         let mut extreme = Drag::new(
             Gesture::RateStretch {
@@ -3834,6 +4072,12 @@ mod tests {
             pos2(200.0, 150.0),
         );
         let clamped = extreme.update(&ctx.project.open_sheet(), pos2(5000000.0, 150.0), t0, &ctx);
-        assert!(clamped.request.unwrap()["params"]["to"].as_i64().unwrap() <= 1_000_000);
+        match clamped.request {
+            Some(Request::Edit(EditCommand::EditRateStretch(s))) => match s.to {
+                TimeSpec::Frames(f) => assert!(f <= 1_000_000),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
     }
 }

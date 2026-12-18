@@ -146,12 +146,24 @@ impl Workspace {
             }
         });
         if let Some(value) = value {
-            if fixed(mark.param) {
+            if fixed(mark.param)
+                && let vidcut_project::model::KeyHolder::Clip(clip_id) = clip.id
+                && let Some(speed) = value.as_f64()
+            {
                 let at = clip.key_time(key.frame).round() as i64;
-                let mut params = json!({ "clips": [clip.id], "at": at, "speed": value });
+                let mut params = vidcut_commands::SpeedSet {
+                    at: Some(vidcut_project::time::TimeSpec::Frames(at)),
+                    ..vidcut_commands::SpeedSet::new(
+                        vidcut_commands::OneOrMany::One(vidcut_commands::ClipRef::Id(clip_id)),
+                        speed,
+                    )
+                };
                 self.retime_fit(&mut params);
-                self.send_asking(sheet_id, "speed.set", params);
-            } else {
+                self.send_asking_request(
+                    sheet_id,
+                    vidcut_commands::Request::Edit(vidcut_commands::EditCommand::SpeedSet(params)),
+                );
+            } else if !fixed(mark.param) {
                 self.send(
                     "keyframes.set",
                     json!({ "clips": [clip.id], "param": mark.param, "frames": [mark.frame], "value": value }),

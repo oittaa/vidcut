@@ -6,13 +6,18 @@ use crate::theme;
 use crate::workspace::Workspace;
 use eframe::egui;
 use eframe::egui::{Align2, Color32, FontId, Pos2, Rect, pos2, vec2};
-use serde_json::{Value, json};
 use std::collections::HashSet;
-use vidcut_commands::{Page, Request};
+use vidcut_commands::{
+    ClipRef, ClipSet, EditCommand, EditCopy, EditCut, EditDeleteRange, EditDetectSceneCuts,
+    EffectChange, HolderRef, KeyframesAdd, KeyframesPick, OneOrMany, Page, PictureCommand, Request,
+    Resync, SelectionSet, TimelineCommand, TrackRef, WindowCommand,
+};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     ClipCache, ClipId, ElasticWave, MediaId, PictureTool, Project, TimelineId, TrackId,
 };
+use vidcut_project::sound_sets::FadeEnd;
+use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
 use super::edit_points::{EditSel, Side, gap_at};
@@ -93,22 +98,29 @@ impl Workspace {
         let join = |q: &Project, e: &EditSel| {
             let t = q.tracks(sheet_id).by_id(e.track)?;
             let clips = [t.clips.ending(e.at), t.clips.starting(e.at)];
-            let clips: Vec<ClipId> = (clips.into_iter().flatten()).map(|c| c.id).collect();
-            Some(json!({ "at": e.at, "clips": clips }))
+            let clips: Vec<ClipRef> = (clips.into_iter().flatten())
+                .map(|c| ClipRef::Id(c.id))
+                .collect();
+            Some(Request::Edit(EditCommand::EditJoin {
+                at: Some(TimeSpec::Frames(e.at)),
+                clips,
+            }))
         };
         let mut q = (*p).clone();
         let mut joins = Vec::new();
         for e in &both {
-            let Some(params) = join(&q, e) else { continue };
-            let command = Request::from_parts("edit.join", Some(params.clone()));
-            if command.is_ok_and(|c| bridge::ask().preview(&mut q, &[c]).is_ok()) {
-                joins.push(params);
+            let Some(command) = join(&q, e) else { continue };
+            if bridge::ask()
+                .preview(&mut q, std::slice::from_ref(&command))
+                .is_ok()
+            {
+                joins.push(command);
             }
         }
         if joins.is_empty() {
             joins.extend(both.last().and_then(|e| join(&p, e)));
         }
-        self.send_each("edit.join", joins);
+        self.send_requests(joins, None);
         true
     }
 
@@ -123,15 +135,23 @@ impl Workspace {
         if lift || !(edit || p.settings.ripple_on) {
             return true;
         }
-        let Some(place) = p.tracks(sheet_id).place_of(track) else {
+        if p.tracks(sheet_id).by_id(track).is_none() {
             return false;
-        };
+        }
         match self.desk.page {
-            Page::Edit => self.send(
-                "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f"), "across": true, "track": place }),
-            ),
-            _ => self.send("edit.close_gap", json!({ "at": format!("{a}f") })),
+            Page::Edit => self.send_request(Request::Edit(EditCommand::EditDeleteRange(
+                EditDeleteRange {
+                    across: true,
+                    track: Some(TrackRef::Id(track)),
+                    ..EditDeleteRange::new(RangeSpec {
+                        start: TimeSpec::Frames(a),
+                        end: RangeEnd::At(TimeSpec::Frames(b)),
+                    })
+                },
+            ))),
+            _ => self.send_request(Request::Edit(EditCommand::EditCloseGap {
+                at: TimeSpec::Frames(a),
+            })),
         }
         true
     }
@@ -165,12 +185,21 @@ impl Workspace {
             sel = vec![id];
         }
         self.timeline.set_edit(None);
-        let params = if mods.command {
-            json!({ "clips": sel })
+        let clips = Some(OneOrMany::Many(sel.into_iter().map(ClipRef::Id).collect()));
+        let set = if mods.command {
+            SelectionSet {
+                clips,
+                ..SelectionSet::default()
+            }
         } else {
-            json!({ "clips": sel, "cues": [], "ranges": [] })
+            SelectionSet {
+                clips,
+                cues: Some(OneOrMany::Many(Vec::new())),
+                ranges: Some(Vec::new()),
+                ..SelectionSet::default()
+            }
         };
-        self.send("selection.set", params);
+        self.send_request(Request::Timeline(TimelineCommand::SelectionSet(set)));
     }
 
     pub(super) fn link_action(
@@ -178,7 +207,7 @@ impl Workspace {
         p: &Project,
         sheet_id: &SheetId,
         clips: &[ClipId],
-    ) -> Option<(bool, &'static str, Vec<ClipId>)> {
+    ) -> Option<(bool, Vec<ClipId>)> {
         let ids = if self.linked_selection() {
             lookup::linked::with_ties(p, sheet_id, clips)
         } else {
@@ -190,19 +219,18 @@ impl Workspace {
         }
         let tied = p.tied(sheet_id, *ids.first()?);
         let whole = tied.len() + 1 == chosen.len() && tied.iter().all(|o| chosen.contains(o));
-        Some(if whole {
-            (true, "clip.unlink", ids)
-        } else {
-            (false, "clip.link", ids)
-        })
+        Some((whole, ids))
     }
 
-    pub(super) fn range_specs(&self) -> Vec<String> {
+    pub(super) fn range_specs(&self) -> Vec<RangeSpec> {
         self.snap
             .selection
             .ranges
             .iter()
-            .map(|r| format!("{}f..{}f", r.start, r.end))
+            .map(|r| RangeSpec {
+                start: TimeSpec::Frames(r.start),
+                end: RangeEnd::At(TimeSpec::Frames(r.end)),
+            })
             .collect()
     }
 
@@ -213,17 +241,21 @@ impl Workspace {
         }
         let edit = self.desk.page == Page::Edit;
         if ui.button("Delete Ranges").clicked() {
-            self.send(
-                "edit.delete_ranges",
-                json!({ "ranges": specs, "lift": true, "auto_select": edit }),
-            );
+            self.send_request(Request::Edit(EditCommand::EditDeleteRanges {
+                ranges: specs.clone(),
+                lift: true,
+                across: false,
+                auto_select: edit,
+            }));
             ui.close();
         }
         if ui.button("Ripple Delete Ranges").clicked() {
-            self.send(
-                "edit.delete_ranges",
-                json!({ "ranges": specs, "lift": false, "across": true, "auto_select": edit }),
-            );
+            self.send_request(Request::Edit(EditCommand::EditDeleteRanges {
+                ranges: specs,
+                lift: false,
+                across: true,
+                auto_select: edit,
+            }));
             ui.close();
         }
         if ui.button("Copy Ranges").clicked() {
@@ -235,7 +267,12 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Clear Ranges").clicked() {
-            self.send("selection.set", json!({ "ranges": [] }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    ranges: Some(Vec::new()),
+                    ..SelectionSet::default()
+                },
+            )));
             ui.close();
         }
     }
@@ -284,9 +321,11 @@ impl Workspace {
             ui.close();
         }
         let bindings = self.snap.bindings.clone();
-        let item = |ui: &mut egui::Ui, label: &str, method: &str, params: Value| {
+        let clip_refs =
+            |ids: &[ClipId]| OneOrMany::Many(ids.iter().copied().map(ClipRef::Id).collect());
+        let item = |ui: &mut egui::Ui, label: &str, req: Request| {
             if ui.button(label).clicked() {
-                self.send(method, params);
+                self.send_request(req);
                 ui.close();
             }
         };
@@ -296,15 +335,19 @@ impl Workspace {
                 if c.enabled { "Disable" } else { "Enable" },
                 Action::PictureOff,
             ),
-            "clip.set",
-            json!({ "clips": clips, "enabled": !c.enabled }),
+            Request::Edit(EditCommand::ClipSet(ClipSet {
+                enabled: Some(!c.enabled),
+                ..ClipSet::new(clip_refs(&clips))
+            })),
         );
         if let Some(muted) = muted {
             item(
                 ui,
                 if muted { "Unmute" } else { "Mute" },
-                "clip.set",
-                json!({ "clips": sounding, "muted": !muted }),
+                Request::Edit(EditCommand::ClipSet(ClipSet {
+                    muted: Some(!muted),
+                    ..ClipSet::new(clip_refs(&sounding))
+                })),
             );
         }
         let current = self.project().and_then(|p| {
@@ -315,7 +358,10 @@ impl Workspace {
         });
         ui.menu_button("Clip Color", |ui| {
             if let Some(color) = theme::clip_color_menu(ui, current.as_deref()) {
-                self.send("clip.set", json!({ "clips": clips, "color": color }));
+                self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                    color: Some(color),
+                    ..ClipSet::new(clip_refs(&clips))
+                })));
                 ui.close();
             }
         });
@@ -323,14 +369,19 @@ impl Workspace {
         item(
             ui,
             &bindings.named("Copy", Action::Copy),
-            "edit.copy",
-            json!({ "clips": clips }),
+            Request::Edit(EditCommand::EditCopy(EditCopy {
+                clips: Some(clip_refs(&clips)),
+                ..EditCopy::default()
+            })),
         );
         item(
             ui,
             &bindings.named("Cut", Action::Cut),
-            "edit.cut",
-            json!({ "clips": clips, "lift": self.desk.page == Page::Edit }),
+            Request::Edit(EditCommand::EditCut(EditCut {
+                clips: Some(clip_refs(&clips)),
+                lift: self.desk.page == Page::Edit,
+                ..EditCut::default()
+            })),
         );
         let pasted = self.snap.copied_clip.is_some();
         let paste = bindings.named("Paste Attributes…", Action::PasteAttributes);
@@ -346,14 +397,22 @@ impl Workspace {
         item(
             ui,
             &bindings.named("Delete", Action::Delete),
-            "edit.delete",
-            json!({ "clips": clips, "lift": self.desk.page == Page::Edit }),
+            Request::Edit(EditCommand::EditDelete {
+                clips: clip_refs(&clips),
+                lift: self.desk.page == Page::Edit,
+                alone: false,
+                across: false,
+            }),
         );
         item(
             ui,
             &bindings.named("Lift", Action::Lift),
-            "edit.delete",
-            json!({ "clips": clips, "lift": true }),
+            Request::Edit(EditCommand::EditDelete {
+                clips: clip_refs(&clips),
+                lift: true,
+                alone: false,
+                across: false,
+            }),
         );
         let linkable = self.project().filter(|_| self.desk.page != Page::Cut);
         let linking = linkable.and_then(|p| self.link_action(p, sheet_id, &clips));
@@ -361,27 +420,35 @@ impl Workspace {
         if linking.is_some() || fixes.is_some() {
             ui.separator();
         }
-        if let Some((mut linked, method, ids)) = linking {
+        if let Some((mut linked, ids)) = linking {
             let label = bindings.named("Link Clips", Action::LinkClips);
             if ui.checkbox(&mut linked, label).clicked() {
-                self.send(method, json!({ "clips": ids }));
+                let clips = clip_refs(&ids);
+                let cmd = if linked {
+                    EditCommand::ClipLink { clips }
+                } else {
+                    EditCommand::ClipUnlink { clips }
+                };
+                self.send_request(Request::Edit(cmd));
                 ui.close();
             }
         }
         if let Some(on) = fixes {
             let names = [
-                ("Slip Into Place", "slip"),
-                ("Move Into Place", "move"),
-                ("Slip Others Into Place", "slip_others"),
-                ("Move Others Into Place", "move_others"),
+                ("Slip Into Place", Resync::Slip),
+                ("Move Into Place", Resync::Move),
+                ("Slip Others Into Place", Resync::SlipOthers),
+                ("Move Others Into Place", Resync::MoveOthers),
             ];
             for ((label, how), on) in names.into_iter().zip(on) {
                 if ui.add_enabled(on, egui::Button::new(label)).clicked() {
                     let gap = self.desk.page == Page::Edit;
-                    self.send(
-                        "edit.resync",
-                        json!({ "clip": c.id, "how": how, "gap": gap }),
-                    );
+                    self.send_request(Request::Edit(EditCommand::EditResync {
+                        clip: Some(ClipRef::Id(c.id)),
+                        how,
+                        at: None,
+                        gap,
+                    }));
                     ui.close();
                 }
             }
@@ -393,13 +460,17 @@ impl Workspace {
                 item(
                     ui,
                     "Open in Timeline",
-                    "compound.open",
-                    json!({ "clip": c.id }),
+                    Request::Edit(EditCommand::CompoundOpen {
+                        clip: Some(ClipRef::Id(c.id)),
+                        compound: None,
+                    }),
                 );
             }
             let decompose = egui::Button::new("Decompose in Place");
             if ui.add_enabled(!cut_page, decompose).clicked() {
-                self.send("edit.decompose", json!({ "clips": [c.id] }));
+                self.send_request(Request::Edit(EditCommand::EditDecompose {
+                    clips: OneOrMany::One(ClipRef::Id(c.id)),
+                }));
                 ui.close();
             }
             self.clip_angle_menu(sheet_id, ui, &c);
@@ -413,7 +484,9 @@ impl Workspace {
             }
             let more = c.takes.as_ref().is_some_and(|t| t.list.len() > 1);
             if more && ui.button("Finalize Take").clicked() {
-                self.send("take.finalize", json!({ "clip": c.id }));
+                self.send_request(Request::Edit(EditCommand::TakeFinalize {
+                    clip: ClipRef::Id(c.id),
+                }));
                 ui.close();
             }
         }
@@ -452,9 +525,18 @@ impl Workspace {
                     _ => bindings.named(label, action),
                 };
                 if ui.button(label).clicked() {
-                    self.send("selection.set", json!({ "clips": [c.id] }));
+                    self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                        SelectionSet {
+                            clips: Some(OneOrMany::One(ClipRef::Id(c.id))),
+                            ..SelectionSet::default()
+                        },
+                    )));
                     if !(c.start..c.end()).contains(&at) {
-                        self.send("player.seek", json!({ "at": c.start }));
+                        self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                            at: TimeSpec::Frames(c.start),
+                            viewer: None,
+                            fast: false,
+                        }));
                     }
                     let shown = crate::viewer::placing::Overlay::Tool(tool);
                     self.viewer.show_tool(shown);
@@ -462,12 +544,15 @@ impl Workspace {
                 }
             }
             for (label, tool) in [
-                ("Reset Transform", "transform"),
-                ("Reset Crop", "crop"),
-                ("Reset Dynamic Zoom", "dynamic_zoom"),
+                ("Reset Transform", PictureTool::Transform),
+                ("Reset Crop", PictureTool::Crop),
+                ("Reset Dynamic Zoom", PictureTool::DynamicZoom),
             ] {
                 if ui.button(label).clicked() {
-                    self.send("picture.clear", json!({ "clips": clips, "tool": tool }));
+                    self.send_request(Request::Picture(PictureCommand::PictureClear {
+                        clips: clip_refs(&clips),
+                        tool: Some(tool),
+                    }));
                     ui.close();
                 }
             }
@@ -497,10 +582,13 @@ impl Workspace {
                 None => r,
             };
             if r.clicked() {
-                self.send(
-                    "keyframes.add",
-                    json!({ "clips": [c.id], "param": "speed", "at": play }),
-                );
+                self.send_request(Request::Picture(PictureCommand::KeyframesAdd(
+                    KeyframesAdd {
+                        param: vidcut_project::model::KeyParam::Speed,
+                        at: Some(TimeSpec::Frames(play)),
+                        ..KeyframesAdd::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(c.id))))
+                    },
+                )));
                 ui.close();
             }
         }
@@ -528,14 +616,19 @@ impl Workspace {
                 }
                 ui.separator();
                 for (label, action, fade) in [
-                    ("Fade In to Playhead", Action::FadeInToPlayhead, "in"),
-                    ("Fade Out to Playhead", Action::FadeOutToPlayhead, "out"),
+                    ("Fade In to Playhead", Action::FadeInToPlayhead, FadeEnd::In),
+                    (
+                        "Fade Out to Playhead",
+                        Action::FadeOutToPlayhead,
+                        FadeEnd::Out,
+                    ),
                 ] {
                     if ui.button(bindings.named(label, action)).clicked() {
-                        self.send(
-                            "clip.fade_to_playhead",
-                            json!({ "clips": sounding, "fade": fade }),
-                        );
+                        self.send_request(Request::Edit(EditCommand::ClipFadeToPlayhead {
+                            clips: clip_refs(&sounding),
+                            fade,
+                            at: None,
+                        }));
                         ui.close();
                     }
                 }
@@ -546,7 +639,9 @@ impl Workspace {
             });
         }
         if c.video && ui.button("Detect Scene Cuts").clicked() {
-            self.send("edit.detect_scene_cuts", json!({ "clips": clips }));
+            self.send_request(Request::Edit(EditCommand::EditDetectSceneCuts(
+                EditDetectSceneCuts::new(clip_refs(&clips)),
+            )));
             ui.close();
         }
         let media: Vec<MediaId> = self.project().map_or(Vec::new(), |p| {
@@ -599,7 +694,12 @@ impl Workspace {
             for w in ElasticWave::ALL {
                 if ui.selectable_label(current == Some(w), w.title()).clicked() {
                     if current != Some(w) {
-                        self.send("clip.set", json!({ "clips": sounding, "elastic_wave": w }));
+                        self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                            elastic_wave: Some(w),
+                            ..ClipSet::new(OneOrMany::Many(
+                                sounding.iter().copied().map(ClipRef::Id).collect(),
+                            ))
+                        })));
                     }
                     if !w.is_off() {
                         self.timeline.view_elastic(&p, Some(first));
@@ -629,10 +729,13 @@ impl Workspace {
                 .clicked()
                 && let Some((clip, at)) = &key
             {
-                self.send(
-                    "keyframes.remove",
-                    json!({ "clips": [clip], "param": "speed", "at": [at] }),
-                );
+                self.send_request(Request::Picture(PictureCommand::KeyframesRemove {
+                    target: KeyframesPick {
+                        param: vidcut_project::model::KeyParam::Speed,
+                        at: Some(OneOrMany::One(TimeSpec::Frames(*at))),
+                        ..KeyframesPick::new(OneOrMany::One(HolderRef::Clip(ClipRef::Id(*clip))))
+                    },
+                }));
                 ui.close();
             }
         });
@@ -665,7 +768,12 @@ impl Workspace {
             for v in [ClipCache::Auto, ClipCache::On, ClipCache::Off] {
                 if ui.selectable_label(current == Some(v), v.title()).clicked() {
                     if current != Some(v) {
-                        self.send("clip.set", json!({ "clips": ids, "render_cache": v }));
+                        self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                            render_cache: Some(v),
+                            ..ClipSet::new(OneOrMany::Many(
+                                ids.iter().copied().map(ClipRef::Id).collect(),
+                            ))
+                        })));
                     }
                     ui.close();
                 }
@@ -686,10 +794,15 @@ impl Workspace {
             for (i, e) in effects.iter().enumerate() {
                 let mut on = e.render_cache;
                 if ui.checkbox(&mut on, e.kind().name()).changed() {
-                    self.send(
-                        "effects.set",
-                        json!({ "clip": c.id, "effect": i, "render_cache": on }),
-                    );
+                    self.send_request(Request::Picture(PictureCommand::EffectsSet {
+                        clip: ClipRef::Id(c.id),
+                        effect: i,
+                        at: None,
+                        change: Box::new(EffectChange {
+                            render_cache: Some(on),
+                            ..EffectChange::default()
+                        }),
+                    }));
                     ui.close();
                 }
             }

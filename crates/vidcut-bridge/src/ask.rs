@@ -124,6 +124,7 @@ pub trait Edits {
     fn preview(&self, p: &mut Project, commands: &[Request]) -> Result<()>;
     fn outcome(&self, p: &Project, command: &Request) -> Result<Project>;
     fn label(&self, method: &str, params: &Value, p: &Project, sheet_id: &SheetId) -> String;
+    fn label_request(&self, request: &Request, p: &Project, sheet_id: &SheetId) -> String;
     fn models_used(&self, p: &Project, sheet_id: &SheetId) -> Models;
     fn models_after(&self, p: &Project, sheet_id: &SheetId, command: &Request) -> Result<Models>;
     fn mask_size(

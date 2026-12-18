@@ -9,10 +9,15 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use serde_json::json;
-use vidcut_commands::{GuiPanel, Page, Request, StackedTimelineAction, TimelineCommand};
+use vidcut_commands::{
+    ClipRef, EditCommand, EditCopy, EditPaste, GuiPanel, MediaCommand, OneOrMany, Page, PoolSet,
+    ProjectCommand, Request, SelectionSet, StackedTimelineAction, TimelineCommand, TimelineRef,
+    ViewerLoad, WindowCommand,
+};
 use vidcut_project::model::{
     ClipId, Project, SheetKey, TimelineId, TrackClip, TrackId, TrackSlot, TrackView,
 };
+use vidcut_project::time::TimeSpec;
 
 use super::board::Shown;
 use super::geometry::{
@@ -694,7 +699,9 @@ impl Workspace {
             }
             self.sync_open_timeline(want);
         } else {
-            self.send("timeline.open", json!({ "timeline": id }));
+            self.send_request(Request::Timeline(TimelineCommand::TimelineOpen {
+                timeline: TimelineRef::Id(id),
+            }));
         }
     }
 
@@ -739,8 +746,10 @@ impl Workspace {
             self.timeline.stacked.last_open = Some(id);
             self.timeline.stacked.pending_open = None;
         } else {
-            let params = self.linked("timeline.open", json!({ "timeline": id }));
-            let answer = self.live.request_answered("timeline.open", params);
+            let answer =
+                self.send_request_answered(Request::Timeline(TimelineCommand::TimelineOpen {
+                    timeline: TimelineRef::Id(id),
+                }));
             self.timeline.stacked.pending_open = Some(PendingOpen {
                 from: open_now,
                 want: id,
@@ -773,7 +782,10 @@ impl Workspace {
     }
 
     pub(crate) fn open_timeline_with_source_viewer(&mut self, id: TimelineId) {
-        self.send("viewer.load", json!({ "timeline": id }));
+        self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+            timeline: Some(TimelineRef::Id(id)),
+            ..Default::default()
+        })));
         self.timeline.stacked.source_open = true;
         self.timeline.stacked.source_selection.clear();
         self.timeline.stacked.weights.clear();
@@ -793,7 +805,10 @@ impl Workspace {
         self.show_panel(sheet_id, GuiPanel::Media, ctx);
         self.pool.clear_search();
         self.timeline.stacked.highlighted_timeline = Some(id);
-        self.send("pool.set", json!({ "bin": bin }));
+        self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+            bin: Some(bin),
+            ..Default::default()
+        })));
         Ok(())
     }
 
@@ -805,13 +820,18 @@ impl Workspace {
             return false;
         };
         let clips = self.timeline.stacked.source_selection.clone();
+        let copy_clips = clips.iter().copied().map(ClipRef::Id).collect();
         if let Some(p) = self.project()
             && let Some(src) = project_for_timeline(p, tl_id)
             && let Ok(data) = lookup::copy_clips(&src, &src.open_sheet(), &clips)
         {
             ctx.copy_text(json!(data).to_string());
         }
-        self.send("edit.copy", json!({ "clips": clips, "timeline": tl_id }));
+        self.send_request(Request::Edit(EditCommand::EditCopy(EditCopy {
+            clips: Some(OneOrMany::Many(copy_clips)),
+            timeline: Some(TimelineRef::Id(tl_id)),
+            ..Default::default()
+        })));
         true
     }
 
@@ -1062,33 +1082,33 @@ impl Workspace {
         }
         let named: Vec<_> = compounds
             .iter()
-            .map(vidcut_project::model::Compound::named)
+            .map(vidcut_project::model::Compound::to_named)
             .collect();
-        let paste = json!({
-            "clips": copied,
-            "compounds": named,
-            "fps": src_fps,
-            "at": dst_at,
-            "insert": false,
-            "exact_tracks": true,
-        });
+        let paste = EditPaste {
+            clips: Some(copied),
+            compounds: named,
+            fps: Some(src_fps),
+            at: Some(TimeSpec::Frames(dst_at)),
+            insert: false,
+            exact_tracks: true,
+            ..Default::default()
+        };
         let same = p.open_id() == Some(dst_id) && p.compound_path.is_empty();
         if same {
             self.timeline.stacked.last_open = Some(dst_id);
             self.timeline.stacked.pending_open = None;
-            self.send("edit.paste", paste);
+            self.send_request(Request::Edit(EditCommand::EditPaste(paste)));
         } else {
             let open_now = p.open_id();
-            let params = self.linked(
-                "apply",
-                json!({
-                    "commands": [
-                        { "method": "timeline.open", "params": { "timeline": dst_id } },
-                        { "method": "edit.paste", "params": paste },
-                    ]
-                }),
-            );
-            let answer = self.live.request_answered("apply", params);
+            let answer = self.send_request_answered(Request::Project(ProjectCommand::Apply {
+                commands: vec![
+                    Request::Timeline(TimelineCommand::TimelineOpen {
+                        timeline: TimelineRef::Id(dst_id),
+                    }),
+                    Request::Edit(EditCommand::EditPaste(paste)),
+                ],
+                label: None,
+            }));
             self.timeline.stacked.pending_open = Some(PendingOpen {
                 from: open_now,
                 want: dst_id,
@@ -1542,10 +1562,15 @@ impl Workspace {
                 if self.timeline.stacked.active_pane != prev_active {
                     self.timeline.load_active_view();
                 }
-                self.send("timeline.duplicate", json!({ "timeline": id }));
+                self.send_request(Request::Timeline(TimelineCommand::TimelineDuplicate {
+                    timeline: Some(TimelineRef::Id(id)),
+                }));
             }
             Some(BarClick::LoadSource(id)) => {
-                self.send("viewer.load", json!({ "timeline": id }));
+                self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                    timeline: Some(TimelineRef::Id(id)),
+                    ..Default::default()
+                })));
             }
             Some(BarClick::OpenSource(id)) => {
                 self.open_timeline_with_source_viewer(id);
@@ -1705,7 +1730,12 @@ impl Workspace {
             self.seek(PlayerId::Timeline, seek_to, false);
         } else if let Some((clip, _)) = out.clicked_clip {
             self.activate_stacked_pane(pi, None);
-            self.send("selection.set", json!({ "clips": [clip] }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    clips: Some(OneOrMany::One(ClipRef::Id(clip))),
+                    ..Default::default()
+                },
+            )));
         } else if out.clicked_empty {
             self.activate_stacked_pane(pi, None);
         }

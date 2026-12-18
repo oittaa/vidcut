@@ -112,7 +112,13 @@ impl Workspace {
         if self.project().is_some_and(|p| p.group_of(media).is_some()) {
             params["group"] = json!(true);
         }
-        self.timeline.only_toggles(&mut params);
+        let (video_only, audio_only) = self.timeline.only_flags();
+        if video_only {
+            params["video_only"] = json!(true);
+        }
+        if audio_only {
+            params["audio_only"] = json!(true);
+        }
         self.pool.sync_bin.edit = Some(Ask::send(&self.live, ctx, "edit.source_overwrite", params));
     }
 

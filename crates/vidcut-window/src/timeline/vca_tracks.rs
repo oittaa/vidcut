@@ -1,5 +1,5 @@
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
-use serde_json::json;
+use vidcut_commands::{Request, SoundCommand, VcaSet};
 use vidcut_project::automation::Param;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Project, TrackOrVca, Vca, VcaId};
@@ -223,7 +223,10 @@ impl Workspace {
             false => egui::Button::selectable(false, s_text),
         };
         if ui.put(s_rect, s_btn).clicked() {
-            self.send("vca.set", json!({ "vca": v.id, "solo": !v.solo }));
+            self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                solo: Some(!v.solo),
+                ..VcaSet::new(v.id)
+            })));
         }
 
         match (pass.zip(rec_mute.as_ref()), mute_auto) {
@@ -262,7 +265,10 @@ impl Workspace {
                     )
                     .clicked()
                 {
-                    self.send("vca.set", json!({ "vca": v.id, "muted": !v.muted }));
+                    self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                        muted: Some(!v.muted),
+                        ..VcaSet::new(v.id)
+                    })));
                 }
             }
         }
@@ -274,8 +280,10 @@ impl Workspace {
                 self.timeline.automation.row_menu(ui, v.into(), width);
                 let arm = RichText::new("Arm").small();
                 if ui.selectable_label(v.automation_armed, arm).clicked() {
-                    let armed = !v.automation_armed;
-                    self.send("vca.set", json!({ "vca": v.id, "automation_armed": armed }));
+                    self.send_request(Request::Sound(SoundCommand::VcaSet(VcaSet {
+                        automation_armed: Some(!v.automation_armed),
+                        ..VcaSet::new(v.id)
+                    })));
                 }
             } else {
                 let n = member_count(p, sheet_id, v.id);

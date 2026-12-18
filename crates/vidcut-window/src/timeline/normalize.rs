@@ -1,5 +1,6 @@
 use eframe::egui;
-use serde_json::{Value, json};
+use serde_json::Value;
+use vidcut_commands::{ClipNormalize, ClipRef, EditCommand, OneOrMany, Request};
 
 use crate::dialog;
 use crate::export::Ask;
@@ -70,21 +71,17 @@ impl NormalizeDialog {
         }
     }
 
-    fn params(&self) -> Value {
+    fn command(&self) -> Request {
         let c = &self.choice;
         let r = rule(c.mode);
-        let mut p = json!({
-            "clips": self.clips,
-            "mode": c.mode,
-            "relative": c.relative,
-        });
-        if r.free_target {
-            p["target"] = json!(c.target);
-        }
-        if r.free_limit {
-            p["peak_limit"] = json!(c.limit);
-        }
-        p
+        let clips = self.clips.iter().copied().map(ClipRef::Id).collect();
+        Request::Edit(EditCommand::ClipNormalize(ClipNormalize {
+            mode: c.mode,
+            target: r.free_target.then_some(c.target),
+            peak_limit: r.free_limit.then_some(c.limit),
+            relative: c.relative,
+            ..ClipNormalize::new(OneOrMany::Many(clips))
+        }))
     }
 }
 
@@ -197,7 +194,7 @@ impl Workspace {
                     || (!measuring && !asking && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 if go {
                     d.error = None;
-                    d.asked = Some(Ask::send(&self.live, ctx, "clip.normalize", d.params()));
+                    d.asked = Some(Ask::send_request(&self.live, ctx, d.command()));
                 }
                 if ui.button("Cancel").clicked() {
                     done = true;

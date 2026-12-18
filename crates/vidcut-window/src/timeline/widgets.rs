@@ -3,7 +3,7 @@ use super::gesture::Gesture;
 use crate::theme;
 use eframe::egui;
 use eframe::egui::{Align2, Pos2, Rect, RichText, Sense, pos2, vec2};
-use serde_json::{Value, json};
+use vidcut_commands::{AnyTrackRef, ProjectCommand, Request, TimelineCommand, TrackSet};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, MarkPart, MediaId, Project, TrackKind, TrackView};
 
@@ -130,19 +130,26 @@ pub(super) fn every_track(
     p: &Project,
     sheet_id: &SheetId,
     kind: Option<TrackKind>,
-    field: &str,
+    field: fn(&mut TrackSet, bool),
     on: bool,
     label: &str,
-) -> Value {
-    let commands: Vec<Value> = (p.tracks(sheet_id).iter())
+) -> Option<Request> {
+    let commands: Vec<Request> = (p.tracks(sheet_id).iter())
         .filter(|x| kind.is_none_or(|k| x.kind == k))
         .map(|x| {
-            let mut params = json!({ "track": x.place() });
-            params[field] = json!(on);
-            json!({ "method": "track.set", "params": params })
+            let mut set = TrackSet::new(AnyTrackRef::from(x.id));
+            field(&mut set, on);
+            Request::Timeline(TimelineCommand::TrackSet(set))
         })
         .collect();
-    json!({ "commands": commands, "label": label })
+    if commands.is_empty() {
+        None
+    } else {
+        Some(Request::Project(ProjectCommand::Apply {
+            commands,
+            label: Some(label.to_owned()),
+        }))
+    }
 }
 
 pub(super) fn kind_title(kind: TrackKind) -> &'static str {

@@ -1,4 +1,4 @@
-use serde_json::json;
+use vidcut_commands::{ClipRef, ClipSet, EditCommand, OneOrMany, Request};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, ClipRetime, ProjectRetime, Retime};
 
@@ -71,10 +71,13 @@ fn does(r: Retime) -> &'static str {
 
 impl Workspace {
     pub(crate) fn set_retime(&mut self, sheet_id: &SheetId, clips: &[ClipId], retime: ClipRetime) {
-        self.send_asking(
+        let clips = clips.iter().copied().map(ClipRef::Id).collect();
+        self.send_asking_request(
             sheet_id,
-            "clip.set",
-            json!({ "clips": clips, "retime": retime }),
+            Request::Edit(EditCommand::ClipSet(ClipSet {
+                retime: Some(retime),
+                ..ClipSet::new(OneOrMany::Many(clips))
+            })),
         );
     }
 }

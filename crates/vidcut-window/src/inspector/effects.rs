@@ -1756,24 +1756,39 @@ pub(super) fn section_speed(
     to: f64,
     ripple: bool,
     across: bool,
-) -> Option<(&'static str, Value)> {
-    let (from, clips, at) = (c.shown.0, [&c.id], c.at);
+) -> Option<vidcut_commands::Request> {
+    let clips = vidcut_commands::OneOrMany::One(vidcut_commands::ClipRef::Id(c.id));
+    let at = Some(vidcut_project::time::TimeSpec::Frames(c.at));
+    let from = c.shown.0;
     if to == 0.0 {
-        let mut params = json!({ "clips": clips, "at": at, "ripple": ripple });
-        if across && ripple {
-            params["across"] = json!(true);
-        }
-        return Some(("speed.freeze", params));
+        return Some(vidcut_commands::Request::Edit(
+            vidcut_commands::EditCommand::SpeedFreeze {
+                clips,
+                at,
+                ripple: Some(ripple),
+                across: across && ripple,
+            },
+        ));
     }
     if (to < 0.0) != (from < 0.0) && from != 0.0 {
-        let params = json!({ "clips": clips, "at": at, "backward": to < 0.0 });
-        return Some(("speed.reverse", params));
+        return Some(vidcut_commands::Request::Edit(
+            vidcut_commands::EditCommand::SpeedReverse(vidcut_commands::SpeedReverse {
+                at,
+                backward: to < 0.0,
+                ..vidcut_commands::SpeedReverse::new(clips)
+            }),
+        ));
     }
-    let mut params = json!({ "clips": clips, "at": at, "speed": to, "ripple": ripple });
-    if across && ripple {
-        params["across"] = json!(true);
-    }
-    (from > 0.0).then_some(("speed.set", params))
+    (from > 0.0).then(|| {
+        vidcut_commands::Request::Edit(vidcut_commands::EditCommand::SpeedSet(
+            vidcut_commands::SpeedSet {
+                at,
+                ripple: Some(ripple),
+                across: across && ripple,
+                ..vidcut_commands::SpeedSet::new(clips, to)
+            },
+        ))
+    })
 }
 
 pub(super) fn speed_keys(ui: &mut egui::Ui, (keys, inside): (KeyMark, bool)) -> Option<Act> {

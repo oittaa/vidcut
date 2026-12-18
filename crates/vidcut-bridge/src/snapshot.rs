@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use vidcut_base::Error;
 use vidcut_commands::steps::{Span, Steps};
-use vidcut_commands::{GeneratorSettings, TimecodeDisplay, ViewerFrame, ViewerMode};
+use vidcut_commands::{GeneratorSettings, SourceParams, TimecodeDisplay, ViewerFrame, ViewerMode};
 use vidcut_project::Project;
 use vidcut_project::lookup::multicam::camera_order;
 use vidcut_project::model::{
@@ -17,7 +17,9 @@ use vidcut_project::model::{
 };
 use vidcut_project::pace::FileClock;
 use vidcut_project::tape::TapeEntry;
-use vidcut_project::time::{Rational, format_timecode, parse_counter, parse_frame_number};
+use vidcut_project::time::{
+    RangeEnd, RangeSpec, Rational, TimeSpec, format_timecode, parse_counter, parse_frame_number,
+};
 
 pub const WAVEFORM_RATE: u32 = 100;
 
@@ -390,13 +392,28 @@ impl SourceGenerator {
     }
 
     pub fn params(&self) -> Value {
-        let mut params = json!(self.settings);
-        params["generator"] = json!(self.kind);
+        let mut v = json!(self.settings);
+        v["generator"] = json!(self.kind);
         if !self.marks.is_empty() {
             let (a, b) = self.range();
-            params["range"] = json!(format!("{a}f..{b}f"));
+            v["range"] = json!(format!("{a}f..{b}f"));
         }
-        params
+        v
+    }
+
+    pub fn source(&self) -> SourceParams {
+        SourceParams {
+            generator: Some(self.kind),
+            settings: self.settings.clone(),
+            range: (!self.marks.is_empty()).then(|| {
+                let (a, b) = self.range();
+                RangeSpec {
+                    start: TimeSpec::Frames(a),
+                    end: RangeEnd::At(TimeSpec::Frames(b)),
+                }
+            }),
+            ..SourceParams::default()
+        }
     }
 }
 

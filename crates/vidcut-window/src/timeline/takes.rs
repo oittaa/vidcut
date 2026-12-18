@@ -1,9 +1,8 @@
 use eframe::egui::{self, Align2, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use egui_phosphor::regular::{ARROWS_LEFT_RIGHT, TRASH, X};
-use serde_json::json;
-use vidcut_commands::Page;
-use vidcut_project::model::SheetId;
-use vidcut_project::model::{Clip, ClipId, Project, TakeSource, Takes};
+use vidcut_commands::{ClipRef, EditCommand, Page, Request};
+use vidcut_project::model::{Clip, ClipId, Project, SheetId, TakeSource, Takes};
+use vidcut_project::time::TimeSpec;
 
 use super::Layout;
 use crate::theme;
@@ -56,7 +55,9 @@ fn sources(c: &Clip, takes: &Takes) -> Vec<TakeSource> {
 impl Workspace {
     pub(super) fn open_takes(&mut self, c: &Clip) {
         if c.takes.is_none() {
-            self.send("take.create", json!({ "clip": c.id }));
+            self.send_request(Request::Edit(EditCommand::TakeCreate {
+                clip: ClipRef::Id(c.id),
+            }));
         }
         self.timeline.takes = Some(TakePanel {
             clip: c.id,
@@ -77,7 +78,10 @@ impl Workspace {
         if let (Some(n), Some(picked)) = (current, panel.picked)
             && n != picked
         {
-            self.send("take.select", json!({ "clip": panel.clip, "take": picked }));
+            self.send_request(Request::Edit(EditCommand::TakeSelect {
+                clip: ClipRef::Id(panel.clip),
+                take: picked,
+            }));
         }
     }
 
@@ -109,7 +113,9 @@ impl Workspace {
             .clicked()
             && let Some(c) = &one
         {
-            self.send("take.finalize", json!({ "clip": c.id }));
+            self.send_request(Request::Edit(EditCommand::TakeFinalize {
+                clip: ClipRef::Id(c.id),
+            }));
             ui.close();
         }
     }
@@ -184,7 +190,10 @@ impl Workspace {
                     egui::Button::selectable(takes.ripple, ARROWS_LEFT_RIGHT),
                 );
                 if rippled.on_hover_text("Ripple Take").clicked() {
-                    sent.push(("take.ripple", json!({ "clip": c.id, "on": !takes.ripple })));
+                    sent.push(Request::Edit(EditCommand::TakeRipple {
+                        clip: ClipRef::Id(c.id),
+                        on: !takes.ripple,
+                    }));
                 }
                 let removable = takes.list.len() > 1;
                 let deleted = ui
@@ -193,7 +202,10 @@ impl Workspace {
                     })
                     .inner;
                 if deleted.on_hover_text("Delete Take").clicked() {
-                    sent.push(("take.remove", json!({ "clip": c.id, "take": picked })));
+                    sent.push(Request::Edit(EditCommand::TakeRemove {
+                        clip: ClipRef::Id(c.id),
+                        take: picked,
+                    }));
                     panel.picked = None;
                 }
                 for (k, i) in stacked(takes.current, n).into_iter().enumerate() {
@@ -252,16 +264,17 @@ impl Workspace {
                     {
                         let frames = (scale.frame(left + dx) - scale.frame(left)).round() as i64;
                         if frames != 0 {
-                            sent.push((
-                                "take.slip",
-                                json!({ "clip": c.id, "take": j, "by": -frames }),
-                            ));
+                            sent.push(Request::Edit(EditCommand::TakeSlip {
+                                clip: ClipRef::Id(c.id),
+                                take: Some(j),
+                                by: TimeSpec::Frames(-frames),
+                            }));
                         }
                     }
                 }
             });
-        for (method, params) in sent {
-            self.send(method, params);
+        for request in sent {
+            self.send_request(request);
         }
         self.timeline.takes = Some(panel);
         if close {
