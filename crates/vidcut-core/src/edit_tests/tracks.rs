@@ -1,6 +1,6 @@
-use crate::otio;
 use vidcut_edit::ops::{TrackProps, set_track};
 use vidcut_edit::ops::{buses, inserts};
+use vidcut_interop::otio;
 use vidcut_project::model::{BusOrTrack, EffectsOrder, FIRST_BUS, InsertEffect};
 
 #[test]

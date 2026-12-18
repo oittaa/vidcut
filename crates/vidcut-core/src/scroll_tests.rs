@@ -66,7 +66,7 @@ fn checked_title_rejects_size_in_points_on_text_title() {
 
 #[test]
 fn otio_scroll_in_points_round_trips_raw_size_and_unit() {
-    use crate::otio::{Locations, export, import};
+    use vidcut_interop::otio::{Locations, export, import};
     use vidcut_project::model::{Project, Settings, TitleKind, TitleStyle};
 
     let mut p = Project::new(Settings::default());
@@ -101,8 +101,8 @@ fn otio_scroll_in_points_round_trips_raw_size_and_unit() {
 
 #[test]
 fn otio_scroll_without_vidcut_metadata_reads_point_size_and_unit() {
-    use crate::otio::{Locations, export, import};
     use serde_json::Value;
+    use vidcut_interop::otio::{Locations, export, import};
     use vidcut_project::model::{Project, Settings, TitleKind, TitleStyle};
 
     fn strip_vidcut(v: &mut Value) {

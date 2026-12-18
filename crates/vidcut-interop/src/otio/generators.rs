@@ -31,7 +31,7 @@ const WITH_NO_VALUES: [Generator; 9] = [
 
 const ADJUSTMENT_TYPE: i64 = 74;
 
-pub(crate) fn is_adjustment(item: &Value, reference: &Value) -> bool {
+pub(super) fn is_adjustment(item: &Value, reference: &Value) -> bool {
     let kind = reference["OTIO_SCHEMA"].as_str().unwrap_or_default();
     let marked = || {
         (item["effects"].as_array().into_iter().flatten())
@@ -43,7 +43,7 @@ pub(crate) fn is_adjustment(item: &Value, reference: &Value) -> bool {
             && marked())
 }
 
-pub(crate) fn adjustment_reference() -> Value {
+pub(super) fn adjustment_reference() -> Value {
     let kind = vidcut_project::model::Clip::ADJUSTMENT_CLIP;
     json!({
         "OTIO_SCHEMA": "GeneratorReference.1",
@@ -56,7 +56,7 @@ pub(crate) fn adjustment_reference() -> Value {
     })
 }
 
-pub(crate) fn keep_channels(reference: &mut Value, editor: &Value) {
+pub(super) fn keep_channels(reference: &mut Value, editor: &Value) {
     if !editor["Channels"].is_null() {
         reference["metadata"][VIDCUT][CHANNELS] = editor["Channels"].clone();
     }
@@ -69,7 +69,7 @@ fn kept<'a>(g: &'a Generator, key: &str) -> Option<&'a Value> {
     reference["metadata"][VIDCUT].get(key)
 }
 
-pub(crate) fn kept_channels(g: &Generator) -> Option<&Vec<Value>> {
+pub(super) fn kept_channels(g: &Generator) -> Option<&Vec<Value>> {
     kept(g, CHANNELS)?.as_array()
 }
 
@@ -127,7 +127,7 @@ fn gradient_reference(g: &Gradient, origin: i64) -> Value {
     )
 }
 
-pub(crate) fn reference(g: &Generator, origin: i64) -> Value {
+pub(super) fn reference(g: &Generator, origin: i64) -> Value {
     match g {
         Generator::SolidColor { color } => {
             let kind = Generator::SOLID_COLOR;
@@ -217,7 +217,7 @@ fn gradient_of(reference: &Value, origin: i64) -> Option<Generator> {
     }))
 }
 
-pub(crate) fn read(reference: &Value, origin: i64) -> Option<Generator> {
+pub(super) fn read(reference: &Value, origin: i64) -> Option<Generator> {
     let kind = reference["generator_kind"].as_str()?;
     match kind {
         Generator::SOLID_COLOR => Some(Generator::SolidColor {

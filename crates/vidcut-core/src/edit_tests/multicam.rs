@@ -1,11 +1,11 @@
 use crate::editor::Editor;
-use crate::otio::{Locations, export, import};
 use crate::test_support::{FakeEnv, media_info, track};
 use serde_json::Value;
 use serde_json::json;
 use std::path::PathBuf;
 use vidcut_commands::Envelope;
 use vidcut_edit::multicam::*;
+use vidcut_interop::otio::{Locations, export, import};
 use vidcut_project::analysis::Listen;
 use vidcut_project::analysis::SoundMatch;
 use vidcut_project::model::AngleSync;

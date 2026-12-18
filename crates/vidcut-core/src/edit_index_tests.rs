@@ -777,12 +777,12 @@ fn otio_round_trip_preserves_clip_markers_without_flattening() {
             "keywords": ["audio"]
         }),
     ));
-    let doc = crate::otio::export(
+    let doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "Reel",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     f.ok(req(
