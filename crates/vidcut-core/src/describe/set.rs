@@ -863,18 +863,18 @@ pub(super) fn title_set(
     s.f.text()
 }
 
-pub(super) struct CueSet<'a> {
-    pub(super) cue: &'a CueRef,
-    pub(super) text: Option<&'a str>,
-    pub(super) start: Option<&'a TimeSpec>,
-    pub(super) end: Option<&'a TimeSpec>,
-    pub(super) place: Option<Place>,
-    pub(super) words: Option<&'a [i64]>,
-    pub(super) speaker: Option<&'a str>,
-    pub(super) color: Option<&'a str>,
+pub(crate) struct CueSet<'a> {
+    pub(crate) cue: &'a CueRef,
+    pub(crate) text: Option<&'a str>,
+    pub(crate) start: Option<&'a TimeSpec>,
+    pub(crate) end: Option<&'a TimeSpec>,
+    pub(crate) place: Option<Place>,
+    pub(crate) words: Option<&'a [i64]>,
+    pub(crate) speaker: Option<&'a str>,
+    pub(crate) color: Option<&'a str>,
 }
 
-pub(super) fn cue_set(w: &Words<'_>, sheet_id: &SheetId, p: CueSet<'_>) -> String {
+pub(crate) fn cue_set(w: &Words<'_>, sheet_id: &SheetId, p: CueSet<'_>) -> String {
     let cue = w.project.and_then(|pr| {
         let id = crate::editor::resolve_cue(pr, sheet_id, p.cue, w.playhead).ok()?;
         pr.cue(sheet_id, id)

@@ -6,8 +6,8 @@ use serde_json::Value;
 use vidcut_commands::{
     AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, ExportCommand, HolderRef,
     MediaCommand, PictureCommand, ProjectCommand, Request, SoundCommand, StripRef,
-    SubtitleTrackRef, SubtitlesCommand, TimelineCommand, TimelineRef, TrackOrBusRef, TrackOrVcaRef,
-    TrackRef, TrimSide, WindowCommand,
+    SubtitleTrackRef, TimelineCommand, TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef,
+    TrimSide, WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
@@ -19,7 +19,7 @@ use vidcut_project::model::{
 use vidcut_project::sound_sets::FadeEnd;
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
-mod set;
+pub(crate) mod set;
 
 pub fn describe(sheet_id: &SheetId, request: &Request, project: Option<&Project>) -> String {
     describe_at(sheet_id, request, project, None)
@@ -40,7 +40,7 @@ pub(crate) fn describe_at(
         Request::Picture(cmd) => describe_picture(&d, sheet_id, cmd, request),
         Request::Color(cmd) => describe_color(&d, sheet_id, cmd, request),
         Request::Sound(cmd) => describe_sound(&d, sheet_id, cmd, request),
-        Request::Subtitles(cmd) => describe_subtitles(&d, sheet_id, cmd, request),
+        Request::Subtitles(cmd) => crate::editor::subtitles::describe(&d, sheet_id, cmd, request),
         Request::Window(cmd) => describe_window(&d, sheet_id, cmd, request),
         Request::Export(cmd) => describe_export(&d, sheet_id, cmd, request),
     }
@@ -2509,102 +2509,6 @@ fn describe_sound(
     }
 }
 
-fn describe_subtitles(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &SubtitlesCommand,
-    request: &Request,
-) -> String {
-    match cmd {
-        SubtitlesCommand::SubtitlesAdd(p) => {
-            format!(
-                "Subtitle {} at {}",
-                quoted(&p.text),
-                d.time(sheet_id, p.at.as_ref())
-            )
-        }
-        SubtitlesCommand::SubtitlesSet(p) => set::cue_set(
-            d,
-            sheet_id,
-            set::CueSet {
-                cue: &p.cue,
-                text: p.text.as_deref(),
-                start: p.start.as_ref(),
-                end: p.end.as_ref(),
-                place: p.place,
-                words: p.words.as_deref(),
-                speaker: p.speaker.as_deref(),
-                color: p.color.as_deref(),
-            },
-        ),
-        SubtitlesCommand::SubtitlesSetWord { cue, word, .. } => format!(
-            "Style word {} of {}",
-            word + 1,
-            d.cues(sheet_id, std::slice::from_ref(cue))
-        ),
-        SubtitlesCommand::SubtitlesMove {
-            cues,
-            track: Some(track),
-            ..
-        } => format!(
-            "Move {} to {}",
-            d.cues(sheet_id, &cues.to_vec()),
-            d.subtitle_name(sheet_id, track)
-        ),
-        SubtitlesCommand::SubtitlesMove { cues, by, to, .. } => format!(
-            "Move {} {}",
-            d.cues(sheet_id, &cues.to_vec()),
-            d.by_spec(sheet_id, by.as_ref(), to.as_ref())
-        ),
-        SubtitlesCommand::SubtitlesRemove { cues } => {
-            format!("Remove {}", d.cues(sheet_id, &cues.to_vec()))
-        }
-        SubtitlesCommand::SubtitlesSplit { cue, at } => format!(
-            "Split {} at {}",
-            d.cues(sheet_id, std::slice::from_ref(cue)),
-            d.time(sheet_id, at.as_ref())
-        ),
-        SubtitlesCommand::SubtitlesJoin { cues } => {
-            format!("Join {}", d.cues(sheet_id, &cues.to_vec()))
-        }
-        SubtitlesCommand::SubtitlesMatchSpeaker { cue } => format!(
-            "Match the speaker's cues to {}",
-            d.cues(sheet_id, std::slice::from_ref(cue))
-        ),
-        SubtitlesCommand::SubtitlesImport(p) => match (&p.media, &p.path) {
-            (Some(media), _) => format!("Insert subtitles {}", d.media(&[*media])),
-            (None, Some(path)) => format!("Import subtitles {}", file_name(path)),
-            (None, None) => "Import subtitles ?".into(),
-        },
-        SubtitlesCommand::SubtitlesExport(p) => {
-            format!("Export subtitles to {}", file_name(&p.out))
-        }
-        SubtitlesCommand::SubtitlesTranscribe(p) => match &p.range {
-            Some(range) => format!(
-                "Create Subtitles from Audio in {}",
-                d.range(sheet_id, Some(range))
-            ),
-            None => "Create Subtitles from Audio".into(),
-        },
-        SubtitlesCommand::SubtitlesRetime(p) => match &p.track {
-            Some(track) => format!("Re-time {} to the speech", d.subtitle_name(sheet_id, track)),
-            None => "Re-time subtitles to the speech".into(),
-        },
-        SubtitlesCommand::SubtitlesTimeWords(p) => match (&p.cues, &p.track) {
-            (Some(cues), _) if !cues.to_vec().is_empty() => {
-                let ids = cues.to_vec();
-                format!("Update Word Timings on {}", d.cues(sheet_id, &ids))
-            }
-            (_, Some(track)) => format!(
-                "Synchronize Word Timings on {}",
-                d.subtitle_name(sheet_id, track)
-            ),
-            _ => "Synchronize Word Timings".into(),
-        },
-        SubtitlesCommand::SubtitlesList { .. } => fallback(request),
-    }
-}
-
 fn describe_window(
     d: &Words<'_>,
     sheet_id: &SheetId,
@@ -2850,7 +2754,7 @@ fn describe_export(
     }
 }
 
-fn fallback(request: &Request) -> String {
+pub(crate) fn fallback(request: &Request) -> String {
     let method = request.method();
     let p = compact_request(request);
     if p.is_empty() {
@@ -3064,7 +2968,7 @@ fn serde_str<T: Serialize>(v: &T) -> String {
     }
 }
 
-fn file_name(p: &Path) -> String {
+pub(crate) fn file_name(p: &Path) -> String {
     p.file_name().map_or_else(
         || p.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -3104,7 +3008,7 @@ fn clip_of(r: &HolderRef) -> Option<ClipId> {
     }
 }
 
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let plain = vidcut_project::cue_text::plain(text).replace('\n', " ");
     let short: String = plain.chars().take(40).collect();
     if short.len() < plain.len() {
@@ -3142,7 +3046,7 @@ fn param_title(param: vidcut_project::automation::Param) -> &'static str {
     }
 }
 
-struct Words<'a> {
+pub(crate) struct Words<'a> {
     project: Option<&'a Project>,
     playhead: Option<i64>,
 }
@@ -3162,7 +3066,7 @@ impl Words<'_> {
         }
     }
 
-    fn time(&self, sheet_id: &SheetId, t: Option<&TimeSpec>) -> String {
+    pub(crate) fn time(&self, sheet_id: &SheetId, t: Option<&TimeSpec>) -> String {
         let Some(t) = t else {
             return match (self.playhead, self.project) {
                 (Some(f), Some(p)) => p.timecode(f),
@@ -3210,7 +3114,7 @@ impl Words<'_> {
         }
     }
 
-    fn range(&self, sheet_id: &SheetId, r: Option<&RangeSpec>) -> String {
+    pub(crate) fn range(&self, sheet_id: &SheetId, r: Option<&RangeSpec>) -> String {
         match (r, self.project) {
             (Some(r), Some(p)) => p.time_context(sheet_id, None).range(r).map_or_else(
                 |_| r.to_string(),
@@ -3233,7 +3137,7 @@ impl Words<'_> {
         ))
     }
 
-    fn media(&self, ids: &[MediaId]) -> String {
+    pub(crate) fn media(&self, ids: &[MediaId]) -> String {
         if ids.is_empty() {
             return "?".into();
         }
@@ -3309,7 +3213,7 @@ impl Words<'_> {
         }
     }
 
-    fn subtitle_name(&self, sheet_id: &SheetId, r: &SubtitleTrackRef) -> String {
+    pub(crate) fn subtitle_name(&self, sheet_id: &SheetId, r: &SubtitleTrackRef) -> String {
         match r {
             SubtitleTrackRef::Id(id) => self.subtitle_id_place(sheet_id, *id),
             SubtitleTrackRef::Slot(slot) => slot.to_string(),
@@ -3728,7 +3632,12 @@ impl Words<'_> {
         }
     }
 
-    fn by_spec(&self, sheet_id: &SheetId, by: Option<&TimeSpec>, to: Option<&TimeSpec>) -> String {
+    pub(crate) fn by_spec(
+        &self,
+        sheet_id: &SheetId,
+        by: Option<&TimeSpec>,
+        to: Option<&TimeSpec>,
+    ) -> String {
         let n = match by {
             Some(TimeSpec::Frames(n)) => match self.project {
                 Some(p) => p
@@ -3774,7 +3683,7 @@ impl Words<'_> {
         }
     }
 
-    fn cues(&self, sheet_id: &SheetId, cues: &[CueRef]) -> String {
+    pub(crate) fn cues(&self, sheet_id: &SheetId, cues: &[CueRef]) -> String {
         let names: Vec<String> = cues
             .iter()
             .map(|r| {

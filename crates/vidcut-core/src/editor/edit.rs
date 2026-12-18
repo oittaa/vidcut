@@ -196,6 +196,9 @@ pub(super) fn edited(
     if !p.compound_path.is_empty() && subtitle_mutation(request) {
         return Err(Error::invalid("compound clips do not hold subtitles"));
     }
+    if let Some(res) = super::subtitles::try_edit(p, sheet_id, request, env, playhead) {
+        return res;
+    }
     if let Some(res) = super::edit_media::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
     {
         return res;

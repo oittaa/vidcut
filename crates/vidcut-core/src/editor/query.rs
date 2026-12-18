@@ -9,7 +9,7 @@ use crate::transcripts;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     ColorCommand, EditCommand, ExportCommand, MediaCommand, PictureCommand, ProjectCommand,
-    Request, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
+    Request, SoundCommand, TimelineCommand, WindowCommand,
 };
 use vidcut_edit::ops::{self};
 use vidcut_interop::otio;
@@ -96,6 +96,9 @@ pub(crate) fn query(
     let sheet_id = &p.open_sheet();
     let swapped = ops::layers::swapped(p, sheet_id, request)?;
     let p = swapped.as_ref().unwrap_or(p);
+    if let Some(res) = super::subtitles::try_query(p, sheet_id, request, env, playhead, dry_run) {
+        return res;
+    }
     let tc = |f: i64| p.timecode(f);
     Ok(match request {
         Request::Project(ProjectCommand::ProjectGet {}) => {
@@ -442,40 +445,6 @@ pub(crate) fn query(
             };
             own_pictures(p, sheet_id, track.as_ref(), range.as_ref(), playhead, made)?
         }
-        Request::Subtitles(SubtitlesCommand::SubtitlesList { track, range }) => {
-            let (a, b) = match range {
-                Some(r) => ctx(p, sheet_id, playhead).range(r)?,
-                None => (0, i64::MAX),
-            };
-            let tracks: Vec<usize> = match track {
-                Some(id) => vec![resolve_subtitle_index(p, sheet_id, id)?],
-                None => (0..p.subtitles(sheet_id).len()).collect(),
-            };
-            json!(
-                tracks
-                    .into_iter()
-                    .map(|at| (at, &p.subtitles(sheet_id)[at]))
-                    .map(|(at, t)| json!({
-                        "track": SubtitleTrack::place(at),
-                        "name": t.display_name(at),
-                        "language": t.language,
-                        "shown": t.shown,
-                        "locked": t.locked,
-                        "cues": t.cues
-                            .iter()
-                            .filter(|c| c.start < b && c.end() > a)
-                            .map(|c| {
-                                let mut v = serde_json::to_value(c).unwrap_or_default();
-                                v["end"] = json!(c.end());
-                                v["start_tc"] = json!(tc(c.start));
-                                v["end_tc"] = json!(tc(c.end()));
-                                v
-                            })
-                            .collect::<Vec<_>>(),
-                    }))
-                    .collect::<Vec<_>>()
-            )
-        }
         Request::Media(MediaCommand::MediaTranscribe {
             media,
             stream,
@@ -619,63 +588,6 @@ pub(crate) fn query(
                 "warnings": warnings,
                 "notes": speech.notes,
             })
-        }
-        Request::Subtitles(SubtitlesCommand::SubtitlesExport(
-            vidcut_commands::SubtitlesExport {
-                out,
-                track,
-                format,
-                range,
-                timecode,
-                overwrite,
-            },
-        )) => {
-            let ti = match track {
-                Some(id) => resolve_subtitle_index(p, sheet_id, id)?,
-                None => lookup::subtitles::shown(p, sheet_id)?,
-            };
-            let format = format
-                .or_else(|| vidcut_interop::subtitles::format_of(out))
-                .ok_or_else(|| {
-                    Error::usage(format!(
-                        "{}: name a format (srt, vtt, ttml) or use one of their extensions",
-                        out.display()
-                    ))
-                })?;
-            if !overwrite && env.exists(out) {
-                return Err(Error::invalid(format!(
-                    "{} exists; pass overwrite to replace it",
-                    out.display()
-                )));
-            }
-            let span = match range {
-                Some(r) => ctx(p, sheet_id, playhead).range(r)?,
-                None => (0, i64::MAX),
-            };
-            let cues =
-                vidcut_interop::subtitles::collect(p, sheet_id, ti, span, timecode.unwrap_or(true));
-            let t = &p.subtitles(sheet_id)[ti];
-            let written = vidcut_interop::subtitles::write(
-                &cues,
-                format,
-                &vidcut_interop::subtitles::Writing {
-                    language: t.language.as_deref(),
-                    frame_rate: Some(p.fps().as_f64()),
-                    positions: true,
-                    style: &t.style,
-                    timeline_height: p.height(),
-                },
-            );
-            if !dry_run {
-                env.write_file(out, written.text.as_bytes())?;
-            }
-            let track = SubtitleTrack::place(ti);
-            let mut answer =
-                json!({ "path": out, "track": track, "format": format, "cues": cues.len() });
-            if !written.warnings.is_empty() {
-                answer["warnings"] = json!(written.warnings);
-            }
-            answer
         }
         Request::Timeline(TimelineCommand::TimelineIndex(vidcut_commands::TimelineIndex {
             filter,
