@@ -1220,9 +1220,14 @@ fn move_preview(
     };
     let ghost = ghost.max(least);
     let row = Some(dest.into());
-    let elsewhere = (!same_track)
-        .then(|| drop_track_ref(dest, ctx.project, sheet_id))
-        .flatten();
+    let elsewhere = if same_track {
+        None
+    } else {
+        let Some(track) = drop_track_ref(dest, ctx.project, sheet_id) else {
+            return Preview::default();
+        };
+        Some(track)
+    };
     let clip_refs = OneOrMany::Many(clips.iter().copied().map(ClipRef::Id).collect());
     let Some(t) = ctx.v1(sheet_id) else {
         return Preview::default();
@@ -1920,48 +1925,47 @@ fn page_drop(
         p.tracks_of(sheet_id, TrackKind::Audio).len() + 1,
     );
     let mut next = at;
-    let commands: Vec<Request> = (items.into_iter())
-        .map(|(mut source, l)| {
-            let both = picture_and_sound(p, &source);
-            let track = match is_audio && both {
-                true => match TrackSlot::new(TrackKind::Video, number) {
-                    Some(slot) => match p.tracks(sheet_id).by_slot(slot) {
-                        Some(v) => TrackRef::Id(v.id),
-                        None => TrackRef::Slot(slot),
-                    },
-                    None => dest_ref.clone(),
-                },
-                false => dest_ref.clone(),
+    let mut commands = Vec::with_capacity(items.len());
+    for (mut source, l) in items {
+        let both = picture_and_sound(p, &source);
+        let track = if is_audio && both {
+            let Some(slot) = TrackSlot::new(TrackKind::Video, number) else {
+                return Preview::default();
             };
-            source.track = Some(track);
-            if on_top
-                && both
-                && !paired
-                && let Some(slot) = after
-            {
-                source
-                    .source_tracks
-                    .insert("A1".to_owned(), Some(TrackRef::Slot(slot)));
+            match p.tracks(sheet_id).by_slot(slot) {
+                Some(v) => TrackRef::Id(v.id),
+                None => TrackRef::Slot(slot),
             }
-            let frame = TimeSpec::Frames(next);
-            next += l;
-            Request::Edit(if insert {
-                EditCommand::EditInsert(EditInsert {
-                    source,
-                    use_marks: false,
-                    across: true,
-                    ..EditInsert::new(frame)
-                })
-            } else {
-                EditCommand::EditOverwrite(EditOverwrite {
-                    source,
-                    at: Some(frame),
-                    use_marks: false,
-                    layered,
-                })
+        } else {
+            dest_ref.clone()
+        };
+        source.track = Some(track);
+        if on_top && both && !paired {
+            let Some(slot) = after else {
+                return Preview::default();
+            };
+            source
+                .source_tracks
+                .insert("A1".to_owned(), Some(TrackRef::Slot(slot)));
+        }
+        let frame = TimeSpec::Frames(next);
+        next += l;
+        commands.push(Request::Edit(if insert {
+            EditCommand::EditInsert(EditInsert {
+                source,
+                use_marks: false,
+                across: true,
+                ..EditInsert::new(frame)
             })
-        })
-        .collect();
+        } else {
+            EditCommand::EditOverwrite(EditOverwrite {
+                source,
+                at: Some(frame),
+                use_marks: false,
+                layered,
+            })
+        }));
+    }
     let target = match insert {
         true => Target::Insert(at),
         false => Target::Overwrite(at, at + len),

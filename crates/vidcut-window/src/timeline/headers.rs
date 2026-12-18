@@ -1311,7 +1311,10 @@ impl Workspace {
                         })
                         .collect();
                     let label = format!("Delete Track {}", t.place());
-                    self.send_requests(commands, Some(label));
+                    self.send_request(Request::Project(ProjectCommand::Apply {
+                        commands,
+                        label: Some(label),
+                    }));
                     if pair.iter().all(|x| !x.locked) {
                         for x in &pair {
                             self.timeline.forget_track(x.id);
