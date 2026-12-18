@@ -25,7 +25,7 @@ pub struct ImportedCompound {
 }
 
 impl ImportedCompound {
-    pub(crate) fn name<'a>(&'a self, c: &'a ImportedClip) -> &'a str {
+    pub fn name<'a>(&'a self, c: &'a ImportedClip) -> &'a str {
         [
             c.label(),
             self.own.as_ref().map_or("", |k| &k.name),
@@ -66,21 +66,21 @@ pub struct ImportedClip {
     pub counted: Counted,
     pub sources: Vec<(u32, u32)>,
     pub link: Option<i64>,
-    pub(crate) title_from: Option<Value>,
+    pub title_from: Option<Value>,
     pub compound: Option<ImportedCompound>,
     pub markers: Vec<NewMarker>,
 }
 
 impl ImportedClip {
-    pub(crate) fn label(&self) -> &str {
+    pub fn label(&self) -> &str {
         self.clip.name.as_deref().unwrap_or_default()
     }
 
-    pub(crate) fn is_block(&self) -> bool {
+    pub fn is_block(&self) -> bool {
         self.clip.is_generator() || self.compound.is_some()
     }
 
-    pub(crate) fn has_picture(&self) -> bool {
+    pub fn has_picture(&self) -> bool {
         lookup::picture::has_picture(&self.clip)
     }
 }

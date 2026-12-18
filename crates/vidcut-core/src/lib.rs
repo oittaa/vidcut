@@ -2,7 +2,9 @@ pub mod describe;
 pub mod editor;
 mod history;
 pub mod live_file;
-pub mod otio;
+#[cfg(test)]
+#[path = "otio/tests.rs"]
+mod otio_tests;
 pub mod past;
 pub mod store;
 pub mod transcripts;

@@ -326,12 +326,12 @@ fn an_otio_file_brings_back_the_buses_and_outputs() {
         "track.set",
         json!({"track": "A1", "outputs": ["B1", "B2"]}),
     ));
-    let doc = crate::otio::export(
+    let doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "t",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     let mut other = Fixture::new(&[(4.0, true)]);
@@ -481,15 +481,15 @@ fn bus_sends_of_a_bus_route_refuse_cycles_and_roundtrip_in_otio() {
         (2, -6.0, Some(-50.0), true)
     );
 
-    let doc = crate::otio::export(
+    let doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "t",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
-    let notes = crate::otio::unheard(f.editor.project(), &f.sheet(), None);
+    let notes = vidcut_interop::otio::unheard(f.editor.project(), &f.sheet(), None);
     assert!(notes.iter().any(|(k, _)| *k == "bus_sends_kept"));
     let mut other = Fixture::new(&[(4.0, true)]);
     other.ok(req("timeline.import", json!({"otio": doc})));
@@ -554,15 +554,15 @@ fn vca_automation_edits_plans_and_roundtrips_in_otio() {
     assert_eq!(plan.buses[1].vca_faders.len(), 1);
     assert_eq!(plan.buses[1].vca_mutes.len(), 1);
 
-    let doc = crate::otio::export(
+    let doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "t",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
-    let notes = crate::otio::unheard(f.editor.project(), &f.sheet(), None);
+    let notes = vidcut_interop::otio::unheard(f.editor.project(), &f.sheet(), None);
     assert!(notes.iter().any(|(k, _)| *k == "track_automation_kept"));
     let mut other = Fixture::new(&[(4.0, true)]);
     other.ok(req("timeline.import", json!({"otio": doc})));

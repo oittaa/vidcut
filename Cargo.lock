@@ -5459,6 +5459,7 @@ dependencies = [
  "vidcut-base",
  "vidcut-commands",
  "vidcut-edit",
+ "vidcut-interop",
  "vidcut-plan",
  "vidcut-project",
  "vidcut-settings",
@@ -5528,6 +5529,7 @@ dependencies = [
  "vidcut-core",
  "vidcut-draw",
  "vidcut-edit",
+ "vidcut-interop",
  "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
@@ -5545,6 +5547,13 @@ dependencies = [
 [[package]]
 name = "vidcut-interop"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vidcut-base",
+ "vidcut-project",
+ "vidcut-system",
+]
 
 [[package]]
 name = "vidcut-log"

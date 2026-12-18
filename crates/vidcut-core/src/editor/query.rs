@@ -5,13 +5,14 @@ use vidcut_project::model::{MediaId, SheetId, Timed};
 
 use serde_json::{Value, json};
 
-use crate::{otio, transcripts};
+use crate::transcripts;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     ColorCommand, EditCommand, ExportCommand, MediaCommand, PictureCommand, ProjectCommand,
     Request, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
 };
 use vidcut_edit::ops::{self};
+use vidcut_interop::otio;
 use vidcut_project::analysis::{self, SilenceSettings};
 use vidcut_project::model::{Clip, Clips, Marks, Media, Project, SubtitleTrack, TrackKind};
 use vidcut_project::speech::Detect;

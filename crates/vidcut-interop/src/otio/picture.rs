@@ -79,7 +79,7 @@ fn mixable(e: &Value) -> bool {
         .all(|p| mode_of(&p["Parameter Value"]).is_some() && !keyframed(p))
 }
 
-pub(crate) fn is_placing(e: &Value) -> bool {
+pub(super) fn is_placing(e: &Value) -> bool {
     kind(e).is_some()
 }
 
@@ -91,14 +91,14 @@ fn mode_param(e: &Value) -> Option<Value> {
         .cloned()
 }
 
-pub(crate) fn with_link(kept: Vec<Value>, g: i64, source: i64) -> Vec<Value> {
+pub(super) fn with_link(kept: Vec<Value>, g: i64, source: i64) -> Vec<Value> {
     match kept.iter().any(|e| kind(e) == Some(TRANSFORM)) {
         true => kept,
         false => joined(kept, effects(&Picture::default(), g, source)),
     }
 }
 
-pub(crate) fn joined(kept: Vec<Value>, mut made: Vec<Value>) -> Vec<Value> {
+pub(super) fn joined(kept: Vec<Value>, mut made: Vec<Value>) -> Vec<Value> {
     let composite = |e: &Value| e["metadata"][EDITOR]["Effect Name"] == COMPOSITE;
     let Some(ours) = made.iter_mut().find(|e| composite(e)) else {
         return kept.into_iter().chain(made).collect();
@@ -295,7 +295,7 @@ fn retime_params(retime: ClipRetime) -> Vec<Value> {
     }
 }
 
-pub(crate) fn take_retime(effects: &mut Vec<Value>) -> ClipRetime {
+pub(super) fn take_retime(effects: &mut Vec<Value>) -> ClipRetime {
     let mut of = effects
         .iter()
         .enumerate()
@@ -345,7 +345,7 @@ pub(crate) fn take_retime(effects: &mut Vec<Value>) -> ClipRetime {
     retime
 }
 
-pub(crate) fn with_retime(mut effects: Vec<Value>, retime: ClipRetime) -> Vec<Value> {
+pub(super) fn with_retime(mut effects: Vec<Value>, retime: ClipRetime) -> Vec<Value> {
     let params = retime_params(retime);
     if params.is_empty() {
         return effects;
@@ -591,7 +591,7 @@ impl Placement {
     }
 }
 
-pub(crate) fn take(
+pub(super) fn take(
     effects: &mut Vec<Value>,
     origin: i64,
 ) -> Option<vidcut_project::shared::Shared<Picture>> {
@@ -834,7 +834,7 @@ fn zooming(z: &DynamicZoom, g: i64) -> Vec<Value> {
     vec![ease, center, size]
 }
 
-pub(crate) fn effects(p: &Picture, g: i64, source: i64) -> Vec<Value> {
+pub(super) fn effects(p: &Picture, g: i64, source: i64) -> Vec<Value> {
     let [zx, zy] = p.scale();
     let [ax, ay] = p.pivot();
     let [pan, tilt] = moved_at(p.place());

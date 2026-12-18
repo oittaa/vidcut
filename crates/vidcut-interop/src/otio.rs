@@ -22,16 +22,14 @@ use vidcut_project::time::{MOST_FRAMES, Rational, near};
 use vidcut_system::dirs::{absolute_elsewhere, is_drive, windows_absolute};
 
 mod clip;
-pub(crate) mod generators;
-pub(crate) mod picture;
-#[cfg(test)]
-mod tests;
+mod generators;
+mod picture;
 pub mod titles;
 
-pub(crate) use clip::{Counted, ImportedClip, ImportedCompound, MediaRef};
+pub use clip::{Counted, ImportedClip, ImportedCompound, MediaRef};
 use vidcut_project::lookup;
 
-pub(crate) const COMPOUNDS_KEPT: &str =
+pub const COMPOUNDS_KEPT: &str =
     "compound clips and nested timelines kept as blocks, playing their clips";
 const EFFECTS_KEPT: &str = "clip effects kept on their clips but not shown or played";
 
@@ -446,7 +444,7 @@ fn files_of<'a>(
         .collect()
 }
 
-pub(crate) fn pool_of<'a>(
+pub fn pool_of<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
     clips: &[&'a Clip],
@@ -462,7 +460,7 @@ pub(crate) fn pool_of<'a>(
     pool
 }
 
-pub(crate) fn same_media<'a>(r: &MediaRef, among: &[&'a Media]) -> Option<&'a Media> {
+pub fn same_media<'a>(r: &MediaRef, among: &[&'a Media]) -> Option<&'a Media> {
     let kind = || {
         among
             .iter()
@@ -757,8 +755,7 @@ fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> 
     effects
 }
 
-#[cfg(test)]
-pub(crate) fn export(
+pub fn export(
     p: &Project,
     sheet_id: &SheetId,
     name: &str,
@@ -1420,7 +1417,7 @@ pub struct Imported {
     pub tracks: Vec<NamedTrack>,
     pub markers: Vec<NewMarker>,
     pub own: bool,
-    pub(crate) has_audio_tracks: bool,
+    pub has_audio_tracks: bool,
     pub project: Option<Project>,
     pub strips: Strips<String>,
     pub warnings: Vec<String>,
@@ -1871,7 +1868,7 @@ fn timeline_rate(tl: &Value, tracks: &[&Value]) -> Option<f64> {
     most.or_else(|| time(&tl["global_start_time"]).map(|(_, r)| r))
 }
 
-pub(crate) fn as_compound(doc: &Value, name: &str) -> Result<Value> {
+pub fn as_compound(doc: &Value, name: &str) -> Result<Value> {
     let tl = find_timeline(doc).ok_or_else(|| Error::usage("no Timeline in this OTIO file"))?;
     let tracks: Vec<&Value> = tl["tracks"]["children"]
         .as_array()
@@ -2425,56 +2422,84 @@ pub fn unheard(
 }
 
 #[cfg(test)]
-mod unheard_tests {
+mod tests {
     use super::*;
-    use crate::test_support::{Fixture, track_index};
+    use vidcut_project::model::Effects;
 
     #[test]
-    fn unheard_emits_clip_track_and_solo_safe_notes_in_order() {
-        let mut f = Fixture::new(&[(4.0, true)]);
-        f.append("m1", 0, 48);
-        let mut p = f.editor.project().clone();
-        let a1 = track_index(&p, &p.open_sheet(), "A1").unwrap();
-        p.tracks_mut(&p.open_sheet()).head_mut(a1).volume_db = -3.0;
-        p.tracks_mut(&p.open_sheet()).head_mut(a1).solo_safe = true;
-        p.tracks_mut(&p.open_sheet())
-            .clip_mut(a1, 0)
-            .audio
-            .as_mut()
-            .unwrap()
-            .reverb = Some(vidcut_project::reverb::first());
-        let p_sheet = &p.open_sheet();
-        let a2_id =
-            vidcut_edit::ops::add_track(&mut p, p_sheet, vidcut_project::model::TrackKind::Audio);
-        let a2 = track_index(&p, &p.open_sheet(), &a2_id).unwrap();
-        p.tracks_mut(&p.open_sheet()).head_mut(a2).solo = true;
+    fn another_editors_color_becomes_the_nearest_clip_color() {
+        let item =
+            json!({"color": {"OTIO_SCHEMA": "Color.1", "r": 0.1, "g": 0.6, "b": 0.55, "a": 1.0}});
+        assert_eq!(clip_color(&item).as_deref(), Some("teal"));
+    }
+
+    #[test]
+    fn rates_become_exact() {
+        let r = |n, d| Rational::new(n, d).unwrap();
+        assert_eq!(rational(24.0).unwrap(), r(24, 1));
+        assert_eq!(rational(29.97002997002997).unwrap(), r(30000, 1001));
+        assert_eq!(rational(29.97).unwrap(), r(30000, 1001));
+        assert_eq!(rational(23.976).unwrap(), r(24000, 1001));
+        assert_eq!(rational(59.94).unwrap(), r(60000, 1001));
+        assert_eq!(rational(25.0).unwrap(), r(25, 1));
+        assert_eq!(rational(12.5).unwrap(), r(25, 2));
+        assert_eq!(frames(863_136.0, 23.976, r(24000, 1001)), 863_136);
+    }
+
+    fn faded(fade_in: f64, fade_out: f64) -> Option<Effects> {
+        let fades = json!([
+            {"Parameter ID": "videoFaderIn", "Parameter Value": fade_in},
+            {"Parameter ID": "videoFaderOut", "Parameter Value": fade_out},
+        ]);
+        Some(Effects {
+            from: 0,
+            list: vec![
+                json!({
+                    "OTIO_SCHEMA": "Effect.1",
+                    "metadata": { EDITOR: { "Effect Name": "Transform", "Enabled": true, "Parameters": fades } },
+                })
+                .into(),
+            ],
+        })
+    }
+
+    #[test]
+    fn joined_parts_get_both_fades_back() {
+        let whole = faded(10.0, 20.0);
+        let (mut first, mut second) = (whole.clone(), whole.clone());
+        vidcut_project::clip_effects::cut(&mut first, false, true);
+        vidcut_project::clip_effects::cut(&mut second, true, false);
         assert_eq!(
-            unheard(&p, &p.open_sheet(), None),
-            vec![
-                (
-                    "reverb_kept",
-                    "The Reverb stays in vidcut's own metadata, so other editors won't hear it: c2"
-                        .into(),
-                ),
-                (
-                    "track_fader_kept",
-                    "The track fader stays in vidcut's own metadata, so other editors won't hear it: A1".into(),
-                ),
-                (
-                    "solo_safe_kept",
-                    "Solo Safe stays in vidcut's own metadata, so other editors won't hear it: A1".into(),
-                ),
-            ]
+            vidcut_project::clip_effects::join(&first, &second),
+            Some(whole)
         );
     }
 
     #[test]
-    fn unheard_skips_clips_outside_export_span() {
-        let mut f = Fixture::new(&[(4.0, true)]);
-        f.append("m1", 0, 48);
-        let mut p = f.editor.project().clone();
-        let a1 = track_index(&p, &p.open_sheet(), "A1").unwrap();
-        p.tracks_mut(&p.open_sheet()).head_mut(a1).volume_db = -6.0;
-        assert!(unheard(&p, &p.open_sheet(), Some((48, 96))).is_empty());
+    fn a_fade_where_parts_meet_keeps_them_apart() {
+        assert_eq!(
+            vidcut_project::clip_effects::join(&faded(0.0, 20.0), &None),
+            None
+        );
+    }
+
+    #[test]
+    fn an_audio_type_with_no_otio_name_reads_back_as_adaptive_16() {
+        use vidcut_project::model::TrackFormat as F;
+        let written: Vec<String> = [F::Lrc, F::Quad, F::FiveOneFilm, F::Adaptive(4)]
+            .into_iter()
+            .map(audio_type)
+            .collect();
+        assert_eq!(written, ["3.0", "Unsupported", "5.1 Film", "Adaptive 4"]);
+        let read: Vec<Option<F>> = written.iter().map(|s| audio_type_read(s)).collect();
+        assert_eq!(
+            read,
+            [
+                Some(F::Lrc),
+                Some(F::Adaptive(16)),
+                Some(F::FiveOneFilm),
+                Some(F::Adaptive(4))
+            ]
+        );
     }
 }

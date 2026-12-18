@@ -633,12 +633,12 @@ fn otio_import_remaps_picture_follow_clip_id() {
         "method": "picture.set",
         "params": {"clips": c2, "follow": {"clip": c1, "offset": [0.05, -0.05]}}
     }));
-    let otio = crate::otio::export(
+    let otio = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "Tracked",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     let mut f2 = crate::test_support::Fixture::new(&[(4.0, false)]);
@@ -687,12 +687,12 @@ fn otio_import_remaps_effect_mask_follow_clip_id() {
             "mask": {"shape": "polygon", "follow": {"clip": c1}}
         }
     }));
-    let otio = crate::otio::export(
+    let otio = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "Masked",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     let mut f2 = crate::test_support::Fixture::new(&[(4.0, false)]);

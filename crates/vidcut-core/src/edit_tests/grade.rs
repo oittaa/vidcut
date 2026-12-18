@@ -562,12 +562,12 @@ fn grade_effect_keys_copy_paste_swap_and_otio() {
         EffectType::GaussianBlur
     );
 
-    let doc = crate::otio::export(
+    let doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "t",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     let mut f2 = Fixture::new(&[]);

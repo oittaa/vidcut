@@ -7,10 +7,10 @@ use vidcut_project::model::{
 
 use serde_json::{Value, json};
 
-use crate::otio;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ImportMode, OneOrMany};
 use vidcut_edit::{ops, validate};
+use vidcut_interop::otio;
 use vidcut_project::model::{
     Bus, Clip, ClipFilter, ClipId, ClipSource, Compound, Format, Grade, GradeTool, Marker, Media,
     MediaInfo, Project, Sheet, Strips, SubtitleTrack, Subtitles, Timeline, TimelineSettings, Track,

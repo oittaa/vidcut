@@ -104,13 +104,13 @@ impl Edits for Answers {
         let doc: Value = serde_json::from_str(&file.text)
             .map_err(|e| Error::invalid(format!("{name} isn't an OTIO file: {e}")))?;
         Ok(OtioFile {
-            fps: vidcut_core::otio::import(&doc, None)?.fps,
-            ours: vidcut_core::otio::holds_project(&doc),
+            fps: vidcut_interop::otio::import(&doc, None)?.fps,
+            ours: vidcut_interop::otio::holds_project(&doc),
         })
     }
 
     fn compound_kind(&self, k: Played<'_>) -> String {
-        vidcut_core::otio::compound_kind(k)
+        vidcut_interop::otio::compound_kind(k)
     }
 
     fn saved_layouts(&self) -> Vec<String> {

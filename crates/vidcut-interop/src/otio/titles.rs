@@ -14,7 +14,7 @@ use vidcut_project::model::{
 use vidcut_project::otio_json::EDITOR;
 use vidcut_project::rich::{self, Look, Shift, Span};
 
-pub(crate) const UNKNOWN_HEIGHT: u32 = 1080;
+pub(super) const UNKNOWN_HEIGHT: u32 = 1080;
 const USUAL_FAMILY: &str = "Open Sans";
 
 const HEAD: &str = "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n<html><head><meta name=\"qrichtext\" content=\"1\" /><style type=\"text/css\">\np, li { white-space: pre-wrap; }\n</style></head><body style=\" font-family:'MS Shell Dlg 2'; font-size:8.25pt; font-weight:400; font-style:normal;\">\n";
@@ -29,7 +29,7 @@ fn kind_of(t: &Title) -> (&'static str, &'static str) {
     }
 }
 
-pub(crate) fn name(t: &Title) -> &'static str {
+pub(super) fn name(t: &Title) -> &'static str {
     kind_of(t).1
 }
 
@@ -530,7 +530,7 @@ pub struct Drawn {
     pub backing: Option<[f64; 4]>,
 }
 
-pub(crate) fn reference(t: &Title, height: u32, drawn: &Drawn, origin: i64) -> Value {
+pub(super) fn reference(t: &Title, height: u32, drawn: &Drawn, origin: i64) -> Value {
     let (kind, name) = kind_of(t);
     let family = t
         .style
@@ -1354,7 +1354,7 @@ fn read_rotation(g: &Value) -> Option<f64> {
         .map(rounded)
 }
 
-pub(crate) fn read(reference: &Value, height: u32, origin: i64) -> Option<Title> {
+pub(super) fn read(reference: &Value, height: u32, origin: i64) -> Option<Title> {
     let mut t = from_editor(reference, height)?;
     let all = groups(reference);
     if t.kind == TitleKind::Scroll {
@@ -1366,7 +1366,7 @@ pub(crate) fn read(reference: &Value, height: u32, origin: i64) -> Option<Title>
     lookup::titles::checked(&t).ok()
 }
 
-pub(crate) fn with_keys_of(mut t: Title, read: &Title) -> Title {
+pub fn with_keys_of(mut t: Title, read: &Title) -> Title {
     take_keys(&mut t, read);
     t.keys.clone_from(&read.keys);
     if read.upper.is_some() {
@@ -1388,7 +1388,7 @@ fn take_keys(t: &mut Title, read: &Title) {
     t.rotation_keys.clone_from(&read.rotation_keys);
 }
 
-pub(crate) fn from_editor(reference: &Value, height: u32) -> Option<Title> {
+pub fn from_editor(reference: &Value, height: u32) -> Option<Title> {
     let (kind, align) = kind_named(reference["generator_kind"].as_str()?)?;
     let all = groups(reference);
     if kind == TitleKind::Scroll {

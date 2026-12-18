@@ -17,6 +17,7 @@ vidcut-commands.workspace = true
 vidcut-bridge.workspace = true
 vidcut-edit.workspace = true
 vidcut-core.workspace = true
+vidcut-interop.workspace = true
 vidcut-media.workspace = true
 vidcut-ai.workspace = true
 vidcut-draw.workspace = true

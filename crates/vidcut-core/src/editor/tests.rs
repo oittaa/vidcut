@@ -589,10 +589,10 @@ fn offline_ref_frame_aligns_timecode_and_offset() {
 
 #[test]
 fn offline_ref_round_trips_through_otio_and_sqlite_store() {
-    use crate::otio::{self, Locations};
     use crate::test_support::Fixture;
     use serde_json::json;
     use vidcut_commands::Envelope;
+    use vidcut_interop::otio::{self, Locations};
     use vidcut_project::model::OfflineRef;
 
     let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
@@ -758,9 +758,9 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
 #[test]
 fn otio_import_offline_ref_skips_matte_pool_items() {
     use crate::editor::{Editor, History};
-    use crate::otio::{self, Locations};
     use crate::test_support::Fixture;
     use serde_json::json;
+    use vidcut_interop::otio::{self, Locations};
     use vidcut_project::model::{Matte, OfflineRef};
 
     let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);

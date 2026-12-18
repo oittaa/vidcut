@@ -268,12 +268,12 @@ fn otio_export_succeeds_for_subtitle_only_timeline() {
         vec![],
     )
     .unwrap();
-    let doc = crate::otio::export(
+    let doc = vidcut_interop::otio::export(
         &p,
         &p.open_sheet(),
         "SubOnly",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     assert_eq!(doc["name"], "SubOnly");

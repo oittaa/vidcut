@@ -1140,12 +1140,12 @@ fn timeline_import_append_refuses_compound_holding_open_compound() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 30);
     let hosts = nest(&mut f, &[a]);
-    let doc = crate::otio::export(
+    let doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "T1",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     f.ok(req("compound.open", json!({"clip": hosts[0]})));
@@ -1501,12 +1501,12 @@ fn compound_set_updates_nested_compound_start_tc_in_parent_otio_stack() {
         "compound.set",
         json!({"compound": inner_kid, "start_tc": "02:00:00:00"}),
     ));
-    let doc = crate::otio::export(
+    let doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "T1",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     let mut f2 = Fixture::new(&[(4.0, true)]);
@@ -1526,12 +1526,12 @@ fn compound_set_updates_nested_start_tc_inside_imported_otio_compound() {
     let inner_kid = f.editor.project().compounds[0].id;
     nest(&mut f, &[inner_hosts[0]]);
     f.ok(req("edit.append", json!({"compound": inner_kid})));
-    let doc = crate::otio::export(
+    let doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "T1",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     let mut f2 = Fixture::new(&[(4.0, true)]);
@@ -1817,12 +1817,12 @@ fn cut_and_paste_of_otio_imported_compound_restores_definition() {
     nest(&mut f, &[a]);
     let pooled = f.editor.project().compounds[0].id;
     f.ok(req("media.compound_remove", json!({"compound": pooled})));
-    let doc = crate::otio::export(
+    let doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "T1",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     let mut f2 = Fixture::new(&[(4.0, true)]);
@@ -2176,12 +2176,12 @@ fn pasting_copied_foreign_compound_into_itself_while_open_is_refused() {
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 40);
     nest(&mut f, &[a]);
-    let mut doc = crate::otio::export(
+    let mut doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "T1",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     strip_otio_ids(&mut doc);
@@ -2216,12 +2216,12 @@ fn pasting_copied_audio_only_foreign_compound_into_itself_while_open_is_refused(
     let mut f = audio_only_fixture();
     let ac = f.append_on("m1", "A1", 0, 30);
     nest(&mut f, &[ac]);
-    let mut doc = crate::otio::export(
+    let mut doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "T1",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     strip_otio_ids(&mut doc);
@@ -2261,12 +2261,12 @@ fn timeline_import_append_refuses_foreign_compound_without_sequence_id_while_ope
     let mut f = Fixture::new(&[(4.0, true)]);
     let a = f.append("m1", 0, 40);
     nest(&mut f, &[a]);
-    let mut doc = crate::otio::export(
+    let mut doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "T1",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     strip_otio_ids(&mut doc);
@@ -2323,12 +2323,12 @@ fn timeline_import_append_refuses_nested_generic_stack_without_sequence_type_whi
     let a = f.append("m1", 0, 40);
     let inner = nest(&mut f, &[a]);
     nest(&mut f, &[inner[0]]);
-    let mut doc = crate::otio::export(
+    let mut doc = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "T1",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
     doc.as_object_mut().unwrap().remove("metadata");

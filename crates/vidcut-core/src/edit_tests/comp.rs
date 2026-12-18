@@ -404,15 +404,15 @@ fn comp_set_stores_validates_and_roundtrips_text_plus_tab_stops() {
         t.tabs.clone()
     };
     assert_eq!(read_tabs(f.editor.project()), stops);
-    let otio = crate::otio::export(
+    let otio = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "t",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
-    let imported = crate::otio::import(&otio, None).unwrap();
+    let imported = vidcut_interop::otio::import(&otio, None).unwrap();
     let imp_comp = imported.clips[0]
         .clip
         .picture
@@ -725,15 +725,15 @@ fn text_modifiers_roundtrip_through_otio() {
     let Tool::TextPlus(t) = &comp.node(&name).unwrap().tool else {
         panic!("expected text_plus");
     };
-    let exported = crate::otio::export(
+    let exported = vidcut_interop::otio::export(
         f.editor.project(),
         &f.sheet(),
         "t",
         None,
-        crate::otio::Locations::Absolute,
+        vidcut_interop::otio::Locations::Absolute,
     )
     .unwrap();
-    let imported = crate::otio::import(&exported, None).unwrap();
+    let imported = vidcut_interop::otio::import(&exported, None).unwrap();
     let imp_comp = imported.clips[0]
         .clip
         .picture

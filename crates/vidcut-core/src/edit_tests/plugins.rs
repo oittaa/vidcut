@@ -1,10 +1,10 @@
-use crate::otio;
 use crate::test_support::{Fixture, track, track_id};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use vidcut_edit::ops::inserts::{self, InsertChange};
 use vidcut_edit::ops::plugins::*;
+use vidcut_interop::otio;
 use vidcut_plan::render::{self, AudioPiece};
 use vidcut_project::model::PluginFormat;
 use vidcut_project::model::{BusOrTrack, Insert, InsertEffect, TrackKind};
