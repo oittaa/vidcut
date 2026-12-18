@@ -770,6 +770,14 @@ fn media_in(p: &Project, c: Timed<&Clip>, m: Option<&Media>, s: i64) -> Option<f
 fn with_speed(c: &Clip, end: Option<i64>, fps: f64, mut effects: Vec<Value>) -> Vec<Value> {
     if let Some(speed) = &c.speed {
         let effect = match (speed.scalar(), &speed.effect) {
+            (Some(x), Some(e))
+                if (e["time_scalar"].as_f64().is_none() && (x - 1.0).abs() < clip::SAME)
+                    || e["time_scalar"]
+                        .as_f64()
+                        .is_some_and(|y| (x - y).abs() < clip::SAME) =>
+            {
+                (**e).clone()
+            }
             (Some(x), e) => time_effect(e.as_deref(), x),
             (None, Some(e)) if kept_ramp(c, e, fps) => (**e).clone(),
             (None, _) => ramp_effect(c, end, fps),

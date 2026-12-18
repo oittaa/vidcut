@@ -13,7 +13,7 @@ use vidcut_project::model::{
     TimelineId,
 };
 
-const SAME: f64 = 1e-6;
+pub(super) const SAME: f64 = 1e-6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportedCompound {
@@ -555,6 +555,9 @@ fn repaced(c: &mut Timed, (was, now): (f64, f64), len: i64, effect: Option<&Valu
         (None, None) => Some(1.0),
         (Some(own), Some(e)) => match (own.scalar(), e["time_scalar"].as_f64()) {
             (Some(x), Some(y)) if (x - y).abs() < SAME => Some(x),
+            (Some(x), None) if (x - 1.0).abs() < SAME && own.effect.as_deref() == Some(e) => {
+                Some(x)
+            }
             (None, None) => None,
             _ => return changed_speed(c, pace, len),
         },
