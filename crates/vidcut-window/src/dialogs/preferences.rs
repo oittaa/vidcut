@@ -1312,6 +1312,7 @@ fn editing(
                             });
                         }
                         Err(_) => {
+                            ui_state.still = still_number(p).to_string();
                             ui_state.error = Some(
                                 "editing.still_duration: seconds or frames, from a frame to 17 h 40 min"
                                     .into(),
