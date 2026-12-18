@@ -45,7 +45,7 @@ mod suite {
     }
 
     #[test]
-    fn differences_emits_only_changed_fields_and_skips_cleared_auto_color() {
+    fn differences_emits_only_changed_fields_and_auto_color_toggle_only() {
         let from = Corrector::default();
         let mut to = from.clone();
         to.temp = 250.0;
@@ -59,7 +59,17 @@ mod suite {
             added,
             GradeChange {
                 temp: Some(250.0),
-                auto_color_on: Some(true),
+                ..GradeChange::default()
+            }
+        );
+        let mut off = to.clone();
+        if let Some(auto) = off.auto_color.as_mut() {
+            auto.on = false;
+        }
+        assert_eq!(
+            differences(&to, &off),
+            GradeChange {
+                auto_color_on: Some(false),
                 ..GradeChange::default()
             }
         );

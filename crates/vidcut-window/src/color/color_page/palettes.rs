@@ -603,7 +603,7 @@ impl Workspace {
                 if palette != GradePalette::Tracker && palette != GradePalette::Effects {
                     reset = ui.button("Reset").clicked();
                 }
-                if palette == GradePalette::MagicMask && of.clip().is_some() {
+                if palette == GradePalette::MagicMask && matches!(of, GradeOf::Clip(..)) {
                     let state = (marked, chosen, strokes);
                     mask_menu = crate::color::magic_mask::mask_menu(ui, (&grade, n), state);
                 }

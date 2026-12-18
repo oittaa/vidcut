@@ -672,8 +672,8 @@ pub(super) fn differences(from: &Corrector, to: &Corrector) -> GradeChange {
     put!(lum_vs_sat, &from.lum_vs_sat, lum_vs_sat);
     put!(sat_vs_sat, &from.sat_vs_sat, sat_vs_sat);
     put!(sat_vs_lum, &from.sat_vs_lum, sat_vs_lum);
-    if let Some(auto) = auto_color
-        && from.auto_color.as_ref() != Some(auto)
+    if let (Some(old), Some(auto)) = (&from.auto_color, auto_color)
+        && old.on != auto.on
     {
         out.auto_color_on = Some(auto.on);
     }

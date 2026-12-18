@@ -803,7 +803,7 @@ impl Workspace {
         grade: &Grade,
         (of, n, frame): (&GradeOf, u32, i64),
     ) {
-        let Some(id) = of.clip() else {
+        let GradeOf::Clip(id, _) = *of else {
             ui.label("Clip Grades Only");
             return;
         };
@@ -1043,6 +1043,11 @@ impl Workspace {
         n: u32,
         act: MaskMenu,
     ) {
+        if matches!(act, MaskMenu::Strokes) {
+            let hide = &mut self.color.mask.hide_strokes;
+            *hide = !*hide;
+            return;
+        }
         let Some(target) = grade_mask_target(of, n) else {
             return;
         };
@@ -1053,11 +1058,7 @@ impl Workspace {
             ..Default::default()
         };
         match act {
-            MaskMenu::Strokes => {
-                let hide = &mut self.color.mask.hide_strokes;
-                *hide = !*hide;
-                return;
-            }
+            MaskMenu::Strokes => return,
             MaskMenu::ClearRange => {
                 let Some((a, b)) = self
                     .project()
@@ -1164,7 +1165,7 @@ impl Workspace {
         let Some(node) = grade.node(n) else {
             return true;
         };
-        if of.clip().is_none() || node.tool.is_mixer() {
+        if !matches!(of, GradeOf::Clip(..)) || node.tool.is_mixer() {
             return true;
         }
         let Some(framing) = self.window_framing(sheet_id, &of, picture) else {
