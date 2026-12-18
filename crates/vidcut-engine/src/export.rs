@@ -10,7 +10,6 @@ use vidcut_system::dirs;
 use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_core::editor::{media_context, source_context};
-use vidcut_draw::burn::FontSet;
 use vidcut_draw::light::{Lights, Span};
 use vidcut_edit::ops::grade_versions;
 use vidcut_interop::otio::{self, Locations};
@@ -413,7 +412,7 @@ pub(crate) fn timeline(
             "preset": null, "format": format.name(), "outputs": [summary], "notes": notes,
         }));
     };
-    let fonts = FontSet::of(&p.fonts());
+    let fonts = crate::font_set(&p.fonts());
     let family = fonts.usual_family();
     let drawn = |t: &vidcut_project::model::Title| otio::titles::Drawn {
         family: family.clone(),
@@ -2229,7 +2228,7 @@ fn choose_output(
                 if measured {
                     m.measured = Measured::Failed;
                 } else {
-                    todo.extend(Span::of(piece, fps));
+                    todo.extend(Span::of(piece, fps, crate::piece_stamp(piece)));
                 }
             }
         }
@@ -2366,7 +2365,7 @@ fn choose_once(
             if !videos.iter().any(|v| engine::makes_hdr10plus(v, &meta)) {
                 continue;
             }
-            if let Some(span) = Span::of(piece, fps)
+            if let Some(span) = Span::of(piece, fps, crate::piece_stamp(piece))
                 && !matches!(
                     lights.analysis(&span, false, None, None, &mut |_| {}),
                     Ok(Some(_))
@@ -3181,7 +3180,7 @@ pub(crate) fn frame(
         lut: lut.as_deref(),
         grade: grade.as_ref(),
         filter,
-        fonts: FontSet::of(&p.fonts()),
+        fonts: crate::font_set(&p.fonts()),
     };
     let sizes = Sizes {
         drawn: size,

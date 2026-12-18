@@ -2314,7 +2314,7 @@ impl VideoFrames {
     }
 
     pub(crate) fn with_output_lut(mut self, path: Option<&Path>) -> Result<Self> {
-        self.output_lut = path.map(vidcut_draw::screen::load_lut).transpose()?;
+        self.output_lut = path.map(crate::load_lut).transpose()?;
         Ok(self)
     }
 
@@ -3156,7 +3156,7 @@ impl VideoFrames {
         if let Some(lut) = self.input_luts.get(&stamp) {
             return Ok(lut.clone());
         }
-        let lut = vidcut_draw::screen::load_lut(path)?;
+        let lut = crate::load_lut(path)?;
         self.input_luts.insert(stamp, lut.clone());
         Ok(lut)
     }

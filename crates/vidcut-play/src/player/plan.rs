@@ -226,7 +226,7 @@ impl Plan {
     pub(crate) fn output_lut(&self) -> &Result<Option<vidcut_draw::screen::Lut>, String> {
         self.output_lut.get_or_init(|| {
             let path = self.head().output_lut.as_deref();
-            let lut = path.map(vidcut_draw::screen::load_lut).transpose();
+            let lut = path.map(crate::load_lut).transpose();
             lut.map_err(|e| e.to_string())
         })
     }
@@ -260,7 +260,7 @@ impl Plan {
             None => Pictures::Whole(Part::of(played.plan.clone()).into()),
         };
         Self {
-            fonts: FontSet::of(&played.plan.fonts),
+            fonts: crate::font_set(&played.plan.fonts),
             samples: played.plan.samples(),
             played,
             luts,

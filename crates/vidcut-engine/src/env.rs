@@ -9,7 +9,6 @@ use vidcut_base::{Error, Result};
 use vidcut_core::editor::GeneratedProxy;
 use vidcut_core::transcripts::Kept;
 use vidcut_core::{Env, ProbedMedia};
-use vidcut_draw::burn::FontSet;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Measured;
 use vidcut_play::export::audio::mixed;
@@ -1164,7 +1163,7 @@ impl Env for AvEnv {
         };
         let finish = Finish {
             filter: p.resize_filter(),
-            fonts: FontSet::of(&p.fonts()),
+            fonts: crate::font_set(&p.fonts()),
             ..Default::default()
         };
         rows.iter()

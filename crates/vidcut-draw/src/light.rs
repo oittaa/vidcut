@@ -84,13 +84,14 @@ fn level((m, a): (f32, f32)) -> LightLevel {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Span {
     pub input: Input,
+    pub stamp: (u64, i64),
     pub from: f64,
     pub to: f64,
     pub color_space: ColorSpace,
 }
 
 impl Span {
-    pub fn of(piece: &VideoPiece, fps: Rational) -> Option<Self> {
+    pub fn of(piece: &VideoPiece, fps: Rational, stamp: (u64, i64)) -> Option<Self> {
         let VideoPiece::Source {
             path,
             frames,
@@ -107,6 +108,7 @@ impl Span {
         if matches!(image, Some(Image::Still)) {
             return Some(Self {
                 input,
+                stamp,
                 from: f64::NEG_INFINITY,
                 to: f64::INFINITY,
                 color_space: *color_space,
@@ -116,6 +118,7 @@ impl Span {
         let (a, b) = (piece.position(0), piece.position(frames - 1));
         Some(Self {
             input,
+            stamp,
             from: clock.target(a.min(b)),
             to: clock.target(a.max(b) + 1),
             color_space: *color_space,
@@ -979,9 +982,8 @@ pub fn cache_in(dir: PathBuf) {
     let _ = CACHE.set(dir);
 }
 
-fn origin(input: &Input, space: ColorSpace) -> Origin {
+fn origin(input: &Input, (size, mtime): (u64, i64), space: ColorSpace) -> Origin {
     let path = input.path();
-    let (size, mtime) = vidcut_media::files::stamp(path).unwrap_or((0, 0));
     let origin = vidcut_project::fingerprint::origin(path, size, mtime);
     let origin = match input {
         Input::File { .. } => origin,
@@ -1072,7 +1074,7 @@ impl Lights {
         control: Option<&RenderControl>,
         progress: &mut dyn FnMut(f64),
     ) -> Result<Option<Arc<LightAnalysis>>> {
-        let origin = origin(&span.input, span.color_space);
+        let origin = origin(&span.input, span.stamp, span.color_space);
         let file = CACHE
             .get()
             .map(|d| d.join(format!("light-{}", origin.name)));
@@ -1104,13 +1106,13 @@ impl Lights {
     pub fn piece_level(
         &self,
         piece: &VideoPiece,
-        fps: Rational,
+        (fps, stamp): (Rational, (u64, i64)),
         measure_now: bool,
         decoder: Option<&vidcut_media::hw::GpuDecoder>,
         control: Option<&RenderControl>,
         progress: &mut dyn FnMut(f64),
     ) -> Result<Option<LightLevel>> {
-        let Some(span) = Span::of(piece, fps) else {
+        let Some(span) = Span::of(piece, fps, stamp) else {
             return Ok(None);
         };
         let a = self.analysis(&span, measure_now, decoder, control, progress)?;
@@ -1161,6 +1163,7 @@ mod tests {
                 rate: Rational::new(24, 1).unwrap(),
                 raw: None,
             },
+            (0, 0),
             ColorSpace::Tagged,
         );
         assert_eq!(&*o.name, "b4484e138e19524d2c01555ddf04af59-0-0-1-24-1");
