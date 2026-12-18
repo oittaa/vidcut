@@ -4,16 +4,21 @@ use vidcut_project::model::{CueId, MediaId, SheetId};
 use vidcut_project::when::{LocalTime, local_time};
 
 use eframe::egui::{self, Key, RichText};
-use serde_json::{Value, json};
+use serde_json::Value;
 use vidcut_commands::{
-    EditCommand, Envelope, Page, ProjectCommand, Request, SourceParams, TimelineRef, ViewerMode,
+    CacheDelete, ClipRef, ClipSet, CueRef, EditCommand, EditDeleteRange, Envelope, GuiPage,
+    MarkersAdd, MediaCommand, MediaMarksSet, OneOrMany, Page, PlayerStep, ProjectCommand,
+    ProjectOpen, ProjectSet, Request, SelectionSet, SourceParams, TimelineCommand, TimelineRef,
+    TimelineSet, ViewerMode, ViewerSet, WindowCommand,
 };
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{
-    ClipId, FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, Subject, TrackId,
-    TrackSlot,
+    ClipId, Edge, FindModel, MarkPart, Marker, PictureTool, Project, RenderCache, RenderRange,
+    Subject, TrackId, TrackSlot,
 };
+use vidcut_project::sound_sets::FadeEnd;
 use vidcut_project::time::{RangeEnd, RangeSpec, Rational, TimeSpec, format_timecode};
+use vidcut_settings::preferences::{EditingPatch, PreferencesPatch, ViewerPrefsPatch};
 use vidcut_settings::shortcuts::{Action, Panel};
 
 use super::shortcuts::Fired;
@@ -111,20 +116,6 @@ pub(crate) struct Workspace {
     pub(crate) dialogs: crate::dialogs::DialogsUi,
 }
 
-const ALONE: [&str; 11] = [
-    "edit.compound",
-    "edit.move",
-    "edit.nudge",
-    "edit.trim",
-    "edit.rate_stretch",
-    "edit.roll",
-    "edit.roll_to_playhead",
-    "edit.slip",
-    "edit.slide",
-    "edit.delete",
-    "edit.split",
-];
-
 const LEVELS: [(&str, Action, f64); 4] = [
     ("Increase Audio Level 1dB", Action::LouderBy1, 1.0),
     ("Decrease Audio Level 1dB", Action::QuieterBy1, -1.0),
@@ -163,32 +154,6 @@ fn layered(request: &mut Request) {
             commands.iter_mut().for_each(layered);
         }
         _ => {}
-    }
-}
-
-fn alone_json(method: &str, params: &mut Value) {
-    if ALONE.contains(&method) {
-        params["alone"] = Value::Bool(true);
-    } else if method == "apply"
-        && let Some(list) = params["commands"].as_array_mut()
-    {
-        for c in list {
-            let m = c["method"].as_str().unwrap_or_default().to_string();
-            alone_json(&m, &mut c["params"]);
-        }
-    }
-}
-
-fn layered_json(method: &str, params: &mut Value) {
-    if method == "edit.trim" {
-        params["layered"] = Value::Bool(true);
-    } else if method == "apply"
-        && let Some(list) = params["commands"].as_array_mut()
-    {
-        for c in list {
-            let m = c["method"].as_str().unwrap_or_default().to_string();
-            layered_json(&m, &mut c["params"]);
-        }
     }
 }
 
@@ -619,7 +584,10 @@ impl Workspace {
         if fired.pressed(Action::PinInspector)
             && (self.valid_pinned_clip(sheet_id).is_some() || !self.snap.selection.clips.is_empty())
         {
-            self.send("gui.inspector.pin", json!({}));
+            self.send_request(Request::Window(WindowCommand::GuiInspectorPin {
+                clip: None,
+                pinned: None,
+            }));
         }
     }
 
@@ -792,23 +760,12 @@ impl Workspace {
         }
     }
 
-    pub(super) fn send(&self, method: &str, params: Value) {
-        self.live.request(method, self.linked(method, params));
-    }
-
-    pub(super) fn linked(&self, method: &str, mut params: Value) -> Value {
-        if !self.linked_selection() {
-            alone_json(method, &mut params);
-        }
-        if self.layering() {
-            layered_json(method, &mut params);
-        }
-        params
-    }
-
     pub(super) fn show_timeline(&self) {
-        if self.snap.viewer != vidcut_commands::ViewerMode::Timeline {
-            self.send("viewer.set", json!({ "mode": "timeline" }));
+        if self.snap.viewer != ViewerMode::Timeline {
+            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                mode: Some(ViewerMode::Timeline),
+                ..Default::default()
+            })));
         }
     }
 
@@ -829,7 +786,12 @@ impl Workspace {
                     let item = egui::Button::new(label)
                         .shortcut_text(bindings.first(action).unwrap_or_default());
                     if ui.add(item).clicked() {
-                        self.send("clip.set", json!({ "clips": clips, "gain_by": by }));
+                        self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                            gain_by: Some(by),
+                            ..ClipSet::new(OneOrMany::Many(
+                                clips.iter().copied().map(ClipRef::Id).collect(),
+                            ))
+                        })));
                         ui.close();
                     }
                 }
@@ -1075,9 +1037,8 @@ impl Workspace {
 
     pub(super) fn close_up(&mut self, sheet_id: &SheetId) {
         let at = self.snap.timeline.position;
-        let ask = ("edit.close_up", json!({ "at": at }));
         let request = Request::Edit(EditCommand::EditCloseUp {
-            at: None,
+            at: Some(TimeSpec::Frames(at)),
             zoom: None,
             download: false,
         });
@@ -1087,9 +1048,9 @@ impl Workspace {
         match faces {
             true => {
                 let wanted = bridge::Model::Finder(Subject::Face, FindModel::Fast);
-                self.ask(vec![ask], wanted)
+                self.ask_request(vec![request], wanted);
             }
-            false => self.send(ask.0, ask.1),
+            false => self.send_request(request),
         }
     }
 
@@ -1131,10 +1092,11 @@ impl Workspace {
             PlayerId::Timeline => ViewerMode::Timeline,
             PlayerId::Source => self.snap.last_source,
         };
-        self.send(
-            "player.seek",
-            json!({ "at": frame.max(0), "viewer": viewer, "fast": fast }),
-        );
+        self.send_request(Request::Window(WindowCommand::PlayerSeek {
+            at: TimeSpec::Frames(frame.max(0)),
+            viewer: Some(viewer),
+            fast,
+        }));
     }
 
     fn notices(&mut self, ui: &mut egui::Ui) {
@@ -1218,7 +1180,9 @@ impl Workspace {
                 ui.menu_button("Open Recent", |ui| {
                     for p in self.dialogs.recent().to_vec() {
                         if ui.button(p.display().to_string()).clicked() {
-                            self.send("project.open", json!({ "path": p }));
+                            self.send_request(Request::Project(ProjectCommand::ProjectOpen(
+                                ProjectOpen::new(p),
+                            )));
                         }
                     }
                 });
@@ -1343,9 +1307,19 @@ impl Workspace {
                     ),
                     None => (undo, redo),
                 };
-                for (verb, label, action, method) in [
-                    ("Undo", undo, Action::Undo, "history.undo"),
-                    ("Redo", redo, Action::Redo, "history.redo"),
+                for (verb, label, action, request) in [
+                    (
+                        "Undo",
+                        undo,
+                        Action::Undo,
+                        Request::Project(ProjectCommand::HistoryUndo(Default::default())),
+                    ),
+                    (
+                        "Redo",
+                        redo,
+                        Action::Redo,
+                        Request::Project(ProjectCommand::HistoryRedo(Default::default())),
+                    ),
                 ] {
                     let text = match &label {
                         Some(l) => format!("{verb} {l}"),
@@ -1356,7 +1330,7 @@ impl Workspace {
                     if ui.add_enabled(label.is_some(), button).clicked()
                         && !self.timeline.step_stripes(action == Action::Redo)
                     {
-                        self.send(method, json!({}));
+                        self.send_request(request);
                     }
                 }
                 ui.add_enabled_ui(self.snap.project.is_some(), |ui| {
@@ -1418,7 +1392,7 @@ impl Workspace {
                     )
                     .clicked()
                 {
-                    self.send("edit.delete_gaps", json!({}));
+                    self.send_request(Request::Edit(EditCommand::EditDeleteGaps {}));
                 }
                 self.edit_multicam_menu(sheet_id, ui);
                 ui.menu_button("Edit Options", |ui| {
@@ -1427,16 +1401,30 @@ impl Workspace {
                         .checkbox(&mut on, "Decompose Compound Clips On Edit")
                         .clicked()
                     {
-                        let editing = json!({ "decompose_on_edit": on });
-                        self.send("preferences.set", json!({ "editing": editing }));
+                        self.send_request(Request::Project(ProjectCommand::PreferencesSet(
+                            PreferencesPatch {
+                                editing: Some(EditingPatch {
+                                    decompose_on_edit: Some(on),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            },
+                        )));
                     }
                     let mut on = self.snap.create_tracks_on_edit;
                     if ui
                         .checkbox(&mut on, "Automatically Create Tracks on Edit")
                         .clicked()
                     {
-                        let editing = json!({ "create_tracks_on_edit": on });
-                        self.send("preferences.set", json!({ "editing": editing }));
+                        self.send_request(Request::Project(ProjectCommand::PreferencesSet(
+                            PreferencesPatch {
+                                editing: Some(EditingPatch {
+                                    create_tracks_on_edit: Some(on),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            },
+                        )));
                     }
                 });
             });
@@ -1454,16 +1442,20 @@ impl Workspace {
                 let swap =
                     egui::Button::new("Swap Timeline and Source Viewer").shortcut_text(swap_key);
                 if ui.add_enabled(can_swap, swap).clicked() {
-                    self.send("viewer.swap", json!({}));
+                    self.send_request(Request::Window(WindowCommand::ViewerSwap {}));
                     ui.close();
                 }
                 let mut on = self.snap.audio_scrubbing;
                 if ui.checkbox(&mut on, "Audio Scrubbing").clicked() {
-                    self.send("player.audio_scrubbing", json!({ "on": on }));
+                    self.send_request(Request::Window(WindowCommand::PlayerAudioScrubbing {
+                        on: Some(on),
+                    }));
                 }
                 let mut post_roll = self.snap.playback_post_roll;
                 if ui.checkbox(&mut post_roll, "Playback Post-Roll").clicked() {
-                    self.send("player.post_roll", json!({ "on": post_roll }));
+                    self.send_request(Request::Window(WindowCommand::PlayerPostRoll {
+                        on: Some(post_roll),
+                    }));
                 }
                 if self.desk.page == Page::Edit {
                     self.timeline.follow_playhead_item(ui);
@@ -1478,7 +1470,7 @@ impl Workspace {
                         .add_enabled(layers && !self.active_tab_empty(), flatten)
                         .clicked()
                     {
-                        self.send("edit.flatten_layers", json!({}));
+                        self.send_request(Request::Edit(EditCommand::EditFlattenLayers {}));
                         ui.close();
                     }
                 }
@@ -1510,7 +1502,11 @@ impl Workspace {
                     let open = self.snap.project.is_some();
                     let item = egui::Button::new("Match Frame to Source Clip");
                     if ui.add_enabled(open, item).clicked() {
-                        self.send("viewer.match_frame", json!({ "inner": true }));
+                        self.send_request(Request::Window(WindowCommand::ViewerMatchFrame {
+                            clip: None,
+                            viewer: None,
+                            inner: true,
+                        }));
                         ui.close();
                     }
                 }
@@ -1581,7 +1577,15 @@ impl Workspace {
                 ui.menu_button("Show Flags", |ui| self.timeline.show_flags_menu(ui));
                 let mut on = self.snap.show_upscale;
                 if ui.checkbox(&mut on, "Show Upscale").clicked() {
-                    self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
+                    self.send_request(Request::Project(ProjectCommand::PreferencesSet(
+                        PreferencesPatch {
+                            viewer: Some(ViewerPrefsPatch {
+                                upscale: Some(on),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        },
+                    )));
                     ui.close();
                 }
                 let audio = matches!(self.desk.page, Page::Edit | Page::Audio);
@@ -1606,17 +1610,17 @@ impl Workspace {
     fn roll_menu(&mut self, ui: &mut egui::Ui) {
         let clips = &self.snap.selection.clips;
         let alone = self.desk.page == Page::Cut && !clips.is_empty();
-        for (label, edge) in [("Start to Playhead", "head"), ("End to Playhead", "tail")] {
+        for (label, edge) in [
+            ("Start to Playhead", Edge::Head),
+            ("End to Playhead", Edge::Tail),
+        ] {
             if ui.button(label).clicked() {
-                self.send(
-                    "edit.roll_to_playhead",
-                    json!({
-                        "edge": edge,
-                        "at": self.snap.timeline.position,
-                        "clips": clips,
-                        "alone": alone,
-                    }),
-                );
+                self.send_request(Request::Edit(EditCommand::EditRollToPlayhead {
+                    edge,
+                    at: TimeSpec::Frames(self.snap.timeline.position),
+                    clips: clips.iter().copied().map(ClipRef::Id).collect(),
+                    alone,
+                }));
                 ui.close();
             }
         }
@@ -1648,16 +1652,24 @@ impl Workspace {
             for m in [RenderCache::Off, RenderCache::Smart, RenderCache::User] {
                 if ui.selectable_label(mode == Some(m), m.title()).clicked() {
                     if mode != Some(m) {
-                        self.send("project.set", json!({ "render_cache": m }));
+                        self.send_request(Request::Project(ProjectCommand::ProjectSet(
+                            ProjectSet {
+                                render_cache: Some(m),
+                                ..Default::default()
+                            },
+                        )));
                     }
                     ui.close();
                 }
             }
         });
         ui.menu_button("Delete Render Cache", |ui| {
-            for (label, what) in [("All", "all"), ("Unused", "unused")] {
+            for (label, what) in [("All", CacheDelete::All), ("Unused", CacheDelete::Unused)] {
                 if ui.button(label).clicked() {
-                    self.send("cache.delete", json!({ "what": what }));
+                    self.send_request(Request::Project(ProjectCommand::CacheDelete {
+                        what,
+                        clips: None,
+                    }));
                     ui.close();
                 }
             }
@@ -1666,7 +1678,12 @@ impl Workspace {
                 .add_enabled(!clips.is_empty(), egui::Button::new("Selected Clips"))
                 .clicked()
             {
-                self.send("cache.delete", json!({ "what": "clips", "clips": clips }));
+                self.send_request(Request::Project(ProjectCommand::CacheDelete {
+                    what: CacheDelete::Clips,
+                    clips: Some(OneOrMany::Many(
+                        clips.iter().copied().map(ClipRef::Id).collect(),
+                    )),
+                }));
                 ui.close();
             }
         });
@@ -1720,7 +1737,9 @@ impl Workspace {
                         ] {
                             let on = ws.desk.page == page;
                             if ui.selectable_label(on, text).clicked() && !on {
-                                ws.send("gui.page", json!({ "page": page }));
+                                ws.send_request(Request::Window(WindowCommand::GuiPage(
+                                    GuiPage::new(page),
+                                )));
                             }
                         }
                     })
@@ -2013,12 +2032,16 @@ impl Workspace {
                 self.paste_clips(true);
             }
             if fired.pressed(Action::MatchFrame) {
-                self.send("viewer.match_frame", json!({}));
+                self.send_request(Request::Window(WindowCommand::ViewerMatchFrame {
+                    clip: None,
+                    viewer: None,
+                    inner: false,
+                }));
             }
             if fired.pressed(Action::SwapTimelineSource)
                 && self.snap.loaded_source_timeline().is_some()
             {
-                self.send("viewer.swap", json!({}));
+                self.send_request(Request::Window(WindowCommand::ViewerSwap {}));
             }
         }
         self.multicam_keys(sheet_id, fired);
@@ -2030,16 +2053,20 @@ impl Workspace {
             self.dynamic_keys(sheet_id, fired);
         }
         if fired.pressed(Action::PlayOrStop) && !dynamic {
-            self.send("player.toggle", json!({}));
+            self.send_request(Request::Window(WindowCommand::PlayerToggle {
+                viewer: None,
+            }));
         }
         if fired.pressed(Action::AudioScrubbing) {
-            self.send("player.audio_scrubbing", json!({}));
+            self.send_request(Request::Window(WindowCommand::PlayerAudioScrubbing {
+                on: None,
+            }));
         }
         if fired.pressed(Action::Loop) {
-            self.send("player.loop", json!({}));
+            self.send_request(Request::Window(WindowCommand::PlayerLoop { on: None }));
         }
         if fired.struck(Action::Stop) && !trimming {
-            self.send("player.pause", json!({}));
+            self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
         }
         let shuttle_ramp = !trimming && self.snap.shuttle_ramp;
         let shuttle_speed = if trimming {
@@ -2059,14 +2086,35 @@ impl Workspace {
             match jkl {
                 Jkl::Play(dir) => {
                     let speed = crate::timeline::tools::faster(player.speed, dir, shuttle_step);
-                    self.send("player.play", json!({ "speed": speed }));
+                    self.send_request(Request::Window(WindowCommand::PlayerPlay {
+                        speed: Some(speed),
+                        viewer: None,
+                        smooth: false,
+                    }));
                 }
                 Jkl::Ramp(speed) => {
-                    self.send("player.play", json!({ "speed": speed, "smooth": true }));
+                    self.send_request(Request::Window(WindowCommand::PlayerPlay {
+                        speed: Some(speed),
+                        viewer: None,
+                        smooth: true,
+                    }));
                 }
-                Jkl::Step(dir) => self.send("player.step", json!({ "frames": dir as i64 })),
-                Jkl::Slow(speed) => self.send("player.play", json!({ "speed": speed })),
-                Jkl::Stop => self.send("player.pause", json!({})),
+                Jkl::Step(dir) => {
+                    self.send_request(Request::Window(WindowCommand::PlayerStep(PlayerStep {
+                        frames: dir as i64,
+                        viewer: None,
+                    })))
+                }
+                Jkl::Slow(speed) => {
+                    self.send_request(Request::Window(WindowCommand::PlayerPlay {
+                        speed: Some(speed),
+                        viewer: None,
+                        smooth: false,
+                    }));
+                }
+                Jkl::Stop => {
+                    self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
+                }
             }
         }
         self.viewer.repaint_for_jkl(ctx, input.time);
@@ -2077,7 +2125,10 @@ impl Workspace {
             (Action::SecondForward, fps),
         ] {
             if fired.pressed(action) {
-                self.send("player.step", json!({ "frames": frames }));
+                self.send_request(Request::Window(WindowCommand::PlayerStep(PlayerStep {
+                    frames,
+                    viewer: None,
+                })));
             }
         }
         if fired.pressed(Action::TimelineStart) {
@@ -2190,7 +2241,10 @@ impl Workspace {
             } else {
                 ViewerMode::Timeline
             };
-            self.send("viewer.set", json!({ "mode": mode }));
+            self.send_request(Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                mode: Some(mode),
+                ..Default::default()
+            })));
         }
         if fired.pressed(Action::SourceTimeline) && self.desk.page == Page::Edit {
             self.toggle_source_timeline_view();
@@ -2321,15 +2375,18 @@ impl Workspace {
             && (media.is_some() || !self.active_tab_empty())
         {
             let existing = markers.iter().find(|k| k.at == at).map(|k| k.id);
-            let mut add = json!({ "at": at });
-            if let Some(media) = media {
-                add["media"] = json!(media);
-            }
             match (delete_marker, existing, self.project_shared()) {
-                (true, Some(id), _) => self.send("markers.remove", json!({ "marker": id })),
+                (true, Some(marker), _) => {
+                    self.send_request(Request::Timeline(TimelineCommand::MarkersRemove { marker }));
+                }
                 (true, None, _) => {}
                 (false, Some(id), Some(p)) => self.timeline.open_marker(id, &p, sheet_id),
-                (false, _, _) => self.send("markers.add", add),
+                (false, _, _) => {
+                    self.send_request(Request::Timeline(TimelineCommand::MarkersAdd(MarkersAdd {
+                        media,
+                        ..MarkersAdd::new(TimeSpec::Frames(at))
+                    })));
+                }
             }
         }
         self.flag_keys(sheet_id, fired);
@@ -2350,28 +2407,53 @@ impl Workspace {
                 .project()
                 .and_then(|p| p.clip(sheet_id, self.snap.selection.clips[0]))
                 .is_none_or(|c| c.enabled);
-            self.send(
-                "clip.set",
-                json!({ "clips": self.snap.selection.clips, "enabled": !enabled }),
-            );
+            self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                enabled: Some(!enabled),
+                ..ClipSet::new(OneOrMany::Many(
+                    self.snap
+                        .selection
+                        .clips
+                        .iter()
+                        .copied()
+                        .map(ClipRef::Id)
+                        .collect(),
+                ))
+            })));
         }
         for (action, fade) in [
-            (Action::FadeInToPlayhead, "in"),
-            (Action::FadeOutToPlayhead, "out"),
+            (Action::FadeInToPlayhead, FadeEnd::In),
+            (Action::FadeOutToPlayhead, FadeEnd::Out),
         ] {
             if fired.pressed(action) && !self.snap.selection.clips.is_empty() {
-                self.send(
-                    "clip.fade_to_playhead",
-                    json!({ "clips": self.snap.selection.clips, "fade": fade }),
-                );
+                self.send_request(Request::Edit(EditCommand::ClipFadeToPlayhead {
+                    clips: OneOrMany::Many(
+                        self.snap
+                            .selection
+                            .clips
+                            .iter()
+                            .copied()
+                            .map(ClipRef::Id)
+                            .collect(),
+                    ),
+                    fade,
+                    at: None,
+                }));
             }
         }
         for (_, action, by) in LEVELS {
             if fired.pressed(action) && !self.snap.selection.clips.is_empty() {
-                self.send(
-                    "clip.set",
-                    json!({ "clips": self.snap.selection.clips, "gain_by": by }),
-                );
+                self.send_request(Request::Edit(EditCommand::ClipSet(ClipSet {
+                    gain_by: Some(by),
+                    ..ClipSet::new(OneOrMany::Many(
+                        self.snap
+                            .selection
+                            .clips
+                            .iter()
+                            .copied()
+                            .map(ClipRef::Id)
+                            .collect(),
+                    ))
+                })));
             }
         }
         if fired.pressed(Action::VoiceIsolation) {
@@ -2406,7 +2488,12 @@ impl Workspace {
                     .collect(),
                 _ => Vec::new(),
             };
-            self.send("selection.set", json!({ "media": media }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    media: Some(OneOrMany::Many(media)),
+                    ..Default::default()
+                },
+            )));
         } else if all || nothing {
             let (clips, cues): (Vec<ClipId>, Vec<CueId>) = match self.project() {
                 Some(p) if all => (
@@ -2419,10 +2506,16 @@ impl Workspace {
                 ),
                 _ => (Vec::new(), Vec::new()),
             };
-            self.send(
-                "selection.set",
-                json!({ "clips": clips, "cues": cues, "ranges": [] }),
-            );
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    clips: Some(OneOrMany::Many(
+                        clips.into_iter().map(ClipRef::Id).collect(),
+                    )),
+                    cues: Some(OneOrMany::Many(cues.into_iter().map(CueRef::Id).collect())),
+                    ranges: Some(Vec::new()),
+                    ..Default::default()
+                },
+            )));
         }
         if fired.pressed(Action::SelectAtPlayhead) {
             let at = self.snap.timeline.position;
@@ -2435,7 +2528,14 @@ impl Workspace {
                         .collect()
                 })
                 .unwrap_or_default();
-            self.send("selection.set", json!({ "clips": clips }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    clips: Some(OneOrMany::Many(
+                        clips.into_iter().map(ClipRef::Id).collect(),
+                    )),
+                    ..Default::default()
+                },
+            )));
         }
         if fired.pressed(Action::SelectClipAtPlayhead) {
             let at = self.snap.timeline.position;
@@ -2445,7 +2545,14 @@ impl Workspace {
                     .find_map(|t| t.clip_at(at).map(|i| t.clips[i].id))
             });
             let clips: Vec<ClipId> = clip.into_iter().collect();
-            self.send("selection.set", json!({ "clips": clips }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    clips: Some(OneOrMany::Many(
+                        clips.into_iter().map(ClipRef::Id).collect(),
+                    )),
+                    ..Default::default()
+                },
+            )));
         }
         let steps = [
             (Action::SelectPrevious, Toward::Previous),
@@ -2469,7 +2576,13 @@ impl Workspace {
                 clip_beside(p, sheet_id, &chosen, at, toward, across, linked)
             });
             if let Some(clip) = clip {
-                self.send("selection.set", json!({ "clips": [clip], "cues": [] }));
+                self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                    SelectionSet {
+                        clips: Some(OneOrMany::One(ClipRef::Id(clip))),
+                        cues: Some(OneOrMany::Many(Vec::new())),
+                        ..Default::default()
+                    },
+                )));
             }
         }
 
@@ -2622,18 +2735,40 @@ impl Workspace {
         if !self.splits_marks() {
             return;
         }
-        let key = if is_in { "in" } else { "out" };
         let value = if is_in { frame } else { frame + 1 };
         match media {
             Some(m) => {
                 let frames = self.clip_frames(m);
-                self.send(
-                    "media.marks.set",
-                    json!({ "media": m, "part": part, key: value.clamp(0, frames) }),
-                );
+                let spec = Some(TimeSpec::Frames(value.clamp(0, frames)));
+                let (mark_in, out) = if is_in { (spec, None) } else { (None, spec) };
+                self.send_request(Request::Media(MediaCommand::MediaMarksSet(MediaMarksSet {
+                    media: Some(m),
+                    part: Some(part),
+                    mark_in,
+                    out,
+                    ..Default::default()
+                })));
             }
             None if self.active_tab_empty() => {}
-            None => self.marks_set(json!({ "part": part, key: value })),
+            None => {
+                let spec = Some(TimeSpec::Frames(value));
+                let (mark_in, out) = if is_in { (spec, None) } else { (None, spec) };
+                let set = Request::Timeline(TimelineCommand::MarksSet {
+                    part: Some(part),
+                    mark_in,
+                    out,
+                    duration: None,
+                });
+                if self.render_mode() == RenderRange::InOut {
+                    self.send_request(set);
+                } else {
+                    let render = Request::Timeline(TimelineCommand::TimelineSet(TimelineSet {
+                        render: Some(RenderRange::InOut),
+                        ..Default::default()
+                    }));
+                    self.send_requests(vec![set, render], None);
+                }
+            }
         }
     }
 
@@ -2642,9 +2777,18 @@ impl Workspace {
             return;
         }
         match self.mark_target().0 {
-            Some(media) => self.send("media.marks.clear", json!({ "media": media, "part": part })),
+            Some(media) => {
+                self.send_request(Request::Media(MediaCommand::MediaMarksClear {
+                    media: Some(media),
+                    compound: None,
+                    timeline: None,
+                    part: Some(part),
+                }));
+            }
             None if self.active_tab_empty() => {}
-            None => self.send("marks.clear", json!({ "part": part })),
+            None => self.send_request(Request::Timeline(TimelineCommand::MarksClear {
+                part: Some(part),
+            })),
         }
     }
 
@@ -2724,22 +2868,22 @@ impl Workspace {
         }
         let edit = self.desk.page == Page::Edit;
         if !self.snap.selection.ranges.is_empty() {
-            let specs: Vec<String> = self
+            let ranges = self
                 .snap
                 .selection
                 .ranges
                 .iter()
-                .map(|r| format!("{}f..{}f", r.start, r.end))
+                .map(|r| RangeSpec {
+                    start: TimeSpec::Frames(r.start),
+                    end: RangeEnd::At(TimeSpec::Frames(r.end)),
+                })
                 .collect();
-            self.send(
-                "edit.delete_ranges",
-                json!({
-                    "ranges": specs,
-                    "lift": lift || (gap && edit),
-                    "across": edit,
-                    "auto_select": edit,
-                }),
-            );
+            self.send_request(Request::Edit(EditCommand::EditDeleteRanges {
+                ranges,
+                lift: lift || (gap && edit),
+                across: edit,
+                auto_select: edit,
+            }));
             return;
         }
         let leaves = lift || (gap && edit);
@@ -2751,15 +2895,18 @@ impl Workspace {
         if let (Some(a), Some(b)) = (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out)
             && a < p.end(sheet_id)
         {
-            self.send(
-                "edit.delete_range",
-                json!({
-                    "range": format!("{a}f..{b}f"),
-                    "lift": lift,
-                    "across": edit,
-                    "auto_select": edit,
-                }),
-            );
+            self.send_request(Request::Edit(EditCommand::EditDeleteRange(
+                EditDeleteRange {
+                    range: RangeSpec {
+                        start: TimeSpec::Frames(a),
+                        end: RangeEnd::At(TimeSpec::Frames(b)),
+                    },
+                    lift,
+                    across: edit,
+                    auto_select: edit,
+                    track: None,
+                },
+            )));
         } else {
             self.delete_selected(sheet_id, lift, edit);
         }

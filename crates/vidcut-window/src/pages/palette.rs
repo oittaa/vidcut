@@ -1,15 +1,19 @@
 use std::collections::VecDeque;
 use std::path::Path;
-use vidcut_commands::GuiPanel;
-use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Key, Modifiers, RichText, text::LayoutJob};
-use serde_json::{Value, json};
+use serde_json::Value;
 use vidcut_commands::{
-    ClipView, OfflineCompare, Page, Request, ScrollbarMode, TimecodeDisplay, ViewerBackground,
-    WaveformStyle,
+    ClipView, EditCommand, GuiPage, GuiPanel, GuiShow, OfflineCompare, OneOrMany, Page, PlayerStep,
+    ProjectCommand, Request, ScrollbarMode, TimecodeDisplay, TimelineCommand, TimelineOptions,
+    TimelineRef, ViewerBackground, ViewerMode, ViewerSet, WaveformStyle, WindowCommand,
 };
-use vidcut_settings::preferences::ShuttleAudio;
+use vidcut_project::model::SheetId;
+use vidcut_project::time::{Keyword, TimeSpec};
+use vidcut_settings::preferences::{
+    AppearancePatch, ColorPrefsPatch, EditingPatch, GpuPatch, PlayerPatch, PreferencesPatch,
+    ShuttleAudio, ThumbnailsPatch, ViewerPrefsPatch,
+};
 use vidcut_settings::shortcuts::{Action, Keys, Panel, SHORTCUTS};
 
 use crate::bridge;
@@ -129,24 +133,21 @@ enum EntryKind {
     Action {
         action: Action,
         shortcut: String,
-        cli: Option<(&'static str, Value)>,
+        cli: Option<Request>,
     },
     Toggle {
         value: bool,
-        method: &'static str,
-        params: Value,
+        request: Request,
     },
     Cycle {
         current: String,
-        options: Vec<(String, Value)>,
-        method: &'static str,
+        options: Vec<(String, Request)>,
     },
     Picker {
         picker: SubPicker,
     },
     Command {
-        method: &'static str,
-        params: Value,
+        request: Request,
         active: bool,
     },
 }
@@ -211,10 +212,17 @@ pub(super) fn fuzzy_score(query: &str, haystack: &str) -> Option<(i32, Vec<usize
     }
 }
 
-pub(super) fn format_cli_command(project: Option<&Path>, method: &str, params: &Value) -> String {
-    let projectless =
-        Request::from_parts(method, Some(params.clone())).is_ok_and(|r| r.is_projectless());
-    vidcut_command(if projectless { None } else { project }, method, params)
+pub(super) fn format_cli_command(project: Option<&Path>, request: &Request) -> String {
+    let method = request.method();
+    let mut params = serde_json::to_value(request)
+        .ok()
+        .and_then(|mut v| v.as_object_mut().and_then(|o| o.remove("params")))
+        .unwrap_or_else(|| Value::Object(Default::default()));
+    if let Some(obj) = params.as_object_mut() {
+        obj.retain(|_, v| !v.is_null());
+    }
+    let project = (!request.is_projectless()).then_some(project).flatten();
+    vidcut_command(project, &method, &params)
 }
 
 fn split_query(raw: &str, current: PaletteFilter) -> (PaletteFilter, &str) {
@@ -265,25 +273,56 @@ fn highlighted_label(
     job
 }
 
-fn action_cli(action: Action) -> Option<(&'static str, Value)> {
+fn action_cli(action: Action) -> Option<Request> {
     Some(match action {
-        Action::PlayOrStop => ("player.toggle", json!({})),
-        Action::Stop => ("player.pause", json!({})),
-        Action::FrameBack => ("player.step", json!({ "frames": -1 })),
-        Action::FrameForward => ("player.step", json!({ "frames": 1 })),
-        Action::TimelineStart => ("player.seek", json!({ "at": "start" })),
-        Action::AudioScrubbing => ("player.audio_scrubbing", json!({})),
-        Action::Loop => ("player.loop", json!({})),
-        Action::MarkIn => ("marks.set", json!({ "in": "playhead" })),
-        Action::MarkOut => ("marks.set", json!({ "out": "playhead" })),
-        Action::ClearMarks => ("marks.clear", json!({})),
-        Action::Split => ("edit.split", json!({ "at": "playhead" })),
-        Action::Undo => ("history.undo", json!({})),
-        Action::Redo => ("history.redo", json!({})),
-        Action::PinInspector => ("gui.inspector.pin", json!({})),
-        Action::Preferences => ("gui.show", json!({ "panel": "preferences" })),
-        Action::Help => ("gui.show", json!({ "panel": "help" })),
-        Action::CommandPalette => ("gui.show", json!({ "panel": "command_palette" })),
+        Action::PlayOrStop => Request::Window(WindowCommand::PlayerToggle { viewer: None }),
+        Action::Stop => Request::Window(WindowCommand::PlayerPause { viewer: None }),
+        Action::FrameBack => Request::Window(WindowCommand::PlayerStep(PlayerStep {
+            frames: -1,
+            viewer: None,
+        })),
+        Action::FrameForward => Request::Window(WindowCommand::PlayerStep(PlayerStep {
+            frames: 1,
+            viewer: None,
+        })),
+        Action::TimelineStart => Request::Window(WindowCommand::PlayerSeek {
+            at: TimeSpec::Keyword(Keyword::Start),
+            viewer: None,
+            fast: false,
+        }),
+        Action::AudioScrubbing => Request::Window(WindowCommand::PlayerAudioScrubbing { on: None }),
+        Action::Loop => Request::Window(WindowCommand::PlayerLoop { on: None }),
+        Action::MarkIn => Request::Timeline(TimelineCommand::MarksSet {
+            part: None,
+            mark_in: Some(TimeSpec::Keyword(Keyword::Playhead)),
+            out: None,
+            duration: None,
+        }),
+        Action::MarkOut => Request::Timeline(TimelineCommand::MarksSet {
+            part: None,
+            mark_in: None,
+            out: Some(TimeSpec::Keyword(Keyword::Playhead)),
+            duration: None,
+        }),
+        Action::ClearMarks => Request::Timeline(TimelineCommand::MarksClear { part: None }),
+        Action::Split => Request::Edit(EditCommand::EditSplit {
+            at: OneOrMany::One(TimeSpec::Keyword(Keyword::Playhead)),
+            clips: Vec::new(),
+            alone: false,
+        }),
+        Action::Undo => Request::Project(ProjectCommand::HistoryUndo(Default::default())),
+        Action::Redo => Request::Project(ProjectCommand::HistoryRedo(Default::default())),
+        Action::PinInspector => Request::Window(WindowCommand::GuiInspectorPin {
+            clip: None,
+            pinned: None,
+        }),
+        Action::Preferences => {
+            Request::Window(WindowCommand::GuiShow(GuiShow::new(GuiPanel::Preferences)))
+        }
+        Action::Help => Request::Window(WindowCommand::GuiShow(GuiShow::new(GuiPanel::Help))),
+        Action::CommandPalette => Request::Window(WindowCommand::GuiShow(GuiShow::new(
+            GuiPanel::CommandPalette,
+        ))),
         _ => return None,
     })
 }
@@ -338,8 +377,11 @@ impl Workspace {
             .filter(|t| t.error.is_none())
             .map(|t| (t.name, t.title))
             .collect();
-        self.pages.palette.prefs_ask =
-            Some(Ask::send(&self.live, ctx, "preferences.get", json!({})));
+        self.pages.palette.prefs_ask = Some(Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Project(ProjectCommand::PreferencesGet {}),
+        ));
     }
 
     fn action_available(&self, sheet_id: &SheetId, action: Action) -> bool {
@@ -416,255 +458,320 @@ impl Workspace {
     fn push_settings_entries(&self, sheet_id: &SheetId, out: &mut Vec<PaletteEntry>) {
         let tl = self.timeline.options();
         let prefs = self.pages.palette.prefs_state.as_ref();
-        let toggles: Vec<(&str, &str, bool, &str, Value, bool)> = vec![
+        let timeline_toggle = |set: fn(&mut TimelineOptions, bool), v: bool| {
+            let mut options = TimelineOptions::default();
+            set(&mut options, v);
+            Request::Window(WindowCommand::GuiTimeline {
+                options,
+                track_heights: Default::default(),
+            })
+        };
+        let pref_toggle =
+            |patch: PreferencesPatch| Request::Project(ProjectCommand::PreferencesSet(patch));
+        let pinned = self.valid_pinned_clip(sheet_id).is_some();
+        let toggles: Vec<(&str, &str, bool, Request, bool)> = vec![
             (
                 "set:layout_locked",
                 "Lock Workspace Layout",
                 self.pages.layout_locked,
-                "gui.layout.lock",
-                json!({ "locked": !self.pages.layout_locked }),
+                Request::Window(WindowCommand::GuiLayoutLock {
+                    locked: Some(!self.pages.layout_locked),
+                }),
                 true,
             ),
-            {
-                let pinned = self.valid_pinned_clip(sheet_id).is_some();
-                (
-                    "set:pin_inspector",
-                    "Pin Inspector",
-                    pinned,
-                    "gui.inspector.pin",
-                    json!({ "pinned": !pinned }),
-                    self.project().is_some() && (pinned || !self.snap.selection.clips.is_empty()),
-                )
-            },
+            (
+                "set:pin_inspector",
+                "Pin Inspector",
+                pinned,
+                Request::Window(WindowCommand::GuiInspectorPin {
+                    clip: None,
+                    pinned: Some(!pinned),
+                }),
+                self.project().is_some() && (pinned || !self.snap.selection.clips.is_empty()),
+            ),
             (
                 "set:snap",
                 "Timeline Snap",
                 tl.snapping,
-                "gui.timeline",
-                json!({ "snap": !tl.snapping }),
+                timeline_toggle(|o, v| o.snap = Some(v), !tl.snapping),
                 true,
             ),
             (
                 "set:linked",
                 "Linked Selection",
                 tl.linked_selection,
-                "gui.timeline",
-                json!({ "linked_selection": !tl.linked_selection }),
+                timeline_toggle(|o, v| o.linked_selection = Some(v), !tl.linked_selection),
                 true,
             ),
             (
                 "set:waveforms",
                 "Show Waveforms",
                 tl.waveforms,
-                "gui.timeline",
-                json!({ "waveforms": !tl.waveforms }),
+                timeline_toggle(|o, v| o.waveforms = Some(v), !tl.waveforms),
                 true,
             ),
             (
                 "set:non_rectified",
                 "Non-Rectified Waveforms",
                 tl.non_rectified,
-                "gui.timeline",
-                json!({ "non_rectified": !tl.non_rectified }),
+                timeline_toggle(|o, v| o.non_rectified = Some(v), !tl.non_rectified),
                 true,
             ),
             (
                 "set:full_waveforms",
                 "Full Waveforms",
                 tl.full_waveforms,
-                "gui.timeline",
-                json!({ "full_waveforms": !tl.full_waveforms }),
+                timeline_toggle(|o, v| o.full_waveforms = Some(v), !tl.full_waveforms),
                 true,
             ),
             (
                 "set:waveform_borders",
                 "Waveform Borders",
                 tl.waveform_borders,
-                "gui.timeline",
-                json!({ "waveform_borders": !tl.waveform_borders }),
+                timeline_toggle(|o, v| o.waveform_borders = Some(v), !tl.waveform_borders),
                 true,
             ),
             (
                 "set:layered",
                 "Layered Audio",
                 tl.layered,
-                "gui.timeline",
-                json!({ "layered": !tl.layered }),
+                timeline_toggle(|o, v| o.layered = Some(v), !tl.layered),
                 true,
             ),
             (
                 "set:preview_marks",
                 "Show Preview Marks",
                 tl.preview_marks,
-                "gui.timeline",
-                json!({ "preview_marks": !tl.preview_marks }),
+                timeline_toggle(|o, v| o.preview_marks = Some(v), !tl.preview_marks),
                 true,
             ),
             (
                 "set:follow_playhead",
                 "Selection Follows Playhead",
                 tl.selection_follows_playhead,
-                "gui.timeline",
-                json!({ "selection_follows_playhead": !tl.selection_follows_playhead }),
+                timeline_toggle(
+                    |o, v| o.selection_follows_playhead = Some(v),
+                    !tl.selection_follows_playhead,
+                ),
                 true,
             ),
             (
                 "set:exclusive_solo",
                 "Exclusive Solo",
                 tl.exclusive_solo,
-                "gui.timeline",
-                json!({ "exclusive_solo": !tl.exclusive_solo }),
+                timeline_toggle(|o, v| o.exclusive_solo = Some(v), !tl.exclusive_solo),
                 true,
             ),
             (
                 "set:min_subs",
                 "Minimize Subtitle Tracks",
                 tl.minimize_subtitles,
-                "gui.timeline",
-                json!({ "minimize_subtitles": !tl.minimize_subtitles }),
+                timeline_toggle(
+                    |o, v| o.minimize_subtitles = Some(v),
+                    !tl.minimize_subtitles,
+                ),
                 true,
             ),
             (
                 "set:audio_scrub",
                 "Audio Scrubbing",
                 self.snap.audio_scrubbing,
-                "player.audio_scrubbing",
-                json!({ "on": !self.snap.audio_scrubbing }),
+                Request::Window(WindowCommand::PlayerAudioScrubbing {
+                    on: Some(!self.snap.audio_scrubbing),
+                }),
                 self.project().is_some(),
             ),
             (
                 "set:loop",
                 "Loop Playback",
                 self.snap.looping,
-                "player.loop",
-                json!({ "on": !self.snap.looping }),
+                Request::Window(WindowCommand::PlayerLoop {
+                    on: Some(!self.snap.looping),
+                }),
                 self.project().is_some(),
             ),
             (
                 "set:post_roll",
                 "Playback Post-Roll",
                 self.snap.playback_post_roll,
-                "player.post_roll",
-                json!({ "on": !self.snap.playback_post_roll }),
+                Request::Window(WindowCommand::PlayerPostRoll {
+                    on: Some(!self.snap.playback_post_roll),
+                }),
                 self.project().is_some(),
             ),
             (
                 "set:fast_review",
                 "Fast Review",
                 self.snap.fast_review,
-                "player.fast_review",
-                json!({ "on": !self.snap.fast_review }),
+                Request::Window(WindowCommand::PlayerFastReview {
+                    on: Some(!self.snap.fast_review),
+                }),
                 self.project().is_some(),
             ),
             (
                 "set:shuttle_ramp",
                 "Shuttle Ramp Speed",
                 self.snap.shuttle_ramp,
-                "preferences.set",
-                json!({ "player": { "shuttle_ramp": !self.snap.shuttle_ramp } }),
+                pref_toggle(PreferencesPatch {
+                    player: Some(PlayerPatch {
+                        shuttle_ramp: Some(!self.snap.shuttle_ramp),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:gpu_accel",
                 "GPU Acceleration",
                 pref_bool(prefs, "gpu", "acceleration", true),
-                "preferences.set",
-                json!({ "gpu": { "acceleration": !pref_bool(prefs, "gpu", "acceleration", true) } }),
+                pref_toggle(PreferencesPatch {
+                    gpu: Some(GpuPatch {
+                        acceleration: Some(!pref_bool(prefs, "gpu", "acceleration", true)),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:gpu_dec",
                 "GPU Hardware Decoding",
                 pref_bool(prefs, "gpu", "decoding", true),
-                "preferences.set",
-                json!({ "gpu": { "decoding": !pref_bool(prefs, "gpu", "decoding", true) } }),
+                pref_toggle(PreferencesPatch {
+                    gpu: Some(GpuPatch {
+                        decoding: Some(!pref_bool(prefs, "gpu", "decoding", true)),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:thumb_cache",
                 "Thumbnail Disk Cache",
                 pref_bool(prefs, "thumbnails", "disk_cache", true),
-                "preferences.set",
-                json!({ "thumbnails": { "disk_cache": !pref_bool(prefs, "thumbnails", "disk_cache", true) } }),
+                pref_toggle(PreferencesPatch {
+                    thumbnails: Some(ThumbnailsPatch {
+                        disk_cache: Some(!pref_bool(prefs, "thumbnails", "disk_cache", true)),
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:upscale",
                 "Upscale Viewer Preview",
                 self.snap.show_upscale,
-                "preferences.set",
-                json!({ "viewer": { "upscale": !self.snap.show_upscale } }),
+                pref_toggle(PreferencesPatch {
+                    viewer: Some(ViewerPrefsPatch {
+                        upscale: Some(!self.snap.show_upscale),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:decompose",
                 "Decompose Compounds on Edit",
                 self.snap.decompose_on_edit,
-                "preferences.set",
-                json!({ "editing": { "decompose_on_edit": !self.snap.decompose_on_edit } }),
+                pref_toggle(PreferencesPatch {
+                    editing: Some(EditingPatch {
+                        decompose_on_edit: Some(!self.snap.decompose_on_edit),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:create_tracks",
                 "Create Tracks on Edit",
                 self.snap.create_tracks_on_edit,
-                "preferences.set",
-                json!({ "editing": { "create_tracks_on_edit": !self.snap.create_tracks_on_edit } }),
+                pref_toggle(PreferencesPatch {
+                    editing: Some(EditingPatch {
+                        create_tracks_on_edit: Some(!self.snap.create_tracks_on_edit),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:shadow",
                 "Show Playhead Shadow",
                 self.snap.show_playhead_shadow,
-                "preferences.set",
-                json!({ "editing": { "show_playhead_shadow": !self.snap.show_playhead_shadow } }),
+                pref_toggle(PreferencesPatch {
+                    editing: Some(EditingPatch {
+                        show_playhead_shadow: Some(!self.snap.show_playhead_shadow),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:single_trim",
                 "Single Viewer Trim Editor",
                 self.snap.trim_editor_single_viewer,
-                "preferences.set",
-                json!({ "editing": { "trim_editor_single_viewer": !self.snap.trim_editor_single_viewer } }),
+                pref_toggle(PreferencesPatch {
+                    editing: Some(EditingPatch {
+                        trim_editor_single_viewer: Some(!self.snap.trim_editor_single_viewer),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:in_out_paste",
                 "Prioritize In/Out Paste",
                 self.snap.prioritize_in_out_paste,
-                "preferences.set",
-                json!({ "editing": { "prioritize_in_out_paste": !self.snap.prioritize_in_out_paste } }),
+                pref_toggle(PreferencesPatch {
+                    editing: Some(EditingPatch {
+                        prioritize_in_out_paste: Some(!self.snap.prioritize_in_out_paste),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:color_thumbs",
                 "Show Color Thumbnails",
                 self.snap.show_thumbnails,
-                "preferences.set",
-                json!({ "color": { "show_thumbnails": !self.snap.show_thumbnails } }),
+                pref_toggle(PreferencesPatch {
+                    color: Some(ColorPrefsPatch {
+                        show_thumbnails: Some(!self.snap.show_thumbnails),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
             (
                 "set:no_thumb_refresh",
                 "Disable Color Thumb Refresh",
                 self.snap.disable_thumbnail_refresh,
-                "preferences.set",
-                json!({ "color": { "disable_thumbnail_refresh": !self.snap.disable_thumbnail_refresh } }),
+                pref_toggle(PreferencesPatch {
+                    color: Some(ColorPrefsPatch {
+                        disable_thumbnail_refresh: Some(!self.snap.disable_thumbnail_refresh),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
                 true,
             ),
         ];
-        for (key, label, value, method, params, available) in toggles {
+        for (key, label, value, request, available) in toggles {
             out.push(PaletteEntry {
                 key: key.into(),
                 label: label.into(),
                 category: "Settings",
                 filter: PaletteFilter::Settings,
                 available,
-                kind: EntryKind::Toggle {
-                    value,
-                    method,
-                    params,
-                },
+                kind: EntryKind::Toggle { value, request },
             });
         }
         out.push(PaletteEntry {
@@ -680,11 +787,16 @@ impl Workspace {
                     .map(|m| {
                         (
                             shuttle_audio_label(m).to_string(),
-                            json!({ "player": { "shuttle_audio": m } }),
+                            pref_toggle(PreferencesPatch {
+                                player: Some(PlayerPatch {
+                                    shuttle_audio: Some(m),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }),
                         )
                     })
                     .collect(),
-                method: "preferences.set",
             },
         });
         out.push(PaletteEntry {
@@ -700,11 +812,16 @@ impl Workspace {
                     .map(|v| {
                         (
                             format!("{v:.1}x"),
-                            json!({ "player": { "shuttle_step": v } }),
+                            pref_toggle(PreferencesPatch {
+                                player: Some(PlayerPatch {
+                                    shuttle_step: Some(v),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }),
                         )
                     })
                     .collect(),
-                method: "preferences.set",
             },
         });
         out.push(PaletteEntry {
@@ -725,9 +842,19 @@ impl Workspace {
                     (ClipView::None, "None"),
                 ]
                 .into_iter()
-                .map(|(v, label)| (label.to_string(), json!({ "clip_view": v })))
+                .map(|(v, label)| {
+                    (
+                        label.to_string(),
+                        Request::Window(WindowCommand::GuiTimeline {
+                            options: TimelineOptions {
+                                clip_view: Some(v),
+                                ..Default::default()
+                            },
+                            track_heights: Default::default(),
+                        }),
+                    )
+                })
                 .collect(),
-                method: "gui.timeline",
             },
         });
         out.push(PaletteEntry {
@@ -740,9 +867,19 @@ impl Workspace {
                 current: tl.waveform_style.label().into(),
                 options: WaveformStyle::ALL
                     .into_iter()
-                    .map(|v| (v.label().to_string(), json!({ "waveform_style": v })))
+                    .map(|v| {
+                        (
+                            v.label().to_string(),
+                            Request::Window(WindowCommand::GuiTimeline {
+                                options: TimelineOptions {
+                                    waveform_style: Some(v),
+                                    ..Default::default()
+                                },
+                                track_heights: Default::default(),
+                            }),
+                        )
+                    })
                     .collect(),
-                method: "gui.timeline",
             },
         });
         out.push(PaletteEntry {
@@ -755,9 +892,19 @@ impl Workspace {
                 current: tl.scrollbar_mode.label().into(),
                 options: ScrollbarMode::ALL
                     .into_iter()
-                    .map(|v| (v.label().to_string(), json!({ "scrollbar_mode": v })))
+                    .map(|v| {
+                        (
+                            v.label().to_string(),
+                            Request::Window(WindowCommand::GuiTimeline {
+                                options: TimelineOptions {
+                                    scrollbar_mode: Some(v),
+                                    ..Default::default()
+                                },
+                                track_heights: Default::default(),
+                            }),
+                        )
+                    })
                     .collect(),
-                method: "gui.timeline",
             },
         });
         out.push(PaletteEntry {
@@ -778,11 +925,16 @@ impl Workspace {
                 .map(|v| {
                     (
                         viewer_bg_label(v).to_string(),
-                        json!({ "viewer_background": v }),
+                        Request::Window(WindowCommand::GuiTimeline {
+                            options: TimelineOptions {
+                                viewer_background: Some(v),
+                                ..Default::default()
+                            },
+                            track_heights: Default::default(),
+                        }),
                     )
                 })
                 .collect(),
-                method: "gui.timeline",
             },
         });
         out.push(PaletteEntry {
@@ -795,9 +947,19 @@ impl Workspace {
                 current: tl.offline_compare.label().into(),
                 options: OfflineCompare::ALL
                     .into_iter()
-                    .map(|v| (v.label().to_string(), json!({ "offline_compare": v })))
+                    .map(|v| {
+                        (
+                            v.label().to_string(),
+                            Request::Window(WindowCommand::GuiTimeline {
+                                options: TimelineOptions {
+                                    offline_compare: Some(v),
+                                    ..Default::default()
+                                },
+                                track_heights: Default::default(),
+                            }),
+                        )
+                    })
                     .collect(),
-                method: "gui.timeline",
             },
         });
         out.push(PaletteEntry {
@@ -818,9 +980,16 @@ impl Workspace {
                     TimecodeDisplay::Timer2,
                 ]
                 .into_iter()
-                .map(|v| (tc_display_label(v).to_string(), json!({ "display": v })))
+                .map(|v| {
+                    (
+                        tc_display_label(v).to_string(),
+                        Request::Window(WindowCommand::ViewerSet(ViewerSet {
+                            display: Some(v),
+                            ..Default::default()
+                        })),
+                    )
+                })
                 .collect(),
-                method: "viewer.set",
             },
         });
     }
@@ -857,8 +1026,7 @@ impl Workspace {
                 filter: PaletteFilter::Navigate,
                 available: self.project().is_some() || p == Page::Cut,
                 kind: EntryKind::Command {
-                    method: "gui.page",
-                    params: json!({ "page": p }),
+                    request: Request::Window(WindowCommand::GuiPage(GuiPage::new(p))),
                     active: self.desk.page == p,
                 },
             })
@@ -875,8 +1043,9 @@ impl Workspace {
                         filter: PaletteFilter::Navigate,
                         available: true,
                         kind: EntryKind::Command {
-                            method: "gui.layout.load",
-                            params: json!({ "name": name }),
+                            request: Request::Window(WindowCommand::GuiLayoutLoad {
+                                name: name.clone(),
+                            }),
                             active: self.pages.active_layout.eq_ignore_ascii_case(name),
                         },
                     })
@@ -888,8 +1057,7 @@ impl Workspace {
                     filter: PaletteFilter::Navigate,
                     available: true,
                     kind: EntryKind::Command {
-                        method: "gui.layout.reset",
-                        params: json!({}),
+                        request: Request::Window(WindowCommand::GuiLayoutReset {}),
                         active: false,
                     },
                 });
@@ -914,8 +1082,15 @@ impl Workspace {
                         filter: PaletteFilter::Navigate,
                         available: true,
                         kind: EntryKind::Command {
-                            method: "preferences.set",
-                            params: json!({ "appearance": { "theme": name } }),
+                            request: Request::Project(ProjectCommand::PreferencesSet(
+                                PreferencesPatch {
+                                    appearance: Some(AppearancePatch {
+                                        theme: Some(name.clone()),
+                                        ..Default::default()
+                                    }),
+                                    ..Default::default()
+                                },
+                            )),
                             active: current == name,
                         },
                     })
@@ -935,8 +1110,9 @@ impl Workspace {
                         filter: PaletteFilter::Navigate,
                         available: true,
                         kind: EntryKind::Command {
-                            method: "timeline.open",
-                            params: json!({ "timeline": t.id }),
+                            request: Request::Timeline(TimelineCommand::TimelineOpen {
+                                timeline: TimelineRef::Id(t.id),
+                            }),
                             active: Some(t.id) == cur_id,
                         },
                     })
@@ -962,8 +1138,11 @@ impl Workspace {
                             filter: PaletteFilter::Navigate,
                             available: true,
                             kind: EntryKind::Command {
-                                method: "player.seek",
-                                params: json!({ "at": format!("{}f", m.at), "viewer": "timeline" }),
+                                request: Request::Window(WindowCommand::PlayerSeek {
+                                    at: TimeSpec::Frames(m.at),
+                                    viewer: Some(ViewerMode::Timeline),
+                                    fast: false,
+                                }),
                                 active: false,
                             },
                         }
@@ -1071,7 +1250,7 @@ impl Workspace {
                     })
             })
             .flatten();
-        let mut copy_cli: Option<(String, Value)> = None;
+        let mut copy_cli: Option<Request> = None;
         let project = self.snap.project.as_ref().map(|p| p.path.clone());
         let colors = theme::colors();
         let font = egui::TextStyle::Body.resolve(ctx.global_style().as_ref());
@@ -1171,11 +1350,10 @@ impl Workspace {
                                                     cli,
                                                     ..
                                                 } => {
-                                                    if let Some((m, p)) = cli
+                                                    if let Some(req) = cli
                                                         && ui.small_button("CLI").clicked()
                                                     {
-                                                        copy_cli =
-                                                            Some(((*m).to_string(), p.clone()));
+                                                        copy_cli = Some(req.clone());
                                                     }
                                                     let bind_lbl = if shortcut.is_empty() {
                                                         "Bind".into()
@@ -1186,37 +1364,24 @@ impl Workspace {
                                                         rebind_action = Some(*action);
                                                     }
                                                 }
-                                                EntryKind::Toggle {
-                                                    value,
-                                                    method,
-                                                    params,
-                                                } => {
+                                                EntryKind::Toggle { value, request } => {
                                                     if ui.small_button("CLI").clicked() {
-                                                        copy_cli = Some((
-                                                            (*method).to_string(),
-                                                            params.clone(),
-                                                        ));
+                                                        copy_cli = Some(request.clone());
                                                     }
                                                     let pill = if *value { "On" } else { "Off" };
                                                     if ui.selectable_label(*value, pill).clicked() {
                                                         run_index = Some(idx);
                                                     }
                                                 }
-                                                EntryKind::Cycle {
-                                                    current,
-                                                    options,
-                                                    method,
-                                                } => {
+                                                EntryKind::Cycle { current, options } => {
                                                     if !options.is_empty() {
                                                         let next = options
                                                             .iter()
                                                             .position(|(lbl, _)| lbl == current)
                                                             .map_or(0, |i| (i + 1) % options.len());
                                                         if ui.small_button("CLI").clicked() {
-                                                            copy_cli = Some((
-                                                                (*method).to_string(),
-                                                                options[next].1.clone(),
-                                                            ));
+                                                            copy_cli =
+                                                                Some(options[next].1.clone());
                                                         }
                                                     }
                                                     if ui.button(current).clicked() {
@@ -1226,16 +1391,9 @@ impl Workspace {
                                                 EntryKind::Picker { .. } => {
                                                     ui.label(dim("→"));
                                                 }
-                                                EntryKind::Command {
-                                                    method,
-                                                    params,
-                                                    active,
-                                                } => {
+                                                EntryKind::Command { request, active } => {
                                                     if ui.small_button("CLI").clicked() {
-                                                        copy_cli = Some((
-                                                            (*method).to_string(),
-                                                            params.clone(),
-                                                        ));
+                                                        copy_cli = Some(request.clone());
                                                     }
                                                     if *active {
                                                         ui.label(
@@ -1257,8 +1415,9 @@ impl Workspace {
                 ui.separator();
                 ui.label(dim("Enter run · Tab rebind · Esc close"));
             });
-        if let Some((method, params)) = copy_cli {
-            let cmd = format_cli_command(project.as_deref(), &method, &params);
+        if let Some(request) = copy_cli {
+            let method = request.method();
+            let cmd = format_cli_command(project.as_deref(), &request);
             ctx.copy_text(cmd);
             self.say(format!("Copied CLI for {method}"));
         }
@@ -1294,30 +1453,29 @@ impl Workspace {
                 self.pages.close_palette();
                 self.execute_action(sheet_id, ctx, *action);
             }
-            EntryKind::Toggle { method, params, .. } => {
-                if *method == "preferences.set" {
+            EntryKind::Toggle { request, .. } => {
+                if matches!(request, Request::Project(ProjectCommand::PreferencesSet(_))) {
                     self.pages.palette.prefs_ask =
-                        Some(Ask::send(&self.live, ctx, method, params.clone()));
+                        Some(Ask::send_request(&self.live, ctx, request.clone()));
                 } else {
-                    self.send(method, params.clone());
+                    self.send_request(request.clone());
                 }
             }
-            EntryKind::Cycle {
-                current,
-                options,
-                method,
-            } => {
+            EntryKind::Cycle { current, options } => {
                 if !options.is_empty() {
                     let pos = options
                         .iter()
                         .position(|(lbl, _)| lbl == current)
                         .map_or(0, |i| (i + 1) % options.len());
-                    let (_, next_params) = &options[pos];
-                    if *method == "preferences.set" {
+                    let (_, next_request) = &options[pos];
+                    if matches!(
+                        next_request,
+                        Request::Project(ProjectCommand::PreferencesSet(_))
+                    ) {
                         self.pages.palette.prefs_ask =
-                            Some(Ask::send(&self.live, ctx, method, next_params.clone()));
+                            Some(Ask::send_request(&self.live, ctx, next_request.clone()));
                     } else {
-                        self.send(method, next_params.clone());
+                        self.send_request(next_request.clone());
                     }
                 }
             }
@@ -1337,18 +1495,18 @@ impl Workspace {
                 self.pages.palette.selected = 0;
                 self.pages.palette.focus = true;
             }
-            EntryKind::Command { method, params, .. } => {
-                if *method == "preferences.set" {
+            EntryKind::Command { request, .. } => {
+                if let Request::Project(ProjectCommand::PreferencesSet(patch)) = request {
                     if let (Some(state), Some(theme)) = (
                         &mut self.pages.palette.prefs_state,
-                        params["appearance"]["theme"].as_str(),
+                        patch.appearance.as_ref().and_then(|a| a.theme.as_deref()),
                     ) {
-                        state["appearance"]["theme"] = json!(theme);
+                        state["appearance"]["theme"] = Value::String(theme.to_string());
                     }
                     self.pages.palette.prefs_ask =
-                        Some(Ask::send(&self.live, ctx, method, params.clone()));
+                        Some(Ask::send_request(&self.live, ctx, request.clone()));
                 } else {
-                    self.send(method, params.clone());
+                    self.send_request(request.clone());
                 }
                 self.pages.close_palette();
             }
@@ -1397,11 +1555,17 @@ mod tests {
     fn cli_command_omits_project_flag_for_projectless_requests() {
         let project = Path::new("show.vidcut");
         assert_eq!(
-            format_cli_command(Some(project), "preferences.set", &json!({})),
+            format_cli_command(
+                Some(project),
+                &Request::Project(ProjectCommand::PreferencesSet(Default::default())),
+            ),
             "vidcut rpc preferences.set '{}'"
         );
         assert_eq!(
-            format_cli_command(Some(project), "player.toggle", &json!({})),
+            format_cli_command(
+                Some(project),
+                &Request::Window(WindowCommand::PlayerToggle { viewer: None }),
+            ),
             "vidcut -p show.vidcut rpc player.toggle '{}'"
         );
     }
@@ -1439,10 +1603,10 @@ mod tests {
     fn action_cli_payloads_parse_as_valid_requests() {
         for s in SHORTCUTS {
             if let Keys::Own(action, _) = s.keys
-                && let Some((method, params)) = action_cli(action)
+                && let Some(request) = action_cli(action)
             {
                 assert!(
-                    Request::from_parts(method, Some(params)).is_ok(),
+                    request.check().is_ok(),
                     "invalid CLI mapping for {}",
                     action.name()
                 );

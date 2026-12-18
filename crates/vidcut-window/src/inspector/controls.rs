@@ -153,14 +153,8 @@ pub(super) struct Chosen {
 }
 
 #[derive(Debug, Clone)]
-pub(super) enum FindingAsk {
-    Request(Box<Request>),
-    Json(&'static str, serde_json::Value),
-}
-
-#[derive(Debug, Clone)]
 pub(super) struct Finding {
-    pub(super) asks: Vec<FindingAsk>,
+    pub(super) asks: Vec<Request>,
     pub(super) wanted: Model,
 }
 

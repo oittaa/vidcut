@@ -9,7 +9,7 @@ use vidcut_commands::GuiPanel;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, RichText};
-use serde_json::{Value, json};
+use serde_json::Value;
 use vidcut_base::Error;
 use vidcut_commands::{
     Envelope, ExportCommand, ImportMode, MediaAdd, MediaCommand, PresetsSave, ProjectCommand,
@@ -41,15 +41,6 @@ pub(super) struct Ask {
 }
 
 impl Ask {
-    pub(crate) fn send(
-        live: &bridge::Bridge,
-        ctx: &egui::Context,
-        method: &str,
-        params: Value,
-    ) -> Self {
-        Self::send_json(live, ctx, json!({ "method": method, "params": params }))
-    }
-
     pub(crate) fn send_request(
         live: &bridge::Bridge,
         ctx: &egui::Context,
@@ -66,10 +57,6 @@ impl Ask {
         let mut envelope = Envelope::new(request);
         envelope.dry_run = true;
         Self::send_envelope(live, ctx, Ok(envelope))
-    }
-
-    fn send_json(live: &bridge::Bridge, ctx: &egui::Context, envelope: Value) -> Self {
-        Self::send_envelope(live, ctx, Envelope::from_json(envelope))
     }
 
     fn send_envelope(

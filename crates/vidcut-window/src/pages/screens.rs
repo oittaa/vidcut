@@ -1,7 +1,7 @@
 use eframe::egui::{self, Pos2, Rect, Vec2, ViewportId};
 use vidcut_project::model::SheetId;
 
-use vidcut_commands::Page;
+use vidcut_commands::{Page, Request, WindowCommand};
 
 use super::edit_page::{EditLeft, EditPage};
 use crate::bridge;
@@ -313,7 +313,9 @@ impl Workspace {
         ui.separator();
         let mut locked = self.pages.layout_locked;
         if ui.checkbox(&mut locked, "Lock Layout").changed() {
-            self.send("gui.layout.lock", serde_json::json!({ "locked": locked }));
+            self.send_request(Request::Window(WindowCommand::GuiLayoutLock {
+                locked: Some(locked),
+            }));
             ui.close();
         }
         let menu_id = ui.make_persistent_id("layout-presets-open");
@@ -326,7 +328,7 @@ impl Workspace {
         });
         ui.data_mut(|d| d.insert_temp(menu_id, r.inner.is_some()));
         if ui.button("Reset Layout").clicked() {
-            self.send("gui.layout.reset", serde_json::json!({}));
+            self.send_request(Request::Window(WindowCommand::GuiLayoutReset {}));
             ui.close();
         }
     }

@@ -1,7 +1,5 @@
 use eframe::egui;
-use serde_json::json;
-use vidcut_commands::GuiPanel;
-use vidcut_commands::LayoutPreset;
+use vidcut_commands::{GuiPanel, LayoutPreset, MediaCommand, PoolSet, Request, WindowCommand};
 use vidcut_project::model::SheetId;
 
 use super::edit_page::EditLeft;
@@ -196,14 +194,12 @@ impl Workspace {
                 || self.snap.pool.sort != preset.pool_sort
                 || self.snap.pool.descending != preset.pool_descending)
         {
-            self.send(
-                "pool.set",
-                json!({
-                    "view": preset.pool_view,
-                    "sort": preset.pool_sort,
-                    "descending": preset.pool_descending,
-                }),
-            );
+            self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                view: Some(preset.pool_view),
+                sort: Some(preset.pool_sort),
+                descending: Some(preset.pool_descending),
+                ..Default::default()
+            })));
         }
     }
 
@@ -265,7 +261,9 @@ impl Workspace {
             for name in &saved {
                 let on = self.pages.active_layout.to_lowercase() == name.to_lowercase();
                 if ui.selectable_label(on, name).clicked() {
-                    self.send("gui.layout.load", json!({ "name": name }));
+                    self.send_request(Request::Window(WindowCommand::GuiLayoutLoad {
+                        name: name.clone(),
+                    }));
                     ui.close();
                 }
             }
@@ -281,17 +279,19 @@ impl Workspace {
                 .button(format!("Update {}", self.pages.active_layout))
                 .clicked()
         {
-            self.send(
-                "gui.layout.save",
-                json!({ "name": self.pages.active_layout, "overwrite": true }),
-            );
+            self.send_request(Request::Window(WindowCommand::GuiLayoutSave {
+                name: self.pages.active_layout.clone(),
+                overwrite: true,
+            }));
             ui.close();
         }
         if !saved.is_empty() {
             ui.menu_button("Delete Layout", |ui| {
                 for name in &saved {
                     if ui.button(name).clicked() {
-                        self.send("gui.layout.delete", json!({ "name": name }));
+                        self.send_request(Request::Window(WindowCommand::GuiLayoutDelete {
+                            name: name.clone(),
+                        }));
                         ui.close();
                     }
                 }
@@ -299,7 +299,7 @@ impl Workspace {
         }
         ui.separator();
         if ui.button("Reset Layout").clicked() {
-            self.send("gui.layout.reset", json!({}));
+            self.send_request(Request::Window(WindowCommand::GuiLayoutReset {}));
             ui.close();
         }
     }
@@ -327,10 +327,10 @@ impl Workspace {
         );
         match answer {
             Some(true) => {
-                self.send(
-                    "gui.layout.save",
-                    json!({ "name": dialog.name.trim(), "overwrite": dialog.overwrite }),
-                );
+                self.send_request(Request::Window(WindowCommand::GuiLayoutSave {
+                    name: dialog.name.trim().to_string(),
+                    overwrite: dialog.overwrite,
+                }));
             }
             Some(false) => {}
             None => self.pages.layout_save = Some(dialog),
