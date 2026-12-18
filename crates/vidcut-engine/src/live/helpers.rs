@@ -25,6 +25,7 @@ use super::*;
 pub(super) type Task =
     Box<dyn FnOnce(Option<(Sender<ReplyEvent>, Arc<AtomicBool>)>) -> Result<Response> + Send>;
 
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Step {
     Now(Result<Response>),
     Wait(Until),

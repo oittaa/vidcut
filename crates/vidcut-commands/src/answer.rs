@@ -5,8 +5,12 @@ use serde_json::Value;
 use vidcut_base::{Error, Result};
 use vidcut_project::model::{SubtitleTrackId, TrackId};
 
+pub mod export;
+pub mod sound;
 pub mod subtitles;
 
+pub use export::*;
+pub use sound::*;
 pub use subtitles::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +47,8 @@ impl TrackNames {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
+    Export(ExportAnswer),
+    Sound(SoundAnswer),
     Subtitles(SubtitlesAnswer),
     Json(Value),
 }
@@ -55,7 +61,10 @@ impl Default for Answer {
 
 impl Answer {
     pub fn is_null(&self) -> bool {
-        matches!(self, Self::Json(Value::Null)) || matches!(self, Self::Subtitles(s) if s.is_null())
+        matches!(self, Self::Json(Value::Null))
+            || matches!(self, Self::Export(e) if e.is_null())
+            || matches!(self, Self::Sound(s) if s.is_null())
+            || matches!(self, Self::Subtitles(s) if s.is_null())
     }
 
     pub fn as_json(&self) -> &Value {
@@ -82,6 +91,8 @@ impl Answer {
 
     pub fn to_public_json(&self, names: &TrackNames) -> Value {
         match self {
+            Self::Export(e) => e.to_public_json(),
+            Self::Sound(s) => s.to_public_json(names),
             Self::Subtitles(s) => s.to_public_json(names),
             Self::Json(v) => v.clone(),
         }
@@ -89,12 +100,80 @@ impl Answer {
 
     pub fn to_ipc_json(&self) -> Value {
         match self {
+            Self::Export(e) => e.to_ipc_json(),
+            Self::Sound(s) => s.to_ipc_json(),
             Self::Subtitles(s) => s.to_ipc_json(),
             Self::Json(v) => v.clone(),
         }
     }
 
     pub fn from_ipc_json(method: &str, value: Value) -> Result<Self> {
+        if matches!(
+            method,
+            "export.plan"
+                | "export.start"
+                | "render.add"
+                | "render.update"
+                | "render.list"
+                | "render.start"
+                | "render.remove"
+                | "render.move"
+                | "render.rename"
+                | "render.clear"
+                | "render.clear_status"
+                | "render.ended"
+                | "jobs.list"
+                | "jobs.get"
+                | "jobs.cancel"
+                | "jobs.pause"
+                | "jobs.resume"
+                | "jobs.rewind"
+                | "jobs.wait"
+        ) {
+            return ExportAnswer::from_ipc_json(method, value).map(Self::Export);
+        }
+        if matches!(
+            method,
+            "speakers.list"
+                | "speakers.set"
+                | "speakers.join"
+                | "speakers.link"
+                | "speakers.assign"
+                | "speakers.match"
+                | "speakers.reset"
+                | "bus.list"
+                | "bus.add"
+                | "bus.set"
+                | "bus.remove"
+                | "send.add"
+                | "send.set"
+                | "send.remove"
+                | "automation.list"
+                | "automation.button"
+                | "automation.add"
+                | "automation.set"
+                | "automation.remove"
+                | "automation.nudge"
+                | "automation.trim"
+                | "automation.draw"
+                | "automation.copy"
+                | "automation.cut"
+                | "automation.paste"
+                | "automation.record"
+                | "automation.clear"
+                | "vca.list"
+                | "vca.assign"
+                | "vca.set"
+                | "dynamics.presets.list"
+                | "dynamics.presets.save"
+                | "dynamics.presets.delete"
+                | "mixer.preview"
+                | "loudness.get"
+                | "loudness.set"
+                | "loudness.reset"
+        ) {
+            return SoundAnswer::from_ipc_json(method, value).map(Self::Sound);
+        }
         if let Some(sub) = method.strip_prefix("subtitles.") {
             return SubtitlesAnswer::from_ipc_json(sub, value).map(Self::Subtitles);
         }
@@ -104,7 +183,7 @@ impl Answer {
     pub fn warning_messages(&self) -> &[String] {
         match self {
             Self::Subtitles(s) => s.warning_messages(),
-            Self::Json(_) => &[],
+            Self::Export(_) | Self::Sound(_) | Self::Json(_) => &[],
         }
     }
 }

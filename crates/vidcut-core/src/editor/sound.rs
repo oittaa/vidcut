@@ -1,22 +1,28 @@
 use std::collections::{BTreeSet, HashSet};
 
-use serde_json::{Value, json};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    AutomationClear, AutomationPaste, AutomationRemove, AutomationSet, AutomationTrim, BusSet,
-    Request, SendAdd, SendSet, SoundCommand, SpeakersAssign, SpeakersMatch, StripRef,
-    TrackOrBusRef, TrackOrVcaRef, VcaSet,
+    AutomationClear, AutomationListedPoint, AutomationPaste, AutomationPointAnswer,
+    AutomationRemove, AutomationSet, AutomationTrackRow, AutomationTrim, BusAddAnswer, BusSet,
+    CopiedAutomationAnswer, DynamicsPresetSavedAnswer, FrameSpanAnswer, ListedBus, ListedVca,
+    RecordedAutomation, Request, SendAdd, SendSet, SoundAnswer, SoundCommand, SpeakerInfo,
+    SpeakerSetAnswer, SpeakerVoice, SpeakersAssign, SpeakersAssignAnswer, SpeakersJoinAnswer,
+    SpeakersLinkAnswer, SpeakersListAnswer, SpeakersMatch, SpeakersMatchAnswer,
+    SpeakersResetAnswer, StripRef, TrackNames, TrackOrBusRef, TrackOrVcaRef, VcaSet,
 };
 use vidcut_edit::ops;
+use vidcut_project::automation::{CopiedLine, Param};
 use vidcut_project::lookup;
+use vidcut_project::lookup::automation::Strip as AutoStrip;
 use vidcut_project::model::{
-    BusId, BusOrTrack, Copied, MediaId, Project, SheetId, TrackFormat, TrackOrVca, TrackView, VcaId,
+    BusId, BusOrTrack, Copied, MediaId, Project, SheetId, Strip, TrackId, TrackKind, TrackOrVca,
+    TrackView, VcaId,
 };
 use vidcut_project::sound_sets::TrackDynamicsSet;
 use vidcut_project::time::{RangeSpec, TimeSpec};
 use vidcut_project::transcript;
 
-use crate::describe::{Words, db, fallback, param_title, serde_str, set};
+use crate::describe::{Words, db, param_title, set};
 use crate::transcripts;
 
 use super::Env;
@@ -24,13 +30,37 @@ use super::import::{automation_pick, marked_span};
 use super::resolve::*;
 use super::speech::*;
 
+fn note_track(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: TrackId) {
+    if let Some(place) = p.tracks(sheet_id).place_of(id) {
+        names.tracks.insert(id, place);
+    }
+}
+
+fn note_bus_or_track(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: BusOrTrack) {
+    if let BusOrTrack::Track(tid) = id {
+        note_track(names, p, sheet_id, tid);
+    }
+}
+
+fn note_track_or_vca(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: TrackOrVca) {
+    if let TrackOrVca::Track(tid) = id {
+        note_track(names, p, sheet_id, tid);
+    }
+}
+
+fn note_strip(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: Strip) {
+    if let Strip::Track(tid) = id {
+        note_track(names, p, sheet_id, tid);
+    }
+}
+
 pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Option<Result<Value>> {
+) -> Option<Result<(SoundAnswer, TrackNames)>> {
     let Request::Sound(cmd) = request else {
         return None;
     };
@@ -132,7 +162,7 @@ pub(super) fn try_query(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<Value>> {
+) -> Option<Result<(SoundAnswer, TrackNames)>> {
     let Request::Sound(cmd) = request else {
         return None;
     };
@@ -207,8 +237,12 @@ pub(super) fn try_query(
     })
 }
 
-fn speakers_list(p: &Project, sheet_id: &SheetId, env: &dyn Env) -> Result<Value> {
-    let mut people: Vec<(String, Vec<Value>, usize, usize, bool, f64)> = Vec::new();
+fn speakers_list(
+    p: &Project,
+    sheet_id: &SheetId,
+    env: &dyn Env,
+) -> Result<(SoundAnswer, TrackNames)> {
+    let mut people: Vec<(String, Vec<SpeakerVoice>, usize, usize, bool, f64)> = Vec::new();
     let mut counted_sigs: HashSet<(String, MediaId, u32, u32)> = HashSet::new();
     for m in &p.media {
         for a in &m.info.audio {
@@ -223,7 +257,11 @@ fn speakers_list(p: &Project, sheet_id: &SheetId, env: &dyn Env) -> Result<Value
                 let Some(n) = w.speaker else { continue };
                 let at = (w.start + w.end) / 2.0;
                 let person = p.speakers.person(m.id, a.index, run, n, at);
-                let voice = json!({ "media": m.id, "stream": a.index, "speaker": n });
+                let voice = SpeakerVoice {
+                    media: m.id,
+                    stream: a.index,
+                    speaker: n,
+                };
                 let sig = speech.signatures.get(&n);
                 let sig_key = (person.clone(), m.id, a.index, n);
                 let add_secs = if sig.is_some() && counted_sigs.insert(sig_key) {
@@ -254,22 +292,24 @@ fn speakers_list(p: &Project, sheet_id: &SheetId, env: &dyn Env) -> Result<Value
             None => people.push((person.clone(), Vec::new(), 0, 1, false, 0.0)),
         }
     }
-    Ok(json!({
-        "people": people
-            .into_iter()
-            .map(|(person, voices, words, cues, signed, secs)| json!({
-                "person": person,
-                "name": p.speakers.name(&person),
-                "color": p.speakers.colors.get(&person),
-                "known_voice": vidcut_project::voices::known_id(&person),
-                "signed": signed,
-                "speech_secs": (secs * 10.0).round() / 10.0,
-                "voices": voices,
-                "words": words,
-                "cues": cues,
-            }))
-            .collect::<Vec<_>>(),
-    }))
+    let people = people
+        .into_iter()
+        .map(|(person, voices, words, cues, signed, secs)| SpeakerInfo {
+            name: p.speakers.name(&person),
+            color: p.speakers.colors.get(&person).cloned(),
+            known_voice: vidcut_project::voices::known_id(&person).map(String::from),
+            signed,
+            speech_secs: (secs * 10.0).round() / 10.0,
+            voices,
+            words,
+            cues,
+            person,
+        })
+        .collect();
+    Ok((
+        SoundAnswer::SpeakersList(SpeakersListAnswer { people }),
+        TrackNames::default(),
+    ))
 }
 
 fn speakers_set(
@@ -277,7 +317,7 @@ fn speakers_set(
     person: &str,
     name: Option<&str>,
     color: Option<&str>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let person = person.trim();
     if person.is_empty() {
         return Err(Error::usage("name a person from speakers.list"));
@@ -299,11 +339,14 @@ fn speakers_set(
         Some("") => p.speakers.names.remove(person),
         Some(n) => p.speakers.names.insert(person.to_string(), n.to_string()),
     };
-    Ok(json!({
-        "person": person,
-        "name": p.speakers.name(person),
-        "color": p.speakers.colors.get(person),
-    }))
+    Ok((
+        SoundAnswer::SpeakersSet(SpeakerSetAnswer {
+            person: person.to_string(),
+            name: p.speakers.name(person),
+            color: p.speakers.colors.get(person).cloned(),
+        }),
+        TrackNames::default(),
+    ))
 }
 
 fn speakers_join(
@@ -312,7 +355,7 @@ fn speakers_join(
     person: &str,
     into: &str,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let (from, to) = (p.speakers.key_for(person), p.speakers.key_for(into));
     if from.is_empty() || to.is_empty() {
         return Err(Error::usage("person and into: people from speakers.list"));
@@ -356,7 +399,15 @@ fn speakers_join(
             cues += 1;
         }
     }
-    Ok(json!({ "person": from, "into": to, "cues": cues, "voices": voiced }))
+    Ok((
+        SoundAnswer::SpeakersJoin(SpeakersJoinAnswer {
+            person: from,
+            into: to,
+            cues,
+            voices: voiced,
+        }),
+        TrackNames::default(),
+    ))
 }
 
 fn speakers_link(
@@ -365,7 +416,7 @@ fn speakers_link(
     stream: u32,
     speaker: u32,
     person: Option<&str>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     pool_item(p, media)?;
     let voice = vidcut_project::speakers::voice(media, stream, speaker);
     match person.map(str::trim) {
@@ -373,10 +424,14 @@ fn speakers_link(
         Some(k) => p.speakers.links.insert(voice.clone(), k.to_string()),
         None => p.speakers.links.remove(&voice),
     };
-    Ok(json!({ "voice": voice, "person": p.speakers.links.get(&voice) }))
+    let person = p.speakers.links.get(&voice).cloned();
+    Ok((
+        SoundAnswer::SpeakersLink(SpeakersLinkAnswer { voice, person }),
+        TrackNames::default(),
+    ))
 }
 
-fn speakers_assign(p: &mut Project, params: &SpeakersAssign) -> Result<Value> {
+fn speakers_assign(p: &mut Project, params: &SpeakersAssign) -> Result<(SoundAnswer, TrackNames)> {
     let SpeakersAssign {
         media,
         stream,
@@ -396,7 +451,16 @@ fn speakers_assign(p: &mut Project, params: &SpeakersAssign) -> Result<Value> {
         end: *end,
         person: person.to_string(),
     });
-    Ok(json!({ "media": media, "stream": stream, "start": start, "end": end, "person": person }))
+    Ok((
+        SoundAnswer::SpeakersAssign(SpeakersAssignAnswer {
+            media: *media,
+            stream: *stream,
+            start: *start,
+            end: *end,
+            person: person.to_string(),
+        }),
+        TrackNames::default(),
+    ))
 }
 
 fn speakers_match(
@@ -404,7 +468,7 @@ fn speakers_match(
     sheet_id: &SheetId,
     params: &SpeakersMatch,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let SpeakersMatch {
         media,
         threshold,
@@ -440,43 +504,110 @@ fn speakers_match(
     let (report, signed) = match_project_voices(p, &mut sp, env, &opts)?;
     p.speakers = sp;
     let cues = relink_cues(p, sheet_id, &report.relinked);
-    Ok(json!({
-        "known": report.known,
-        "matched": report.matched,
-        "cues": cues,
-        "signed": signed,
-        "threshold": threshold,
-    }))
+    Ok((
+        SoundAnswer::SpeakersMatch(SpeakersMatchAnswer {
+            known: report.known,
+            matched: report.matched,
+            cues,
+            signed,
+            threshold,
+        }),
+        TrackNames::default(),
+    ))
 }
 
-fn speakers_reset(p: &mut Project) -> Result<Value> {
+fn speakers_reset(p: &mut Project) -> Result<(SoundAnswer, TrackNames)> {
     let names = p.speakers.names.len();
     let links = p.speakers.links.len();
     let assigned = p.speakers.assigned.len();
     let colors = p.speakers.colors.len();
     p.speakers = Default::default();
-    Ok(json!({
-        "names": names,
-        "links": links,
-        "assigned": assigned,
-        "colors": colors,
-    }))
+    Ok((
+        SoundAnswer::SpeakersReset(SpeakersResetAnswer {
+            names,
+            links,
+            assigned,
+            colors,
+        }),
+        TrackNames::default(),
+    ))
 }
 
-fn bus_list(p: &Project, sheet_id: &SheetId) -> Result<Value> {
-    Ok(lookup::buses::list(p, sheet_id))
+fn bus_list(p: &Project, sheet_id: &SheetId) -> Result<(SoundAnswer, TrackNames)> {
+    let buses = p.buses();
+    let mut names = TrackNames::default();
+    let rows = buses
+        .iter()
+        .map(|b| {
+            let id = b.id;
+            let mut audio = |of: &dyn Fn(TrackView<'_>) -> bool| -> Vec<TrackId> {
+                match p.compound_path.is_empty() {
+                    true => (p.tracks(sheet_id).iter())
+                        .filter(|t| t.kind == TrackKind::Audio && of(*t))
+                        .map(|t| {
+                            names.tracks.insert(t.id, t.place());
+                            t.id
+                        })
+                        .collect(),
+                    false => Vec::new(),
+                }
+            };
+            let tracks = audio(&|t| t.outputs.contains(&id));
+            let mut sends: Vec<BusOrTrack> = audio(&|t| t.sends.iter().any(|s| s.targets(id)))
+                .into_iter()
+                .map(BusOrTrack::Track)
+                .collect();
+            sends.extend(
+                buses
+                    .iter()
+                    .filter(|other| other.sends.iter().any(|s| s.targets(id)))
+                    .map(|other| BusOrTrack::Bus(other.id)),
+            );
+            if let Some(src) = b.dynamics.as_ref().and_then(|d| d.sidechain.source) {
+                note_bus_or_track(&mut names, p, sheet_id, src);
+            }
+            ListedBus {
+                id,
+                name: b.name.clone(),
+                format: b.format,
+                channels: b.format.channels(),
+                volume_db: b.volume_db,
+                muted: b.muted,
+                outputs: b.outputs.clone(),
+                pan: b.pan,
+                tracks,
+                sends,
+                bus_sends: b.sends.clone(),
+                vca: b.vca,
+                inserts: b.inserts.clone(),
+                effects_in: b.effects_in,
+                effects_order: b.effects_order,
+                dynamics: b.dynamics.clone(),
+                color: b.color.clone(),
+            }
+        })
+        .collect();
+    Ok((SoundAnswer::BusList(rows), names))
 }
 
 fn bus_add(
     p: &mut Project,
-    format: Option<TrackFormat>,
+    format: Option<vidcut_project::model::TrackFormat>,
     name: Option<&str>,
     color: Option<&str>,
-) -> Result<Value> {
-    Ok(json!({ "bus": ops::buses::add(p, format, name, color)? }))
+) -> Result<(SoundAnswer, TrackNames)> {
+    let bus = ops::buses::add(p, format, name, color)?;
+    Ok((
+        SoundAnswer::BusAdd(BusAddAnswer { bus }),
+        TrackNames::default(),
+    ))
 }
 
-fn bus_set(p: &mut Project, sheet_id: &SheetId, params: &BusSet) -> Result<Value> {
+fn bus_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &BusSet,
+) -> Result<(SoundAnswer, TrackNames)> {
     let BusSet {
         bus,
         name,
@@ -510,15 +641,23 @@ fn bus_set(p: &mut Project, sheet_id: &SheetId, params: &BusSet) -> Result<Value
         color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
     };
     ops::buses::set(p, sheet_id, *bus, &props)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::BusSet, TrackNames::default()))
 }
 
-fn bus_remove(p: &mut Project, sheet_id: &SheetId, bus: BusId) -> Result<Value> {
+fn bus_remove(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    bus: BusId,
+) -> Result<(SoundAnswer, TrackNames)> {
     ops::buses::remove(p, sheet_id, bus)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::BusRemove, TrackNames::default()))
 }
 
-fn send_add(p: &mut Project, sheet_id: &SheetId, params: &SendAdd) -> Result<Value> {
+fn send_add(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &SendAdd,
+) -> Result<(SoundAnswer, TrackNames)> {
     let SendAdd {
         track,
         bus,
@@ -535,10 +674,14 @@ fn send_add(p: &mut Project, sheet_id: &SheetId, params: &SendAdd) -> Result<Val
     let buses = bus.to_vec();
     let strip = resolve_send_strip(p, sheet_id, track)?;
     ops::buses::add_send(p, sheet_id, strip, &buses, &props)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::SendAdd, TrackNames::default()))
 }
 
-fn send_set(p: &mut Project, sheet_id: &SheetId, params: &SendSet) -> Result<Value> {
+fn send_set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    params: &SendSet,
+) -> Result<(SoundAnswer, TrackNames)> {
     let SendSet {
         track,
         bus,
@@ -555,7 +698,7 @@ fn send_set(p: &mut Project, sheet_id: &SheetId, params: &SendSet) -> Result<Val
     };
     let strip = resolve_send_strip(p, sheet_id, track)?;
     ops::buses::set_send(p, sheet_id, strip, *bus, &props)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::SendSet, TrackNames::default()))
 }
 
 fn send_remove(
@@ -564,21 +707,67 @@ fn send_remove(
     track: &TrackOrBusRef,
     bus: BusId,
     only: bool,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let strip = resolve_send_strip(p, sheet_id, track)?;
     ops::buses::remove_send(p, sheet_id, strip, bus, only)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::SendRemove, TrackNames::default()))
 }
 
 fn automation_list(
     p: &Project,
     sheet_id: &SheetId,
     track: Option<&TrackOrVcaRef>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let id = track
         .map(|t| resolve_track_or_vca(p, sheet_id, t))
         .transpose()?;
-    ops::automation::list(p, sheet_id, id)
+    let targets: Vec<AutoStrip<'_>> = match id {
+        Some(id) => vec![
+            AutoStrip::of(p, sheet_id, id).ok_or_else(|| Error::not_found(format!("no {id}")))?,
+        ],
+        None => p
+            .tracks(sheet_id)
+            .iter()
+            .filter(|t| t.kind == TrackKind::Audio)
+            .map(AutoStrip::from)
+            .chain(p.vcas().iter().map(AutoStrip::Vca))
+            .collect(),
+    };
+    let points_of = |t: AutoStrip<'_>, param: Param| -> Vec<AutomationListedPoint> {
+        t.automation()
+            .points(param)
+            .iter()
+            .map(|k| AutomationListedPoint {
+                frame: k.frame,
+                tc: p.timecode(k.frame),
+                value: k.value,
+            })
+            .collect()
+    };
+    let mut names = TrackNames::default();
+    let rows = targets
+        .into_iter()
+        .map(|t| {
+            let track = match t {
+                AutoStrip::Track(tv) => {
+                    names.tracks.insert(tv.id, tv.place());
+                    TrackOrVca::Track(tv.id)
+                }
+                AutoStrip::Vca(v) => TrackOrVca::Vca(v.id),
+            };
+            let pan = t
+                .params()
+                .contains(&Param::Pan)
+                .then(|| points_of(t, Param::Pan));
+            AutomationTrackRow {
+                track,
+                fader: points_of(t, Param::Fader),
+                pan,
+                mute: points_of(t, Param::Mute),
+            }
+        })
+        .collect();
+    Ok((SoundAnswer::AutomationList(rows), names))
 }
 
 fn automation_button(
@@ -587,7 +776,7 @@ fn automation_button(
     on: Option<bool>,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let on = on.unwrap_or(!p.automation_on());
     let held = !on
         && p.automation_on()
@@ -598,22 +787,28 @@ fn automation_button(
         false => 0,
     };
     ops::automation::button(p, sheet_id, on, at)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::AutomationButton, TrackNames::default()))
 }
 
 fn automation_add(
     p: &mut Project,
     sheet_id: &SheetId,
     track: &TrackOrVcaRef,
-    param: vidcut_project::automation::Param,
+    param: Param,
     at: Option<&TimeSpec>,
     value: Option<f64>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let at = speed_at(p, sheet_id, at, playhead, "automation.add")?;
     let id = resolve_shown_automation(p, sheet_id, track)?;
     let point = ops::automation::add(p, sheet_id, id, param, at, value)?;
-    Ok(json!({ "frame": point.frame, "value": point.value }))
+    Ok((
+        SoundAnswer::AutomationAdd(AutomationPointAnswer {
+            frame: point.frame,
+            value: point.value,
+        }),
+        TrackNames::default(),
+    ))
 }
 
 fn automation_set(
@@ -621,7 +816,7 @@ fn automation_set(
     sheet_id: &SheetId,
     params: &AutomationSet,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let AutomationSet {
         track,
         param,
@@ -646,7 +841,7 @@ fn automation_set(
     };
     let id = resolve_shown_automation(p, sheet_id, track)?;
     ops::automation::set(p, sheet_id, id, *param, &at, &change)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::AutomationSet, TrackNames::default()))
 }
 
 fn automation_remove(
@@ -654,7 +849,7 @@ fn automation_remove(
     sheet_id: &SheetId,
     params: &AutomationRemove,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let AutomationRemove {
         track,
         param,
@@ -672,7 +867,7 @@ fn automation_remove(
             true => ops::automation::close(p, sheet_id, id, *param, span)?,
             false => ops::automation::erase(p, sheet_id, id, *param, span)?,
         }
-        return Ok(Value::Null);
+        return Ok((SoundAnswer::AutomationRemove, TrackNames::default()));
     }
     if *ripple {
         return Err(Error::usage("`ripple` needs a `range`"));
@@ -686,7 +881,7 @@ fn automation_remove(
         .transpose()?;
     let id = resolve_shown_automation(p, sheet_id, track)?;
     ops::automation::remove(p, sheet_id, id, *param, at.as_deref())?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::AutomationRemove, TrackNames::default()))
 }
 
 fn automation_trim(
@@ -694,7 +889,7 @@ fn automation_trim(
     sheet_id: &SheetId,
     params: &AutomationTrim,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let AutomationTrim {
         track,
         param,
@@ -707,68 +902,87 @@ fn automation_trim(
         .ok_or_else(|| Error::usage("automation.trim needs `by` or `travel`"))?;
     let id = resolve_shown_automation(p, sheet_id, track)?;
     ops::automation::trim(p, sheet_id, id, *param, span, lift)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::AutomationTrim, TrackNames::default()))
 }
 
 fn automation_nudge(
     p: &mut Project,
     sheet_id: &SheetId,
     track: &TrackOrVcaRef,
-    param: vidcut_project::automation::Param,
+    param: Param,
     range: &RangeSpec,
     by: i64,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let span = ctx(p, sheet_id, playhead).range(range)?;
     let id = resolve_shown_automation(p, sheet_id, track)?;
     let (from, to) = ops::automation::nudge(p, sheet_id, id, param, span, by)?;
-    Ok(json!({ "from": from, "to": to }))
+    Ok((
+        SoundAnswer::AutomationNudge(FrameSpanAnswer { from, to }),
+        TrackNames::default(),
+    ))
 }
 
 fn automation_draw(
     p: &mut Project,
     sheet_id: &SheetId,
     track: &TrackOrVcaRef,
-    param: vidcut_project::automation::Param,
+    param: Param,
     points: &[vidcut_project::automation::Point],
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let id = resolve_shown_automation(p, sheet_id, track)?;
     ops::automation::draw(p, sheet_id, id, param, points)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::AutomationDraw, TrackNames::default()))
+}
+
+fn copied_automation(
+    p: &Project,
+    sheet_id: &SheetId,
+    track: TrackOrVca,
+    copied: Copied<CopiedLine>,
+) -> (CopiedAutomationAnswer, TrackNames) {
+    let mut names = TrackNames::default();
+    note_track_or_vca(&mut names, p, sheet_id, track);
+    (
+        CopiedAutomationAnswer {
+            track,
+            automation: copied.raw().clone(),
+            fps: copied.fps(),
+        },
+        names,
+    )
 }
 
 fn automation_copy(
     p: &Project,
     sheet_id: &SheetId,
     track: &TrackOrVcaRef,
-    param: vidcut_project::automation::Param,
+    param: Param,
     at: Option<&vidcut_commands::OneOrMany<TimeSpec>>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let pick = automation_pick(p, sheet_id, playhead, at, range)?;
     let id = resolve_shown_automation(p, sheet_id, track)?;
     let copied = ops::automation::copy(p, sheet_id, id, param, &pick)?;
-    let mut out = copied.reply("automation");
-    out["track"] = json!(id.place(p.tracks(sheet_id)));
-    Ok(out)
+    let (ans, names) = copied_automation(p, sheet_id, id, copied);
+    Ok((SoundAnswer::AutomationCopy(ans), names))
 }
 
 fn automation_cut(
     p: &mut Project,
     sheet_id: &SheetId,
     track: &TrackOrVcaRef,
-    param: vidcut_project::automation::Param,
+    param: Param,
     at: Option<&vidcut_commands::OneOrMany<TimeSpec>>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let pick = automation_pick(p, sheet_id, playhead, at, range)?;
     let id = resolve_shown_automation(p, sheet_id, track)?;
     let copied = ops::automation::cut(p, sheet_id, id, param, &pick)?;
-    let mut out = copied.reply("automation");
-    out["track"] = json!(id.place(p.tracks(sheet_id)));
-    Ok(out)
+    let (ans, names) = copied_automation(p, sheet_id, id, copied);
+    Ok((SoundAnswer::AutomationCut(ans), names))
 }
 
 fn automation_paste(
@@ -776,7 +990,7 @@ fn automation_paste(
     sheet_id: &SheetId,
     params: &AutomationPaste,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let AutomationPaste {
         track,
         at,
@@ -791,7 +1005,10 @@ fn automation_paste(
     let copied = Copied::sent(copied, *fps, p);
     let id = resolve_shown_automation(p, sheet_id, track)?;
     let (from, to) = ops::automation::paste(p, sheet_id, id, at, &copied, *param)?;
-    Ok(json!({ "from": from, "to": to }))
+    Ok((
+        SoundAnswer::AutomationPaste(FrameSpanAnswer { from, to }),
+        TrackNames::default(),
+    ))
 }
 
 fn automation_record(
@@ -801,7 +1018,7 @@ fn automation_record(
     moves: &[vidcut_project::automation::Move<TrackOrVcaRef>],
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let stop = match stop {
         Some(t) => resolve(p, sheet_id, t, playhead)?,
         None => {
@@ -824,7 +1041,21 @@ fn automation_record(
             })
         })
         .collect::<Result<_>>()?;
-    ops::recording::record(p, sheet_id, &resolved, stop, env.automation_glide_ms())
+    let spans = ops::recording::record(p, sheet_id, &resolved, stop, env.automation_glide_ms())?;
+    let mut names = TrackNames::default();
+    let rows = spans
+        .into_iter()
+        .map(|s| {
+            note_track_or_vca(&mut names, p, sheet_id, s.track);
+            RecordedAutomation {
+                track: s.track,
+                param: s.param,
+                from: s.from,
+                to: s.to,
+            }
+        })
+        .collect();
+    Ok((SoundAnswer::AutomationRecord(rows), names))
 }
 
 fn automation_clear(
@@ -834,7 +1065,7 @@ fn automation_clear(
     mode: AutomationClear,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let how = match mode {
         AutomationClear::Reset => ops::automation::Clear::Reset,
         AutomationClear::Hold => {
@@ -843,11 +1074,50 @@ fn automation_clear(
     };
     let id = resolve_clear_automation(p, sheet_id, track)?;
     ops::automation::clear(p, sheet_id, id, how)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::AutomationClear, TrackNames::default()))
 }
 
-fn vca_list(p: &Project, sheet_id: &SheetId) -> Result<Value> {
-    Ok(ops::vcas::list(p, sheet_id))
+fn vca_list(p: &Project, sheet_id: &SheetId) -> Result<(SoundAnswer, TrackNames)> {
+    let mut names = TrackNames::default();
+    let rows = p
+        .vcas()
+        .iter()
+        .map(|v| {
+            let id = v.id;
+            let on = |vca: Option<VcaId>| vca == Some(id);
+            let mut members: Vec<Strip> = (p.tracks(sheet_id).iter())
+                .filter(|t| on(t.vca))
+                .map(|t| {
+                    let s = Strip::Track(t.id);
+                    note_strip(&mut names, p, sheet_id, s);
+                    s
+                })
+                .collect();
+            members.extend(
+                p.buses()
+                    .iter()
+                    .filter(|b| on(b.vca))
+                    .map(|b| Strip::Bus(b.id)),
+            );
+            members.extend(
+                p.vcas()
+                    .iter()
+                    .filter(|other| on(other.vca))
+                    .map(|other| Strip::Vca(other.id)),
+            );
+            ListedVca {
+                id,
+                name: v.name(),
+                volume_db: v.volume_db,
+                muted: v.muted,
+                solo: v.solo,
+                vca: v.vca,
+                members,
+                automation_armed: v.automation_armed,
+            }
+        })
+        .collect();
+    Ok((SoundAnswer::VcaList(rows), names))
 }
 
 fn vca_assign(
@@ -855,13 +1125,13 @@ fn vca_assign(
     sheet_id: &SheetId,
     strip: &StripRef,
     vca: Option<VcaId>,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     let strip = resolve_vca_strip(p, sheet_id, strip)?;
     ops::vcas::assign(p, sheet_id, strip, vca)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::VcaAssign, TrackNames::default()))
 }
 
-fn vca_set(p: &mut Project, params: &VcaSet) -> Result<Value> {
+fn vca_set(p: &mut Project, params: &VcaSet) -> Result<(SoundAnswer, TrackNames)> {
     let VcaSet {
         vca,
         volume_db,
@@ -876,7 +1146,7 @@ fn vca_set(p: &mut Project, params: &VcaSet) -> Result<Value> {
         automation_armed: *automation_armed,
     };
     ops::vcas::set(p, *vca, &props)?;
-    Ok(Value::Null)
+    Ok((SoundAnswer::VcaSet, TrackNames::default()))
 }
 
 fn dynamics_presets_save(
@@ -887,7 +1157,7 @@ fn dynamics_presets_save(
     dynamics: Option<&TrackDynamicsSet>,
     overwrite: bool,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(SoundAnswer, TrackNames)> {
     if dynamics.is_some() {
         return Err(Error::usage(
             "dynamics.presets.save takes `track` or `dynamics`, not both",
@@ -922,16 +1192,15 @@ fn dynamics_presets_save(
         overwrite,
         dry_run,
     )?;
-    Ok(json!({ "preset": preset, "path": path }))
+    Ok((
+        SoundAnswer::DynamicsPresetsSave(DynamicsPresetSavedAnswer { preset, path }),
+        TrackNames::default(),
+    ))
 }
 
-pub(crate) fn describe(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &SoundCommand,
-    request: &Request,
-) -> String {
+pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &SoundCommand) -> String {
     match cmd {
+        SoundCommand::SpeakersList {} => "speakers.list".into(),
         SoundCommand::SpeakersSet {
             person,
             name,
@@ -942,10 +1211,13 @@ pub(crate) fn describe(
         SoundCommand::SpeakersAssign(_) => "Assign words to speaker".into(),
         SoundCommand::SpeakersMatch(_) => "Match speakers by voice".into(),
         SoundCommand::SpeakersReset {} => "Reset speaker data".into(),
-        SoundCommand::BusAdd { format, .. } => format!(
-            "Add Bus {}",
-            format.map_or_else(|| "?".into(), |f| serde_str(&f))
-        ),
+        SoundCommand::BusList {} => "bus.list".into(),
+        SoundCommand::BusAdd { format, .. } => {
+            format!(
+                "Add Bus {}",
+                format.map_or_else(|| "?".into(), |f| f.name())
+            )
+        }
         SoundCommand::BusSet(p) => set::bus_set(
             d,
             sheet_id,
@@ -990,6 +1262,7 @@ pub(crate) fn describe(
                 d.track_or_bus_name(sheet_id, track)
             )
         }
+        SoundCommand::AutomationList { .. } => "automation.list".into(),
         SoundCommand::AutomationButton { on, .. } => match on {
             Some(true) => "Automation On".into(),
             Some(false) => "Automation Off".into(),
@@ -1039,6 +1312,13 @@ pub(crate) fn describe(
                 d.track_or_vca_name(sheet_id, track)
             )
         }
+        SoundCommand::AutomationCopy { track, param, .. } => {
+            format!(
+                "Copy {} Points on {}",
+                param_title(*param),
+                d.track_or_vca_name(sheet_id, track)
+            )
+        }
         SoundCommand::AutomationCut { track, param, .. } => {
             format!(
                 "Cut {} Points on {}",
@@ -1059,6 +1339,7 @@ pub(crate) fn describe(
             )
         }
         SoundCommand::AutomationRecord { .. } => "Record Automation".into(),
+        SoundCommand::VcaList {} => "vca.list".into(),
         SoundCommand::VcaAssign { strip, vca } => {
             let s = d.strip_name(sheet_id, strip);
             match vca {
@@ -1076,6 +1357,13 @@ pub(crate) fn describe(
                 automation_armed: p.automation_armed,
             },
         ),
+        SoundCommand::DynamicsPresetsList {} => "dynamics.presets.list".into(),
+        SoundCommand::DynamicsPresetsSave { name, .. } => {
+            format!("Save dynamics preset {name}")
+        }
+        SoundCommand::DynamicsPresetsDelete { name } => {
+            format!("Delete dynamics preset {name}")
+        }
         SoundCommand::MixerPreview { strip, volume_db } => {
             format!(
                 "{} fader at {} (heard, not kept)",
@@ -1102,6 +1390,5 @@ pub(crate) fn describe(
                 false => format!("Loudness meter: {}", parts.join(", ")),
             }
         }
-        _ => fallback(request),
     }
 }

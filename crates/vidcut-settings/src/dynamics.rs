@@ -22,7 +22,7 @@ pub struct DynamicsUserPreset {
     pub makeup_db: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DynamicsPresetInfo {
     pub name: String,
     pub built_in: bool,

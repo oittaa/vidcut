@@ -199,10 +199,10 @@ pub(super) fn edited(
         return Err(Error::invalid("compound clips do not hold subtitles"));
     }
     if let Some(res) = super::export::try_edit(p, request) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Export(a), n));
     }
     if let Some(res) = super::sound::try_edit(p, sheet_id, request, env, playhead) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Sound(a), n));
     }
     if let Some(res) = super::subtitles::try_edit(p, sheet_id, request, env, playhead) {
         return res.map(|(a, n)| (Answer::Subtitles(a), n));

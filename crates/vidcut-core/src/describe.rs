@@ -38,10 +38,10 @@ pub(crate) fn describe_at(
         Request::Edit(cmd) => describe_edit(&d, sheet_id, cmd),
         Request::Picture(cmd) => describe_picture(&d, sheet_id, cmd, request),
         Request::Color(cmd) => describe_color(&d, sheet_id, cmd, request),
-        Request::Sound(cmd) => crate::editor::sound::describe(&d, sheet_id, cmd, request),
+        Request::Sound(cmd) => crate::editor::sound::describe(&d, sheet_id, cmd),
         Request::Subtitles(cmd) => crate::editor::subtitles::describe(&d, sheet_id, cmd),
         Request::Window(cmd) => describe_window(&d, sheet_id, cmd, request),
-        Request::Export(cmd) => crate::editor::export::describe(&d, sheet_id, cmd, request),
+        Request::Export(cmd) => crate::editor::export::describe(&d, sheet_id, cmd),
     }
 }
 

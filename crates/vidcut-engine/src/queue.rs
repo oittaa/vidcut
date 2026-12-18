@@ -1,10 +1,9 @@
 use std::path::{Path, PathBuf};
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
 use vidcut_base::{Error, Result};
 use vidcut_bridge::ProjectQueue;
-use vidcut_commands::{ExportCommand, Request};
+use vidcut_commands::{ExportAnswer, ExportCommand, RenderListAnswer, RenderStartAnswer, Request};
 use vidcut_edit::ops::render;
 use vidcut_project::export::ExportParams;
 use vidcut_project::lookup;
@@ -78,12 +77,12 @@ impl Plan {
         Ok(())
     }
 
-    pub(crate) fn json(&self) -> Value {
-        json!({
-            "render": self.render.iter().map(|r| &r.job).collect::<Vec<_>>(),
-            "skipped": self.skipped,
-            "completed": self.completed,
-            "existing": self.existing,
+    pub(crate) fn dry_run_answer(&self) -> ExportAnswer {
+        ExportAnswer::RenderStart(RenderStartAnswer::DryRun {
+            render: self.render.iter().map(|r| r.job).collect(),
+            skipped: self.skipped.clone(),
+            completed: self.completed.clone(),
+            existing: self.existing.clone(),
         })
     }
 }
@@ -246,18 +245,19 @@ fn all_project_queues(
     queues
 }
 
-pub(crate) fn list_all(current: &Project, current_path: &Path) -> Value {
+pub(crate) fn list_all(current: &Project, current_path: &Path) -> RenderListAnswer {
     let others = candidate_projects(current_path);
     let projects = all_project_queues(current, current_path, &others);
-    json!({
-        "jobs": current.queue,
-        "projects": projects,
-    })
+    RenderListAnswer {
+        jobs: current.queue.clone(),
+        projects: Some(projects),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use vidcut_project::model::RenderJob;
 
     fn job(queue: &[RenderJob], out: &str) -> RenderJob {

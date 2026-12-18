@@ -1606,18 +1606,25 @@ impl Live {
         id
     }
 
-    pub(super) fn loudness_response(&self) -> Response {
+    pub(super) fn loudness_response(
+        &self,
+        which: fn(vidcut_commands::LoudnessAnswer) -> vidcut_commands::SoundAnswer,
+    ) -> Response {
         let reading = (self.player.loudness().lock())
             .unwrap_or_else(|e| e.into_inner())
             .reading();
         let settings = self.project.as_ref().map(|o| &o.project().settings);
         let target = settings.map_or(vidcut_project::loudness::TARGET, |s| s.target_loudness);
         let scale = settings.map(|s| s.loudness_scale).unwrap_or_default();
-        let mut v = serde_json::to_value(reading).unwrap_or_default();
-        v["absolute"] = json!(self.loudness_absolute);
-        v["target"] = json!(target);
-        v["scale"] = json!(scale);
-        answer(v)
+        Response {
+            result: vidcut_commands::Answer::Sound(which(vidcut_commands::LoudnessAnswer {
+                reading,
+                absolute: self.loudness_absolute,
+                target,
+                scale,
+            })),
+            ..answer(Value::Null)
+        }
     }
 
     pub(super) fn grid_angles(&self) -> u32 {

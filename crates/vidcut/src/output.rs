@@ -2,6 +2,8 @@ use serde_json::Value;
 
 use vidcut_commands::{Answer, Changes, Response};
 
+mod export;
+mod sound;
 mod subtitles;
 
 struct Legacy<'a> {
@@ -20,9 +22,20 @@ pub fn print(method: &str, r: &Response, json: bool) {
         );
         return;
     }
-    if let Answer::Subtitles(sub) = &r.result {
-        subtitles::print(r, sub);
-        return;
+    match &r.result {
+        Answer::Export(e) => {
+            export::print(method, r, e);
+            return;
+        }
+        Answer::Sound(s) => {
+            sound::print(r, s);
+            return;
+        }
+        Answer::Subtitles(sub) => {
+            subtitles::print(r, sub);
+            return;
+        }
+        Answer::Json(_) => {}
     }
     let legacy = Legacy {
         rev: r.rev,
@@ -374,37 +387,6 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 r.rev
             );
         }
-        "render.add" | "render.update" if r.dry_run => {
-            let files: Vec<&str> = (r.result["existing"].as_array().into_iter().flatten())
-                .filter_map(Value::as_str)
-                .collect();
-            match files.is_empty() {
-                true => println!("dry run: {method}: no output file exists"),
-                false => println!("dry run: {method}: {} exists", files.join(", ")),
-            }
-        }
-        "render.add" => {
-            let id = r.result["id"].as_str().unwrap_or_default();
-            println!("ok {method}: {id} (rev {})", r.rev);
-        }
-        "render.remove" | "render.clear" => {
-            let removed: Vec<&str> = (r.result["removed"].as_array().into_iter().flatten())
-                .filter_map(Value::as_str)
-                .collect();
-            let removed = if removed.is_empty() {
-                "none".to_string()
-            } else {
-                removed.join(", ")
-            };
-            println!("ok {method}: removed {removed} (rev {})", r.rev);
-        }
-        "render.update"
-        | "render.move"
-        | "render.rename"
-        | "render.clear_status"
-        | "render.ended" => {
-            println!("ok {method} (rev {})", r.rev);
-        }
         "timeline.list" => {
             let open = r.result["open"].as_str();
             for t in r.result["timelines"].as_array().into_iter().flatten() {
@@ -453,142 +435,6 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 );
             }
             warnings(r.result);
-        }
-        "export.start" if r.result.get("id").is_some() => {
-            println!("{}", job_line(r.result));
-        }
-        "export.start" => {
-            for o in r.result["outputs"].as_array().into_iter().flatten() {
-                if o["format"] == "otio" {
-                    println!(
-                        "wrote {} ({} clips, {} frames)",
-                        o["path"].as_str().unwrap_or_default(),
-                        o["clips"],
-                        o["frames"]
-                    );
-                    continue;
-                }
-                if o["format"] == "otioz" || o["format"] == "otiod" {
-                    println!(
-                        "wrote {} ({} clips, {} frames, {} media file(s), {})",
-                        o["path"].as_str().unwrap_or_default(),
-                        o["clips"],
-                        o["frames"],
-                        o["files"],
-                        size(o["bytes"].as_u64().unwrap_or(0))
-                    );
-                    continue;
-                }
-                let enc: Vec<&str> = [&o["video_encoder"], &o["audio_encoder"]]
-                    .iter()
-                    .filter_map(|v| v.as_str())
-                    .collect();
-                println!(
-                    "exported {} ({} frames) with {} in {:.1} s",
-                    o["output"].as_str().unwrap_or_default(),
-                    o["frames"],
-                    enc.join(" + "),
-                    o["seconds"].as_f64().unwrap_or(0.0)
-                );
-                if let Some(n) = o["gpu_frames"].as_i64().filter(|n| *n > 0) {
-                    println!("  {n} of the frames decoded and scaled on the GPU");
-                }
-                if let Some(why) = o["through_memory"].as_str() {
-                    println!("  the frames went to the encoder through memory: {why}");
-                }
-                print_rounded(o);
-                for w in o["widened"].as_array().into_iter().flatten() {
-                    println!("  {}", w.as_str().unwrap_or_default());
-                }
-                print_copies(&o["copies"]);
-                print_color(&o["color"]);
-                print_metadata(&o["metadata"]);
-            }
-            for u in r.result["upscaled"].as_array().into_iter().flatten() {
-                let path = std::path::Path::new(u["path"].as_str().unwrap_or_default());
-                let name = path.file_name().unwrap_or(path.as_os_str());
-                println!(
-                    "  Upscale: {}: {}",
-                    name.to_string_lossy(),
-                    u["how"].as_str().unwrap_or_default()
-                );
-            }
-            print_notes(&r.result["notes"]);
-        }
-        "export.plan"
-            if matches!(
-                r.result["format"].as_str(),
-                Some("otio" | "otioz" | "otiod")
-            ) =>
-        {
-            for o in r.result["outputs"].as_array().into_iter().flatten() {
-                let media = match o["bytes"].as_u64() {
-                    Some(bytes) => format!(", {} media file(s), {}", o["files"], size(bytes)),
-                    None => String::new(),
-                };
-                println!(
-                    "{}  {}  frames {}..{} ({} clips{media})",
-                    o["format"].as_str().unwrap_or_default(),
-                    o["path"].as_str().unwrap_or_default(),
-                    o["range"][0],
-                    o["range"][1],
-                    o["clips"]
-                );
-            }
-            print_notes(&r.result["notes"]);
-        }
-        "export.plan" => {
-            let s = &r.result["settings"];
-            println!(
-                "preset {}  container {}  video {}  audio {}",
-                r.result["preset"].as_str().unwrap_or("custom"),
-                s["container"].as_str().unwrap_or_default(),
-                match &r.result["video_encoder"] {
-                    Value::Null => "none".to_string(),
-                    v if v.get("error").is_some() =>
-                        format!("unavailable: {}", v["error"].as_str().unwrap_or_default()),
-                    v => format!(
-                        "{} ({})",
-                        v["name"].as_str().unwrap_or_default(),
-                        v["pixel"].as_str().unwrap_or_default()
-                    ),
-                },
-                s["audio"]["codec"].as_str().unwrap_or("none")
-            );
-            for o in r.result["outputs"].as_array().into_iter().flatten() {
-                println!(
-                    "  {}  frames {}..{} ({} frames, {} video pieces, {} audio lanes)",
-                    o["path"].as_str().unwrap_or_default(),
-                    o["range"][0],
-                    o["range"][1],
-                    o["frames"],
-                    o["video_pieces"],
-                    o["audio_lanes"]
-                );
-                print_rounded(o);
-                print_color(&o["color"]);
-                print_metadata(&o["metadata"]);
-                for m in o["more"].as_array().into_iter().flatten() {
-                    let encoder = &m["video_encoder"];
-                    println!(
-                        "  and {}  video {}  audio {}",
-                        m["path"].as_str().unwrap_or_default(),
-                        match encoder["error"].as_str() {
-                            Some(e) => format!("unavailable: {e}"),
-                            None => format!(
-                                "{} ({})",
-                                encoder["name"].as_str().unwrap_or_default(),
-                                encoder["pixel"].as_str().unwrap_or_default()
-                            ),
-                        },
-                        m["settings"]["audio"]["codec"].as_str().unwrap_or("none")
-                    );
-                    print_rounded(m);
-                    print_color(&m["color"]);
-                    print_metadata(&m["metadata"]);
-                }
-            }
-            print_notes(&r.result["notes"]);
         }
         "analyze.silence" | "analyze.black" | "analyze.scenes" => {
             for target in r.result.as_array().into_iter().flatten() {
@@ -1197,36 +1043,6 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 println!("  matched {known} known voice(s), {clips} cross-clip speaker(s)");
             }
         }
-        "speakers.match" => {
-            let v = &r.result;
-            let known = v["known"].as_array().map_or(0, Vec::len);
-            let matched = v["matched"].as_array().map_or(0, Vec::len);
-            let cues = v["cues"].as_u64().unwrap_or(0);
-            let verb = if r.dry_run { "would match" } else { "matched" };
-            println!(
-                "{verb} {known} known voice(s) and {matched} cross-clip speaker(s) ({cues} cue(s) updated, rev {})",
-                r.rev
-            );
-            for m in v["known"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .chain(v["matched"].as_array().into_iter().flatten())
-            {
-                println!(
-                    "  {}/{}/{} -> {} ({:.2})",
-                    m["media"].as_str().unwrap_or_default(),
-                    m["stream"],
-                    m["speaker"],
-                    m["name"].as_str().unwrap_or_default(),
-                    m["score"].as_f64().unwrap_or_default()
-                );
-            }
-        }
-        "speakers.reset" => {
-            let verb = if r.dry_run { "would reset" } else { "reset" };
-            println!("{verb} speaker data (rev {})", r.rev);
-        }
         "voices.list" => {
             let voices = r.result["voices"].as_array();
             if voices.is_none_or(Vec::is_empty) {
@@ -1647,37 +1463,6 @@ fn sharpen_values(e: &Value) -> String {
     )
 }
 
-fn loudness_line(v: &Value) -> String {
-    let absolute = v["absolute"] == true;
-    let target = v["target"]
-        .as_f64()
-        .unwrap_or(vidcut_project::loudness::TARGET);
-    let unit = if absolute { "LUFS" } else { "LU" };
-    let shown = |k: &str| match v[k].as_f64() {
-        Some(x) if absolute => format!("{x:.1}"),
-        Some(x) => format!("{:+.1}", x - target),
-        None => "--".into(),
-    };
-    let peak = match v["true_peak"].as_f64() {
-        Some(x) => format!("{x:.1} dBTP"),
-        None => "--".into(),
-    };
-    format!(
-        "{} ({unit}, 0 LU = {target:.1} LUFS): M {} (max {}), short {} (max {}), range {:.1} LU, integrated {}, true peak {peak}",
-        if v["running"] == true {
-            "running"
-        } else {
-            "paused"
-        },
-        shown("momentary"),
-        shown("momentary_max"),
-        shown("short"),
-        shown("short_max"),
-        v["range"].as_f64().unwrap_or(0.0),
-        shown("integrated"),
-    )
-}
-
 fn live(method: &str, r: &Legacy<'_>) -> Option<()> {
     let v = &r.result;
     match method {
@@ -1713,7 +1498,6 @@ fn live(method: &str, r: &Legacy<'_>) -> Option<()> {
                 println!("{}", state_line(v));
             }
         }
-        "loudness.get" | "loudness.set" | "loudness.reset" => println!("{}", loudness_line(v)),
         "player.stats" => {
             println!("{}", state_line(v));
             let stats = serde_json::from_value::<vidcut_bridge::PlayerStats>(v["stats"].clone());
@@ -2096,18 +1880,6 @@ fn live(method: &str, r: &Legacy<'_>) -> Option<()> {
                 _ => String::new(),
             },
         ),
-        "jobs.list" => {
-            let jobs = v.as_array().cloned().unwrap_or_default();
-            if jobs.is_empty() {
-                println!("no jobs");
-            }
-            for j in jobs {
-                println!("{}", job_line(&j));
-            }
-        }
-        "jobs.get" | "jobs.wait" | "jobs.cancel" | "jobs.pause" | "jobs.resume" | "jobs.rewind" => {
-            println!("{}", job_line(v))
-        }
         _ => return None,
     }
     Some(())
@@ -2169,42 +1941,6 @@ fn speakers_by(v: &Value) -> String {
 fn clock(secs: f64) -> String {
     let s = secs.max(0.0).round() as u64;
     format!("{}:{:02}", s / 60, s % 60)
-}
-
-fn job_line(j: &Value) -> String {
-    let state = j["state"].as_str().unwrap_or_default();
-    let time = match (state, j["eta"].as_f64()) {
-        ("running", Some(eta)) => format!("ETA {}", clock(eta)),
-        ("running", None) => "starting".into(),
-        ("queued", _) => "waiting".into(),
-        ("paused", _) => format!("paused at {}", clock(j["elapsed"].as_f64().unwrap_or(0.0))),
-        _ => format!("took {}", clock(j["elapsed"].as_f64().unwrap_or(0.0))),
-    };
-    let error = j["error"]["message"]
-        .as_str()
-        .map(|e| format!("  ({e})"))
-        .unwrap_or_default();
-    let speech = &j["details"]["speech"];
-    let uses = match speech["model"].as_str() {
-        Some(model) => format!(
-            "  ({model}{}, language {}{})",
-            speech["device"]
-                .as_str()
-                .map(|d| format!(" on {d}"))
-                .unwrap_or_default(),
-            speech["language"].as_str().unwrap_or("auto"),
-            speakers_by(speech)
-        ),
-        None => String::new(),
-    };
-    format!(
-        "{:<4} {:<9} {:>3}%  {:<10} {}{uses}{error}",
-        j["id"].as_str().unwrap_or_default(),
-        state,
-        (j["progress"].as_f64().unwrap_or(0.0) * 100.0).floor(),
-        time,
-        j["title"].as_str().unwrap_or_default()
-    )
 }
 
 fn state_line(v: &Value) -> String {
@@ -2498,31 +2234,6 @@ fn size(bytes: u64) -> String {
     }
 }
 
-fn print_color(c: &Value) {
-    let why: Vec<&str> = c["why"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    if !why.is_empty() {
-        println!("    {}", why.join("; "));
-    }
-}
-
-fn print_metadata(m: &Value) {
-    if !vidcut_project::export::metadata::shown(m) {
-        return;
-    }
-    println!(
-        "    HDR metadata: {}",
-        vidcut_project::export::metadata::words(m)
-    );
-    for line in vidcut_project::export::metadata::graded_drops(m) {
-        println!("    {line}");
-    }
-}
-
 fn print_copies(c: &Value) {
     let n = |key: &str| c[key].as_u64().unwrap_or(0);
     let mb = |key: &str| n(key) as f64 / f64::from(1 << 20);
@@ -2533,29 +2244,6 @@ fn print_copies(c: &Value) {
         (true, false) => println!("  frames copied down from the GPU: {down}"),
         (false, true) => println!("  frames copied up to the GPU: {up}"),
         (false, false) => {}
-    }
-}
-
-fn print_rounded(output: &Value) {
-    if let Some(message) = output["rounded"]["message"].as_str() {
-        println!("  {message}");
-    }
-}
-
-fn print_notes(notes: &Value) {
-    for n in notes.as_array().into_iter().flatten() {
-        let set: Vec<String> = n["set"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|s| s.as_str().map(|s| format!("--set {s}")))
-            .collect();
-        let hint = if set.is_empty() {
-            String::new()
-        } else {
-            format!("; to keep it HDR: {}", set.join(" "))
-        };
-        println!("note: {}{hint}", n["message"].as_str().unwrap_or_default());
     }
 }
 

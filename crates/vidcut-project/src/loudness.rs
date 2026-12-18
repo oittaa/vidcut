@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::f64::consts::PI;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::analysis::Loudness;
 
@@ -39,7 +39,7 @@ const TAPS: usize = 32;
 
 const LANES: usize = 8;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reading {
     pub running: bool,
     pub momentary: Option<f64>,

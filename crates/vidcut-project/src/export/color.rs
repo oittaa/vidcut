@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{HdrMode, VideoCodec, VideoSettings};
 use crate::model::{Hdr, TimelineSpace};
@@ -9,7 +9,7 @@ pub struct PictureKind {
     pub depth: u8,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PictureShare {
     pub frames: i64,
     pub pq: i64,
@@ -65,7 +65,7 @@ pub struct Abilities {
     pub first: Option<&'static str>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ColorChoice {
     pub hdr: HdrMode,
     pub bit_depth: u8,
@@ -75,7 +75,7 @@ pub struct ColorChoice {
     pub(crate) tone_mapped: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asked {
     pub hdr: HdrMode,
     pub bit_depth: Option<u8>,

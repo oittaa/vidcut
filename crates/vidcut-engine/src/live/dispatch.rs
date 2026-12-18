@@ -500,8 +500,22 @@ impl Live {
                     StripRef::Name(_) => self.player.timeline_playing().then_some(false),
                 };
                 match heard {
-                    None => Step::Now(Ok(answer(json!({ "live": false })))),
-                    Some(true) => Step::Now(Ok(answer(json!({ "live": true })))),
+                    None => Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Sound(
+                            vidcut_commands::SoundAnswer::MixerPreview(
+                                vidcut_commands::MixerPreviewAnswer { live: false },
+                            ),
+                        ),
+                        ..answer(Value::Null)
+                    })),
+                    Some(true) => Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Sound(
+                            vidcut_commands::SoundAnswer::MixerPreview(
+                                vidcut_commands::MixerPreviewAnswer { live: true },
+                            ),
+                        ),
+                        ..answer(Value::Null)
+                    })),
                     Some(false) => match &strip {
                         StripRef::Id(Strip::Bus(id)) => Step::Now(Err(Error::not_found(format!(
                             "the timeline has no bus {id}"
@@ -528,7 +542,9 @@ impl Live {
                     },
                 }
             }
-            Request::Sound(SoundCommand::LoudnessGet {}) => Step::Now(Ok(self.loudness_response())),
+            Request::Sound(SoundCommand::LoudnessGet {}) => Step::Now(Ok(
+                self.loudness_response(vidcut_commands::SoundAnswer::LoudnessGet)
+            )),
             Request::Sound(SoundCommand::LoudnessSet { running, absolute }) => {
                 if let Some(on) = running {
                     let mut meter = self
@@ -545,13 +561,17 @@ impl Live {
                 if let Some(a) = absolute {
                     self.loudness_absolute = a;
                 }
-                Step::Now(Ok(self.loudness_response()))
+                Step::Now(Ok(
+                    self.loudness_response(vidcut_commands::SoundAnswer::LoudnessSet)
+                ))
             }
             Request::Sound(SoundCommand::LoudnessReset {}) => {
                 (self.player.loudness().lock())
                     .unwrap_or_else(|e| e.into_inner())
                     .reset();
-                Step::Now(Ok(self.loudness_response()))
+                Step::Now(Ok(
+                    self.loudness_response(vidcut_commands::SoundAnswer::LoudnessReset)
+                ))
             }
             Request::Window(WindowCommand::PlayerAudioScrubbing { on }) => {
                 self.audio_scrubbing = on.unwrap_or(!self.audio_scrubbing);
@@ -1864,11 +1884,19 @@ impl Live {
             Request::Window(WindowCommand::GuiEditTool { tool }) => {
                 self.gui_change(vec![GuiChange::EditTool(tool)], |s| json!(s))
             }
-            Request::Export(ExportCommand::JobsList {}) => Step::Now(Ok(answer(json!(
-                self.jobs.iter().map(JobInfo::to_json).collect::<Vec<_>>()
-            )))),
+            Request::Export(ExportCommand::JobsList {}) => Step::Now(Ok(Response {
+                result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::JobsList(
+                    self.jobs.iter().map(JobInfo::report).collect(),
+                )),
+                ..answer(Value::Null)
+            })),
             Request::Export(ExportCommand::JobsGet { job }) => {
-                Step::Now(self.job_json(&job).map(answer))
+                Step::Now(self.job_report(&job).map(|r| Response {
+                    result: vidcut_commands::Answer::Export(
+                        vidcut_commands::ExportAnswer::JobsGet(Box::new(r)),
+                    ),
+                    ..answer(Value::Null)
+                }))
             }
             Request::Export(ExportCommand::JobsCancel { job }) => {
                 if let Some(c) = self.job_controls.get(&job) {
@@ -1877,21 +1905,41 @@ impl Live {
                 if self.gates.remove(&job).is_some() {
                     self.turns.ended(&job);
                 }
-                Step::Now(self.job_json(&job).map(answer))
+                Step::Now(self.job_report(&job).map(|r| Response {
+                    result: vidcut_commands::Answer::Export(
+                        vidcut_commands::ExportAnswer::JobsCancel(Box::new(r)),
+                    ),
+                    ..answer(Value::Null)
+                }))
             }
             Request::Export(ExportCommand::JobsPause { job }) => {
                 let res = self.pause_job(&job);
-                Step::Now(res.map(answer))
+                Step::Now(res.map(|r| Response {
+                    result: vidcut_commands::Answer::Export(
+                        vidcut_commands::ExportAnswer::JobsPause(Box::new(r)),
+                    ),
+                    ..answer(Value::Null)
+                }))
             }
             Request::Export(ExportCommand::JobsResume { job }) => {
                 let res = self.resume_job(&job);
-                Step::Now(res.map(answer))
+                Step::Now(res.map(|r| Response {
+                    result: vidcut_commands::Answer::Export(
+                        vidcut_commands::ExportAnswer::JobsResume(Box::new(r)),
+                    ),
+                    ..answer(Value::Null)
+                }))
             }
             Request::Export(ExportCommand::JobsRewind { job, to }) => {
                 let res = self.rewind_job(&job, &to);
-                Step::Now(res.map(answer))
+                Step::Now(res.map(|r| Response {
+                    result: vidcut_commands::Answer::Export(
+                        vidcut_commands::ExportAnswer::JobsRewind(Box::new(r)),
+                    ),
+                    ..answer(Value::Null)
+                }))
             }
-            Request::Export(ExportCommand::JobsWait { job, .. }) => match self.job_json(&job) {
+            Request::Export(ExportCommand::JobsWait { job, .. }) => match self.job_report(&job) {
                 Ok(_) => Step::Wait(Until::Job { id: job }),
                 Err(e) => Step::Now(Err(e)),
             },
@@ -2398,12 +2446,21 @@ impl Live {
                             && (p.frames == p.total || last.elapsed() >= Duration::from_millis(200))
                         {
                             last = Instant::now();
-                            let _ = tx.send(ReplyEvent::Progress(json!({
-                                "output": i, "outputs": n, "path": out,
-                                "frames": p.frames, "total": p.total,
-                                "pass": p.pass, "passes": p.passes, "measuring": p.measuring,
-                                "elapsed": p.elapsed.as_secs_f64(),
-                            })));
+                            let _ = tx.send(ReplyEvent::Progress(ProgressReport {
+                                job: None,
+                                title: None,
+                                queued: None,
+                                output: Some(i),
+                                outputs: Some(n),
+                                path: Some(out.to_path_buf()),
+                                frames: Some(p.frames),
+                                total: Some(p.total),
+                                pass: Some(p.pass),
+                                passes: Some(p.passes),
+                                measuring: Some(p.measuring),
+                                stage: None,
+                                elapsed: Some(p.elapsed.as_secs_f64()),
+                            }));
                         }
                     };
                 crate::session::render(

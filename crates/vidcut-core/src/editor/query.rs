@@ -95,10 +95,10 @@ pub(crate) fn query(
     let swapped = ops::layers::swapped(p, sheet_id, request)?;
     let p = swapped.as_ref().unwrap_or(p);
     if let Some(res) = super::export::try_query(p, request) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Export(a), n));
     }
     if let Some(res) = super::sound::try_query(p, sheet_id, request, env, playhead, dry_run) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|(a, n)| (Answer::Sound(a), n));
     }
     if let Some(res) = super::subtitles::try_query(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Subtitles(a), n));

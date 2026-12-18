@@ -1,9 +1,6 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
     DynamicTrimMode, GradePalette, GuiPanel, Page, PrimariesView, Response, TimelineOptions,
@@ -14,11 +11,9 @@ use vidcut_project::grade::GradeLevel;
 use vidcut_project::image::Image;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::model::{
-    AlbumId, ClipId, ColorGroupId, Grade, Picture, RenderJob, RenderJobId, StillId, TimelineId,
-    Title,
+    AlbumId, ClipId, ColorGroupId, Grade, Picture, RenderJobId, StillId, TimelineId, Title,
 };
 use vidcut_project::playback::SubtitleView;
-use vidcut_project::shared::SharedVec;
 
 use crate::{PreviewAt, TwoUpStats};
 
@@ -474,7 +469,7 @@ pub struct WindowChange {
 }
 
 pub enum ReplyEvent {
-    Progress(Value),
+    Progress(vidcut_commands::ProgressReport),
     Done(Box<Result<Response>>),
 }
 
@@ -525,10 +520,4 @@ pub struct Audition {
     pub skips: Option<Vec<(i64, i64)>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProjectQueue {
-    pub project: PathBuf,
-    pub name: String,
-    pub timelines: HashMap<TimelineId, String>,
-    pub jobs: SharedVec<RenderJob>,
-}
+pub use vidcut_commands::ProjectQueue;

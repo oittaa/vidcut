@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::color::ColorChoice;
 use super::metadata::MetadataChoice;
@@ -55,7 +55,7 @@ impl Progress {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
     Downloading,
@@ -94,7 +94,7 @@ pub enum Note {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpeechNote {
     pub model: String,
     pub find: crate::speech::FindSpeech,
@@ -106,7 +106,7 @@ pub struct SpeechNote {
     pub speakers_by: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VideoNote {
     pub encoder: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,7 +117,7 @@ pub struct VideoNote {
     pub gpu_frames_in: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioNote {
     pub track: usize,
     pub bus: String,
@@ -132,7 +132,7 @@ pub struct AudioNote {
     pub widened: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Normalized {
     pub measured: Option<f64>,
     pub gain_db: f64,
@@ -140,7 +140,7 @@ pub struct Normalized {
     pub true_peak: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Tried {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encoder: Option<String>,
@@ -156,13 +156,13 @@ impl Tried {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpscaleNote {
     pub path: PathBuf,
     pub how: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SourceNote {
     pub path: PathBuf,
     pub decoding: Decoding,
@@ -170,7 +170,7 @@ pub struct SourceNote {
     pub went: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Decoding {
     pub codec: String,
     pub profile: Option<String>,

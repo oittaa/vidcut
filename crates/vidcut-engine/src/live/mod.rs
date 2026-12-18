@@ -926,7 +926,12 @@ impl Live {
                     Until::Settled { .. } => Err(Error::internal(
                         "timed out waiting for the viewer to settle",
                     )),
-                    Until::Job { id } => self.job_json(id).map(answer),
+                    Until::Job { id } => self.job_report(id).map(|r| Response {
+                        result: vidcut_commands::Answer::Export(
+                            vidcut_commands::ExportAnswer::JobsWait(Box::new(r)),
+                        ),
+                        ..answer(serde_json::Value::Null)
+                    }),
                 }),
                 None => None,
             };

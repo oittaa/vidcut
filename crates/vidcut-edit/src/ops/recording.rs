@@ -1,4 +1,3 @@
-use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
@@ -7,13 +6,20 @@ use vidcut_project::lookup::automation::Strip;
 use vidcut_project::lookup::recording::{Pass, latched, written};
 use vidcut_project::model::{Project, TrackOrVca};
 
+pub struct Recorded {
+    pub track: TrackOrVca,
+    pub param: Param,
+    pub from: i64,
+    pub to: Option<i64>,
+}
+
 pub fn record(
     p: &mut Project,
     sheet_id: &SheetId,
     moves: &[Move<TrackOrVca>],
     stop: i64,
     glide_ms: u32,
-) -> Result<Value> {
+) -> Result<Vec<Recorded>> {
     if moves.is_empty() {
         return Err(Error::usage("give the moves of the pass"));
     }
@@ -38,16 +44,17 @@ pub fn record(
         let strip = Strip::of(p, sheet_id, track).expect("found");
         let latch = latched(p, strip, param)?;
         let (points, span) = written(strip, param, &mine, &pass, latch, stop)?;
-        out.push((track, strip.label(), param, points, span));
+        out.push((track, param, points, span));
     }
-    let mut spans = Vec::new();
-    for (track, shown, param, points, (from, to)) in out {
+    let mut spans = Vec::with_capacity(out.len());
+    for (track, param, points, (from, to)) in out {
         *super::automation::points_mut_shown(p, sheet_id, track, param)? = points;
-        let mut v = json!({ "track": shown, "param": param, "from": from });
-        if let Some(to) = to {
-            v["to"] = json!(to);
-        }
-        spans.push(v);
+        spans.push(Recorded {
+            track,
+            param,
+            from,
+            to,
+        });
     }
-    Ok(json!(spans))
+    Ok(spans)
 }

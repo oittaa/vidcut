@@ -9,6 +9,11 @@ use vidcut_system::dirs;
 
 use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
+use vidcut_commands::{
+    AutoPicks, BurnedSubtitleInfo, BypassRefused, BypassReport, ExportMediaPlan, ExportNote,
+    ExportOutputReport, ExportSubtitleFile, PlannedBypass, PlannedEncoder, PlannedMoreOutput,
+    PlannedOutput, PlannedPasses, SubtitleStreamInfo, TimelineExportOutput,
+};
 use vidcut_core::editor::{media_context, source_context};
 use vidcut_draw::light::{Lights, Span};
 use vidcut_edit::ops::grade_versions;
@@ -280,6 +285,60 @@ pub(crate) struct Writing<'a> {
     pub progress: &'a mut dyn FnMut(u64, u64),
 }
 
+pub(crate) fn output_report(r: Report) -> ExportOutputReport {
+    ExportOutputReport {
+        output: r.output,
+        frames: r.frames,
+        samples: r.samples,
+        video_encoder: r.video_encoder,
+        audio_encoder: r.audio_encoder,
+        passes: r.passes,
+        gpu_frames: r.gpu_frames,
+        gpu_decoded: r.gpu_decoded,
+        seconds: r.seconds,
+        loudness: r.loudness,
+        widened: r.widened,
+        color: r.color,
+        metadata: r.metadata,
+        copies: r.copies,
+        through_memory: r.through_memory,
+        tried: r.tried,
+        sources: r.sources,
+        subtitle_streams: r
+            .subtitle_streams
+            .into_iter()
+            .map(|s| SubtitleStreamInfo {
+                track: s.track,
+                codec: Some(s.codec),
+                cues: s.cues,
+            })
+            .collect(),
+        burned_in: r.burned_in.map(|b| BurnedSubtitleInfo {
+            track: b.track,
+            cues: b.cues,
+        }),
+        rounded: r.rounded,
+        bypass: r.bypass.map(|b| BypassReport {
+            frames: b.frames,
+            why_not: b.why_not,
+            refused: b
+                .refused
+                .into_iter()
+                .map(|x| BypassRefused {
+                    path: x.path,
+                    why: x.why,
+                })
+                .collect(),
+        }),
+    }
+}
+
+pub(crate) struct TimelineExport {
+    pub format: String,
+    pub output: TimelineExportOutput,
+    pub notes: Vec<ExportNote>,
+}
+
 pub(crate) fn timeline(
     p: &Project,
     sheet_id: &SheetId,
@@ -287,7 +346,7 @@ pub(crate) fn timeline(
     params: &ExportParams,
     playhead: Option<i64>,
     write: Option<Writing>,
-) -> Result<Value> {
+) -> Result<TimelineExport> {
     let format =
         timeline_format(&params.output).ok_or_else(|| Error::internal("not a timeline export"))?;
     check_clip_names(params)?;
@@ -365,19 +424,25 @@ pub(crate) fn timeline(
         .every_clip()
         .filter(|&c| otio::exported(c, a, b))
         .count();
-    let mut summary = json!({
-        "path": params.output, "format": format.name(), "range": [a, b], "frames": b - a,
-        "clips": clips,
-    });
-    summary["subtitles"] = subtitle_files(&subtitles);
-    if let TimelineFormat::Bundle(_) = format {
-        summary["media"] = json!(items.len());
-        summary["files"] = json!(items.iter().map(|i| i.files.len()).sum::<usize>());
-        summary["bytes"] = json!(items.iter().map(|i| i.bytes).sum::<u64>());
-    }
+    let is_bundle = matches!(format, TimelineFormat::Bundle(_));
+    let summary = TimelineExportOutput {
+        path: params.output.clone(),
+        format: format.name().to_string(),
+        range: [a, b],
+        frames: b - a,
+        clips,
+        subtitles: subtitle_files(&subtitles),
+        media: is_bundle.then_some(items.len()),
+        files: is_bundle.then(|| items.iter().map(|i| i.files.len()).sum()),
+        bytes: is_bundle.then(|| items.iter().map(|i| i.bytes).sum()),
+    };
     let mut notes = subtitle_notes(&subtitles);
     let mut note = |code: &str, message: String| {
-        notes.push(json!({ "code": code, "message": message }));
+        notes.push(ExportNote {
+            code: code.to_string(),
+            message,
+            set: Vec::new(),
+        });
     };
     for (code, message) in otio::unheard(p, sheet_id, span) {
         note(code, message);
@@ -408,9 +473,11 @@ pub(crate) fn timeline(
         }
     }
     let Some(writing) = write else {
-        return Ok(json!({
-            "preset": null, "format": format.name(), "outputs": [summary], "notes": notes,
-        }));
+        return Ok(TimelineExport {
+            format: format.name().to_string(),
+            output: summary,
+            notes,
+        });
     };
     let fonts = crate::font_set(&p.fonts());
     let family = fonts.usual_family();
@@ -437,7 +504,11 @@ pub(crate) fn timeline(
         )?,
     }
     write_subtitles(&subtitles)?;
-    Ok(json!({ "outputs": [summary], "notes": notes }))
+    Ok(TimelineExport {
+        format: format.name().to_string(),
+        output: summary,
+        notes,
+    })
 }
 
 pub(crate) fn refuse_existing(
@@ -453,22 +524,21 @@ pub(crate) fn refuse_existing(
     }
 }
 
-pub(crate) fn subtitle_files(files: &[vidcut_interop::subtitles::Beside]) -> Value {
-    json!(
-        files
-            .iter()
-            .map(|f| {
-                let mut v = json!({ "path": f.path, "track": f.track, "cues": f.cues });
-                if !f.warnings.is_empty() {
-                    v["warnings"] = json!(f.warnings);
-                }
-                v
-            })
-            .collect::<Vec<_>>()
-    )
+pub(crate) fn subtitle_files(
+    files: &[vidcut_interop::subtitles::Beside],
+) -> Vec<ExportSubtitleFile> {
+    files
+        .iter()
+        .map(|f| ExportSubtitleFile {
+            path: f.path.clone(),
+            track: f.track.clone(),
+            cues: f.cues,
+            warnings: f.warnings.clone(),
+        })
+        .collect()
 }
 
-pub(crate) fn subtitle_notes(files: &[vidcut_interop::subtitles::Beside]) -> Vec<Value> {
+pub(crate) fn subtitle_notes(files: &[vidcut_interop::subtitles::Beside]) -> Vec<ExportNote> {
     files
         .iter()
         .flat_map(|f| {
@@ -476,9 +546,11 @@ pub(crate) fn subtitle_notes(files: &[vidcut_interop::subtitles::Beside]) -> Vec
                 .path
                 .file_name()
                 .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-            f.warnings.iter().map(
-                move |w| json!({ "code": "subtitles_cut_off", "message": format!("{name}: {w}") }),
-            )
+            f.warnings.iter().map(move |w| ExportNote {
+                code: "subtitles_cut_off".to_string(),
+                message: format!("{name}: {w}"),
+                set: Vec::new(),
+            })
         })
         .collect()
 }
@@ -2244,15 +2316,23 @@ fn choose_output(
     }
 }
 
+fn planned_passes(p: vidcut_play::export::encode::Passes) -> PlannedPasses {
+    match p {
+        vidcut_play::export::encode::Passes::One => PlannedPasses::One,
+        vidcut_play::export::encode::Passes::TwoRuns { fast_first } => {
+            PlannedPasses::TwoRuns { fast_first }
+        }
+        vidcut_play::export::encode::Passes::TwoInside => PlannedPasses::TwoInside,
+    }
+}
+
 pub(crate) fn auto_picks(
     prepared: &Prepared,
     p: &Project,
     available: &Availability,
     gpu: bool,
-) -> Value {
-    if prepared.settings.video.is_none() {
-        return Value::Null;
-    }
+) -> Option<AutoPicks> {
+    prepared.settings.video.as_ref()?;
     let filled = filled_project(prepared, p);
     let lights = Lights::default();
     let mut kinds = engine::probed_kinds(None);
@@ -2261,14 +2341,14 @@ pub(crate) fn auto_picks(
         kinds: &mut kinds,
         files: &mut files,
     };
-    let mut picks = |reset: &dyn Fn(&mut VideoSettings),
-                     read: &dyn Fn(&Chosen) -> Option<Value>| {
+    let mut pick = |reset: &dyn Fn(&mut VideoSettings),
+                    read: &dyn Fn(&Chosen) -> Option<AutoVal>| {
         let mut asked = prepared.settings.clone();
         if let Some(v) = asked.video.as_mut() {
             reset(v);
             preferred(v, gpu);
         }
-        let mut out: Vec<Value> = Vec::new();
+        let mut out = Vec::new();
         for o in &prepared.outputs {
             let chosen = choose_output(
                 &o.plan,
@@ -2285,23 +2365,68 @@ pub(crate) fn auto_picks(
                 out.push(x);
             }
         }
-        json!(out)
+        out
     };
+    #[derive(PartialEq)]
+    enum AutoVal {
+        Enc(String),
+        Passes(PlannedPasses),
+        Bits(u8),
+        Hdr(HdrMode),
+        Meta(HdrMetadata),
+    }
     let encoder = |c: &Chosen| {
         c.settings
             .video
             .as_ref()
             .and_then(|v| vidcut_play::export::encode::resolve_video(v, available).ok())
     };
-    json!({
-        "encoder": picks(&|v| v.encoder = EncoderChoice::Auto, &|c| encoder(c).map(|e| json!(e.name))),
-        "passes": picks(&|v| v.passes = None, &|c| encoder(c).map(|e| json!(e.passes))),
-        "bit_depth": picks(&|v| v.bit_depth = None, &|c| c.color.as_ref().map(|c| json!(c.bit_depth))),
-        "hdr": picks(&|v| v.hdr = HdrMode::Auto, &|c| c.color.as_ref().map(|c| json!(c.hdr))),
-        "metadata": picks(
-            &|v| v.hdr_metadata = HdrMetadata::Auto,
-            &|c| c.metadata.as_ref().map(|m| json!(m.mode)),
-        ),
+    Some(AutoPicks {
+        encoder: pick(&|v| v.encoder = EncoderChoice::Auto, &|c| {
+            encoder(c).map(|e| AutoVal::Enc(e.name))
+        })
+        .into_iter()
+        .filter_map(|v| match v {
+            AutoVal::Enc(s) => Some(s),
+            _ => None,
+        })
+        .collect(),
+        passes: pick(&|v| v.passes = None, &|c| {
+            encoder(c).map(|e| AutoVal::Passes(planned_passes(e.passes)))
+        })
+        .into_iter()
+        .filter_map(|v| match v {
+            AutoVal::Passes(p) => Some(p),
+            _ => None,
+        })
+        .collect(),
+        bit_depth: pick(&|v| v.bit_depth = None, &|c| {
+            c.color.as_ref().map(|c| AutoVal::Bits(c.bit_depth))
+        })
+        .into_iter()
+        .filter_map(|v| match v {
+            AutoVal::Bits(b) => Some(b),
+            _ => None,
+        })
+        .collect(),
+        hdr: pick(&|v| v.hdr = HdrMode::Auto, &|c| {
+            c.color.as_ref().map(|c| AutoVal::Hdr(c.hdr))
+        })
+        .into_iter()
+        .filter_map(|v| match v {
+            AutoVal::Hdr(h) => Some(h),
+            _ => None,
+        })
+        .collect(),
+        metadata: pick(&|v| v.hdr_metadata = HdrMetadata::Auto, &|c| {
+            c.metadata.as_ref().map(|m| AutoVal::Meta(m.mode))
+        })
+        .into_iter()
+        .filter_map(|v| match v {
+            AutoVal::Meta(m) => Some(m),
+            _ => None,
+        })
+        .collect(),
     })
 }
 
@@ -2407,11 +2532,15 @@ fn measure_spans(todo: &[Span], lights: &Lights, m: &mut Measuring<'_>) -> Resul
     Ok(())
 }
 
-pub(crate) fn notes(prepared: &Prepared, available: &Availability) -> Vec<Value> {
-    let mut notes: Vec<Value> = prepared
+pub(crate) fn notes(prepared: &Prepared, available: &Availability) -> Vec<ExportNote> {
+    let mut notes: Vec<ExportNote> = prepared
         .encoder_changed
         .iter()
-        .map(|why| json!({ "code": "encoder_changed", "message": why }))
+        .map(|why| ExportNote {
+            code: "encoder_changed".to_string(),
+            message: why.clone(),
+            set: Vec::new(),
+        })
         .collect();
     notes.extend(hdr_notes(prepared, available));
     if prepared
@@ -2428,27 +2557,36 @@ pub(crate) fn notes(prepared: &Prepared, available: &Availability) -> Vec<Value>
                 prepared.proxies_used.join(", ")
             )
         };
-        notes.push(json!({ "code": "proxy_media", "message": message }));
+        notes.push(ExportNote {
+            code: "proxy_media".to_string(),
+            message,
+            set: Vec::new(),
+        });
     }
     if !prepared.offline.is_empty() {
-        notes.push(json!({
-            "code": "media_offline",
-            "message": format!("Media Offline in the export: {}", prepared.offline.join(", ")),
-        }));
+        notes.push(ExportNote {
+            code: "media_offline".to_string(),
+            message: format!(
+                "Media Offline in the export: {}",
+                prepared.offline.join(", ")
+            ),
+            set: Vec::new(),
+        });
     }
     if !prepared.unheard_reverb.is_empty() {
-        notes.push(json!({
-            "code": "reverb_not_heard",
-            "message": format!(
+        notes.push(ExportNote {
+            code: "reverb_not_heard".to_string(),
+            message: format!(
                 "A Reverb isn't heard on sound of more than 2 channels: {}",
                 prepared.unheard_reverb.join(", ")
             ),
-        }));
+            set: Vec::new(),
+        });
     }
     notes
 }
 
-fn hdr_notes(prepared: &Prepared, available: &Availability) -> Vec<Value> {
+fn hdr_notes(prepared: &Prepared, available: &Availability) -> Vec<ExportNote> {
     let noted: Vec<&ColorChoice> = prepared
         .outputs
         .iter()
@@ -2489,22 +2627,42 @@ fn hdr_notes(prepared: &Prepared, available: &Availability) -> Vec<Value> {
             prepared.outputs.len()
         )
     };
-    vec![json!({ "code": "hdr_tone_mapped", "message": message, "set": set })]
+    vec![ExportNote {
+        code: "hdr_tone_mapped".to_string(),
+        message,
+        set,
+    }]
 }
 
-fn video_encoder(v: &VideoSettings, available: &Availability) -> Value {
+fn video_encoder(v: &VideoSettings, available: &Availability) -> PlannedEncoder {
     match vidcut_play::export::encode::resolve_video(v, available) {
-        Ok(e) => {
-            let mut out = json!({ "name": e.name, "kind": e.kind, "pixel": vidcut_play::export::encode::pixel_name(e.pixel), "device": e.device, "options": e.options, "passes": e.passes });
-            if let Some(speed) = &e.chosen.speed {
-                out["speed"] = json!(speed);
-            }
-            if let Some(profile) = &e.chosen.profile {
-                out["profile"] = json!(profile);
-            }
-            out
-        }
-        Err(err) => json!({ "error": err.to_string() }),
+        Ok(e) => PlannedEncoder {
+            name: Some(e.name),
+            kind: Some(
+                serde_json::to_value(e.kind)
+                    .ok()
+                    .and_then(|v| v.as_str().map(String::from))
+                    .unwrap_or_default(),
+            ),
+            pixel: Some(vidcut_play::export::encode::pixel_name(e.pixel).to_string()),
+            device: e.device,
+            options: Some(e.options),
+            passes: Some(planned_passes(e.passes)),
+            speed: e.chosen.speed.clone(),
+            profile: e.chosen.profile.clone(),
+            error: None,
+        },
+        Err(err) => PlannedEncoder {
+            name: None,
+            kind: None,
+            pixel: None,
+            device: None,
+            options: None,
+            passes: None,
+            speed: None,
+            profile: None,
+            error: Some(err.to_string()),
+        },
     }
 }
 
@@ -2527,7 +2685,7 @@ fn output_audio_channels(o: &Output, settings: &ExportSettings) -> Vec<u16> {
         .collect()
 }
 
-fn describe_more(m: &More, o: &Output, available: &Availability) -> (Value, u64) {
+fn describe_more(m: &More, o: &Output, available: &Availability) -> (PlannedMoreOutput, u64) {
     let timeline = (o.plan.width, o.plan.height);
     let ch = output_audio_channels(o, &m.settings);
     let est = vidcut_project::export::estimated_size_bytes(
@@ -2538,23 +2696,28 @@ fn describe_more(m: &More, o: &Output, available: &Availability) -> (Value, u64)
         o.plan.sample_rate,
         &ch,
     );
-    let mut out = json!({
-        "path": m.written(),
-        "settings": m.settings,
-        "video_encoder": m.settings.video.as_ref().map(|v| video_encoder(v, available)),
-        "data_burn_in": m.data_burn_in,
-        "color": m.color,
-        "metadata": m.metadata,
-        "estimated_bytes": est,
-    });
-    if m.data_burn_in == vidcut_project::export::DataBurnIn::SameAsProject
-        && let Some(t) = &o.subtitles.burn
-    {
-        out["burned_in"] = json!({ "track": t.id, "cues": t.cues.len() });
-    }
-    if let Some(r) = m.settings.video.as_ref().and_then(|v| v.rounded(timeline)) {
-        out["rounded"] = json!(r);
-    }
+    let burned_in = (m.data_burn_in == vidcut_project::export::DataBurnIn::SameAsProject)
+        .then_some(o.subtitles.burn.as_ref())
+        .flatten()
+        .map(|t| BurnedSubtitleInfo {
+            track: t.id.clone(),
+            cues: t.cues.len(),
+        });
+    let out = PlannedMoreOutput {
+        path: m.written(),
+        settings: m.settings.clone(),
+        video_encoder: m
+            .settings
+            .video
+            .as_ref()
+            .map(|v| video_encoder(v, available)),
+        data_burn_in: m.data_burn_in,
+        color: m.color.clone(),
+        metadata: m.metadata.clone(),
+        estimated_bytes: est,
+        burned_in,
+        rounded: m.settings.video.as_ref().and_then(|v| v.rounded(timeline)),
+    };
     (out, est)
 }
 
@@ -2680,7 +2843,7 @@ pub(crate) fn describe(
     project: &Project,
     sheet_id: &SheetId,
     available: &Availability,
-) -> Value {
+) -> ExportMediaPlan {
     let video = prepared
         .outputs
         .first()
@@ -2689,83 +2852,88 @@ pub(crate) fn describe(
         .as_ref();
     let video_encoder = video.map(|v| video_encoder(v, available));
     let mut total_bytes: u64 = 0;
-    let outputs: Vec<Value> = prepared
-        .outputs
-        .iter()
-        .map(|o| {
-            let ch = output_audio_channels(o, &o.settings);
-            let est = vidcut_project::export::estimated_size_bytes(
-                &o.settings,
-                (o.plan.width, o.plan.height),
-                o.plan.fps,
-                o.plan.frames,
-                o.plan.sample_rate,
-                &ch,
-            );
-            total_bytes = total_bytes.saturating_add(est);
-            let mut out = json!({
-                "path": o.written(),
-                "frames": o.plan.frames,
-                "range": o.plan.range,
-                "video_pieces": o.plan.video.len(),
-                "audio_lanes": o.plan.audio.len(),
-                "color": o.color,
-                "metadata": o.metadata,
-                "estimated_bytes": est,
-                "plan": named_plan(&o.plan, project, sheet_id),
-            });
-            let codec = o.settings.container.subtitle_codec();
-            if !o.subtitles.streams.is_empty() {
-                out["subtitle_streams"] = json!(
-                    o.subtitles
-                        .streams
-                        .iter()
-                        .map(|t| json!({
-                            "track": t.id, "codec": codec, "cues": t.cues.len(),
-                        }))
-                        .collect::<Vec<_>>()
+    let outputs: Vec<PlannedOutput> =
+        prepared
+            .outputs
+            .iter()
+            .map(|o| {
+                let ch = output_audio_channels(o, &o.settings);
+                let est = vidcut_project::export::estimated_size_bytes(
+                    &o.settings,
+                    (o.plan.width, o.plan.height),
+                    o.plan.fps,
+                    o.plan.frames,
+                    o.plan.sample_rate,
+                    &ch,
                 );
-            }
-            if let Some(t) = &o.subtitles.burn {
-                out["burned_in"] = json!({ "track": t.id, "cues": t.cues.len() });
-            }
-            if let Some(r) = o
-                .settings
-                .video
-                .as_ref()
-                .and_then(|v| v.rounded((o.plan.width, o.plan.height)))
-            {
-                out["rounded"] = json!(r);
-            }
-            if let Some(n) = engine::bypass_plan(&o.plan, &o.settings, available, &o.subtitles) {
-                out["bypass"] = json!({ "up_to": n.frames });
-                if let Some(why) = n.why_not {
-                    out["bypass"]["why_not"] = json!(why);
-                }
-                if !n.refused.is_empty() {
-                    out["bypass"]["refused"] = json!(n.refused);
-                }
-            }
-            if !o.more.is_empty() {
-                let mut more_list = Vec::with_capacity(o.more.len());
+                total_bytes = total_bytes.saturating_add(est);
+                let codec = o.settings.container.subtitle_codec().map(String::from);
+                let subtitle_streams = o
+                    .subtitles
+                    .streams
+                    .iter()
+                    .map(|t| SubtitleStreamInfo {
+                        track: t.id.clone(),
+                        codec: codec.clone(),
+                        cues: t.cues.len(),
+                    })
+                    .collect();
+                let burned_in = o.subtitles.burn.as_ref().map(|t| BurnedSubtitleInfo {
+                    track: t.id.clone(),
+                    cues: t.cues.len(),
+                });
+                let rounded = o
+                    .settings
+                    .video
+                    .as_ref()
+                    .and_then(|v| v.rounded((o.plan.width, o.plan.height)));
+                let bypass = engine::bypass_plan(&o.plan, &o.settings, available, &o.subtitles)
+                    .map(|n| PlannedBypass {
+                        up_to: n.frames,
+                        why_not: n.why_not,
+                        refused: n
+                            .refused
+                            .into_iter()
+                            .map(|r| BypassRefused {
+                                path: r.path,
+                                why: r.why,
+                            })
+                            .collect(),
+                    });
+                let mut more = Vec::with_capacity(o.more.len());
                 for m in &o.more {
                     let (mv, m_est) = describe_more(m, o, available);
                     total_bytes = total_bytes.saturating_add(m_est);
-                    more_list.push(mv);
+                    more.push(mv);
                 }
-                out["more"] = json!(more_list);
-            }
-            out
-        })
-        .collect();
-    json!({
-        "preset": prepared.preset,
-        "settings": prepared.settings,
-        "video_encoder": video_encoder,
-        "estimated_bytes": total_bytes,
-        "notes": notes(prepared, available),
-        "outputs": outputs,
-    })
+                PlannedOutput {
+                    path: o.written(),
+                    frames: o.plan.frames,
+                    range: [o.plan.range.0, o.plan.range.1],
+                    video_pieces: o.plan.video.len(),
+                    audio_lanes: o.plan.audio.len(),
+                    color: o.color.clone(),
+                    metadata: o.metadata.clone(),
+                    estimated_bytes: est,
+                    plan: named_plan(&o.plan, project, sheet_id),
+                    subtitle_streams,
+                    burned_in,
+                    rounded,
+                    bypass,
+                    more,
+                }
+            })
+            .collect();
+    ExportMediaPlan {
+        preset: prepared.preset.clone(),
+        settings: prepared.settings.clone(),
+        video_encoder,
+        estimated_bytes: total_bytes,
+        notes: notes(prepared, available),
+        outputs,
+        auto: None,
+        subtitles: Vec::new(),
+    }
 }
 
 pub(crate) fn availability(refresh: bool) -> Availability {
@@ -3352,10 +3520,11 @@ mod tests {
         assert_eq!(prepared.proxies_used, vec!["Clip One".to_string()]);
         assert_eq!(
             notes(&prepared, &Default::default()),
-            vec![json!({
-                "code": "proxy_media",
-                "message": "Using proxy media for: Clip One",
-            })]
+            vec![ExportNote {
+                code: "proxy_media".to_string(),
+                message: "Using proxy media for: Clip One".to_string(),
+                set: Vec::new(),
+            }]
         );
         match &prepared.outputs[0].plan.video[0] {
             render::VideoPiece::Source { path, .. } => assert_eq!(**path, *proxy_file),
@@ -3376,10 +3545,11 @@ mod tests {
         assert!(prepared.proxies_used.is_empty());
         assert_eq!(
             notes(&prepared, &Default::default()),
-            vec![json!({
-                "code": "proxy_media",
-                "message": "No fresh proxy media found; exporting original media",
-            })]
+            vec![ExportNote {
+                code: "proxy_media".to_string(),
+                message: "No fresh proxy media found; exporting original media".to_string(),
+                set: Vec::new(),
+            }]
         );
         match &prepared.outputs[0].plan.video[0] {
             render::VideoPiece::Source { path, .. } => {
@@ -4046,18 +4216,21 @@ mod tests {
         .unwrap();
         let prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
         let plan = describe(&prepared, &p, &p.open_sheet(), &Availability::default());
-        let main = &plan["outputs"][0];
-        let clean = &main["more"][0];
-        let burned = &main["more"][1];
-        assert_eq!(main["estimated_bytes"], json!(10_295_296));
-        assert_eq!(clean["estimated_bytes"], json!(45_470_296));
-        assert_eq!(burned["estimated_bytes"], json!(45_470_296));
-        assert_eq!(plan["estimated_bytes"], json!(101_235_888));
-        assert_eq!(main["burned_in"]["cues"], json!(1));
-        assert_eq!(clean["data_burn_in"], json!("none"));
-        assert!(clean.get("burned_in").is_none());
-        assert_eq!(burned["data_burn_in"], json!("same_as_project"));
-        assert_eq!(burned["burned_in"]["cues"], json!(1));
+        let main = &plan.outputs[0];
+        let clean = &main.more[0];
+        let burned = &main.more[1];
+        assert_eq!(main.estimated_bytes, 10_295_296);
+        assert_eq!(clean.estimated_bytes, 45_470_296);
+        assert_eq!(burned.estimated_bytes, 45_470_296);
+        assert_eq!(plan.estimated_bytes, 101_235_888);
+        assert_eq!(main.burned_in.as_ref().map(|b| b.cues), Some(1));
+        assert_eq!(clean.data_burn_in, vidcut_project::export::DataBurnIn::None);
+        assert!(clean.burned_in.is_none());
+        assert_eq!(
+            burned.data_burn_in,
+            vidcut_project::export::DataBurnIn::SameAsProject
+        );
+        assert_eq!(burned.burned_in.as_ref().map(|b| b.cues), Some(1));
     }
 
     #[test]
