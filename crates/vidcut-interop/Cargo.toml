@@ -1,0 +1,10 @@
+[package]
+name = "vidcut-interop"
+description = "vidcut interop edge: OTIO files, subtitle files, still side files and lists"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

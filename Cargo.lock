@@ -5543,6 +5543,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "vidcut-interop"
+version = "0.1.0"
+
+[[package]]
 name = "vidcut-log"
 version = "0.1.0"
 dependencies = [
