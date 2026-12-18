@@ -1,6 +1,6 @@
 use crate::bridge;
 use eframe::egui::{self, RichText};
-use serde_json::json;
+use vidcut_commands::{MediaCommand, MediaSet, OneOrMany, Request};
 use vidcut_project::model::{
     ColorSpace, Hdr, Media, MediaDetails, MediaId, StartTimecode, StreamDetails, VideoInfo,
 };
@@ -434,7 +434,18 @@ impl Workspace {
         let field = ui.add(egui::TextEdit::singleline(&mut text).desired_width(160.0));
         let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
         if field.lost_focus() && !cancelled && text != now {
-            self.send("media.set", json!({ "media": m.id, key: text }));
+            let mut set = MediaSet::new(OneOrMany::One(m.id));
+            match key {
+                "created" => set.created = Some(text.clone()),
+                "camera" => set.camera = Some(text.clone()),
+                "reel" => set.reel = Some(text.clone()),
+                "scene" => set.scene = Some(text.clone()),
+                "shot" => set.shot = Some(text.clone()),
+                "take" => set.take = Some(text.clone()),
+                "comment" => set.comment = Some(text.clone()),
+                _ => {}
+            }
+            self.send_request(Request::Media(MediaCommand::MediaSet(set)));
         }
         if field.has_focus() {
             self.pool.clip_info.typing = Some((m.id, key, text));
@@ -472,7 +483,11 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|(a, _)| *a == m.id);
             if !fresh && !asking && m.subtitles.is_none() && !m.is_font() {
-                let ask = Ask::send(&self.live, ctx, "media.details", json!({ "media": m.id }));
+                let ask = Ask::send_request(
+                    &self.live,
+                    ctx,
+                    Request::Media(MediaCommand::MediaDetails { media: m.id }),
+                );
                 self.pool.clip_info.asked = Some((m.id, ask));
             }
         }

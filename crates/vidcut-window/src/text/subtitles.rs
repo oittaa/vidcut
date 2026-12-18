@@ -4,7 +4,11 @@ use vidcut_project::model::SheetId;
 use crate::bridge::{self, FontNames, Fonts};
 use eframe::egui::{self, Key, RichText};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use vidcut_commands::{
+    AnyTrackRef, CueRef, MediaAdd, MediaCommand, OneOrMany, ProjectCommand, Request, SelectionSet,
+    SoundCommand, SubtitleTrackRef, SubtitlesAdd, SubtitlesCommand, SubtitlesExport, SubtitlesSet,
+    TimelineCommand, TrackSet,
+};
 use vidcut_project::model::{
     Cue, CueId, LetterCase, MediaId, Place, Project, Settings, SpeakerPaint, Speakers,
     SubtitleAlign, SubtitleStyle, SubtitleTrack, SubtitleTrackId, SubtitleWords, Title,
@@ -455,17 +459,18 @@ fn typed_frame(
         .ok()
 }
 
-fn command(method: &str, params: Value) -> Value {
-    json!({ "method": method, "params": params })
-}
-
 fn enters_neighbor(cues: &[Cue], id: CueId, was: (i64, i64), at: i64) -> bool {
     cues.iter().any(|c| {
         c.id != id && c.start < at && at < c.end() && (c.end() <= was.0 || c.start >= was.1)
     })
 }
 
-fn overwrite(cues: &[Cue], id: Option<CueId>, was: (i64, i64), now: (i64, i64)) -> Vec<Value> {
+fn overwrite_requests(
+    cues: &[Cue],
+    id: Option<CueId>,
+    was: (i64, i64),
+    now: (i64, i64),
+) -> Vec<Request> {
     let (from, to) = if now.0 < was.0 {
         (now.0, was.0)
     } else if now.1 > was.1 {
@@ -473,8 +478,6 @@ fn overwrite(cues: &[Cue], id: Option<CueId>, was: (i64, i64), now: (i64, i64)) 
     } else {
         return Vec::new();
     };
-    let set =
-        |cue: CueId, edge: &str, at: i64| command("subtitles.set", json!({ "cue": cue, edge: at }));
     let mut commands = Vec::new();
     let mut gone = Vec::new();
     for c in cues.iter().filter(|c| Some(c.id) != id) {
@@ -484,13 +487,23 @@ fn overwrite(cues: &[Cue], id: Option<CueId>, was: (i64, i64), now: (i64, i64)) 
         }
         match (start < from, end > to) {
             (false, false) => gone.push(c.id),
-            (true, false) => commands.push(set(c.id, "end", from)),
-            (false, true) => commands.push(set(c.id, "start", to)),
+            (true, false) => {
+                let mut set = SubtitlesSet::new(CueRef::Id(c.id));
+                set.end = Some(TimeSpec::Frames(from));
+                commands.push(Request::Subtitles(SubtitlesCommand::SubtitlesSet(set)));
+            }
+            (false, true) => {
+                let mut set = SubtitlesSet::new(CueRef::Id(c.id));
+                set.start = Some(TimeSpec::Frames(to));
+                commands.push(Request::Subtitles(SubtitlesCommand::SubtitlesSet(set)));
+            }
             (true, true) => {}
         }
     }
     if !gone.is_empty() {
-        commands.push(command("subtitles.remove", json!({ "cues": gone })));
+        commands.push(Request::Subtitles(SubtitlesCommand::SubtitlesRemove {
+            cues: OneOrMany::Many(gone.into_iter().map(CueRef::Id).collect()),
+        }));
     }
     commands
 }
@@ -500,30 +513,40 @@ pub(crate) fn new_cue(
     sheet_id: &SheetId,
     track: Option<SubtitleTrackId>,
     at: i64,
-) -> Value {
+) -> Request {
     let on = match track {
         Some(t) => p.subtitle_index_of(sheet_id, t),
         None => lookup::subtitles::usual_track(p, sheet_id),
     };
-    let mut params = json!({ "text": NEW_TEXT, "at": at });
-    if let Some(ti) = track.and(on) {
-        params["track"] = json!(SubtitleTrack::place(ti));
+    let mut add = SubtitlesAdd::new(NEW_TEXT);
+    add.at = Some(TimeSpec::Frames(at));
+    if let (Some(id), Some(_)) = (track, on) {
+        add.track = Some(SubtitleTrackRef::Id(id));
     }
-    let label = bridge::ask().label("subtitles.add", &params, p, sheet_id);
-    let mut commands = vec![command("subtitles.add", params)];
+    let first = Request::Subtitles(SubtitlesCommand::SubtitlesAdd(add));
+    let mut commands = vec![first];
     if let Some(ti) = on {
         let end = at + lookup::subtitles::default_length(p);
         let cues = &p.subtitles(sheet_id)[ti].cues;
-        commands.extend(overwrite(cues, None, (at, at), (at, end)));
+        commands.extend(overwrite_requests(cues, None, (at, at), (at, end)));
         for c in cues.iter().filter(|c| c.start < at && c.end() > end) {
-            commands.push(command(
-                "subtitles.split",
-                json!({ "cue": c.id, "at": end }),
-            ));
-            commands.push(command("subtitles.set", json!({ "cue": c.id, "end": at })));
+            commands.push(Request::Subtitles(SubtitlesCommand::SubtitlesSplit {
+                cue: CueRef::Id(c.id),
+                at: Some(TimeSpec::Frames(end)),
+            }));
+            let mut set = SubtitlesSet::new(CueRef::Id(c.id));
+            set.end = Some(TimeSpec::Frames(at));
+            commands.push(Request::Subtitles(SubtitlesCommand::SubtitlesSet(set)));
         }
     }
-    json!({ "commands": commands, "label": label })
+    if commands.len() == 1 {
+        return commands.pop().unwrap();
+    }
+    let label = bridge::ask().label_request(&commands[0], p, sheet_id);
+    Request::Project(ProjectCommand::Apply {
+        commands,
+        label: Some(label),
+    })
 }
 
 const NEW_TEXT: &str = "Subtitle";
@@ -737,7 +760,7 @@ pub(super) enum Files {
     PickImport(Picked),
     Importing(Ask, PathBuf),
     Added(MediaId, String),
-    PickExport(Picked, String),
+    PickExport(Picked, SubtitleTrackId),
     Exporting(Ask),
 }
 
@@ -976,48 +999,48 @@ pub(crate) fn font_list(
 }
 
 impl Workspace {
-    fn typed(
-        &self,
-        sheet_id: &SheetId,
-        d: &CueDialog,
-    ) -> Result<Option<serde_json::Value>, String> {
+    fn typed(&self, sheet_id: &SheetId, d: &CueDialog) -> Result<Option<SubtitlesSet>, String> {
         let cue = self
             .project()
             .and_then(|p| p.cue(sheet_id, d.cue).cloned())
             .ok_or_else(String::new)?;
-        let mut params = json!({ "cue": d.cue });
+        let mut set = SubtitlesSet::new(CueRef::Id(d.cue));
+        let mut changed = false;
         if vidcut_project::subtitles::normalize(&d.text) != cue.text {
-            params["text"] = json!(d.text);
+            set.text = Some(d.text.clone());
+            changed = true;
         }
         if d.place != cue.place {
-            params["place"] = json!(d.place);
+            set.place = Some(d.place);
+            changed = true;
         }
         if d.speaker != cue.speaker {
-            params["speaker"] = json!(d.speaker.clone().unwrap_or_default());
+            set.speaker = Some(d.speaker.clone().unwrap_or_default());
+            changed = true;
         }
         let own = field(&d.color);
         if own != cue.color {
-            params["color"] = json!(own.unwrap_or_default());
+            set.color = Some(own.unwrap_or_default());
+            changed = true;
         }
         if d.word.is_none() {
             let style = d.own_style()?;
             if style != cue.style {
-                params["style"] =
-                    serde_json::to_value(style.unwrap_or_default()).unwrap_or(json!({}));
+                set.style = Some(style.unwrap_or_default());
+                changed = true;
             }
         }
-        Ok(params
-            .as_object()
-            .is_some_and(|o| o.len() > 1)
-            .then_some(params))
+        Ok(changed.then_some(set))
     }
 
     fn save_cue(&mut self, sheet_id: &SheetId, d: &mut CueDialog) -> Vec<Answer> {
         let mut sent = Vec::new();
         match self.typed(sheet_id, d) {
-            Ok(Some(params)) => {
+            Ok(Some(set)) => {
                 d.error.clear();
-                sent.push(self.live.request_answered("subtitles.set", params));
+                sent.push(self.send_request_answered(Request::Subtitles(
+                    SubtitlesCommand::SubtitlesSet(set),
+                )));
             }
             Ok(None) => d.error.clear(),
             Err(e) if e.is_empty() => {}
@@ -1032,14 +1055,13 @@ impl Workspace {
                 .and_then(|p| p.cue(sheet_id, d.cue))
                 .and_then(|c| c.words.get(index).and_then(|w| w.style.clone()));
             if style != stored {
-                sent.push(self.live.request_answered(
-                    "subtitles.set_word",
-                    json!({
-                        "cue": d.cue,
-                        "word": index,
-                        "style": serde_json::to_value(style.unwrap_or_default()).unwrap_or(json!({})),
-                    }),
-                ));
+                sent.push(self.send_request_answered(Request::Subtitles(
+                    SubtitlesCommand::SubtitlesSetWord {
+                        cue: CueRef::Id(d.cue),
+                        word: index,
+                        style: style.unwrap_or_default(),
+                    },
+                )));
             }
         }
         let Some(person) = d.speaker.clone() else {
@@ -1051,8 +1073,11 @@ impl Workspace {
         let name = d.person_name.trim();
         if stored.is_some_and(|s| s != name) {
             sent.push(
-                self.live
-                    .request_answered("speakers.set", json!({ "person": person, "name": name })),
+                self.send_request_answered(Request::Sound(SoundCommand::SpeakersSet {
+                    person,
+                    name: Some(name.to_string()),
+                    color: None,
+                })),
             );
         }
         sent
@@ -1083,34 +1108,35 @@ impl Workspace {
 
     pub(crate) fn close_track_form(&mut self) {
         if let Some(d) = self.text.track_dialog.take().filter(|d| d.dirty)
-            && let Ok(Some(params)) = self.track_params(&d)
+            && let Ok(Some(set)) = self.track_set(&d)
         {
-            self.send("track.set", params);
+            self.send_request(Request::Timeline(TimelineCommand::TrackSet(set)));
         }
     }
 
-    fn track_params(&self, d: &TrackDialog) -> Result<Option<Value>, String> {
+    fn track_set(&self, d: &TrackDialog) -> Result<Option<TrackSet>, String> {
         let p = self.project().ok_or_else(String::new)?;
         let sheet = p.open_sheet();
         let at = p
             .subtitle_index_of(&sheet, d.track)
             .ok_or_else(String::new)?;
         let t = &p.subtitles(&sheet)[at];
-        let mut params = json!({ "track": SubtitleTrack::place(at) });
+        let mut set = TrackSet::new(AnyTrackRef::from(d.track));
+        let mut changed = false;
         if d.name.trim() != t.name.as_deref().unwrap_or_default() {
-            params["name"] = json!(d.name.trim());
+            set.name = Some(d.name.trim().to_string());
+            changed = true;
         }
         if d.language.trim() != t.language.as_deref().unwrap_or_default() {
-            params["language"] = json!(d.language.trim());
+            set.language = Some(d.language.trim().to_string());
+            changed = true;
         }
         let style = style_of(d)?;
         if style != t.style {
-            params["style"] = serde_json::to_value(&style).unwrap_or(json!({}));
+            set.style = Some(style);
+            changed = true;
         }
-        Ok(params
-            .as_object()
-            .is_some_and(|o| o.len() > 1)
-            .then_some(params))
+        Ok(changed.then_some(set))
     }
 
     pub(crate) fn inspect_cue(&mut self, sheet_id: &SheetId, id: CueId, focus: bool) {
@@ -1417,10 +1443,10 @@ impl Workspace {
                             ui.label(dim(format!("All of {}'s", p.speakers.name(from))));
                             for (key, name) in others {
                                 if ui.selectable_label(false, name).clicked() {
-                                    self.send(
-                                        "speakers.join",
-                                        json!({ "person": from, "into": key }),
-                                    );
+                                    self.send_request(Request::Sound(SoundCommand::SpeakersJoin {
+                                        person: from.clone(),
+                                        into: key.clone(),
+                                    }));
                                     picked = Some(Some(key.clone()));
                                 }
                             }
@@ -1591,7 +1617,9 @@ impl Workspace {
                 .add_enabled(found.is_some(), egui::Button::new("Delete"))
                 .clicked()
             {
-                self.send("subtitles.remove", json!({ "cues": [d.cue] }));
+                self.send_request(Request::Subtitles(SubtitlesCommand::SubtitlesRemove {
+                    cues: OneOrMany::One(CueRef::Id(d.cue)),
+                }));
                 done = true;
             }
             if let Some(k) = d.speaker.clone().filter(|_| found.is_some()) {
@@ -1600,12 +1628,13 @@ impl Workspace {
                     let sent = self.save_cue(sheet_id, &mut d);
                     if d.error.is_empty() {
                         d.pending.sent.extend(sent);
-                        d.pending.sent.push(
-                            self.live.request_answered(
-                                "subtitles.match_speaker",
-                                json!({ "cue": d.cue }),
-                            ),
-                        );
+                        d.pending
+                            .sent
+                            .push(self.send_request_answered(Request::Subtitles(
+                                SubtitlesCommand::SubtitlesMatchSpeaker {
+                                    cue: CueRef::Id(d.cue),
+                                },
+                            )));
                         d.color.clear();
                     }
                 }
@@ -1660,7 +1689,13 @@ impl Workspace {
 
     fn step_cue(&mut self, sheet_id: &SheetId, id: CueId, start: i64) {
         self.inspect_cue(sheet_id, id, false);
-        self.send("selection.set", json!({ "cues": [id], "clips": [] }));
+        self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+            SelectionSet {
+                cues: Some(OneOrMany::One(CueRef::Id(id))),
+                clips: Some(OneOrMany::Many(Vec::new())),
+                ..SelectionSet::default()
+            },
+        )));
         self.seek(PlayerId::Timeline, start, false);
     }
 
@@ -1721,9 +1756,9 @@ impl Workspace {
         let Some((t, _)) = p.find_cue(sheet_id, d.cue) else {
             return;
         };
-        let (base, key) = match edge {
-            Edge::In => (was.0, "start"),
-            Edge::Out => (was.1, "end"),
+        let base = match edge {
+            Edge::In => was.0,
+            Edge::Out => was.1,
         };
         let context = (self.snap.timeline.position, self.dropped());
         let Some(at) = typed_frame(p, sheet_id, text, base, context) else {
@@ -1737,14 +1772,21 @@ impl Workspace {
         if now == was || now.0 < 0 || now.1 <= now.0 || enters_neighbor(cues, d.cue, was, at) {
             return;
         }
-        let params = json!({ "cue": d.cue, key: at });
-        let label = bridge::ask().label("subtitles.set", &params, p, sheet_id);
-        let mut commands = vec![command("subtitles.set", params)];
-        commands.extend(overwrite(cues, Some(d.cue), was, now));
-        let batch = json!({ "commands": commands, "label": label });
-        d.pending
-            .sent
-            .push(self.live.request_answered("apply", batch));
+        let mut set = SubtitlesSet::new(CueRef::Id(d.cue));
+        match edge {
+            Edge::In => set.start = Some(TimeSpec::Frames(at)),
+            Edge::Out => set.end = Some(TimeSpec::Frames(at)),
+        }
+        let first = Request::Subtitles(SubtitlesCommand::SubtitlesSet(set));
+        let label = bridge::ask().label_request(&first, p, sheet_id);
+        let mut commands = vec![first];
+        commands.extend(overwrite_requests(cues, Some(d.cue), was, now));
+        d.pending.sent.push(
+            self.send_request_answered(Request::Project(ProjectCommand::Apply {
+                commands,
+                label: Some(label),
+            })),
+        );
         d.times.held = Some(now);
     }
 
@@ -2008,10 +2050,12 @@ impl Workspace {
         }
         d.dirty |= changed;
         if d.dirty && (enter || self.inspector.inspector_commits()) {
-            match self.track_params(&d) {
-                Ok(params) => {
-                    match params {
-                        Some(params) => self.send("track.set", params),
+            match self.track_set(&d) {
+                Ok(set) => {
+                    match set {
+                        Some(set) => {
+                            self.send_request(Request::Timeline(TimelineCommand::TrackSet(set)));
+                        }
                         None => d.from = None,
                     }
                     d.dirty = false;
@@ -2067,7 +2111,7 @@ impl Workspace {
             .and_then(|s| s.path.file_stem())
             .map_or("subtitles".into(), |s| s.to_string_lossy().into_owned());
         let file = format!("{stem}_{}.srt", t.display_name(ti));
-        let id = SubtitleTrack::place(ti);
+        let id = t.id;
         let dialogs = self.desk.pickers.clone();
         let folder = self
             .desk
@@ -2094,9 +2138,12 @@ impl Workspace {
                 Some(Some(path)) => {
                     self.desk.folders.remember(Kind::Media, &path);
                     let (bin, _) = self.import_from();
-                    let params = json!({ "paths": [path], "bin": bin });
+                    let request = Request::Media(MediaCommand::MediaAdd(MediaAdd {
+                        bin,
+                        ..MediaAdd::new(vec![path.clone()])
+                    }));
                     Some(Files::Importing(
-                        Ask::send(&self.live, ctx, "media.add", params),
+                        Ask::send_request(&self.live, ctx, request),
                         path,
                     ))
                 }
@@ -2142,11 +2189,14 @@ impl Workspace {
                         path.set_extension("srt");
                     }
                     self.desk.folders.remember(Kind::Exports, &path);
-                    Some(Files::Exporting(Ask::send(
+                    Some(Files::Exporting(Ask::send_request(
                         &self.live,
                         ctx,
-                        "subtitles.export",
-                        json!({ "out": path, "track": track, "overwrite": true }),
+                        Request::Subtitles(SubtitlesCommand::SubtitlesExport(SubtitlesExport {
+                            track: Some(SubtitleTrackRef::Id(track)),
+                            overwrite: true,
+                            ..SubtitlesExport::new(path)
+                        })),
                     )))
                 }
             },

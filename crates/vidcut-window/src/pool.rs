@@ -22,8 +22,16 @@ use eframe::egui::{
     pos2, vec2,
 };
 use serde_json::json;
-use vidcut_commands::{Page, PoolMode, PoolSort, SourceParams, ViewerMode};
-use vidcut_project::model::{Compound, CompoundTarget, Media, MediaId, Project, TimelineId};
+use vidcut_commands::{
+    EditCommand, EditDissolve, EditOverwrite, EditRemoveTransition, Envelope, MediaCommand,
+    MediaSet, OneOrMany, Page, PoolMode, PoolSet, PoolSort, ProjectCommand, ProjectSet, Request,
+    SelectionSet, SourceParams, SubtitlesCommand, SubtitlesImport, TimelineCommand, TimelineRef,
+    TimelineSet, ViewerLoad, ViewerMode, WindowCommand,
+};
+use vidcut_project::model::{
+    Compound, CompoundTarget, Course, Media, MediaId, PictureTransition, PoolItemId, Project,
+    SmoothMode, SmoothProcess, TimelineId,
+};
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::Action;
 
@@ -741,7 +749,12 @@ impl Workspace {
                     .desired_width(f32::INFINITY),
             );
             if r.changed() {
-                live.request("pool.set", json!({ "search": text }));
+                live.send(Envelope::new(Request::Media(MediaCommand::PoolSet(
+                    PoolSet {
+                        search: Some(text.clone()),
+                        ..PoolSet::default()
+                    },
+                ))));
             }
         };
         let mut search_below = false;
@@ -769,7 +782,10 @@ impl Workspace {
             if let Some(p) = project {
                 let mut on = p.settings.use_proxies;
                 if ui.checkbox(&mut on, "Proxies").changed() {
-                    self.send("project.set", json!({ "use_proxies": on }));
+                    self.send_request(Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+                        use_proxies: Some(on),
+                        ..ProjectSet::default()
+                    })));
                 }
             }
             let missing = snap.missing.len();
@@ -791,7 +807,10 @@ impl Workspace {
             let cards = ui.add(cards).on_hover_text("Metadata");
             cards.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Metadata"));
             if cards.clicked() && !on {
-                self.send("pool.set", json!({ "view": PoolMode::Metadata }));
+                self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                    view: Some(PoolMode::Metadata),
+                    ..PoolSet::default()
+                })));
             }
             for (mode, name) in [
                 (PoolMode::Thumbnail, "Grid"),
@@ -800,7 +819,10 @@ impl Workspace {
             ] {
                 let on = snap.pool.view == mode;
                 if ui.selectable_label(on, name).clicked() && !on {
-                    self.send("pool.set", json!({ "view": mode }));
+                    self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                        view: Some(mode),
+                        ..PoolSet::default()
+                    })));
                 }
             }
             let tag = egui::Button::selectable(
@@ -879,7 +901,9 @@ impl Workspace {
                 if let Some(p) = project {
                     background.context_menu(|ui| {
                         if ui.button("New Bin").clicked() {
-                            self.send("bins.add", json!({ "path": new_bin(p, &view.bin) }));
+                            self.send_request(Request::Media(MediaCommand::BinsAdd {
+                                path: new_bin(p, &view.bin),
+                            }));
                             ui.close();
                         }
                         if ui.button("Create New Timeline…").clicked() {
@@ -1044,7 +1068,10 @@ impl Workspace {
                 }
                 if r.double_clicked() {
                     self.pool.compound_click = None;
-                    self.send("viewer.load", json!({ "compound": k.id }));
+                    self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                        compound: Some(TimelineRef::Id(k.id)),
+                        ..ViewerLoad::default()
+                    })));
                 }
                 if r.drag_started()
                     && let Some(press) = r.ctx.input(|i| i.pointer.press_origin())
@@ -1057,11 +1084,17 @@ impl Workspace {
                 }
                 r.context_menu(|ui| {
                     if ui.button("Open in Viewer").clicked() {
-                        self.send("viewer.load", json!({ "compound": k.id }));
+                        self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                            compound: Some(TimelineRef::Id(k.id)),
+                            ..ViewerLoad::default()
+                        })));
                         ui.close();
                     }
                     if ui.button("Open in Timeline").clicked() {
-                        self.send("compound.open", json!({ "compound": k.id }));
+                        self.send_request(Request::Edit(EditCommand::CompoundOpen {
+                            clip: None,
+                            compound: Some(TimelineRef::Id(k.id)),
+                        }));
                         ui.close();
                     }
                     if ui.button("Create Timeline Using Selected Clips…").clicked() {
@@ -1072,14 +1105,26 @@ impl Workspace {
                     }
                     ui.separator();
                     if ui.button("Append to Timeline").clicked() {
-                        let append = json!({ "compound": k.id, "keep_marks": true });
-                        self.send("edit.append", append);
+                        let source = SourceParams {
+                            compound: Some(TimelineRef::Id(k.id)),
+                            ..SourceParams::default()
+                        };
+                        self.send_request(Request::Edit(EditCommand::EditAppend {
+                            source,
+                            keep_marks: true,
+                            across: false,
+                        }));
                         ui.close();
                     }
                     if ui.button("Place at Playhead").clicked() {
                         let at = self.snap.player(crate::bridge::PlayerId::Timeline).position;
-                        let place = json!({ "compound": k.id, "at": at, "use_marks": false });
-                        self.send("edit.overwrite", place);
+                        let mut place = EditOverwrite {
+                            at: Some(TimeSpec::Frames(at)),
+                            use_marks: false,
+                            ..EditOverwrite::default()
+                        };
+                        place.source.compound = Some(TimelineRef::Id(k.id));
+                        self.send_request(Request::Edit(EditCommand::EditOverwrite(place)));
                         ui.close();
                     }
                     let marked = !k.contents().marks.is_empty();
@@ -1087,7 +1132,12 @@ impl Workspace {
                         .add_enabled(marked, egui::Button::new("Clear In and Out"))
                         .clicked()
                     {
-                        self.send("media.marks.clear", json!({ "compound": k.id }));
+                        self.send_request(Request::Media(MediaCommand::MediaMarksClear {
+                            media: None,
+                            compound: Some(TimelineRef::Id(k.id)),
+                            timeline: None,
+                            part: None,
+                        }));
                         ui.close();
                     }
                     ui.separator();
@@ -1110,7 +1160,9 @@ impl Workspace {
                     }
                     ui.separator();
                     if ui.button("Delete").clicked() {
-                        self.send("media.compound_remove", json!({ "compound": k.id }));
+                        self.send_request(Request::Media(MediaCommand::MediaCompoundRemove {
+                            compound: k.id,
+                        }));
                         ui.close();
                     }
                 });
@@ -1144,7 +1196,12 @@ impl Workspace {
         let name = edit.text.trim();
         let keep = !ui.input(|i| i.key_pressed(egui::Key::Escape));
         if keep && !name.is_empty() && name != k.name {
-            self.send("compound.set", json!({ "compound": k.id, "name": name }));
+            self.send_request(Request::Edit(EditCommand::CompoundSet {
+                clip: None,
+                compound: Some(TimelineRef::Id(k.id)),
+                name: Some(name.to_string()),
+                start_tc: None,
+            }));
         }
     }
 
@@ -1178,7 +1235,12 @@ impl Workspace {
                 .map(|(m, _)| m.id)
                 .collect();
             let selection = boxed(&self.snap.selection.media, inside, toggle);
-            self.send("selection.set", json!({ "media": selection }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    media: Some(OneOrMany::Many(selection)),
+                    ..SelectionSet::default()
+                },
+            )));
         }
     }
 
@@ -1243,13 +1305,18 @@ impl Workspace {
                         for (path, depth) in bin_list(p) {
                             let text = format!("{}{}", "    ".repeat(depth), bin_name(&path));
                             if ui.selectable_label(view.bin == path, text).clicked() {
-                                ws.send("pool.set", json!({ "bin": path }));
+                                ws.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                                    bin: Some(path),
+                                    ..PoolSet::default()
+                                })));
                                 ui.close();
                             }
                         }
                         ui.separator();
                         if ui.button("New Bin").clicked() {
-                            ws.send("bins.add", json!({ "path": new_bin(p, &view.bin) }));
+                            ws.send_request(Request::Media(MediaCommand::BinsAdd {
+                                path: new_bin(p, &view.bin),
+                            }));
                             ui.close();
                         }
                     })
@@ -1272,7 +1339,10 @@ impl Workspace {
                             ws.drop_highlight(ui, r.rect, at);
                         }
                         if r.clicked() && !here {
-                            ws.send("pool.set", json!({ "bin": at }));
+                            ws.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                                bin: Some(at.clone()),
+                                ..PoolSet::default()
+                            })));
                         }
                     })
                     .response
@@ -1302,7 +1372,10 @@ impl Workspace {
                         })
                         .response;
                     if sort != view.sort {
-                        ws.send("pool.set", json!({ "sort": sort }));
+                        ws.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                            sort: Some(sort),
+                            ..PoolSet::default()
+                        })));
                     }
                     r
                 }
@@ -1310,7 +1383,10 @@ impl Workspace {
                     let arrow = if view.descending { "⬇" } else { "⬆" };
                     let r = ui.small_button(arrow);
                     if r.clicked() {
-                        ws.send("pool.set", json!({ "descending": !view.descending }));
+                        ws.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                            descending: Some(!view.descending),
+                            ..PoolSet::default()
+                        })));
                     }
                     r
                 }
@@ -1494,11 +1570,17 @@ impl Workspace {
             return;
         }
         if resp.double_clicked() {
-            self.send("pool.set", json!({ "bin": path }));
+            self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                bin: Some(path.to_string()),
+                ..PoolSet::default()
+            })));
         }
         resp.context_menu(|ui| {
             if ui.button("Open").clicked() {
-                self.send("pool.set", json!({ "bin": path }));
+                self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                    bin: Some(path.to_string()),
+                    ..PoolSet::default()
+                })));
                 ui.close();
             }
             if ui.button("Rename Bin…").clicked() {
@@ -1511,7 +1593,9 @@ impl Workspace {
                 ui.close();
             }
             if ui.button("Delete Bin").clicked() {
-                self.send("bins.remove", json!({ "path": path }));
+                self.send_request(Request::Media(MediaCommand::BinsRemove {
+                    path: path.to_string(),
+                }));
                 ui.close();
             }
         });
@@ -1539,10 +1623,10 @@ impl Workspace {
         if apply && !name.is_empty() {
             let to = join(parent(&r.path), name);
             if r.new {
-                self.send("bins.add", json!({ "path": to }));
+                self.send_request(Request::Media(MediaCommand::BinsAdd { path: to }));
             } else if to != r.path {
                 let path = r.path.clone();
-                self.send("bins.rename", json!({ "path": path, "to": to }));
+                self.send_request(Request::Media(MediaCommand::BinsRename { path, to }));
             }
         }
         self.pool.bins.rename = None;
@@ -2187,10 +2271,11 @@ impl Workspace {
                     ui.add(egui::Label::new(dim(text)).selectable(false))
                 });
                 if r.clicked() {
-                    self.send(
-                        "pool.set",
-                        json!({ "sort": sort, "descending": descending }),
-                    );
+                    self.send_request(Request::Media(MediaCommand::PoolSet(PoolSet {
+                        sort: Some(sort),
+                        descending: Some(descending),
+                        ..PoolSet::default()
+                    })));
                 }
             }
             ListRow::Bin(b) => match c {
@@ -2450,7 +2535,10 @@ impl Workspace {
         }
         if resp.double_clicked() {
             if m.subtitles.is_none() && !m.is_font() {
-                self.send("viewer.load", json!({ "media": m.id }));
+                self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                    media: Some(m.id),
+                    ..ViewerLoad::default()
+                })));
             }
             return;
         }
@@ -2478,16 +2566,27 @@ impl Workspace {
                 self.pool.bins.selected_compounds.clear();
                 selection = vec![m.id];
             }
-            self.send("selection.set", json!({ "media": selection }));
+            self.send_request(Request::Timeline(TimelineCommand::SelectionSet(
+                SelectionSet {
+                    media: Some(OneOrMany::Many(selection)),
+                    ..SelectionSet::default()
+                },
+            )));
             if !mods.command && !mods.shift && m.subtitles.is_none() && !m.is_font() {
                 match self.snap.viewer {
-                    ViewerMode::SourceClip => self.send("viewer.load", json!({ "media": m.id })),
+                    ViewerMode::SourceClip => {
+                        self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                            media: Some(m.id),
+                            ..ViewerLoad::default()
+                        })));
+                    }
                     ViewerMode::SourceTape => {
                         if let Some(e) = self.snap.tape.iter().find(|e| e.media == m.id) {
-                            self.send(
-                                "player.seek",
-                                json!({ "at": e.start, "viewer": "source_tape" }),
-                            );
+                            self.send_request(Request::Window(WindowCommand::PlayerSeek {
+                                at: TimeSpec::Frames(e.start),
+                                viewer: Some(ViewerMode::SourceTape),
+                                fast: false,
+                            }));
                         }
                     }
                     ViewerMode::MultiSource | ViewerMode::Timeline => {}
@@ -2529,7 +2628,10 @@ impl Workspace {
                 return;
             }
             if ui.button("Open in Viewer").clicked() {
-                self.send("viewer.load", json!({ "media": m.id }));
+                self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                    media: Some(m.id),
+                    ..ViewerLoad::default()
+                })));
                 ui.close();
             }
             let group = self.project().and_then(|p| p.group_of(m.id)).map(|g| g.id);
@@ -2573,10 +2675,19 @@ impl Workspace {
                     m.marks.mark_in.unwrap_or(0),
                     m.marks.mark_out.unwrap_or(frames),
                 );
-                self.send(
-                    "edit.append",
-                    json!({ "media": m.id, "range": format!("{a}f..{b}f"), "keep_marks": true }),
-                );
+                let source = SourceParams {
+                    media: Some(m.id),
+                    range: Some(RangeSpec {
+                        start: TimeSpec::Frames(a),
+                        end: RangeEnd::At(TimeSpec::Frames(b)),
+                    }),
+                    ..SourceParams::default()
+                };
+                self.send_request(Request::Edit(EditCommand::EditAppend {
+                    source,
+                    keep_marks: true,
+                    across: false,
+                }));
                 ui.close();
             }
             if m.matte.is_none()
@@ -2590,12 +2701,13 @@ impl Workspace {
                     false => "Link as Offline Reference",
                 };
                 if ui.button(label).clicked() {
-                    let value = if linked {
-                        String::new()
-                    } else {
-                        m.id.to_string()
-                    };
-                    self.send("timeline.set", json!({ "offline_ref": value }));
+                    let offline_ref = Some((!linked).then_some(m.id));
+                    self.send_request(Request::Timeline(TimelineCommand::TimelineSet(
+                        TimelineSet {
+                            offline_ref,
+                            ..TimelineSet::default()
+                        },
+                    )));
                     ui.close();
                 }
             }
@@ -2603,15 +2715,26 @@ impl Workspace {
                 .add_enabled(!m.marks.is_empty(), egui::Button::new("Clear In and Out"))
                 .clicked()
             {
-                self.send("media.marks.clear", json!({ "media": m.id }));
+                self.send_request(Request::Media(MediaCommand::MediaMarksClear {
+                    media: Some(m.id),
+                    compound: None,
+                    timeline: None,
+                    part: None,
+                }));
                 ui.close();
             }
             if m.info.video.is_some() && !m.is_still() && ui.button("Generate Proxy").clicked() {
-                self.send("proxy.generate", json!({ "media": m.id }));
+                self.send_request(Request::Media(MediaCommand::ProxyGenerate {
+                    media: Some(OneOrMany::One(m.id)),
+                    width: None,
+                    auto: false,
+                }));
                 ui.close();
             }
             if m.proxy.is_some() && ui.button("Remove Proxy").clicked() {
-                self.send("proxy.remove", json!({ "media": m.id }));
+                self.send_request(Request::Media(MediaCommand::ProxyRemove {
+                    media: Some(OneOrMany::One(m.id)),
+                }));
                 ui.close();
             }
             if !m.info.audio.is_empty() && ui.button("Transcribe Audio…").clicked() {
@@ -2667,7 +2790,9 @@ impl Workspace {
         ui.menu_button("Alpha Mode", |ui| {
             for mode in vidcut_project::model::AlphaMode::ALL {
                 if ui.radio(current == Some(mode), mode.title()).clicked() {
-                    self.send("media.set", json!({ "media": ids, "alpha_mode": mode }));
+                    let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
+                    set.alpha_mode = Some(mode);
+                    self.send_request(Request::Media(MediaCommand::MediaSet(set)));
                     ui.close();
                 }
             }
@@ -2681,7 +2806,9 @@ impl Workspace {
         }
         ui.menu_button("Clip Color", |ui| {
             if let Some(color) = theme::clip_color_menu(ui, m.color.as_deref()) {
-                self.send("media.set", json!({ "media": [&m.id], "color": color }));
+                let mut set = MediaSet::new(OneOrMany::One(m.id));
+                set.color = Some(color);
+                self.send_request(Request::Media(MediaCommand::MediaSet(set)));
                 ui.close();
             }
         });
@@ -2692,7 +2819,9 @@ impl Workspace {
         });
         if let Some(path) = lut {
             let path = path.unwrap_or_default();
-            self.send("media.set", json!({ "media": [&m.id], "input_lut": path }));
+            let mut set = MediaSet::new(OneOrMany::One(m.id));
+            set.input_lut = Some(path);
+            self.send_request(Request::Media(MediaCommand::MediaSet(set)));
         }
         if ui.button("Relink…").clicked() {
             self.relink_one(ui.ctx(), m.id);
@@ -2727,7 +2856,9 @@ impl Workspace {
         }
         ui.menu_button("Clip Color", |ui| {
             if let Some(color) = theme::clip_color_menu(ui, current.as_deref()) {
-                self.send("media.set", json!({ "media": ids, "color": color }));
+                let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
+                set.color = Some(color);
+                self.send_request(Request::Media(MediaCommand::MediaSet(set)));
                 ui.close();
             }
         });
@@ -2748,7 +2879,9 @@ impl Workspace {
                     (ColorSpace::Hlg, "BT.2100 HLG"),
                 ] {
                     if ui.radio(m.color_space == space, label).clicked() {
-                        self.send("media.set", json!({ "media": ids, "color_space": space }));
+                        let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
+                        set.color_space = Some(space);
+                        self.send_request(Request::Media(MediaCommand::MediaSet(set)));
                         ui.close();
                     }
                 }
@@ -2760,9 +2893,11 @@ impl Workspace {
             });
             if let Some(path) = lut {
                 let path = path.unwrap_or_default();
-                self.send("media.set", json!({ "media": ids, "input_lut": path }));
+                let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
+                set.input_lut = Some(path);
+                self.send_request(Request::Media(MediaCommand::MediaSet(set)));
             }
-            let mut put = None;
+            let mut put: Option<MediaSet> = None;
             ui.menu_button("Upscale", |ui| {
                 use crate::inspector::upscale::{SHARPNESS, UPSCALERS};
                 use vidcut_project::model::Upscaler;
@@ -2776,7 +2911,9 @@ impl Workspace {
                 });
                 for (on, label) in [(false, "Off"), (true, "On")] {
                     if ui.radio(now.on == on, label).clicked() {
-                        put = Some(json!({ "upscale": on }));
+                        let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
+                        set.upscale = Some(on);
+                        put = Some(set);
                     }
                 }
                 ui.separator();
@@ -2786,7 +2923,9 @@ impl Workspace {
                             let text =
                                 crate::inspector::upscale::upscaler_text(upscaler, label, project);
                             if ui.radio(now.upscaler == upscaler, text).clicked() {
-                                put = Some(json!({ "upscaler": upscaler }));
+                                let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
+                                set.upscaler = Some(upscaler);
+                                put = Some(set);
                             }
                         }
                     });
@@ -2798,7 +2937,9 @@ impl Workspace {
                         ui.menu_button("Sharpness", |ui| {
                             for (sharpness, label) in SHARPNESS {
                                 if ui.radio(now.sharpness == sharpness, label).clicked() {
-                                    put = Some(json!({ "sharpness": sharpness }));
+                                    let mut set = MediaSet::new(OneOrMany::Many(ids.clone()));
+                                    set.sharpness = Some(sharpness);
+                                    put = Some(set);
                                 }
                             }
                         });
@@ -2808,8 +2949,8 @@ impl Workspace {
                     ui.close();
                 }
             });
-            if let Some(params) = put {
-                self.set_upscale(sheet_id, &ids, params);
+            if let Some(set) = put {
+                self.send_asking_request(sheet_id, Request::Media(MediaCommand::MediaSet(set)));
             }
         }
         if let Some(p) = self.project_shared() {
@@ -2818,22 +2959,28 @@ impl Workspace {
                     let text = format!("{}{}", "    ".repeat(depth), bin_name(&path));
                     let here = ids.len() == 1 && m.bin == path;
                     if ui.add_enabled(!here, egui::Button::new(text)).clicked() {
-                        self.send("media.move", json!({ "media": ids, "bin": path }));
+                        let items: Vec<PoolItemId> =
+                            ids.iter().copied().map(PoolItemId::Media).collect();
+                        self.send_request(Request::Media(MediaCommand::MediaMove {
+                            media: OneOrMany::Many(items),
+                            bin: path,
+                        }));
                         ui.close();
                     }
                 }
             });
             if ui.button("Create Bin With Selected Clips").clicked() {
                 let bin = new_bin(&p, &self.snap.pool.bin);
-                self.send(
-                    "apply",
-                    json!({
-                        "label": "Create Bin With Selected Clips",
-                        "commands": [
-                            { "method": "bins.add", "params": { "path": bin } },
-                            { "method": "media.move", "params": { "media": ids, "bin": bin } },
-                        ],
-                    }),
+                let items: Vec<PoolItemId> = ids.iter().copied().map(PoolItemId::Media).collect();
+                self.send_requests(
+                    vec![
+                        Request::Media(MediaCommand::BinsAdd { path: bin.clone() }),
+                        Request::Media(MediaCommand::MediaMove {
+                            media: OneOrMany::Many(items),
+                            bin,
+                        }),
+                    ],
+                    Some("Create Bin With Selected Clips".into()),
                 );
                 ui.close();
             }
@@ -2861,19 +3008,19 @@ impl Workspace {
                 .collect(),
             false => vec![id],
         };
-        match ids.as_slice() {
-            [one] => self.send("subtitles.import", json!({ "media": one })),
-            _ => self.send(
-                "apply",
-                json!({
-                    "label": "Insert Selected Subtitles to Timeline Using Timecode",
-                    "commands": ids
-                        .iter()
-                        .map(|m| json!({ "method": "subtitles.import", "params": { "media": m } }))
-                        .collect::<Vec<_>>(),
-                }),
-            ),
-        }
+        let commands: Vec<Request> = ids
+            .into_iter()
+            .map(|m| {
+                Request::Subtitles(SubtitlesCommand::SubtitlesImport(SubtitlesImport {
+                    media: Some(m),
+                    ..SubtitlesImport::default()
+                }))
+            })
+            .collect();
+        self.send_requests(
+            commands,
+            Some("Insert Selected Subtitles to Timeline Using Timecode".into()),
+        );
     }
 
     pub(crate) fn remove_media_window(&mut self, ctx: &egui::Context) {
@@ -2911,7 +3058,9 @@ impl Workspace {
 
     fn remove_media(&mut self, ids: &[MediaId]) {
         if !ids.is_empty() {
-            self.send("media.remove", json!({ "media": ids }));
+            self.send_request(Request::Media(MediaCommand::MediaRemove {
+                media: OneOrMany::Many(ids.to_vec()),
+            }));
         }
     }
 
@@ -2956,18 +3105,32 @@ impl Workspace {
             let at = self.snap.timeline.position;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if edit_icon(ui, icon::SMOOTH_CUT, "Smooth Cut") {
-                    let smooth = json!({ "type": "smooth_cut" });
-                    self.send_asking(
+                    self.send_asking_request(
                         sheet_id,
-                        "edit.dissolve",
-                        json!({ "at": at, "transition": smooth }),
+                        Request::Edit(EditCommand::EditDissolve(EditDissolve {
+                            at: Some(TimeSpec::Frames(at)),
+                            transition: PictureTransition::SmoothCut {
+                                mode: SmoothMode::Better,
+                                process: SmoothProcess::Ai,
+                                course: Course::PLAIN,
+                            },
+                            ..EditDissolve::default()
+                        })),
                     );
                 }
                 if edit_icon(ui, icon::DISSOLVE, "Dissolve") {
-                    self.send("edit.dissolve", json!({ "at": at }));
+                    self.send_request(Request::Edit(EditCommand::EditDissolve(EditDissolve {
+                        at: Some(TimeSpec::Frames(at)),
+                        ..EditDissolve::default()
+                    })));
                 }
                 if edit_icon(ui, icon::CUT, "Cut") {
-                    self.send("edit.remove_transition", json!({ "at": at }));
+                    self.send_request(Request::Edit(EditCommand::EditRemoveTransition(
+                        EditRemoveTransition {
+                            at: Some(TimeSpec::Frames(at)),
+                            ..EditRemoveTransition::default()
+                        },
+                    )));
                 }
             });
         });

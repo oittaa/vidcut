@@ -2,10 +2,13 @@ use eframe::egui::{
     self, Align, Color32, Layout, Painter, Rect, RichText, Sense, Stroke, StrokeKind, TextStyle,
     vec2,
 };
-use serde_json::json;
-use vidcut_commands::Page;
+use vidcut_commands::{
+    ClipRef, EditCommand, EditPlaceOnTop, EditSmartInsert, OneOrMany, Page, PictureCommand,
+    PluginsAdd, Request,
+};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, ClipId, EffectType};
+use vidcut_project::time::TimeSpec;
 
 use crate::library::{ADJUSTMENT_KEY, cards_area, effect_key, favorite_star, plugin_key};
 use crate::theme;
@@ -411,18 +414,19 @@ impl Workspace {
                 .start_audio_plugin_drag(format, id, label, press);
         }
         if let Some((format, id)) = doubled
-            && let Some(first) = selected.first()
+            && let Some(&first) = selected.first()
         {
-            self.send(
-                "plugins.add",
-                json!({ "clips": [first], "plugin": id, "format": format }),
-            );
+            self.send_request(Request::Picture(PictureCommand::PluginsAdd(PluginsAdd {
+                format: Some(format),
+                ..PluginsAdd::new(OneOrMany::One(ClipRef::Id(first)), id)
+            })));
         }
         if let Some((format, id)) = added.filter(|_| !selected.is_empty()) {
-            self.send(
-                "plugins.add",
-                json!({ "clips": selected, "plugin": id, "format": format }),
-            );
+            let clips = OneOrMany::Many(selected.into_iter().map(ClipRef::Id).collect());
+            self.send_request(Request::Picture(PictureCommand::PluginsAdd(PluginsAdd {
+                format: Some(format),
+                ..PluginsAdd::new(clips, id)
+            })));
         }
         shown
     }
@@ -548,26 +552,31 @@ impl Workspace {
             self.timeline.start_adjustment_drag(len, press);
         }
         if adj_smart {
-            let insert = json!({ "adjustment": true, "use_marks": false });
-            self.send("edit.smart_insert", insert);
+            let mut smart = EditSmartInsert::new(TimeSpec::Frames(self.snap.timeline.position));
+            smart.source.adjustment = true;
+            smart.use_marks = false;
+            self.send_request(Request::Edit(EditCommand::EditSmartInsert(smart)));
         }
         if adj_top {
-            let to_edit = self.desk.page == Page::Cut;
-            self.send(
-                "edit.place_on_top",
-                json!({ "adjustment": true, "to_edit": to_edit }),
-            );
+            let mut top = EditPlaceOnTop::default();
+            top.source.adjustment = true;
+            top.to_edit = self.desk.page == Page::Cut;
+            self.send_request(Request::Edit(EditCommand::EditPlaceOnTop(top)));
         }
         if let Some((card, press)) = grabbed {
             self.timeline.start_effect_drag(card, press);
         }
         if let Some(kind) = doubled
-            && let Some(first) = selected.first()
+            && let Some(&first) = selected.first()
         {
-            self.send("effects.add", json!({ "clips": [first], "kind": kind }));
+            self.send_request(Request::Picture(PictureCommand::EffectsAdd {
+                clips: OneOrMany::One(ClipRef::Id(first)),
+                kind,
+            }));
         }
         if let Some(kind) = added.filter(|_| !selected.is_empty()) {
-            self.send("effects.add", json!({ "clips": selected, "kind": kind }));
+            let clips = OneOrMany::Many(selected.into_iter().map(ClipRef::Id).collect());
+            self.send_request(Request::Picture(PictureCommand::EffectsAdd { clips, kind }));
         }
         shown
     }

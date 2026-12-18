@@ -2,11 +2,13 @@ use crate::bridge::ask;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
-use serde_json::json;
-use vidcut_commands::ViewerMode;
+use vidcut_commands::{
+    EditCommand, EditSourceOverwrite, Request, SourceParams, TimelineCommand, ViewerLoad,
+    ViewerMode, WindowCommand,
+};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{MediaId, Project};
-use vidcut_project::time::{Rational, rescale};
+use vidcut_project::time::{Keyword, Rational, TimeSpec, rescale};
 
 use crate::bridge::PlayerId;
 use crate::export::Ask;
@@ -108,29 +110,41 @@ impl Workspace {
             self.say("Select a Camera First");
             return;
         };
-        let mut params = json!({ "media": media, "at": self.sync_at() });
-        if self.project().is_some_and(|p| p.group_of(media).is_some()) {
-            params["group"] = json!(true);
-        }
         let (video_only, audio_only) = self.timeline.only_flags();
-        if video_only {
-            params["video_only"] = json!(true);
-        }
-        if audio_only {
-            params["audio_only"] = json!(true);
-        }
-        self.pool.sync_bin.edit = Some(Ask::send(&self.live, ctx, "edit.source_overwrite", params));
+        let group = self.project().is_some_and(|p| p.group_of(media).is_some());
+        self.pool.sync_bin.edit = Some(Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Edit(EditCommand::EditSourceOverwrite(EditSourceOverwrite {
+                source: SourceParams {
+                    media: Some(media),
+                    video_only,
+                    audio_only,
+                    ..SourceParams::default()
+                },
+                at: Some(TimeSpec::Frames(self.sync_at())),
+                group,
+                ..EditSourceOverwrite::default()
+            })),
+        ));
     }
 
     fn pick_camera(&mut self, row: &SyncRow) {
-        if row.frame.is_none() {
+        let (Some(_), Some(media)) = (row.frame, row.media) else {
             self.pool.sync_bin.outlined = Some(row.media);
             return;
-        }
+        };
         self.pool.sync_bin.outlined = None;
         let at = self.sync_at();
-        self.send("multicam.pick", json!({ "media": row.media, "at": at }));
-        self.send("viewer.load", json!({ "media": row.media, "at": "in" }));
+        self.send_request(Request::Timeline(TimelineCommand::MulticamPick {
+            media,
+            at: Some(TimeSpec::Frames(at)),
+        }));
+        self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+            media: Some(media),
+            at: Some(TimeSpec::Keyword(Keyword::In)),
+            ..ViewerLoad::default()
+        })));
     }
 
     pub(crate) fn sync_keys(&mut self, ctx: &egui::Context) {

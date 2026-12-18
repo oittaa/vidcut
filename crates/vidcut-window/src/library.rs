@@ -10,7 +10,7 @@ use std::hash::Hash;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Align2, Color32, FontId, Rect, RichText, Sense, pos2, vec2};
-use serde_json::json;
+use vidcut_commands::{PictureCommand, Request};
 use vidcut_project::model::{
     AudioTransition, EffectType, FadeGain, GeneratorKind, PictureTransition, PluginFormat,
 };
@@ -191,7 +191,11 @@ impl Workspace {
     }
 
     pub(crate) fn toggle_favorite_effect(&self, key: &str) {
-        self.send("effects.favorites", json!({ "toggle": key }));
+        self.send_request(Request::Picture(PictureCommand::EffectsFavorites {
+            add: None,
+            remove: None,
+            toggle: Some(key.to_string()),
+        }));
     }
 
     pub(crate) fn library_titles_shown(&self) -> bool {

@@ -767,7 +767,7 @@ impl Workspace {
             return;
         };
         self.text
-            .add_after(Ask::send(&self.live, ctx, "apply", batch));
+            .add_after(Ask::send_request(&self.live, ctx, batch));
     }
 
     pub(crate) fn split_at_playhead(&self, sheet_id: &SheetId) {

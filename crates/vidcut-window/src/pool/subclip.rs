@@ -1,8 +1,9 @@
 use eframe::egui::{self, Key};
-use serde_json::json;
-use vidcut_commands::ViewerMode;
+use vidcut_commands::{MediaCommand, MediaSubclip, Request, ViewerMode};
 use vidcut_project::model::{Marks, MediaId};
-use vidcut_project::time::{Rational, format_timecode, parse_counter};
+use vidcut_project::time::{
+    RangeEnd, RangeSpec, Rational, TimeSpec, format_timecode, parse_counter,
+};
 use vidcut_settings::shortcuts::Action;
 
 use crate::viewer::timecode_input;
@@ -148,17 +149,17 @@ impl Workspace {
         });
         if create {
             let (a, b) = d.range;
-            let mut params = json!({
-                "media": d.media,
-                "name": d.name.trim(),
-                "bin": self.snap.pool.bin,
-            });
+            let mut sub = MediaSubclip::new(d.media, d.name.trim());
+            sub.bin = Some(self.snap.pool.bin.clone());
             if d.full {
-                params["full_extents"] = json!(true);
+                sub.full_extents = true;
             } else {
-                params["range"] = json!(format!("{a}f..{b}f"));
+                sub.range = Some(RangeSpec {
+                    start: TimeSpec::Frames(a),
+                    end: RangeEnd::At(TimeSpec::Frames(b)),
+                });
             }
-            self.send("media.subclip", params);
+            self.send_request(Request::Media(MediaCommand::MediaSubclip(sub)));
         } else if open && !cancel {
             *state = Some(d);
         }
@@ -250,13 +251,18 @@ impl Workspace {
             });
         });
         if update {
-            let mut params = json!({ "media": d.media });
-            if d.full {
-                params["full_extents"] = json!(true);
-            } else if let Some((a, b)) = typed {
-                params["range"] = json!(format!("{a}f..{b}f"));
-            }
-            self.send("media.subclip_set", params);
+            let range = (!d.full)
+                .then_some(typed)
+                .flatten()
+                .map(|(a, b)| RangeSpec {
+                    start: TimeSpec::Frames(a),
+                    end: RangeEnd::At(TimeSpec::Frames(b)),
+                });
+            self.send_request(Request::Media(MediaCommand::MediaSubclipSet {
+                media: d.media,
+                range,
+                full_extents: d.full,
+            }));
         } else if open && !cancel {
             self.pool.edit_subclip = Some(d);
         }

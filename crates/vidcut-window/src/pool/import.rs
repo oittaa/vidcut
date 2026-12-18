@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
-use serde_json::{Value, json};
+use vidcut_commands::{MediaAdd, MediaCommand, ProjectCommand, Request};
 use vidcut_project::folder::{FONT_TYPES, IMAGE_TYPES, MEDIA_TYPES, SUBTITLE_TYPES, is_image};
 use vidcut_project::model::{ImageSequence, Matte, MediaId};
 use vidcut_project::time::Rational;
@@ -47,12 +47,12 @@ struct Target {
 }
 
 impl Target {
-    fn params(&self, paths: Value) -> Value {
-        let mut v = json!({ "paths": paths, "bin": self.bin });
-        if let Some(m) = &self.matte {
-            v["matte"] = json!(m);
+    fn media_add(&self, paths: Vec<PathBuf>) -> MediaAdd {
+        MediaAdd {
+            bin: self.bin.clone(),
+            matte: self.matte.clone(),
+            ..MediaAdd::new(paths)
         }
-        v
     }
 }
 
@@ -137,9 +137,9 @@ fn runs(files: &[PathBuf]) -> (Vec<Run>, Vec<PathBuf>) {
     (runs, others)
 }
 
-fn request(choice: &Choice) -> Result<(&'static str, Value), String> {
+fn request(choice: &Choice) -> Result<Request, String> {
     let to = &choice.to;
-    let bin = &to.bin;
+    let bin = to.bin.clone();
     let fps = match choice.sequences {
         false => None,
         true => Some(
@@ -153,29 +153,34 @@ fn request(choice: &Choice) -> Result<(&'static str, Value), String> {
         ),
     };
     if let Some(folder) = &choice.folder {
-        let mut params = json!({ "path": folder, "bin": bin, "sequence": choice.sequences });
-        if let Some(fps) = fps {
-            params["fps"] = json!(fps.to_string());
-        }
-        return Ok(("media.add_folder", params));
+        return Ok(Request::Media(MediaCommand::MediaAddFolder {
+            path: folder.clone(),
+            bin,
+            sequence: choice.sequences,
+            fps,
+        }));
     }
     let Some(fps) = fps else {
-        return Ok(("media.add", to.params(json!(choice.files))));
+        return Ok(Request::Media(MediaCommand::MediaAdd(
+            to.media_add(choice.files.clone()),
+        )));
     };
-    let sequences: Vec<&PathBuf> = choice.runs.iter().map(|r| &r.file).collect();
-    let mut add = to.params(json!(sequences));
-    add["sequence"] = json!(true);
-    add["fps"] = json!(fps.to_string());
+    let sequences: Vec<PathBuf> = choice.runs.iter().map(|r| r.file.clone()).collect();
+    let add = MediaAdd {
+        sequence: true,
+        fps: Some(fps),
+        ..to.media_add(sequences)
+    };
     if choice.others.is_empty() {
-        return Ok(("media.add", add));
+        return Ok(Request::Media(MediaCommand::MediaAdd(add)));
     }
-    Ok((
-        "apply",
-        json!({ "commands": [
-            { "method": "media.add", "params": add },
-            { "method": "media.add", "params": to.params(json!(choice.others)) },
-        ], "label": "import media" }),
-    ))
+    Ok(Request::Project(ProjectCommand::Apply {
+        commands: vec![
+            Request::Media(MediaCommand::MediaAdd(add)),
+            Request::Media(MediaCommand::MediaAdd(to.media_add(choice.others.clone()))),
+        ],
+        label: Some("import media".into()),
+    }))
 }
 
 impl Workspace {
@@ -350,7 +355,12 @@ impl Workspace {
             .folders
             .remember(crate::folders::Kind::Media, parent);
         if f.runs.is_empty() {
-            self.send("media.add_folder", json!({ "path": f.path, "bin": f.bin }));
+            self.send_request(Request::Media(MediaCommand::MediaAddFolder {
+                path: f.path,
+                bin: f.bin,
+                sequence: false,
+                fps: None,
+            }));
             return;
         }
         let runs = f
@@ -383,7 +393,7 @@ impl Workspace {
             .remember(crate::folders::Kind::Media, &files[0]);
         let (runs, others) = runs(&files);
         if runs.is_empty() {
-            self.send("media.add", to.params(json!(files)));
+            self.send_request(Request::Media(MediaCommand::MediaAdd(to.media_add(files))));
             return;
         }
         self.pool.import.choice = Some(Choice {
@@ -456,8 +466,8 @@ impl Workspace {
         }
         match done {
             Some(true) => match request(choice) {
-                Ok((method, params)) => {
-                    self.send(method, params);
+                Ok(request) => {
+                    self.send_request(request);
                     self.pool.import.choice = None;
                 }
                 Err(message) => choice.error = Some(message),

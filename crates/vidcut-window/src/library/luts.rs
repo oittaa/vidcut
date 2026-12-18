@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
-use serde_json::json;
-use vidcut_commands::Page;
+use vidcut_commands::{Page, ProjectCommand, Request};
 use vidcut_project::luts::{Lut, LutList};
 use vidcut_project::model::MonitorLut;
 
@@ -37,7 +36,7 @@ impl Workspace {
 
     pub(crate) fn update_luts(&mut self) {
         self.library.luts.asked = true;
-        self.send("luts.list", json!({}));
+        self.send_request(Request::Project(ProjectCommand::LutsList {}));
     }
 
     pub(crate) fn monitor_luts(&self) -> [Option<PathBuf>; 2] {

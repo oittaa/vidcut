@@ -1,5 +1,6 @@
 use eframe::egui::{self, Color32, RichText, Vec2};
-use serde_json::{Value, json};
+use serde_json::Value;
+use vidcut_commands::{MediaCommand, Request, SoundCommand, SpeakersMatch, VoicesSave};
 use vidcut_project::catalog::WESPEAKER_ONNX;
 
 use crate::bridge;
@@ -37,7 +38,7 @@ pub(super) struct VoicesUi {
     voices: Vec<VoiceEntry>,
     loading: Option<Ask>,
     saving: Option<Ask>,
-    after_save: Option<Value>,
+    after_save: Option<Request>,
     save: Option<SaveDialog>,
     rename: Option<RenameDialog>,
     error: Option<String>,
@@ -72,7 +73,11 @@ impl VoicesUi {
     }
 
     fn refresh(&mut self, live: &bridge::Bridge, ctx: &egui::Context) {
-        self.loading = Some(Ask::send(live, ctx, "voices.list", json!({})));
+        self.loading = Some(Ask::send_request(
+            live,
+            ctx,
+            Request::Media(MediaCommand::VoicesList {}),
+        ));
     }
 }
 
@@ -124,8 +129,8 @@ impl Workspace {
         {
             match answer {
                 Ok(_) => {
-                    if let Some(params) = self.text.voices.after_save.take() {
-                        self.send("speakers.set", params);
+                    if let Some(request) = self.text.voices.after_save.take() {
+                        self.send_request(request);
                     }
                     self.text.voices.error = None;
                     self.text.voices.save = None;
@@ -219,11 +224,10 @@ impl Workspace {
 
         self.text.voices.open = open;
         if let Some(id) = remove_id {
-            self.text.voices.saving = Some(Ask::send(
+            self.text.voices.saving = Some(Ask::send_request(
                 &self.live,
                 ctx,
-                "voices.remove",
-                json!({ "voice": id }),
+                Request::Media(MediaCommand::VoicesRemove { voice: id }),
             ));
         }
         if let Some(v) = start_rename {
@@ -234,11 +238,14 @@ impl Workspace {
             });
         }
         if do_match {
-            self.send("speakers.match", json!({ "download": true }));
+            self.send_request(Request::Sound(SoundCommand::SpeakersMatch(SpeakersMatch {
+                download: true,
+                ..SpeakersMatch::default()
+            })));
             self.export.open_jobs();
         }
         if do_reset {
-            self.send("speakers.reset", json!({}));
+            self.send_request(Request::Sound(SoundCommand::SpeakersReset {}));
         }
         if do_refresh {
             self.text.voices.refresh(&self.live, ctx);
@@ -307,25 +314,30 @@ impl Workspace {
         });
 
         if submit {
-            let mut params = json!({
-                "person": d.person,
-                "download": true,
-            });
+            let mut save = VoicesSave {
+                person: Some(d.person.clone()),
+                download: true,
+                ..VoicesSave::default()
+            };
             if let Some(id) = &d.existing {
-                params["voice"] = json!(id);
+                save.voice = Some(id.clone());
                 self.text.voices.after_save = None;
             } else {
-                let trimmed = d.name.trim();
-                params["name"] = json!(trimmed);
-                let mut set_params = json!({ "person": d.person, "name": trimmed });
-                if !d.color.trim().is_empty() {
-                    let color = d.color.trim();
-                    params["color"] = json!(color);
-                    set_params["color"] = json!(color);
-                }
-                self.text.voices.after_save = Some(set_params);
+                let trimmed = d.name.trim().to_string();
+                save.name = Some(trimmed.clone());
+                let color = (!d.color.trim().is_empty()).then(|| d.color.trim().to_string());
+                save.color = color.clone();
+                self.text.voices.after_save = Some(Request::Sound(SoundCommand::SpeakersSet {
+                    person: d.person.clone(),
+                    name: Some(trimmed),
+                    color,
+                }));
             }
-            self.text.voices.saving = Some(Ask::send(&self.live, ctx, "voices.save", params));
+            self.text.voices.saving = Some(Ask::send_request(
+                &self.live,
+                ctx,
+                Request::Media(MediaCommand::VoicesSave(save)),
+            ));
             self.text.voices.save = Some(d);
         } else if open && !cancel {
             self.text.voices.save = Some(d);
@@ -377,14 +389,13 @@ impl Workspace {
         });
 
         if submit {
-            self.text.voices.saving = Some(Ask::send(
+            self.text.voices.saving = Some(Ask::send_request(
                 &self.live,
                 ctx,
-                "voices.rename",
-                json!({
-                    "voice": d.id,
-                    "name": d.name.trim(),
-                    "color": d.color.trim(),
+                Request::Media(MediaCommand::VoicesRename {
+                    voice: d.id.clone(),
+                    name: Some(d.name.trim().to_string()),
+                    color: Some(d.color.trim().to_string()),
                 }),
             ));
             self.text.voices.rename = Some(d);

@@ -1,5 +1,8 @@
 use eframe::egui::{self, Key, RichText};
-use serde_json::json;
+use vidcut_commands::{
+    ClipRef, EditCommand, EditCompound, MediaCommand, MulticamClip, OneOrMany, Request,
+    TimelineCommand, TimelineRef,
+};
 use vidcut_project::model::{AngleSync, ClipId, MediaId, MulticamAudio, Settings, TimelineId};
 use vidcut_project::time::{Rational, TimeSpec, format_timecode};
 
@@ -184,24 +187,32 @@ impl Workspace {
             });
         });
         if create && valid {
-            let name = d.name.trim();
-            let bin = self.snap.pool.bin.clone();
-            let start_tc = d.start_tc.trim();
-            let (method, params) = match &d.making {
-                Making::Clips(clips) => (
-                    "edit.compound",
-                    json!({ "clips": clips, "name": name, "bin": bin, "start_tc": start_tc }),
-                ),
-                Making::Marks => (
-                    "edit.compound_range",
-                    json!({ "name": name, "bin": bin, "start_tc": start_tc }),
-                ),
-                Making::Pool => (
-                    "media.compound",
-                    json!({ "name": name, "bin": bin, "start_tc": start_tc }),
-                ),
+            let name = Some(d.name.trim().to_string());
+            let bin = Some(self.snap.pool.bin.clone());
+            let start_tc = TimeSpec::parse(d.start_tc.trim()).ok();
+            let request = match &d.making {
+                Making::Clips(clips) => Request::Edit(EditCommand::EditCompound(EditCompound {
+                    name,
+                    bin,
+                    start_tc,
+                    ..EditCompound::new(OneOrMany::Many(
+                        clips.iter().copied().map(ClipRef::Id).collect(),
+                    ))
+                })),
+                Making::Marks => Request::Edit(EditCommand::EditCompoundRange {
+                    range: None,
+                    name,
+                    bin,
+                    start_tc,
+                }),
+                Making::Pool => Request::Media(MediaCommand::MediaCompound {
+                    range: None,
+                    name,
+                    bin,
+                    start_tc,
+                }),
             };
-            self.send(method, params);
+            self.send_request(request);
         } else if open && !cancel {
             self.pool.new_compound = Some(d);
         }
@@ -292,24 +303,22 @@ impl Workspace {
             });
         });
         if create {
-            let mut params = json!({
-                "media": d.media,
-                "sync": d.sync,
-                "audio": d.audio,
-                "full_extents": d.full_extents,
-                "bin": self.snap.pool.bin,
-            });
             let name = d.name.trim();
-            if !name.is_empty() {
-                params["name"] = json!(name);
-            }
+            let request = Request::Timeline(TimelineCommand::MulticamClip(MulticamClip {
+                sync: d.sync,
+                full_extents: d.full_extents,
+                name: (!name.is_empty()).then(|| name.to_string()),
+                bin: Some(self.snap.pool.bin.clone()),
+                audio: d.audio,
+                ..MulticamClip::new(OneOrMany::Many(d.media.clone()))
+            }));
             if d.sync == AngleSync::Sound {
                 if let Some(old) = self.pool.multicam_ask.take() {
                     old.stop();
                 }
-                self.pool.multicam_ask = Some(Ask::send(&self.live, ctx, "multicam.clip", params));
+                self.pool.multicam_ask = Some(Ask::send_request(&self.live, ctx, request));
             } else {
-                self.send("multicam.clip", params);
+                self.send_request(request);
             }
         } else if open && !cancel {
             self.pool.new_multicam = Some(d);
@@ -342,10 +351,12 @@ impl Workspace {
             });
         });
         if apply && valid {
-            self.send(
-                "compound.set",
-                json!({ "compound": d.id, "start_tc": d.start_tc.trim() }),
-            );
+            self.send_request(Request::Edit(EditCommand::CompoundSet {
+                clip: None,
+                compound: Some(TimelineRef::Id(d.id)),
+                name: None,
+                start_tc: TimeSpec::parse(d.start_tc.trim()).ok(),
+            }));
         } else if open && !cancel {
             self.pool.compound_tc = Some(d);
         }
