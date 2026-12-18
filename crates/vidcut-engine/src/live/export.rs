@@ -596,6 +596,7 @@ impl Live {
             .flatten();
         info.timeline = timeline;
         info.project_path = Some(project_path.clone());
+        info.notes = job.notes.clone();
         let title = info.title.clone();
         let export_ctrl = jobs::ExportControl {
             render: vidcut_media::control::RenderControl::new(cancel.clone()),
@@ -616,7 +617,10 @@ impl Live {
                 job,
                 Ok(Response {
                     result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Start(
-                        Box::new(vidcut_commands::ExportStartAnswer::Queued { job: id.clone() }),
+                        Box::new(vidcut_commands::ExportStartAnswer::Queued {
+                            job: id.clone(),
+                            notes: Vec::new(),
+                        }),
                     )),
                     ..answer(Value::Null)
                 }),
@@ -761,6 +765,7 @@ impl Live {
             info.render = Some(picked.job);
             info.timeline = timeline;
             info.project_path = Some(project_path.clone());
+            info.notes = job.notes.clone();
             let title = info.title.clone();
             let export_ctrl = jobs::ExportControl {
                 render: vidcut_media::control::RenderControl::new(cancel.clone()),

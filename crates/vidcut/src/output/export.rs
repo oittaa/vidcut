@@ -20,7 +20,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &ExportAnswer) {
         },
         ExportAnswer::Start(s) => match s.as_ref() {
             ExportStartAnswer::Job(j) => println!("{}", job_line(j)),
-            ExportStartAnswer::Queued { job } => println!("{job}"),
+            ExportStartAnswer::Queued { job, .. } => println!("{job}"),
             ExportStartAnswer::Timeline(t) => timeline_result(t),
             ExportStartAnswer::Media(m) => media_result(m),
         },
@@ -165,14 +165,8 @@ fn timeline_plan(t: &ExportTimelinePlan) {
 fn encoder_summary(enc: Option<&PlannedEncoder>) -> String {
     match enc {
         None => "none".to_string(),
-        Some(e) if e.error.is_some() => {
-            format!("unavailable: {}", e.error.as_deref().unwrap_or_default())
-        }
-        Some(e) => format!(
-            "{} ({})",
-            e.name.as_deref().unwrap_or_default(),
-            e.pixel.as_deref().unwrap_or_default()
-        ),
+        Some(PlannedEncoder::Failed { error }) => format!("unavailable: {error}"),
+        Some(PlannedEncoder::Ready { name, pixel, .. }) => format!("{name} ({pixel})"),
     }
 }
 
@@ -187,10 +181,14 @@ fn audio_codec(settings: &vidcut_project::export::ExportSettings) -> String {
 }
 
 fn media_plan(p: &ExportMediaPlan) {
+    let container = match p.settings.container {
+        vidcut_project::export::Container::Tiff => "tiff",
+        c => c.extension(),
+    };
     println!(
         "preset {}  container {}  video {}  audio {}",
         p.preset.as_deref().unwrap_or("custom"),
-        p.settings.container.extension(),
+        container,
         encoder_summary(p.video_encoder.as_ref()),
         audio_codec(&p.settings),
     );
