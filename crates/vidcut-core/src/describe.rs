@@ -5,8 +5,8 @@ use serde_json::Value;
 
 use vidcut_commands::{
     AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, PictureCommand,
-    ProjectCommand, Request, StripRef, SubtitleTrackRef, TimelineCommand, TimelineRef,
-    TrackOrBusRef, TrackOrVcaRef, TrackRef, TrimSide, WindowCommand,
+    ProjectCommand, Request, StripRef, SubtitleTrackRef, TimelineRef, TrackOrBusRef,
+    TrackOrVcaRef, TrackRef, TrimSide, WindowCommand,
 };
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
@@ -34,7 +34,7 @@ pub(crate) fn describe_at(
     match request {
         Request::Project(cmd) => describe_project(&d, sheet_id, cmd, request),
         Request::Media(cmd) => crate::editor::media_cmd::describe(&d, sheet_id, cmd),
-        Request::Timeline(cmd) => describe_timeline(&d, sheet_id, cmd, request),
+        Request::Timeline(cmd) => crate::editor::timeline::describe(&d, sheet_id, cmd, request),
         Request::Edit(cmd) => describe_edit(&d, sheet_id, cmd),
         Request::Picture(cmd) => describe_picture(&d, sheet_id, cmd, request),
         Request::Color(cmd) => describe_color(&d, sheet_id, cmd, request),
@@ -91,384 +91,6 @@ fn describe_project(
     }
 }
 
-fn describe_timeline(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &TimelineCommand,
-    request: &Request,
-) -> String {
-    match cmd {
-        TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate { media, .. }) => {
-            format!("Sync {}", d.media(&media.to_vec()))
-        }
-        TimelineCommand::MulticamClip(vidcut_commands::MulticamClip { media, .. }) => {
-            format!("New multicam clip of {}", d.media(&media.to_vec()))
-        }
-        TimelineCommand::MulticamCut { angle, .. } => format!("Cut to Angle {angle}"),
-        TimelineCommand::MulticamSwitch { angle, .. } => match angle {
-            vidcut_project::model::AngleChoice::Step(vidcut_project::model::AngleStep::Next) => {
-                "Next Angle".to_string()
-            }
-            vidcut_project::model::AngleChoice::Step(
-                vidcut_project::model::AngleStep::Previous,
-            ) => "Previous Angle".to_string(),
-            vidcut_project::model::AngleChoice::Number(n) => format!("Switch to Angle {n}"),
-        },
-        TimelineCommand::MulticamSmartSwitch(_) => "Multicam SmartSwitch".into(),
-        TimelineCommand::MulticamRemove { group } => format!("Remove synced group {group}"),
-        TimelineCommand::MulticamRename { group, name } => {
-            format!("Rename synced group {group} to {name}")
-        }
-        TimelineCommand::MulticamPick { media, .. } => format!("Choose camera {media}"),
-        TimelineCommand::MulticamSet { group, .. } => {
-            format!("Set the places in synced group {group}")
-        }
-        TimelineCommand::MulticamPlace { group, media, .. } => {
-            format!("Move {} in synced group {group}", d.media(&[*media]))
-        }
-        TimelineCommand::MulticamMove { group, bin } => {
-            format!("Move synced group {group} to bin {}", bin_name(Some(bin)))
-        }
-        TimelineCommand::TapeMarksSet { mark_in, out, .. } => format!(
-            "Source Tape marks: {}",
-            d.in_out(sheet_id, mark_in.as_ref(), out.as_ref(), None)
-        ),
-        TimelineCommand::TapeMarksClear { .. } => "Clear the Source Tape marks".into(),
-        TimelineCommand::TimelineNew(n) => match n.name.as_deref() {
-            Some("") => "New timeline".to_string(),
-            Some(name) => format!("New timeline {name}"),
-            None => "New timeline ?".to_string(),
-        },
-        TimelineCommand::TimelineOpen { timeline } => {
-            format!(
-                "Set {} as Current Timeline",
-                d.timeline(std::slice::from_ref(timeline))
-            )
-        }
-        TimelineCommand::TimelineRename { timeline, name } => {
-            format!(
-                "Rename timeline {} to {name}",
-                d.timeline(std::slice::from_ref(timeline))
-            )
-        }
-        TimelineCommand::TimelineDuplicate { timeline } => match timeline {
-            None => "Duplicate timeline ?".to_string(),
-            Some(TimelineRef::Name(s)) if s.is_empty() => "Duplicate the timeline".to_string(),
-            Some(t) => format!("Duplicate timeline {}", d.timeline(std::slice::from_ref(t))),
-        },
-        TimelineCommand::TimelineDelete { timeline } => {
-            format!("Delete timeline {}", d.timeline(&timeline.to_vec()))
-        }
-        TimelineCommand::TimelineSet(s) => {
-            let fields = usize::from(s.timeline.is_some())
-                + usize::from(s.start_tc.is_some())
-                + usize::from(s.use_project.is_some())
-                + usize::from(s.own.is_some())
-                + usize::from(s.render.is_some())
-                + usize::from(s.clip_filter.is_some())
-                + usize::from(s.monitor.is_some())
-                + usize::from(s.offline_ref.is_some())
-                + usize::from(s.offline_offset.is_some())
-                + usize::from(s.offline_offset_locked.is_some());
-            if fields == 1 {
-                if let Some(r) = s.render {
-                    if r == vidcut_project::model::RenderRange::Entire {
-                        "Render Entire Timeline".to_string()
-                    } else {
-                        "Render In/Out Range".to_string()
-                    }
-                } else if s.clip_filter.is_some() {
-                    "Filter the clips".to_string()
-                } else if let Some(m) = &s.monitor {
-                    format!("Monitor {}", d.track_or_bus_name(sheet_id, m))
-                } else if let Some(r) = &s.offline_ref {
-                    if r.is_none() {
-                        "Unlink offline reference clip".to_string()
-                    } else {
-                        "Link offline reference clip".to_string()
-                    }
-                } else if s.offline_offset.is_some() {
-                    "Change offline reference offset".to_string()
-                } else if s.offline_offset_locked.is_some() {
-                    "Toggle offline reference offset lock".to_string()
-                } else {
-                    "Change the timeline settings".to_string()
-                }
-            } else {
-                match &s.timeline {
-                    None => "Change the timeline settings".to_string(),
-                    Some(t) => format!(
-                        "Change the settings of timeline {}",
-                        d.timeline(std::slice::from_ref(t))
-                    ),
-                }
-            }
-        }
-        TimelineCommand::TimelineImport(vidcut_commands::TimelineImport { path, mode, .. }) => {
-            let file = path.as_deref().map_or_else(|| "?".into(), file_name);
-            match mode {
-                vidcut_commands::ImportMode::Append => {
-                    format!("Import timeline {file} after the last clip")
-                }
-                vidcut_commands::ImportMode::Replace => {
-                    format!("Import timeline {file}, replacing the timeline")
-                }
-                vidcut_commands::ImportMode::Compound => {
-                    format!("Import timeline {file} as a compound clip")
-                }
-                vidcut_commands::ImportMode::Media => format!("Import the media of {file}"),
-                vidcut_commands::ImportMode::New => format!("Import timeline {file}"),
-            }
-        }
-        TimelineCommand::TrackAdd(vidcut_commands::TrackAdd { kind, count }) => {
-            let kind = serde_str(kind);
-            if *count == 1 {
-                format!("Add a {kind} track")
-            } else {
-                format!("Add {count} {kind} tracks")
-            }
-        }
-        TimelineCommand::TrackRemove { track, .. } => {
-            format!("Remove track {}", d.any_track_name(sheet_id, track))
-        }
-        TimelineCommand::TrackMove { track, to } => format!(
-            "Move track {} to {}",
-            d.any_track_name(sheet_id, track),
-            d.any_track_name(sheet_id, to)
-        ),
-        TimelineCommand::TrackSet(vidcut_commands::TrackSet {
-            track,
-            locked,
-            position_lock,
-            sync_lock,
-            auto_select,
-            color,
-            muted,
-            solo,
-            solo_safe,
-            volume_db,
-            voice_isolation,
-            voice_isolation_on,
-            video_enabled,
-            dialogue_leveler,
-            dynamics,
-            equalizer,
-            pan,
-            pan_on,
-            format,
-            outputs,
-            effects_in,
-            effects_order,
-            trim_db,
-            polarity,
-            inserts,
-            automation_armed,
-            monitor,
-            adc,
-            shown,
-            destination,
-            duck,
-            name,
-            language,
-            style,
-            look,
-            ..
-        }) => set::track_set(
-            d,
-            sheet_id,
-            set::TrackSet {
-                track,
-                locked: *locked,
-                position_lock: *position_lock,
-                sync_lock: *sync_lock,
-                auto_select: *auto_select,
-                color: color.as_deref(),
-                muted: *muted,
-                solo: *solo,
-                solo_safe: *solo_safe,
-                volume_db: *volume_db,
-                voice_isolation: *voice_isolation,
-                voice_isolation_on: *voice_isolation_on,
-                video_enabled: *video_enabled,
-                dialogue_leveler,
-                dynamics,
-                equalizer,
-                pan: *pan,
-                pan_on: *pan_on,
-                format: *format,
-                outputs: outputs.as_deref(),
-                effects_in: *effects_in,
-                effects_order: *effects_order,
-                trim_db: *trim_db,
-                polarity: *polarity,
-                inserts: inserts.as_deref(),
-                automation_armed: *automation_armed,
-                monitor: *monitor,
-                adc: *adc,
-                shown: *shown,
-                destination: *destination,
-                duck,
-                name: name.as_deref(),
-                language: language.as_deref(),
-                style: style.as_ref(),
-                look: look.as_deref(),
-            },
-        ),
-        TimelineCommand::MarksSet {
-            mark_in,
-            out,
-            duration,
-            ..
-        } => set::marks_set(
-            d,
-            sheet_id,
-            "Timeline marks".into(),
-            d.project.map(|p| p.marks(sheet_id)),
-            None,
-            set::MarksSet {
-                mark_in: mark_in.as_ref(),
-                out: out.as_ref(),
-                duration: duration.as_ref(),
-            },
-        ),
-        TimelineCommand::MarksClear { .. } => "Clear the timeline marks".into(),
-        TimelineCommand::MarksClip { .. } => "Mark Clip".into(),
-        TimelineCommand::MarkersAdd(vidcut_commands::MarkersAdd {
-            media: Some(media),
-            at,
-            name,
-            ..
-        }) => {
-            let m = d.project.and_then(|p| p.media(*media));
-            format!(
-                "Marker on {} at {}{}",
-                d.media(&[*media]),
-                d.on_media_opt(sheet_id, m, Some(at)),
-                named(Some(name.as_str()))
-            )
-        }
-        TimelineCommand::MarkersAdd(vidcut_commands::MarkersAdd {
-            clip: Some(clip),
-            at,
-            name,
-            ..
-        }) => format!(
-            "Marker on {} at {}{}",
-            d.clips(sheet_id, &[ClipRef::Id(*clip)]),
-            d.time(sheet_id, Some(at)),
-            named(Some(name.as_str()))
-        ),
-        TimelineCommand::MarkersAdd(vidcut_commands::MarkersAdd { at, name, .. }) => {
-            format!(
-                "Marker at {}{}",
-                d.time(sheet_id, Some(at)),
-                named(Some(name.as_str()))
-            )
-        }
-        TimelineCommand::MarkersMove { marker, to } => format!(
-            "Move marker {marker} to {}",
-            d.on_media(sheet_id, d.marker_media(*marker), to)
-        ),
-        TimelineCommand::MarkersSet(vidcut_commands::MarkersSet {
-            marker,
-            name,
-            color,
-            note,
-            keywords,
-            duration,
-        }) => set::marker_set(
-            d,
-            sheet_id,
-            set::MarkerSet {
-                marker: *marker,
-                name: name.as_deref(),
-                color: color.as_deref(),
-                note: note.as_deref(),
-                keywords: keywords.as_deref(),
-                duration: duration.as_ref(),
-            },
-        ),
-        TimelineCommand::MarkersRemove { marker } => format!("Remove marker {marker}"),
-        TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
-            edit: Some(edit),
-            side,
-            add,
-            track,
-            ..
-        }) => format!(
-            "{} {} nearest {} on {}",
-            if *add { "Add or take out" } else { "Select" },
-            edit_side(side.as_ref()),
-            d.time(sheet_id, Some(edit)),
-            track
-                .as_ref()
-                .map(|t| d.track_name(sheet_id, t))
-                .unwrap_or_else(|| "V1".to_string())
-        ),
-        TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
-            side: Some(side), ..
-        }) => format!("Select {}", edit_side(Some(side))),
-        TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
-            thumbnails: Some(thumbs),
-            clips: None,
-            cues: None,
-            media: None,
-            stills: None,
-            ..
-        }) => {
-            let ids = thumbs.to_vec();
-            match ids.is_empty() {
-                true => "Select only the current thumbnail".into(),
-                false => format!("Select thumbnails {}", d.clips(sheet_id, &ids)),
-            }
-        }
-        TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
-            stills: Some(stills),
-            clips: None,
-            cues: None,
-            media: None,
-            thumbnails: None,
-            ..
-        }) => match stills.to_vec().as_slice() {
-            [] => "Deselect the stills".into(),
-            ids => format!(
-                "Select stills {}",
-                ids.iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        },
-        TimelineCommand::SelectionSet(vidcut_commands::SelectionSet {
-            clips,
-            cues,
-            media,
-            ranges,
-            ..
-        }) => {
-            let clip_ids = clips.as_ref().map(|x| x.to_vec()).unwrap_or_default();
-            let cue_ids = cues.as_ref().map(|x| x.to_vec()).unwrap_or_default();
-            let media_ids = media.as_ref().map(|x| x.to_vec()).unwrap_or_default();
-            match (
-                clip_ids.is_empty(),
-                cue_ids.is_empty(),
-                media_ids.is_empty(),
-                ranges.as_ref(),
-            ) {
-                (true, true, true, Some(r)) => match r.len() {
-                    0 => "Clear selected ranges".into(),
-                    1 => "Select 1 range".into(),
-                    n => format!("Select {n} ranges"),
-                },
-                (true, true, true, None) => "Select nothing".into(),
-                (false, _, _, _) => format!("Select {}", d.clips(sheet_id, &clip_ids)),
-                (true, false, _, _) => format!("Select {}", d.cues(sheet_id, &cue_ids)),
-                (true, true, false, _) => format!("Select {}", d.media(&media_ids)),
-            }
-        }
-        _ => fallback(request),
-    }
-}
 
 fn describe_edit(d: &Words<'_>, sheet_id: &SheetId, cmd: &EditCommand) -> String {
     match cmd {
@@ -2333,7 +1955,7 @@ fn kind_word(kind: Option<vidcut_project::model::VersionKind>) -> &'static str {
     }
 }
 
-fn edit_side(side: Option<&TrimSide>) -> &'static str {
+pub(crate) fn edit_side(side: Option<&TrimSide>) -> &'static str {
     match side {
         Some(TrimSide::Out) => "the Out of the edit",
         Some(TrimSide::In) => "the In of the edit",
@@ -2507,7 +2129,7 @@ pub(crate) fn bin_name(bin: Option<&str>) -> String {
     }
 }
 
-fn named(name: Option<&str>) -> String {
+pub(crate) fn named(name: Option<&str>) -> String {
     match name {
         Some(n) if !n.is_empty() => format!(" \u{201c}{n}\u{201d}"),
         _ => String::new(),
@@ -2723,7 +2345,7 @@ impl Words<'_> {
             )
     }
 
-    pub(super) fn track_name(&self, sheet_id: &SheetId, r: &TrackRef) -> String {
+    pub(crate) fn track_name(&self, sheet_id: &SheetId, r: &TrackRef) -> String {
         match r {
             TrackRef::Id(id) => self.track_id_place(sheet_id, *id),
             TrackRef::Slot(slot) => slot.to_string(),
@@ -2739,7 +2361,7 @@ impl Words<'_> {
         }
     }
 
-    pub(super) fn any_track_name(&self, sheet_id: &SheetId, r: &AnyTrackRef) -> String {
+    pub(crate) fn any_track_name(&self, sheet_id: &SheetId, r: &AnyTrackRef) -> String {
         match r {
             AnyTrackRef::Id(AnyTrackId::Track(id)) => self.track_id_place(sheet_id, *id),
             AnyTrackRef::Id(AnyTrackId::Subtitle(id)) => self.subtitle_id_place(sheet_id, *id),
@@ -2776,7 +2398,7 @@ impl Words<'_> {
         }
     }
 
-    fn timeline(&self, ids: &[TimelineRef]) -> String {
+    pub(crate) fn timeline(&self, ids: &[TimelineRef]) -> String {
         let name = |id: &TimelineRef| {
             (self.project)
                 .and_then(|p| {
@@ -2925,7 +2547,12 @@ impl Words<'_> {
         Some(format!(" on {}", p.tracks(sheet_id).at(t).place()))
     }
 
-    fn on_media(&self, sheet_id: &SheetId, media: Option<&Media>, t: &TimeSpec) -> String {
+    pub(crate) fn on_media(
+        &self,
+        sheet_id: &SheetId,
+        media: Option<&Media>,
+        t: &TimeSpec,
+    ) -> String {
         let (Some(m), Some(p)) = (media, self.project) else {
             return self.time(sheet_id, Some(t));
         };
@@ -2937,7 +2564,7 @@ impl Words<'_> {
         }
     }
 
-    fn on_media_opt(
+    pub(crate) fn on_media_opt(
         &self,
         sheet_id: &SheetId,
         media: Option<&Media>,
@@ -2949,7 +2576,7 @@ impl Words<'_> {
         }
     }
 
-    fn marker_media(&self, id: MarkerId) -> Option<&Media> {
+    pub(crate) fn marker_media(&self, id: MarkerId) -> Option<&Media> {
         self.project?
             .media
             .iter()
@@ -3103,7 +2730,7 @@ impl Words<'_> {
         format!("{what}{only}{on}")
     }
 
-    fn in_out(
+    pub(crate) fn in_out(
         &self,
         sheet_id: &SheetId,
         mark_in: Option<&TimeSpec>,
