@@ -3,9 +3,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
+use vidcut_commands::{
+    GalleryAlbumAnswer, GalleryExportedAnswer, GalleryGrabAnswer, GalleryMemoryAnswer,
+    GalleryStillAnswer,
+};
 use vidcut_project::effect_keys::Keyed as _;
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::model::{
@@ -223,18 +225,28 @@ pub fn move_stills(
     Ok((copied, moved))
 }
 
-pub fn albums(p: &Project, pg: &PowerGrades) -> Value {
-    let mut list: Vec<Value> = (p.albums.iter())
+pub fn albums(p: &Project, pg: &PowerGrades) -> Vec<GalleryAlbumAnswer> {
+    let mut list: Vec<GalleryAlbumAnswer> = (p.albums.iter())
         .map(|a| {
             let stills = p.stills.iter().filter(|s| s.album == a.id).count();
-            json!({ "id": a.id, "name": a.name, "kind": AlbumKind::Still, "stills": stills })
+            GalleryAlbumAnswer {
+                id: a.id,
+                name: a.name.clone(),
+                kind: AlbumKind::Still,
+                stills,
+            }
         })
         .collect();
     list.extend(pg.albums.iter().map(|a| {
         let stills = pg.stills.iter().filter(|s| s.album == a.id).count();
-        json!({ "id": a.id, "name": a.name, "kind": AlbumKind::Powergrade, "stills": stills })
+        GalleryAlbumAnswer {
+            id: a.id,
+            name: a.name.clone(),
+            kind: AlbumKind::Powergrade,
+            stills,
+        }
     }));
-    json!(list)
+    list
 }
 
 pub enum Holder {
@@ -267,7 +279,7 @@ pub fn grab(
     pg: &mut PowerGrades,
     (clip, frame, level): (ClipId, i64, GradeLevel),
     (to, picture): (Holder, String),
-) -> Result<Value> {
+) -> Result<GalleryGrabAnswer> {
     let timeline = open_timeline(p)?;
     let (grade, timeline_grade, layers) = match level.group() {
         Some(side) => {
@@ -317,7 +329,7 @@ pub fn grab(
                 true => pg.stills.push(still),
                 false => p.stills.push(still),
             }
-            Ok(json!({ "still": id }))
+            Ok(GalleryGrabAnswer::Still { still: id })
         }
         Holder::Memory(slot) => {
             let slot = memory_slot(slot)?;
@@ -331,7 +343,7 @@ pub fn grab(
                     picture,
                 },
             );
-            Ok(json!({ "memory": slot }))
+            Ok(GalleryGrabAnswer::Memory { memory: slot })
         }
     }
 }
@@ -389,7 +401,7 @@ pub fn copy_from_memory(
     pg: &mut PowerGrades,
     slot: char,
     album: Option<AlbumId>,
-) -> Result<(Value, Option<String>)> {
+) -> Result<(StillId, Option<String>)> {
     let m = memory_found(p, slot)?.clone();
     let (album, is_pg) = album_of(p, pg, album)?;
     let (track, shot) = (m.clip.and_then(|c| place(p, sheet_id, c).ok())).unwrap_or((1, 1));
@@ -414,7 +426,7 @@ pub fn copy_from_memory(
         true => pg.stills.push(still),
         false => p.stills.push(still),
     }
-    Ok((json!({ "still": id }), copy_pic))
+    Ok((id, copy_pic))
 }
 
 pub fn clear_memory(p: &mut Project, slot: char) -> Result<()> {
@@ -491,22 +503,20 @@ pub fn apply_memory(
     given(p, sheet_id, grab, (level, clips, layer), (keys, at))
 }
 
-pub fn memories(p: &Project, dir: &Path) -> Value {
-    let memories: Vec<Value> = (p.memories.iter())
-        .map(|m| {
-            json!({
-                "slot": m.slot,
-                "clip": m.clip,
-                "timeline": m.timeline,
-                "frame": m.grab.raw().frame,
-                "fps": m.grab.fps(),
-                "picture": dir.join(&m.picture),
-                "keyframes": m.grab.raw().grade.as_ref().is_some_and(keyed),
-                "timeline_keyframes": m.grab.raw().timeline_grade.as_ref().is_some_and(keyed),
-            })
+pub fn memories(p: &Project, dir: &Path) -> Vec<GalleryMemoryAnswer> {
+    p.memories
+        .iter()
+        .map(|m| GalleryMemoryAnswer {
+            slot: m.slot,
+            clip: m.clip,
+            timeline: m.timeline,
+            frame: m.grab.raw().frame,
+            fps: m.grab.fps(),
+            picture: dir.join(&m.picture),
+            keyframes: m.grab.raw().grade.as_ref().is_some_and(keyed),
+            timeline_keyframes: m.grab.raw().timeline_grade.as_ref().is_some_and(keyed),
         })
-        .collect();
-    json!(memories)
+        .collect()
 }
 
 pub fn remove(p: &mut Project, pg: &mut PowerGrades, ids: &[StillId]) -> Result<()> {
@@ -802,42 +812,43 @@ pub fn append(
     Ok(())
 }
 
-pub fn get(p: &Project, pg: &PowerGrades, stills_dir: &Path, pg_dir: &Path) -> Value {
-    let mut stills: Vec<Value> = (p.stills.iter())
-        .map(|s| {
-            json!({
-                "id": s.id,
-                "album": s.album,
-                "kind": AlbumKind::Still,
-                "clip": s.clip,
-                "timeline": s.timeline,
-                "frame": s.grab.raw().frame,
-                "fps": s.grab.fps(),
-                "number": number_in(&p.stills, s),
-                "label": s.label,
-                "picture": stills_dir.join(&s.picture),
-                "keyframes": s.grab.raw().grade.as_ref().is_some_and(keyed),
-                "timeline_keyframes": s.grab.raw().timeline_grade.as_ref().is_some_and(keyed),
-            })
+pub fn get(
+    p: &Project,
+    pg: &PowerGrades,
+    stills_dir: &Path,
+    pg_dir: &Path,
+) -> Vec<GalleryStillAnswer> {
+    let mut stills: Vec<GalleryStillAnswer> = (p.stills.iter())
+        .map(|s| GalleryStillAnswer {
+            id: s.id,
+            album: s.album,
+            kind: AlbumKind::Still,
+            clip: s.clip,
+            timeline: s.timeline,
+            frame: s.grab.raw().frame,
+            fps: s.grab.fps(),
+            number: number_in(&p.stills, s),
+            label: s.label.clone(),
+            picture: stills_dir.join(&s.picture),
+            keyframes: s.grab.raw().grade.as_ref().is_some_and(keyed),
+            timeline_keyframes: s.grab.raw().timeline_grade.as_ref().is_some_and(keyed),
         })
         .collect();
-    stills.extend(pg.stills.iter().map(|s| {
-        json!({
-            "id": s.id,
-            "album": s.album,
-            "kind": AlbumKind::Powergrade,
-            "clip": s.clip,
-            "timeline": s.timeline,
-            "frame": s.grab.raw().frame,
-            "fps": s.grab.fps(),
-            "number": number_in(&pg.stills, s),
-            "label": s.label,
-            "picture": pg_dir.join(&s.picture),
-            "keyframes": s.grab.raw().grade.as_ref().is_some_and(keyed),
-            "timeline_keyframes": s.grab.raw().timeline_grade.as_ref().is_some_and(keyed),
-        })
+    stills.extend(pg.stills.iter().map(|s| GalleryStillAnswer {
+        id: s.id,
+        album: s.album,
+        kind: AlbumKind::Powergrade,
+        clip: s.clip,
+        timeline: s.timeline,
+        frame: s.grab.raw().frame,
+        fps: s.grab.fps(),
+        number: number_in(&pg.stills, s),
+        label: s.label.clone(),
+        picture: pg_dir.join(&s.picture),
+        keyframes: s.grab.raw().grade.as_ref().is_some_and(keyed),
+        timeline_keyframes: s.grab.raw().timeline_grade.as_ref().is_some_and(keyed),
     }));
-    json!(stills)
+    stills
 }
 
 fn clean_stem(raw: &str) -> String {
@@ -879,7 +890,7 @@ pub fn export_stills(
     env: &dyn Sources,
     params: StillExportParams<'_>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<Vec<GalleryExportedAnswer>> {
     let targets: Vec<(&Still, bool, String)> = if !params.stills.is_empty() {
         let mut out = Vec::with_capacity(params.stills.len());
         for id in params.stills {
@@ -964,13 +975,13 @@ pub fn export_stills(
             }
             env.write_still_sidecar(&drx_path, &sidecar)?;
         }
-        exported.push(json!({
-            "still": s.id,
-            "image": image_path,
-            "drx": drx_path,
-        }));
+        exported.push(GalleryExportedAnswer {
+            still: s.id,
+            image: image_path,
+            drx: drx_path,
+        });
     }
-    Ok(json!({ "exported": exported }))
+    Ok(exported)
 }
 
 struct ImportGroup {
@@ -1065,7 +1076,7 @@ pub fn import_stills(
     env: &dyn Sources,
     params: StillImportParams<'_>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<Vec<StillId>> {
     let StillImportParams {
         paths,
         album,
@@ -1186,7 +1197,7 @@ pub fn import_stills(
         }
         ids.push(id);
     }
-    Ok(json!({ "stills": ids }))
+    Ok(ids)
 }
 
 #[cfg(test)]

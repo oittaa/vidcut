@@ -2,7 +2,6 @@ pub(crate) mod color;
 mod delta;
 mod diff;
 mod edit;
-pub(crate) mod color;
 pub(crate) mod edit_cmd;
 mod edit_grade;
 mod edit_media;

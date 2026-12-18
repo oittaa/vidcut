@@ -5,6 +5,7 @@ use serde_json::Value;
 use vidcut_base::{Error, Result};
 use vidcut_project::model::{AnyTrackId, SubtitleTrackId, TrackId};
 
+pub mod color;
 pub mod edit;
 pub mod export;
 pub mod media;
@@ -15,6 +16,7 @@ pub mod subtitles;
 pub mod timeline;
 pub mod window;
 
+pub use color::*;
 pub use edit::*;
 pub use export::*;
 pub use media::*;
@@ -66,6 +68,7 @@ impl TrackNames {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
+    Color(ColorAnswer),
     Edit(EditAnswer),
     Export(ExportAnswer),
     Media(MediaAnswer),
@@ -87,6 +90,7 @@ impl Default for Answer {
 impl Answer {
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Json(Value::Null))
+            || matches!(self, Self::Color(c) if c.is_null())
             || matches!(self, Self::Edit(e) if e.is_null())
             || matches!(self, Self::Export(e) if e.is_null())
             || matches!(self, Self::Media(m) if m.is_null())
@@ -122,6 +126,7 @@ impl Answer {
 
     pub fn to_public_json(&self, names: &TrackNames) -> Value {
         match self {
+            Self::Color(c) => c.to_public_json(),
             Self::Edit(e) => e.to_public_json(names),
             Self::Export(e) => e.to_public_json(),
             Self::Media(m) => m.to_public_json(names),
@@ -137,6 +142,7 @@ impl Answer {
 
     pub fn to_ipc_json(&self) -> Value {
         match self {
+            Self::Color(c) => c.to_ipc_json(),
             Self::Edit(e) => e.to_ipc_json(),
             Self::Export(e) => e.to_ipc_json(),
             Self::Media(m) => m.to_ipc_json(),
@@ -151,6 +157,9 @@ impl Answer {
     }
 
     pub fn from_ipc_json(method: &str, value: Value) -> Result<Self> {
+        if color::is_color_method(method) {
+            return ColorAnswer::from_ipc_json(method, value).map(Self::Color);
+        }
         if matches!(
             method,
             "export.plan"
@@ -257,7 +266,11 @@ impl Answer {
             Self::Subtitles(s) => s.warning_messages(),
             Self::Timeline(t) => t.warning_messages(),
             Self::Window(w) => w.warning_messages(),
-            Self::Export(_) | Self::Picture(_) | Self::Sound(_) | Self::Json(_) => &[],
+            Self::Color(_)
+            | Self::Export(_)
+            | Self::Picture(_)
+            | Self::Sound(_)
+            | Self::Json(_) => &[],
         }
     }
 }

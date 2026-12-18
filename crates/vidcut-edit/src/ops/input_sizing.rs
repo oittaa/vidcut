@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
 use vidcut_project::model::{Clip, ClipId, GradeKeyKind, InputSizing, Project, Sizing, Timed};
 use vidcut_project::shared::Shared;
@@ -113,7 +111,7 @@ pub fn add_key(
     id: ClipId,
     at: i64,
     kind: GradeKeyKind,
-) -> Result<Value> {
+) -> Result<i64> {
     let profile = p.settings.dynamics_profile;
     edited(p, sheet_id, id, |c, s| {
         let frame = c.content_at(at);
@@ -124,7 +122,7 @@ pub fn add_key(
                 s.put_key(k);
             }
         }
-        Ok(json!({ "frame": frame, "sizing": true }))
+        Ok(frame)
     })
 }
 

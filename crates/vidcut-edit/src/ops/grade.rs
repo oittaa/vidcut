@@ -1,4 +1,3 @@
-use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
@@ -725,13 +724,12 @@ fn no_auto_tool(n: u32) -> Error {
     Error::invalid(format!("node {n} has no Auto Color tool"))
 }
 
-pub fn get(p: &Project, sheet_id: &SheetId, of: &GradeOf, at: Option<i64>) -> Result<Value> {
+pub fn get(p: &Project, sheet_id: &SheetId, of: &GradeOf, at: Option<i64>) -> Result<Grade> {
     let g = stored(p, sheet_id, of)?;
-    let g = match at {
+    Ok(match at {
         Some(t) => g.at(frame_of(p, sheet_id, of, t)? as f64).into_owned(),
         None => g,
-    };
-    serde_json::to_value(g).map_err(|e| Error::invalid(e.to_string()))
+    })
 }
 
 fn takers(g: &Grade, n: u32) -> Vec<(u32, usize)> {
@@ -952,7 +950,7 @@ pub fn add(
         Option<(MatteNode, String)>,
         Option<EffectType>,
     ),
-) -> Result<Value> {
+) -> Result<u32> {
     if matte.is_some() != (kind == GradeAdd::Matte) {
         return Err(Error::usage("give `matte` with `matte`, and only with it"));
     }
@@ -982,7 +980,7 @@ pub fn add(
         made = grown(g, kind, at, (window, matte, effect), frame)?;
         Ok(())
     })?;
-    Ok(json!({ "node": made }))
+    Ok(made)
 }
 
 fn grown(
@@ -1829,7 +1827,7 @@ pub fn effect_key(
     n: u32,
     at: i64,
     ease: Option<Ease>,
-) -> Result<Value> {
+) -> Result<(u32, i64, bool)> {
     if matches!(of, GradeOf::Group(..)) {
         return Err(Error::invalid("a group grade has no keyframes"));
     }
@@ -1842,7 +1840,7 @@ pub fn effect_key(
         keyed = super::effect::toggle_key(e, &format!("effect of node {n}"), frame, ease)?;
         Ok(())
     })?;
-    Ok(json!({ "node": n, "frame": frame, "keyed": keyed }))
+    Ok((n, frame, keyed))
 }
 
 pub fn effect_reset(p: &mut Project, sheet_id: &SheetId, of: &GradeOf, n: u32) -> Result<()> {

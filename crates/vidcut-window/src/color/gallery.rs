@@ -10,12 +10,11 @@ use eframe::egui::{
     self, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontId, Pos2, Rect, Response,
     RichText, Sense, Stroke, TextureOptions, pos2, vec2,
 };
-use serde_json::Value;
 use vidcut_base::lru::Lru;
 use vidcut_commands::{
-    ClipRef, ColorCommand, GalleryAppend, GalleryApply, GalleryExport, GalleryMemoryApply,
-    GradeApply, GuiGallery, OneOrMany, Page, ProjectCommand, ProjectSet, Request, SelectionSet,
-    TimelineCommand, WindowCommand,
+    Answer, ClipRef, ColorAnswer, ColorCommand, GalleryAppend, GalleryApply, GalleryExport,
+    GalleryMemoryApply, GradeApply, GuiGallery, OneOrMany, Page, ProjectCommand, ProjectSet,
+    Request, SelectionSet, TimelineCommand, WindowCommand,
 };
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::image::Image;
@@ -487,19 +486,9 @@ impl Workspace {
         {
             self.color.gallery.pending_album = None;
             if let Ok(r) = done
-                && let Some(text) = r.result.as_json()["album"].as_str()
+                && let Answer::Color(ColorAnswer::GalleryAlbumAdd { album }) = r.result
             {
-                let snap = self.live.snapshot();
-                if let Some(id) = snap
-                    .project()
-                    .into_iter()
-                    .flat_map(|p| p.albums.iter())
-                    .chain(snap.powergrades.albums.iter())
-                    .find(|a| a.id.to_string() == text)
-                    .map(|a| a.id)
-                {
-                    self.color.gallery.album = Some(id);
-                }
+                self.color.gallery.album = Some(album);
             }
         }
         if let Some(done) = self
@@ -511,18 +500,9 @@ impl Workspace {
         {
             self.color.gallery.pending_move = None;
             if let Ok(r) = done
-                && let Some(map) = r.result.as_json()["moved"].as_object()
+                && let Answer::Color(ColorAnswer::GalleryMove { moved }) = r.result
             {
-                let snap = self.live.snapshot();
-                let moved = |id: StillId| {
-                    let next = map.get(&id.to_string()).and_then(Value::as_str)?;
-                    snap.project()
-                        .into_iter()
-                        .flat_map(|p| p.stills.iter())
-                        .chain(snap.powergrades.stills.iter())
-                        .find(|s| s.id.to_string() == next)
-                        .map(|s| s.id)
-                };
+                let moved = |id: StillId| moved.get(&id).copied();
                 if let Some(cur) = self.color.gallery.wipe_still
                     && let Some(next) = moved(cur)
                 {

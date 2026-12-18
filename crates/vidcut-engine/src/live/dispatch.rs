@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
-    ClipRef, ColorCommand, EditCommand, Envelope, ExportCommand, GuiPanel, MediaCommand, OneOrMany,
-    PictureCommand, PoolMode, ProjectCommand, RegisterScope, Request, Response, ScreenshotTarget,
-    SoundCommand, SubtitlesCommand, TimelineCommand, ViewerMode, WindowCommand,
+    Answer, ClipRef, ColorAnswer, ColorCommand, EditCommand, Envelope, ExportCommand,
+    GradeCopyAnswer, GuiPanel, MediaCommand, OneOrMany, PictureCommand, PoolMode, ProjectCommand,
+    RegisterScope, Request, Response, ScreenshotTarget, SoundCommand, SubtitlesCommand,
+    TimelineCommand, ViewerMode, WindowCommand,
 };
 use vidcut_core::editor::{
     compound_context, media_context, moved_to, resolve_bus_or_track, resolve_track,
@@ -3200,16 +3201,20 @@ impl Live {
                     self.selection.ranges.clear();
                 }
                 Request::Color(ColorCommand::GradeCopy { .. }) => {
-                    if let Some(node) = Copied::read(r.result.as_json(), "settings") {
-                        self.clipboard.node = Some(node);
-                    }
-                    if let Some(grade) = Copied::read(r.result.as_json(), "grade") {
-                        self.clipboard.grade = Some(grade);
+                    if let Answer::Color(ColorAnswer::GradeCopy(copied)) = &r.result {
+                        match &**copied {
+                            GradeCopyAnswer::Node { settings, fps } => {
+                                self.clipboard.node = Some(Copied::new((**settings).clone(), *fps));
+                            }
+                            GradeCopyAnswer::Grade { grade, fps, .. } => {
+                                self.clipboard.grade = Some(Copied::new(grade.clone(), *fps));
+                            }
+                        }
                     }
                 }
                 Request::Color(ColorCommand::GradeWindowCopy { .. }) => {
-                    if let Ok(w) = serde_json::from_value(r.result.as_json()["settings"].clone()) {
-                        self.clipboard.window = Some(w);
+                    if let Answer::Color(ColorAnswer::GradeWindowCopy(w)) = &r.result {
+                        self.clipboard.window = Some(w.settings.clone());
                     }
                 }
                 Request::Picture(

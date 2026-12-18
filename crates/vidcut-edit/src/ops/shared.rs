@@ -90,7 +90,7 @@ pub fn add(
     number: u64,
 ) -> Result<u32> {
     let part = shared_part(found(p, number)?, p.fps()).into_owned();
-    let added = grade::add(
+    let made = grade::add(
         p,
         sheet_id,
         of,
@@ -98,9 +98,6 @@ pub fn add(
         (Some(after), None),
         (None, None, None),
     )?;
-    let made = (added["node"].as_u64())
-        .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| Error::internal("the new node has no number"))?;
     grade::edited(p, sheet_id, of, |g| {
         let d = grade::node(g, made)?;
         d.take_shared(&part);

@@ -1,8 +1,9 @@
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{Answer, Request, TrackNames};
 use vidcut_edit::ops;
-use vidcut_project::model::Project;
+use vidcut_project::model::{Project, SheetId};
 
+use super::resolve::ctx;
 use super::*;
 
 pub(crate) fn query(
@@ -41,13 +42,39 @@ pub(crate) fn query(
         return res.map(|(a, n)| (Answer::Picture(a), n));
     }
     if let Some(res) = super::color::try_query(p, sheet_id, request, env, playhead, dry_run) {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
+        return res.map(|a| (Answer::Color(a), TrackNames::default()));
     }
     if let Some(res) = super::window::try_query(request) {
         return res.map(|(a, n)| (Answer::Window(a), n));
+    }
+    if request.is_live() {
+        return Err(Error::no_instance(format!(
+            "{} controls a running vidcut GUI; open the project with `vidcut -p FILE` \
+             (the CLI forwards to it automatically)",
+            request.method()
+        )));
     }
     Err(Error::internal(format!(
         "{} is not a query",
         request.method()
     )))
+}
+
+pub(super) fn measured_range(
+    p: &Project,
+    sheet_id: &SheetId,
+    playhead: Option<i64>,
+    range: Option<&vidcut_project::time::RangeSpec>,
+) -> Result<(i64, i64)> {
+    let (a, b) = match range {
+        Some(r) => ctx(p, sheet_id, playhead).range(r)?,
+        None => match (p.marks(sheet_id).mark_in, p.marks(sheet_id).mark_out) {
+            (Some(a), Some(b)) => (a, b),
+            _ => (0, p.end(sheet_id)),
+        },
+    };
+    if b <= a {
+        return Err(Error::invalid("nothing to measure: the range is empty"));
+    }
+    Ok((a, b))
 }

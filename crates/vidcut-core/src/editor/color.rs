@@ -1,13 +1,12 @@
 use std::path::PathBuf;
 
-use serde_json::{Value, json};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    ClipRef, ColorCommand, GalleryAppend, GalleryApply, GalleryExport, GalleryMemoryApply,
-    GradeApply, GradeClear, GradeConnect, GradeKeysAdd, GradeKeysMove, GradeKeysRemove,
-    GradeKeysSet, GradeNodeAdd, GradePalette, GradePrinter, GradeQualifierPick, GradeRipple,
-    GradeSet, GradeSizingChange, GradeTarget, GradeTargets, GradeVersionSet, GradeWindowPaste,
-    GradeWindowSet, OneOrMany, Request,
+    ClipRef, ColorAnswer, ColorCommand, GalleryAppend, GalleryApply, GalleryExport,
+    GalleryMemoryApply, GradeApply, GradeClear, GradeConnect, GradeKeysAdd, GradeKeysMove,
+    GradeKeysRemove, GradeKeysSet, GradeNodeAdd, GradePalette, GradePrinter, GradeQualifierPick,
+    GradeRipple, GradeSet, GradeSizingChange, GradeTarget, GradeTargets, GradeVersionSet,
+    GradeWindowPaste, GradeWindowSet, OneOrMany, Request,
 };
 use vidcut_edit::ops;
 use vidcut_project::grade::{GradeLevel, GroupGrade};
@@ -19,7 +18,7 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
-use crate::describe::{Words, fallback};
+use crate::describe::Words;
 
 use super::looks::*;
 use super::masks::*;
@@ -34,7 +33,7 @@ pub(super) fn try_query(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<Value>> {
+) -> Option<Result<ColorAnswer>> {
     let Request::Color(cmd) = request else {
         return None;
     };
@@ -68,7 +67,7 @@ pub(super) fn try_edit(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<Value>> {
+) -> Option<Result<ColorAnswer>> {
     let Request::Color(cmd) = request else {
         return None;
     };
@@ -397,11 +396,18 @@ fn grade_copy(
     target: &GradeTarget,
     node: Option<u32>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     match node {
         Some(n) => {
             let of = target_of(p, sheet_id, target, playhead)?;
-            Ok(lookup::grade::copy(p, sheet_id, &of, n)?.reply("settings"))
+            let copied = lookup::grade::copy(p, sheet_id, &of, n)?;
+            let fps = copied.fps();
+            Ok(ColorAnswer::GradeCopy(Box::new(
+                vidcut_commands::GradeCopyAnswer::Node {
+                    settings: Box::new(copied.raw().clone()),
+                    fps,
+                },
+            )))
         }
         None => {
             let r = match (&target.clip, target.timeline, target.layer, target.group) {
@@ -413,9 +419,15 @@ fn grade_copy(
                 }
             };
             let id = resolve_clip(p, sheet_id, r, playhead)?;
-            let mut out = ops::grade::copy_whole(p, sheet_id, id)?.reply("grade");
-            out["clip"] = json!(id);
-            Ok(out)
+            let copied = ops::grade::copy_whole(p, sheet_id, id)?;
+            let fps = copied.fps();
+            Ok(ColorAnswer::GradeCopy(Box::new(
+                vidcut_commands::GradeCopyAnswer::Grade {
+                    grade: copied.raw().clone(),
+                    fps,
+                    clip: id,
+                },
+            )))
         }
     }
 }
@@ -427,10 +439,14 @@ fn grade_window_copy(
     slot: (u32, usize),
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     let at = time_or_playhead(p, sheet_id, at, playhead)?;
-    Ok(json!({ "settings": ops::grade_windows::copy(p, sheet_id, &of, slot, at)? }))
+    Ok(ColorAnswer::GradeWindowCopy(Box::new(
+        vidcut_commands::GradeWindowCopyAnswer {
+            settings: ops::grade_windows::copy(p, sheet_id, &of, slot, at)?,
+        },
+    )))
 }
 
 fn grade_get(
@@ -439,20 +455,22 @@ fn grade_get(
     target: &GradeTarget,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     let at = at.map(|t| resolve(p, sheet_id, t, playhead)).transpose()?;
-    ops::grade::get(p, sheet_id, &of, at)
+    Ok(ColorAnswer::GradeGet(Box::new(ops::grade::get(
+        p, sheet_id, &of, at,
+    )?)))
 }
 
-fn gallery_get(p: &Project, env: &dyn Env) -> Result<Value> {
+fn gallery_get(p: &Project, env: &dyn Env) -> Result<ColorAnswer> {
     let pg = env.load_powergrades()?;
-    Ok(ops::gallery::get(
+    Ok(ColorAnswer::GalleryGet(ops::gallery::get(
         p,
         &pg,
         &env.stills_dir(),
         &env.powergrades_dir(),
-    ))
+    )))
 }
 
 fn gallery_export(
@@ -460,41 +478,43 @@ fn gallery_export(
     env: &dyn Env,
     params: &GalleryExport,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let pg = env.load_powergrades()?;
     let ids = params
         .stills
         .as_ref()
         .map(|s| s.to_vec())
         .unwrap_or_default();
-    ops::gallery::export_stills(
-        p,
-        &pg,
-        env,
-        ops::gallery::StillExportParams {
-            stills: &ids,
-            album: params.album,
-            path: &params.path,
-            format: params.format,
-            prefix: params.prefix.as_deref(),
-            use_labels: params.use_labels,
-            with_display_lut: params.with_display_lut,
-        },
-        dry_run,
-    )
+    Ok(ColorAnswer::GalleryExport {
+        exported: ops::gallery::export_stills(
+            p,
+            &pg,
+            env,
+            ops::gallery::StillExportParams {
+                stills: &ids,
+                album: params.album,
+                path: &params.path,
+                format: params.format,
+                prefix: params.prefix.as_deref(),
+                use_labels: params.use_labels,
+                with_display_lut: params.with_display_lut,
+            },
+            dry_run,
+        )?,
+    })
 }
 
-fn gallery_album_list(p: &Project, env: &dyn Env) -> Result<Value> {
+fn gallery_album_list(p: &Project, env: &dyn Env) -> Result<ColorAnswer> {
     let pg = env.load_powergrades()?;
-    Ok(ops::gallery::albums(p, &pg))
+    Ok(ColorAnswer::GalleryAlbumList(ops::gallery::albums(p, &pg)))
 }
 
-fn color_group_get(p: &Project, sheet_id: &SheetId) -> Value {
-    ops::color_groups::get(p, sheet_id)
+fn color_group_get(p: &Project, sheet_id: &SheetId) -> ColorAnswer {
+    ColorAnswer::ColorGroupGet(ops::color_groups::get(p, sheet_id))
 }
 
-fn gallery_memory_list(p: &Project, env: &dyn Env) -> Value {
-    ops::gallery::memories(p, &env.stills_dir())
+fn gallery_memory_list(p: &Project, env: &dyn Env) -> ColorAnswer {
+    ColorAnswer::GalleryMemoryList(ops::gallery::memories(p, &env.stills_dir()))
 }
 
 fn grade_set(
@@ -502,7 +522,7 @@ fn grade_set(
     sheet_id: &SheetId,
     params: &GradeSet,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let (sheet, of) = targets_of(p, sheet_id, &params.target, playhead)?;
     let sheet_id = &sheet;
     let at = time_or_playhead(p, sheet_id, params.at.as_ref(), playhead)?;
@@ -514,7 +534,7 @@ fn grade_set(
         (&params.change, &params.node_change),
         at,
     )?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeSet)
 }
 
 fn grade_clear(
@@ -522,7 +542,7 @@ fn grade_clear(
     sheet_id: &SheetId,
     params: &GradeClear,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let GradeClear {
         target,
         node,
@@ -557,7 +577,7 @@ fn grade_clear(
                 ops::input_sizing::reset(p, sheet_id, *id, at)?;
             }
         }
-        return Ok(Value::Null);
+        return Ok(ColorAnswer::GradeClear);
     }
     if *palette == Some(GradePalette::CameraRaw) {
         if extra || node.is_some() {
@@ -567,7 +587,7 @@ fn grade_clear(
         for id in &ids {
             raw_reset_clip(p, sheet_id, *id)?;
         }
-        return Ok(Value::Null);
+        return Ok(ColorAnswer::GradeClear);
     }
     if *all_layers {
         let others = target.timeline || node.is_some() || *keep_nodes || *auto_color;
@@ -579,7 +599,7 @@ fn grade_clear(
         let (sheet, of) = grades_of(p, sheet_id, &target.clips, (false, None, None), playhead)?;
         let sheet_id = &sheet;
         ops::grade::clear_layers(p, sheet_id, &of)?;
-        return Ok(Value::Null);
+        return Ok(ColorAnswer::GradeClear);
     }
     let (sheet, of) = targets_of(p, sheet_id, target, playhead)?;
     let sheet_id = &sheet;
@@ -588,7 +608,7 @@ fn grade_clear(
         true => ops::grade::auto_color_removed(p, sheet_id, &of, (*node, *palette), at)?,
         false => ops::grade::clear(p, sheet_id, &of, (*node, *keep_nodes, *palette), at)?,
     }
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeClear)
 }
 
 fn grade_printer(
@@ -597,14 +617,14 @@ fn grade_printer(
     params: &GradePrinter,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let (sheet, of) = targets_of(p, sheet_id, &params.target, playhead)?;
     let sheet_id = &sheet;
     let lights = env.printer_lights();
     let at = time_or_playhead(p, sheet_id, params.at.as_ref(), playhead)?;
     let n = (params.node.unwrap_or(1), at);
     ops::grade::printer(p, sheet_id, &of, n, (params.color, params.points), &lights)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradePrinter)
 }
 
 fn grade_auto_color(
@@ -615,7 +635,7 @@ fn grade_auto_color(
     opts: (Option<u32>, Option<&TimeSpec>, bool),
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let (node, at, tool) = opts;
     let of = target_of(p, sheet_id, target, playhead)?;
     let n = node.unwrap_or(1);
@@ -624,7 +644,7 @@ fn grade_auto_color(
     let plan = auto_color_plan(p, sheet_id, &of, (n, legacy), at)?;
     let _ = request;
     ops::grade::auto_color(p, sheet_id, &of, (n, at), env.auto_balance(&plan, legacy)?)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeAutoColor)
 }
 
 fn grade_qualifier_pick(
@@ -634,7 +654,7 @@ fn grade_qualifier_pick(
     params: &GradeQualifierPick,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let mut pts = Vec::new();
     if let Some(p0) = params.place {
         pts.push(p0);
@@ -656,7 +676,7 @@ fn grade_qualifier_pick(
     let colors = env.picked_colors(&plan, &pts)?;
     let _ = request;
     ops::grade::qualifier_pick(p, sheet_id, &of, (n, at), params.op, pts, &colors)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeQualifierPick)
 }
 
 fn grade_add(
@@ -664,20 +684,22 @@ fn grade_add(
     sheet_id: &SheetId,
     params: &GradeNodeAdd,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, &params.target, playhead)?;
     let matte = params
         .matte
         .map(|m| ops::grade_mattes::node_of(p, sheet_id, &of, m))
         .transpose()?;
-    ops::grade::add(
-        p,
-        sheet_id,
-        &of,
-        params.add,
-        (params.node, params.place),
-        (params.window, matte, params.effect),
-    )
+    Ok(ColorAnswer::GradeAdd {
+        node: ops::grade::add(
+            p,
+            sheet_id,
+            &of,
+            params.add,
+            (params.node, params.place),
+            (params.window, matte, params.effect),
+        )?,
+    })
 }
 
 fn grade_effect_add(
@@ -687,10 +709,10 @@ fn grade_effect_add(
     node: Option<u32>,
     kind: EffectType,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade::effect_add(p, sheet_id, &of, node.unwrap_or(1), kind)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeEffectAdd)
 }
 
 fn grade_effect_set(
@@ -701,12 +723,12 @@ fn grade_effect_set(
     at: Option<&TimeSpec>,
     change: &vidcut_commands::EffectChange,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     let at = time_or_playhead(p, sheet_id, at, playhead)?;
     let timeline = vidcut_plan::render::timeline_colors(p, sheet_id);
     ops::grade::effect_set(p, sheet_id, &of, node.unwrap_or(1), change, at, timeline)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeEffectSet)
 }
 
 fn grade_effect_key(
@@ -717,10 +739,12 @@ fn grade_effect_key(
     at: &TimeSpec,
     ease: Option<vidcut_project::model::Ease>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     let at = resolve(p, sheet_id, at, playhead)?;
-    ops::grade::effect_key(p, sheet_id, &of, node.unwrap_or(1), at, ease)
+    let (node, frame, keyed) =
+        ops::grade::effect_key(p, sheet_id, &of, node.unwrap_or(1), at, ease)?;
+    Ok(ColorAnswer::GradeEffectKey { node, frame, keyed })
 }
 
 fn grade_effect_reset(
@@ -729,10 +753,10 @@ fn grade_effect_reset(
     target: &GradeTarget,
     node: Option<u32>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade::effect_reset(p, sheet_id, &of, node.unwrap_or(1))?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeEffectReset)
 }
 
 fn grade_effect_remove(
@@ -741,10 +765,10 @@ fn grade_effect_remove(
     target: &GradeTarget,
     node: Option<u32>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade::effect_remove(p, sheet_id, &of, node.unwrap_or(1))?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeEffectRemove)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -757,7 +781,7 @@ fn gallery_grab(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     use ops::gallery::Holder;
     let (at, album, memory, grade) = opts;
     let _ = request;
@@ -784,7 +808,13 @@ fn gallery_grab(
     if to_pg && !dry_run {
         env.copy_still(&env.stills_dir(), &env.powergrades_dir(), &picture)?;
     }
-    ops::gallery::grab(p, sheet_id, pg, (clip, t, grade), (to, picture))
+    Ok(ColorAnswer::GalleryGrab(ops::gallery::grab(
+        p,
+        sheet_id,
+        pg,
+        (clip, t, grade),
+        (to, picture),
+    )?))
 }
 
 fn gallery_label(
@@ -792,9 +822,9 @@ fn gallery_label(
     pg: &mut PowerGrades,
     still: StillId,
     label: &str,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     ops::gallery::label(p, pg, still, label)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GalleryLabel)
 }
 
 fn gallery_memory_copy(
@@ -804,13 +834,13 @@ fn gallery_memory_copy(
     memory: char,
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     if let Some(pic) = ops::gallery::copy_to_memory(p, pg, still, memory)?
         && !dry_run
     {
         env.copy_still(&env.powergrades_dir(), &env.stills_dir(), &pic)?;
     }
-    Ok(Value::Null)
+    Ok(ColorAnswer::GalleryMemoryCopy)
 }
 
 fn gallery_memory_to_still(
@@ -821,19 +851,19 @@ fn gallery_memory_to_still(
     album: Option<AlbumId>,
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
-    let (out, copy_pic) = ops::gallery::copy_from_memory(p, sheet_id, pg, memory, album)?;
+) -> Result<ColorAnswer> {
+    let (still, copy_pic) = ops::gallery::copy_from_memory(p, sheet_id, pg, memory, album)?;
     if let Some(pic) = copy_pic
         && !dry_run
     {
         env.copy_still(&env.stills_dir(), &env.powergrades_dir(), &pic)?;
     }
-    Ok(out)
+    Ok(ColorAnswer::GalleryMemoryToStill { still })
 }
 
-fn gallery_memory_clear(p: &mut Project, memory: char) -> Result<Value> {
+fn gallery_memory_clear(p: &mut Project, memory: char) -> Result<ColorAnswer> {
     ops::gallery::clear_memory(p, memory)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GalleryMemoryClear)
 }
 
 fn gallery_memory_load(
@@ -843,13 +873,13 @@ fn gallery_memory_load(
     clips: Option<&OneOrMany<ClipRef>>,
     opts: (Option<usize>, GradeLevel),
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let (layer, grade) = opts;
     let timeline = matches!(grade, GradeLevel::Timeline);
     let layer = layer_of(timeline, layer)?;
     let ids = gallery_targets(p, sheet_id, clips, grade, (None, playhead))?;
     ops::gallery::load_memory(p, sheet_id, memory, (grade, layer), &ids)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GalleryMemoryLoad)
 }
 
 fn gallery_memory_apply(
@@ -857,7 +887,7 @@ fn gallery_memory_apply(
     sheet_id: &SheetId,
     params: &GalleryMemoryApply,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let (keys, at) = gallery_keys(p, sheet_id, params.keyframes, params.at.as_ref(), playhead)?;
     let ids = gallery_targets(
         p,
@@ -873,16 +903,16 @@ fn gallery_memory_apply(
         (params.grade, &ids, params.layer),
         (keys, at),
     )?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GalleryMemoryApply)
 }
 
 fn gallery_remove(
     p: &mut Project,
     pg: &mut PowerGrades,
     stills: &OneOrMany<StillId>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     ops::gallery::remove(p, pg, &stills.to_vec())?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GalleryRemove)
 }
 
 fn gallery_move(
@@ -892,7 +922,7 @@ fn gallery_move(
     album: AlbumId,
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let (copied, moved) = ops::gallery::move_stills(p, pg, &stills.to_vec(), album)?;
     if !dry_run {
         let (sd, pd) = (env.stills_dir(), env.powergrades_dir());
@@ -903,7 +933,7 @@ fn gallery_move(
             }
         }
     }
-    Ok(json!({ "moved": moved }))
+    Ok(ColorAnswer::GalleryMove { moved })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -916,20 +946,22 @@ fn gallery_import(
     output_lut: Option<&std::path::Path>,
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let paths = paths.to_vec();
-    ops::gallery::import_stills(
-        p,
-        pg,
-        env,
-        ops::gallery::StillImportParams {
-            paths: &paths,
-            album,
-            with_output_lut,
-            output_lut,
-        },
-        dry_run,
-    )
+    Ok(ColorAnswer::GalleryImport {
+        stills: ops::gallery::import_stills(
+            p,
+            pg,
+            env,
+            ops::gallery::StillImportParams {
+                paths: &paths,
+                album,
+                with_output_lut,
+                output_lut,
+            },
+            dry_run,
+        )?,
+    })
 }
 
 fn gallery_album_add(
@@ -937,8 +969,10 @@ fn gallery_album_add(
     pg: &mut PowerGrades,
     name: Option<&str>,
     kind: AlbumKind,
-) -> Result<Value> {
-    Ok(json!({ "album": ops::gallery::add_album(p, pg, kind, name)? }))
+) -> Result<ColorAnswer> {
+    Ok(ColorAnswer::GalleryAlbumAdd {
+        album: ops::gallery::add_album(p, pg, kind, name)?,
+    })
 }
 
 fn gallery_album_rename(
@@ -946,14 +980,18 @@ fn gallery_album_rename(
     pg: &mut PowerGrades,
     album: AlbumId,
     name: &str,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     ops::gallery::rename_album(p, pg, album, name)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GalleryAlbumRename)
 }
 
-fn gallery_album_remove(p: &mut Project, pg: &mut PowerGrades, album: AlbumId) -> Result<Value> {
+fn gallery_album_remove(
+    p: &mut Project,
+    pg: &mut PowerGrades,
+    album: AlbumId,
+) -> Result<ColorAnswer> {
     ops::gallery::remove_album(p, pg, album)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GalleryAlbumRemove)
 }
 
 fn gallery_apply(
@@ -962,7 +1000,7 @@ fn gallery_apply(
     pg: &mut PowerGrades,
     params: &GalleryApply,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let (keys, at) = gallery_keys(p, sheet_id, params.keyframes, params.at.as_ref(), playhead)?;
     let ids = gallery_targets(
         p,
@@ -979,7 +1017,7 @@ fn gallery_apply(
         (params.grade, &ids, params.layer),
         (keys, at),
     )?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GalleryApply)
 }
 
 fn gallery_append(
@@ -988,7 +1026,7 @@ fn gallery_append(
     pg: &mut PowerGrades,
     params: &GalleryAppend,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let GalleryAppend {
         still,
         clips,
@@ -1029,7 +1067,7 @@ fn gallery_append(
     };
     let target = to_node.map(|n| (n, to_input.unwrap_or(0)));
     ops::gallery::append(p, sheet_id, pg, *still, &to, target, *compound)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GalleryAppend)
 }
 
 fn color_group_add(
@@ -1038,9 +1076,11 @@ fn color_group_add(
     clips: &OneOrMany<ClipRef>,
     name: Option<&str>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
-    Ok(json!({ "group": ops::color_groups::add(p, sheet_id, &ids, name)? }))
+    Ok(ColorAnswer::ColorGroupAdd {
+        group: ops::color_groups::add(p, sheet_id, &ids, name)?,
+    })
 }
 
 fn color_group_assign(
@@ -1049,10 +1089,10 @@ fn color_group_assign(
     group: ColorGroupId,
     clips: &OneOrMany<ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::color_groups::assign(p, sheet_id, group, &ids)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupAssign)
 }
 
 fn color_group_unassign(
@@ -1060,20 +1100,20 @@ fn color_group_unassign(
     sheet_id: &SheetId,
     clips: &OneOrMany<ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::color_groups::unassign(p, sheet_id, &ids)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupUnassign)
 }
 
-fn color_group_rename(p: &mut Project, group: ColorGroupId, name: &str) -> Result<Value> {
+fn color_group_rename(p: &mut Project, group: ColorGroupId, name: &str) -> Result<ColorAnswer> {
     ops::color_groups::rename(p, group, name)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupRename)
 }
 
-fn color_group_remove(p: &mut Project, group: ColorGroupId) -> Result<Value> {
+fn color_group_remove(p: &mut Project, group: ColorGroupId) -> Result<ColorAnswer> {
     ops::color_groups::remove(p, group)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupRemove)
 }
 
 fn color_group_collapse(
@@ -1081,24 +1121,28 @@ fn color_group_collapse(
     sheet_id: &SheetId,
     clips: &OneOrMany<ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::color_groups::collapse(p, sheet_id, &ids)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupCollapse)
 }
 
 fn color_group_version_add(
     p: &mut Project,
     group: ColorGroupId,
     name: Option<&str>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     ops::group_versions::add(p, group, name)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupVersionAdd)
 }
 
-fn color_group_version_load(p: &mut Project, group: ColorGroupId, version: usize) -> Result<Value> {
+fn color_group_version_load(
+    p: &mut Project,
+    group: ColorGroupId,
+    version: usize,
+) -> Result<ColorAnswer> {
     ops::group_versions::load(p, group, version)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupVersionLoad)
 }
 
 fn color_group_version_rename(
@@ -1106,28 +1150,28 @@ fn color_group_version_rename(
     group: ColorGroupId,
     version: usize,
     name: &str,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     ops::group_versions::rename(p, group, version, name)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupVersionRename)
 }
 
 fn color_group_version_remove(
     p: &mut Project,
     group: ColorGroupId,
     version: Option<usize>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     ops::group_versions::remove(p, group, version)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupVersionRemove)
 }
 
-fn color_group_version_next(p: &mut Project, group: ColorGroupId) -> Result<Value> {
+fn color_group_version_next(p: &mut Project, group: ColorGroupId) -> Result<ColorAnswer> {
     ops::group_versions::step(p, group, true)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupVersionNext)
 }
 
-fn color_group_version_previous(p: &mut Project, group: ColorGroupId) -> Result<Value> {
+fn color_group_version_previous(p: &mut Project, group: ColorGroupId) -> Result<ColorAnswer> {
     ops::group_versions::step(p, group, false)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::ColorGroupVersionPrevious)
 }
 
 fn grade_version_add(
@@ -1137,11 +1181,11 @@ fn grade_version_add(
     name: Option<&str>,
     opts: (Option<VersionKind>, bool),
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let (kind, first_mark_only) = opts;
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::grade_versions::add(p, sheet_id, &ids, name, kind, first_mark_only)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionAdd)
 }
 
 fn grade_version_next(
@@ -1149,10 +1193,10 @@ fn grade_version_next(
     sheet_id: &SheetId,
     clips: &OneOrMany<ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::grade_versions::step(p, sheet_id, &ids, true)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionNext)
 }
 
 fn grade_version_previous(
@@ -1160,10 +1204,10 @@ fn grade_version_previous(
     sheet_id: &SheetId,
     clips: &OneOrMany<ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::grade_versions::step(p, sheet_id, &ids, false)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionPrevious)
 }
 
 fn grade_version_load(
@@ -1173,10 +1217,10 @@ fn grade_version_load(
     version: usize,
     kind: Option<VersionKind>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::grade_versions::load(p, sheet_id, &ids, version, kind)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionLoad)
 }
 
 fn grade_version_rename(
@@ -1187,10 +1231,10 @@ fn grade_version_rename(
     name: &str,
     kind: Option<VersionKind>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::grade_versions::rename(p, sheet_id, &ids, version, name, kind)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionRename)
 }
 
 fn grade_version_remove(
@@ -1200,10 +1244,10 @@ fn grade_version_remove(
     version: Option<usize>,
     kind: Option<VersionKind>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::grade_versions::remove(p, sheet_id, &ids, version, kind)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionRemove)
 }
 
 fn grade_version_set(
@@ -1211,11 +1255,11 @@ fn grade_version_set(
     sheet_id: &SheetId,
     params: &GradeVersionSet,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &params.clips.to_vec(), playhead)?;
     let flags = (params.render_disabled, params.flat_pass);
     ops::grade_versions::flag(p, sheet_id, &ids, (params.version, params.kind), flags)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionSet)
 }
 
 fn grade_version_remove_unused(
@@ -1223,10 +1267,10 @@ fn grade_version_remove_unused(
     sheet_id: &SheetId,
     clips: &OneOrMany<ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::grade_versions::remove_unused(p, sheet_id, &ids)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionRemoveUnused)
 }
 
 fn grade_version_to_local(
@@ -1235,20 +1279,24 @@ fn grade_version_to_local(
     clips: &OneOrMany<ClipRef>,
     version: Option<usize>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::grade_versions::to_local(p, sheet_id, &ids, version)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionToLocal)
 }
 
-fn grade_version_use(p: &mut Project, sheet_id: &SheetId, kind: VersionKind) -> Result<Value> {
+fn grade_version_use(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    kind: VersionKind,
+) -> Result<ColorAnswer> {
     ops::grade_versions::use_kind(p, sheet_id, kind)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionUse)
 }
 
-fn grade_version_copy(p: &mut Project, sheet_id: &SheetId, to: VersionKind) -> Result<Value> {
+fn grade_version_copy(p: &mut Project, sheet_id: &SheetId, to: VersionKind) -> Result<ColorAnswer> {
     ops::grade_versions::copy_all(p, sheet_id, to)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeVersionCopy)
 }
 
 fn grade_remove(
@@ -1258,10 +1306,10 @@ fn grade_remove(
     node: u32,
     extract: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade::remove(p, sheet_id, &of, node, extract)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeRemove)
 }
 
 fn grade_connect(
@@ -1269,7 +1317,7 @@ fn grade_connect(
     sheet_id: &SheetId,
     params: &GradeConnect,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, &params.target, playhead)?;
     ops::grade::connect(
         p,
@@ -1278,7 +1326,7 @@ fn grade_connect(
         (params.node, params.input),
         (params.from, params.key, params.output),
     )?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeConnect)
 }
 
 fn grade_input_remove(
@@ -1287,10 +1335,10 @@ fn grade_input_remove(
     target: &GradeTarget,
     node: u32,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade::remove_input(p, sheet_id, &of, node)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeInputRemove)
 }
 
 fn grade_alpha_add(
@@ -1298,10 +1346,10 @@ fn grade_alpha_add(
     sheet_id: &SheetId,
     target: &vidcut_commands::GradeClipTarget,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade::alpha_output(p, sheet_id, &of, true)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeAlphaAdd)
 }
 
 fn grade_alpha_remove(
@@ -1309,10 +1357,10 @@ fn grade_alpha_remove(
     sheet_id: &SheetId,
     target: &vidcut_commands::GradeClipTarget,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade::alpha_output(p, sheet_id, &of, false)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeAlphaRemove)
 }
 
 fn grade_paste(
@@ -1323,14 +1371,14 @@ fn grade_paste(
     settings: Option<&CopiedNode>,
     fps: Option<Rational>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let (sheet, of) = targets_of(p, sheet_id, target, playhead)?;
     let sheet_id = &sheet;
     let settings = settings
         .cloned()
         .ok_or_else(|| Error::usage("give `settings`: the clipboard has no node"))?;
     ops::grade::paste(p, sheet_id, &of, node, &Copied::sent(settings, fps, p))?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradePaste)
 }
 
 fn grade_share(
@@ -1339,9 +1387,11 @@ fn grade_share(
     target: &GradeTarget,
     node: u32,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
-    Ok(json!({ "shared": ops::shared::share(p, sheet_id, &of, node)? }))
+    Ok(ColorAnswer::GradeShare {
+        shared: ops::shared::share(p, sheet_id, &of, node)?,
+    })
 }
 
 fn grade_unshare(
@@ -1350,10 +1400,10 @@ fn grade_unshare(
     target: &vidcut_commands::GradeTimelineTarget,
     node: u32,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::shared::unshare(p, sheet_id, &of, node)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeUnshare)
 }
 
 fn grade_shared_add(
@@ -1363,14 +1413,16 @@ fn grade_shared_add(
     node: u32,
     shared: u64,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
-    Ok(json!({ "node": ops::shared::add(p, sheet_id, &of, node, shared)? }))
+    Ok(ColorAnswer::GradeSharedAdd {
+        node: ops::shared::add(p, sheet_id, &of, node, shared)?,
+    })
 }
 
-fn grade_shared_delete(p: &mut Project, shared: u64) -> Result<Value> {
+fn grade_shared_delete(p: &mut Project, shared: u64) -> Result<ColorAnswer> {
     ops::shared::remove(p, shared)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeSharedDelete)
 }
 
 fn grade_ripple(
@@ -1378,7 +1430,7 @@ fn grade_ripple(
     sheet_id: &SheetId,
     params: &GradeRipple,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let layer = params.layer.unwrap_or(1);
     let from_id = resolve_clip(p, sheet_id, &params.clip, playhead)?;
     let ids = match (params.group, &params.clips) {
@@ -1392,7 +1444,9 @@ fn grade_ripple(
     let from = GradeOf::Clip(from_id, layer);
     let to: Vec<GradeOf> = ids.into_iter().map(|id| GradeOf::Clip(id, layer)).collect();
     let before = Copied::sent(params.before.clone(), params.fps, p);
-    Ok(json!({ "clips": ops::ripple::ripple(p, sheet_id, &from, params.node, &before, &to)? }))
+    Ok(ColorAnswer::GradeRipple {
+        clips: ops::ripple::ripple(p, sheet_id, &from, params.node, &before, &to)?,
+    })
 }
 
 fn grade_append_node(
@@ -1403,7 +1457,7 @@ fn grade_append_node(
     node: u32,
     clips: &OneOrMany<ClipRef>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let layer = layer.unwrap_or(1);
     let from = GradeOf::Clip(resolve_clip(p, sheet_id, clip, playhead)?, layer);
     let to: Vec<GradeOf> = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?
@@ -1411,7 +1465,7 @@ fn grade_append_node(
         .map(|id| GradeOf::Clip(id, layer))
         .collect();
     ops::grade::append_node(p, sheet_id, &from, node, &to)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeAppendNode)
 }
 
 fn grade_apply(
@@ -1419,7 +1473,7 @@ fn grade_apply(
     sheet_id: &SheetId,
     params: &GradeApply,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let GradeApply {
         from,
         prior,
@@ -1445,7 +1499,7 @@ fn grade_apply(
                 }
                 let g = g.onto(p, None);
                 ops::grade::store(p, sheet_id, &GradeOf::Timeline, &g)?;
-                return Ok(json!({ "clips": [] }));
+                return Ok(ColorAnswer::GradeApply { clips: Vec::new() });
             }
             l if l.group().is_some() => {
                 let side = l.group().expect("checked");
@@ -1457,7 +1511,7 @@ fn grade_apply(
                 for of in ops::color_groups::grades_of(p, sheet_id, &to, side)? {
                     ops::grade::store(p, sheet_id, &of, &g)?;
                 }
-                return Ok(json!({ "clips": to }));
+                return Ok(ColorAnswer::GradeApply { clips: to });
             }
             _ => {
                 let to = match clips {
@@ -1468,7 +1522,7 @@ fn grade_apply(
                     let g = g.onto(p, ops::grade::file_of(p, sheet_id, *clip));
                     ops::grade::put_whole(p, sheet_id, *clip, g.into_owned())?;
                 }
-                return Ok(json!({ "clips": to }));
+                return Ok(ColorAnswer::GradeApply { clips: to });
             }
         }
     }
@@ -1502,7 +1556,7 @@ fn grade_apply(
         _ => return Err(Error::usage("give one of `from`, `prior` and `grade`")),
     };
     ops::grade::apply(p, sheet_id, &grade, &to)?;
-    Ok(json!({ "clips": to }))
+    Ok(ColorAnswer::GradeApply { clips: to })
 }
 
 fn grade_cleanup(
@@ -1511,10 +1565,10 @@ fn grade_cleanup(
     target: &GradeTarget,
     area: Option<[[f64; 2]; 2]>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade::cleanup(p, sheet_id, &of, area)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeCleanup)
 }
 
 fn grade_swap(
@@ -1524,10 +1578,10 @@ fn grade_swap(
     node: u32,
     with: u32,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade::swap(p, sheet_id, &of, node, with)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeSwap)
 }
 
 fn grade_sizing_set(
@@ -1537,7 +1591,7 @@ fn grade_sizing_set(
     at: Option<&TimeSpec>,
     change: &GradeSizingChange,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let id = sizing_clip(p, sheet_id, clip, (false, None, None, None), playhead)?;
     let at = time_or_playhead(p, sheet_id, at, playhead)?;
     let change = ops::input_sizing::SizingChange {
@@ -1553,7 +1607,7 @@ fn grade_sizing_set(
         flip_vertical: change.flip_vertical,
     };
     ops::input_sizing::set(p, sheet_id, id, at, &change)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeSizingSet)
 }
 
 fn grade_keys_add(
@@ -1561,7 +1615,7 @@ fn grade_keys_add(
     sheet_id: &SheetId,
     params: &GradeKeysAdd,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let GradeKeysAdd {
         target,
         node,
@@ -1576,7 +1630,13 @@ fn grade_keys_add(
         }
         let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?
             .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
-        return ops::input_sizing::add_key(p, sheet_id, id, at, *kind);
+        let frame = ops::input_sizing::add_key(p, sheet_id, id, at, *kind)?;
+        return Ok(ColorAnswer::GradeKeysAdd(
+            vidcut_commands::GradeKeysAddAnswer::Sizing {
+                frame,
+                sizing: true,
+            },
+        ));
     }
     let of = target_of(p, sheet_id, target, playhead)?;
     if *edl && target.window.is_some() {
@@ -1591,11 +1651,17 @@ fn grade_keys_add(
         if at.is_some() || *kind != GradeKeyKind::default() {
             return Err(Error::usage("`edl` takes no `at` or `kind`"));
         }
-        return ops::grade_keys::add_marks(p, sheet_id, *node);
+        let (frames, nodes) = ops::grade_keys::add_marks(p, sheet_id, *node)?;
+        return Ok(ColorAnswer::GradeKeysAdd(
+            vidcut_commands::GradeKeysAddAnswer::Marks { frames, nodes },
+        ));
     }
     let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?
         .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
-    ops::grade_keys::add(p, sheet_id, &of, (*node, target.window), at, *kind)
+    let (frame, nodes) = ops::grade_keys::add(p, sheet_id, &of, (*node, target.window), at, *kind)?;
+    Ok(ColorAnswer::GradeKeysAdd(
+        vidcut_commands::GradeKeysAddAnswer::Keys { frame, nodes },
+    ))
 }
 
 fn grade_keys_set(
@@ -1603,7 +1669,7 @@ fn grade_keys_set(
     sheet_id: &SheetId,
     params: &GradeKeysSet,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let GradeKeysSet {
         target,
         node,
@@ -1629,7 +1695,7 @@ fn grade_keys_set(
             ops::grade_keys::set(p, sheet_id, &of, (*node, target.window), &pick, &change)?;
         }
     }
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeKeysSet)
 }
 
 fn grade_keys_move(
@@ -1637,7 +1703,7 @@ fn grade_keys_move(
     sheet_id: &SheetId,
     params: &GradeKeysMove,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let GradeKeysMove {
         target,
         node,
@@ -1661,7 +1727,7 @@ fn grade_keys_move(
             ops::grade_keys::shift(p, sheet_id, &of, (*node, target.window), &pick, (*by, to))?;
         }
     }
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeKeysMove)
 }
 
 fn grade_keys_remove(
@@ -1669,7 +1735,7 @@ fn grade_keys_remove(
     sheet_id: &SheetId,
     params: &GradeKeysRemove,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let GradeKeysRemove {
         target,
         node,
@@ -1684,7 +1750,7 @@ fn grade_keys_remove(
         }
         let pick = key_pick(p, sheet_id, frames, at, playhead)?;
         ops::input_sizing::remove_keys(p, sheet_id, id, &pick)?;
-        return Ok(Value::Null);
+        return Ok(ColorAnswer::GradeKeysRemove);
     }
     let of = target_of(p, sheet_id, target, playhead)?;
     if *edl {
@@ -1692,11 +1758,11 @@ fn grade_keys_remove(
             return Err(Error::usage("`edl` takes no `frames`, `at` or `window`"));
         }
         ops::grade_keys::remove_marks(p, sheet_id, &of, *node)?;
-        return Ok(Value::Null);
+        return Ok(ColorAnswer::GradeKeysRemove);
     }
     let pick = key_pick(p, sheet_id, frames, at, playhead)?;
     ops::grade_keys::remove(p, sheet_id, &of, (*node, target.window), &pick)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeKeysRemove)
 }
 
 fn grade_window_add(
@@ -1706,10 +1772,10 @@ fn grade_window_add(
     node: u32,
     shape: WindowKind,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     let window = ops::grade_windows::add(p, sheet_id, &of, node, shape)?;
-    Ok(json!({ "window": window }))
+    Ok(ColorAnswer::GradeWindowAdd { window })
 }
 
 fn grade_window_set(
@@ -1717,7 +1783,7 @@ fn grade_window_set(
     sheet_id: &SheetId,
     params: &GradeWindowSet,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let GradeWindowSet {
         target,
         node,
@@ -1753,7 +1819,7 @@ fn grade_window_set(
         true => ops::grade_windows::set_frame(p, sheet_id, &of, (*node, *window), &change, at)?,
         false => ops::grade_windows::set(p, sheet_id, &of, (*node, *window), &change, at)?,
     }
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeWindowSet)
 }
 
 fn grade_window_remove(
@@ -1762,10 +1828,10 @@ fn grade_window_remove(
     target: &GradeTarget,
     slot: (u32, usize),
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade_windows::remove(p, sheet_id, &of, slot.0, slot.1)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeWindowRemove)
 }
 
 fn grade_window_track_set(
@@ -1775,10 +1841,10 @@ fn grade_window_track_set(
     slot: (u32, usize),
     track: &WindowTrack,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     ops::grade_windows::track(p, sheet_id, &of, slot, Some(track))?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeWindowTrackSet)
 }
 
 fn grade_window_move_add(
@@ -1788,11 +1854,11 @@ fn grade_window_move_add(
     slot: (u32, usize),
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     let at = time_or_playhead(p, sheet_id, at, playhead)?;
     ops::grade_windows::move_add(p, sheet_id, &of, slot, at)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeWindowMoveAdd)
 }
 
 fn grade_window_move_remove(
@@ -1802,11 +1868,11 @@ fn grade_window_move_remove(
     slot: (u32, usize),
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     let at = time_or_playhead(p, sheet_id, at, playhead)?;
     ops::grade_windows::move_remove(p, sheet_id, &of, slot, at)?;
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeWindowMoveRemove)
 }
 
 fn grade_window_track_clear(
@@ -1816,13 +1882,13 @@ fn grade_window_track_clear(
     slot: (u32, usize),
     frames: Option<[i64; 2]>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     match frames {
         Some(f) => ops::grade_windows::track_cut(p, sheet_id, &of, slot, f)?,
         None => ops::grade_windows::track(p, sheet_id, &of, slot, None)?,
     }
-    Ok(Value::Null)
+    Ok(ColorAnswer::GradeWindowTrackClear)
 }
 
 fn grade_window_track_run(
@@ -1832,13 +1898,15 @@ fn grade_window_track_run(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     match dry_run {
         true => {
             window_run(p, sheet_id, request, playhead)?;
-            Ok(Value::Null)
+            Ok(ColorAnswer::GradeWindowTrackRun(None))
         }
-        false => window_tracked(p, sheet_id, request, env, playhead),
+        false => Ok(ColorAnswer::GradeWindowTrackRun(Some(window_tracked(
+            p, sheet_id, request, env, playhead,
+        )?))),
     }
 }
 
@@ -1848,9 +1916,11 @@ fn grade_window_convert(
     target: &GradeTarget,
     slot: (u32, usize),
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
-    Ok(json!({ "window": ops::grade_windows::convert(p, sheet_id, &of, slot.0, slot.1)? }))
+    Ok(ColorAnswer::GradeWindowConvert {
+        window: ops::grade_windows::convert(p, sheet_id, &of, slot.0, slot.1)?,
+    })
 }
 
 fn grade_window_paste(
@@ -1858,7 +1928,7 @@ fn grade_window_paste(
     sheet_id: &SheetId,
     params: &GradeWindowPaste,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, &params.target, playhead)?;
     let at = time_or_playhead(p, sheet_id, params.at.as_ref(), playhead)?;
     let copied = params
@@ -1874,7 +1944,7 @@ fn grade_window_paste(
         copied,
         at,
     )?;
-    Ok(json!({ "window": to }))
+    Ok(ColorAnswer::GradeWindowPaste { window: to })
 }
 
 fn run_mask_edit(
@@ -1884,7 +1954,7 @@ fn run_mask_edit(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let edit = mask_edit(p, sheet_id, request, playhead)?;
     if !dry_run {
         for need in &edit.needs {
@@ -1902,7 +1972,7 @@ fn grade_mask_click(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     run_mask_edit(p, sheet_id, request, env, playhead, dry_run)
 }
 
@@ -1913,7 +1983,7 @@ fn grade_mask_paint(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     run_mask_edit(p, sheet_id, request, env, playhead, dry_run)
 }
 
@@ -1924,7 +1994,7 @@ fn grade_mask_set(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     run_mask_edit(p, sheet_id, request, env, playhead, dry_run)
 }
 
@@ -1935,7 +2005,7 @@ fn grade_mask_clear(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     run_mask_edit(p, sheet_id, request, env, playhead, dry_run)
 }
 
@@ -1946,7 +2016,7 @@ fn grade_mask_track(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let edit = mask_track(p, sheet_id, request, playhead)?;
     if !dry_run {
         for need in &edit.needs {
@@ -1966,7 +2036,7 @@ fn grade_mask_retrack(
     download: bool,
     env: &dyn Env,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<ColorAnswer> {
     let mut after = p.clone();
     let (frames, needs) = mask_retrack(&mut after, sheet_id, download)?;
     if !dry_run {
@@ -1975,7 +2045,7 @@ fn grade_mask_retrack(
         }
     }
     *p = after;
-    Ok(json!({ "frames": frames }))
+    Ok(ColorAnswer::GradeMaskRetrack { frames })
 }
 
 fn group_word(group: Option<GroupGrade>) -> Option<&'static str> {
@@ -2006,12 +2076,7 @@ fn printer_color(color: PrinterColor) -> &'static str {
     }
 }
 
-pub(crate) fn describe(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &ColorCommand,
-    request: &Request,
-) -> String {
+pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &ColorCommand) -> String {
     let target_desc = |timeline: bool, clip: Option<&ClipRef>| match timeline {
         true => "the timeline grade".into(),
         false => format!(
@@ -2661,6 +2726,27 @@ pub(crate) fn describe(
                 points
             )
         }
-        _ => fallback(request),
+        ColorCommand::GradeGet { target, .. } => format!(
+            "Show {}",
+            target_desc(target.timeline, target.clip.as_ref())
+        ),
+        ColorCommand::GradeCopy { target, node } => match node {
+            Some(_) => format!(
+                "Copy a node of {}",
+                target_desc(target.timeline, target.clip.as_ref())
+            ),
+            None => format!(
+                "Copy {}",
+                target_desc(target.timeline, target.clip.as_ref())
+            ),
+        },
+        ColorCommand::GradeWindowCopy { target, .. } => format!(
+            "Copy a window of {}",
+            target_desc(target.timeline, target.clip.as_ref())
+        ),
+        ColorCommand::GalleryGet {} => "List Gallery stills".into(),
+        ColorCommand::GalleryAlbumList {} => "List Gallery albums".into(),
+        ColorCommand::ColorGroupGet {} => "List color groups".into(),
+        ColorCommand::GalleryMemoryList {} => "List Gallery memories".into(),
     }
 }

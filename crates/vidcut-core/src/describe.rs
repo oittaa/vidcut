@@ -10,8 +10,8 @@ use vidcut_commands::{
 use vidcut_project::lookup;
 use vidcut_project::model::{
     AnyTrackId, BusOrTrack, Clip, ClipId, Compound, Ease, Edge, GeneratorKind, KeyParam, KeyValue,
-    MarkerId, Media, MediaId, PoolItemId, Project, SheetId, Strip, SubtitleTrackId, Timed,
-    TrackId, TrackOrVca,
+    MarkerId, Media, MediaId, PoolItemId, Project, SheetId, Strip, SubtitleTrackId, Timed, TrackId,
+    TrackOrVca,
 };
 use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeSpec};
 
@@ -34,14 +34,13 @@ pub(crate) fn describe_at(
         Request::Timeline(cmd) => crate::editor::timeline::describe(&d, sheet_id, cmd),
         Request::Edit(cmd) => crate::editor::edit_cmd::describe(&d, sheet_id, cmd),
         Request::Picture(cmd) => crate::editor::picture::describe(&d, sheet_id, cmd),
-        Request::Color(cmd) => crate::editor::color::describe(&d, sheet_id, cmd, request),
+        Request::Color(cmd) => crate::editor::color::describe(&d, sheet_id, cmd),
         Request::Sound(cmd) => crate::editor::sound::describe(&d, sheet_id, cmd),
         Request::Subtitles(cmd) => crate::editor::subtitles::describe(&d, sheet_id, cmd),
         Request::Window(cmd) => crate::editor::window::describe(&d, sheet_id, cmd),
         Request::Export(cmd) => crate::editor::export::describe(&d, sheet_id, cmd),
     }
 }
-
 
 pub(crate) fn fallback(request: &Request) -> String {
     let method = request.method();
@@ -76,7 +75,6 @@ fn compact(params: &Value) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
-
 
 pub(crate) fn edit_side(side: Option<&TrimSide>) -> &'static str {
     match side {

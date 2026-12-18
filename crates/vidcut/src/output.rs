@@ -2,6 +2,7 @@ use serde_json::Value;
 
 use vidcut_commands::{Answer, Changes, Response};
 
+mod color;
 mod edit;
 mod export;
 mod media;
@@ -29,6 +30,10 @@ pub fn print(method: &str, r: &Response, json: bool) {
         return;
     }
     match &r.result {
+        Answer::Color(c) => {
+            color::print(method, r, c);
+            return;
+        }
         Answer::Edit(e) => {
             edit::print(method, r, e);
             return;

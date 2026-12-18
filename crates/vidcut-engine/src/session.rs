@@ -8,7 +8,7 @@ use vidcut_system::threads::Work;
 use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
-    Answer, ColorCommand, DynamicsPresetDeletedAnswer, DynamicsPresetSavedAnswer,
+    Answer, ColorAnswer, ColorCommand, DynamicsPresetDeletedAnswer, DynamicsPresetSavedAnswer,
     DynamicsPresetsListAnswer, EditCommand, Envelope, ExportAnswer, ExportCommand,
     ExportMediaResult, ExportNote, ExportPlanAnswer, ExportStartAnswer, ExportTimelinePlan,
     ExportTimelineResult, MediaCommand, PictureCommand, ProjectCommand, RegisterScope,
@@ -1077,12 +1077,14 @@ fn tracked_first(
     };
     let env = AvEnv::for_project(store.path());
     let r = store.transact(|editor| editor.apply(Envelope::new(first), &env, None))?;
-    Ok(masks_note(r.result.as_json()))
+    Ok(masks_note(&r.result))
 }
 
-pub(crate) fn masks_note(result: &Value) -> Option<vidcut_commands::ExportNote> {
-    let frames = result["frames"].as_u64().filter(|f| *f > 0)?;
-    Some(vidcut_commands::ExportNote {
+pub(crate) fn masks_note(result: &Answer) -> Option<vidcut_commands::ExportNote> {
+    let Answer::Color(ColorAnswer::GradeMaskRetrack { frames }) = result else {
+        return None;
+    };
+    (*frames > 0).then(|| vidcut_commands::ExportNote {
         code: "masks_tracked".into(),
         message: format!("tracked {frames} red frames of the Magic Masks first"),
         set: Vec::new(),
