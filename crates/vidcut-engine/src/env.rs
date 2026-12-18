@@ -23,8 +23,8 @@ use vidcut_project::auto_color::AutoResult;
 use vidcut_project::fingerprint;
 use vidcut_project::fingerprint::Origin;
 use vidcut_project::model::{
-    AudioInfo, DuckDetect, FieldOrder, Hdr, Media, MediaInfo, StartTimecode, Subject, VideoInfo,
-    proxy_size,
+    AudioInfo, DuckDetect, FieldOrder, Hdr, Media, MediaInfo, StartTimecode, StillSidecar, Subject,
+    VideoInfo, proxy_size,
 };
 use vidcut_project::sources::Sources;
 use vidcut_project::time::Rational;
@@ -625,6 +625,14 @@ impl Sources for AvEnv {
         };
         vidcut_play::export::still::import_still_image(src_image, lut.as_ref(), dest_dir)
             .map_err(av_error)
+    }
+
+    fn write_still_sidecar(&self, path: &Path, sidecar: &StillSidecar) -> Result<()> {
+        vidcut_interop::still::write(path, sidecar)
+    }
+
+    fn read_still_sidecar(&self, path: &Path, fps: Rational) -> Result<StillSidecar> {
+        vidcut_interop::still::read(path, fps)
     }
 }
 

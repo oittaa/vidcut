@@ -249,6 +249,22 @@ impl Sources for FakeEnv {
             vidcut_project::fingerprint::digest(&seed)
         ))
     }
+
+    fn write_still_sidecar(
+        &self,
+        path: &Path,
+        sidecar: &vidcut_project::model::StillSidecar,
+    ) -> Result<()> {
+        vidcut_interop::still::write(path, sidecar)
+    }
+
+    fn read_still_sidecar(
+        &self,
+        path: &Path,
+        fps: vidcut_project::time::Rational,
+    ) -> Result<vidcut_project::model::StillSidecar> {
+        vidcut_interop::still::read(path, fps)
+    }
 }
 
 impl Env for FakeEnv {

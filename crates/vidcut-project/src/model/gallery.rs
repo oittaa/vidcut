@@ -645,38 +645,6 @@ impl StillSidecar {
             grab,
         }
     }
-
-    pub fn parse(bytes: &[u8], fps: Rational) -> Result<Self, String> {
-        if let Ok(sidecar) = serde_json::from_slice::<Self>(bytes) {
-            return Ok(sidecar);
-        }
-        let text = String::from_utf8_lossy(bytes);
-        let trimmed = text.trim_start_matches('\u{feff}').trim_start();
-        if trimmed.starts_with('<') {
-            let label = xml_tag_text(trimmed, "Label").unwrap_or_default();
-            return Ok(Self {
-                schema: String::new(),
-                label,
-                grab: Copied::new(Grab::default(), fps),
-            });
-        }
-        Err("unrecognized .drx still sidecar".into())
-    }
-}
-
-fn xml_tag_text(xml: &str, tag: &str) -> Option<String> {
-    let open = format!("<{tag}>");
-    let close = format!("</{tag}>");
-    let start = xml.find(&open)? + open.len();
-    let end = xml[start..].find(&close)?;
-    let raw = xml[start..start + end].trim();
-    Some(
-        raw.replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&apos;", "'"),
-    )
 }
 
 /// A memory of the Gallery: the grades and the picture of a still, in a
