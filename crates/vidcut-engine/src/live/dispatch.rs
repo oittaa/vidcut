@@ -142,14 +142,18 @@ impl Live {
                     toggle.as_deref(),
                     envelope.dry_run,
                 ) {
-                    Ok(v) => {
-                        if !envelope.dry_run
-                            && let Ok(favs) =
-                                serde_json::from_value::<Vec<String>>(v["favorites"].clone())
-                        {
-                            self.favorite_effects = Arc::new(favs);
+                    Ok(favorites) => {
+                        if !envelope.dry_run {
+                            self.favorite_effects = Arc::new(favorites.clone());
                         }
-                        Step::Now(Ok(answer(v)))
+                        Step::Now(Ok(Response {
+                            result: vidcut_commands::Answer::Picture(
+                                vidcut_commands::PictureAnswer::EffectsFavorites(
+                                    vidcut_commands::EffectsFavoritesAnswer { favorites },
+                                ),
+                            ),
+                            ..Response::default()
+                        }))
                     }
                     Err(e) => Step::Now(Err(e)),
                 }
@@ -2934,8 +2938,12 @@ impl Live {
                 Request::Picture(
                     PictureCommand::KeyframesCopy { .. } | PictureCommand::KeyframesCut { .. },
                 ) => {
-                    if let Some(keys) = Copied::read(r.result.as_json(), "keyframes") {
-                        self.clipboard.held = Held::Keys(keys);
+                    if let vidcut_commands::Answer::Picture(
+                        vidcut_commands::PictureAnswer::KeyframesCopy(a)
+                        | vidcut_commands::PictureAnswer::KeyframesCut(a),
+                    ) = &r.result
+                    {
+                        self.clipboard.held = Held::Keys(Copied::new(a.keyframes.clone(), a.fps));
                     }
                 }
                 Request::Sound(

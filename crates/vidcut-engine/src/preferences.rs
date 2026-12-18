@@ -318,7 +318,7 @@ pub(crate) fn set_favorite_effects(
     remove: Option<&str>,
     toggle: Option<&str>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<Vec<String>> {
     let count =
         usize::from(add.is_some()) + usize::from(remove.is_some()) + usize::from(toggle.is_some());
     if count > 1 {
@@ -356,7 +356,7 @@ pub(crate) fn set_favorite_effects(
     if !dry_run && p.favorite_effects != before {
         write(&p, &mut held.last)?;
     }
-    Ok(json!({ "favorites": p.favorite_effects }))
+    Ok(p.favorite_effects)
 }
 
 pub(crate) fn bindings() -> Bindings {

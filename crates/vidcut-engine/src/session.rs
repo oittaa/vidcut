@@ -87,20 +87,44 @@ fn models_check(id: &str, download: bool) -> Result<vidcut_commands::ModelsCheck
     })
 }
 
-fn list_looks(kind: Option<looks::LookKind>) -> Value {
+fn listed_look(look: &looks::Look) -> vidcut_commands::ListedLook {
+    let description = (!look.description.is_empty()).then(|| look.description.to_string());
+    let (subtitles, titles) = match &look.styled {
+        looks::Styled::Subtitles(s) => (Some(s.clone()), None),
+        looks::Styled::Titles(t) => (None, Some(Box::new(t.clone()))),
+    };
+    vidcut_commands::ListedLook {
+        name: look.name.clone(),
+        kind: look.styled.kind(),
+        built_in: look.built_in,
+        description,
+        subtitles,
+        titles,
+    }
+}
+
+fn list_looks(kind: Option<looks::LookKind>) -> vidcut_commands::LooksListAnswer {
     use vidcut_core::Env;
     let (mut found, mut refused) = (Vec::new(), Vec::new());
     for k in kind.map_or(looks::LookKind::ALL.to_vec(), |k| vec![k]) {
         let listing = vidcut_edit::ops::looks::all(AvEnv::new().looks(k), k);
-        found.extend(listing.looks.iter().map(looks::Look::json));
+        found.extend(listing.looks.iter().map(listed_look));
         refused.extend(
             listing
                 .refused
-                .iter()
-                .map(|r| json!({ "kind": k, "name": r.name, "path": r.path, "why": r.why })),
+                .into_iter()
+                .map(|r| vidcut_commands::RefusedLook {
+                    kind: k,
+                    name: r.name,
+                    path: r.path,
+                    why: r.why,
+                }),
         );
     }
-    json!({ "looks": found, "refused": refused })
+    vidcut_commands::LooksListAnswer {
+        looks: found,
+        refused,
+    }
 }
 
 pub(crate) struct Hooks<'a> {
@@ -284,7 +308,9 @@ pub(crate) fn run_with(
         }) => project_answer(vidcut_commands::ProjectAnswer::PresetsImport(Box::new(
             export::import_preset(path, name.as_deref(), *overwrite, envelope.dry_run)?,
         ))),
-        Request::Picture(PictureCommand::LooksList { kind }) => answer(list_looks(*kind)),
+        Request::Picture(PictureCommand::LooksList { kind }) => picture_answer(
+            vidcut_commands::PictureAnswer::LooksList(Box::new(list_looks(*kind))),
+        ),
         Request::Project(ProjectCommand::LutsList {}) => {
             let folders = crate::preferences::load()?.luts.folders;
             project_answer(vidcut_commands::ProjectAnswer::LutsList(
@@ -294,7 +320,9 @@ pub(crate) fn run_with(
         Request::Picture(PictureCommand::PluginsList { format, all }) => {
             let prefs = crate::preferences::load()?;
             let cat = vidcut_play::plugins::catalog();
-            answer(describe_plugins(&cat, &prefs.audio_plugins, *format, *all))
+            picture_answer(vidcut_commands::PictureAnswer::PluginsList(Box::new(
+                describe_plugins(&cat, &prefs.audio_plugins, *format, *all),
+            )))
         }
         Request::Picture(PictureCommand::PluginsParams { plugin, format }) => {
             let prefs = crate::preferences::load()?;
@@ -302,25 +330,31 @@ pub(crate) fn run_with(
             let Some(info) = cat.find_by_query(plugin, *format) else {
                 return Err(Error::not_found(format!("no audio plugin {plugin}")));
             };
-            let category = info.effective_category(&prefs.audio_plugins.categories);
+            let category = info
+                .effective_category(&prefs.audio_plugins.categories)
+                .to_string();
             let status = cat.status(&info.id, &prefs.audio_plugins.disabled);
-            answer(json!({
-                "id": info.id,
-                "name": info.name,
-                "vendor": info.vendor,
-                "format": info.format,
-                "category": category,
-                "status": status,
-                "path": info.path,
-                "has_editor": info.has_editor,
-                "params": info.parameters,
-            }))
+            picture_answer(vidcut_commands::PictureAnswer::PluginsParams(Box::new(
+                vidcut_commands::PluginsParamsAnswer {
+                    id: info.id.clone(),
+                    name: info.name.clone(),
+                    vendor: info.vendor.clone(),
+                    format: info.format,
+                    category,
+                    status,
+                    path: info.path.clone(),
+                    has_editor: info.has_editor,
+                    params: info.parameters.clone(),
+                },
+            )))
         }
         Request::Picture(PictureCommand::PluginsRescan { clear_failed }) => {
             let prefs = crate::preferences::load()?;
             let cfg = crate::preferences::audio_plugin_scan_config(&prefs);
             let cat = vidcut_play::plugins::refresh_catalog(&cfg, *clear_failed);
-            answer(describe_plugins(&cat, &prefs.audio_plugins, None, true))
+            picture_answer(vidcut_commands::PictureAnswer::PluginsRescan(Box::new(
+                describe_plugins(&cat, &prefs.audio_plugins, None, true),
+            )))
         }
         Request::Picture(PictureCommand::LooksSave {
             name,
@@ -344,12 +378,23 @@ pub(crate) fn run_with(
                 *overwrite,
                 envelope.dry_run,
             )?;
-            answer(json!({ "look": look.json(), "path": path }))
+            picture_answer(vidcut_commands::PictureAnswer::LooksSave(Box::new(
+                vidcut_commands::LooksSaveAnswer {
+                    look: listed_look(&look),
+                    path,
+                },
+            )))
         }
         Request::Picture(PictureCommand::LooksDelete { kind, name }) => {
             let path =
                 vidcut_edit::ops::looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
-            answer(json!({ "deleted": name.trim(), "kind": kind, "path": path }))
+            picture_answer(vidcut_commands::PictureAnswer::LooksDelete(
+                vidcut_commands::LooksDeleteAnswer {
+                    deleted: name.trim().to_string(),
+                    kind: *kind,
+                    path,
+                },
+            ))
         }
         Request::Sound(SoundCommand::DynamicsPresetsList {}) => {
             let dir = vidcut_settings::dynamics::presets_dir();
@@ -705,12 +750,16 @@ pub(crate) fn run_with(
             add,
             remove,
             toggle,
-        }) => answer(crate::preferences::set_favorite_effects(
-            add.as_deref(),
-            remove.as_deref(),
-            toggle.as_deref(),
-            envelope.dry_run,
-        )?),
+        }) => picture_answer(vidcut_commands::PictureAnswer::EffectsFavorites(
+            vidcut_commands::EffectsFavoritesAnswer {
+                favorites: crate::preferences::set_favorite_effects(
+                    add.as_deref(),
+                    remove.as_deref(),
+                    toggle.as_deref(),
+                    envelope.dry_run,
+                )?,
+            },
+        )),
         Request::Window(WindowCommand::ViewerGuides(patch)) => {
             answer(crate::preferences::set_guides(patch, envelope.dry_run)?)
         }
@@ -1623,18 +1672,25 @@ fn project_answer(result: vidcut_commands::ProjectAnswer) -> Response {
     }
 }
 
+fn picture_answer(result: vidcut_commands::PictureAnswer) -> Response {
+    Response {
+        result: vidcut_commands::Answer::Picture(result),
+        ..Response::default()
+    }
+}
+
 fn describe_plugins(
     cat: &vidcut_project::plugins::PluginCatalog,
     prefs: &vidcut_settings::preferences::AudioPluginPrefs,
     format: Option<vidcut_project::model::PluginFormat>,
     all: bool,
-) -> Value {
+) -> vidcut_commands::PluginsListAnswer {
     let format_enabled = |f: vidcut_project::model::PluginFormat| match f {
         vidcut_project::model::PluginFormat::Vst3 => prefs.vst3,
         vidcut_project::model::PluginFormat::Au => prefs.au,
         vidcut_project::model::PluginFormat::Clap => prefs.clap,
     };
-    let plugins: Vec<Value> = cat
+    let plugins = cat
         .plugins
         .iter()
         .filter(|p| format.is_none_or(|f| p.format == f))
@@ -1648,44 +1704,45 @@ fn describe_plugins(
             } else {
                 cat.status(&p.id, &prefs.disabled)
             };
-            let category = p.effective_category(&prefs.categories);
-            json!({
-                "id": p.id,
-                "name": p.name,
-                "vendor": p.vendor,
-                "format": p.format,
-                "category": category,
-                "status": status,
-                "path": p.path,
-                "has_editor": p.has_editor,
-                "param_count": p.parameters.len(),
-            })
+            let category = p.effective_category(&prefs.categories).to_string();
+            vidcut_commands::ListedPlugin {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                vendor: p.vendor.clone(),
+                format: p.format,
+                category,
+                status,
+                path: p.path.clone(),
+                has_editor: p.has_editor,
+                param_count: p.parameters.len(),
+            }
         })
         .collect();
-    let failed: Vec<Value> = cat
+    let failed = cat
         .failed
         .iter()
         .filter(|f| format.is_none_or(|fmt| f.format == fmt))
-        .map(|f| {
-            json!({
-                "name": f.name,
-                "format": f.format,
-                "path": f.path,
-                "error": f.error,
-                "status": vidcut_project::plugins::PluginStatus::Failed,
-            })
+        .map(|f| vidcut_commands::FailedPluginEntry {
+            name: f.name.clone(),
+            format: f.format,
+            path: f.path.clone(),
+            error: f.error.clone(),
+            status: vidcut_project::plugins::PluginStatus::Failed,
         })
         .collect();
-    json!({
-        "plugins": plugins,
-        "failed": failed,
-        "folders": prefs.folders,
-        "default_paths": {
-            "vst3": vidcut_project::plugins::default_paths(vidcut_project::model::PluginFormat::Vst3),
-            "clap": vidcut_project::plugins::default_paths(vidcut_project::model::PluginFormat::Clap),
+    vidcut_commands::PluginsListAnswer {
+        plugins,
+        failed,
+        folders: prefs.folders.clone(),
+        default_paths: vidcut_commands::PluginDefaultPaths {
+            vst3: vidcut_project::plugins::default_paths(vidcut_project::model::PluginFormat::Vst3),
+            clap: vidcut_project::plugins::default_paths(vidcut_project::model::PluginFormat::Clap),
         },
-        "categories": vidcut_project::plugins::CATEGORIES,
-    })
+        categories: vidcut_project::plugins::CATEGORIES
+            .iter()
+            .map(|c| (*c).to_string())
+            .collect(),
+    }
 }
 
 pub fn schema(method: Option<&str>) -> Result<Value> {

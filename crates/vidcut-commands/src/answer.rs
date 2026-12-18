@@ -7,6 +7,7 @@ use vidcut_project::model::{AnyTrackId, SubtitleTrackId, TrackId};
 
 pub mod export;
 pub mod media;
+pub mod picture;
 pub mod project;
 pub mod sound;
 pub mod subtitles;
@@ -14,6 +15,7 @@ pub mod timeline;
 
 pub use export::*;
 pub use media::*;
+pub use picture::*;
 pub use project::*;
 pub use sound::*;
 pub use subtitles::*;
@@ -62,6 +64,7 @@ impl TrackNames {
 pub enum Answer {
     Export(ExportAnswer),
     Media(MediaAnswer),
+    Picture(PictureAnswer),
     Sound(SoundAnswer),
     Project(ProjectAnswer),
     Subtitles(SubtitlesAnswer),
@@ -80,6 +83,7 @@ impl Answer {
         matches!(self, Self::Json(Value::Null))
             || matches!(self, Self::Export(e) if e.is_null())
             || matches!(self, Self::Media(m) if m.is_null())
+            || matches!(self, Self::Picture(p) if p.is_null())
             || matches!(self, Self::Sound(s) if s.is_null())
             || matches!(self, Self::Subtitles(s) if s.is_null())
             || matches!(self, Self::Timeline(t) if t.is_null())
@@ -112,6 +116,7 @@ impl Answer {
         match self {
             Self::Export(e) => e.to_public_json(),
             Self::Media(m) => m.to_public_json(names),
+            Self::Picture(p) => p.to_public_json(names),
             Self::Sound(s) => s.to_public_json(names),
             Self::Project(p) => p.to_public_json(names),
             Self::Subtitles(s) => s.to_public_json(names),
@@ -124,6 +129,7 @@ impl Answer {
         match self {
             Self::Export(e) => e.to_ipc_json(),
             Self::Media(m) => m.to_ipc_json(),
+            Self::Picture(p) => p.to_ipc_json(),
             Self::Sound(s) => s.to_ipc_json(),
             Self::Project(p) => p.to_ipc_json(),
             Self::Subtitles(s) => s.to_ipc_json(),
@@ -199,6 +205,9 @@ impl Answer {
         ) {
             return SoundAnswer::from_ipc_json(method, value).map(Self::Sound);
         }
+        if picture::is_picture_method(method) {
+            return PictureAnswer::from_ipc_json(method, value).map(Self::Picture);
+        }
         if project::is_project_method(method) {
             return ProjectAnswer::from_ipc_json(method, value).map(Self::Project);
         }
@@ -228,7 +237,7 @@ impl Answer {
             Self::Project(p) => p.warning_messages(),
             Self::Subtitles(s) => s.warning_messages(),
             Self::Timeline(t) => t.warning_messages(),
-            Self::Export(_) | Self::Sound(_) | Self::Json(_) => &[],
+            Self::Export(_) | Self::Picture(_) | Self::Sound(_) | Self::Json(_) => &[],
         }
     }
 }

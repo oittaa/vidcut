@@ -35,7 +35,7 @@ pub(crate) fn describe_at(
         Request::Media(cmd) => crate::editor::media_cmd::describe(&d, sheet_id, cmd),
         Request::Timeline(cmd) => crate::editor::timeline::describe(&d, sheet_id, cmd),
         Request::Edit(cmd) => describe_edit(&d, sheet_id, cmd),
-        Request::Picture(cmd) => crate::editor::picture::describe(&d, sheet_id, cmd, request),
+        Request::Picture(cmd) => crate::editor::picture::describe(&d, sheet_id, cmd),
         Request::Color(cmd) => describe_color(&d, sheet_id, cmd, request),
         Request::Sound(cmd) => crate::editor::sound::describe(&d, sheet_id, cmd),
         Request::Subtitles(cmd) => crate::editor::subtitles::describe(&d, sheet_id, cmd),

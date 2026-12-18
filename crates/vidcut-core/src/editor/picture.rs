@@ -1,26 +1,140 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    CompKey, CompPaste, EffectChange, GeneratorSettings, GeneratorsAdd, HolderRef, KeyPicks,
-    KeyframesAdd, KeyframesPick, KeyframesScale, KeyframesSet, LoopType, MotionFind, MotionSet,
-    MotionTrack, NodeChange, OneOrMany, PictureChange, PictureCommand, PictureReframe,
-    PictureStabilize, PluginsAdd, Request, StepType, TitlesAdd, TitlesChange, TrackRef,
+    ClipEffectAnswer, ClipOnTrackAnswer, ClipPluginAnswer, CompAddAnswer, CompKey, CompKeyAnswer,
+    CompNodeAnswer, CompPaste, CompPasteAnswer, EffectChange, EffectKeyAnswer, GeneratorListRow,
+    GeneratorSettings, GeneratorsAdd, HolderRef, KeyPicks, KeyframesAdd, KeyframesAddedAnswer,
+    KeyframesCopiedAnswer, KeyframesListAnswer, KeyframesPastedAnswer, KeyframesPick,
+    KeyframesPlacedAnswer, KeyframesScale, KeyframesSet, LoopType, MotionAddAnswer, MotionFind,
+    MotionFindAnswer, MotionListAnswer, MotionSet, MotionTrack, MotionTrackAnswer, NodeChange,
+    OneOrMany, PictureAnalyzeLensAnswer, PictureAnswer, PictureChange, PictureCommand,
+    PictureGetAnswer, PictureReframe, PictureReframeAnswer, PictureStabilize,
+    PictureStabilizeAnswer, PluginsAdd, Request, StepType, TitleListRow, TitlesAdd, TitlesChange,
+    TrackNames, TrackRef,
 };
 use vidcut_edit::ops;
 use vidcut_project::composition::NodeInput;
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Clip, Copied, Ease, EffectType, PathSample, PictureTool, Project, SheetId, Title, ToolType,
-    TrackKind,
+    AnyTrackId, Clip, ClipId, Copied, Ease, EffectType, KeyHolder, PathSample, PictureTool,
+    Project, SheetId, SubtitleTrack, Title, ToolType, TrackId, TrackKind,
 };
 use vidcut_project::sound_sets::AudioPluginSet;
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
-use crate::describe::{Words, fallback, key_change, key_param, key_value, quoted, serde_str, set};
+use crate::describe::{Words, key_change, key_param, key_value, quoted, set};
 
 use super::Env;
 use super::looks::*;
 use super::resolve::*;
+
+fn err_json(e: serde_json::Error) -> Error {
+    Error::internal(e.to_string())
+}
+
+fn note_track(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: TrackId) {
+    if let Some(t) = p.tracks(sheet_id).by_id(id) {
+        names.tracks.insert(id, t.place());
+    }
+}
+
+fn resolve_any_track_place(
+    p: &Project,
+    sheet_id: &SheetId,
+    place: &str,
+    names: &mut TrackNames,
+) -> Result<AnyTrackId> {
+    if let Some(t) = p.tracks(sheet_id).iter().find(|t| t.place() == place) {
+        names.tracks.insert(t.id, t.place());
+        return Ok(AnyTrackId::Track(t.id));
+    }
+    if let Some((i, t)) = p
+        .subtitles(sheet_id)
+        .iter()
+        .enumerate()
+        .find(|(i, _)| SubtitleTrack::place(*i) == place)
+    {
+        names.subtitles.insert(t.id, SubtitleTrack::place(i));
+        return Ok(AnyTrackId::Subtitle(t.id));
+    }
+    Err(Error::internal(format!("unknown track place {place}")))
+}
+
+fn resolve_track_place(
+    p: &Project,
+    sheet_id: &SheetId,
+    place: &str,
+    names: &mut TrackNames,
+) -> Result<TrackId> {
+    let t = p
+        .tracks(sheet_id)
+        .iter()
+        .find(|t| t.place() == place)
+        .ok_or_else(|| Error::internal(format!("unknown track place {place}")))?;
+    names.tracks.insert(t.id, t.place());
+    Ok(t.id)
+}
+
+fn keyframes_list_answer(
+    p: &Project,
+    sheet_id: &SheetId,
+    mut v: Value,
+) -> Result<(KeyframesListAnswer, TrackNames)> {
+    let mut names = TrackNames::default();
+    if let Some(clips) = v.get_mut("clips").and_then(Value::as_array_mut) {
+        for row in clips {
+            let place = row["track"].as_str().unwrap_or_default().to_string();
+            let id = resolve_any_track_place(p, sheet_id, &place, &mut names)?;
+            row["track"] = serde_json::to_value(id).map_err(err_json)?;
+        }
+    }
+    let answer = serde_json::from_value(v).map_err(err_json)?;
+    Ok((answer, names))
+}
+
+fn motion_list_answer(
+    p: &Project,
+    sheet_id: &SheetId,
+    mut v: Value,
+) -> Result<(MotionListAnswer, TrackNames)> {
+    let mut names = TrackNames::default();
+    if let Some(clips) = v.get_mut("clips").and_then(Value::as_array_mut) {
+        for row in clips {
+            let place = row["track"].as_str().unwrap_or_default().to_string();
+            let id = resolve_track_place(p, sheet_id, &place, &mut names)?;
+            row["track"] = serde_json::to_value(id).map_err(err_json)?;
+        }
+    }
+    let answer = serde_json::from_value(v).map_err(err_json)?;
+    Ok((answer, names))
+}
+
+fn added_track_answer(
+    p: &Project,
+    sheet_id: &SheetId,
+    id: ClipId,
+) -> Result<(ClipOnTrackAnswer, TrackNames)> {
+    let (ti, _) = p
+        .find_clip(sheet_id, id)
+        .ok_or_else(|| Error::internal(format!("missing clip {id}")))?;
+    let track = p.tracks(sheet_id).at(ti).id;
+    let mut names = TrackNames::default();
+    note_track(&mut names, p, sheet_id, track);
+    Ok((ClipOnTrackAnswer { clip: id, track }, names))
+}
+
+fn copied_answer(
+    p: &Project,
+    clip: KeyHolder,
+    copied: Copied<Vec<vidcut_project::model::CopiedKey>>,
+) -> KeyframesCopiedAnswer {
+    let (keyframes, fps) = copied.parts();
+    KeyframesCopiedAnswer {
+        clip,
+        keyframes: keyframes.unwrap_or_default(),
+        fps: fps.unwrap_or_else(|| p.fps()),
+    }
+}
 
 pub(super) fn try_edit(
     p: &mut Project,
@@ -28,7 +142,7 @@ pub(super) fn try_edit(
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Option<Result<Value>> {
+) -> Option<Result<(PictureAnswer, TrackNames)>> {
     let Request::Picture(cmd) = request else {
         return None;
     };
@@ -187,7 +301,7 @@ pub(super) fn try_query(
     sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
-) -> Option<Result<Value>> {
+) -> Option<Result<(PictureAnswer, TrackNames)>> {
     let Request::Picture(cmd) = request else {
         return None;
     };
@@ -222,14 +336,18 @@ pub(super) fn try_query(
     })
 }
 
-fn own_pictures(
+fn plain(answer: PictureAnswer) -> (PictureAnswer, TrackNames) {
+    (answer, TrackNames::default())
+}
+
+fn own_pictures<T>(
     p: &Project,
     sheet_id: &SheetId,
     track: Option<&TrackRef>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
-    shown: impl Fn(&Clip) -> Option<(&'static str, Value)>,
-) -> Result<Value> {
+    build: impl Fn(&Clip, TrackId, i64, i64, String, String) -> Option<T>,
+) -> Result<(Vec<T>, TrackNames)> {
     let (a, b) = match range {
         Some(r) => ctx(p, sheet_id, playhead).range(r)?,
         None => (0, i64::MAX),
@@ -244,28 +362,21 @@ fn own_pictures(
         None => None,
     };
     let mut rows = Vec::new();
+    let mut names = TrackNames::default();
     for t in p
         .tracks(sheet_id)
         .iter()
         .filter(|t| wanted.is_none_or(|id| id == t.id))
     {
         for c in t.every_clip().filter(|c| c.start < b && c.end() > a) {
-            let Some((name, value)) = shown(&c) else {
-                continue;
-            };
-            rows.push(json!({
-                "clip": c.id,
-                "track": t.place(),
-                "start": c.start,
-                "end": c.end(),
-                "start_tc": p.timecode(c.start),
-                "end_tc": p.timecode(c.end()),
-                "enabled": c.enabled,
-                name: value,
-            }));
+            let end = c.end();
+            if let Some(row) = build(&c, t.id, c.start, end, p.timecode(c.start), p.timecode(end)) {
+                names.tracks.insert(t.id, t.place());
+                rows.push(row);
+            }
         }
     }
-    Ok(json!(rows))
+    Ok((rows, names))
 }
 
 fn keyframes_list(
@@ -273,11 +384,13 @@ fn keyframes_list(
     sheet_id: &SheetId,
     clips: Option<&OneOrMany<HolderRef>>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let ids = clips
         .map(|c| resolve_holders(p, sheet_id, &c.to_vec(), playhead))
         .transpose()?;
-    ops::keyframes::list(p, sheet_id, ids.as_deref())
+    let v = ops::keyframes::list(p, sheet_id, ids.as_deref())?;
+    let (a, names) = keyframes_list_answer(p, sheet_id, v)?;
+    Ok((PictureAnswer::KeyframesList(Box::new(a)), names))
 }
 
 fn keyframes_copy(
@@ -286,12 +399,13 @@ fn keyframes_copy(
     clip: &HolderRef,
     keys: Option<&[KeyPicks]>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_holder(p, sheet_id, clip, playhead)?;
     let picks = ops::keyframes::chosen(p, sheet_id, &id, keys)?;
-    let mut out = ops::keyframes::copy(p, sheet_id, &id, &picks)?.reply("keyframes");
-    out["clip"] = json!(id);
-    Ok(out)
+    let copied = ops::keyframes::copy(p, sheet_id, &id, &picks)?;
+    Ok(plain(PictureAnswer::KeyframesCopy(Box::new(
+        copied_answer(p, id, copied),
+    ))))
 }
 
 fn keyframes_add(
@@ -299,7 +413,7 @@ fn keyframes_add(
     sheet_id: &SheetId,
     params: &KeyframesAdd,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let KeyframesAdd {
         clips,
         param,
@@ -315,11 +429,14 @@ fn keyframes_add(
     let added = ops::keyframes::on_line(p, sheet_id, &ids, *param, |p, param| {
         ops::keyframes::add(p, sheet_id, &ids, param, at, *value, *ease)
     })?;
-    let added: Vec<Value> = added
+    let clips = added
         .into_iter()
-        .map(|(clip, frame)| json!({ "clip": clip, "frame": frame }))
+        .map(|(clip, frame)| vidcut_commands::AddedKeyframe { clip, frame })
         .collect();
-    Ok(json!({ "at": at, "clips": added }))
+    Ok(plain(PictureAnswer::KeyframesAdd(KeyframesAddedAnswer {
+        at,
+        clips,
+    })))
 }
 
 fn keyframes_add_audio(
@@ -328,7 +445,7 @@ fn keyframes_add_audio(
     clips: &[HolderRef],
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let at = match at {
         Some(t) => resolve(p, sheet_id, t, playhead)?,
         None => {
@@ -348,11 +465,13 @@ fn keyframes_add_audio(
             None,
         )?,
     };
-    let added: Vec<Value> = added
+    let clips = added
         .into_iter()
-        .map(|(clip, frame)| json!({ "clip": clip, "frame": frame }))
+        .map(|(clip, frame)| vidcut_commands::AddedKeyframe { clip, frame })
         .collect();
-    Ok(json!({ "at": at, "clips": added }))
+    Ok(plain(PictureAnswer::KeyframesAddAudio(
+        KeyframesAddedAnswer { at, clips },
+    )))
 }
 
 fn keyframes_set(
@@ -360,7 +479,7 @@ fn keyframes_set(
     sheet_id: &SheetId,
     params: &KeyframesSet,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let KeyframesSet {
         target,
         value,
@@ -384,7 +503,7 @@ fn keyframes_set(
     ops::keyframes::on_line(p, sheet_id, &ids, target.param, |p, param| {
         ops::keyframes::set(p, sheet_id, &ids, param, &pick, &change)
     })?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::KeyframesSet))
 }
 
 fn keyframes_move(
@@ -394,13 +513,13 @@ fn keyframes_move(
     by: Option<i64>,
     to: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let (ids, pick) = keyframe_target(p, sheet_id, target, playhead)?;
     let to = to.map(|t| resolve(p, sheet_id, t, playhead)).transpose()?;
     ops::keyframes::on_line(p, sheet_id, &ids, target.param, |p, param| {
         ops::keyframes::shift(p, sheet_id, &ids, param, &pick, by, to)
     })?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::KeyframesMove))
 }
 
 fn keyframes_remove(
@@ -408,12 +527,12 @@ fn keyframes_remove(
     sheet_id: &SheetId,
     target: &KeyframesPick,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let (ids, pick) = keyframe_target(p, sheet_id, target, playhead)?;
     ops::keyframes::on_line(p, sheet_id, &ids, target.param, |p, param| {
         ops::keyframes::remove(p, sheet_id, &ids, param, &pick)
     })?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::KeyframesRemove))
 }
 
 fn keyframes_cut(
@@ -422,7 +541,7 @@ fn keyframes_cut(
     clip: &HolderRef,
     keys: Option<&[KeyPicks]>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_holder(p, sheet_id, clip, playhead)?;
     let picks = ops::keyframes::chosen(p, sheet_id, &id, keys)?;
     let copied = ops::keyframes::copy(p, sheet_id, &id, &picks)?;
@@ -436,9 +555,9 @@ fn keyframes_cut(
             ops::keyframes::remove(p, sheet_id, one, param, &pick)
         })?;
     }
-    let mut out = copied.reply("keyframes");
-    out["clip"] = json!(id);
-    Ok(out)
+    Ok(plain(PictureAnswer::KeyframesCut(Box::new(copied_answer(
+        p, id, copied,
+    )))))
 }
 
 fn keyframes_reverse(
@@ -447,10 +566,17 @@ fn keyframes_reverse(
     clip: &HolderRef,
     keys: Option<&[KeyPicks]>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_holder(p, sheet_id, clip, playhead)?;
     let picks = ops::keyframes::chosen(p, sheet_id, &id, keys)?;
-    Ok(json!({ "clip": id, "keyframes": ops::keyframes::reverse(p, sheet_id, &id, &picks)? }))
+    let values = ops::keyframes::reverse(p, sheet_id, &id, &picks)?;
+    let keyframes = serde_json::from_value(Value::Array(values)).map_err(err_json)?;
+    Ok(plain(PictureAnswer::KeyframesReverse(Box::new(
+        KeyframesPlacedAnswer {
+            clip: id,
+            keyframes,
+        },
+    ))))
 }
 
 fn keyframes_scale(
@@ -458,7 +584,7 @@ fn keyframes_scale(
     sheet_id: &SheetId,
     params: &KeyframesScale,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let KeyframesScale {
         clip,
         keys,
@@ -468,8 +594,14 @@ fn keyframes_scale(
     } = params;
     let id = resolve_holder(p, sheet_id, clip, playhead)?;
     let picks = ops::keyframes::chosen(p, sheet_id, &id, keys.as_deref())?;
-    let scaled = ops::keyframes::scale(p, sheet_id, &id, &picks, *time, *value, *skew)?;
-    Ok(json!({ "clip": id, "keyframes": scaled }))
+    let values = ops::keyframes::scale(p, sheet_id, &id, &picks, *time, *value, *skew)?;
+    let keyframes = serde_json::from_value(Value::Array(values)).map_err(err_json)?;
+    Ok(plain(PictureAnswer::KeyframesScale(Box::new(
+        KeyframesPlacedAnswer {
+            clip: id,
+            keyframes,
+        },
+    ))))
 }
 
 fn keyframes_step(
@@ -479,15 +611,17 @@ fn keyframes_step(
     keys: Option<&[KeyPicks]>,
     step: StepType,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let shape = ops::keyframes::Shape::Step(step.step());
-    shaped_keys(
+    let v = shaped_keys(
         p,
         sheet_id,
         resolve_holder(p, sheet_id, clip, playhead)?,
         keys,
         shape,
-    )
+    )?;
+    let (a, names) = keyframes_list_answer(p, sheet_id, v)?;
+    Ok((PictureAnswer::KeyframesStep(Box::new(a)), names))
 }
 
 fn keyframes_loop(
@@ -497,15 +631,17 @@ fn keyframes_loop(
     keys: Option<&[KeyPicks]>,
     loop_type: LoopType,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let shape = ops::keyframes::Shape::Repeat(loop_type.repeat());
-    shaped_keys(
+    let v = shaped_keys(
         p,
         sheet_id,
         resolve_holder(p, sheet_id, clip, playhead)?,
         keys,
         shape,
-    )
+    )?;
+    let (a, names) = keyframes_list_answer(p, sheet_id, v)?;
+    Ok((PictureAnswer::KeyframesLoop(Box::new(a)), names))
 }
 
 fn keyframes_paste(
@@ -516,7 +652,7 @@ fn keyframes_paste(
     keyframes: Option<&[vidcut_project::model::CopiedKey]>,
     fps: Option<Rational>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let keys = keyframes
         .ok_or_else(|| {
             Error::usage("keyframes.paste needs `keyframes` (the GUI pastes its clipboard)")
@@ -528,7 +664,11 @@ fn keyframes_paste(
         None => need(playhead, "at")?,
     };
     let keys = Copied::sent(keys, fps, p);
-    Ok(json!({ "at": at, "keyframes": ops::keyframes::paste(p, sheet_id, &ids, at, &keys)? }))
+    let values = ops::keyframes::paste(p, sheet_id, &ids, at, &keys)?;
+    let keyframes = serde_json::from_value(Value::Array(values)).map_err(err_json)?;
+    Ok(plain(PictureAnswer::KeyframesPaste(Box::new(
+        KeyframesPastedAnswer { at, keyframes },
+    ))))
 }
 
 fn titles_list(
@@ -537,9 +677,27 @@ fn titles_list(
     track: Option<&TrackRef>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
-    let title = |c: &Clip| Some(("title", json!(c.title()?)));
-    own_pictures(p, sheet_id, track, range, playhead, title)
+) -> Result<(PictureAnswer, TrackNames)> {
+    let (rows, names) = own_pictures(
+        p,
+        sheet_id,
+        track,
+        range,
+        playhead,
+        |c, track, start, end, start_tc, end_tc| {
+            Some(TitleListRow {
+                clip: c.id,
+                track,
+                start,
+                end,
+                start_tc,
+                end_tc,
+                enabled: c.enabled,
+                title: c.title()?.clone(),
+            })
+        },
+    )?;
+    Ok((PictureAnswer::TitlesList(rows), names))
 }
 
 fn titles_add(
@@ -548,7 +706,7 @@ fn titles_add(
     params: &TitlesAdd,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let TitlesAdd {
         text,
         kind,
@@ -605,8 +763,9 @@ fn titles_add(
         .as_ref()
         .map(|t| resolve_track_slot(p, sheet_id, t))
         .transpose()?;
-    let (id, track) = ops::titles::add(p, sheet_id, slot, start, frames, &title, faded, *gap)?;
-    Ok(json!({ "clip": id, "track": track }))
+    let (id, _) = ops::titles::add(p, sheet_id, slot, start, frames, &title, faded, *gap)?;
+    let (ans, names) = added_track_answer(p, sheet_id, id)?;
+    Ok((PictureAnswer::TitlesAdd(ans), names))
 }
 
 fn titles_set(
@@ -617,7 +776,7 @@ fn titles_set(
     change: &TitlesChange,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let at = time_or_playhead(p, sheet_id, at, playhead)?;
     let change = ops::titles::TitleChange {
@@ -646,7 +805,7 @@ fn titles_set(
         line: change.line,
     };
     ops::titles::set(p, sheet_id, id, &change, at)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::TitlesSet))
 }
 
 fn generators_list(
@@ -655,12 +814,28 @@ fn generators_list(
     track: Option<&TrackRef>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
-    let made = |c: &Clip| {
-        let g = c.generator()?;
-        Some(("generator", json!(vidcut_project::generators::shown(g))))
-    };
-    own_pictures(p, sheet_id, track, range, playhead, made)
+) -> Result<(PictureAnswer, TrackNames)> {
+    let (rows, names) = own_pictures(
+        p,
+        sheet_id,
+        track,
+        range,
+        playhead,
+        |c, track, start, end, start_tc, end_tc| {
+            let g = c.generator()?;
+            Some(GeneratorListRow {
+                clip: c.id,
+                track,
+                start,
+                end,
+                start_tc,
+                end_tc,
+                enabled: c.enabled,
+                generator: vidcut_project::generators::shown(g),
+            })
+        },
+    )?;
+    Ok((PictureAnswer::GeneratorsList(rows), names))
 }
 
 fn generators_add(
@@ -668,7 +843,7 @@ fn generators_add(
     sheet_id: &SheetId,
     params: &GeneratorsAdd,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let GeneratorsAdd {
         kind,
         settings,
@@ -690,8 +865,9 @@ fn generators_add(
         .as_ref()
         .map(|t| resolve_track_slot(p, sheet_id, t))
         .transpose()?;
-    let (id, track) = ops::generators::add(p, sheet_id, slot, start, frames, made, *gap)?;
-    Ok(json!({ "clip": id, "track": track }))
+    let (id, _) = ops::generators::add(p, sheet_id, slot, start, frames, made, *gap)?;
+    let (ans, names) = added_track_answer(p, sheet_id, id)?;
+    Ok((PictureAnswer::GeneratorsAdd(ans), names))
 }
 
 fn generators_set(
@@ -701,14 +877,14 @@ fn generators_set(
     settings: &GeneratorSettings,
     at: Option<&TimeSpec>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let at = match at {
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
     ops::generators::set(p, sheet_id, id, settings, at)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::GeneratorsSet))
 }
 
 fn picture_get(
@@ -716,9 +892,11 @@ fn picture_get(
     sheet_id: &SheetId,
     clip: &vidcut_commands::ClipRef,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
-    ops::picture::get(p, sheet_id, id)
+    let v = ops::picture::get(p, sheet_id, id)?;
+    let ans: PictureGetAnswer = serde_json::from_value(v).map_err(err_json)?;
+    Ok(plain(PictureAnswer::PictureGet(Box::new(ans))))
 }
 
 fn picture_set(
@@ -728,7 +906,7 @@ fn picture_set(
     at: Option<&TimeSpec>,
     change: &PictureChange,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let at = time_or_playhead(p, sheet_id, at, playhead)?;
     let follow = resolve_follow_opt(p, sheet_id, &change.follow, playhead)?;
@@ -774,7 +952,7 @@ fn picture_set(
         follow,
     };
     ops::picture::set(p, sheet_id, &ids, &change, at)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::PictureSet))
 }
 
 fn picture_clear(
@@ -783,10 +961,10 @@ fn picture_clear(
     clips: &OneOrMany<vidcut_commands::ClipRef>,
     tool: Option<PictureTool>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     ops::picture::clear(p, sheet_id, &ids, tool)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::PictureClear))
 }
 
 fn picture_stabilize(
@@ -796,11 +974,13 @@ fn picture_stabilize(
     _params: &PictureStabilize,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let s = stabilize_plan(p, sheet_id, request, playhead)?;
     let shake = env.shake(&s.media, &s.plan, s.look)?;
     let made = vidcut_project::stabilize::steadied(&shake, &s.stabilization.values, s.shot);
-    ops::picture::stabilized(p, sheet_id, s.id, s.stabilization, made)
+    let v = ops::picture::stabilized(p, sheet_id, s.id, s.stabilization, made)?;
+    let ans: PictureStabilizeAnswer = serde_json::from_value(v).map_err(err_json)?;
+    Ok(plain(PictureAnswer::PictureStabilize(ans)))
 }
 
 fn picture_reframe(
@@ -810,13 +990,16 @@ fn picture_reframe(
     _params: &PictureReframe,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
-    let mut done = Vec::new();
+) -> Result<(PictureAnswer, TrackNames)> {
+    let mut clips = Vec::new();
     for r in reframe_plans(p, sheet_id, request, playhead)? {
         let moved = reframe_move(env, &r)?;
-        done.push(ops::picture::reframed(p, sheet_id, r.id, moved)?);
+        let v = ops::picture::reframed(p, sheet_id, r.id, moved)?;
+        clips.push(serde_json::from_value(v).map_err(err_json)?);
     }
-    Ok(json!({ "clips": done }))
+    Ok(plain(PictureAnswer::PictureReframe(PictureReframeAnswer {
+        clips,
+    })))
 }
 
 fn picture_analyze_lens(
@@ -827,15 +1010,16 @@ fn picture_analyze_lens(
     _at: Option<&TimeSpec>,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
-    let mut done = Vec::new();
+) -> Result<(PictureAnswer, TrackNames)> {
+    let mut clips = Vec::new();
     for plan in lens_plans(p, sheet_id, request, playhead)? {
         let d = env.lens_distortion(&plan.media, &plan.plan, plan.frame)?;
-        done.push(ops::picture::lens_analyzed(
-            p, sheet_id, plan.id, d, plan.at,
-        )?);
+        let v = ops::picture::lens_analyzed(p, sheet_id, plan.id, d, plan.at)?;
+        clips.push(serde_json::from_value(v).map_err(err_json)?);
     }
-    Ok(json!({ "clips": done }))
+    Ok(plain(PictureAnswer::PictureAnalyzeLens(
+        PictureAnalyzeLensAnswer { clips },
+    )))
 }
 
 fn effects_add(
@@ -844,9 +1028,11 @@ fn effects_add(
     clips: &OneOrMany<vidcut_commands::ClipRef>,
     kind: EffectType,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
-    ops::effect::add(p, sheet_id, &ids, kind)
+    let v = ops::effect::add(p, sheet_id, &ids, kind)?;
+    let ans: Vec<ClipEffectAnswer> = serde_json::from_value(v).map_err(err_json)?;
+    Ok(plain(PictureAnswer::EffectsAdd(ans)))
 }
 
 fn effects_set(
@@ -857,7 +1043,7 @@ fn effects_set(
     at: Option<&TimeSpec>,
     change: &EffectChange,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let at = match at {
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
@@ -874,7 +1060,7 @@ fn effects_set(
         .transpose()?;
     let timeline = vidcut_plan::render::timeline_colors(p, sheet_id);
     ops::effect::set(p, sheet_id, id, effect, change, mask.as_ref(), at, timeline)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::EffectsSet))
 }
 
 fn effects_key(
@@ -885,10 +1071,12 @@ fn effects_key(
     at: &TimeSpec,
     ease: Option<Ease>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let at = resolve(p, sheet_id, at, playhead)?;
-    ops::effect::key(p, sheet_id, id, effect, at, ease)
+    let v = ops::effect::key(p, sheet_id, id, effect, at, ease)?;
+    let ans: EffectKeyAnswer = serde_json::from_value(v).map_err(err_json)?;
+    Ok(plain(PictureAnswer::EffectsKey(ans)))
 }
 
 fn effects_reset(
@@ -897,10 +1085,10 @@ fn effects_reset(
     clip: &vidcut_commands::ClipRef,
     effect: usize,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::effect::reset(p, sheet_id, id, effect)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::EffectsReset))
 }
 
 fn effects_remove(
@@ -909,10 +1097,10 @@ fn effects_remove(
     clip: &vidcut_commands::ClipRef,
     effect: usize,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::effect::remove(p, sheet_id, id, effect)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::EffectsRemove))
 }
 
 fn effects_move(
@@ -922,10 +1110,10 @@ fn effects_move(
     effect: usize,
     to: usize,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::effect::shift(p, sheet_id, id, effect, to)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::EffectsMove))
 }
 
 fn plugins_add(
@@ -934,7 +1122,7 @@ fn plugins_add(
     params: &PluginsAdd,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let PluginsAdd {
         clips,
         plugin,
@@ -945,7 +1133,9 @@ fn plugins_add(
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let catalog = env.audio_plugins();
     let resolved = ops::plugins::resolve(&catalog, plugin, *format, name.as_deref())?;
-    ops::plugins::add(p, sheet_id, &ids, &resolved, *at)
+    let v = ops::plugins::add(p, sheet_id, &ids, &resolved, *at)?;
+    let ans: Vec<ClipPluginAnswer> = serde_json::from_value(v).map_err(err_json)?;
+    Ok(plain(PictureAnswer::PluginsAdd(ans)))
 }
 
 fn plugins_set(
@@ -955,10 +1145,10 @@ fn plugins_set(
     plugin: usize,
     change: &AudioPluginSet,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::plugins::set(p, sheet_id, id, plugin, change)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::PluginsSet))
 }
 
 fn plugins_reset(
@@ -967,10 +1157,10 @@ fn plugins_reset(
     clip: &vidcut_commands::ClipRef,
     plugin: usize,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::plugins::reset(p, sheet_id, id, plugin)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::PluginsReset))
 }
 
 fn plugins_remove(
@@ -979,10 +1169,10 @@ fn plugins_remove(
     clip: &vidcut_commands::ClipRef,
     plugin: usize,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::plugins::remove(p, sheet_id, id, plugin)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::PluginsRemove))
 }
 
 fn plugins_move(
@@ -992,10 +1182,10 @@ fn plugins_move(
     plugin: usize,
     to: usize,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::plugins::shift(p, sheet_id, id, plugin, to)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::PluginsMove))
 }
 
 fn comp_add(
@@ -1005,9 +1195,11 @@ fn comp_add(
     tool: ToolType,
     after: Option<&str>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
-    ops::comp::add(p, sheet_id, id, tool, after)
+    let v = ops::comp::add(p, sheet_id, id, tool, after)?;
+    let ans: CompAddAnswer = serde_json::from_value(v).map_err(err_json)?;
+    Ok(plain(PictureAnswer::CompAdd(ans)))
 }
 
 fn comp_set(
@@ -1018,12 +1210,12 @@ fn comp_set(
     frame: Option<i64>,
     change: &NodeChange,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let frame = comp_frame(p, sheet_id, id, frame, playhead);
     let timeline = vidcut_plan::render::timeline_colors(p, sheet_id);
     ops::comp::set(p, sheet_id, id, node, change, frame, timeline)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::CompSet))
 }
 
 fn comp_connect(
@@ -1034,10 +1226,10 @@ fn comp_connect(
     input: NodeInput,
     from: Option<&str>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::comp::connect(p, sheet_id, id, node, input, from)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::CompConnect))
 }
 
 fn comp_rename(
@@ -1047,9 +1239,11 @@ fn comp_rename(
     node: &str,
     to: &str,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
-    ops::comp::rename(p, sheet_id, id, node, to)
+    let v = ops::comp::rename(p, sheet_id, id, node, to)?;
+    let ans: CompNodeAnswer = serde_json::from_value(v).map_err(err_json)?;
+    Ok(plain(PictureAnswer::CompRename(ans)))
 }
 
 fn comp_remove(
@@ -1058,10 +1252,10 @@ fn comp_remove(
     clip: &vidcut_commands::ClipRef,
     node: &str,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::comp::remove(p, sheet_id, id, node)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::CompRemove))
 }
 
 fn comp_paste(
@@ -1069,7 +1263,7 @@ fn comp_paste(
     sheet_id: &SheetId,
     params: &CompPaste,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let CompPaste {
         clip,
         node,
@@ -1106,7 +1300,9 @@ fn comp_paste(
             ));
         }
     };
-    ops::comp::paste(p, sheet_id, id, pasted, to)
+    let v = ops::comp::paste(p, sheet_id, id, pasted, to)?;
+    let ans: CompPasteAnswer = serde_json::from_value(v).map_err(err_json)?;
+    Ok(plain(PictureAnswer::CompPaste(ans)))
 }
 
 fn comp_key(
@@ -1114,7 +1310,7 @@ fn comp_key(
     sheet_id: &SheetId,
     params: &CompKey,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let CompKey {
         clip,
         node,
@@ -1140,7 +1336,9 @@ fn comp_key(
         (None, None, Some(k)) => ops::comp::KeyPart::Pattern(*k),
         (None, None, None) => ops::comp::KeyPart::Node,
     };
-    ops::comp::key(p, sheet_id, id, (node, part), frame, (*value, *ease))
+    let v = ops::comp::key(p, sheet_id, id, (node, part), frame, (*value, *ease))?;
+    let ans: CompKeyAnswer = serde_json::from_value(v).map_err(err_json)?;
+    Ok(plain(PictureAnswer::CompKey(ans)))
 }
 
 fn comp_reset(
@@ -1149,10 +1347,10 @@ fn comp_reset(
     clip: &vidcut_commands::ClipRef,
     node: &str,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::comp::reset(p, sheet_id, id, node)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::CompReset))
 }
 
 fn comp_loop(
@@ -1162,10 +1360,10 @@ fn comp_loop(
     on: Option<bool>,
     ping_pong: Option<bool>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     ops::comp::looping(p, sheet_id, id, on, ping_pong)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::CompLoop))
 }
 
 fn motion_list(
@@ -1175,12 +1373,14 @@ fn motion_list(
     at: Option<&TimeSpec>,
     samples: bool,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let ids = clips
         .map(|c| resolve_clips(p, sheet_id, &c.to_vec(), playhead))
         .transpose()?;
     let at = at.map(|t| resolve(p, sheet_id, t, playhead)).transpose()?;
-    ops::motion::list(p, sheet_id, ids.as_deref(), at, samples)
+    let v = ops::motion::list(p, sheet_id, ids.as_deref(), at, samples)?;
+    let (a, names) = motion_list_answer(p, sheet_id, v)?;
+    Ok((PictureAnswer::MotionList(Box::new(a)), names))
 }
 
 fn motion_add(
@@ -1191,9 +1391,11 @@ fn motion_add(
     name: Option<&str>,
     samples: &[PathSample],
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
-    ops::motion::add(p, sheet_id, id, node, name, samples)
+    let v = ops::motion::add(p, sheet_id, id, node, name, samples)?;
+    let ans: MotionAddAnswer = serde_json::from_value(v).map_err(err_json)?;
+    Ok(plain(PictureAnswer::MotionAdd(ans)))
 }
 
 fn motion_set(
@@ -1201,7 +1403,7 @@ fn motion_set(
     sheet_id: &SheetId,
     params: &MotionSet,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let MotionSet {
         clip,
         node,
@@ -1219,7 +1421,7 @@ fn motion_set(
         bends: bends.as_deref(),
     };
     ops::motion::set(p, sheet_id, id, (node, pattern.unwrap_or(1)), change)?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::MotionSet))
 }
 
 fn motion_remove(
@@ -1229,11 +1431,11 @@ fn motion_remove(
     node: &str,
     patterns: Option<&OneOrMany<u32>>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let patterns = patterns.map(OneOrMany::to_vec);
     ops::motion::remove(p, sheet_id, id, node, patterns.as_deref())?;
-    Ok(Value::Null)
+    Ok(plain(PictureAnswer::MotionRemove))
 }
 
 fn motion_find(
@@ -1243,15 +1445,16 @@ fn motion_find(
     params: &MotionFind,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let MotionFind { node, download, .. } = params;
     let f = find_plan(p, sheet_id, request, playhead)?;
     let found = env.subjects(&f.media, f.subject, f.look, *download)?;
     let tracks =
         vidcut_project::motion::joined(&found, f.media.origin(), f.rate, f.frames, &f.rules);
     let mut out = ops::motion::found(p, sheet_id, f.id, (f.subject, node), tracks)?;
-    out["subject"] = json!(f.subject);
-    Ok(out)
+    out["subject"] = serde_json::to_value(f.subject).map_err(err_json)?;
+    let ans: MotionFindAnswer = serde_json::from_value(out).map_err(err_json)?;
+    Ok(plain(PictureAnswer::MotionFind(Box::new(ans))))
 }
 
 fn motion_track(
@@ -1260,7 +1463,7 @@ fn motion_track(
     params: &MotionTrack,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<(PictureAnswer, TrackNames)> {
     let MotionTrack {
         clip,
         node,
@@ -1298,19 +1501,42 @@ fn motion_track(
     );
     let begun = (start.frame, start.select);
     let mut out = ops::motion::tracked(p, sheet_id, id, (node, k), samples, begun)?;
-    out["clip"] = json!(id);
-    out["score"] = json!(score);
-    out["backward"] = json!(stops.0);
-    out["forward"] = json!(stops.1);
-    Ok(out)
+    out["clip"] = serde_json::to_value(id).map_err(err_json)?;
+    out["score"] = serde_json::to_value(score).map_err(err_json)?;
+    out["backward"] = Value::String(stops.0.to_string());
+    out["forward"] = Value::String(stops.1.to_string());
+    let ans: MotionTrackAnswer = serde_json::from_value(out).map_err(err_json)?;
+    Ok(plain(PictureAnswer::MotionTrack(Box::new(ans))))
 }
 
-pub(crate) fn describe(
-    d: &Words<'_>,
-    sheet_id: &SheetId,
-    cmd: &PictureCommand,
-    request: &Request,
-) -> String {
+fn tool_label(tool: ToolType) -> &'static str {
+    match tool {
+        ToolType::Blur => "blur",
+        ToolType::GaussianBlur => "gaussian blur",
+        ToolType::MosaicBlur => "mosaic blur",
+        ToolType::Glow => "glow",
+        ToolType::FilmGrain => "film grain",
+        ToolType::Vignette => "vignette",
+        ToolType::Sharpen => "sharpen",
+        ToolType::ColorSpaceTransform => "color space transform",
+        ToolType::Ellipse => "ellipse",
+        ToolType::Rectangle => "rectangle",
+        ToolType::Polygon => "polygon",
+        ToolType::Bitmap => "bitmap",
+        ToolType::Tracker => "tracker",
+        ToolType::Merge => "merge",
+        ToolType::TextPlus => "text plus",
+        ToolType::Background => "background",
+        ToolType::FastNoise => "fast noise",
+        ToolType::Plasma => "plasma",
+        ToolType::Mandelbrot => "mandelbrot",
+        ToolType::DaySky => "day sky",
+        ToolType::MediaIn => "media in",
+        ToolType::MediaOut => "media out",
+    }
+}
+
+pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &PictureCommand) -> String {
     match cmd {
         PictureCommand::KeyframesAdd(KeyframesAdd {
             clips,
@@ -1450,9 +1676,34 @@ pub(crate) fn describe(
             d.clips(sheet_id, std::slice::from_ref(clip)),
             to + 1
         ),
+        PictureCommand::PluginsAdd(PluginsAdd { clips, plugin, .. }) => format!(
+            "Add audio plugin {plugin} to {}",
+            d.clips(sheet_id, &clips.to_vec())
+        ),
+        PictureCommand::PluginsSet { clip, plugin, .. } => format!(
+            "Change audio plugin {} of {}",
+            plugin + 1,
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::PluginsReset { clip, plugin } => format!(
+            "Reset audio plugin {} of {}",
+            plugin + 1,
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::PluginsRemove { clip, plugin } => format!(
+            "Remove audio plugin {} of {}",
+            plugin + 1,
+            d.clips(sheet_id, std::slice::from_ref(clip))
+        ),
+        PictureCommand::PluginsMove { clip, plugin, to } => format!(
+            "Move audio plugin {} of {} to {}",
+            plugin + 1,
+            d.clips(sheet_id, std::slice::from_ref(clip)),
+            to + 1
+        ),
         PictureCommand::CompAdd { clip, tool, .. } => format!(
             "Add {} to the composition of {}",
-            serde_str(tool).replace('_', " "),
+            tool_label(*tool),
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
         PictureCommand::CompSet { clip, node, .. } => format!(
@@ -1498,7 +1749,7 @@ pub(crate) fn describe(
         }) => match value {
             Some(v) => format!(
                 "Key {} of {node} of {}",
-                serde_str(v).replace('_', " "),
+                v.name().replace('_', " "),
                 d.clips(sheet_id, std::slice::from_ref(clip))
             ),
             None => format!(
@@ -1549,7 +1800,7 @@ pub(crate) fn describe(
             ..
         }) => format!(
             "Find {} paths in {node} of {}",
-            subject.map_or("face".to_string(), |s| serde_str(&s)),
+            subject.map_or("face", vidcut_project::model::Subject::name),
             d.clips(sheet_id, std::slice::from_ref(clip))
         ),
         PictureCommand::MotionTrack(MotionTrack { clip, node, .. }) => format!(
@@ -1582,6 +1833,18 @@ pub(crate) fn describe(
                 None => format!("Reset the picture of {ids}"),
             }
         }
-        _ => fallback(request),
+        PictureCommand::KeyframesList { .. } => "keyframes.list".to_string(),
+        PictureCommand::KeyframesCopy { .. } => "keyframes.copy".to_string(),
+        PictureCommand::TitlesList { .. } => "titles.list".to_string(),
+        PictureCommand::GeneratorsList { .. } => "generators.list".to_string(),
+        PictureCommand::PictureGet { .. } => "picture.get".to_string(),
+        PictureCommand::MotionList { .. } => "motion.list".to_string(),
+        PictureCommand::LooksList { .. } => "looks.list".to_string(),
+        PictureCommand::LooksSave { name, .. } => format!("Save look {name}"),
+        PictureCommand::LooksDelete { name, .. } => format!("Delete look {name}"),
+        PictureCommand::PluginsList { .. } => "plugins.list".to_string(),
+        PictureCommand::PluginsParams { .. } => "plugins.params".to_string(),
+        PictureCommand::PluginsRescan { .. } => "plugins.rescan".to_string(),
+        PictureCommand::EffectsFavorites { .. } => "effects.favorites".to_string(),
     }
 }
