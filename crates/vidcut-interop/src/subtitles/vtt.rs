@@ -1,7 +1,8 @@
-use super::{Read, Timed, clock, srt};
-use crate::cue_text::{self as text, Dialect, PALETTE, Tag, Token};
-use crate::model::{Place, SubtitleAlign, SubtitleStyle, Title, TitleAnchor};
+use super::srt;
 use vidcut_base::error::{Error, Result};
+use vidcut_project::cue_text::{self as text, Dialect, PALETTE, Tag, Token};
+use vidcut_project::model::{Place, SubtitleAlign, SubtitleStyle, Title, TitleAnchor};
+use vidcut_project::subtitles::{Read, Timed, clock, fill_times, marked, vtt_settings, words};
 
 fn place(settings: &str) -> Place {
     let Some(line) = settings
@@ -136,7 +137,7 @@ fn word_times(raw: &str, classes: &[(String, String)], span: (f64, f64), text: &
     } else {
         (span.1, span.0)
     };
-    let words = super::words(text);
+    let words = words(text);
     let mut known = vec![None; words.len()];
     let mut from = 0;
     while let Some(i) = raw[from..].find('<') {
@@ -174,7 +175,7 @@ fn word_times(raw: &str, classes: &[(String, String)], span: (f64, f64), text: &
         .iter()
         .map(|w| w.chars().count() as f64 + 1.0)
         .collect();
-    super::fill_times(&known, &weights, lo, hi)
+    fill_times(&known, &weights, lo, hi)
 }
 
 fn style_colors(css: &str) -> Vec<(String, String)> {
@@ -238,48 +239,12 @@ fn body(text: &str) -> String {
     s
 }
 
-fn percent(v: f64) -> String {
-    let p = v * 100.0;
-    let s = format!("{p:.3}");
-    s.trim_end_matches('0').trim_end_matches('.').to_string()
-}
-
-pub fn settings(place: Place, look: &SubtitleStyle) -> String {
-    let (at, above) = look.anchor(place);
-    let [x, y] = match (look.position, look.anchor) {
-        (Some(p), _) => p,
-        (None, Some(_)) => [0.5, at],
-        (None, None) => {
-            return match place {
-                Place::Top => "line:0".into(),
-                Place::Middle => "line:50%,center".into(),
-                Place::Bottom => String::new(),
-            };
-        }
-    };
-    let edge = match above {
-        a if a <= 0.0 => "",
-        a if a >= 1.0 => ",end",
-        _ => ",center",
-    };
-    let (side, align) = match look.anchor_across() {
-        a if a <= 0.0 => (",line-left", " align:left"),
-        a if a >= 1.0 => (",line-right", " align:right"),
-        _ => ("", ""),
-    };
-    format!(
-        "position:{}%{side} line:{}%{edge}{align}",
-        percent(x),
-        percent(y)
-    )
-}
-
 pub(crate) fn write(cues: &[Timed], style: &SubtitleStyle) -> String {
     let mut out = String::from("WEBVTT\n\n");
     let mut colors: Vec<String> = Vec::new();
     for c in cues {
         let look = style.for_cue(c.style.as_ref());
-        let text = super::marked(&c.text, &look, &c.word_styles);
+        let text = marked(&c.text, &look, &c.word_styles);
         for t in text::tokens(&text) {
             if let Token::Open(Tag::Color(hex)) = t
                 && !PALETTE.iter().any(|(_, h)| *h == hex)
@@ -298,7 +263,7 @@ pub(crate) fn write(cues: &[Timed], style: &SubtitleStyle) -> String {
     }
     for c in cues {
         let look = style.for_cue(c.style.as_ref());
-        let settings = match settings(c.place, &look) {
+        let settings = match vtt_settings(c.place, &look) {
             s if s.is_empty() => s,
             s => format!(" {s}"),
         };
@@ -311,7 +276,7 @@ pub(crate) fn write(cues: &[Timed], style: &SubtitleStyle) -> String {
             "{} --> {}{settings}\n{voice}{}\n\n",
             clock(c.start, '.'),
             clock(c.end, '.'),
-            body(&super::marked(&c.text, &look, &c.word_styles))
+            body(&marked(&c.text, &look, &c.word_styles))
         ));
     }
     out

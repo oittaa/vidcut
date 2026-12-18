@@ -683,10 +683,10 @@ impl Env for AvEnv {
                 tags: Default::default(),
             });
         }
-        if vidcut_project::subtitles::is_file(&canonical) {
+        if vidcut_interop::subtitles::is_file(&canonical) {
             let bytes = std::fs::read(&canonical)
                 .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
-            let (info, file) = vidcut_project::subtitles::pool_item(&bytes, &canonical)?;
+            let (info, file) = vidcut_interop::subtitles::pool_item(&bytes, &canonical)?;
             return Ok(ProbedMedia {
                 fingerprint: vidcut_project::fingerprint::file(&canonical).ok(),
                 path: canonical,

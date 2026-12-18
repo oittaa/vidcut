@@ -4,8 +4,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
+use vidcut_interop::subtitles::parse;
 use vidcut_project::retime::{Spoken, word_starts};
-use vidcut_project::subtitles::{fill_times, parse};
+use vidcut_project::subtitles::fill_times;
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Layout, Said, Speech, Timing, Word, cues};
 

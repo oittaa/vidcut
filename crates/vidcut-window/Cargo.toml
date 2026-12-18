@@ -14,6 +14,7 @@ vidcut-project.workspace = true
 vidcut-settings.workspace = true
 vidcut-commands.workspace = true
 vidcut-bridge.workspace = true
+vidcut-interop.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 eframe.workspace = true

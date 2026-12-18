@@ -635,7 +635,7 @@ pub(crate) fn query(
                 None => lookup::subtitles::shown(p, sheet_id)?,
             };
             let format = format
-                .or_else(|| vidcut_project::subtitles::format_of(out))
+                .or_else(|| vidcut_interop::subtitles::format_of(out))
                 .ok_or_else(|| {
                     Error::usage(format!(
                         "{}: name a format (srt, vtt, ttml) or use one of their extensions",
@@ -653,12 +653,12 @@ pub(crate) fn query(
                 None => (0, i64::MAX),
             };
             let cues =
-                vidcut_project::subtitles::collect(p, sheet_id, ti, span, timecode.unwrap_or(true));
+                vidcut_interop::subtitles::collect(p, sheet_id, ti, span, timecode.unwrap_or(true));
             let t = &p.subtitles(sheet_id)[ti];
-            let written = vidcut_project::subtitles::write(
+            let written = vidcut_interop::subtitles::write(
                 &cues,
                 format,
-                &vidcut_project::subtitles::Writing {
+                &vidcut_interop::subtitles::Writing {
                     language: t.language.as_deref(),
                     frame_rate: Some(p.fps().as_f64()),
                     positions: true,

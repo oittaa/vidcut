@@ -1219,7 +1219,7 @@ pub(crate) fn export_media(
 
 struct Ready {
     prepared: export::Prepared,
-    subtitles: Vec<vidcut_project::subtitles::Beside>,
+    subtitles: Vec<vidcut_interop::subtitles::Beside>,
     available: vidcut_play::export::encode::Availability,
     plan: JobPlan,
     rev: u64,

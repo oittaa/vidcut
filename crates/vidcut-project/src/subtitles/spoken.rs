@@ -62,7 +62,7 @@ pub fn cased(text: &str, case: Option<LetterCase>) -> String {
     }
 }
 
-pub(crate) fn cased_markup(text: &str, case: Option<LetterCase>) -> String {
+pub fn cased_markup(text: &str, case: Option<LetterCase>) -> String {
     if case.is_none() {
         return text.to_string();
     }

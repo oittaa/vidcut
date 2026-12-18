@@ -139,7 +139,7 @@ pub(super) fn try_edit(
                     _ => return Err(Error::usage("name the subtitle file: path or media")),
                 };
                 let bytes = env.read_file(&path)?;
-                let (read, format, encoding) = vidcut_project::subtitles::parse(&bytes, &path)?;
+                let (read, format, encoding) = vidcut_interop::subtitles::parse(&bytes, &path)?;
                 let at = at
                     .as_ref()
                     .map(|t| resolve(p, sheet_id, t, playhead))

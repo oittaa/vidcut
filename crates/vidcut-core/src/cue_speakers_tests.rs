@@ -3,12 +3,13 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::test_support::Fixture;
+use vidcut_interop::subtitles::{Writing, parse, write};
 use vidcut_project::model::{
     Cue, NextIds, Place, SpeakerPaint, SubtitleStyle, SubtitleWords, WordsShow,
 };
 use vidcut_project::speakers::Speakers;
 use vidcut_project::speech::SubtitleFormat;
-use vidcut_project::subtitles::{Read, Timed, Writing, parse, shown, write};
+use vidcut_project::subtitles::{Read, Timed, shown};
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Layout, Said, Word, cues};
 
