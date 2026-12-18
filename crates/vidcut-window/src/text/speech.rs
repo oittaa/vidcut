@@ -2,13 +2,20 @@ use std::collections::{HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
 use eframe::egui;
-use serde_json::json;
+use vidcut_commands::{
+    CueRef, MediaCommand, OneOrMany, ProjectCommand, Request, SubtitleTrackRef, SubtitlesCommand,
+    SubtitlesTimeWords, SubtitlesTranscribe, TrackRef,
+};
 use vidcut_project::catalog::{
     self, File, MOSS_GGUF, Need, PARAKEET_ULTRA_GGUF, WESPEAKER_ONNX, file_of,
 };
-use vidcut_project::model::{CueId, MediaId, Project, SubtitleTrack, SubtitleTrackId, TrackId};
-use vidcut_project::speech::{FindSpeech, GoogleOptions, SpeakerModel, SpeechModel, XaiOptions};
+use vidcut_project::model::{CueId, MediaId, Project, SubtitleSlot, SubtitleTrackId, TrackId};
+use vidcut_project::speech::{
+    FindSpeech, GoogleOptions, HearFrom, SpeakerModel, SpeechModel, SpeechParams, XaiOptions,
+};
+use vidcut_project::time::{Keyword, RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::looks::{Look, LookKind, Styled};
+use vidcut_settings::preferences::{PreferencesPatch, ServicesPatch};
 
 use crate::bridge;
 use crate::library::look_tiles::{Tiles, Took};
@@ -99,20 +106,20 @@ fn split_list(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn hearing(s: &Settings, params: &mut serde_json::Value, send: bool, transcribing: bool) {
-    params["find"] = json!(s.find);
+fn hearing(s: &Settings, speech: &mut SpeechParams, send: bool, transcribing: bool) {
+    speech.model = Some(s.model);
+    speech.language = s.language.clone();
+    speech.find = Some(s.find);
     if s.find == FindSpeech::Sound && s.sound_db != vidcut_project::transcript::SOUND_DB {
-        params["sound_db"] = json!(s.sound_db);
+        speech.sound_db = Some(s.sound_db);
     }
     if s.speakers {
-        params["speakers"] = json!(true);
+        speech.speakers = true;
         if s.speaker_model != SpeakerModel::Auto && !s.model.paid() {
-            params["speaker_model"] = json!(s.speaker_model);
+            speech.speaker_model = s.speaker_model;
         }
     }
-    if send {
-        params["send"] = json!(true);
-    }
+    speech.send = send;
     match s.model {
         SpeechModel::Xai => {
             let xai = XaiOptions {
@@ -121,7 +128,7 @@ fn hearing(s: &Settings, params: &mut serde_json::Value, send: bool, transcribin
                 ..s.xai.clone()
             };
             if xai != XaiOptions::default() {
-                params["xai"] = json!(xai);
+                speech.xai = Some(xai);
             }
         }
         SpeechModel::Google => {
@@ -130,7 +137,7 @@ fn hearing(s: &Settings, params: &mut serde_json::Value, send: bool, transcribin
                 ..s.google.clone()
             };
             if google != GoogleOptions::default() {
-                params["google"] = json!(google);
+                speech.google = Some(google);
             }
         }
         _ => {}
@@ -603,16 +610,16 @@ struct WordTimes {
 }
 
 impl WordTimes {
-    fn params(&self, p: &Project, sheet_id: &SheetId, download: bool) -> Option<serde_json::Value> {
-        let track = SubtitleTrack::place(p.subtitle_index_of(sheet_id, self.track)?);
-        let mut params = json!({ "track": track });
-        if let Some(cue) = &self.cue {
-            params["cues"] = json!([cue]);
-        }
-        if download {
-            params["download"] = json!(true);
-        }
-        Some(params)
+    fn command(&self, p: &Project, sheet_id: &SheetId, download: bool) -> Option<Request> {
+        p.subtitle_index_of(sheet_id, self.track)?;
+        Some(Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(
+            SubtitlesTimeWords {
+                track: Some(SubtitleTrackRef::Id(self.track)),
+                cues: self.cue.map(|cue| OneOrMany::One(CueRef::Id(cue))),
+                download,
+                ..SubtitlesTimeWords::default()
+            },
+        )))
     }
 }
 
@@ -925,11 +932,11 @@ impl Workspace {
             .missing_for_speech(&[&PARAKEET_ULTRA_GGUF])
             .is_empty()
         {
-            if let Some(params) = self
+            if let Some(request) = self
                 .project()
-                .and_then(|p| target.params(p, sheet_id, false))
+                .and_then(|p| target.command(p, sheet_id, false))
             {
-                self.send("subtitles.time_words", params);
+                self.send_request(request);
                 self.export.open_jobs();
             }
         } else {
@@ -948,11 +955,11 @@ impl Workspace {
         };
         match ask_download(ctx, "word-times-download", &needs, go) {
             Some(true) => {
-                if let Some(params) = self
+                if let Some(request) = self
                     .project()
-                    .and_then(|p| target.params(p, sheet_id, true))
+                    .and_then(|p| target.command(p, sheet_id, true))
                 {
-                    self.send("subtitles.time_words", params);
+                    self.send_request(request);
                     self.export.open_jobs();
                 }
                 self.text.speech.word_times = None;
@@ -1009,18 +1016,17 @@ impl Workspace {
     }
 
     fn transcribe_media(&mut self, s: &Settings, media: &[MediaId], again: bool, go: Go) {
-        let mut params = json!({ "media": media, "model": s.model });
-        if let Some(l) = &s.language {
-            params["language"] = json!(l);
-        }
-        if again {
-            params["again"] = json!(true);
-        }
-        hearing(s, &mut params, go.send, true);
-        if go.download {
-            params["download"] = json!(true);
-        }
-        self.send("media.transcribe", params);
+        let mut speech = SpeechParams {
+            download: go.download,
+            ..SpeechParams::default()
+        };
+        hearing(s, &mut speech, go.send, true);
+        self.send_request(Request::Media(MediaCommand::MediaTranscribe {
+            media: OneOrMany::Many(media.to_vec()),
+            stream: 0,
+            speech: Box::new(speech),
+            again,
+        }));
         self.export.open_jobs();
         self.text.speech.last = Some(s.clone());
     }
@@ -1037,48 +1043,53 @@ impl Workspace {
             return;
         };
         let range = match s.in_out && marked(p, sheet_id).is_some() {
-            true => "in..out",
-            false => "start..end",
+            true => RangeSpec {
+                start: TimeSpec::Keyword(Keyword::In),
+                end: RangeEnd::At(TimeSpec::Keyword(Keyword::Out)),
+            },
+            false => RangeSpec {
+                start: TimeSpec::Keyword(Keyword::Start),
+                end: RangeEnd::At(TimeSpec::Keyword(Keyword::End)),
+            },
         };
-        let tracks: Vec<String> = heard
+        let tracks: Vec<TrackRef> = heard
             .iter()
-            .filter_map(|&id| p.tracks(sheet_id).place_of(id))
+            .copied()
+            .filter(|&id| p.tracks(sheet_id).by_id(id).is_some())
+            .map(TrackRef::Id)
             .collect();
-        let mut params = json!({
-            "range": range,
-            "tracks": tracks,
-            "chars": s.chars,
-            "lines": s.lines,
-            "gap": s.gap,
-        });
-        params["model"] = json!(s.model);
-        params["hear"] = json!(
-            match (from_transcript, s.each_file(marked(p, sheet_id).is_some())) {
-                (true, _) => "transcript",
-                (false, true) => "media",
-                (false, false) => "mix",
+        let hear = match (from_transcript, s.each_file(marked(p, sheet_id).is_some())) {
+            (true, _) => HearFrom::Transcript,
+            (false, true) => HearFrom::Media,
+            (false, false) => HearFrom::Mix,
+        };
+        let mut speech = SpeechParams {
+            download: go.download,
+            ..SpeechParams::default()
+        };
+        hearing(s, &mut speech, go.send, false);
+        let track = match &s.onto {
+            Onto::Highest => None,
+            Onto::Track(id) => p
+                .subtitle_index_of(sheet_id, *id)
+                .map(|_| SubtitleTrackRef::Id(*id)),
+            Onto::New => {
+                SubtitleSlot::new(p.subtitles(sheet_id).len() + 1).map(SubtitleTrackRef::Slot)
             }
-        );
-        if let Some(l) = &s.language {
-            params["language"] = json!(l);
-        }
-        hearing(s, &mut params, go.send, false);
-        if !s.plain() {
-            params["look"] = json!(s.look);
-        }
-        match &s.onto {
-            Onto::Highest => {}
-            Onto::Track(id) => {
-                if let Some(at) = p.subtitle_index_of(sheet_id, *id) {
-                    params["track"] = json!(SubtitleTrack::place(at));
-                }
-            }
-            Onto::New => params["track"] = json!(format!("S{}", p.subtitles(sheet_id).len() + 1)),
-        }
-        if go.download {
-            params["download"] = json!(true);
-        }
-        self.send("subtitles.transcribe", params);
+        };
+        self.send_request(Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(
+            SubtitlesTranscribe {
+                range: Some(range),
+                tracks: Some(tracks),
+                track,
+                look: (!s.plain()).then(|| s.look.clone()),
+                chars: Some(s.chars),
+                lines: Some(s.lines),
+                gap: s.gap,
+                hear: Some(hear),
+                speech: Box::new(speech),
+            },
+        )));
         self.export.open_jobs();
         self.text.speech.last = Some(s.clone());
     }
@@ -1370,11 +1381,22 @@ impl Workspace {
             match ask_payment(ctx, &paying, &mut d.again) {
                 Some(true) => {
                     if d.again {
-                        let key = match s.model {
-                            SpeechModel::Google => "ask_google",
-                            _ => "ask_xai",
+                        let services = match s.model {
+                            SpeechModel::Google => ServicesPatch {
+                                ask_google: Some(false),
+                                ..ServicesPatch::default()
+                            },
+                            _ => ServicesPatch {
+                                ask_xai: Some(false),
+                                ..ServicesPatch::default()
+                            },
                         };
-                        self.send("preferences.set", json!({ "services": { key: false } }));
+                        self.send_request(Request::Project(ProjectCommand::PreferencesSet(
+                            PreferencesPatch {
+                                services: Some(services),
+                                ..PreferencesPatch::default()
+                            },
+                        )));
                     }
                     d.paying = None;
                     d.paid = true;

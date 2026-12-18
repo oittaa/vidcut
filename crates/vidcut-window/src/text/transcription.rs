@@ -8,10 +8,15 @@ use eframe::egui::{
     text::{CCursor, LayoutJob, TextFormat},
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use vidcut_base::lru::Lru;
-use vidcut_commands::{Page, SourceParams, ViewerMode};
+use vidcut_commands::{
+    AnalyzeWords, ClipRef, EditCommand, EditCopy, EditCut, EditPaste, MarkersAdd, MediaCommand,
+    MediaMarksSet, MediaWordsSet, OneOrMany, Page, Request, SoundCommand, SourceParams,
+    SpeakersAssign, SpeakersMatch, TimelineCommand, ViewerMode,
+};
 use vidcut_project::model::{ClipId, MediaId, Project};
+use vidcut_project::speech::SpokenWord;
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 use vidcut_settings::shortcuts::{Action, Bindings, Panel};
 
@@ -862,15 +867,27 @@ impl Workspace {
             && t.asking.as_ref().map(|(a, _)| a) != Some(&want)
         {
             let mut params = match &want.shown {
-                Shown::Media(m) => json!({ "media": m }),
-                Shown::Timeline => json!({ "clips": want.clips }),
+                Shown::Media(m) => AnalyzeWords {
+                    media: Some(*m),
+                    ..AnalyzeWords::default()
+                },
+                Shown::Timeline => AnalyzeWords {
+                    clips: Some(OneOrMany::Many(
+                        want.clips.iter().copied().map(ClipRef::Id).collect(),
+                    )),
+                    ..AnalyzeWords::default()
+                },
             };
             if let Some(language) = &want.fillers_in {
-                params["language"] = json!(language);
+                params.speech.language = Some(language.clone());
             }
             t.asking = Some((
                 want.clone(),
-                Ask::send(&self.live, ctx, "analyze.words", params),
+                Ask::send_request(
+                    &self.live,
+                    ctx,
+                    Request::Media(MediaCommand::AnalyzeWords(params)),
+                ),
             ));
         }
         if let Some((asked, ask)) = &t.asking
@@ -1638,8 +1655,10 @@ impl Workspace {
             t.edit_error = None;
         }
         if let Some(change) = change {
-            let (method, params) = change.request();
-            t.saving = Some((change.scope, Ask::send(&self.live, ctx, method, params)));
+            t.saving = Some((
+                change.scope,
+                Ask::send_request(&self.live, ctx, change.to_request()),
+            ));
         }
     }
 
@@ -1655,32 +1674,38 @@ impl Workspace {
         left_out: &[(i64, i64)],
     ) {
         let items = read.items.as_slice();
-        let span = |a: i64, b: i64| json!({ "start": format!("{a}f"), "end": format!("{b}f") });
+        let span = |a: i64, b: i64| SpokenWord {
+            text: String::new(),
+            start: TimeSpec::Frames(a),
+            end: TimeSpec::Frames(b),
+        };
         let selected = t.selected(items);
         match act {
             Act::Transcribe(ids) => self.open_transcribe(ids),
             Act::Name(person, name) => {
-                self.send("speakers.set", json!({ "person": person, "name": name }));
+                self.send_request(Request::Sound(SoundCommand::SpeakersSet {
+                    person,
+                    name: Some(name),
+                    color: None,
+                }));
             }
-            Act::Link(h, speaker, person) => self.send(
-                "speakers.link",
-                json!({
-                    "media": h.media,
-                    "stream": h.stream,
-                    "speaker": speaker,
-                    "person": person,
-                }),
-            ),
-            Act::Assign(h, end, person) => self.send(
-                "speakers.assign",
-                json!({
-                    "media": h.media,
-                    "stream": h.stream,
-                    "start": h.file.0,
-                    "end": end,
-                    "person": person,
-                }),
-            ),
+            Act::Link(h, speaker, person) => {
+                self.send_request(Request::Sound(SoundCommand::SpeakersLink {
+                    media: h.media,
+                    stream: h.stream,
+                    speaker,
+                    person: Some(person),
+                }));
+            }
+            Act::Assign(h, end, person) => {
+                self.send_request(Request::Sound(SoundCommand::SpeakersAssign(
+                    SpeakersAssign {
+                        stream: h.stream,
+                        person: Some(person),
+                        ..SpeakersAssign::new(h.media, h.file.0, end)
+                    },
+                )));
+            }
             Act::SaveVoice(person, name) => {
                 let color = self
                     .project()
@@ -1690,26 +1715,31 @@ impl Workspace {
                     .open_save(&self.live, ctx, person, name, color);
             }
             Act::MatchSpeakers => {
-                self.send("speakers.match", json!({ "download": true }));
+                self.send_request(Request::Sound(SoundCommand::SpeakersMatch(SpeakersMatch {
+                    download: true,
+                    ..SpeakersMatch::default()
+                })));
                 self.export.open_jobs();
             }
             Act::OpenVoices => {
                 self.text.voices.open_list(&self.live, ctx);
             }
             Act::Main(key) => {
-                if let Some(m) = &read.media {
-                    self.send(
-                        "media.transcripts.main",
-                        json!({ "media": m, "stream": read.stream, "transcript": key }),
-                    );
+                if let Some(m) = read.media {
+                    self.send_request(Request::Media(MediaCommand::MediaTranscriptsMain {
+                        media: m,
+                        stream: read.stream,
+                        transcript: Some(key),
+                    }));
                 }
             }
             Act::Remove(key) => {
-                if let Some(m) = &read.media {
-                    self.send(
-                        "media.transcripts.remove",
-                        json!({ "media": m, "stream": read.stream, "transcripts": [key] }),
-                    );
+                if let Some(m) = read.media {
+                    self.send_request(Request::Media(MediaCommand::MediaTranscriptsRemove {
+                        media: m,
+                        stream: read.stream,
+                        transcripts: vec![key],
+                    }));
                 }
             }
             Act::Pick(n, k) => {
@@ -1717,32 +1747,22 @@ impl Workspace {
                     return;
                 };
                 let Some(pick) = d.picks.get(k) else { return };
-                self.send(
-                    "media.words.set",
-                    json!({
-                        "media": d.media,
-                        "stream": d.stream,
-                        "start": d.start,
-                        "end": d.end,
-                        "from": pick.from,
-                    }),
-                );
+                self.send_request(Request::Media(MediaCommand::MediaWordsSet(MediaWordsSet {
+                    stream: d.stream,
+                    from: Some(pick.from.clone()),
+                    ..MediaWordsSet::new(d.media, d.start, d.end)
+                })));
                 t.picking = None;
             }
             Act::Retype => {
                 let Some(typing) = t.typing.take() else {
                     return;
                 };
-                self.send(
-                    "media.words.set",
-                    json!({
-                        "media": typing.media,
-                        "stream": typing.stream,
-                        "start": typing.start,
-                        "end": typing.end,
-                        "text": typing.text.trim(),
-                    }),
-                );
+                self.send_request(Request::Media(MediaCommand::MediaWordsSet(MediaWordsSet {
+                    stream: typing.stream,
+                    text: Some(typing.text.trim().to_string()),
+                    ..MediaWordsSet::new(typing.media, typing.start, typing.end)
+                })));
             }
             Act::Seek(frame) => match media {
                 Some(_) => {
@@ -1752,14 +1772,20 @@ impl Workspace {
                 None => self.seek(PlayerId::Timeline, frame, false),
             },
             Act::Marks(a, b) => match media {
-                Some(m) => self.send(
-                    "media.marks.set",
-                    json!({ "media": m, "in": format!("{a}f"), "out": format!("{b}f") }),
-                ),
-                None => self.send(
-                    "marks.set",
-                    json!({ "in": format!("{a}f"), "out": format!("{b}f") }),
-                ),
+                Some(m) => {
+                    self.send_request(Request::Media(MediaCommand::MediaMarksSet(MediaMarksSet {
+                        media: Some(m),
+                        mark_in: Some(TimeSpec::Frames(a)),
+                        out: Some(TimeSpec::Frames(b)),
+                        ..MediaMarksSet::default()
+                    })))
+                }
+                None => self.send_request(Request::Timeline(TimelineCommand::MarksSet {
+                    part: None,
+                    mark_in: Some(TimeSpec::Frames(a)),
+                    out: Some(TimeSpec::Frames(b)),
+                    duration: None,
+                })),
             },
             Act::Copy | Act::Cut => {
                 let Some((first, last, a, b)) = selected else {
@@ -1769,14 +1795,25 @@ impl Workspace {
                 if media.is_some() {
                     return;
                 }
-                let range = json!({ "range": format!("{a}f..{b}f") });
+                let range = Some(RangeSpec {
+                    start: TimeSpec::Frames(a),
+                    end: RangeEnd::At(TimeSpec::Frames(b)),
+                });
                 match act {
                     Act::Cut => {
-                        self.send("edit.cut", range);
+                        self.send_request(Request::Edit(EditCommand::EditCut(EditCut {
+                            range,
+                            ..EditCut::default()
+                        })));
                         t.selection = None;
                         t.anchor = None;
                     }
-                    _ => self.send("edit.copy", range),
+                    _ => {
+                        self.send_request(Request::Edit(EditCommand::EditCopy(EditCopy {
+                            range,
+                            ..EditCopy::default()
+                        })));
+                    }
                 }
             }
             Act::Paste => {
@@ -1785,34 +1822,38 @@ impl Workspace {
                 }
                 if self.desk.page == Page::Edit {
                     let at = self.snap.timeline.position;
-                    self.send(
-                        "edit.paste",
-                        json!({ "at": format!("{at}f"), "clear_marks": true }),
-                    );
+                    self.send_request(Request::Edit(EditCommand::EditPaste(EditPaste {
+                        at: Some(TimeSpec::Frames(at)),
+                        clear_marks: true,
+                        ..EditPaste::default()
+                    })));
                     return;
                 }
                 let ripple = self.project().is_some_and(|p| p.settings.ripple_on);
                 let at = selected.map_or(self.snap.timeline.position, |(_, _, a, _)| a);
-                let mut params =
-                    json!({ "at": format!("{at}f"), "insert": ripple, "all_tracks": ripple });
+                let mut paste = EditPaste {
+                    at: Some(TimeSpec::Frames(at)),
+                    insert: ripple,
+                    all_tracks: ripple,
+                    ..EditPaste::default()
+                };
                 if let Some((_, _, a, b)) = selected {
-                    params["duration"] = json!(format!("{}f", b - a));
+                    paste.duration = Some(TimeSpec::Frames(b - a));
                 }
-                self.send("edit.paste", params);
+                self.send_request(Request::Edit(EditCommand::EditPaste(paste)));
             }
             Act::Delete | Act::Undelete => {
                 let Some((first, last, a, b)) = selected else {
                     return;
                 };
                 match media {
-                    Some(m) => self.send(
-                        "media.leave_out",
-                        json!({
-                            "media": m,
-                            "words": [span(a, b)],
-                            "back": matches!(act, Act::Undelete),
-                        }),
-                    ),
+                    Some(m) => {
+                        self.send_request(Request::Media(MediaCommand::MediaLeaveOut {
+                            media: m,
+                            words: vec![span(a, b)],
+                            back: matches!(act, Act::Undelete),
+                        }));
+                    }
                     None => {
                         let marked = self.project().is_some_and(|p| {
                             p.marks(sheet_id).mark_in == Some(a)
@@ -1820,19 +1861,16 @@ impl Workspace {
                         });
                         let ripple = self.desk.page == Page::Edit
                             || self.project().is_some_and(|p| p.settings.ripple_on);
-                        self.send(
-                            "edit.ripple_delete_words",
-                            json!({
-                                "words": [{
-                                    "start": format!("{a}f"),
-                                    "end": format!("{b}f"),
-                                    "text": text_of(&items[first..=last]),
-                                }],
-                                "quiet": true,
-                                "clear_marks": marked,
-                                "lift": !ripple,
-                            }),
-                        );
+                        self.send_request(Request::Edit(EditCommand::EditRippleDeleteWords {
+                            words: vec![SpokenWord {
+                                text: text_of(&items[first..=last]),
+                                start: TimeSpec::Frames(a),
+                                end: TimeSpec::Frames(b),
+                            }],
+                            quiet: true,
+                            clear_marks: marked,
+                            lift: !ripple,
+                        }));
                         t.selection = None;
                         t.anchor = None;
                     }
@@ -1840,7 +1878,7 @@ impl Workspace {
             }
             Act::RemoveSilences | Act::Fillers => {
                 let fillers = matches!(act, Act::Fillers);
-                let words: Vec<Value> = items
+                let words: Vec<SpokenWord> = items
                     .iter()
                     .filter(|i| match fillers {
                         true => i.filler && !is_left_out(i, left_out),
@@ -1852,12 +1890,20 @@ impl Workspace {
                     return;
                 }
                 match media {
-                    Some(m) => self.send("media.leave_out", json!({ "media": m, "words": words })),
+                    Some(m) => {
+                        self.send_request(Request::Media(MediaCommand::MediaLeaveOut {
+                            media: m,
+                            words,
+                            back: false,
+                        }));
+                    }
                     None => {
-                        self.send(
-                            "edit.ripple_delete_words",
-                            json!({ "words": words, "quiet": true }),
-                        );
+                        self.send_request(Request::Edit(EditCommand::EditRippleDeleteWords {
+                            words,
+                            quiet: true,
+                            clear_marks: false,
+                            lift: false,
+                        }));
                         t.selection = None;
                         t.anchor = None;
                     }
@@ -1868,14 +1914,13 @@ impl Workspace {
                     return;
                 };
                 let name: String = text_of(&items[a..=b]).chars().take(60).collect();
-                let mut params = json!({ "at": format!("{start}f"), "name": name });
+                let mut add = MarkersAdd::new(TimeSpec::Frames(start));
+                add.name = name;
                 if a != b && end - start > 1 {
-                    params["duration"] = json!(format!("{}f", end - start));
+                    add.duration = Some(TimeSpec::Frames(end - start));
                 }
-                if let Some(m) = media {
-                    params["media"] = json!(m);
-                }
-                self.send("markers.add", params);
+                add.media = media;
+                self.send_request(Request::Timeline(TimelineCommand::MarkersAdd(add)));
             }
             Act::Subclip => {
                 let (Some(m), Some((_, _, a, b))) = (media, selected) else {

@@ -1,12 +1,15 @@
 use eframe::egui;
-use serde_json::json;
-use vidcut_commands::{ClipRef, EditCommand, EditDissolve, Page, Request};
+use vidcut_commands::{
+    ClipRef, ClipSet, ColorCommand, EditCommand, EditDissolve, GeneratorsAdd, GradeTarget,
+    OneOrMany, Page, PictureCommand, PluginsAdd, Request,
+};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
     AudioTransition, Clip, ClipId, EffectType, GeneratorKind, GradeTool, PictureTransition,
     PluginFormat, TrackKind,
 };
 use vidcut_project::plugins::PluginInfo;
+use vidcut_project::sound_sets::{NoiseReductionSet, ReverbSet};
 use vidcut_project::time::TimeSpec;
 
 use super::effect_browser::GROUPS as EFFECT_GROUPS;
@@ -434,27 +437,48 @@ impl Workspace {
         match add {
             Some(SearchHit::Video(_, kind)) => {
                 if let Some((of, n)) = color_target {
-                    let mut p = of.fields("clip");
-                    p.insert("node".into(), json!(n));
-                    p.insert("kind".into(), json!(kind));
-                    self.send("grade.effect.add", serde_json::Value::Object(p));
+                    let target = match of {
+                        GradeOf::Timeline => GradeTarget {
+                            timeline: true,
+                            ..GradeTarget::default()
+                        },
+                        GradeOf::Clip(clip, layer) => GradeTarget {
+                            clip: Some(ClipRef::Id(clip)),
+                            layer: (layer > 1).then_some(layer),
+                            ..GradeTarget::default()
+                        },
+                        GradeOf::Group(clip, group) => GradeTarget {
+                            clip: Some(ClipRef::Id(clip)),
+                            group: Some(group),
+                            ..GradeTarget::default()
+                        },
+                    };
+                    self.send_request(Request::Color(ColorCommand::GradeEffectAdd {
+                        target,
+                        node: Some(n),
+                        kind,
+                    }));
                 } else if !clips.is_empty() {
-                    self.send("effects.add", json!({ "clips": clips, "kind": kind }));
+                    let clips = OneOrMany::Many(clips.into_iter().map(ClipRef::Id).collect());
+                    self.send_request(Request::Picture(PictureCommand::EffectsAdd { clips, kind }));
                 }
             }
             Some(SearchHit::Generator(_, kind)) => {
-                let mut p = json!({ "kind": kind, "at": at });
-                if gap {
-                    p["gap"] = json!(true);
-                }
-                self.send("generators.add", p);
+                self.send_request(Request::Picture(PictureCommand::GeneratorsAdd(
+                    GeneratorsAdd {
+                        at: Some(TimeSpec::Frames(at)),
+                        gap,
+                        ..GeneratorsAdd::new(kind)
+                    },
+                )));
             }
             Some(SearchHit::Adjustment(_)) => {
-                let mut p = json!({ "at": at });
-                if gap {
-                    p["gap"] = json!(true);
-                }
-                self.send("adjustment.add", p);
+                self.send_request(Request::Edit(EditCommand::AdjustmentAdd {
+                    at: Some(TimeSpec::Frames(at)),
+                    duration: None,
+                    track: None,
+                    gap,
+                }));
             }
             Some(SearchHit::VideoTransition(_, kind)) => {
                 let p = self
@@ -474,21 +498,33 @@ impl Workspace {
                 self.send_asking_request(sheet_id, Request::Edit(EditCommand::EditDissolve(p)));
             }
             Some(SearchHit::BuiltInAudio(_, "reverb")) if !reverb_clips.is_empty() => {
-                self.send(
-                    "clip.set",
-                    json!({ "clips": reverb_clips, "reverb": { "on": true } }),
-                );
+                let mut set = ClipSet::new(OneOrMany::Many(
+                    reverb_clips.into_iter().map(ClipRef::Id).collect(),
+                ));
+                set.reverb = Some(Some(ReverbSet {
+                    on: Some(true),
+                    ..ReverbSet::default()
+                }));
+                self.send_request(Request::Edit(EditCommand::ClipSet(set)));
             }
             Some(SearchHit::BuiltInAudio(_, field)) if !audio_clips.is_empty() => {
-                let mut p = json!({ "clips": audio_clips });
-                p[field] = json!({ "on": true });
-                self.send("clip.set", p);
+                if field == "noise_reduction" {
+                    let mut set = ClipSet::new(OneOrMany::Many(
+                        audio_clips.into_iter().map(ClipRef::Id).collect(),
+                    ));
+                    set.noise_reduction = Some(Some(NoiseReductionSet {
+                        on: Some(true),
+                        ..NoiseReductionSet::default()
+                    }));
+                    self.send_request(Request::Edit(EditCommand::ClipSet(set)));
+                }
             }
             Some(SearchHit::AudioPlugin(_, format, id)) if !audio_clips.is_empty() => {
-                self.send(
-                    "plugins.add",
-                    json!({ "clips": audio_clips, "plugin": id, "format": format }),
-                );
+                let clips = OneOrMany::Many(audio_clips.into_iter().map(ClipRef::Id).collect());
+                self.send_request(Request::Picture(PictureCommand::PluginsAdd(PluginsAdd {
+                    format: Some(format),
+                    ..PluginsAdd::new(clips, id)
+                })));
             }
             _ => {}
         }

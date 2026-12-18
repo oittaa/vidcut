@@ -3,7 +3,8 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
+use vidcut_commands::{MulticamCreate, OneOrMany, Request, TimelineCommand, WindowCommand};
 use vidcut_project::model::{AngleSync, GroupClip, GroupRow, MediaId, Project, SyncGroupId};
 use vidcut_project::tape::visible;
 use vidcut_project::time::format_timecode;
@@ -226,8 +227,16 @@ impl Workspace {
                 return;
             }
         };
-        let params = json!({ "media": media, "sync": AngleSync::Timecode, "full_extents": true });
-        let ask = Ask::send(&self.live, ctx, "multicam.layout", params);
+        let ask = Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Timeline(TimelineCommand::MulticamLayout {
+                media: OneOrMany::Many(media.clone()),
+                sync: AngleSync::Timecode,
+                full_extents: true,
+                group: false,
+            }),
+        );
         let ruler = ruler_start(&p, &media);
         self.show_sync_clips(SyncClips {
             bin,
@@ -267,7 +276,7 @@ impl Workspace {
     fn show_sync_clips(&mut self, window: SyncClips) {
         let solo = self.pool.sync_clips.solo;
         self.pool.close_sync_clips();
-        self.send("player.pause", json!({}));
+        self.send_request(Request::Window(WindowCommand::PlayerPause { viewer: None }));
         self.pool.sync_clips = SyncClips {
             open: true,
             solo,
@@ -420,29 +429,33 @@ impl Workspace {
 
     fn auto_sync(&mut self, ctx: &egui::Context) {
         let s = &self.pool.sync_clips;
-        let params = json!({
-            "media": s.files,
-            "sync": s.sync,
-            "full_extents": true,
-            "group": true,
-        });
-        let ask = Ask::send(&self.live, ctx, "multicam.layout", params);
+        let ask = Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Timeline(TimelineCommand::MulticamLayout {
+                media: OneOrMany::Many(s.files.clone()),
+                sync: s.sync,
+                full_extents: true,
+                group: true,
+            }),
+        );
         self.pool.sync_clips.waiting = Some((Waiting::AutoSync, ask));
     }
 
     fn save_sync(&mut self, ctx: &egui::Context) {
         let s = &self.pool.sync_clips;
-        let (method, params) = match &s.group {
-            Some(group) => ("multicam.set", json!({ "group": group, "rows": s.rows })),
-            None => {
-                let mut params = json!({ "media": s.files, "rows": s.rows });
-                if !s.bin.is_empty() {
-                    params["bin"] = json!(s.bin);
-                }
-                ("multicam.create", params)
-            }
+        let request = match s.group {
+            Some(group) => Request::Timeline(TimelineCommand::MulticamSet {
+                group,
+                rows: s.rows.clone(),
+            }),
+            None => Request::Timeline(TimelineCommand::MulticamCreate(MulticamCreate {
+                bin: (!s.bin.is_empty()).then(|| s.bin.clone()),
+                rows: Some(s.rows.clone()),
+                ..MulticamCreate::new(OneOrMany::Many(s.files.clone()))
+            })),
         };
-        let ask = Ask::send(&self.live, ctx, method, params);
+        let ask = Ask::send_request(&self.live, ctx, request);
         self.pool.sync_clips.waiting = Some((Waiting::Save, ask));
     }
 

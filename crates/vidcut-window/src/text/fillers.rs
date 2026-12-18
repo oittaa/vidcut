@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
 use eframe::egui;
-use serde_json::{Map, Value, json};
+use serde_json::Value;
+use vidcut_commands::{ProjectCommand, ProjectSet, Request};
 use vidcut_project::transcript::{FILLER_LANGUAGES, built_in_fillers, filler_list};
+use vidcut_settings::preferences::{PreferencesPatch, TranscriptsPatch};
 
 use super::speech::language_label;
 use crate::workspace::dim;
@@ -47,16 +49,35 @@ pub(crate) struct Change {
 }
 
 impl Change {
-    pub(crate) fn request(&self) -> (&'static str, Value) {
-        let mut lists = Map::new();
-        lists.insert(self.language.clone(), json!(self.words));
+    pub(crate) fn to_request(&self) -> Request {
+        let mut lists = BTreeMap::new();
+        lists.insert(self.language.clone(), self.words.clone());
         match self.scope {
-            Scope::Project => ("project.set", json!({ "fillers": lists })),
-            Scope::All => (
-                "preferences.set",
-                json!({ "transcripts": { "fillers": lists } }),
-            ),
+            Scope::Project => Request::Project(ProjectCommand::ProjectSet(ProjectSet {
+                fillers: Some(lists),
+                ..ProjectSet::default()
+            })),
+            Scope::All => Request::Project(ProjectCommand::PreferencesSet(PreferencesPatch {
+                transcripts: Some(TranscriptsPatch {
+                    fillers: Some(lists),
+                }),
+                ..PreferencesPatch::default()
+            })),
         }
+    }
+
+    pub(crate) fn request(&self) -> (&'static str, Value) {
+        let method = match self.scope {
+            Scope::Project => "project.set",
+            Scope::All => "preferences.set",
+        };
+        let params = match self.to_request() {
+            Request::Project(ProjectCommand::ProjectSet(set)) => serde_json::to_value(set),
+            Request::Project(ProjectCommand::PreferencesSet(patch)) => serde_json::to_value(patch),
+            _ => unreachable!(),
+        }
+        .unwrap_or_default();
+        (method, params)
     }
 }
 

@@ -8,11 +8,11 @@ use eframe::egui::{
     self, Align, Color32, ColorImage, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind,
     TextStyle, TextureHandle, TextureId, TextureOptions, vec2,
 };
-use serde_json::json;
 use vidcut_base::lru::Uncapped;
-use vidcut_commands::Page;
+use vidcut_commands::{Page, PictureCommand, Request};
 use vidcut_project::letters::Sprite;
 use vidcut_project::model::{Clip, ClipId, Project, SheetKey, Title, TitleAlign, TitleKind};
+use vidcut_project::time::TimeSpec;
 use vidcut_settings::looks::{Look, LookKind, Styled};
 use vidcut_system::threads::{self, Work};
 
@@ -78,25 +78,6 @@ impl Template {
             }
         }
         add
-    }
-
-    pub(crate) fn params(&self) -> serde_json::Value {
-        let mut params = json!({ "text": self.title.text });
-        match &self.look {
-            Some(l) => params["look"] = json!(l),
-            None => {
-                if self.title.kind != TitleKind::Text {
-                    params["kind"] = json!(self.title.kind);
-                }
-                if let Some(a) = self.title.align {
-                    params["align"] = json!(a);
-                }
-                if self.title.style != vidcut_project::model::TitleStyle::default() {
-                    params["style"] = json!(self.title.style);
-                }
-            }
-        }
-        params
     }
 }
 
@@ -420,13 +401,16 @@ impl Workspace {
     }
 
     pub(crate) fn add_title_template(&mut self, ctx: &egui::Context, template: &Template) {
-        let mut params = template.params();
-        params["at"] = json!(self.snap.timeline.position);
+        let mut add = template.titles_add();
+        add.at = Some(TimeSpec::Frames(self.snap.timeline.position));
         if self.desk.page == Page::Edit {
-            params["gap"] = json!(true);
+            add.gap = true;
         }
-        self.inspector
-            .add_title_after(Ask::send(&self.live, ctx, "titles.add", params));
+        self.inspector.add_title_after(Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Picture(PictureCommand::TitlesAdd(add)),
+        ));
     }
 
     pub(crate) fn end_title_hover(&mut self) {
@@ -611,7 +595,10 @@ mod tests {
             look: None,
             tip: "Font".into(),
         };
-        let params = template.params();
-        assert_eq!(params["style"]["font"], json!("Project Mono"));
+        let add = template.titles_add();
+        assert_eq!(
+            add.style.as_ref().and_then(|s| s.font.as_deref()),
+            Some("Project Mono")
+        );
     }
 }

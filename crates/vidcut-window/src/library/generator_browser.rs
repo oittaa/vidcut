@@ -2,8 +2,7 @@ use eframe::egui::{
     self, Align, Color32, ColorImage, Context, Id, Layout, Rect, RichText, Sense, Stroke,
     StrokeKind, TextStyle, TextureHandle, TextureOptions, pos2, vec2,
 };
-use serde_json::json;
-use vidcut_commands::GeneratorSettings;
+use vidcut_commands::{GeneratorSettings, Request, ViewerLoad, WindowCommand};
 use vidcut_project::generators::{Pattern, RGBA_F32, draw};
 use vidcut_project::model::{Generator, GeneratorKind};
 
@@ -171,7 +170,10 @@ impl Workspace {
                 .start_generator_drag(card, default_length(&p), press);
         }
         if let Some(kind) = doubled {
-            self.send("viewer.load", json!({ "generator": kind }));
+            self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                generator: Some(kind),
+                ..ViewerLoad::default()
+            })));
         }
         true
     }

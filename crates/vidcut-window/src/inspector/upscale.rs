@@ -269,11 +269,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn set_upscale(&mut self, sheet_id: &SheetId, media: &[MediaId], mut params: Value) {
-        params["media"] = json!(media);
-        self.send_asking(sheet_id, "media.set", params);
-    }
-
     pub(crate) fn set_upscale_request(
         &mut self,
         sheet_id: &SheetId,

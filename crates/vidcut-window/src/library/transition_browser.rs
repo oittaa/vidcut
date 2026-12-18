@@ -2,13 +2,13 @@ use eframe::egui::{
     self, Align, Layout, Mesh, Painter, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind,
     TextStyle, pos2, vec2,
 };
-use serde_json::json;
-use vidcut_commands::{EditCommand, Request};
-use vidcut_project::model::SheetId;
+use vidcut_commands::{EditCommand, EditDissolve, Request, TrackRef};
 use vidcut_project::model::{
     AudioTransition, Course, EdgeWipe, FadeGain, Motion, PictureTransition, PushPreset,
     SlidePreset, SmoothMode, SmoothProcess, TrackKind,
 };
+use vidcut_project::model::{SheetId, TrackSlot};
+use vidcut_project::time::TimeSpec;
 
 use crate::library::{audio_transition_key, cards_area, favorite_star, transition_key};
 use crate::theme;
@@ -196,15 +196,15 @@ fn paint(painter: &Painter, rect: Rect, kind: &PictureTransition) {
 }
 
 impl Workspace {
-    fn first_audio_track(&self, sheet_id: &SheetId) -> String {
+    fn first_audio_track(&self, sheet_id: &SheetId) -> Option<TrackRef> {
         self.project()
             .and_then(|p| {
                 p.tracks(sheet_id)
                     .iter()
                     .find(|t| t.kind == TrackKind::Audio)
-                    .map(|t| t.place())
+                    .map(|t| TrackRef::Id(t.id))
             })
-            .unwrap_or_else(|| "A1".to_string())
+            .or_else(|| TrackSlot::new(TrackKind::Audio, 1).map(TrackRef::Slot))
     }
 
     pub(crate) fn transitions_panel(&mut self, sheet_id: &SheetId, ui: &mut egui::Ui) {
@@ -316,10 +316,14 @@ impl Workspace {
         }
         if let Some(kind) = added {
             let at = self.snap.timeline.position;
-            self.send_asking(
+            self.send_asking_request(
                 sheet_id,
-                "edit.dissolve",
-                json!({ "at": at, "transition": kind, "sound": false }),
+                Request::Edit(EditCommand::EditDissolve(EditDissolve {
+                    at: Some(TimeSpec::Frames(at)),
+                    transition: kind,
+                    sound: false,
+                    ..EditDissolve::default()
+                })),
             );
         }
         if let Some(params) = to_selected.and_then(|k| self.selected_transition_params(&k)) {
@@ -413,16 +417,14 @@ impl Workspace {
         if let Some(kind) = added {
             let at = self.snap.timeline.position;
             let track = self.first_audio_track(sheet_id);
-            self.send(
-                "edit.dissolve",
-                json!({
-                    "at": at,
-                    "track": track,
-                    "picture": false,
-                    "sound": true,
-                    "audio_transition": kind,
-                }),
-            );
+            self.send_request(Request::Edit(EditCommand::EditDissolve(EditDissolve {
+                at: Some(TimeSpec::Frames(at)),
+                track,
+                picture: false,
+                sound: true,
+                audio_transition: Some(kind),
+                ..EditDissolve::default()
+            })));
         }
         if let Some(params) = to_selected.and_then(|k| self.selected_audio_transition_params(k)) {
             self.send_request(Request::Edit(EditCommand::EditDissolve(params)));

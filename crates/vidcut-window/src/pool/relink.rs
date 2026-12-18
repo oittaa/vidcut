@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
+use vidcut_commands::{MediaCommand, OneOrMany, Request};
 use vidcut_project::model::MediaId;
 
 use super::import;
@@ -60,8 +61,15 @@ impl Workspace {
                 Some(None) => None,
                 Some(Some(folder)) => {
                     self.desk.folders.remember(Kind::Media, &folder);
-                    let params = json!({ "search": [folder] });
-                    let ask = Ask::send(&self.live, ctx, "media.relink", params);
+                    let ask = Ask::send_request(
+                        &self.live,
+                        ctx,
+                        Request::Media(MediaCommand::MediaRelink {
+                            media: None,
+                            path: None,
+                            search: vec![folder.clone()],
+                        }),
+                    );
                     Some(State::Searching(ask, folder))
                 }
             },
@@ -70,8 +78,15 @@ impl Workspace {
                 Some(None) => None,
                 Some(Some(path)) => {
                     self.desk.folders.remember(Kind::Media, &path);
-                    let params = json!({ "media": media, "path": path });
-                    let ask = Ask::send(&self.live, ctx, "media.relink", params);
+                    let ask = Ask::send_request(
+                        &self.live,
+                        ctx,
+                        Request::Media(MediaCommand::MediaRelink {
+                            media: Some(OneOrMany::One(media)),
+                            path: Some(path),
+                            search: Vec::new(),
+                        }),
+                    );
                     Some(State::Searching(ask, PathBuf::new()))
                 }
             },
@@ -191,7 +206,11 @@ impl Workspace {
         });
         if let Some(i) = anyway {
             let (id, _, path, _) = report.different.remove(i);
-            self.send("media.relink", json!({ "media": id, "path": path }));
+            self.send_request(Request::Media(MediaCommand::MediaRelink {
+                media: Some(OneOrMany::One(id)),
+                path: Some(path),
+                search: Vec::new(),
+            }));
         }
         if again {
             self.relink_missing(ctx);

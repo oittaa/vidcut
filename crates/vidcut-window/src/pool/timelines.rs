@@ -1,12 +1,14 @@
 use eframe::egui::{
     self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, vec2,
 };
-use serde_json::{Value, json};
-use vidcut_commands::PoolMode;
+use vidcut_commands::{
+    MediaCommand, OneOrMany, PoolMode, Request, TimelineCommand, TimelineFormat, TimelineNew,
+    TimelineRef, TimelineSet, TimelineSource, ViewerLoad, WindowCommand,
+};
 use vidcut_project::Project;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{MediaId, TimelineId, TimelineSettings, TrackKind};
-use vidcut_project::time::format_timecode;
+use vidcut_project::time::{TimeSpec, format_timecode};
 
 use crate::dialogs::project::Format;
 use crate::number::Number;
@@ -27,11 +29,20 @@ pub(crate) enum Clicked {
 }
 
 impl Clicked {
-    fn source(self) -> Value {
+    fn source(self) -> TimelineSource {
         match self {
-            Clicked::Timeline(id) => json!({ "timeline": id }),
-            Clicked::Compound(id) => json!({ "compound": id }),
-            Clicked::Media(id) => json!({ "media": id }),
+            Clicked::Timeline(id) => TimelineSource {
+                timeline: Some(TimelineRef::Id(id)),
+                ..TimelineSource::default()
+            },
+            Clicked::Compound(id) => TimelineSource {
+                compound: Some(TimelineRef::Id(id)),
+                ..TimelineSource::default()
+            },
+            Clicked::Media(id) => TimelineSource {
+                media: Some(id),
+                ..TimelineSource::default()
+            },
         }
     }
 }
@@ -43,7 +54,7 @@ struct NewTimeline {
     audio: u32,
     use_project: bool,
     format: Format,
-    clips: Vec<Value>,
+    clips: Vec<TimelineSource>,
     use_marks: bool,
 }
 
@@ -101,7 +112,11 @@ impl Workspace {
         self.open_new_timeline_with(sheet_id, Vec::new());
     }
 
-    pub(super) fn open_new_timeline_with(&mut self, sheet_id: &SheetId, clips: Vec<Value>) {
+    pub(super) fn open_new_timeline_with(
+        &mut self,
+        sheet_id: &SheetId,
+        clips: Vec<TimelineSource>,
+    ) {
         let Some(p) = self.project() else { return };
         let own = TimelineSettings::of(&p.settings);
         self.pool.timelines.new = Some(NewTimeline {
@@ -116,7 +131,10 @@ impl Workspace {
         });
     }
 
-    pub(super) fn selected_timeline_sources(&self, clicked: Option<Clicked>) -> Vec<Value> {
+    pub(super) fn selected_timeline_sources(
+        &self,
+        clicked: Option<Clicked>,
+    ) -> Vec<TimelineSource> {
         let Some(p) = self.project() else {
             return Vec::new();
         };
@@ -137,7 +155,7 @@ impl Workspace {
             false => t.name.to_lowercase().contains(&needle),
         }) {
             if self.pool.bins.selected_timelines.contains(&t.id) {
-                out.push(json!({ "timeline": t.id }));
+                out.push(Clicked::Timeline(t.id).source());
             }
         }
         for k in p.pool_compounds().filter(|k| match needle.is_empty() {
@@ -145,7 +163,7 @@ impl Workspace {
             false => k.name.to_lowercase().contains(&needle),
         }) {
             if self.pool.bins.selected_compounds.contains(&k.id) {
-                out.push(json!({ "compound": k.id }));
+                out.push(Clicked::Compound(k.id).source());
             }
         }
         for id in self.snap.pool.media(p) {
@@ -162,7 +180,7 @@ impl Workspace {
                 && m.matte.is_none()
                 && self.snap.selection.media.contains(&m.id)
             {
-                out.push(json!({ "media": m.id }));
+                out.push(Clicked::Media(m.id).source());
             }
         }
         if out.is_empty()
@@ -201,7 +219,10 @@ impl Workspace {
             ui.close();
         }
         if ui.button("Load Timeline to Source Viewer").clicked() {
-            self.send("viewer.load", json!({ "timeline": id }));
+            self.send_request(Request::Window(WindowCommand::ViewerLoad(ViewerLoad {
+                timeline: Some(TimelineRef::Id(id)),
+                ..ViewerLoad::default()
+            })));
             ui.close();
         }
         if ui.button("Open in Timeline with Source Viewer").clicked() {
@@ -222,12 +243,19 @@ impl Workspace {
             .add_enabled(marked, egui::Button::new("Clear In and Out"))
             .clicked()
         {
-            self.send("media.marks.clear", json!({ "timeline": id }));
+            self.send_request(Request::Media(MediaCommand::MediaMarksClear {
+                media: None,
+                compound: None,
+                timeline: Some(TimelineRef::Id(id)),
+                part: None,
+            }));
             ui.close();
         }
         self.link_offline_menu_for(ui, id);
         if ui.button("Duplicate Timeline").clicked() {
-            self.send("timeline.duplicate", json!({ "timeline": id }));
+            self.send_request(Request::Timeline(TimelineCommand::TimelineDuplicate {
+                timeline: Some(TimelineRef::Id(id)),
+            }));
             ui.close();
         }
         if ui.button("Rename…").clicked() {
@@ -527,21 +555,25 @@ impl Workspace {
             });
         });
         if create {
-            let mut params = json!({
-                "name": n.name.trim(),
-                "bin": n.bin,
-                "start_tc": n.format.start(),
-                "video_tracks": n.video,
-                "audio_tracks": n.audio,
-            });
+            let mut new = TimelineNew {
+                name: Some(n.name.trim().to_string()),
+                bin: Some(n.bin),
+                start_tc: n.format.start().and_then(|s| TimeSpec::parse(s).ok()),
+                video_tracks: Some(n.video),
+                audio_tracks: Some(n.audio),
+                ..TimelineNew::default()
+            };
             if !n.clips.is_empty() {
-                params["clips"] = json!(n.clips);
-                params["use_marks"] = json!(n.use_marks);
+                new.clips = Some(n.clips);
+                new.use_marks = Some(n.use_marks);
             }
-            if let Some(own) = n.format.own().filter(|_| !n.use_project) {
-                params["own"] = own;
+            if !n.use_project {
+                new.own = n
+                    .format
+                    .own()
+                    .and_then(|v| serde_json::from_value::<TimelineFormat>(v).ok());
             }
-            self.send("timeline.new", params);
+            self.send_request(Request::Timeline(TimelineCommand::TimelineNew(new)));
         } else if open && !cancel {
             self.pool.timelines.new = Some(n);
         }
@@ -594,18 +626,16 @@ impl Workspace {
                 });
             });
             let changes = changes(&e);
-            let ok = e.format.start().is_some()
-                && e.format.fps().is_some()
-                && changes.as_object().is_some_and(|c| c.len() > 1);
+            let ok = e.format.start().is_some() && e.format.fps().is_some() && changes.is_some();
             dialog::footer(ui, |ui| {
                 if dialog::main_button(ui, "Apply", ok) {
-                    apply = Some(changes);
+                    apply = changes;
                 }
                 cancel = ui.button("Cancel").clicked();
             });
         });
         if let Some(changes) = apply {
-            self.send("timeline.set", changes);
+            self.send_request(Request::Timeline(TimelineCommand::TimelineSet(changes)));
         } else if open && !cancel {
             self.pool.timelines.settings = Some(e);
         }
@@ -629,8 +659,10 @@ impl Workspace {
             });
         });
         if done && !name.trim().is_empty() {
-            let params = json!({ "timeline": id, "name": name.trim() });
-            self.send("timeline.rename", params);
+            self.send_request(Request::Timeline(TimelineCommand::TimelineRename {
+                timeline: TimelineRef::Id(id),
+                name: name.trim().to_string(),
+            }));
         } else if open && !cancel {
             self.pool.timelines.rename = Some((id, name));
         }
@@ -652,34 +684,44 @@ impl Workspace {
             });
         });
         if delete {
-            self.send("timeline.delete", json!({ "timeline": id }));
+            self.send_request(Request::Timeline(TimelineCommand::TimelineDelete {
+                timeline: OneOrMany::One(TimelineRef::Id(id)),
+            }));
         } else if open && !cancel {
             self.pool.timelines.delete = Some(id);
         }
     }
 }
 
-fn changes(e: &EditTimeline) -> Value {
-    let mut set = serde_json::Map::new();
-    set.insert("timeline".into(), json!(e.id));
+fn changes(e: &EditTimeline) -> Option<TimelineSet> {
+    let mut set = TimelineSet {
+        timeline: Some(TimelineRef::Id(e.id)),
+        ..TimelineSet::default()
+    };
+    let mut changed = false;
     let (was_project, was, was_offline) = &e.was;
-    if !e.format.same_start(was) {
-        set.insert("start_tc".into(), json!(e.format.start()));
+    if !e.format.same_start(was)
+        && let Some(start) = e.format.start().and_then(|s| TimeSpec::parse(s).ok())
+    {
+        set.start_tc = Some(start);
+        changed = true;
     }
     if e.use_project != *was_project {
-        set.insert("use_project".into(), json!(e.use_project));
+        set.use_project = Some(e.use_project);
+        changed = true;
     }
-    let own = e.format.own_changes(was);
-    if !e.use_project && own.as_object().is_some_and(|o| !o.is_empty()) {
-        set.insert("own".into(), own);
+    if !e.use_project
+        && let Ok(own) = serde_json::from_value::<TimelineFormat>(e.format.own_changes(was))
+        && own != TimelineFormat::default()
+    {
+        set.own = Some(own);
+        changed = true;
     }
     if e.offline_ref != *was_offline {
-        set.insert(
-            "offline_ref".into(),
-            json!(e.offline_ref.map_or_else(String::new, |id| id.to_string())),
-        );
+        set.offline_ref = Some(e.offline_ref);
+        changed = true;
     }
-    Value::Object(set)
+    changed.then_some(set)
 }
 
 impl crate::pool::PoolUi {
