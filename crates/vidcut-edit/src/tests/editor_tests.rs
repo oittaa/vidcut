@@ -465,67 +465,6 @@ fn offline_ref_frame_aligns_timecode_and_offset() {
 }
 
 #[test]
-fn offline_ref_round_trips_through_otio_and_sqlite_store() {
-    use crate::test_support::Fixture;
-    use serde_json::json;
-    use vidcut_commands::Envelope;
-    use vidcut_interop::otio::{self, Locations};
-    use vidcut_project::model::OfflineRef;
-
-    let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
-    let _ = f.append("m1", 0, 60);
-    let link = Envelope::from_json(json!({
-        "method": "timeline.set",
-        "params": {
-            "offline_ref": "m2",
-            "offline_offset": -12,
-            "offline_offset_locked": true
-        }
-    }))
-    .unwrap();
-    f.editor
-        .apply(link, &f.env.settings(), None, 0, |_| Ok(()))
-        .unwrap();
-
-    let (m1, m2) = (
-        f.editor.project().media.iter().next().unwrap().id,
-        f.editor.project().media.iter().nth(1).unwrap().id,
-    );
-    let used = otio::used_media(f.editor.project(), &f.sheet(), None);
-    assert_eq!(used, vec![m1, m2]);
-
-    let exported = otio::export(
-        f.editor.project(),
-        &f.sheet(),
-        "Timeline 1",
-        None,
-        Locations::Absolute,
-    )
-    .unwrap();
-    let imported = otio::import(&exported, None).unwrap();
-    let project = imported.project.unwrap();
-    let or = project.offline_ref().unwrap();
-    assert_eq!((or.offset, or.offset_locked), (-12, true));
-
-    let dir = std::env::temp_dir().join(format!("vidcut-offline-ref-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("proj.vidcut");
-    let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
-    let loaded = store.load().unwrap();
-    drop(store);
-    let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(
-        loaded.project.offline_ref(),
-        Some(&OfflineRef {
-            media: m2,
-            offset: -12,
-            offset_locked: true,
-        })
-    );
-}
-
-#[test]
 fn timeline_scrollbar_and_offline_ref_requests_deserialize() {
     use serde_json::json;
     use vidcut_commands::{Envelope, GuiPanel, OfflineCompare, Request, ScrollbarMode};

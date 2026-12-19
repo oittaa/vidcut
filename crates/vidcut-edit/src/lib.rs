@@ -11,3 +11,12 @@ pub mod values;
 
 pub use editor::{Editor, History, ProbedMedia};
 pub use settings::EditSettings;
+
+#[cfg(test)]
+extern crate self as vidcut_edit;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "tests/support.rs"]
+mod test_support;
+#[cfg(test)]
+mod tests;

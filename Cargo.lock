@@ -5501,8 +5501,11 @@ dependencies = [
  "tempfile",
  "vidcut-base",
  "vidcut-commands",
+ "vidcut-interop",
+ "vidcut-plan",
  "vidcut-project",
  "vidcut-settings",
+ "vidcut-system",
 ]
 
 [[package]]
@@ -5551,7 +5554,11 @@ dependencies = [
  "sha2",
  "tempfile",
  "vidcut-base",
+ "vidcut-commands",
+ "vidcut-edit",
+ "vidcut-plan",
  "vidcut-project",
+ "vidcut-settings",
  "vidcut-system",
  "zip",
 ]
@@ -5609,7 +5616,11 @@ dependencies = [
  "sha2",
  "tempfile",
  "vidcut-base",
+ "vidcut-commands",
+ "vidcut-edit",
+ "vidcut-interop",
  "vidcut-project",
+ "vidcut-settings",
  "vidcut-system",
 ]
 

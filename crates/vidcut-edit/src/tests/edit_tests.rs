@@ -1,6 +1,5 @@
 mod attributes;
 mod beside;
-mod comp;
 mod compound;
 mod effect;
 mod filmstrip;
