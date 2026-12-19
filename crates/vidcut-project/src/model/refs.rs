@@ -26,10 +26,7 @@ pub enum AnyTrackId {
 
 impl Serialize for AnyTrackId {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Track(id) => id.serialize(s),
-            Self::Subtitle(id) => id.serialize(s),
-        }
+        s.collect_str(self)
     }
 }
 

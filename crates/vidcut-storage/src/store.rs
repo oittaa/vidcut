@@ -12,9 +12,10 @@ use serde_json::{Value, json};
 use crate::history::{self, HistoryDb, compress_bytes, decompress_bytes};
 use vidcut_base::error::{Error, Result};
 use vidcut_base::lru::Lru;
-use vidcut_commands::history::{Added, HistoryMeta, HistoryStore, Moved, WriteSlice};
+use vidcut_commands::history::{
+    Added, HistoryMeta, HistoryStore, Moved, ProjectChange, WriteSlice,
+};
 use vidcut_commands::project_diff::ProjectDiff;
-use vidcut_project::change::Change;
 #[cfg(test)]
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{
@@ -29,7 +30,7 @@ use vidcut_project::shared::SharedVec;
 use vidcut_system::dirs::windows_absolute;
 
 const APP_ID: i32 = 0x5643_5554;
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 const BLOB_MIN_SAMPLES: usize = 16;
 const BLOB_HASHES_KEPT: usize = 512;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -44,7 +45,7 @@ type BlobHashCache = Mutex<Lru<usize, (BlobWeak, String), BLOB_HASHES_KEPT>>;
 const SCHEMA: &str = "\
 PRAGMA page_size = 4096;
 PRAGMA application_id = 1447253332;
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     rev INTEGER NOT NULL,
@@ -127,7 +128,7 @@ CREATE TABLE history_meta (
 );
 CREATE TABLE history_base (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    base_json BLOB
+    base BLOB
 );
 CREATE TABLE history_events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -135,7 +136,7 @@ CREATE TABLE history_events (
     at_pos INTEGER,
     step_id INTEGER,
     label TEXT,
-    step_meta TEXT,
+    step_meta BLOB,
     change_delta BLOB
 );
 CREATE INDEX idx_history_events_kind_at ON history_events (kind, at_pos, seq DESC);
@@ -2326,170 +2327,9 @@ fn relativize_path(path: &mut PathBuf, dir: &Path) {
     }
 }
 
-fn relativize_path_str(s: &mut String, dir: &Path) {
-    let mut path = PathBuf::from(&*s);
-    relativize_path(&mut path, dir);
-    *s = path.to_string_lossy().into_owned();
-}
-
 fn resolve_path(file: &mut PathBuf, dir: &Path) {
     if !absolute_anywhere(file) {
         *file = dir.join(native(file));
-    }
-}
-
-fn resolve_path_str(s: &mut String, dir: &Path) {
-    let mut path = PathBuf::from(&*s);
-    resolve_path(&mut path, dir);
-    *s = path.to_string_lossy().into_owned();
-}
-
-fn map_media_value(v: &mut Value, map: &impl Fn(&mut String)) {
-    let Some(obj) = v.as_object_mut() else {
-        return;
-    };
-    for key in ["path", "input_lut"] {
-        if let Some(Value::String(s)) = obj.get_mut(key) {
-            map(s);
-        }
-    }
-}
-
-fn map_lut_value(v: &mut Value, map: &impl Fn(&mut String)) {
-    if let Some(obj) = v.as_object_mut()
-        && let Some(Value::String(s)) = obj.get_mut("file")
-    {
-        map(s);
-    }
-}
-
-fn map_settings_value(v: &mut Value, map: &impl Fn(&mut String)) {
-    let Some(obj) = v.as_object_mut() else {
-        return;
-    };
-    for key in ["input_lut", "output_lut", "video_monitor_lut"] {
-        if let Some(Value::String(s)) = obj.get_mut(key) {
-            map(s);
-        }
-    }
-    for key in ["color_viewer_lut", "scopes_lut"] {
-        if let Some(lut) = obj.get_mut(key) {
-            map_lut_value(lut, map);
-        }
-    }
-}
-
-fn map_set_str(c: &mut Change, map: &impl Fn(&mut String)) {
-    if let Change::Set { before, after } = c {
-        for slot in [before.as_mut(), after.as_mut()].into_iter().flatten() {
-            if let Value::String(s) = slot {
-                map(s);
-            }
-        }
-    }
-}
-
-fn map_lut_change(c: &mut Change, map: &impl Fn(&mut String)) {
-    match c {
-        Change::Set { before, after } => {
-            for slot in [before.as_mut(), after.as_mut()].into_iter().flatten() {
-                map_lut_value(slot, map);
-            }
-        }
-        Change::Fields(fields) => {
-            if let Some(file) = fields.get_mut("file") {
-                map_set_str(file, map);
-            }
-        }
-        Change::Items(_) => {}
-    }
-}
-
-fn map_settings_change(c: &mut Change, map: &impl Fn(&mut String)) {
-    match c {
-        Change::Set { before, after } => {
-            for slot in [before.as_mut(), after.as_mut()].into_iter().flatten() {
-                map_settings_value(slot, map);
-            }
-        }
-        Change::Fields(fields) => {
-            for key in ["input_lut", "output_lut", "video_monitor_lut"] {
-                if let Some(field) = fields.get_mut(key) {
-                    map_set_str(field, map);
-                }
-            }
-            for key in ["color_viewer_lut", "scopes_lut"] {
-                if let Some(lut) = fields.get_mut(key) {
-                    map_lut_change(lut, map);
-                }
-            }
-        }
-        Change::Items(_) => {}
-    }
-}
-
-fn map_media_change(c: &mut Change, map: &impl Fn(&mut String)) {
-    match c {
-        Change::Set { before, after } => {
-            for slot in [before.as_mut(), after.as_mut()].into_iter().flatten() {
-                map_media_value(slot, map);
-            }
-        }
-        Change::Fields(fields) => {
-            for key in ["path", "input_lut"] {
-                if let Some(field) = fields.get_mut(key) {
-                    map_set_str(field, map);
-                }
-            }
-        }
-        Change::Items(_) => {}
-    }
-}
-
-fn map_media_list_change(c: &mut Change, map: &impl Fn(&mut String)) {
-    match c {
-        Change::Set { before, after } => {
-            for slot in [before.as_mut(), after.as_mut()].into_iter().flatten() {
-                if let Some(items) = slot.as_array_mut() {
-                    for item in items {
-                        map_media_value(item, map);
-                    }
-                }
-            }
-        }
-        Change::Items(items) => {
-            items.map_items(|v| map_media_value(v, map), |c| map_media_change(c, map));
-        }
-        Change::Fields(_) => {}
-    }
-}
-
-fn map_change(change: &mut Change, map: &impl Fn(&mut String)) {
-    match change {
-        Change::Set { before, after } => {
-            for slot in [before.as_mut(), after.as_mut()].into_iter().flatten() {
-                let Some(obj) = slot.as_object_mut() else {
-                    continue;
-                };
-                if let Some(Value::Array(items)) = obj.get_mut("media") {
-                    for item in items {
-                        map_media_value(item, map);
-                    }
-                }
-                if let Some(settings) = obj.get_mut("settings") {
-                    map_settings_value(settings, map);
-                }
-            }
-        }
-        Change::Fields(fields) => {
-            if let Some(media) = fields.get_mut("media") {
-                map_media_list_change(media, map);
-            }
-            if let Some(settings) = fields.get_mut("settings") {
-                map_settings_change(settings, map);
-            }
-        }
-        Change::Items(_) => {}
     }
 }
 
@@ -2500,18 +2340,55 @@ pub(crate) fn relativize_project(project: &mut Project, dir: &Path) {
     }
 }
 
-pub(crate) fn relativize_change(change: &mut Change, dir: &Path) {
-    map_change(change, &|s| relativize_path_str(s, dir));
+pub(crate) fn relativize_change(change: &mut ProjectChange, dir: &Path) {
+    if let Some(settings) = change.settings.as_mut() {
+        relativize_settings(&mut settings.before, dir);
+        relativize_settings(&mut settings.after, dir);
+    }
+    if let Some(media) = change.media.as_mut() {
+        for (_, m) in &mut media.removed {
+            relativize_media(m, dir);
+        }
+        for (_, m) in &mut media.added {
+            relativize_media(m, dir);
+        }
+        for (_, swap) in &mut media.modified {
+            relativize_media(&mut swap.before, dir);
+            relativize_media(&mut swap.after, dir);
+        }
+    }
 }
 
-pub(crate) fn resolve_change(change: &mut Change, dir: &Path) {
-    map_change(change, &|s| resolve_path_str(s, dir));
+pub(crate) fn resolve_change(change: &mut ProjectChange, dir: &Path) {
+    if let Some(settings) = change.settings.as_mut() {
+        resolve_settings(&mut settings.before, dir);
+        resolve_settings(&mut settings.after, dir);
+    }
+    if let Some(media) = change.media.as_mut() {
+        for (_, m) in &mut media.removed {
+            resolve_media(m, dir);
+        }
+        for (_, m) in &mut media.added {
+            resolve_media(m, dir);
+        }
+        for (_, swap) in &mut media.modified {
+            resolve_media(&mut swap.before, dir);
+            resolve_media(&mut swap.after, dir);
+        }
+    }
 }
 
 fn relativize_media(m: &mut Media, dir: &Path) {
     relativize_path(&mut m.path, dir);
     if let Some(lut) = m.input_lut.as_mut() {
         relativize_path(lut, dir);
+    }
+}
+
+fn resolve_media(m: &mut Media, dir: &Path) {
+    resolve_path(&mut m.path, dir);
+    if let Some(lut) = m.input_lut.as_mut() {
+        resolve_path(lut, dir);
     }
 }
 
@@ -2532,16 +2409,7 @@ fn relativize_settings(settings: &mut Settings, dir: &Path) {
     }
 }
 
-pub(crate) fn resolve_paths(project: &mut Project, dir: &Path) {
-    let Project {
-        media, settings, ..
-    } = project;
-    for m in media.iter_mut() {
-        resolve_path(&mut m.path, dir);
-        if let Some(lut) = m.input_lut.as_mut() {
-            resolve_path(lut, dir);
-        }
-    }
+fn resolve_settings(settings: &mut Settings, dir: &Path) {
     if let Some(p) = settings.input_lut.as_mut() {
         resolve_path(p, dir);
     }
@@ -2556,6 +2424,16 @@ pub(crate) fn resolve_paths(project: &mut Project, dir: &Path) {
             resolve_path(path, dir);
         }
     }
+}
+
+pub(crate) fn resolve_paths(project: &mut Project, dir: &Path) {
+    let Project {
+        media, settings, ..
+    } = project;
+    for m in media.iter_mut() {
+        resolve_media(m, dir);
+    }
+    resolve_settings(settings, dir);
 }
 
 fn portable(relative: &Path) -> PathBuf {
@@ -3216,71 +3094,78 @@ mod tests {
 
     #[test]
     fn lut_paths_in_change_relativize_and_resolve_across_folders() {
+        use vidcut_commands::history::{ListChange, Swap};
+        use vidcut_project::model::MonitorLut;
+
         let dir = tempfile::tempdir().unwrap();
         let root = vidcut_system::dirs::canonical(dir.path()).unwrap();
         let a = root.join("a");
         let b = root.join("b");
-        let mut c: Change = serde_json::from_value(json!({
-            "fields": {
-                "settings": {
-                    "fields": {
-                        "input_lut": {"set": {
-                            "was": a.join("luts").join("base.cube").to_string_lossy(),
-                            "is": a.join("luts").join("next.cube").to_string_lossy()
-                        }},
-                        "color_viewer_lut": {"set": {"was": "none", "is": {
-                            "file": a.join("luts").join("view.cube").to_string_lossy()
-                        }}}
-                    }
-                },
-                "media": {
-                    "items": {
-                        "changed": {
-                            "m1": {
-                                "fields": {
-                                    "input_lut": {"set": {
-                                        "is": a.join("luts").join("clip.cube").to_string_lossy()
-                                    }}
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }))
-        .unwrap();
+        let fixture = crate::test_support::Fixture::new(&[(1.0, false)]);
+        let m_before = fixture
+            .editor
+            .project()
+            .media
+            .iter()
+            .next()
+            .unwrap()
+            .clone();
+        let mut m_after = m_before.clone();
+        m_after.input_lut = Some(a.join("luts").join("clip.cube"));
+        let s_before = Settings {
+            input_lut: Some(a.join("luts").join("base.cube")),
+            ..Settings::default()
+        };
+        let s_after = Settings {
+            input_lut: Some(a.join("luts").join("next.cube")),
+            color_viewer_lut: MonitorLut::File(a.join("luts").join("view.cube")),
+            ..Settings::default()
+        };
+        let mut c = ProjectChange {
+            settings: Some(Swap {
+                before: s_before,
+                after: s_after,
+            }),
+            media: Some(ListChange {
+                modified: vec![(
+                    m_before.id,
+                    Swap {
+                        before: m_before,
+                        after: m_after,
+                    },
+                )],
+                ..ListChange::default()
+            }),
+            ..ProjectChange::default()
+        };
         relativize_change(&mut c, &a);
-        let rel = serde_json::to_value(&c).unwrap();
+        let s = c.settings.as_ref().unwrap();
+        let m = &c.media.as_ref().unwrap().modified[0].1;
         assert_eq!(
             (
-                rel["fields"]["settings"]["fields"]["input_lut"]["set"]["was"].as_str(),
-                rel["fields"]["settings"]["fields"]["color_viewer_lut"]["set"]["is"]["file"]
-                    .as_str(),
-                rel["fields"]["media"]["items"]["changed"]["m1"]["fields"]["input_lut"]["set"]
-                    ["is"]
-                    .as_str(),
+                s.before.input_lut.as_deref(),
+                &s.after.color_viewer_lut,
+                m.after.input_lut.as_deref(),
             ),
             (
-                Some("luts/base.cube"),
-                Some("luts/view.cube"),
-                Some("luts/clip.cube"),
+                Some(Path::new("luts/base.cube")),
+                &MonitorLut::File(PathBuf::from("luts/view.cube")),
+                Some(Path::new("luts/clip.cube")),
             )
         );
         resolve_change(&mut c, &b);
-        let res = serde_json::to_value(&c).unwrap();
+        let s = c.settings.as_ref().unwrap();
+        let m = &c.media.as_ref().unwrap().modified[0].1;
         assert_eq!(
             (
-                res["fields"]["settings"]["fields"]["input_lut"]["set"]["was"].as_str(),
-                res["fields"]["settings"]["fields"]["color_viewer_lut"]["set"]["is"]["file"]
-                    .as_str(),
-                res["fields"]["media"]["items"]["changed"]["m1"]["fields"]["input_lut"]["set"]
-                    ["is"]
-                    .as_str(),
+                s.before.input_lut.as_deref(),
+                &s.after.color_viewer_lut,
+                m.after.input_lut.as_deref(),
             ),
             (
-                Some(b.join("luts").join("base.cube").to_string_lossy().as_ref()),
-                Some(b.join("luts").join("view.cube").to_string_lossy().as_ref()),
-                Some(b.join("luts").join("clip.cube").to_string_lossy().as_ref()),
+                Some(b.join("luts").join("base.cube").as_path()),
+                &MonitorLut::File(b.join("luts").join("view.cube")),
+                Some(b.join("luts").join("clip.cube").as_path()),
             )
         );
     }

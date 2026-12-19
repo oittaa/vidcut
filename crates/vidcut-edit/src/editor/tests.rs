@@ -1,6 +1,7 @@
-use super::{moved_only, over, project_change, to_json, undo_step};
+use super::{ProjectChange, over, same_content};
 
-use vidcut_project::model::{Marker, NextIds};
+use vidcut_commands::history::MarkerEdit;
+use vidcut_project::model::Marker;
 
 #[test]
 fn past_the_limit_all_but_90_percent_of_it_go() {
@@ -9,20 +10,35 @@ fn past_the_limit_all_but_90_percent_of_it_go() {
 
 #[test]
 fn a_marker_that_only_moved_changes_only_its_time() {
-    let id = NextIds::first().alloc_marker();
-    let marker = |at| Marker {
+    use vidcut_project::model::{Project, Settings};
+
+    let mut base = Project::new(Settings::default());
+    let tl = base.new_timeline("T1".into(), String::new());
+    base.add_timeline(tl);
+    let id = base.alloc_marker_id();
+    let sheet = base.open_sheet();
+    base.markers_mut(&sheet).push(Marker {
         id,
-        at,
+        at: 10,
         duration: 1,
         name: "a".into(),
         color: "blue".into(),
         note: String::new(),
         keywords: Vec::new(),
-    };
-    let change = moved_only(&mut marker(10), &mut marker(25), |k| &mut k.at, "at");
+    });
+    let mut edited = base.clone();
+    edited.markers_mut(&sheet)[0].at = 25;
+    let diff = vidcut_commands::project_diff::compare(&base, &edited);
+    let change = ProjectChange::from_diff(&base, &edited, &diff).unwrap();
+    let tl_change = &change.timelines.as_ref().unwrap().modified[0].1;
+    let markers = tl_change.markers.as_ref().unwrap();
+    assert_eq!(markers.modified.len(), 1);
     assert_eq!(
-        serde_json::to_value(change).unwrap(),
-        serde_json::json!({"fields": {"at": {"set": {"was": 10, "is": 25}}}})
+        markers.modified[0].1,
+        MarkerEdit::At(vidcut_commands::history::Swap {
+            before: 10,
+            after: 25,
+        })
     );
 }
 
@@ -81,20 +97,19 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
     });
     edited.stills[0].label = "warm".into();
 
-    let actual = project_change(&mut base, &mut edited).unwrap();
-    let val = serde_json::to_value(&actual).unwrap();
-    assert_eq!(
-        val["fields"]["stills"]["items"]["changed"]["s1"]["fields"]["label"],
-        serde_json::json!({"set": {"was": "look", "is": "warm"}})
-    );
-    assert!(val["fields"].get("shared_nodes").is_none());
-    assert!(val["fields"].get("color_groups").is_none());
+    let diff = vidcut_commands::project_diff::compare(&base, &edited);
+    let actual = ProjectChange::from_diff(&base, &edited, &diff).unwrap();
+    let still_swap = &actual.stills.as_ref().unwrap().modified[0].1;
+    assert_eq!(still_swap.before.label, "look");
+    assert_eq!(still_swap.after.label, "warm");
+    assert!(actual.shared_nodes.is_none());
+    assert!(actual.color_groups.is_none());
 
     let mut round_trip = edited.clone();
-    undo_step(&mut round_trip, &actual, false).unwrap();
-    assert_eq!(to_json(&round_trip), to_json(&base));
-    undo_step(&mut round_trip, &actual, true).unwrap();
-    assert_eq!(to_json(&round_trip), to_json(&edited));
+    actual.apply(&mut round_trip, false).unwrap();
+    assert!(same_content(&round_trip, &base));
+    actual.apply(&mut round_trip, true).unwrap();
+    assert!(same_content(&round_trip, &edited));
 }
 
 #[test]
@@ -152,7 +167,6 @@ fn project_set_applies_plain_options() {
 
 #[test]
 fn grade_link_made_only_edit_produces_change_and_round_trips() {
-    use super::changed;
     use vidcut_project::model::{Grade, GradeLink, Project, Settings};
 
     let mut before = Project::new(Settings::default());
@@ -171,19 +185,18 @@ fn grade_link_made_only_edit_produces_change_and_round_trips() {
         ..GradeLink::picture(1)
     });
 
-    let diff = changed(&mut before, &mut after).unwrap();
-    let val = serde_json::to_value(&diff).unwrap();
-    assert_eq!(
-        val["fields"]["timelines"]["items"]["changed"]["t1"]["fields"]["grade"]["fields"]["output"]
-            ["fields"]["made"],
-        serde_json::json!({"set": {"was": 1, "is": 2}})
-    );
+    let p_diff = vidcut_commands::project_diff::compare(&before, &after);
+    let diff = ProjectChange::from_diff(&before, &after, &p_diff).unwrap();
+    let tl_change = &diff.timelines.as_ref().unwrap().modified[0].1;
+    let grade = tl_change.grade.as_ref().unwrap();
+    assert_eq!(grade.before.as_ref().unwrap().output.unwrap().made, 1);
+    assert_eq!(grade.after.as_ref().unwrap().output.unwrap().made, 2);
 
     let mut round_trip = after.clone();
-    undo_step(&mut round_trip, &diff, false).unwrap();
-    assert_eq!(to_json(&round_trip), to_json(&before));
-    undo_step(&mut round_trip, &diff, true).unwrap();
-    assert_eq!(to_json(&round_trip), to_json(&after));
+    diff.apply(&mut round_trip, false).unwrap();
+    assert!(same_content(&round_trip, &before));
+    diff.apply(&mut round_trip, true).unwrap();
+    assert!(same_content(&round_trip, &after));
 }
 
 #[test]

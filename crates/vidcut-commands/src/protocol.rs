@@ -1500,3 +1500,20 @@ impl Response {
         })
     }
 }
+
+impl crate::steps::Call {
+    pub fn to_json_parts(&self) -> (String, serde_json::Value) {
+        let Ok(serde_json::Value::Object(mut m)) = serde_json::to_value(&self.0) else {
+            return (self.0.method(), serde_json::Value::Null);
+        };
+        let method = m
+            .remove("method")
+            .and_then(|v| match v {
+                serde_json::Value::String(s) => Some(s),
+                _ => None,
+            })
+            .unwrap_or_else(|| self.0.method());
+        let params = m.remove("params").unwrap_or(serde_json::Value::Null);
+        (method, params)
+    }
+}

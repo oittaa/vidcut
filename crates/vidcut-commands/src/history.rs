@@ -1,22 +1,76 @@
-mod delta;
-mod diff;
+mod change;
 
 use std::sync::Mutex;
 
-use vidcut_base::error::Result;
+use vidcut_base::error::{Error, Result};
 use vidcut_base::lru::ByBytes;
-use vidcut_project::change::Change;
-use vidcut_project::model::PowerGradesDelta;
+use vidcut_project::model::{PowerGradesDelta, Project};
 use vidcut_project::shared::Shared;
 
-use crate::project_diff::ProjectDiff;
 use crate::steps::{Branch, Mark, Node, Step, Steps, Tree};
-use vidcut_project::model::Project;
 
-pub use delta::Delta;
-pub use diff::{
-    Chain, changed, climb, climb_with_pg, moved_only, project_change, shift, to_json, undo_step,
+pub use change::{
+    ClipChange, CompoundChange, CompoundMeta, CueEdit, DraftChange, LayersChange, ListChange,
+    MarkerEdit, ProjectChange, RenderJobChange, ShiftRun, SubtitleTrackChange, SubtitleTrackMeta,
+    Swap, TimelineChange, TimelineMeta, TrackChange, TrackHead, TracksChange, same_content,
 };
+
+pub type Chain = Vec<(usize, Vec<Shared<Entry>>)>;
+
+pub fn shift<T>(n: u32, from: &mut Vec<T>, to: &mut Vec<T>) {
+    for _ in 0..n {
+        let Some(e) = from.pop() else { return };
+        to.push(e);
+    }
+}
+
+pub fn climb(
+    chain: &[(usize, Vec<Shared<Entry>>)],
+    project: &mut Project,
+    last: usize,
+    moved: &mut Vec<Moved>,
+) -> Result<usize> {
+    climb_with_pg(chain, project, last, moved, None)
+}
+
+pub fn climb_with_pg(
+    chain: &[(usize, Vec<Shared<Entry>>)],
+    project: &mut Project,
+    last: usize,
+    moved: &mut Vec<Moved>,
+    mut pg_ops: Option<&mut Vec<(PowerGradesDelta, bool)>>,
+) -> Result<usize> {
+    let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
+    let mut at = chain.first().map_or(0, |c| c.0);
+    let mut placed: &[Shared<Entry>] = &[];
+    for (k, (inner, entries)) in chain.iter().enumerate() {
+        if k > 0 {
+            for e in placed[*inner..].iter().rev() {
+                e.change.apply(project, false).map_err(fits)?;
+                if let (Some(pg), Some(dst)) = (&e.powergrades, pg_ops.as_deref_mut()) {
+                    dst.push(((**pg).clone(), false));
+                }
+            }
+            if placed.len() > *inner {
+                moved.push(Moved::Undo((placed.len() - inner) as u32));
+            }
+            at += inner;
+        }
+        let take = match k + 1 == chain.len() {
+            true => last.min(entries.len()),
+            false => entries.len(),
+        };
+        for e in &entries[..take] {
+            e.change.apply(project, true).map_err(fits)?;
+            if let (Some(pg), Some(dst)) = (&e.powergrades, pg_ops.as_deref_mut()) {
+                dst.push(((**pg).clone(), true));
+            }
+        }
+        moved.extend(entries[..take].iter().cloned().map(Moved::Step));
+        placed = &entries[..take];
+    }
+    Ok(at + placed.len())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryMeta {
@@ -49,17 +103,17 @@ pub trait HistoryStore: Send + Sync {
 pub struct Entry {
     #[serde(flatten)]
     pub step: Shared<Step>,
-    pub change: Delta,
+    pub change: ProjectChange,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub powergrades: Option<Box<PowerGradesDelta>>,
 }
 
 impl Entry {
     #[doc(hidden)]
-    pub fn new(label: impl Into<String>, change: Change) -> Self {
+    pub fn new(label: impl Into<String>, change: ProjectChange) -> Self {
         Self {
             step: Step::labeled(label).into(),
-            change: change.into(),
+            change,
             powergrades: None,
         }
     }
@@ -131,7 +185,7 @@ impl Moved {
 #[derive(Debug, Clone)]
 pub struct WriteSlice {
     pub project: Project,
-    pub diff: Option<ProjectDiff>,
+    pub diff: Option<crate::project_diff::ProjectDiff>,
     pub moves: Vec<Moved>,
     pub generation: u64,
 }

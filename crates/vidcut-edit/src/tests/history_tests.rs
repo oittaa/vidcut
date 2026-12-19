@@ -295,12 +295,17 @@ fn editing_a_cue_records_an_item_delta() {
         "subtitles.set",
         json!({"cue": "q1", "text": "Updated"}),
     ));
-    let val = serde_json::to_value(&f.editor.history_view(1).unwrap().0[0].change).unwrap();
-    assert_eq!(
-        val["fields"]["timelines"]["items"]["changed"]["t1"]["fields"]["subtitles"]["items"]["changed"]
-            ["st1"]["fields"]["cues"]["items"]["changed"]["q1"]["fields"]["text"],
-        json!({"set": {"was": "Hello", "is": "Updated"}})
-    );
+    let change = &f.editor.history_view(1).unwrap().0[0].change;
+    let tl_change = &change.timelines.as_ref().unwrap().modified[0].1;
+    let sub_change = &tl_change.subtitles.as_ref().unwrap().modified[0].1;
+    let cue_edit = &sub_change.cues.as_ref().unwrap().modified[0].1;
+    match cue_edit {
+        vidcut_commands::history::CueEdit::Full(swap) => {
+            assert_eq!(swap.before.text, "Hello");
+            assert_eq!(swap.after.text, "Updated");
+        }
+        other => panic!("expected full cue edit, got {other:?}"),
+    }
 }
 
 #[test]

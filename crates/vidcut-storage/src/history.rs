@@ -7,12 +7,11 @@ use flate2::Compression;
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::Value;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::history::{
     Added, Chain, Entries, Entry, EntryCache, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History,
-    HistoryMeta, HistoryStore, Moved,
+    HistoryMeta, HistoryStore, Moved, ProjectChange,
 };
 use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
 use vidcut_project::model::Project;
@@ -49,7 +48,11 @@ fn db_err(path: &Path, e: rusqlite::Error) -> Error {
     Error::internal(format!("{}: {e}", path.display()))
 }
 
-fn json_err(e: serde_json::Error) -> Error {
+fn mp_enc_err(e: rmp_serde::encode::Error) -> Error {
+    Error::internal(e.to_string())
+}
+
+fn mp_dec_err(e: rmp_serde::decode::Error) -> Error {
     Error::internal(e.to_string())
 }
 
@@ -137,7 +140,7 @@ impl HistoryDb {
     }
 
     pub(crate) fn init_meta_in(tx: &Connection, base: &Project) -> Result<()> {
-        let raw = serde_json::to_vec(base).map_err(json_err)?;
+        let raw = rmp_serde::to_vec_named(base).map_err(mp_enc_err)?;
         let blob = compress_bytes(&raw)?;
         tx.execute(
             "INSERT OR REPLACE INTO history_meta \
@@ -147,7 +150,7 @@ impl HistoryDb {
         )
         .map_err(|e| Error::internal(e.to_string()))?;
         tx.execute(
-            "INSERT OR REPLACE INTO history_base (id, base_json) VALUES (1, ?1)",
+            "INSERT OR REPLACE INTO history_base (id, base) VALUES (1, ?1)",
             params![blob],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
@@ -205,17 +208,17 @@ impl HistoryDb {
                         if e.step.id.is_none() {
                             e.step.id = Some(id);
                         }
-                        let mut rel_change = e.change.json().into_owned();
+                        let mut rel_change = e.change.clone();
                         crate::store::relativize_change(&mut rel_change, dir);
-                        let step_json = serde_json::to_string(&e.step).map_err(json_err)?;
+                        let step_raw = rmp_serde::to_vec_named(&e.step).map_err(mp_enc_err)?;
                         let (change_blob, delta_len) = encode_delta(&rel_change, &e.powergrades)?;
-                        let bytes = step_json.len() + e.change.bytes(delta_len);
+                        let bytes = step_raw.len() + delta_len;
                         stmt.execute(params![
                             KIND_STEP,
                             t.undo as i64,
                             e.step.id.map(|id| id as i64),
                             &e.step.label,
-                            step_json,
+                            step_raw,
                             change_blob
                         ])
                         .map_err(|err| Error::internal(err.to_string()))?;
@@ -231,7 +234,7 @@ impl HistoryDb {
                             n as i64,
                             Option::<i64>::None,
                             Option::<String>::None,
-                            Option::<String>::None,
+                            Option::<Vec<u8>>::None,
                             Option::<Vec<u8>>::None
                         ])
                         .map_err(|err| Error::internal(err.to_string()))?;
@@ -245,19 +248,19 @@ impl HistoryDb {
                             n as i64,
                             Option::<i64>::None,
                             Option::<String>::None,
-                            Option::<String>::None,
+                            Option::<Vec<u8>>::None,
                             Option::<Vec<u8>>::None
                         ])
                         .map_err(|err| Error::internal(err.to_string()))?;
                     }
                     Moved::Mark(m) => {
-                        let mark_json = serde_json::to_string(m).map_err(json_err)?;
+                        let mark_raw = rmp_serde::to_vec_named(m).map_err(mp_enc_err)?;
                         stmt.execute(params![
                             KIND_MARK,
                             Option::<i64>::None,
                             m.step as i64,
                             Option::<String>::None,
-                            mark_json,
+                            mark_raw,
                             Option::<Vec<u8>>::None
                         ])
                         .map_err(|err| Error::internal(err.to_string()))?;
@@ -268,7 +271,7 @@ impl HistoryDb {
                             Option::<i64>::None,
                             *id as i64,
                             Option::<String>::None,
-                            Option::<String>::None,
+                            Option::<Vec<u8>>::None,
                             Option::<Vec<u8>>::None
                         ])
                         .map_err(|err| Error::internal(err.to_string()))?;
@@ -288,7 +291,7 @@ impl HistoryDb {
 
     pub(crate) fn write_whole_in(
         tx: &Connection,
-        base: &Value,
+        base: &Project,
         history: &History,
         generation: u64,
         next_override: Option<u64>,
@@ -325,25 +328,25 @@ impl HistoryDb {
                     history.redo.len() as i64,
                     Option::<i64>::None,
                     Option::<String>::None,
-                    Option::<String>::None,
+                    Option::<Vec<u8>>::None,
                     Option::<Vec<u8>>::None
                 ])
                 .map_err(|e| Error::internal(e.to_string()))?;
             }
             for m in &history.marks {
-                let mark_json = serde_json::to_string(m).map_err(json_err)?;
+                let mark_raw = rmp_serde::to_vec_named(m).map_err(mp_enc_err)?;
                 stmt.execute(params![
                     KIND_MARK,
                     Option::<i64>::None,
                     m.step as i64,
                     Option::<String>::None,
-                    mark_json,
+                    mark_raw,
                     Option::<Vec<u8>>::None
                 ])
                 .map_err(|e| Error::internal(e.to_string()))?;
             }
         }
-        let base_raw = serde_json::to_vec(base).map_err(json_err)?;
+        let base_raw = rmp_serde::to_vec_named(base).map_err(mp_enc_err)?;
         let base_blob = compress_bytes(&base_raw)?;
         let meta = HistoryMeta {
             undo: history.undo.len(),
@@ -367,7 +370,7 @@ impl HistoryDb {
         )
         .map_err(|e| Error::internal(e.to_string()))?;
         tx.execute(
-            "INSERT OR REPLACE INTO history_base (id, base_json) VALUES (1, ?1)",
+            "INSERT OR REPLACE INTO history_base (id, base) VALUES (1, ?1)",
             params![base_blob],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
@@ -498,21 +501,21 @@ impl HistoryDb {
                 let kind: i64 = r.get(0).map_err(|e| db_err(&self.path, e))?;
                 let at_pos: Option<usize> = r.get(1).map_err(|e| db_err(&self.path, e))?;
                 let step_id: Option<u64> = r.get(2).map_err(|e| db_err(&self.path, e))?;
-                let step_meta: Option<String> = r.get(3).map_err(|e| db_err(&self.path, e))?;
+                let step_meta: Option<Vec<u8>> = r.get(3).map_err(|e| db_err(&self.path, e))?;
                 match kind {
                     KIND_STEP => {
                         let at = place(at_pos)?;
-                        let json = step_meta
+                        let raw = step_meta
                             .ok_or_else(|| Error::internal("missing step metadata in history"))?;
-                        let step: Step = serde_json::from_str(&json).map_err(json_err)?;
+                        let step: Step = rmp_serde::from_slice(&raw).map_err(mp_dec_err)?;
                         steps.place_at(at, step.into());
                     }
                     KIND_UNDO => steps.back(place(at_pos)?),
                     KIND_REDO => steps.forward(place(at_pos)?),
                     KIND_MARK => {
-                        let json = step_meta
+                        let raw = step_meta
                             .ok_or_else(|| Error::internal("missing mark metadata in history"))?;
-                        let mark: Mark = serde_json::from_str(&json).map_err(json_err)?;
+                        let mark: Mark = rmp_serde::from_slice(&raw).map_err(mp_dec_err)?;
                         steps.mark(mark);
                     }
                     KIND_UNMARK => steps.unmark(unmarked(step_id)?),
@@ -523,19 +526,19 @@ impl HistoryDb {
         })
     }
 
-    pub(crate) fn read_all_in(conn: &Connection) -> Result<(Value, History, i64)> {
+    pub(crate) fn read_all_in(conn: &Connection) -> Result<(Project, History, i64)> {
         let (base, tree, max_seq) = Self::tree_in(conn)?;
         Ok((base, History::of(tree), max_seq))
     }
 
-    fn tree_in(conn: &Connection) -> Result<(Value, Tree<Shared<Entry>>, i64)> {
+    fn tree_in(conn: &Connection) -> Result<(Project, Tree<Shared<Entry>>, i64)> {
         let base_blob: Vec<u8> = conn
-            .query_row("SELECT base_json FROM history_base WHERE id = 1", [], |r| {
+            .query_row("SELECT base FROM history_base WHERE id = 1", [], |r| {
                 r.get(0)
             })
             .map_err(|_| Error::internal("no first project"))?;
         let base_raw = decompress_bytes(&base_blob)?;
-        let base: Value = serde_json::from_slice(&base_raw).map_err(json_err)?;
+        let base: Project = rmp_serde::from_slice(&base_raw).map_err(mp_dec_err)?;
         let mut tree: Tree<Shared<Entry>> = Tree::default();
         let mut max_seq = 0i64;
         let mut stmt = conn
@@ -550,7 +553,8 @@ impl HistoryDb {
             let kind: i64 = r.get(1).map_err(|e| Error::internal(e.to_string()))?;
             let at_pos: Option<usize> = r.get(2).map_err(|e| Error::internal(e.to_string()))?;
             let step_id: Option<u64> = r.get(3).map_err(|e| Error::internal(e.to_string()))?;
-            let step_meta: Option<String> = r.get(4).map_err(|e| Error::internal(e.to_string()))?;
+            let step_meta: Option<Vec<u8>> =
+                r.get(4).map_err(|e| Error::internal(e.to_string()))?;
             let change_delta: Option<Vec<u8>> =
                 r.get(5).map_err(|e| Error::internal(e.to_string()))?;
             match kind {
@@ -561,9 +565,9 @@ impl HistoryDb {
                 KIND_UNDO => tree.back(place(at_pos)?),
                 KIND_REDO => tree.forward(place(at_pos)?),
                 KIND_MARK => {
-                    let json = step_meta
+                    let raw = step_meta
                         .ok_or_else(|| Error::internal("missing mark metadata in history"))?;
-                    let mark: Mark = serde_json::from_str(&json).map_err(json_err)?;
+                    let mark: Mark = rmp_serde::from_slice(&raw).map_err(mp_dec_err)?;
                     tree.mark(mark);
                 }
                 KIND_UNMARK => tree.unmark(unmarked(step_id)?),
@@ -574,11 +578,10 @@ impl HistoryDb {
     }
 
     pub(crate) fn last_saved_in(conn: &Connection, dir: &Path) -> Option<Project> {
-        let (mut json, h, _) = Self::read_all_in(conn).ok()?;
+        let (mut project, h, _) = Self::read_all_in(conn).ok()?;
         for e in &h.undo {
-            e.change.json().apply(&mut json, true).ok()?;
+            e.change.apply(&mut project, true).ok()?;
         }
-        let mut project: Project = serde_json::from_value(json).ok()?;
         crate::store::resolve_paths(&mut project, dir);
         Some(project)
     }
@@ -594,9 +597,9 @@ impl HistoryDb {
             let dir = self.dir();
             for (_, entries) in chain {
                 for e in entries {
-                    if let Some(change) = e.change.json_mut() {
-                        crate::store::resolve_change(change, dir);
-                    }
+                    let mut entry = (**e).clone();
+                    crate::store::resolve_change(&mut entry.change, dir);
+                    *e = Shared::new(entry);
                 }
             }
         }
@@ -628,7 +631,7 @@ impl HistoryDb {
         let (meta, mut base, mut h, snap_max_seq) = self.read(|conn| {
             let meta = Self::read_meta_in(conn)?;
             if meta.external_dirty || meta.steps <= limit {
-                return Ok((meta, Value::Null, History::default(), 0));
+                return Ok((meta, Project::default(), History::default(), 0));
             }
             let (base, h, max_seq) = Self::read_all_in(conn)?;
             Ok((meta, base, h, max_seq))
@@ -643,8 +646,7 @@ impl HistoryDb {
         let reserve = h.branches.iter().map(size).sum::<usize>().min(limit / 10);
         let gone = h.undo.len().saturating_sub(keep - reserve);
         for e in h.undo.drain(..gone) {
-            let change = e.change.json();
-            change.apply(&mut base, true).map_err(Error::internal)?;
+            e.change.apply(&mut base, true).map_err(Error::internal)?;
         }
         h.branches.retain(|b| b.after >= gone);
         for b in &mut h.branches {
@@ -687,7 +689,7 @@ impl HistoryDb {
                 Option<usize>,
                 Option<i64>,
                 Option<String>,
-                Option<String>,
+                Option<Vec<u8>>,
                 Option<Vec<u8>>,
             );
             let more: Vec<RawEventRow> = {
@@ -807,20 +809,18 @@ fn unmarked(step_id: Option<u64>) -> Result<u64> {
 
 #[derive(serde::Deserialize)]
 struct StoredDelta {
-    #[serde(flatten)]
-    change: vidcut_project::change::Change,
+    change: ProjectChange,
     #[serde(default)]
     powergrades: Option<Box<vidcut_project::model::PowerGradesDelta>>,
 }
 
 fn encode_delta(
-    change: &vidcut_project::change::Change,
+    change: &ProjectChange,
     powergrades: &Option<Box<vidcut_project::model::PowerGradesDelta>>,
 ) -> Result<(Vec<u8>, usize)> {
     #[derive(serde::Serialize)]
     struct Delta<'a> {
-        #[serde(flatten)]
-        change: &'a vidcut_project::change::Change,
+        change: &'a ProjectChange,
         #[serde(skip_serializing_if = "Option::is_none")]
         powergrades: &'a Option<Box<vidcut_project::model::PowerGradesDelta>>,
     }
@@ -828,25 +828,28 @@ fn encode_delta(
         change,
         powergrades,
     };
-    let raw = serde_json::to_vec(&delta).map_err(json_err)?;
+    let raw = rmp_serde::to_vec_named(&delta).map_err(mp_enc_err)?;
     let len = raw.len();
     Ok((compress_bytes(&raw)?, len))
 }
 
-fn parse_entry(step_meta: Option<String>, change_delta: Option<Vec<u8>>) -> Result<(Entry, usize)> {
-    let json = step_meta.ok_or_else(|| Error::internal("missing step metadata in history"))?;
-    let step: Step = serde_json::from_str(&json).map_err(json_err)?;
+fn parse_entry(
+    step_meta: Option<Vec<u8>>,
+    change_delta: Option<Vec<u8>>,
+) -> Result<(Entry, usize)> {
+    let step_raw = step_meta.ok_or_else(|| Error::internal("missing step metadata in history"))?;
+    let step: Step = rmp_serde::from_slice(&step_raw).map_err(mp_dec_err)?;
     let delta_blob =
         change_delta.ok_or_else(|| Error::internal("missing step delta in history"))?;
     let delta_raw = decompress_bytes(&delta_blob)?;
-    let delta: StoredDelta = serde_json::from_slice(&delta_raw).map_err(json_err)?;
+    let delta: StoredDelta = rmp_serde::from_slice(&delta_raw).map_err(mp_dec_err)?;
     Ok((
         Entry {
             step: step.into(),
-            change: delta.change.into(),
+            change: delta.change,
             powergrades: delta.powergrades,
         },
-        json.len() + delta_raw.len(),
+        step_raw.len() + delta_raw.len(),
     ))
 }
 
@@ -866,7 +869,7 @@ fn read_entry_cached(
     {
         return Ok(hit.clone());
     }
-    let (step_meta, change_delta): (Option<String>, Option<Vec<u8>>) = conn
+    let (step_meta, change_delta): (Option<Vec<u8>>, Option<Vec<u8>>) = conn
         .query_row(
             "SELECT step_meta, change_delta FROM history_events WHERE seq = ?1",
             params![seq],
@@ -874,9 +877,7 @@ fn read_entry_cached(
         )
         .map_err(|e| db_err(path, e))?;
     let (mut entry, bytes) = parse_entry(step_meta, change_delta)?;
-    if let Some(change) = entry.change.json_mut() {
-        crate::store::resolve_change(change, dir);
-    }
+    crate::store::resolve_change(&mut entry.change, dir);
     let entry = Shared::new(entry);
     if let Some(c) = cache {
         let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
@@ -906,14 +907,14 @@ fn emit_steps(
                 *next += 1;
             }
             *total += 1;
-            let step_json = serde_json::to_string(&e.step).map_err(json_err)?;
-            let (change_blob, _) = encode_delta(&e.change.json(), &e.powergrades)?;
+            let step_raw = rmp_serde::to_vec_named(&e.step).map_err(mp_enc_err)?;
+            let (change_blob, _) = encode_delta(&e.change, &e.powergrades)?;
             stmt.execute(params![
                 KIND_STEP,
                 (offset + i + 1) as i64,
                 e.step.id.map(|id| id as i64),
                 e.step.label,
-                step_json,
+                step_raw,
                 change_blob,
             ])
             .map_err(|err| Error::internal(err.to_string()))?;
@@ -951,17 +952,28 @@ fn biggest<T: Node>(steps: &[T], branches: &[Branch<T>]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
     use crate::store::Store;
-    use vidcut_project::change::Change;
     use vidcut_project::model::Settings;
 
+    fn project_n(k: i64) -> Project {
+        let mut p = Project::new(Settings {
+            auto_format: false,
+            ..Settings::default()
+        });
+        if k > 0 {
+            p.bins = vec![format!("b{k}")];
+        }
+        p
+    }
+
     fn step(k: i64) -> Entry {
+        let before = project_n(k - 1);
+        let after = project_n(k);
+        let diff = vidcut_commands::project_diff::compare(&before, &after);
         Entry::new(
             format!("step {k}"),
-            Change::between(&json!({"n": k - 1}), &json!({"n": k})).unwrap(),
+            ProjectChange::from_diff(&before, &after, &diff).unwrap_or_default(),
         )
     }
 
@@ -974,10 +986,7 @@ mod tests {
 
     fn history(dir: &Path, n: i64) -> HistoryDb {
         let path = dir.join("p.vidcut");
-        let project = Project::new(Settings {
-            auto_format: false,
-            ..Settings::default()
-        });
+        let project = project_n(0);
         Store::create(&path, &project).unwrap();
         let db = HistoryDb::new(path);
         let h = History {
@@ -986,7 +995,7 @@ mod tests {
         };
         db.with_conn_mut(|conn| {
             let tx = conn.transaction().unwrap();
-            HistoryDb::write_whole_in(&tx, &json!({"n": 0}), &h, 1, None, true).unwrap();
+            HistoryDb::write_whole_in(&tx, &project, &h, 1, None, true).unwrap();
             tx.commit().unwrap();
             Ok(())
         })
@@ -996,10 +1005,7 @@ mod tests {
 
     fn old_history(dir: &Path, n: i64) -> HistoryDb {
         let path = dir.join("p.vidcut");
-        let project = Project::new(Settings {
-            auto_format: false,
-            ..Settings::default()
-        });
+        let project = project_n(0);
         Store::create(&path, &project).unwrap();
         let db = HistoryDb::new(path);
         let h = History {
@@ -1008,7 +1014,7 @@ mod tests {
         };
         db.with_conn_mut(|conn| {
             let tx = conn.transaction().unwrap();
-            HistoryDb::write_whole_in(&tx, &json!({"n": 0}), &h, 1, Some(1), false).unwrap();
+            HistoryDb::write_whole_in(&tx, &project, &h, 1, Some(1), false).unwrap();
             tx.commit().unwrap();
             Ok(())
         })
@@ -1060,7 +1066,7 @@ mod tests {
         db.compact_to(10, || Ok(())).unwrap();
         let meta = db.meta().unwrap();
         let (base, h, _) = db.read(HistoryDb::read_all_in).unwrap();
-        assert_eq!((meta.undo, base), (9, json!({"n": 2})));
+        assert_eq!((meta.undo, base), (9, project_n(2)));
         assert_eq!(labels(&h.undo)[0], "step 3");
     }
 
@@ -1081,15 +1087,29 @@ mod tests {
 
     #[test]
     fn a_step_by_a_client_kind_this_vidcut_doesnt_know_still_loads() {
+        #[derive(serde::Serialize)]
+        struct RawClient {
+            kind: &'static str,
+        }
+        #[derive(serde::Serialize)]
+        struct RawStep {
+            label: &'static str,
+            by: RawClient,
+        }
         let dir = tempfile::tempdir().unwrap();
         let db = history(dir.path(), 0);
         db.with_conn_mut(|conn| {
             let tx = conn.transaction().unwrap();
-            let blob = compress_bytes(br#"{"set":{"was":0,"is":1}}"#).unwrap();
+            let step_meta = rmp_serde::to_vec_named(&RawStep {
+                label: "new",
+                by: RawClient { kind: "robot" },
+            })
+            .unwrap();
+            let (blob, _) = encode_delta(&ProjectChange::default(), &None).unwrap();
             tx.execute(
                 "INSERT INTO history_events (kind, at_pos, step_id, label, step_meta, change_delta) \
-                 VALUES (0, 1, 1, 'new', '{\"label\":\"new\",\"by\":{\"kind\":\"robot\"}}', ?1)",
-                params![blob],
+                 VALUES (0, 1, 1, 'new', ?1, ?2)",
+                params![step_meta, blob],
             )
             .unwrap();
             tx.execute(

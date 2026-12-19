@@ -281,7 +281,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | 14 | An edit is only a calculation | no | done |
 | | **Storage** | | |
 | 15 | One interface for the project file | no | done |
-| 16 | Undo without JSON | yes | open |
+| 16 | Undo without JSON | yes | done |
 | 17 | The project file without JSON | yes | open |
 | 18 | The files of the app in one location | no | open |
 | 19 | Cached files, proxies and AI models in one location | no | open |
@@ -625,15 +625,15 @@ Checks:
 
 Before this step, an undo step records each changed field, and a ripple is one entry that moves many clips.
 
-- [ ] An undo step contains the changes as typed data: the values before and after the change.
-- [ ] vidcut makes an undo step from the list of the changes of the edit. It does not compare the two projects again.
-- [ ] Clips that moved by the same quantity are one entry. This step does not change that. A ripple edit does not save each clip that it moved.
-- [ ] Undo and redo apply the changes directly.
-- [ ] vidcut reads saved steps only when they are necessary, into the same cache with a limit as before this step.
-- [ ] Media paths in saved steps stay relative to the project. This step does not change that.
-- [ ] Debug builds continue to do a check that undo gives back the previous project. The check compares typed data.
-- [ ] vidcut stores values as MessagePack with field names. Formats without field names cannot read the data model back, because the data model does not write fields that have their default value.
-- [ ] First, a check writes and reads all of the data model one time in this format. This makes sure that it reads the same data back.
+- [x] An undo step contains the changes as typed data: the values before and after the change.
+- [x] vidcut makes an undo step from the list of the changes of the edit. It does not compare the two projects again.
+- [x] Clips that moved by the same quantity are one entry. This step does not change that. A ripple edit does not save each clip that it moved.
+- [x] Undo and redo apply the changes directly.
+- [x] vidcut reads saved steps only when they are necessary, into the same cache with a limit as before this step.
+- [x] Media paths in saved steps stay relative to the project. This step does not change that.
+- [x] Debug builds continue to do a check that undo gives back the previous project. The check compares typed data.
+- [x] vidcut stores values as MessagePack with field names. Formats without field names cannot read the data model back, because the data model does not write fields that have their default value.
+- [x] First, a check writes and reads all of the data model one time in this format. This makes sure that it reads the same data back.
 
 Checks:
 
