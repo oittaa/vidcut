@@ -159,6 +159,8 @@ pub struct JobReport {
     pub range: Option<(i64, i64)>,
     #[serde(default)]
     pub rewindable: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<ExportNote>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -199,12 +201,29 @@ pub struct ProjectQueue {
     pub jobs: SharedVec<RenderJob>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ExportNote {
     pub code: String,
     pub message: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub set: Vec<String>,
+}
+
+impl Serialize for ExportNote {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+        let show_set = self.code == "hdr_tone_mapped" || !self.set.is_empty();
+        let mut s = serializer.serialize_struct("ExportNote", if show_set { 3 } else { 2 })?;
+        s.serialize_field("code", &self.code)?;
+        s.serialize_field("message", &self.message)?;
+        if show_set {
+            s.serialize_field("set", &self.set)?;
+        }
+        s.end()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -316,25 +335,23 @@ pub enum PlannedPasses {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlannedEncoder {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pixel: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub device: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub options: Option<Vec<(String, String)>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub passes: Option<PlannedPasses>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub speed: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+#[serde(untagged)]
+pub enum PlannedEncoder {
+    Ready {
+        name: String,
+        kind: String,
+        pixel: String,
+        device: Option<String>,
+        options: Vec<(String, String)>,
+        passes: PlannedPasses,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speed: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+    },
+    Failed {
+        error: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -432,7 +449,11 @@ pub enum ExportStartAnswer {
     Media(Box<ExportMediaResult>),
     Timeline(ExportTimelineResult),
     Job(Box<JobReport>),
-    Queued { job: String },
+    Queued {
+        job: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        notes: Vec<ExportNote>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

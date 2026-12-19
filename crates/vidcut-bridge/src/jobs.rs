@@ -43,6 +43,7 @@ pub struct JobInfo {
     pub timeline: Option<TimelineId>,
     pub range: Option<(i64, i64)>,
     pub rewindable: bool,
+    pub notes: Vec<vidcut_commands::ExportNote>,
     pub project_path: Option<PathBuf>,
     pub clock: Instant,
     paused_since: Option<Instant>,
@@ -124,6 +125,7 @@ impl JobInfo {
             timeline: None,
             range: None,
             rewindable: false,
+            notes: Vec::new(),
             project_path: None,
             clock: Instant::now(),
             paused_since: None,
@@ -312,6 +314,7 @@ impl JobInfo {
             timeline: self.timeline,
             range: self.range,
             rewindable: self.rewindable,
+            notes: self.notes.clone(),
         }
     }
 }

@@ -149,8 +149,8 @@ pub struct ListedKeyframe {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum KeyHandleJson {
-    Curve(Handle),
     Point([f64; 2]),
+    Curve(Handle),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

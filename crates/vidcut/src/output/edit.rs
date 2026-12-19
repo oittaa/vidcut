@@ -147,6 +147,15 @@ fn print_mutation(method: &str, r: &Response, answer: &EditAnswer) {
                 }
             );
         }
+        EditAnswer::ClipBatchFades(a) => {
+            for s in &a.skipped {
+                let end = match s.fade {
+                    vidcut_project::sound_sets::FadeEnd::In => "in",
+                    vidcut_project::sound_sets::FadeEnd::Out => "out",
+                };
+                println!("  skipped  {} {end}: {}", s.clip, s.why);
+            }
+        }
         _ => {}
     }
 }

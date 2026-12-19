@@ -2644,7 +2644,7 @@ impl Workspace {
                             vidcut_commands::ExportStartAnswer::Job(j) => {
                                 self.say(format!("Writing {} ({})", j.title, j.id));
                             }
-                            vidcut_commands::ExportStartAnswer::Queued { job } => {
+                            vidcut_commands::ExportStartAnswer::Queued { job, .. } => {
                                 self.say(format!("Writing the bundle ({job})"));
                             }
                             vidcut_commands::ExportStartAnswer::Timeline(t) => {

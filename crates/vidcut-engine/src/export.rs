@@ -2656,32 +2656,21 @@ fn hdr_notes(prepared: &Prepared, available: &Availability) -> Vec<ExportNote> {
 
 fn video_encoder(v: &VideoSettings, available: &Availability) -> PlannedEncoder {
     match vidcut_play::export::encode::resolve_video(v, available) {
-        Ok(e) => PlannedEncoder {
-            name: Some(e.name),
-            kind: Some(
-                serde_json::to_value(e.kind)
-                    .ok()
-                    .and_then(|v| v.as_str().map(String::from))
-                    .unwrap_or_default(),
-            ),
-            pixel: Some(vidcut_play::export::encode::pixel_name(e.pixel).to_string()),
+        Ok(e) => PlannedEncoder::Ready {
+            name: e.name,
+            kind: serde_json::to_value(e.kind)
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default(),
+            pixel: vidcut_play::export::encode::pixel_name(e.pixel).to_string(),
             device: e.device,
-            options: Some(e.options),
-            passes: Some(planned_passes(e.passes)),
+            options: e.options,
+            passes: planned_passes(e.passes),
             speed: e.chosen.speed.clone(),
             profile: e.chosen.profile.clone(),
-            error: None,
         },
-        Err(err) => PlannedEncoder {
-            name: None,
-            kind: None,
-            pixel: None,
-            device: None,
-            options: None,
-            passes: None,
-            speed: None,
-            profile: None,
-            error: Some(err.to_string()),
+        Err(err) => PlannedEncoder::Failed {
+            error: err.to_string(),
         },
     }
 }
