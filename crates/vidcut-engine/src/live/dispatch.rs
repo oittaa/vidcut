@@ -9,7 +9,7 @@ use vidcut_commands::{
     RegisterScope, Request, Response, ScreenshotTarget, SoundCommand, TimelineCommand, ViewerMode,
     WindowCommand,
 };
-use vidcut_core::editor::{
+use vidcut_edit::editor::{
     compound_context, media_context, moved_to, resolve_bus_or_track, resolve_track,
     resolve_track_or_vca, resolve_track_there,
 };
@@ -1908,7 +1908,7 @@ impl Live {
                         };
                         match clip {
                             Some(cref) => {
-                                let id = match vidcut_core::editor::resolve_clip(
+                                let id = match vidcut_edit::editor::resolve_clip(
                                     p, sheet_id, &cref, playhead,
                                 ) {
                                     Ok(id) => id,
@@ -1936,7 +1936,7 @@ impl Live {
                             let Some(p) = p else {
                                 return Step::Now(Err(no_project()));
                             };
-                            let id = match vidcut_core::editor::resolve_clip(
+                            let id = match vidcut_edit::editor::resolve_clip(
                                 p, sheet_id, &cref, playhead,
                             ) {
                                 Ok(id) => id,
@@ -2009,7 +2009,7 @@ impl Live {
                 let playhead = Some(self.player.position(TIMELINE));
                 let clip_id = match clip {
                     Some(cref) => {
-                        match vidcut_core::editor::resolve_clip(
+                        match vidcut_edit::editor::resolve_clip(
                             open.project(),
                             sheet_id,
                             &cref,
@@ -2320,7 +2320,7 @@ impl Live {
                     now_ms: vidcut_system::time::now_ms(),
                     project: Some(tag),
                     playhead: Some(playhead),
-                    known: vidcut_core::editor::KnownValues::default(),
+                    known: vidcut_edit::editor::KnownValues::default(),
                     fetched_steps: std::collections::HashSet::new(),
                     encode_id: None,
                     handed: None,
@@ -2367,7 +2367,7 @@ impl Live {
                     now_ms: vidcut_system::time::now_ms(),
                     project: Some(tag),
                     playhead: Some(playhead),
-                    known: vidcut_core::editor::KnownValues::default(),
+                    known: vidcut_edit::editor::KnownValues::default(),
                     fetched_steps: std::collections::HashSet::new(),
                     encode_id: None,
                     handed: None,
@@ -2400,7 +2400,7 @@ impl Live {
                         let env = AvEnv::for_project(&path);
                         let settings = env.settings_for(&envelope.request);
                         crate::env::apply_sync(
-                            &mut vidcut_core::Editor::new(project, Default::default()),
+                            &mut vidcut_edit::Editor::new(project, Default::default()),
                             envelope,
                             &settings,
                             &env,
@@ -2524,7 +2524,7 @@ impl Live {
     fn clip_of(&self, r: &ClipRef) -> Result<ClipId> {
         let sheet_id = &self.sheet();
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
-        vidcut_core::editor::resolve_clip(p, sheet_id, r, Some(self.player.position(TIMELINE)))
+        vidcut_edit::editor::resolve_clip(p, sheet_id, r, Some(self.player.position(TIMELINE)))
     }
 
     fn copied(&mut self, clips: &Copied<Vec<TrackClip>>) -> Option<Arc<CopiedClip>> {
@@ -2558,7 +2558,7 @@ impl Live {
         };
         let playhead = Some(self.player.position(TIMELINE));
         if let Some(r) = clip
-            && let Ok(id) = vidcut_core::editor::resolve_clip(p, sheet_id, r, playhead)
+            && let Ok(id) = vidcut_edit::editor::resolve_clip(p, sheet_id, r, playhead)
         {
             *r = ClipRef::Id(id);
         }
@@ -2602,7 +2602,7 @@ impl Live {
             now_ms: vidcut_system::time::now_ms(),
             project: Some(tag),
             playhead: Some(playhead),
-            known: vidcut_core::editor::KnownValues::default(),
+            known: vidcut_edit::editor::KnownValues::default(),
             fetched_steps: std::collections::HashSet::new(),
             encode_id: None,
             handed: None,
@@ -2807,7 +2807,7 @@ impl Live {
                                     Some(frame),
                                 ),
                                 (None, Some(id)) => {
-                                    vidcut_core::editor::timeline_context(p, id, Some(frame))?
+                                    vidcut_edit::editor::timeline_context(p, id, Some(frame))?
                                 }
                                 (None, None) => media_context(p, p.media((*media)?)?, Some(frame)),
                             };
@@ -2857,7 +2857,7 @@ impl Live {
                     }
                     return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                 }
-                Ok(vidcut_core::editor::EditOutcome::Need(need)) if !need.is_async() => {
+                Ok(vidcut_edit::editor::EditOutcome::Need(need)) if !need.is_async() => {
                     if let Err(e) = crate::env::fetch_sync_need(need, &env, &mut inflight.known) {
                         let result = Err(e);
                         if refreshed {
@@ -2866,7 +2866,7 @@ impl Live {
                         return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                     }
                 }
-                Ok(vidcut_core::editor::EditOutcome::Need(need)) => {
+                Ok(vidcut_edit::editor::EditOutcome::Need(need)) => {
                     if inflight.fetched_steps.contains(&need.key()) {
                         let result = Err(Error::conflict(need.conflict_message()));
                         if refreshed {
@@ -2879,7 +2879,7 @@ impl Live {
                     }
                     return CalcStep::Need(Box::new(need), Box::new(inflight));
                 }
-                Ok(vidcut_core::editor::EditOutcome::Done(mut out)) => {
+                Ok(vidcut_edit::editor::EditOutcome::Done(mut out)) => {
                     if let Err(e) = crate::env::verify_transcripts(&out.effects.used_transcripts) {
                         let result = Err(e);
                         if refreshed {
@@ -2889,7 +2889,7 @@ impl Live {
                     }
                     let effects = std::mem::take(&mut out.effects);
                     out.effects.pg = effects.pg;
-                    let file_effects = vidcut_core::editor::EditEffects {
+                    let file_effects = vidcut_edit::editor::EditEffects {
                         used_transcripts: Vec::new(),
                         pg: None,
                         file_writes: effects.file_writes,
@@ -3156,5 +3156,5 @@ impl Live {
 
 pub(super) enum CalcStep {
     Done(Option<Box<Job>>, Box<Result<Response>>),
-    Need(Box<vidcut_core::editor::Need>, Box<InFlight>),
+    Need(Box<vidcut_edit::editor::Need>, Box<InFlight>),
 }

@@ -380,7 +380,7 @@ pub(super) fn start_previews(
 ) -> Option<Sender<Preview>> {
     let (tx, rx) = channel::<Preview>();
     vidcut_system::threads::spawn("vidcut-preview", Work::Interactive, move || {
-        let mut past = vidcut_core::past::Past::default();
+        let mut past = vidcut_edit::past::Past::default();
         while let Ok(mut job) = rx.recv() {
             std::thread::sleep(Duration::from_millis(30));
             while let Ok(newer) = rx.try_recv() {

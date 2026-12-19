@@ -49,11 +49,12 @@ fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
         clips: OneOrMany::One(ClipRef::Id(cid)),
         at: None,
     });
-    let trimmed = crate::editor::lens_looks(f.editor.project(), &f.sheet(), &at_five, Some(5));
+    let trimmed =
+        vidcut_edit::editor::lens_looks(f.editor.project(), &f.sheet(), &at_five, Some(5));
     assert_eq!(trimmed.len(), 1);
     assert_eq!(trimmed[0].2, 45);
     let trimmed_mid =
-        crate::editor::lens_looks(f.editor.project(), &f.sheet(), &at_five, Some(999));
+        vidcut_edit::editor::lens_looks(f.editor.project(), &f.sheet(), &at_five, Some(999));
     assert_eq!(trimmed_mid[0].2, 49);
 
     let mut with_comp = f.editor.project().clone();
@@ -78,7 +79,7 @@ fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
         .clip_mut(ti, ci)
         .picture = Some(vidcut_project::shared::Shared::new(pic_with_comp));
     let looks_comp =
-        crate::editor::lens_looks(&with_comp, &with_comp.open_sheet(), &at_five, Some(5));
+        vidcut_edit::editor::lens_looks(&with_comp, &with_comp.open_sheet(), &at_five, Some(5));
     assert_eq!(looks_comp.len(), 1);
     assert_eq!(looks_comp[0].2, 45);
     let plan = vidcut_plan::render::spec::build(&with_comp, &looks_comp[0].1).unwrap();

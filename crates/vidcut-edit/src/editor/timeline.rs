@@ -1,3 +1,4 @@
+use crate::ops;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     AddedTracksAnswer, AnyTrackRef, BoringClip, BreadcrumbAnswer, ClipRef, ClipSpeed, ClipsAnswer,
@@ -14,7 +15,6 @@ use vidcut_commands::{
     TimelineNew, TimelineRef, TimelineRowAnswer, TimelineSet, TimelineTrackItem,
     TimelineTransitionAnswer, TrackAdd, TrackNames, TrackOrBusRef, TrackSet,
 };
-use vidcut_edit::ops;
 use vidcut_project::analysis;
 use vidcut_project::conform::Retimed;
 use vidcut_project::lookup;
@@ -24,7 +24,6 @@ use vidcut_project::model::{
     SyncGroup, SyncGroupId, Timed, TrackId, TrackKind, TrackSlot,
 };
 use vidcut_project::time::{RangeSpec, Rational, TimeContext, TimeSpec};
-use vidcut_system::time::now_ms;
 
 use super::EditSettings;
 use crate::describe::{Words, bin_name, edit_side, file_name, named, set};
@@ -321,7 +320,7 @@ fn sync_group_answer(p: &Project, g: &SyncGroup, unmatched: Vec<MediaId>) -> Syn
         id: g.id,
         name: g.name.clone(),
         bin: g.bin.clone(),
-        start_timecode: vidcut_edit::multicam::start_timecode(p, g.start),
+        start_timecode: crate::multicam::start_timecode(p, g.start),
         frames: vidcut_project::lookup::multicam::frames(p, g),
         rows: g.rows.clone(),
         dropped: g.dropped.clone(),
@@ -526,7 +525,7 @@ fn multicam_create(
         bin,
         rows,
     } = params;
-    let new = vidcut_edit::multicam::NewGroup {
+    let new = crate::multicam::NewGroup {
         sync: *sync,
         rows: rows.as_deref(),
         name: name
@@ -539,7 +538,7 @@ fn multicam_create(
          b: &vidcut_project::model::Media,
          listen: analysis::Listen|
          -> Ask<Option<analysis::SoundMatch>> { Ok(calc.sound_match(a, b, listen)??) };
-    let made = vidcut_edit::multicam::create(p, &mut sound_match, &media.to_vec(), new)?;
+    let made = crate::multicam::create(p, &mut sound_match, &media.to_vec(), new)?;
     let g = p.group(made.id).expect("just made");
     Ok(TimelineAnswer::MulticamCreate(Box::new(sync_group_answer(
         p,
@@ -561,7 +560,7 @@ fn multicam_clip(
         bin,
         audio,
     } = params;
-    let new = vidcut_edit::multicam::NewClip {
+    let new = crate::multicam::NewClip {
         sync: *sync,
         full_extents: *full_extents,
         name: name.as_deref(),
@@ -573,7 +572,7 @@ fn multicam_clip(
          b: &vidcut_project::model::Media,
          listen: analysis::Listen|
          -> Ask<Option<analysis::SoundMatch>> { Ok(calc.sound_match(a, b, listen)??) };
-    let made = vidcut_edit::multicam::new_clip(p, &mut sound_match, &media.to_vec(), new)?;
+    let made = crate::multicam::new_clip(p, &mut sound_match, &media.to_vec(), new)?;
     Ok(TimelineAnswer::MulticamClip(MulticamClipAnswer {
         compound: made.id,
         unmatched: made.unmatched,
@@ -589,7 +588,7 @@ fn multicam_cut(
     playhead: Option<i64>,
 ) -> Result<TimelineAnswer> {
     let at = speed_at(p, sheet_id, at, playhead, "multicam.cut")?;
-    let clips = vidcut_edit::multicam::cut(p, sheet_id, angle, at, tracks)?;
+    let clips = crate::multicam::cut(p, sheet_id, angle, at, tracks)?;
     Ok(TimelineAnswer::MulticamCut(ClipsAnswer { clips }))
 }
 
@@ -608,10 +607,10 @@ fn multicam_switch(
         }
         true => {
             let at = speed_at(p, sheet_id, at, playhead, "multicam.switch")?;
-            vidcut_edit::multicam::parts_at(p, sheet_id, at, tracks)
+            crate::multicam::parts_at(p, sheet_id, at, tracks)
         }
     };
-    let clips = vidcut_edit::multicam::switch(p, sheet_id, angle, ids, tracks)?;
+    let clips = crate::multicam::switch(p, sheet_id, angle, ids, tracks)?;
     Ok(TimelineAnswer::MulticamSwitch(ClipsAnswer { clips }))
 }
 
@@ -669,7 +668,7 @@ fn multicam_set(
     group: SyncGroupId,
     rows: &[vidcut_project::model::GroupRow],
 ) -> Result<TimelineAnswer> {
-    vidcut_edit::multicam::set_rows(p, group, rows)?;
+    crate::multicam::set_rows(p, group, rows)?;
     let g = p.group(group).expect("just set");
     Ok(TimelineAnswer::MulticamSet(Box::new(sync_group_answer(
         p,
@@ -684,7 +683,7 @@ fn multicam_place(
     media: MediaId,
     at: i64,
 ) -> Result<TimelineAnswer> {
-    vidcut_edit::multicam::place(p, group, media, at)?;
+    crate::multicam::place(p, group, media, at)?;
     let g = p.group(group).expect("just placed");
     Ok(TimelineAnswer::MulticamPlace(Box::new(sync_group_answer(
         p,
@@ -694,17 +693,17 @@ fn multicam_place(
 }
 
 fn multicam_remove(p: &mut Project, group: SyncGroupId) -> Result<TimelineAnswer> {
-    vidcut_edit::multicam::remove(p, group)?;
+    crate::multicam::remove(p, group)?;
     Ok(TimelineAnswer::MulticamRemove)
 }
 
 fn multicam_rename(p: &mut Project, group: SyncGroupId, name: &str) -> Result<TimelineAnswer> {
-    vidcut_edit::multicam::group_mut(p, group)?.name = name.to_string();
+    crate::multicam::group_mut(p, group)?.name = name.to_string();
     Ok(TimelineAnswer::MulticamRename)
 }
 
 fn multicam_move(p: &mut Project, group: SyncGroupId, bin: &str) -> Result<TimelineAnswer> {
-    vidcut_edit::multicam::move_to_bin(p, group, bin)?;
+    crate::multicam::move_to_bin(p, group, bin)?;
     Ok(TimelineAnswer::MulticamMove)
 }
 
@@ -719,7 +718,7 @@ fn multicam_pick(
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
-    Ok(TimelineAnswer::MulticamPick(vidcut_edit::multicam::pick(
+    Ok(TimelineAnswer::MulticamPick(crate::multicam::pick(
         p,
         sheet_id,
         media,
@@ -1309,7 +1308,7 @@ fn multicam_layout(
          b: &vidcut_project::model::Media,
          listen: analysis::Listen|
          -> Ask<Option<analysis::SoundMatch>> { Ok(calc.sound_match(a, b, listen)??) };
-    let out = vidcut_edit::multicam::layout(
+    let out = crate::multicam::layout(
         p,
         &mut sound_match,
         media,
@@ -1363,9 +1362,12 @@ fn multicam_rows(
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
-    Ok(TimelineAnswer::MulticamRows(
-        vidcut_edit::multicam::sync_rows(p, sheet_id, bin.unwrap_or_default(), need(at, "at")?)?,
-    ))
+    Ok(TimelineAnswer::MulticamRows(crate::multicam::sync_rows(
+        p,
+        sheet_id,
+        bin.unwrap_or_default(),
+        need(at, "at")?,
+    )?))
 }
 
 fn timeline_get(
@@ -2014,7 +2016,7 @@ fn markers_export(
             .project_title
             .clone()
             .unwrap_or_else(|| "Untitled".into());
-        let pdf = ops::markers_pdf::render(p, sheet_id, &project_name, &rows, &thumbs, now_ms());
+        let pdf = ops::markers_pdf::render(p, sheet_id, &project_name, &rows, &thumbs, calc.now_ms);
         calc.write_file(out.clone(), pdf);
     }
     Ok(TimelineAnswer::MarkersExport(MarkersExportAnswer {

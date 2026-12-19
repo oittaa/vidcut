@@ -318,7 +318,7 @@ fn a_portrait_phone_clip_makes_a_portrait_project() {
     f.env = std::mem::take(&mut f.env).with("/media/phone.mp4", info);
     let mut settings = f.editor.project().settings.clone();
     settings.auto_format = true;
-    f.editor = crate::Editor::new(vidcut_project::Project::new(settings), Default::default());
+    f.editor = vidcut_edit::Editor::new(vidcut_project::Project::new(settings), Default::default());
     f.ok(req("media.add", json!({"paths": ["/media/phone.mp4"]})));
     let s = &f.editor.project().settings;
     assert_eq!((s.width, s.height), (1080, 1920));
@@ -1201,7 +1201,7 @@ fn edit_gap_delete_ripples_only_tracks_with_sync_lock_on() {
     .unwrap();
     let out = f
         .editor
-        .apply(env, &f.env.settings(), Some(120), |_| Ok(()))
+        .apply(env, &f.env.settings(), Some(120), 0, |_| Ok(()))
         .unwrap();
     assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (50, 100)]);
     assert_eq!(spans_of(&f, "V2"), vec![(0, 150)]);

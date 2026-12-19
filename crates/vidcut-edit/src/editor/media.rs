@@ -3,14 +3,14 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use vidcut_project::model::{MediaId, SheetId};
 
+use crate::ops::{self};
+use crate::validate;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     ClipRef, GeneratedProxyInfo, MediaRelinkAnswer, OneOrMany, ProjectSet, ProxyGenerateAnswer,
     ProxyRemoveAnswer, RawGetAnswer, RawSidecarAnswer, RelinkDifferent, RelinkMissing,
     RelinkedItem, SkippedFile,
 };
-use vidcut_edit::ops::{self};
-use vidcut_edit::validate;
 use vidcut_project::conform::Retimed;
 use vidcut_project::folder::Folder;
 use vidcut_project::model::{

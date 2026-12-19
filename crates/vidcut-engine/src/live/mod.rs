@@ -203,7 +203,7 @@ struct Live {
     history_preview: Option<Arc<HistoryPreview>>,
     preview_wanted: Option<(PreviewAt, u64)>,
     previews: Option<Sender<Preview>>,
-    past: vidcut_core::past::Past,
+    past: vidcut_edit::past::Past,
     flash: Option<Arc<Flash>>,
     flash_seq: u64,
     duck_measuring: HashSet<Unmeasured>,
@@ -447,7 +447,7 @@ impl Live {
                             now_ms: vidcut_system::time::now_ms(),
                             project: self.open_tag(),
                             playhead: Some(at),
-                            known: vidcut_core::editor::KnownValues::default(),
+                            known: vidcut_edit::editor::KnownValues::default(),
                             fetched_steps: std::collections::HashSet::new(),
                             encode_id: encode.clone(),
                             handed: Some(handed),
@@ -1428,7 +1428,7 @@ impl Live {
         let said = envelope
             .request
             .is_mutation()
-            .then(|| vidcut_core::describe::describe(sheet_id, &envelope.request, before));
+            .then(|| vidcut_edit::describe::describe(sheet_id, &envelope.request, before));
         let job = Job {
             started,
             request: envelope.request.clone(),

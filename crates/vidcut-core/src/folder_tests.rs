@@ -3,9 +3,9 @@ use vidcut_project::model::ChangedId;
 
 use serde_json::{Value, json};
 
-use crate::editor::{Editor, History};
 use crate::test_support::{Fixture, media_info};
 use vidcut_base::error::ErrorCode;
+use vidcut_edit::editor::{Editor, History};
 use vidcut_project::model::{ImageSequence, Project, Settings};
 use vidcut_project::time::Rational;
 

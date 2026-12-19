@@ -6,10 +6,10 @@ use vidcut_project::model::SheetId;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::editor::GeneratedProxy;
-use crate::editor::{Editor, History, ProbedMedia};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{Changes, Envelope, Response};
+use vidcut_edit::editor::GeneratedProxy;
+use vidcut_edit::editor::{Editor, History, ProbedMedia};
 use vidcut_plan::render::{AudioPiece, RenderPlan};
 use vidcut_project::analysis::{AudioLevels, Loudness, PictureStats};
 use vidcut_project::folder::Folder;
@@ -162,8 +162,8 @@ pub(crate) fn read_looks(
 }
 
 impl FakeEnv {
-    pub fn settings(&self) -> crate::editor::EditSettings {
-        crate::editor::EditSettings {
+    pub fn settings(&self) -> vidcut_edit::editor::EditSettings {
+        vidcut_edit::editor::EditSettings {
             proxy_rules: self.proxy_rules.clone(),
             subtitle_looks: self
                 .looks
@@ -184,7 +184,7 @@ impl FakeEnv {
             proxy_dir: PathBuf::from("/proxies"),
             stills_dir: PathBuf::from("/stills"),
             powergrades_dir: PathBuf::from("/powergrades"),
-            ..crate::editor::EditSettings::default()
+            ..vidcut_edit::editor::EditSettings::default()
         }
     }
 
@@ -453,10 +453,10 @@ impl FakeEnv {
 
     pub(crate) fn fulfill(
         &self,
-        need: crate::editor::Need,
-        known: &mut crate::editor::KnownValues,
+        need: vidcut_edit::editor::Need,
+        known: &mut vidcut_edit::editor::KnownValues,
     ) -> Result<()> {
-        use crate::editor::Need;
+        use vidcut_edit::editor::Need;
         match need {
             Need::Probe { path, rate } => {
                 let res = match rate {
@@ -484,7 +484,7 @@ impl FakeEnv {
                 known.folders.insert(path, res);
             }
             Need::MediaDetails { media } => {
-                let key = crate::editor::present_key(&media);
+                let key = vidcut_edit::editor::present_key(&media);
                 known.media_details.insert(
                     key,
                     Err(Error::usage("files are read by the vidcut program")),
@@ -501,7 +501,9 @@ impl FakeEnv {
             Need::Present { media } => {
                 for m in media {
                     let ok = self.present(&m);
-                    known.present.insert(crate::editor::present_key(&m), ok);
+                    known
+                        .present
+                        .insert(vidcut_edit::editor::present_key(&m), ok);
                 }
             }
             Need::OpenTimeline {
@@ -632,7 +634,7 @@ impl FakeEnv {
                 media,
                 stream,
             } => {
-                let key = crate::editor::present_key(&media);
+                let key = vidcut_edit::editor::present_key(&media);
                 let res = self.transcripts(&media, stream);
                 known.kept_transcripts.push((step, key, stream, res));
             }
@@ -747,8 +749,8 @@ impl FakeEnv {
                     .push((step, sheet_id, spans, reach_secs, res));
             }
             Need::SoundMatch { a, b, listen } => {
-                let key_a = crate::editor::present_key(&a);
-                let key_b = crate::editor::present_key(&b);
+                let key_a = vidcut_edit::editor::present_key(&a);
+                let key_b = vidcut_edit::editor::present_key(&b);
                 let res = self.sound_match(&a, &b, listen);
                 known.sound_matches.push((key_a, key_b, listen, res));
             }
@@ -757,14 +759,14 @@ impl FakeEnv {
                 stream,
                 better,
             } => {
-                let key = crate::editor::present_key(&media);
+                let key = vidcut_edit::editor::present_key(&media);
                 let res = self.smart_switch_envelope(&media, stream, better);
                 known
                     .smart_switch_envelopes
                     .push((key, stream, better, res));
             }
             Need::PictureStats { media } => {
-                let key = crate::editor::present_key(&media);
+                let key = vidcut_edit::editor::present_key(&media);
                 let res = self.picture_stats(&media);
                 known.picture_stats.push((key, res));
             }
@@ -821,7 +823,7 @@ impl FakeEnv {
                 look,
                 download,
             } => {
-                let key = crate::editor::present_key(&media);
+                let key = vidcut_edit::editor::present_key(&media);
                 let res = self.subjects(&media, subject, look, download);
                 known.subjects.push((key, subject, look, download, res));
             }
@@ -830,7 +832,7 @@ impl FakeEnv {
                 look,
                 download,
             } => {
-                let key = crate::editor::present_key(&media);
+                let key = vidcut_edit::editor::present_key(&media);
                 let res = Err(Error::usage(
                     "what stands out in a picture is found by the vidcut program",
                 ));
@@ -844,7 +846,7 @@ impl FakeEnv {
                 download,
                 ..
             } => {
-                let key = crate::editor::present_key(&media);
+                let key = vidcut_edit::editor::present_key(&media);
                 let res = Err(Error::usage(
                     "a thing in a picture is followed by the vidcut program",
                 ));
@@ -859,7 +861,7 @@ impl FakeEnv {
                 look,
                 ..
             } => {
-                let keys = media.iter().map(crate::editor::present_key).collect();
+                let keys = media.iter().map(vidcut_edit::editor::present_key).collect();
                 let res = Err(Error::usage(
                     "the motion of the camera is measured by the vidcut program",
                 ));
@@ -872,7 +874,7 @@ impl FakeEnv {
                 spec,
                 frame,
             } => {
-                let keys = media.iter().map(crate::editor::present_key).collect();
+                let keys = media.iter().map(vidcut_edit::editor::present_key).collect();
                 let res = self.lens_distortion(&project, &media, &spec, frame);
                 known.lens_distortions.push((step, keys, *spec, frame, res));
             }
@@ -883,7 +885,7 @@ impl FakeEnv {
                 look,
                 ..
             } => {
-                let keys = media.iter().map(crate::editor::present_key).collect();
+                let keys = media.iter().map(vidcut_edit::editor::present_key).collect();
                 let res = Err(Error::usage("a window is tracked by the vidcut program"));
                 known.window_flows.push((step, keys, *spec, look, res));
             }
@@ -932,7 +934,7 @@ impl FakeEnv {
                     (
                         step,
                         media.id,
-                        crate::editor::present_key(&media),
+                        vidcut_edit::editor::present_key(&media),
                         media.color_space,
                     ),
                     (longest, codec, dir, dry_run),
@@ -960,7 +962,10 @@ impl FakeEnv {
         self.save_powergrades(&pg)
     }
 
-    pub(crate) fn apply_file_effects(&self, effects: &crate::editor::EditEffects) -> Result<()> {
+    pub(crate) fn apply_file_effects(
+        &self,
+        effects: &vidcut_edit::editor::EditEffects,
+    ) -> Result<()> {
         for r in &effects.render_stills {
             self.still(&r.project, &r.spec, false)?;
         }
@@ -1014,20 +1019,20 @@ impl FakeEnv {
                     | ProjectCommand::HistoryGet { .. }
             ) | Request::Export(vidcut_commands::ExportCommand::RenderEnded { .. })
         ) {
-            return ed.apply(envelope, &self.settings(), playhead, |deltas| {
+            return ed.apply(envelope, &self.settings(), playhead, 0, |deltas| {
                 self.apply_powergrades(deltas)
             });
         }
         let settings = self.settings();
-        let mut known = crate::editor::KnownValues::default();
+        let mut known = vidcut_edit::editor::KnownValues::default();
         loop {
             match ed.calculate(envelope.clone(), 0, &settings, &known, playhead)? {
-                crate::editor::EditOutcome::Need(need) => self.fulfill(need, &mut known)?,
-                crate::editor::EditOutcome::Done(mut out) => {
+                vidcut_edit::editor::EditOutcome::Need(need) => self.fulfill(need, &mut known)?,
+                vidcut_edit::editor::EditOutcome::Done(mut out) => {
                     let dry_run = out.dry_run;
                     let effects = std::mem::take(&mut out.effects);
                     out.effects.pg = effects.pg;
-                    let file_effects = crate::editor::EditEffects {
+                    let file_effects = vidcut_edit::editor::EditEffects {
                         used_transcripts: Vec::new(),
                         pg: None,
                         file_writes: effects.file_writes,
@@ -1069,7 +1074,7 @@ impl FakeEnv {
     ) -> Result<Option<(Project, Vec<String>)>> {
         let text = serde_json::to_string(doc).map_err(|e| Error::usage(e.to_string()))?;
         let settings = self.settings();
-        let mut known = crate::editor::KnownValues::default();
+        let mut known = vidcut_edit::editor::KnownValues::default();
         let mut used = Vec::new();
         let mut file_writes = Vec::new();
         let mut render_stills = Vec::new();
@@ -1082,7 +1087,7 @@ impl FakeEnv {
         let mut remove_files = Vec::new();
         let mut save_voices = Vec::new();
         loop {
-            let calc = crate::editor::CalcCtx {
+            let calc = vidcut_edit::editor::CalcCtx {
                 settings: &settings,
                 known: &known,
                 used: &mut used,
@@ -1099,10 +1104,10 @@ impl FakeEnv {
                 now_ms: 0,
                 step: 0,
             };
-            match crate::editor::open_otio_calc(&text, base, &calc) {
+            match vidcut_edit::editor::open_otio_calc(&text, base, &calc) {
                 Ok(v) => return Ok(v),
-                Err(crate::editor::Missing::Err(e)) => return Err(e),
-                Err(crate::editor::Missing::Need(need)) => self.fulfill(*need, &mut known)?,
+                Err(vidcut_edit::editor::Missing::Err(e)) => return Err(e),
+                Err(vidcut_edit::editor::Missing::Need(need)) => self.fulfill(*need, &mut known)?,
             }
         }
     }
@@ -1166,12 +1171,16 @@ impl FakeEnv {
         Ok(self.subjects.get(&media.path).cloned().unwrap_or_default())
     }
 
-    fn transcripts(&self, media: &Media, _stream: u32) -> Result<Vec<crate::transcripts::Kept>> {
+    fn transcripts(
+        &self,
+        media: &Media,
+        _stream: u32,
+    ) -> Result<Vec<vidcut_edit::transcripts::Kept>> {
         Ok(self
             .transcripts
             .get(&media.path)
-            .map(|s| crate::transcripts::Kept {
-                key: crate::transcripts::key(s),
+            .map(|s| vidcut_edit::transcripts::Kept {
+                key: vidcut_edit::transcripts::key(s),
                 made: 0,
                 speech: s.clone(),
             })
@@ -1325,7 +1334,7 @@ impl FakeEnv {
                     let Ok(kept) = self.transcripts(m, stream) else {
                         return Vec::new();
                     };
-                    let Some(chosen) = crate::transcripts::read_from(&kept, m, stream) else {
+                    let Some(chosen) = vidcut_edit::transcripts::read_from(&kept, m, stream) else {
                         return Vec::new();
                     };
                     let Ok(timed) = vidcut_project::transcript::spoken(&chosen.speech) else {

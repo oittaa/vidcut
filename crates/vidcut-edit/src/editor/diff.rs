@@ -442,7 +442,7 @@ pub(super) fn subtitle_track_change(
 
 pub type Chain = Vec<(usize, Vec<Shared<Entry>>)>;
 
-pub(crate) fn climb(
+pub fn climb(
     chain: &[(usize, Vec<Shared<Entry>>)],
     project: &mut Project,
     last: usize,

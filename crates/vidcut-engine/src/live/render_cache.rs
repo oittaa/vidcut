@@ -387,7 +387,7 @@ impl Background {
     fn whole(&mut self, project: &Project, sheet_id: &SheetId) -> Option<Arc<RenderPlan>> {
         if self.planning || self.base.is_none() {
             let mut project = project.clone();
-            vidcut_core::editor::masks_made_only(&mut project);
+            vidcut_edit::editor::masks_made_only(&mut project);
             self.edits += 1;
             self.next = None;
             let base = planned(&project, sheet_id, self.upscale).ok();

@@ -31,7 +31,7 @@ pub(super) enum Step {
     Task(Work, Task),
     Make(Make),
     Measure(Measure, Box<Envelope>, Option<i64>),
-    Need(Box<vidcut_core::editor::Need>, Box<InFlight>),
+    Need(Box<vidcut_edit::editor::Need>, Box<InFlight>),
 }
 
 pub(super) fn need_job(
@@ -61,7 +61,7 @@ pub(super) fn need_job(
         }
         Request::Picture(PictureCommand::MotionFind { .. }) => {
             let found = project
-                .and_then(|p| vidcut_core::editor::find_subject(p, sheet_id, request, playhead));
+                .and_then(|p| vidcut_edit::editor::find_subject(p, sheet_id, request, playhead));
             (format!("Find {}", found.unwrap_or_default().many()), "find")
         }
         Request::Picture(PictureCommand::MotionTrack { .. }) => ("Track".into(), "track"),

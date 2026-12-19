@@ -1,16 +1,18 @@
-pub mod describe;
-pub mod editor;
 mod history;
 pub mod live_file;
 #[cfg(test)]
 #[path = "otio/tests.rs"]
 mod otio_tests;
-pub mod past;
 pub mod store;
-pub mod transcripts;
 
-pub use editor::{Editor, History, ProbedMedia};
 pub use store::Store;
+
+#[cfg(test)]
+mod editor_tests;
+#[cfg(test)]
+mod import_tests;
+#[cfg(test)]
+mod past_tests;
 
 #[cfg(test)]
 mod analysis_tests;

@@ -1,3 +1,4 @@
+use crate::ops;
 use serde_json::Value;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
@@ -12,7 +13,6 @@ use vidcut_commands::{
     PictureStabilizeAnswer, PluginsAdd, Request, StepType, TitleListRow, TitlesAdd, TitlesChange,
     TrackNames, TrackRef,
 };
-use vidcut_edit::ops;
 use vidcut_project::composition::NodeInput;
 use vidcut_project::lookup;
 use vidcut_project::model::{

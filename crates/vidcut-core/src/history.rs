@@ -9,10 +9,12 @@ use flate2::write::ZlibEncoder;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
-use crate::editor::{Chain, Entries, Entry, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History, Moved};
 use vidcut_base::error::{Error, Result};
-use vidcut_base::lru::ByBytes;
 use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
+use vidcut_edit::editor::{
+    Added, Chain, Entries, Entry, EntryCache, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History,
+    HistoryMeta, HistoryStore, Moved,
+};
 use vidcut_project::model::Project;
 use vidcut_project::shared::Shared;
 
@@ -21,20 +23,6 @@ const KIND_UNDO: i64 = 1;
 const KIND_REDO: i64 = 2;
 const KIND_MARK: i64 = 3;
 const KIND_UNMARK: i64 = 4;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HistoryMeta {
-    pub undo: usize,
-    pub redo: usize,
-    pub steps: usize,
-    pub next: u64,
-    pub generation: u64,
-    pub(crate) external_dirty: bool,
-}
-
-pub(crate) type EntryCache = Mutex<ByBytes<(u64, i64), Shared<Entry>>>;
-
-pub(crate) type Added = (i64, Shared<Entry>, usize);
 
 pub(crate) fn due(meta: &HistoryMeta) -> bool {
     meta.steps > HISTORY_CAP
@@ -84,6 +72,33 @@ impl Clone for HistoryDb {
             path: self.path.clone(),
             conn: Mutex::new(None),
         }
+    }
+}
+
+impl HistoryStore for HistoryDb {
+    fn close(&self) {
+        self.close();
+    }
+
+    fn top(&self, n: usize, m: usize, cache: Option<&EntryCache>) -> Result<(Entries, Entries)> {
+        self.top(n, m, cache)
+    }
+
+    fn between(
+        &self,
+        lo: usize,
+        hi: usize,
+        cache: Option<&EntryCache>,
+    ) -> Result<Vec<Shared<Entry>>> {
+        self.between(lo, hi, cache)
+    }
+
+    fn steps(&self) -> Result<Steps> {
+        self.steps()
+    }
+
+    fn chain(&self, id: u64, unsaved: &[Moved]) -> Result<Option<Chain>> {
+        self.chain(id, unsaved)
     }
 }
 

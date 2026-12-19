@@ -17,7 +17,7 @@ impl Delta {
         Self::Ends(Box::new([before.clone(), after.clone()]))
     }
 
-    pub(crate) fn json(&self) -> Cow<'_, Change> {
+    pub fn json(&self) -> Cow<'_, Change> {
         match self {
             Self::Json(change) => Cow::Borrowed(change),
             Self::Ends(ends) => {
@@ -28,14 +28,14 @@ impl Delta {
         }
     }
 
-    pub(crate) fn json_mut(&mut self) -> Option<&mut Change> {
+    pub fn json_mut(&mut self) -> Option<&mut Change> {
         match self {
             Self::Json(change) => Some(change),
             Self::Ends(_) => None,
         }
     }
 
-    pub(crate) fn bytes(&self, json: usize) -> usize {
+    pub fn bytes(&self, json: usize) -> usize {
         match self {
             Self::Json(_) => json,
             Self::Ends(ends) => json + size_of_val(&**ends) + ends[1].bytes_apart(&ends[0]),

@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use serde_json::json;
 
+use crate::ops::{self, ClipProps, Source};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     BatchFadeSkippedAnswer, BatchFadesAnswer, ClipIdAnswer, ClipRef, ClipsAnswer,
@@ -14,7 +15,6 @@ use vidcut_commands::{
     SmartInsertAnswer, SourceParams, SplitAnswer, TakeAddAnswer, TimelineRef, TrackAnswer,
     TrackNames, TrackRef, TracksAnswer, TransitionAnswer, TransitionsAnswer,
 };
-use vidcut_edit::ops::{self, ClipProps, Source};
 use vidcut_project::lookup;
 use vidcut_project::model::{
     self, AudioTransition, ClipId, Copied, Edge, PictureTransition, Project, SheetId, Timed,

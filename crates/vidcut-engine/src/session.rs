@@ -15,8 +15,8 @@ use vidcut_commands::{
     RenderStartAnswer, RenderUpdateAnswer, RenderedJob, Request, Response, SoundAnswer,
     SoundCommand, TimelineCommand, WindowCommand,
 };
-use vidcut_core::Editor;
 use vidcut_core::store::Store;
+use vidcut_edit::Editor;
 use vidcut_media::control::RenderControl;
 use vidcut_play::export::Ran;
 use vidcut_project::Project;
@@ -514,7 +514,7 @@ pub(crate) fn run_with(
             let Some(clip_ref) = clip.as_ref() else {
                 return Err(Error::usage("headless registers.save requires `clip`"));
             };
-            let clip_id = vidcut_core::editor::resolve_clip(
+            let clip_id = vidcut_edit::editor::resolve_clip(
                 editor.project(),
                 &editor.project().open_sheet(),
                 clip_ref,
@@ -867,7 +867,7 @@ pub(crate) fn run_with(
             }
         }
         Request::Project(ProjectCommand::Probe { .. }) => {
-            let mut editor = vidcut_core::Editor::new(
+            let mut editor = vidcut_edit::Editor::new(
                 vidcut_project::Project::new(Default::default()),
                 Default::default(),
             );
@@ -996,7 +996,7 @@ pub(crate) fn masks_first<'a>(
     proxies: &Path,
     exports: impl Iterator<Item = (&'a Project, &'a vidcut_project::export::ExportParams)>,
 ) -> Option<Request> {
-    if !vidcut_core::editor::masked(p, sheet_id) {
+    if !vidcut_edit::editor::masked(p, sheet_id) {
         return None;
     }
     let mut download = None;
@@ -1009,7 +1009,7 @@ pub(crate) fn masks_first<'a>(
         }
     }
     let download = download?;
-    let (frames, _) = vidcut_core::editor::mask_retrack_looks(p, sheet_id, download);
+    let (frames, _) = vidcut_edit::editor::mask_retrack_looks(p, sheet_id, download);
     (frames > 0).then_some(Request::Color(ColorCommand::GradeMaskRetrack { download }))
 }
 
@@ -1064,7 +1064,7 @@ pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>)
 }
 
 fn fetch_on_thread(
-    need: vidcut_core::editor::Need,
+    need: vidcut_edit::editor::Need,
     hooks: &mut Hooks<'_>,
 ) -> Result<crate::env::NeedValue> {
     let (tx, rx) = std::sync::mpsc::channel::<(std::path::PathBuf, Progress)>();
@@ -1115,16 +1115,16 @@ fn run_calc(
     }
     let now_ms = vidcut_system::time::now_ms();
     let settings = env.settings_for(&envelope.request);
-    let mut known = vidcut_core::editor::KnownValues::default();
+    let mut known = vidcut_edit::editor::KnownValues::default();
     let mut fetched_steps = std::collections::HashSet::new();
     let editor = store.load_project()?;
     let base_rev = editor.project().rev;
     loop {
         match editor.calculate(envelope.clone(), now_ms, &settings, &known, None)? {
-            vidcut_core::editor::EditOutcome::Need(need) if !need.is_async() => {
+            vidcut_edit::editor::EditOutcome::Need(need) if !need.is_async() => {
                 crate::env::fetch_sync_need(need, env, &mut known)?;
             }
-            vidcut_core::editor::EditOutcome::Need(need) => {
+            vidcut_edit::editor::EditOutcome::Need(need) => {
                 if !fetched_steps.insert(need.key()) {
                     return Err(Error::conflict(need.conflict_message()));
                 }
@@ -1134,7 +1134,7 @@ fn run_calc(
                 }
                 value.insert_into(&mut known);
             }
-            vidcut_core::editor::EditOutcome::Done(mut out) => {
+            vidcut_edit::editor::EditOutcome::Done(mut out) => {
                 crate::env::verify_transcripts(&out.effects.used_transcripts)?;
                 if !envelope.request.is_mutation() || !out.commits() {
                     if !envelope.dry_run {
@@ -1146,7 +1146,7 @@ fn run_calc(
                     if fresh.project().rev == base_rev {
                         let effects = std::mem::take(&mut out.effects);
                         out.effects.pg = effects.pg;
-                        let file_effects = vidcut_core::editor::EditEffects {
+                        let file_effects = vidcut_edit::editor::EditEffects {
                             used_transcripts: Vec::new(),
                             pg: None,
                             file_writes: effects.file_writes,
@@ -1179,21 +1179,21 @@ fn run_calc(
                                 &known,
                                 None,
                             )? {
-                                vidcut_core::editor::EditOutcome::Need(need)
+                                vidcut_edit::editor::EditOutcome::Need(need)
                                     if !need.is_async() =>
                                 {
                                     crate::env::fetch_sync_need(need, env, &mut known)?;
                                 }
-                                vidcut_core::editor::EditOutcome::Need(need) => {
+                                vidcut_edit::editor::EditOutcome::Need(need) => {
                                     return Err(Error::conflict(need.conflict_message()));
                                 }
-                                vidcut_core::editor::EditOutcome::Done(mut again) => {
+                                vidcut_edit::editor::EditOutcome::Done(mut again) => {
                                     crate::env::verify_transcripts(
                                         &again.effects.used_transcripts,
                                     )?;
                                     let effects = std::mem::take(&mut again.effects);
                                     again.effects.pg = effects.pg;
-                                    let file_effects = vidcut_core::editor::EditEffects {
+                                    let file_effects = vidcut_edit::editor::EditEffects {
                                         used_transcripts: Vec::new(),
                                         pg: None,
                                         file_writes: effects.file_writes,
@@ -1621,7 +1621,7 @@ impl Ready {
             crate::env::apply_sync(&mut editor, Envelope::new(first), &settings, &env, None)?;
             p = editor.project().clone();
         }
-        vidcut_core::editor::masks_refreshed(&mut p, sheet_id);
+        vidcut_edit::editor::masks_refreshed(&mut p, sheet_id);
         let mut prepared = export::prepare(&p, sheet_id, params, None, &env.proxy_dir())?;
         let subtitles = export::subtitles_beside(&p, sheet_id, &prepared, params)?;
         export::refuse_existing(&subtitles, params.overwrite)?;
@@ -1721,7 +1721,7 @@ fn masks_remade(
     download: bool,
     go_on: &dyn Fn() -> Result<()>,
 ) -> Result<()> {
-    let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, sheet_id, download);
+    let (clicks, tracks) = vidcut_edit::editor::mask_remakes(p, sheet_id, download);
     for need in &clicks {
         go_on()?;
         crate::env::mask_made(p, env, need)?;
@@ -1736,7 +1736,7 @@ fn masks_remade(
 fn masks_made(project: &Project, sheet_id: &SheetId, path: &Path) -> Result<Project> {
     let env = AvEnv::for_project(path);
     let mut p = project.clone();
-    vidcut_core::editor::masks_refreshed(&mut p, sheet_id);
+    vidcut_edit::editor::masks_refreshed(&mut p, sheet_id);
     masks_remade(&p, sheet_id, &env, false, &|| Ok(()))?;
     Ok(p)
 }

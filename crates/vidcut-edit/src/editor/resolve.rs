@@ -7,13 +7,13 @@ use vidcut_project::model::{
 
 use serde_json::Value;
 
+use crate::ops::{self, Source};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     AnyTrackRef, ClipRef, ColorCommand, CueRef, EditCommand, HolderRef, NewTrack, OneOrMany,
     ProjectCommand, Request, SourceParams, StripRef, SubtitleTrackAt, SubtitleTrackRef,
     SubtitlesCommand, TimelineCommand, TimelineRef, TrackOrBusRef, TrackOrVcaRef, TrackRef,
 };
-use vidcut_edit::ops::{self, Source};
 use vidcut_project::model::{
     ClipId, CueId, Generator, KeyHolder, Marks, Media, Played, Project, TimelineId, TrackKind,
 };
@@ -1206,7 +1206,7 @@ pub(super) fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
     }
     if let Some(k) = s.compound.and_then(|id| p.played(id)) {
         let audio = match k.multicam() {
-            true => vidcut_edit::multicam::audio_layout(p, k).len(),
+            true => crate::multicam::audio_layout(p, k).len(),
             false => usize::from(k.has_sound()),
         };
         return (k.has_picture() || audio == 0, audio);

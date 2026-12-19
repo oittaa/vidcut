@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::describe::{Words, file_name, quoted, set};
+use crate::ops;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     CueAnswer, CueOnTrack, CueRef, CuesAnswer, ListedCue, RetimeCorrection, RetimeErrors,
@@ -11,7 +12,6 @@ use vidcut_commands::{
     SubtitlesRetimeAnswer, SubtitlesSet, SubtitlesTimeWords, SubtitlesTimeWordsAnswer,
     SubtitlesTranscribe, SubtitlesTranscribeAnswer, TrackNames,
 };
-use vidcut_edit::ops;
 use vidcut_project::lookup;
 use vidcut_project::model::{
     CueId, Project, SheetId, SubtitleSlot, SubtitleStyle, SubtitleTrack, SubtitleTrackId, TrackId,
@@ -535,7 +535,7 @@ fn transcribe(
     let looked = look
         .as_deref()
         .map(|l| {
-            vidcut_edit::ops::looks::subtitle_look(
+            crate::ops::looks::subtitle_look(
                 calc.settings
                     .looks(vidcut_settings::looks::LookKind::Subtitles),
                 l,

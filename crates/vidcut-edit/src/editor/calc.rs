@@ -3,12 +3,12 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub use crate::EditSettings;
+pub use crate::ops::gallery::{ExportStillImage, WriteStillSidecar};
+use crate::ops::markers_pdf::ThumbRgb;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::Response;
 use vidcut_commands::steps::Step;
-pub use vidcut_edit::EditSettings;
-pub use vidcut_edit::ops::gallery::{ExportStillImage, WriteStillSidecar};
-use vidcut_edit::ops::markers_pdf::ThumbRgb;
 use vidcut_project::analysis::{
     Detections, Follow, Listen, Look, Loudness, PictureStats, Shake, Shaky, SilenceSettings,
     SoundEnvelope, SoundMatch, SpeechSettings, Tracked, WindowFlow, WindowLook,
@@ -1068,7 +1068,7 @@ pub struct EditOutput {
     pub effects: EditEffects,
     pub diff: vidcut_commands::project_diff::ProjectDiff,
     pub(crate) change: Option<Delta>,
-    pub(crate) dry_run: bool,
+    pub dry_run: bool,
     pub(crate) no_op: bool,
 }
 
@@ -1085,7 +1085,7 @@ pub enum EditOutcome {
     Need(Need),
 }
 
-pub(crate) enum Missing {
+pub enum Missing {
     Need(Box<Need>),
     Err(Error),
 }
@@ -1102,9 +1102,9 @@ impl From<vidcut_project::time::TimeError> for Missing {
     }
 }
 
-pub(crate) type Ask<T> = std::result::Result<T, Missing>;
+pub type Ask<T> = std::result::Result<T, Missing>;
 
-pub(crate) struct CalcCtx<'a> {
+pub struct CalcCtx<'a> {
     pub settings: &'a EditSettings,
     pub known: &'a KnownValues,
     pub used: &'a mut Vec<UsedTranscript>,

@@ -339,27 +339,30 @@ pub(super) fn history_undo(
     editor: &mut Editor,
     params: HistoryUndo,
     dry_run: bool,
+    now_ms: u64,
     apply_pg: impl FnOnce(&[(vidcut_project::model::PowerGradesDelta, bool)]) -> Result<()>,
 ) -> Result<Response> {
-    editor.step_history(params.steps, true, dry_run, apply_pg)
+    editor.step_history(params.steps, true, dry_run, now_ms, apply_pg)
 }
 
 pub(super) fn history_redo(
     editor: &mut Editor,
     params: HistoryRedo,
     dry_run: bool,
+    now_ms: u64,
     apply_pg: impl FnOnce(&[(vidcut_project::model::PowerGradesDelta, bool)]) -> Result<()>,
 ) -> Result<Response> {
-    editor.step_history(params.steps, false, dry_run, apply_pg)
+    editor.step_history(params.steps, false, dry_run, now_ms, apply_pg)
 }
 
 pub(super) fn history_go(
     editor: &mut Editor,
     step: usize,
     dry_run: bool,
+    now_ms: u64,
     apply_pg: impl FnOnce(&[(vidcut_project::model::PowerGradesDelta, bool)]) -> Result<()>,
 ) -> Result<Response> {
-    editor.go_to(step, dry_run, apply_pg)
+    editor.go_to(step, dry_run, now_ms, apply_pg)
 }
 
 pub(super) fn history_mark(
@@ -367,25 +370,28 @@ pub(super) fn history_mark(
     step: Option<usize>,
     name: String,
     dry_run: bool,
+    now_ms: u64,
 ) -> Result<Response> {
-    editor.mark(step, Some(name), dry_run)
+    editor.mark(step, Some(name), dry_run, now_ms)
 }
 
 pub(super) fn history_unmark(
     editor: &mut Editor,
     step: Option<usize>,
     dry_run: bool,
+    now_ms: u64,
 ) -> Result<Response> {
-    editor.mark(step, None, dry_run)
+    editor.mark(step, None, dry_run, now_ms)
 }
 
 pub(super) fn history_restore(
     editor: &mut Editor,
     branch: u64,
     dry_run: bool,
+    now_ms: u64,
     apply_pg: impl FnOnce(&[(vidcut_project::model::PowerGradesDelta, bool)]) -> Result<()>,
 ) -> Result<Response> {
-    editor.restore(branch, dry_run, apply_pg)
+    editor.restore(branch, dry_run, now_ms, apply_pg)
 }
 
 pub(crate) fn describe(
