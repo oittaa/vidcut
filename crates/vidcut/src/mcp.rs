@@ -268,10 +268,10 @@ impl State {
             &mut progress,
         ) {
             Ok(r) => {
-                let response = serde_json::to_value(&r).unwrap_or_default();
+                let response = r.to_public_json();
                 let picture = PICTURES
                     .contains(&method.as_str())
-                    .then(|| r.result["path"].as_str().map(PathBuf::from))
+                    .then(|| r.result_public_json()["path"].as_str().map(PathBuf::from))
                     .flatten();
                 success(&response, picture.as_deref())
             }

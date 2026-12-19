@@ -832,11 +832,13 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
             json!({ "clip": layered_id, "at": "15f", "name": "LayerMark" }),
         ),
     )
-    .result["marker"]
+    .result
+    .as_json()["marker"]
         .as_str()
         .unwrap()
         .to_string();
-    let listed = run(&mut ed, req("markers.list", json!({ "clip": layered_id }))).result;
+    let listed =
+        run(&mut ed, req("markers.list", json!({ "clip": layered_id }))).result_public_json();
     assert_eq!(listed.as_array().unwrap().len(), 1);
     assert_eq!(listed[0]["name"], "LayerMark");
     assert!(vidcut_edit::validate::violations(ed.project(), &ed.project().open_sheet()).is_empty());

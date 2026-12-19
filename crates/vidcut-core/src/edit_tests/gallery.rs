@@ -147,7 +147,7 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
     assert!(pg.stills.is_empty());
     assert!(pg.album(other_album).is_some());
     assert_eq!(
-        run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result[0]["id"],
+        run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result_public_json()[0]["id"],
         "s1"
     );
 }
@@ -191,14 +191,14 @@ fn disk_backed_history_restores_powergrade_branch() {
     store.save(&mut ed, &was).unwrap();
 
     let mut ed = crate::store::Store::open(&path).unwrap().load().unwrap();
-    let h = run(&mut ed, json!({ "method": "history.get", "params": {} })).result;
+    let h = run(&mut ed, json!({ "method": "history.get", "params": {} })).result_public_json();
     let branch = h["branches"][0]["steps"][0]["id"].as_u64().unwrap();
     run(
         &mut ed,
         json!({ "method": "history.restore", "params": { "branch": branch } }),
     );
     assert_eq!(
-        run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result[0]["id"],
+        run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result_public_json()[0]["id"],
         "pg1"
     );
     assert_eq!(

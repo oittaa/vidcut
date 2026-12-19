@@ -171,7 +171,7 @@ impl Workspace {
             match result {
                 Ok(r) => {
                     self.timeline.batch_last = Some(d.settings);
-                    if let Some(text) = told(&r.result) {
+                    if let Some(text) = told(r.result.as_json()) {
                         self.desk.flash = Some((text, std::time::Instant::now()));
                     }
                     return;

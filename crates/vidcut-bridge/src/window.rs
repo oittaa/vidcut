@@ -475,7 +475,7 @@ pub struct WindowChange {
 
 pub enum ReplyEvent {
     Progress(Value),
-    Done(Result<Response>),
+    Done(Box<Result<Response>>),
 }
 
 #[derive(Debug)]
@@ -484,7 +484,7 @@ pub struct Answer(pub Receiver<ReplyEvent>);
 impl Answer {
     pub fn take(&self) -> Option<Result<Response>> {
         match self.0.try_recv() {
-            Ok(ReplyEvent::Done(r)) => Some(r),
+            Ok(ReplyEvent::Done(r)) => Some(*r),
             Ok(ReplyEvent::Progress(_)) | Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => {
                 Some(Err(Error::no_instance("the vidcut GUI is shutting down")))
@@ -494,7 +494,7 @@ impl Answer {
 
     pub fn settled(result: Result<Response>) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
-        let _ = tx.send(ReplyEvent::Done(result));
+        let _ = tx.send(ReplyEvent::Done(Box::new(result)));
         Self(rx)
     }
 }

@@ -44,7 +44,7 @@ pub(super) type Make = Box<dyn FnOnce() -> Result<(PathBuf, Vec<String>)> + Send
 
 pub(super) fn reply(reply: Option<Reply>, result: Result<Response>) {
     if let Some(r) = reply {
-        let _ = r.tx.send(ReplyEvent::Done(result));
+        let _ = r.tx.send(ReplyEvent::Done(Box::new(result)));
     }
 }
 
@@ -67,10 +67,7 @@ pub(super) fn proxies_title(project: &Project, request: &Request) -> String {
 }
 
 pub(super) fn answer(result: Value) -> Response {
-    Response {
-        result,
-        ..Response::default()
-    }
+    Response::json_result(result)
 }
 
 pub(super) fn job_answer(j: &JobInfo) -> Result<Response> {

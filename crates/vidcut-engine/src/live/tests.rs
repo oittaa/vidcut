@@ -443,7 +443,7 @@ fn call(h: &Handle, method: &str, params: Value) -> Value {
         .expect("valid request");
     h.call(Envelope::new(request), Origin::Ipc, None, &mut |_| true)
         .expect("request succeeded")
-        .result
+        .result_public_json()
 }
 
 fn start_nested_live(
@@ -631,14 +631,14 @@ fn gui_layout_dry_run_toggles_and_missing_delete_fail_cleanly() {
     let r1 = handle
         .call(e1, Origin::Ipc, None, &mut |_| true)
         .unwrap()
-        .result;
+        .result_public_json();
     assert_eq!(r1["locked"], json!(true));
     let mut e2 = Envelope::new(Request::Window(WindowCommand::GuiLayoutReset {}));
     e2.dry_run = true;
     let r2 = handle
         .call(e2, Origin::Ipc, None, &mut |_| true)
         .unwrap()
-        .result;
+        .result_public_json();
     assert_eq!(r2["reset"], json!(true));
     let missing = Request::Window(WindowCommand::GuiLayoutDelete {
         name: "missing_layout_999".into(),
@@ -773,7 +773,7 @@ fn registers_roundtrip_paste_with_undo_and_inspector_pin_dry_run() {
     let pin_res = handle
         .call(pin_env, Origin::Ipc, None, &mut |_| true)
         .unwrap()
-        .result;
+        .result_public_json();
     assert_eq!(pin_res, json!({ "pinned": true, "clip": c1 }));
     handle.shutdown();
     thread.join().unwrap();

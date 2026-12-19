@@ -3,8 +3,7 @@ use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    AutomationClear, EditCommand, NewTrack, PictureCommand, Request, SoundCommand,
-    SubtitlesCommand, TimelineCommand,
+    AutomationClear, EditCommand, NewTrack, PictureCommand, Request, SoundCommand, TimelineCommand,
 };
 use vidcut_edit::ops::{self};
 use vidcut_project::model::{Copied, Project, SubtitleTrack, Title, TrackKind};
@@ -864,57 +863,6 @@ pub(super) fn try_edit(
             Request::Timeline(TimelineCommand::MarkersRemove { marker }) => {
                 ops::remove_marker(p, sheet_id, *marker)?;
                 Value::Null
-            }
-            Request::Subtitles(SubtitlesCommand::SubtitlesAdd(vidcut_commands::SubtitlesAdd {
-                text,
-                at,
-                end,
-                duration,
-                track,
-                place,
-                words,
-                speaker,
-                color,
-            })) => {
-                let start = match at {
-                    Some(t) => resolve(p, sheet_id, t, playhead)?,
-                    None => need(playhead, "at")?,
-                };
-                let end = end
-                    .as_ref()
-                    .map(|t| resolve(p, sheet_id, t, playhead))
-                    .transpose()?;
-                let duration = duration
-                    .as_ref()
-                    .map(|d| length(p, sheet_id, d))
-                    .transpose()?;
-                let slot = track
-                    .as_ref()
-                    .map(|t| resolve_subtitle_slot(p, sheet_id, t))
-                    .transpose()?;
-                let ti = ops::subtitles::target(p, sheet_id, slot)?;
-                if let Some(w) = words {
-                    let text = vidcut_project::subtitles::normalize(text);
-                    let frames = match (end, duration) {
-                        (Some(e), _) => e - start,
-                        (None, Some(d)) => d,
-                        (None, None) => i64::MAX,
-                    };
-                    lookup::subtitles::checked_words(&text, frames, w)?;
-                }
-                let id = ops::subtitles::add_cue(
-                    p,
-                    sheet_id,
-                    ti,
-                    start,
-                    end,
-                    duration,
-                    text,
-                    *place,
-                    words.clone().unwrap_or_default(),
-                )?;
-                ops::subtitles::set_who(p, sheet_id, id, speaker.as_deref(), color.as_deref())?;
-                json!({ "cue": id, "track": SubtitleTrack::place(ti) })
             }
             Request::Picture(PictureCommand::TitlesAdd(vidcut_commands::TitlesAdd {
                 text,

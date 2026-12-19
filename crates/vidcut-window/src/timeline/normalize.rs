@@ -120,7 +120,10 @@ impl Workspace {
             match result {
                 Ok(r) => {
                     self.timeline.normalize_last = Some(d.choice);
-                    let (held, limited) = (count(&r.result, "held"), count(&r.result, "limited"));
+                    let (held, limited) = (
+                        count(r.result.as_json(), "held"),
+                        count(r.result.as_json(), "limited"),
+                    );
                     let text = match (held, limited) {
                         (0, 0) => None,
                         (n, 0) => Some(format!("{n} of the clips stopped at the volume limit")),

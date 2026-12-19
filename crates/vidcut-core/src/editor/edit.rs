@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{EditCommand, ProjectCommand, Request};
+use vidcut_commands::{Answer, EditCommand, ProjectCommand, Request, TrackNames};
 use vidcut_edit::ops::{self};
 use vidcut_project::model::{PowerGrades, Project};
 
@@ -41,10 +41,11 @@ pub(super) fn run(
     playhead: Option<i64>,
     pass: Pass,
     labels: Option<&mut Vec<String>>,
-) -> Result<Value> {
+) -> Result<(Answer, TrackNames)> {
     match request {
         Request::Project(ProjectCommand::Apply { commands, .. }) => {
             batch(p, pg, commands, env, playhead, pass, labels)
+                .map(|v| (Answer::Json(v), TrackNames::default()))
         }
         _ => mutate(p, pg, request, env, playhead, pass == Pass::DryRun),
     }
@@ -89,12 +90,13 @@ pub(super) fn batch(
             }
             let was = vidcut_project::nesting::lengths(p);
             let r = mutate(p, pg, cmd, env, playhead, pass == Pass::DryRun)
-                .and_then(|v| need_timeline(p, &p.open_sheet()).map(|_| v));
+                .and_then(|(a, n)| need_timeline(p, &p.open_sheet()).map(|_| a.to_public_json(&n)));
             ops::nested::ends_kept(p, &was);
             r
         } else {
             let dry_run = pass != Pass::Edit;
             query(p, &Labels::default(), cmd, env, playhead, dry_run)
+                .map(|(a, n)| a.to_public_json(&n))
         };
         results.push(r.map_err(|e| {
             Error::new(
@@ -151,7 +153,7 @@ pub(super) fn mutate(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(Answer, TrackNames)> {
     vidcut_edit::values::requested(request)?;
     let sheet_id = &p.open_sheet();
     let before = match request {
@@ -175,7 +177,7 @@ fn on_layer(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(Answer, TrackNames)> {
     let swapped = ops::layers::swap_in(p, sheet_id, request)?;
     let out = edited(p, sheet_id, pg, request, env, playhead, dry_run);
     if let Some(s) = swapped {
@@ -192,43 +194,49 @@ pub(super) fn edited(
     env: &dyn Env,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<(Answer, TrackNames)> {
     if !p.compound_path.is_empty() && subtitle_mutation(request) {
         return Err(Error::invalid("compound clips do not hold subtitles"));
     }
+    if let Some(res) = super::subtitles::try_edit(p, sheet_id, request, env, playhead) {
+        return res.map(|(a, n)| (Answer::Subtitles(a), n));
+    }
     if let Some(res) = super::edit_media::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
     {
-        return res;
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
     }
     if let Some(res) =
         super::edit_timeline::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
     {
-        return res;
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
     }
     if let Some(res) =
         super::edit_tracks::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
     {
-        return res;
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
     }
     if let Some(res) = super::edit_grade::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
     {
-        return res;
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
     }
     if let Some(res) = super::edit_gallery::try_edit(p, pg, request, env, dry_run) {
-        return res;
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
     }
     if let Some(res) =
         super::edit_effects::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
     {
-        return res;
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
     }
     if let Some(res) =
         super::edit_subtitles::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
     {
-        return res;
+        return res.map(|v| (Answer::Json(v), TrackNames::default()));
     }
     Ok(match request {
-        queued if queued.in_queue() => ops::render::change(p, queued)?,
+        queued if queued.in_queue() => (
+            Answer::Json(ops::render::change(p, queued)?),
+            TrackNames::default(),
+        ),
         other => {
             return Err(Error::internal(format!(
                 "{} is not a mutation",

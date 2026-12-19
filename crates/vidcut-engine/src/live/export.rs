@@ -1199,9 +1199,16 @@ impl Live {
         match result {
             Ok(r) => {
                 self.notice(format!("{kind} {id} finished"), false);
-                let told = r.result["warnings"].as_array().into_iter().flatten();
-                for w in told
-                    .filter_map(Value::as_str)
+                let told = r.result.as_json()["warnings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten();
+                for w in r
+                    .result
+                    .warning_messages()
+                    .iter()
+                    .map(String::as_str)
+                    .chain(told.filter_map(Value::as_str))
                     .chain(r.warnings.iter().map(String::as_str))
                 {
                     self.notice(format!("{kind} {id}: {w}"), false);
@@ -1279,7 +1286,7 @@ impl Live {
 
     pub(super) fn answered(&mut self, job: Job, result: Result<Response>) {
         if matches!(job.request, Request::Project(ProjectCommand::LutsList {})) {
-            let read = result.as_ref().ok().map(|r| r.result.clone());
+            let read = result.as_ref().ok().map(|r| r.result.as_json().clone());
             if let Some(Ok(list)) = read.map(serde_json::from_value) {
                 self.luts = Arc::new(list);
             }
@@ -1387,7 +1394,7 @@ impl Live {
             result
                 .as_ref()
                 .ok()
-                .and_then(|r| r.result[key].as_array())
+                .and_then(|r| r.result.as_json()[key].as_array())
                 .map(|labels| {
                     labels
                         .iter()
@@ -1473,26 +1480,24 @@ impl Live {
         if !matches!(job.origin, Origin::Gui { .. }) || job.dry_run {
             return;
         }
-        let said = |key: &str| r.result[key].as_str().unwrap_or_default().to_string();
+        let v = r.result.as_json();
+        let said = |key: &str| v[key].as_str().unwrap_or_default().to_string();
         match &job.request {
             Request::Project(ProjectCommand::HistoryMark { .. }) => {
                 return self.notice(
                     format!(
                         "Marked step {}: \u{201c}{}\u{201d}",
-                        r.result["step"],
+                        v["step"],
                         said("name")
                     ),
                     false,
                 );
             }
             Request::Project(ProjectCommand::HistoryUnmark { .. }) => {
-                return self.notice(
-                    format!("Took the name off step {}", r.result["step"]),
-                    false,
-                );
+                return self.notice(format!("Took the name off step {}", v["step"]), false);
             }
             Request::Project(ProjectCommand::HistoryRestore { .. }) => {
-                let text = match r.result["restored"].as_array().map_or(0, Vec::len) {
+                let text = match v["restored"].as_array().map_or(0, Vec::len) {
                     1 => "Restored a version: 1 step".to_string(),
                     n => format!("Restored a version: {n} steps"),
                 };
@@ -1500,7 +1505,7 @@ impl Live {
             }
             _ => {}
         }
-        let (verb, labels) = match (r.result["undone"].as_array(), r.result["redone"].as_array()) {
+        let (verb, labels) = match (v["undone"].as_array(), v["redone"].as_array()) {
             (Some(l), _) => ("Undid", l),
             (_, Some(l)) => ("Redid", l),
             _ => return,
@@ -1515,8 +1520,8 @@ impl Live {
         self.flash = Some(Arc::new(Flash {
             seq: self.flash_seq,
             rev: r.rev,
-            clips: serde_json::from_value(r.result["clips"].clone()).unwrap_or_default(),
-            spans: serde_json::from_value(r.result["spans"].clone()).unwrap_or_default(),
+            clips: serde_json::from_value(v["clips"].clone()).unwrap_or_default(),
+            spans: serde_json::from_value(v["spans"].clone()).unwrap_or_default(),
         }));
     }
 
@@ -1527,7 +1532,8 @@ impl Live {
         if !matches!(job.origin, Origin::Gui { .. }) || job.dry_run {
             return;
         }
-        let count = |key: &str| r.result[key].as_array().map_or(0, Vec::len);
+        let v = r.result.as_json();
+        let count = |key: &str| v[key].as_array().map_or(0, Vec::len);
         let text = match &job.request {
             Request::Edit(EditCommand::EditDetectSceneCuts { .. }) => match count("cuts") {
                 0 => "Detect Scene Cuts: no shot changes in the selected clips".to_string(),
@@ -1535,31 +1541,31 @@ impl Live {
                 n => format!("Detect Scene Cuts: split at {n} shot changes"),
             },
             Request::Picture(PictureCommand::MotionFind { .. }) => {
-                let subject = r.result["subject"].as_str();
+                let subject = v["subject"].as_str();
                 let subject = subject.and_then(vidcut_project::model::Subject::named);
                 let many = subject.map_or("Subjects", vidcut_project::model::Subject::many);
-                let found = r.result["patterns"].as_array().map_or(0, Vec::len);
+                let found = v["patterns"].as_array().map_or(0, Vec::len);
                 match found {
                     0 => format!("Find {many}: none found"),
                     n => format!("Find {many}: {n} found"),
                 }
             }
             Request::Picture(PictureCommand::MotionTrack { .. }) => {
-                let frame = |key: &str| r.result[key].as_i64().unwrap_or(0);
+                let frame = |key: &str| v[key].as_i64().unwrap_or(0);
                 let frames = frame("last") - frame("first") + 1;
-                let stopped = |key: &str| r.result[key].as_str() == Some("stopped");
+                let stopped = |key: &str| v[key].as_str() == Some("stopped");
                 match stopped("backward") || stopped("forward") {
                     true => format!("Track: {frames} frames, then stopped"),
                     false => format!("Track: {frames} frames"),
                 }
             }
             Request::Picture(PictureCommand::PictureStabilize { .. }) => {
-                let frames = r.result["frames"].as_i64().unwrap_or(0);
-                let zoom = r.result["zoom"].as_f64().unwrap_or(1.0) * 100.0;
+                let frames = v["frames"].as_i64().unwrap_or(0);
+                let zoom = v["zoom"].as_f64().unwrap_or(1.0) * 100.0;
                 format!("Stabilize: {frames} frames, zoom {zoom:.0}%")
             }
             Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) => {
-                let clips = r.result["clips"].as_array().map_or(&[][..], Vec::as_slice);
+                let clips = v["clips"].as_array().map_or(&[][..], Vec::as_slice);
                 match clips {
                     [one] => {
                         let d = one["distortion"].as_f64().unwrap_or(0.0);
@@ -1569,14 +1575,14 @@ impl Live {
                 }
             }
             Request::Picture(PictureCommand::PictureReframe { .. }) => {
-                let clips = r.result["clips"].as_array().map_or(&[][..], Vec::as_slice);
+                let clips = v["clips"].as_array().map_or(&[][..], Vec::as_slice);
                 let keys: i64 = clips.iter().filter_map(|c| c["keys"].as_i64()).sum();
                 format!("Smart Reframe: {keys} keyframes")
             }
-            Request::Media(MediaCommand::MediaAddFolder { .. }) => folder_notice(&r.result),
+            Request::Media(MediaCommand::MediaAddFolder { .. }) => folder_notice(v),
             Request::Project(ProjectCommand::ProjectSet(_))
             | Request::Timeline(TimelineCommand::TimelineSet(_)) => {
-                let removed = |key: &str, one: &str| match r.result[key].as_u64().unwrap_or(0) {
+                let removed = |key: &str, one: &str| match v[key].as_u64().unwrap_or(0) {
                     0 => None,
                     1 => Some(format!("1 {one}")),
                     n => Some(format!("{n} {one}s")),
@@ -1596,7 +1602,7 @@ impl Live {
             Request::Edit(EditCommand::EditRippleDeleteSilence { .. }) => match count("removed") {
                 0 => "Ripple Delete Silence: no silences in the selected clips".to_string(),
                 n => {
-                    let secs = r.result["frames"].as_f64().unwrap_or(0.0)
+                    let secs = v["frames"].as_f64().unwrap_or(0.0)
                         / self
                             .project
                             .as_ref()
@@ -1712,7 +1718,10 @@ impl Live {
         let _ = vidcut_system::threads::spawn("vidcut-task", work, move || {
             let result = task(progress).map(|r| Response { rev, ..r });
             job.reply = reply;
-            let _ = tx.send(Msg::TaskDone { job, result });
+            let _ = tx.send(Msg::TaskDone {
+                job,
+                result: Box::new(result),
+            });
         });
     }
 }

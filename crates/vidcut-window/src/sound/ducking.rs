@@ -383,7 +383,7 @@ impl Workspace {
             g.ask = None;
             match result {
                 Ok(r) => {
-                    g.curve = Some(Curve::of(&r.result));
+                    g.curve = Some(Curve::of(r.result.as_json()));
                     g.failed = None;
                 }
                 Err(e) => g.failed = Some(e.message),

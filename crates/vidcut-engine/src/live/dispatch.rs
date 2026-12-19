@@ -1771,7 +1771,7 @@ impl Live {
                     Err(e) => return Step::Now(Err(e)),
                 };
                 let res = self.edit(next, job.origin).map(|mut r| {
-                    r.result = meta;
+                    r.result = vidcut_commands::Answer::Json(meta);
                     r
                 });
                 Step::Now(res)
@@ -2719,7 +2719,7 @@ impl Live {
         if let Request::Media(MediaCommand::MediaAddFolder { .. }) = &request
             && let Ok(r) = &result
             && !r.dry_run
-            && let Some(bin) = r.result["bin"].as_str()
+            && let Some(bin) = r.result.as_json()["bin"].as_str()
             && self.pool.bin != bin
         {
             self.pool.bin = bin.to_string();
@@ -2742,15 +2742,16 @@ impl Live {
                     | EditCommand::EditCopyRanges { .. }
                     | EditCommand::EditCut { .. },
                 ) => {
-                    if let Some(clips) = Copied::read(&r.result, "clips") {
+                    if let Some(clips) = Copied::read(r.result.as_json(), "clips") {
                         let shown = self.copied(&clips);
-                        let compounds = serde_json::from_value(r.result["compounds"].clone());
+                        let compounds =
+                            serde_json::from_value(r.result.as_json()["compounds"].clone());
                         self.clipboard.held = Held::Clips {
                             clips,
                             compounds: compounds.unwrap_or_default(),
                             shown,
                         };
-                    } else if let Some(cues) = Copied::read(&r.result, "cues") {
+                    } else if let Some(cues) = Copied::read(r.result.as_json(), "cues") {
                         self.clipboard.held = Held::Cues(cues);
                     }
                     if matches!(
@@ -2769,8 +2770,9 @@ impl Live {
                 })) if !r.dry_run => {
                     self.selection.ranges.clear();
                     if cues.is_none()
-                        && let Ok(clips) =
-                            serde_json::from_value::<Vec<ClipId>>(r.result["clips"].clone())
+                        && let Ok(clips) = serde_json::from_value::<Vec<ClipId>>(
+                            r.result.as_json()["clips"].clone(),
+                        )
                     {
                         self.selection.clips = clips.into();
                     }
@@ -2779,22 +2781,22 @@ impl Live {
                     self.selection.ranges.clear();
                 }
                 Request::Color(ColorCommand::GradeCopy { .. }) => {
-                    if let Some(node) = Copied::read(&r.result, "settings") {
+                    if let Some(node) = Copied::read(r.result.as_json(), "settings") {
                         self.clipboard.node = Some(node);
                     }
-                    if let Some(grade) = Copied::read(&r.result, "grade") {
+                    if let Some(grade) = Copied::read(r.result.as_json(), "grade") {
                         self.clipboard.grade = Some(grade);
                     }
                 }
                 Request::Color(ColorCommand::GradeWindowCopy { .. }) => {
-                    if let Ok(w) = serde_json::from_value(r.result["settings"].clone()) {
+                    if let Ok(w) = serde_json::from_value(r.result.as_json()["settings"].clone()) {
                         self.clipboard.window = Some(w);
                     }
                 }
                 Request::Picture(
                     PictureCommand::KeyframesCopy { .. } | PictureCommand::KeyframesCut { .. },
                 ) => {
-                    if let Some(keys) = Copied::read(&r.result, "keyframes") {
+                    if let Some(keys) = Copied::read(r.result.as_json(), "keyframes") {
                         self.clipboard.held = Held::Keys(keys);
                     }
                 }
@@ -2802,7 +2804,7 @@ impl Live {
                     SoundCommand::AutomationCopy { track, .. }
                     | SoundCommand::AutomationCut { track, .. },
                 ) => {
-                    if let Some(line) = Copied::read(&r.result, "automation")
+                    if let Some(line) = Copied::read(r.result.as_json(), "automation")
                         && let Ok(track) = resolve_track_or_vca_ref(
                             self.project.as_ref().map(|o| o.project()),
                             &self.sheet(),
@@ -2822,10 +2824,15 @@ impl Live {
                     ProjectCommand::HistoryUndo(_)
                     | ProjectCommand::HistoryRedo(_)
                     | ProjectCommand::HistoryGo { .. },
-                ) => r.result["playhead"].as_i64(),
+                ) => r.result.as_json()["playhead"].as_i64(),
                 _ if origin == (Origin::Gui { drag: true }) => None,
                 _ => self.project.as_ref().and_then(|o| {
-                    moved_to(&request, &r.result, o.project(), &o.project().open_sheet())
+                    moved_to(
+                        &request,
+                        &r.result_public_json(),
+                        o.project(),
+                        &o.project().open_sheet(),
+                    )
                 }),
             };
             if !r.dry_run

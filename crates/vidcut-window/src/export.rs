@@ -1265,7 +1265,7 @@ impl Workspace {
         {
             self.export.presets_ask = None;
             match r.and_then(|r| {
-                serde_json::from_value::<Vec<PresetInfo>>(r.result)
+                serde_json::from_value::<Vec<PresetInfo>>(r.result.take_json().unwrap_or_default())
                     .map_err(|e| Error::internal(e.to_string()))
             }) {
                 Ok(list) => self.export.presets = list,
@@ -1277,7 +1277,7 @@ impl Workspace {
         {
             self.export.encodable_ask = None;
             match r {
-                Ok(r) => self.export.encodable = r.result,
+                Ok(r) => self.export.encodable = r.result.take_json().unwrap_or_default(),
                 Err(e) => self.say(format!("encoders: {}", e.message)),
             }
         }
@@ -1307,7 +1307,7 @@ impl Workspace {
             self.export.other_queues_ask = None;
             match r.and_then(|r| {
                 serde_json::from_value::<Vec<crate::bridge::ProjectQueue>>(
-                    r.result["projects"].clone(),
+                    r.result.as_json()["projects"].clone(),
                 )
                 .map_err(|e| Error::internal(e.to_string()))
             }) {
@@ -1751,7 +1751,10 @@ impl Workspace {
             s.check = None;
             match r {
                 Ok(r) => {
-                    let files = r.result["existing"].as_array().into_iter().flatten();
+                    let files = r.result.as_json()["existing"]
+                        .as_array()
+                        .into_iter()
+                        .flatten();
                     s.existing = files.filter_map(Value::as_str).map(String::from).collect();
                     if s.existing.is_empty() {
                         self.send_now(sheet_id, ctx, &mut s);
@@ -1831,7 +1834,7 @@ impl Workspace {
                 Ok(r) => match s.from {
                     From::Quick => self.export.quick = None,
                     From::Page => {
-                        if let Some(text) = r.result["id"].as_str()
+                        if let Some(text) = r.result.as_json()["id"].as_str()
                             && let Some(id) = self
                                 .live
                                 .snapshot()
@@ -1946,7 +1949,10 @@ impl Workspace {
             && let Some(r) = ask.take()
         {
             d.plan = None;
-            d.plan_result = Some(r.map(|r| r.result).map_err(|e| e.message));
+            d.plan_result = Some(
+                r.map(|r| r.result.take_json().unwrap_or_default())
+                    .map_err(|e| e.message),
+            );
         }
         if d.plan.is_some() {
             return;
@@ -2008,7 +2014,8 @@ impl Workspace {
             s.ask = None;
             match r {
                 Ok(r) => {
-                    if let Ok(p) = serde_json::from_value::<PresetInfo>(r.result["preset"].clone())
+                    if let Ok(p) =
+                        serde_json::from_value::<PresetInfo>(r.result.as_json()["preset"].clone())
                     {
                         d.preset = p.name;
                         d.base = d.settings.clone();
@@ -2103,7 +2110,8 @@ impl Workspace {
             PresetTransfer::Importing { ask, path } => match ask.take() {
                 None => Some(PresetTransfer::Importing { ask, path }),
                 Some(Ok(r)) => {
-                    if let Ok(p) = serde_json::from_value::<PresetInfo>(r.result["preset"].clone())
+                    if let Ok(p) =
+                        serde_json::from_value::<PresetInfo>(r.result.as_json()["preset"].clone())
                     {
                         self.say(format!("Imported preset {}", p.title));
                         d.use_preset(&p.on(size));
@@ -2180,7 +2188,7 @@ impl Workspace {
             PresetTransfer::Exporting(ask) => match ask.take() {
                 None => Some(PresetTransfer::Exporting(ask)),
                 Some(Ok(r)) => {
-                    let path = r.result["path"].as_str().unwrap_or_default();
+                    let path = r.result.as_json()["path"].as_str().unwrap_or_default();
                     self.say(format!("Exported preset to {path}"));
                     d.error = None;
                     None
@@ -2530,14 +2538,15 @@ impl Workspace {
             Otio::Importing { ask, path, mode } => match ask.take() {
                 None => Some(Otio::Importing { ask, path, mode }),
                 Some(Ok(r)) => {
-                    let count = |key: &str| r.result[key].as_array().map_or(0, Vec::len);
-                    let warnings: Vec<String> = r.result["warnings"]
+                    let v = r.result.as_json();
+                    let count = |key: &str| v[key].as_array().map_or(0, Vec::len);
+                    let warnings: Vec<String> = v["warnings"]
                         .as_array()
                         .into_iter()
                         .flatten()
                         .filter_map(|w| w.as_str().map(String::from))
                         .collect();
-                    let name = r.result["name"]
+                    let name = r.result.as_json()["name"]
                         .as_str()
                         .unwrap_or("the timeline")
                         .to_string();
@@ -2584,16 +2593,17 @@ impl Workspace {
             },
             Otio::Exporting(ask) => match ask.take() {
                 None => Some(Otio::Exporting(ask)),
-                Some(Ok(r)) if r.result["id"].is_string() => {
-                    let id = r.result["id"].as_str().unwrap_or_default().to_string();
+                Some(Ok(r)) if r.result.as_json()["id"].is_string() => {
+                    let v = r.result.as_json();
+                    let id = v["id"].as_str().unwrap_or_default().to_string();
                     self.say(format!(
                         "Writing {} ({id})",
-                        r.result["title"].as_str().unwrap_or("the bundle")
+                        r.result.as_json()["title"].as_str().unwrap_or("the bundle")
                     ));
                     None
                 }
                 Some(Ok(r)) => {
-                    let o = &r.result["outputs"][0];
+                    let o = &r.result.as_json()["outputs"][0];
                     self.say(format!(
                         "Wrote {} ({} clips)",
                         o["path"].as_str().unwrap_or_default(),

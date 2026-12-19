@@ -871,7 +871,7 @@ impl Workspace {
             OpenOtio::Opening(f, ask) => match ask.take() {
                 None => Some(OpenOtio::Opening(f, ask)),
                 Some(Ok(r)) => {
-                    let warnings: Vec<String> = r.result["warnings"]
+                    let warnings: Vec<String> = r.result.as_json()["warnings"]
                         .as_array()
                         .into_iter()
                         .flatten()

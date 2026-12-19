@@ -487,7 +487,7 @@ impl Workspace {
         {
             self.color.gallery.pending_album = None;
             if let Ok(r) = done
-                && let Some(text) = r.result["album"].as_str()
+                && let Some(text) = r.result.as_json()["album"].as_str()
             {
                 let snap = self.live.snapshot();
                 if let Some(id) = snap
@@ -511,7 +511,7 @@ impl Workspace {
         {
             self.color.gallery.pending_move = None;
             if let Ok(r) = done
-                && let Some(map) = r.result["moved"].as_object()
+                && let Some(map) = r.result.as_json()["moved"].as_object()
             {
                 let snap = self.live.snapshot();
                 let moved = |id: StillId| {

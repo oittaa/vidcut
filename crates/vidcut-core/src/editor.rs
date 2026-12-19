@@ -17,6 +17,7 @@ mod query;
 mod resolve;
 mod speech;
 mod state;
+pub(crate) mod subtitles;
 mod tapes;
 
 pub(crate) use diff::climb;

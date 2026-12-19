@@ -339,7 +339,7 @@ impl Workspace {
         if let Some(answer) = s.listing.as_ref().and_then(Ask::take) {
             s.listing = None;
             match answer {
-                Ok(r) => s.sets = names(&r.result),
+                Ok(r) => s.sets = names(r.result.as_json()),
                 Err(e) => s.error = Some(e.message),
             }
         }

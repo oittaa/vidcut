@@ -277,7 +277,7 @@ impl Workspace {
             m.asked = None;
             match answer {
                 Ok(r) => {
-                    m.rows = r.result["rows"]
+                    m.rows = r.result.as_json()["rows"]
                         .as_array()
                         .into_iter()
                         .flatten()

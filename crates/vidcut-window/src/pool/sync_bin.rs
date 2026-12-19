@@ -94,7 +94,7 @@ impl Workspace {
         self.pool.sync_bin.edit = None;
         match result {
             Ok(r) => {
-                let stays = self.pool.sync_bin.past == r.result["playhead"].as_i64();
+                let stays = self.pool.sync_bin.past == r.result.as_json()["playhead"].as_i64();
                 if !stays {
                     self.pool.sync_bin.past = None;
                 }

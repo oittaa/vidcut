@@ -1,7 +1,9 @@
 use crate::bridge;
 use eframe::egui::{self, RichText};
-use serde_json::Value;
-use vidcut_commands::{Request, SubtitleTrackRef, SubtitlesCommand, SubtitlesRetime, TrackRef};
+use vidcut_commands::{
+    Answer, Request, RetimeErrors, RetimePlan, SubtitleTrackRef, SubtitlesAnswer, SubtitlesCommand,
+    SubtitlesRetime, SubtitlesRetimeAnswer, TrackRef,
+};
 use vidcut_project::catalog::{PARAKEET_ULTRA_GGUF, listed};
 use vidcut_project::model::{Project, SheetId, SubtitleTrackId, TrackId};
 
@@ -25,7 +27,7 @@ pub(super) struct Retime {
     hear: Hear,
     heard: Vec<TrackId>,
     asked: Option<(Key, Ask)>,
-    found: Option<(Key, Value)>,
+    found: Option<(Key, Box<SubtitlesRetimeAnswer>)>,
     error: Option<(Key, String)>,
 }
 
@@ -54,40 +56,46 @@ impl Retime {
         }))
     }
 
-    fn current(&self) -> Option<&Value> {
+    fn current(&self) -> Option<&SubtitlesRetimeAnswer> {
         let key = self.key();
         self.found
             .as_ref()
             .filter(|(k, _)| *k == key)
-            .map(|(_, v)| v)
+            .map(|(_, v)| v.as_ref())
     }
 }
 
-fn secs(v: &Value) -> String {
-    format!("{:+.2} s", v.as_f64().unwrap_or_default())
+fn secs(v: f64) -> String {
+    format!("{v:+.2} s")
 }
 
-fn speed(c: &Value) -> Option<String> {
-    let s = c["speed"].as_f64().filter(|&s| s != 1.0)?;
-    Some(match c["ratio"].as_str() {
+fn speed(s: f64, ratio: Option<&str>) -> Option<String> {
+    if s == 1.0 {
+        return None;
+    }
+    Some(match ratio {
         Some(r) => format!("{r} the speed (×{s:.5})"),
         None => format!("×{s:.5} the speed"),
     })
 }
 
-fn errors(e: &Value) -> String {
+fn plan_speed(p: &RetimePlan) -> Option<String> {
+    speed(p.speed, p.ratio.as_deref())
+}
+
+fn errors(e: RetimeErrors) -> String {
     format!(
         "median {:.2} s, 90% within {:.2} s, {:.1}% within 0.5 s",
-        e["median"].as_f64().unwrap_or_default(),
-        e["p90"].as_f64().unwrap_or_default(),
-        e["within"].as_f64().unwrap_or_default() * 100.0
+        e.median,
+        e.p90,
+        e.within * 100.0
     )
 }
 
 impl Workspace {
-    fn result(&self, sheet_id: &SheetId, ui: &mut egui::Ui, v: &Value) {
-        let c = &v["correction"];
-        let sections = c["sections"].as_array().cloned().unwrap_or_default();
+    fn result(&self, sheet_id: &SheetId, ui: &mut egui::Ui, v: &SubtitlesRetimeAnswer) {
+        let c = &v.correction;
+        let sections = &c.plan.sections;
         let fps = self.fps().as_f64().max(1.0);
         let colors = theme::colors();
         egui::Frame::new()
@@ -99,25 +107,28 @@ impl Workspace {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let head = match sections.as_slice() {
-                    [one] => secs(&one["offset"]),
+                    [one] => secs(one.offset),
                     many => format!("{} offsets", many.len()),
                 };
                 ui.label(RichText::new(head).size(20.0).strong());
                 if sections.len() > 1 {
-                    for s in &sections {
-                        let from = (s["from"].as_f64().unwrap_or_default() * fps).round() as i64;
-                        dialog::note(ui, format!("{} from {}", secs(&s["offset"]), self.tc(from)));
+                    for s in sections {
+                        let from = (s.from * fps).round() as i64;
+                        dialog::note(ui, format!("{} from {}", secs(s.offset), self.tc(from)));
                     }
                 }
-                if let Some(s) = speed(c) {
+                if let Some(s) = plan_speed(&c.plan) {
                     dialog::note(ui, format!("At {s}"));
                 }
-                if let Some(n) = c["snapped"].as_u64().filter(|&n| n > 0) {
-                    dialog::note(ui, format!("{n} matched subtitle(s) go to their words"));
+                if c.plan.snapped > 0 {
+                    dialog::note(
+                        ui,
+                        format!("{} matched subtitle(s) go to their words", c.plan.snapped),
+                    );
                 }
-                ui.label(format!("{} of {} subtitles move", v["moved"], v["cues"]));
-                for warning in v["warnings"].as_array().into_iter().flatten() {
-                    dialog::warn(ui, warning.as_str().unwrap_or_default());
+                ui.label(format!("{} of {} subtitles move", v.moved, v.cues));
+                for warning in &v.warnings {
+                    dialog::warn(ui, warning);
                 }
                 egui::CollapsingHeader::new("Details")
                     .id_salt("retime-details")
@@ -125,59 +136,45 @@ impl Workspace {
             });
     }
 
-    fn details(&self, sheet_id: &SheetId, ui: &mut egui::Ui, v: &Value) {
-        let s = &v["speech"];
-        if s.is_object() {
-            let mut line = format!("Speech: {}", secs(&s["offset"]));
-            if let Some(sp) = speed(s) {
+    fn details(&self, sheet_id: &SheetId, ui: &mut egui::Ui, v: &SubtitlesRetimeAnswer) {
+        if let Some(s) = &v.speech {
+            let mut line = format!("Speech: {}", secs(s.offset));
+            if let Some(sp) = speed(s.speed, s.ratio.as_deref()) {
                 line.push_str(&format!(" at {sp}"));
             }
             ui.label(line);
-            let clarity = s["clarity"]
-                .as_f64()
+            let clarity = s
+                .clarity
                 .map_or("far above".into(), |c| format!("{c:.2} times"));
             dialog::note(
                 ui,
                 format!(
                     "Peak {:.3}, {clarity} the next best: {:.3} at {}; needs {}",
-                    s["peak"].as_f64().unwrap_or_default(),
-                    s["rival"].as_f64().unwrap_or_default(),
-                    secs(&s["rival_offset"]),
-                    s["needed"]
+                    s.peak,
+                    s.rival,
+                    secs(s.rival_offset),
+                    s.needed
                 ),
             );
         }
-        let w = &v["words"];
-        if w.is_object() {
+        if let Some(w) = &v.words {
             ui.label(format!(
                 "Words: {} of {} subtitles matched ({}, {})",
-                w["matched"],
-                v["cues"],
-                w["model"].as_str().unwrap_or_default(),
-                w["language"].as_str().unwrap_or("language not told")
+                w.matched,
+                v.cues,
+                w.model,
+                w.language.as_deref().unwrap_or("language not told")
             ));
-            if w["speech_errors"].is_object() {
-                dialog::note(
-                    ui,
-                    format!("After the speech's offset: {}", errors(&w["speech_errors"])),
-                );
+            if let Some(e) = w.speech_errors {
+                dialog::note(ui, format!("After the speech's offset: {}", errors(e)));
             }
         }
-        if v["correction"]["errors"].is_object() {
-            dialog::note(
-                ui,
-                format!(
-                    "After the correction: {}",
-                    errors(&v["correction"]["errors"])
-                ),
-            );
+        if let Some(e) = v.correction.errors {
+            dialog::note(ui, format!("After the correction: {}", errors(e)));
         }
-        let unmatched: Vec<&str> = w["unmatched"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
+        let Some(unmatched) = v.words.as_ref().map(|w| &w.unmatched) else {
+            return;
+        };
         if unmatched.is_empty() {
             return;
         }
@@ -195,7 +192,7 @@ impl Workspace {
                                 .subtitles(sheet_id)
                                 .iter()
                                 .flat_map(|t| t.cues.iter())
-                                .find(|c| c.id.to_string() == id)
+                                .find(|c| c.id == id)
                             else {
                                 continue;
                             };
@@ -224,8 +221,10 @@ impl Workspace {
         {
             match result {
                 Ok(r) => {
-                    d.found = Some((key.clone(), r.result));
-                    d.error = None;
+                    if let Answer::Subtitles(SubtitlesAnswer::Retime(a)) = r.result {
+                        d.found = Some((key.clone(), a));
+                        d.error = None;
+                    }
                 }
                 Err(e) => {
                     d.found = None;
@@ -273,7 +272,7 @@ impl Workspace {
                 _ => {}
             }
             let idle = d.asked.is_none();
-            let ready = idle && d.current().is_some_and(|v| v["moved"].as_u64() > Some(0));
+            let ready = idle && d.current().is_some_and(|v| v.moved > 0);
             let can_find = idle && !d.heard.is_empty();
             let find_label = match needs.is_empty() {
                 true => "Find",

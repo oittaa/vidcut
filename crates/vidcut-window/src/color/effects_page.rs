@@ -1464,7 +1464,7 @@ impl Workspace {
                 None => true,
             });
         for (r, then) in done {
-            let Some(result) = r.ok().map(|r| r.result) else {
+            let Some(result) = r.ok().and_then(|r| r.result.take_json()) else {
                 continue;
             };
             let Some(node) = result["node"].as_str().map(str::to_owned) else {

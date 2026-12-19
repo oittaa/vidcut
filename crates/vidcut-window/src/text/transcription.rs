@@ -900,13 +900,14 @@ impl Workspace {
             if let Ok(r) = &answer {
                 t.detected = r
                     .result
+                    .as_json()
                     .as_array()
                     .into_iter()
                     .flatten()
                     .find_map(|e| e["filler_language"].as_str().map(String::from));
             }
             let read = answer
-                .map(|r| Arc::new(parse(&r.result, pause, bounds, &gaps)))
+                .map(|r| Arc::new(parse(r.result.as_json(), pause, bounds, &gaps)))
                 .map_err(|e| e.message);
             let keep = match (&t.shown, &read) {
                 (Some((a, Ok(old))), Ok(new)) if a.shown == asked.shown => {

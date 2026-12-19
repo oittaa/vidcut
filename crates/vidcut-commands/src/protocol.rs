@@ -1369,22 +1369,134 @@ impl Changes {
 }
 
 /// The reply to a request.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Response {
     /// Project revision after the request (unchanged for queries and dry runs).
     pub rev: u64,
-    #[serde(default, skip_serializing_if = "Changes::is_empty")]
     pub changes: Changes,
     /// Method-specific result.
-    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
-    pub result: serde_json::Value,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub result: crate::Answer,
+    pub track_names: crate::TrackNames,
     pub dry_run: bool,
     /// Where the request ran: `headless` or `gui:<pid>`.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub via: String,
     /// Problems that did not fail the request. An undo history that could
     /// not be written is one: the edit is saved, and the text says so.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Set to `false` when the edit succeeded in memory but could not be saved.
+    pub saved: Option<bool>,
+}
+
+impl Response {
+    pub fn json_result(result: serde_json::Value) -> Self {
+        Self {
+            result: crate::Answer::Json(result),
+            ..Self::default()
+        }
+    }
+
+    pub fn result_public_json(&self) -> serde_json::Value {
+        self.result.to_public_json(&self.track_names)
+    }
+
+    pub fn to_public_json(&self) -> serde_json::Value {
+        let mut result = self.result_public_json();
+        if self.saved == Some(false) {
+            if result.is_null() {
+                result = serde_json::json!({ "saved": false });
+            } else if let Some(m) = result.as_object_mut() {
+                m.insert("saved".into(), serde_json::Value::Bool(false));
+            }
+        }
+        self.to_json_with(result, false)
+    }
+
+    pub fn to_ipc_json(&self) -> serde_json::Value {
+        self.to_json_with(self.result.to_ipc_json(), true)
+    }
+
+    fn to_json_with(&self, result: serde_json::Value, with_track_names: bool) -> serde_json::Value {
+        let mut out = serde_json::Map::new();
+        out.insert("rev".into(), serde_json::Value::from(self.rev));
+        if !self.changes.is_empty()
+            && let Ok(v) = serde_json::to_value(&self.changes)
+        {
+            out.insert("changes".into(), v);
+        }
+        if !result.is_null() {
+            out.insert("result".into(), result);
+        }
+        if with_track_names
+            && !self.track_names.is_empty()
+            && let Ok(v) = serde_json::to_value(&self.track_names)
+        {
+            out.insert("track_names".into(), v);
+        }
+        if self.dry_run {
+            out.insert("dry_run".into(), serde_json::Value::Bool(true));
+        }
+        if !self.via.is_empty() {
+            out.insert("via".into(), serde_json::Value::String(self.via.clone()));
+        }
+        if !self.warnings.is_empty()
+            && let Ok(v) = serde_json::to_value(&self.warnings)
+        {
+            out.insert("warnings".into(), v);
+        }
+        if with_track_names && let Some(saved) = self.saved {
+            out.insert("saved".into(), serde_json::Value::Bool(saved));
+        }
+        serde_json::Value::Object(out)
+    }
+
+    pub fn from_ipc_json(method: &str, value: serde_json::Value) -> vidcut_base::Result<Self> {
+        let mut map = match value {
+            serde_json::Value::Object(m) => m,
+            other => {
+                return Err(Error::internal(format!(
+                    "expected JSON object reply, got {other}"
+                )));
+            }
+        };
+        let rev = match map.remove("rev") {
+            Some(v) => serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?,
+            None => 0,
+        };
+        let changes = match map.remove("changes") {
+            Some(v) => serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?,
+            None => Changes::default(),
+        };
+        let raw_result = map.remove("result").unwrap_or(serde_json::Value::Null);
+        let result = crate::Answer::from_ipc_json(method, raw_result)?;
+        let track_names = match map.remove("track_names") {
+            Some(v) => serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?,
+            None => crate::TrackNames::default(),
+        };
+        let dry_run = match map.remove("dry_run") {
+            Some(v) => serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?,
+            None => false,
+        };
+        let via = match map.remove("via") {
+            Some(v) => serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?,
+            None => String::new(),
+        };
+        let warnings = match map.remove("warnings") {
+            Some(v) => serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?,
+            None => Vec::new(),
+        };
+        let saved = match map.remove("saved") {
+            Some(v) => serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?,
+            None => None,
+        };
+        Ok(Self {
+            rev,
+            changes,
+            result,
+            track_names,
+            dry_run,
+            via,
+            warnings,
+            saved,
+        })
+    }
 }

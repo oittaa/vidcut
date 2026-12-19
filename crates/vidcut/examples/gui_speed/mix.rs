@@ -35,7 +35,7 @@ impl Mix {
         let request = serde_json::from_value(json!({ "method": method, "params": params }))?;
         self.editor
             .apply(Envelope::new(request), &self.env, None)
-            .map(|done| done.result)
+            .map(|done| done.result_public_json())
             .map_err(|e| anyhow!("{method}: {}", e.message))
     }
 
