@@ -296,29 +296,6 @@ fn a_stereo_track_keeps_its_dialogue_leveler_in_a_five_one_bus() {
 }
 
 #[test]
-fn a_saved_project_keeps_its_buses_and_outputs() {
-    let mut f = with_sound();
-    f.ok(req("bus.add", json!({"format": "mono", "name": "Dialog"})));
-    f.ok(req("track.set", json!({"track": "A1", "outputs": ["B2"]})));
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("p.vidcut");
-    crate::Store::create(&path, f.editor.project()).unwrap();
-    let back = crate::Store::open(&path).unwrap().load().unwrap();
-    let p = &back.project;
-    assert_eq!(
-        (p.buses()[1].name.as_str(), outputs_of(p)),
-        ("Dialog", vec![p.buses()[1].id])
-    );
-}
-
-fn outputs_of(p: &vidcut_project::Project) -> Vec<BusId> {
-    test_support::track(p, &p.open_sheet(), "A1")
-        .unwrap()
-        .outputs
-        .clone()
-}
-
-#[test]
 fn an_otio_file_brings_back_the_buses_and_outputs() {
     let mut f = with_sound();
     f.ok(req("bus.add", json!({"format": "mono", "name": "Dialog"})));

@@ -3,7 +3,6 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::store::Store;
 use crate::test_support::Fixture;
 use vidcut_commands::Envelope;
 use vidcut_edit::ops::clip_filter;
@@ -291,49 +290,6 @@ fn cancelled_render_ended_marks_completed_clips_rendered() {
         }),
     );
     assert_eq!(ids(&f, &ClipFilter::Unrendered), Vec::<ClipId>::new());
-}
-
-#[test]
-fn store_reload_after_render_ended_keeps_rendered_without_external_step() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("p.vidcut");
-    let mut f = Fixture::new(&[(10.0, false)]);
-    let c1 = f.append("m1", 0, 25);
-    let job = req(
-        &mut f,
-        "render.add",
-        json!({ "output": "/out", "per_clip": true }),
-    )["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    let store = Store::create(&path, f.editor.project()).unwrap();
-    let before = crate::store::load_editor(&store)
-        .unwrap()
-        .history_counts()
-        .0;
-    let ended = Envelope::from_json(json!({
-        "method": "render.ended",
-        "params": {
-            "job": job,
-            "status": { "state": "completed", "seconds": 0.5 },
-            "rendered_clips": [c1],
-        }
-    }))
-    .unwrap();
-    crate::store::transact_editor(&store, |ed| {
-        ed.apply(ended, &f.env.settings(), None, 0, |_| Ok(()))
-    })
-    .unwrap();
-    let loaded = crate::store::load_editor(&store).unwrap();
-    assert_eq!(loaded.history_counts().0, before);
-    assert!(
-        loaded
-            .project()
-            .clip(&loaded.project().open_sheet(), c1)
-            .unwrap()
-            .rendered
-    );
 }
 
 #[test]

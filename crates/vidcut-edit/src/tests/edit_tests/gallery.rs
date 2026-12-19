@@ -1,7 +1,7 @@
 use crate::test_support::Fixture;
 use serde_json::json;
 use vidcut_project::lookup;
-use vidcut_project::model::{Album, ClipId};
+use vidcut_project::model::ClipId;
 
 #[test]
 fn powergrade_album_add_and_rename() {
@@ -93,102 +93,6 @@ fn grade_apply_exact_restores_timeline_and_validates_args() {
         .message,
         "`level` requires `exact`"
     );
-}
-
-#[test]
-fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("p.vidcut");
-    let f = Fixture::new(&[(4.0, false)]);
-    let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
-    let run = |ed: &mut vidcut_edit::Editor, req: serde_json::Value| {
-        f.env
-            .apply_with_env(ed, vidcut_commands::Envelope::from_json(req).unwrap(), None)
-            .unwrap()
-    };
-    let mut ed = crate::store::load_editor(&store).unwrap();
-    run(
-        &mut ed,
-        json!({ "method": "edit.append", "params": { "media": "m1", "range": "0f..50f" } }),
-    );
-    run(
-        &mut ed,
-        json!({ "method": "gallery.grab", "params": { "at": "5f" } }),
-    );
-    run(
-        &mut ed,
-        json!({ "method": "gallery.move", "params": { "stills": "s1", "album": "p1" } }),
-    );
-    crate::store::save_editor(&store, &mut ed).unwrap();
-
-    let mut other = f.env.load_powergrades().unwrap();
-    let other_album = other.alloc_album_id();
-    other.albums.push(Album {
-        id: other_album,
-        name: "Other Project".into(),
-    });
-    f.env.save_powergrades(&other).unwrap();
-
-    let mut ed = crate::store::load_editor(&crate::store::Store::open(&path).unwrap()).unwrap();
-    run(
-        &mut ed,
-        json!({ "method": "history.undo", "params": { "steps": 1 } }),
-    );
-    let pg = f.env.load_powergrades().unwrap();
-    assert!(pg.stills.is_empty());
-    assert!(pg.album(other_album).is_some());
-    assert_eq!(
-        run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result_public_json()[0]["id"],
-        "s1"
-    );
-}
-
-#[test]
-fn disk_backed_history_restores_powergrade_branch() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("p.vidcut");
-    let f = Fixture::new(&[(4.0, false)]);
-    let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
-    let run = |ed: &mut vidcut_edit::Editor, req: serde_json::Value| {
-        f.env
-            .apply_with_env(ed, vidcut_commands::Envelope::from_json(req).unwrap(), None)
-            .unwrap()
-    };
-    let mut ed = crate::store::load_editor(&store).unwrap();
-    run(
-        &mut ed,
-        json!({ "method": "edit.append", "params": { "media": "m1", "range": "0f..50f" } }),
-    );
-    run(
-        &mut ed,
-        json!({ "method": "gallery.grab", "params": { "at": "5f" } }),
-    );
-    run(
-        &mut ed,
-        json!({ "method": "gallery.move", "params": { "stills": "s1", "album": "p1" } }),
-    );
-    run(
-        &mut ed,
-        json!({ "method": "history.undo", "params": { "steps": 1 } }),
-    );
-    run(
-        &mut ed,
-        json!({ "method": "gallery.album.add", "params": { "name": "Extra" } }),
-    );
-    crate::store::save_editor(&store, &mut ed).unwrap();
-
-    let mut ed = crate::store::load_editor(&crate::store::Store::open(&path).unwrap()).unwrap();
-    let h = run(&mut ed, json!({ "method": "history.get", "params": {} })).result_public_json();
-    let branch = h["branches"][0]["steps"][0]["id"].as_u64().unwrap();
-    run(
-        &mut ed,
-        json!({ "method": "history.restore", "params": { "branch": branch } }),
-    );
-    assert_eq!(
-        run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result_public_json()[0]["id"],
-        "pg1"
-    );
-    assert_eq!(f.env.load_powergrades().unwrap().stills.len(), 1);
 }
 
 #[test]

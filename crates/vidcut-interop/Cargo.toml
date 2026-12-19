@@ -18,6 +18,10 @@ roxmltree.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+vidcut-settings.workspace = true
+vidcut-commands.workspace = true
+vidcut-edit.workspace = true
+vidcut-plan.workspace = true
 tempfile.workspace = true
 
 [lints]

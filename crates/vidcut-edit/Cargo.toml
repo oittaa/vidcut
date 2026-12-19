@@ -17,6 +17,9 @@ schemars.workspace = true
 flate2.workspace = true
 
 [dev-dependencies]
+vidcut-system.workspace = true
+vidcut-plan.workspace = true
+vidcut-interop.workspace = true
 tempfile.workspace = true
 
 [lints]
