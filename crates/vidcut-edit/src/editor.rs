@@ -58,13 +58,13 @@ pub use speech::sound_plan;
 pub use state::Editor;
 #[doc(hidden)]
 pub use vidcut_commands::history::Labels;
+#[cfg(any(debug_assertions, test))]
+pub(crate) use vidcut_commands::history::to_json;
 pub use vidcut_commands::history::{
     Added, Chain, EXTERNAL, Entries, Entry, EntryCache, HISTORY_CAP, HISTORY_ENTRIES_BYTES,
     History, HistoryMeta, HistoryStore, Moved,
 };
-pub(crate) use vidcut_commands::history::{
-    Delta, changed, climb, climb_with_pg, over, shift, to_json,
-};
+pub(crate) use vidcut_commands::history::{Delta, changed, climb, climb_with_pg, over, shift};
 #[cfg(test)]
 pub(crate) use vidcut_commands::history::{moved_only, project_change, undo_step};
 
