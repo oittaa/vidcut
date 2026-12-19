@@ -891,6 +891,15 @@ pub(crate) fn run_with(
         _ => {
             let store = open()?;
             let env = AvEnv::for_project(store.path());
+            if !envelope.dry_run
+                && matches!(
+                    &envelope.request,
+                    Request::Project(ProjectCommand::Apply { commands, .. })
+                        if commands.iter().any(|c| crate::live::runs_long(c) && !uses_transcript_loop(c))
+                )
+            {
+                work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
+            }
             if uses_transcript_loop(&envelope.request) {
                 run_calc(&store, envelope, &env, hooks)?
             } else {
