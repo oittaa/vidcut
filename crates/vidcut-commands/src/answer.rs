@@ -12,6 +12,7 @@ pub mod project;
 pub mod sound;
 pub mod subtitles;
 pub mod timeline;
+pub mod window;
 
 pub use export::*;
 pub use media::*;
@@ -20,6 +21,7 @@ pub use project::*;
 pub use sound::*;
 pub use subtitles::*;
 pub use timeline::*;
+pub use window::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackNames {
@@ -69,6 +71,7 @@ pub enum Answer {
     Project(ProjectAnswer),
     Subtitles(SubtitlesAnswer),
     Timeline(TimelineAnswer),
+    Window(WindowAnswer),
     Json(Value),
 }
 
@@ -88,6 +91,7 @@ impl Answer {
             || matches!(self, Self::Subtitles(s) if s.is_null())
             || matches!(self, Self::Timeline(t) if t.is_null())
             || matches!(self, Self::Project(p) if p.is_null())
+            || matches!(self, Self::Window(w) if w.is_null())
     }
 
     pub fn as_json(&self) -> &Value {
@@ -121,6 +125,7 @@ impl Answer {
             Self::Project(p) => p.to_public_json(names),
             Self::Subtitles(s) => s.to_public_json(names),
             Self::Timeline(t) => t.to_public_json(names),
+            Self::Window(w) => w.to_public_json(names),
             Self::Json(v) => v.clone(),
         }
     }
@@ -134,6 +139,7 @@ impl Answer {
             Self::Project(p) => p.to_ipc_json(),
             Self::Subtitles(s) => s.to_ipc_json(),
             Self::Timeline(t) => t.to_ipc_json(),
+            Self::Window(w) => w.to_ipc_json(),
             Self::Json(v) => v.clone(),
         }
     }
@@ -228,6 +234,9 @@ impl Answer {
         {
             return TimelineAnswer::from_ipc_json(method, value).map(Self::Timeline);
         }
+        if window::is_window_method(method) {
+            return WindowAnswer::from_ipc_json(method, value).map(Self::Window);
+        }
         Ok(Self::Json(value))
     }
 
@@ -237,6 +246,7 @@ impl Answer {
             Self::Project(p) => p.warning_messages(),
             Self::Subtitles(s) => s.warning_messages(),
             Self::Timeline(t) => t.warning_messages(),
+            Self::Window(w) => w.warning_messages(),
             Self::Export(_) | Self::Picture(_) | Self::Sound(_) | Self::Json(_) => &[],
         }
     }

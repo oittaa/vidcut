@@ -399,16 +399,16 @@ impl Live {
             Msg::Made { job, result } => {
                 let result = result.and_then(|(path, warnings)| {
                     self.open_project(&path, None)?;
+                    let (mut state, track_names) = self.state_answer();
+                    state.warnings = Some(warnings);
                     Ok(Response {
                         rev: self.open_rev(),
                         result: vidcut_commands::Answer::Project(
                             vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
-                                vidcut_commands::ProjectOpenAnswer::State {
-                                    state: self.state_json(),
-                                    warnings,
-                                },
+                                vidcut_commands::ProjectOpenAnswer::State(Box::new(state)),
                             )),
                         ),
+                        track_names,
                         ..Response::default()
                     })
                 });
@@ -888,11 +888,11 @@ impl Live {
             }
             let w = &self.waits[i];
             let outcome = match w.until {
-                Until::Shown { motion, at } => {
+                Until::Shown { motion, at, wrap } => {
                     let p = &self.player;
                     let overtaken = p.target != at;
                     if overtaken && matches!(w.job.origin, Origin::Gui { .. }) {
-                        Some(Ok(self.state_response()))
+                        Some(Ok(self.state_response_as(wrap)))
                     } else if overtaken {
                         Some(Err(Error::conflict(format!(
                             "another seek moved the viewer to frame {} before frame {at} \
@@ -904,7 +904,7 @@ impl Live {
                     } else if p.shown >= p.motion && p.shown >= motion {
                         Some(match p.error() {
                             Some(e) => Err(Error::media(format!("preview: {e}"))),
-                            None => Ok(self.state_response()),
+                            None => Ok(self.state_response_as(wrap)),
                         })
                     } else {
                         None

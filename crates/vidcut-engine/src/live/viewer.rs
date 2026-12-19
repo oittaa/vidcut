@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
@@ -351,7 +351,15 @@ impl Live {
                     ..Default::default()
                 },
             ));
-            return self.edit(Envelope::new(set), Origin::Session);
+            let mut done = self.edit(Envelope::new(set), Origin::Session)?;
+            if let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaMarksSet(m)) =
+                done.result
+            {
+                done.result = vidcut_commands::Answer::Window(
+                    vidcut_commands::WindowAnswer::ViewerMarksSet(Some(m)),
+                );
+            }
+            return Ok(done);
         }
         if let Some(t) = self.open_source_timeline() {
             let set = Request::Media(MediaCommand::MediaMarksSet(
@@ -363,14 +371,27 @@ impl Live {
                     ..Default::default()
                 },
             ));
-            return self.edit(Envelope::new(set), Origin::Session);
+            let mut done = self.edit(Envelope::new(set), Origin::Session)?;
+            if let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaMarksSet(m)) =
+                done.result
+            {
+                done.result = vidcut_commands::Answer::Window(
+                    vidcut_commands::WindowAnswer::ViewerMarksSet(Some(m)),
+                );
+            }
+            return Ok(done);
         }
         let held = self.viewer_marks_mut().clone();
         let marks = self.wanted_marks(held, mark_in, out, duration)?;
         *self.viewer_marks_mut() = marks.clone();
         self.sync_loop();
         self.dirty = true;
-        Ok(answer(json!(marks)))
+        Ok(Response {
+            result: vidcut_commands::Answer::Window(vidcut_commands::WindowAnswer::ViewerMarksSet(
+                Some(vidcut_commands::MediaMarksAnswer::from(&marks)),
+            )),
+            ..Response::default()
+        })
     }
 
     pub(super) fn trim_timeline_clip(
@@ -529,7 +550,16 @@ impl Live {
             }
         }
         let request = match commands.len() {
-            0 => return Ok(answer(json!(held))),
+            0 => {
+                return Ok(Response {
+                    result: vidcut_commands::Answer::Window(
+                        vidcut_commands::WindowAnswer::ViewerMarksSet(Some(
+                            vidcut_commands::MediaMarksAnswer::from(&held),
+                        )),
+                    ),
+                    ..Response::default()
+                });
+            }
             1 => commands.remove(0),
             _ => Request::Project(ProjectCommand::Apply {
                 commands,
@@ -537,8 +567,12 @@ impl Live {
             }),
         };
         let mut done = self.edit(Envelope::new(request), Origin::Session)?;
+        let marks = self
+            .source_timeline
+            .as_ref()
+            .map(|t| vidcut_commands::MediaMarksAnswer::from(&t.marks));
         done.result =
-            vidcut_commands::Answer::Json(json!(self.source_timeline.as_ref().map(|t| &t.marks)));
+            vidcut_commands::Answer::Window(vidcut_commands::WindowAnswer::ViewerMarksSet(marks));
         Ok(done)
     }
 
@@ -703,7 +737,7 @@ impl Live {
             self.timecode_display = display;
         }
         let Some(mut frame) = target else {
-            return self.shown(motion);
+            return self.shown_as(motion, vidcut_commands::WindowAnswer::ViewerSet);
         };
         if reset_timer1 && shown == TimecodeDisplay::Timer1 {
             let id = PlayerId::of(self.viewer);
@@ -711,7 +745,7 @@ impl Live {
         }
         let id = PlayerId::of(self.viewer);
         let motion = self.seek(id, frame, true).or(motion);
-        self.shown(motion)
+        self.shown_as(motion, vidcut_commands::WindowAnswer::ViewerSet)
     }
 
     pub(super) fn pick_angle(&mut self, angle: Option<MediaId>) -> Result<()> {
@@ -1523,12 +1557,29 @@ impl Live {
         Ok(())
     }
 
-    pub(super) fn gui_change(
+    pub(super) fn gui_state_change(
         &self,
         changes: Vec<GuiChange>,
-        reply: impl FnOnce(GuiState) -> Value + Send + 'static,
+        wrap: fn(Box<vidcut_commands::GuiStateAnswer>) -> vidcut_commands::WindowAnswer,
     ) -> Step {
-        self.try_gui_change(changes, move |state| Ok(reply(state)))
+        let tracks = self
+            .project
+            .as_ref()
+            .map(|o| {
+                let p = o.project();
+                p.tracks(&p.open_sheet())
+                    .iter()
+                    .map(|t| (t.id, t.place()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        self.gui_change_typed(changes, move |s| {
+            let (state, names) = gui_state_answer(s, &tracks);
+            (
+                vidcut_commands::Answer::Window(wrap(Box::new(state))),
+                names,
+            )
+        })
     }
 
     pub(super) fn gui_change_typed(
@@ -1553,21 +1604,6 @@ impl Live {
         )
     }
 
-    pub(super) fn try_gui_change(
-        &self,
-        changes: Vec<GuiChange>,
-        reply: impl FnOnce(GuiState) -> Result<Value> + Send + 'static,
-    ) -> Step {
-        let rx = enqueue_gui(&*self.renderer, changes);
-        Step::Task(
-            Work::Interactive,
-            Box::new(move |_| {
-                let state = await_gui(rx)?;
-                reply(state).map(answer)
-            }),
-        )
-    }
-
     pub(super) fn captured(&mut self, id: u64, result: Result<Image>) {
         let Some(i) = self
             .waits
@@ -1587,7 +1623,8 @@ impl Live {
             }
             image
         });
-        let state = self.state_response();
+        let (state, track_names) = self.state_answer();
+        let rev = self.project.as_ref().map_or(0, |p| p.project().rev);
         self.spawn_task(
             w.job,
             Work::Interactive,
@@ -1597,14 +1634,21 @@ impl Live {
                     .map_err(|e| Error::internal(e.to_string()))?;
                 vidcut_system::temp::write(&out, &png)
                     .map_err(|e| Error::usage(format!("{}: {e}", out.display())))?;
-                let mut r = state;
-                r.result = vidcut_commands::Answer::Json(json!({
-                    "path": out,
-                    "width": image.width,
-                    "height": image.height,
-                    "state": r.result.as_json(),
-                }));
-                Ok(r)
+                Ok(Response {
+                    rev,
+                    result: vidcut_commands::Answer::Window(
+                        vidcut_commands::WindowAnswer::GuiScreenshot(Box::new(
+                            vidcut_commands::GuiScreenshotAnswer {
+                                path: out,
+                                width: image.width,
+                                height: image.height,
+                                state: Box::new(state),
+                            },
+                        )),
+                    ),
+                    track_names,
+                    ..Response::default()
+                })
             }),
         );
     }
@@ -1696,14 +1740,26 @@ impl Live {
         self
     }
 
-    pub(super) fn state_response(&self) -> Response {
+    pub(super) fn state_response_as(
+        &self,
+        wrap: fn(Box<vidcut_commands::PlayerStateAnswer>) -> vidcut_commands::WindowAnswer,
+    ) -> Response {
         let rev = self.project.as_ref().map_or(0, |p| p.project().rev);
-        let mut r = answer(self.state_json());
-        r.rev = rev;
-        r
+        let (state, track_names) = self.state_answer();
+        Response {
+            rev,
+            result: vidcut_commands::Answer::Window(wrap(Box::new(state))),
+            track_names,
+            ..Response::default()
+        }
     }
 
-    pub(super) fn state_json(&self) -> Value {
+    pub(super) fn state_answer(
+        &self,
+    ) -> (
+        vidcut_commands::PlayerStateAnswer,
+        vidcut_commands::TrackNames,
+    ) {
         let sheet_id = &self.sheet();
         let (late, skipped) = self.player.misses();
         let p = self.project.as_ref().map(|o| o.project());
@@ -1721,19 +1777,19 @@ impl Live {
         .unwrap_or_else(|| "-".into());
         let fps = p.map_or(Rational::new(30, 1).expect("valid"), |p| p.fps());
         let drop = p.is_some_and(|p| p.counts_drop_frame());
-        let player = |id: PlayerId, (fps, drop, stc): (Rational, bool, i64)| {
+        let player_snap = |id: PlayerId, (fps, drop, stc): (Rational, bool, i64)| {
             let snap = self.player.snap(id);
-            json!({
-                "loaded": snap.loaded,
-                "frames": snap.frames,
-                "position": snap.position,
-                "position_tc": format_timecode(snap.position, fps, stc, drop),
-                "ready": snap.ready,
-                "playing": snap.playing,
-                "speed": snap.speed,
-                "hwdec": snap.hwdec,
-                "error": snap.error,
-            })
+            vidcut_commands::PlayerStateSnap {
+                loaded: snap.loaded,
+                frames: snap.frames,
+                position: snap.position,
+                position_tc: format_timecode(snap.position, fps, stc, drop),
+                ready: snap.ready,
+                playing: snap.playing,
+                speed: snap.speed,
+                hwdec: snap.hwdec,
+                error: snap.error,
+            }
         };
         let clip = match (&self.source_content, p) {
             (Some(SourceContent::Clip(m) | SourceContent::TimelineClip(m)), Some(p)) => p.media(*m),
@@ -1762,7 +1818,41 @@ impl Live {
             }
             _ => (fps, drop, 0),
         };
-        let mut source = player(SOURCE, source_rate);
+        let src_snap = player_snap(SOURCE, source_rate);
+        let mut source = vidcut_commands::SourcePlayerState {
+            loaded: src_snap.loaded,
+            frames: src_snap.frames,
+            position: src_snap.position,
+            position_tc: src_snap.position_tc,
+            ready: src_snap.ready,
+            playing: src_snap.playing,
+            speed: src_snap.speed,
+            hwdec: src_snap.hwdec,
+            error: src_snap.error,
+            clip: None,
+            name: None,
+            marks: None,
+            bin: None,
+            cameras: None,
+            generator: None,
+            compound: None,
+            timeline: None,
+            media: None,
+            source_frame: None,
+            content: match &self.source_content {
+                Some(SourceContent::Clip(_)) => "source_clip",
+                Some(SourceContent::TimelineClip(_) | SourceContent::TimelineNestedClip(_)) => {
+                    "timeline_clip"
+                }
+                Some(SourceContent::Tape) => "source_tape",
+                Some(SourceContent::Multi(_)) => "multi_source",
+                Some(SourceContent::Generator) => "generator",
+                Some(SourceContent::Compound(_)) => "compound",
+                Some(SourceContent::Timeline(_)) => "timeline",
+                None => "none",
+            }
+            .to_string(),
+        };
         let position = self.player.position(SOURCE);
         let in_clip = |media: MediaId, k: i64| match p.and_then(|p| Some((p, p.media(media)?))) {
             Some((p, m)) => p.clip_frame_at(m, k as f64),
@@ -1772,144 +1862,437 @@ impl Live {
             Some(SourceContent::Clip(m)) => Some((*m, position)),
             Some(SourceContent::TimelineClip(m)) => {
                 if let Some(t) = &self.source_timeline {
-                    source["clip"] = json!(t.clip);
-                    source["name"] = json!(t.name);
-                    source["marks"] = json!(t.marks);
+                    source.clip = Some(t.clip);
+                    source.name = Some(t.name.clone());
+                    source.marks = Some(vidcut_commands::MediaMarksAnswer::from(&t.marks));
                 }
                 Some((*m, position))
             }
             Some(SourceContent::Tape) => tape_at(&self.tape, position)
                 .map(|e| (e.media, in_clip(e.media, position - e.start))),
             Some(SourceContent::Multi(bin)) => {
-                source["bin"] = json!(bin);
-                source["cameras"] = json!(self.source_grid.cameras);
-                source["marks"] = json!(self.multi_marks);
+                source.bin = Some(bin.clone());
+                source.cameras = Some(
+                    self.source_grid
+                        .cameras
+                        .iter()
+                        .map(|c| vidcut_commands::GridCameraAnswer {
+                            label: c.label.clone(),
+                            files: c
+                                .files
+                                .iter()
+                                .map(|f| vidcut_commands::GridFileAnswer {
+                                    media: f.media,
+                                    at: f.at,
+                                    frames: f.frames,
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                );
+                source.marks = Some(vidcut_commands::MediaMarksAnswer::from(&self.multi_marks));
                 vidcut_bridge::source_entry(ViewerMode::MultiSource, &self.tape, position)
                     .map(|e| (e.media, in_clip(e.media, position - e.start)))
             }
             Some(SourceContent::Generator) => {
                 if let Some(g) = &self.source_generator {
-                    source["generator"] = g.params();
-                    source["marks"] = json!(g.marks);
-                    source["source_frame"] = json!(position);
+                    let range = (!g.marks.is_empty()).then(|| {
+                        let (a, b) = g.range();
+                        format!("{a}f..{b}f")
+                    });
+                    source.generator = Some(Box::new(vidcut_commands::SourceGeneratorAnswer {
+                        settings: g.settings.clone(),
+                        generator: g.kind,
+                        range,
+                    }));
+                    source.marks = Some(vidcut_commands::MediaMarksAnswer::from(&g.marks));
+                    source.source_frame = Some(position);
                 }
                 None
             }
             Some(SourceContent::Compound(k)) => {
-                source["compound"] = json!(k);
+                source.compound = Some(*k);
                 if let Some(c) = shown_compound {
-                    source["marks"] = json!(c.contents().marks);
+                    source.marks =
+                        Some(vidcut_commands::MediaMarksAnswer::from(c.contents().marks));
                 }
-                source["source_frame"] = json!(position);
+                source.source_frame = Some(position);
                 None
             }
             Some(SourceContent::TimelineNestedClip(id)) => {
-                source["timeline"] = json!(id);
+                source.timeline = Some(*id);
                 if let Some(t) = &self.source_timeline {
-                    source["clip"] = json!(t.clip);
-                    source["name"] = json!(t.name);
-                    source["marks"] = json!(t.marks);
+                    source.clip = Some(t.clip);
+                    source.name = Some(t.name.clone());
+                    source.marks = Some(vidcut_commands::MediaMarksAnswer::from(&t.marks));
                 }
-                source["source_frame"] = json!(position);
+                source.source_frame = Some(position);
                 None
             }
             Some(SourceContent::Timeline(id)) => {
-                source["timeline"] = json!(id);
+                source.timeline = Some(*id);
                 if let (Some(t), Some(p)) = (shown_timeline, p) {
-                    source["name"] = json!(t.name);
+                    source.name = Some(t.name.clone());
                     if let Some((_, sheet)) = p.timeline_contents().find(|(tl, _)| tl.id == t.id) {
-                        source["marks"] = json!(sheet.marks);
+                        source.marks = Some(vidcut_commands::MediaMarksAnswer::from(sheet.marks));
                     }
                 }
-                source["source_frame"] = json!(position);
+                source.source_frame = Some(position);
                 None
             }
             None => None,
         };
         if let Some((m, f)) = under {
-            source["media"] = json!(m);
-            source["source_frame"] = json!(f);
+            source.media = Some(m);
+            source.source_frame = Some(f);
         }
-        source["content"] = json!(match &self.source_content {
-            Some(SourceContent::Clip(_)) => "source_clip",
-            Some(SourceContent::TimelineClip(_) | SourceContent::TimelineNestedClip(_)) => {
-                "timeline_clip"
+        let mut names = vidcut_commands::TrackNames::default();
+        let automation_clipboard = (self.clipboard.automation()).map(|(t, c)| {
+            let track = match *t {
+                vidcut_project::model::TrackOrVca::Track(id) => {
+                    if let Some(open) = self.project.as_ref()
+                        && let Some(place) = open
+                            .project()
+                            .tracks(&open.project().open_sheet())
+                            .place_of(id)
+                    {
+                        names.tracks.insert(id, place);
+                    }
+                    vidcut_commands::AutomationTargetAnswer::Track(id)
+                }
+                vidcut_project::model::TrackOrVca::Vca(id) => {
+                    vidcut_commands::AutomationTargetAnswer::Vca(id)
+                }
+            };
+            vidcut_commands::AutomationClipboardAnswer {
+                track,
+                param: c.param,
+                params: c.params().to_vec(),
             }
-            Some(SourceContent::Tape) => "source_tape",
-            Some(SourceContent::Multi(_)) => "multi_source",
-            Some(SourceContent::Generator) => "generator",
-            Some(SourceContent::Compound(_)) => "compound",
-            Some(SourceContent::Timeline(_)) => "timeline",
-            None => "none",
         });
-        json!({
-            "project": self.project.as_ref().map(|o| o.store.path()),
-            "viewer": self.viewer,
-            "viewer_frame": self.viewer_frame,
-            "last_source": self.last_source,
-            "multicam": self.multicam,
-            "angle_tracks": self.angle_tracks,
-            "multicam_grid": self.multicam_grid,
-            "multicam_page": self.shown_page(),
-            "source_media": self.source_media,
-            "source": source,
-            "timeline": player(TIMELINE, (fps, drop, p.map_or(0, |p| p.start_tc()))),
-            "late": late,
-            "skipped": skipped,
-            "selection": self.selection,
-            "pool": self.pool,
-            "muted": self.player.muted(),
-            "audio_device": self.player.audio_device(),
-            "audio_error": self.player.audio_error,
-            "audio_scrubbing": self.audio_scrubbing,
-            "post_roll": self.playback_post_roll,
-            "loop": self.looping,
-            "bounds": self.player.bounds().map(|((from, to), wrap)| {
-                json!({
-                    "from": from,
-                    "to": to,
-                    "loop": wrap != player::Wrap::Stop,
-                    "ping_pong": wrap == player::Wrap::PingPong,
-                })
-            }),
-            "fast_review": self.fast_review,
-            "video_only": self.video_only,
-            "audio_only": self.audio_only,
-            "source_tracks": self.source_controls,
-            "timecode_display": self.timecode_display,
-            "timer1_origin": self.timer1_origin,
-            "timecode": timecode,
-            "stats": self.player.stats().map(|s| {
-                match self.project.as_ref().filter(|_| self.viewer == ViewerMode::Timeline) {
+        let two_up = self
+            .renderer
+            .two_up()
+            .map(|two_up| vidcut_commands::TwoUpStatsAnswer {
+                shown: two_up.shown.map(|s| vidcut_commands::TwoUpShownAnswer {
+                    mode: s.mode,
+                    cells: s
+                        .cells
+                        .into_iter()
+                        .map(|c| {
+                            c.map(|c| vidcut_commands::TwoUpCellAnswer {
+                                frame: c.frame,
+                                source_frame: c.source_frame,
+                                exact: c.exact,
+                            })
+                        })
+                        .collect(),
+                }),
+                asked: two_up.asked,
+                passed_over: two_up.passed_over,
+            });
+        let stats = self
+            .player
+            .stats()
+            .map(|s| {
+                match self
+                    .project
+                    .as_ref()
+                    .filter(|_| self.viewer == ViewerMode::Timeline)
+                {
                     Some(open) => {
                         s.with_cache(open.project().settings.render_cache, &self.render.line())
                     }
                     None => s,
                 }
+            })
+            .and_then(|s| serde_json::to_value(s).ok().map(Box::new));
+        let answer = vidcut_commands::PlayerStateAnswer {
+            project: self.project.as_ref().map(|o| o.store.path().to_path_buf()),
+            viewer: self.viewer,
+            viewer_frame: self.viewer_frame,
+            last_source: self.last_source,
+            multicam: self.multicam,
+            angle_tracks: self.angle_tracks,
+            multicam_grid: self.multicam_grid,
+            multicam_page: self.shown_page(),
+            source_media: self.source_media,
+            source,
+            timeline: player_snap(TIMELINE, (fps, drop, p.map_or(0, |p| p.start_tc()))),
+            late,
+            skipped,
+            selection: vidcut_commands::SelectionState {
+                clips: self.selection.clips.iter().copied().collect(),
+                cues: self.selection.cues.iter().copied().collect(),
+                media: self.selection.media.clone(),
+                thumbnails: self.selection.thumbnails.clone(),
+                stills: self.selection.stills.clone(),
+                ranges: self.selection.ranges.clone(),
+                first: self.selection.first,
+            },
+            pool: vidcut_commands::PoolViewState {
+                bin: self.pool.bin.clone(),
+                sort: self.pool.sort,
+                descending: self.pool.descending,
+                view: self.pool.view,
+                search: self.pool.search.clone(),
+            },
+            muted: self.player.muted(),
+            audio_device: self.player.audio_device().map(str::to_owned),
+            audio_error: self.player.audio_error.clone(),
+            audio_scrubbing: self.audio_scrubbing,
+            post_roll: self.playback_post_roll,
+            looping: self.looping,
+            bounds: self.player.bounds().map(|((from, to), wrap)| {
+                vidcut_commands::PlayerBoundsState {
+                    from,
+                    to,
+                    looping: wrap != player::Wrap::Stop,
+                    ping_pong: wrap == player::Wrap::PingPong,
+                }
             }),
-            "stats_shown": self.stats,
-            "guides": self.guides,
-            "scopes": self.scopes,
-            "two_up": self.renderer.two_up(),
-            "clipboard": self.clipboard.clips(),
-            "keyframe_clipboard": self.clipboard.keys(),
-            "automation_clipboard": (self.clipboard.automation()).map(|(t, c)| {
-                let track = match self.project.as_ref() {
-                    Some(open) => t.place(open.project().tracks(&open.project().open_sheet())),
-                    None => match *t {
-                        vidcut_project::model::TrackOrVca::Track(id) => id.to_string(),
-                        vidcut_project::model::TrackOrVca::Vca(id) => id.to_string(),
-                    },
-                };
-                json!({ "track": track, "param": c.param, "params": c.params() })
-            }),
-            "node_clipboard": self.clipboard.node.is_some(),
-            "grade_clipboard": self.clipboard.grade.is_some(),
-            "window_clipboard": (self.clipboard.window.as_ref()).map(|w| w.shape.kind()),
-            "cue_clipboard": self.clipboard.cues(),
-            "preview": self.preview_error.as_deref().map_or(json!(true), |e| json!(e)),
-        })
+            fast_review: self.fast_review,
+            video_only: self.video_only,
+            audio_only: self.audio_only,
+            source_tracks: self.source_controls.clone(),
+            timecode_display: self.timecode_display,
+            timer1_origin: vidcut_commands::Timer1OriginState {
+                source: self.timer1_origin.source,
+                timeline: self.timer1_origin.timeline,
+            },
+            timecode,
+            stats,
+            stats_shown: self.stats,
+            guides: self.guides,
+            scopes: self.scopes,
+            two_up,
+            clipboard: self.clipboard.clips(),
+            keyframe_clipboard: self.clipboard.keys(),
+            automation_clipboard,
+            node_clipboard: self.clipboard.node.is_some(),
+            grade_clipboard: self.clipboard.grade.is_some(),
+            window_clipboard: (self.clipboard.window.as_ref()).map(|w| w.shape.kind()),
+            cue_clipboard: self.clipboard.cues(),
+            preview: self
+                .preview_error
+                .as_deref()
+                .map_or(vidcut_commands::PreviewStatus::Ok(true), |e| {
+                    vidcut_commands::PreviewStatus::Error(e.to_string())
+                }),
+            warnings: None,
+        };
+        (answer, names)
     }
+}
+
+pub(super) fn gui_state_answer(
+    s: GuiState,
+    tracks: &[(vidcut_project::model::TrackId, String)],
+) -> (vidcut_commands::GuiStateAnswer, vidcut_commands::TrackNames) {
+    let mut names = vidcut_commands::TrackNames::default();
+    let mut track_id = |place: &str| {
+        let &(id, ref name) = tracks.iter().find(|(_, p)| p == place)?;
+        names.tracks.insert(id, name.clone());
+        Some(id)
+    };
+    let mut convert_edit = |e: vidcut_bridge::EditPoint| {
+        Some(vidcut_commands::EditPointAnswer {
+            at: e.at,
+            track: track_id(&e.track)?,
+            side: e.side,
+        })
+    };
+    let edit = s.edit.and_then(&mut convert_edit);
+    let edits = s.edits.into_iter().filter_map(&mut convert_edit).collect();
+    let target = track_id(&s.target);
+    let base = s.timeline.base;
+    let track_heights = base
+        .track_heights
+        .into_iter()
+        .filter_map(|(k, v)| Some((track_id(&k)?, v)))
+        .collect();
+    let inspected_track = s.inspected_track.as_deref().and_then(&mut track_id);
+    let automation_rows = s
+        .automation_rows
+        .into_iter()
+        .filter_map(|(k, param)| {
+            let target = if let Some(id) = track_id(&k) {
+                vidcut_commands::AutomationTargetAnswer::Track(id)
+            } else {
+                let id = vidcut_project::model::VcaId::all().find(|id| id.matches_name(&k))?;
+                vidcut_commands::AutomationTargetAnswer::Vca(id)
+            };
+            Some(vidcut_commands::AutomationRowEntry { target, param })
+        })
+        .collect();
+    (
+        vidcut_commands::GuiStateAnswer {
+            page: s.page,
+            grade: s.grade,
+            layer: s.layer,
+            palette: s.palette,
+            primaries: s.primaries,
+            curve: s.curve,
+            curve_mode: s.curve_mode,
+            curve_splines: s.curve_splines,
+            curve_histogram: s.curve_histogram,
+            curve_expanded: s.curve_expanded,
+            soft_clip: s.soft_clip,
+            window: s.window,
+            tracker_finds: s.tracker_finds,
+            tracker_frame: s.tracker_frame,
+            tracker_height: s.tracker_height,
+            tracker_zoom: s.tracker_zoom,
+            mask_settings: s.mask_settings,
+            mask_overlay: s.mask_overlay,
+            show_strokes: s.show_strokes,
+            clip: s.clip,
+            nodes: s.nodes,
+            node: s.node,
+            element: s.element,
+            path: s.path,
+            path_tool: s.path_tool,
+            edit_tool: s.edit_tool,
+            grade_nodes: s.grade_nodes,
+            grade_node: s.grade_node,
+            node_zoom: s.node_zoom,
+            node_list: s.node_list,
+            node_wide: s.node_wide,
+            album: s.album,
+            albums: s.albums,
+            album_sort: s.album_sort,
+            album_sort_order: s.album_sort_order,
+            preview_memory: s.preview_memory,
+            wipe_on: s.wipe_on,
+            wipe_still: s.wipe_still,
+            wipe: s.wipe,
+            split_screen_on: s.split_screen_on,
+            split_screen_mode: s.split_screen_mode,
+            split_screen_outline: s.split_screen_outline,
+            color_group: s.color_group,
+            memories: s.memories,
+            viewers: vidcut_commands::ViewerStateAnswer {
+                left: s.viewers.left,
+                right: s.viewers.right,
+                shown: s.viewers.shown,
+            },
+            time: s.time.map(|t| vidcut_commands::PageClockAnswer {
+                at: t.at,
+                first: t.first,
+                last: t.last,
+                out: t.out,
+                speed: t.speed,
+                looping: t.looping,
+                ping_pong: t.ping_pong,
+                mark_in: t.mark_in,
+            }),
+            edit,
+            edits,
+            target,
+            timeline: vidcut_commands::TimelineViewAnswer {
+                base: vidcut_commands::TimelineAnswerState {
+                    zoom: base.zoom,
+                    fixed_playhead: base.fixed_playhead,
+                    snap: base.snap,
+                    trim_to_audio: base.trim_to_audio,
+                    linked_selection: base.linked_selection,
+                    safe_edit: base.safe_edit,
+                    names: base.names,
+                    durations: base.durations,
+                    status: base.status,
+                    speed_keyframes: base.speed_keyframes,
+                    clip_view: base.clip_view,
+                    waveforms: base.waveforms,
+                    subtitle_tracks: base.subtitle_tracks,
+                    stacked_timelines: base.stacked_timelines,
+                    video_height: base.video_height,
+                    audio_height: base.audio_height,
+                    track_heights,
+                    fixed_at: base.fixed_at,
+                    non_rectified: base.non_rectified,
+                    full_waveforms: base.full_waveforms,
+                    waveform_borders: base.waveform_borders,
+                    waveform_style: base.waveform_style,
+                    waveform_zoom: base.waveform_zoom,
+                    boring: base.boring,
+                    boring_secs: base.boring_secs,
+                    jump_frames: base.jump_frames,
+                    minimize_subtitles: base.minimize_subtitles,
+                    exclusive_solo: base.exclusive_solo,
+                    multiview: base.multiview,
+                    layers: base.layers,
+                    layered: base.layered,
+                    preview_marks: base.preview_marks,
+                    selection_follows_playhead: base.selection_follows_playhead,
+                    flag_color: base.flag_color,
+                    hidden_flags: base.hidden_flags,
+                    scrollbar_mode: base.scrollbar_mode,
+                    offline_compare: base.offline_compare,
+                },
+                viewer_background: s.timeline.viewer_background,
+            },
+            audio_zoom: s.audio_zoom,
+            dual_screen: s.dual_screen,
+            full_screen_timeline: s.full_screen_timeline,
+            primary_display: s.primary_display,
+            windows: s.windows,
+            hidden_overlay: s.hidden_overlay,
+            jobs: s.jobs,
+            job_details: s.job_details,
+            show_all_projects: s.show_all_projects,
+            review_before_upload: s.review_before_upload,
+            pending_review: s
+                .pending_review
+                .into_iter()
+                .map(|r| vidcut_commands::PendingReviewAnswer {
+                    job: r.job,
+                    title: r.title,
+                    outputs: r.outputs,
+                })
+                .collect(),
+            media_storage: s.media_storage,
+            clips: s.clips,
+            clip_label: s.clip_label,
+            edit_job: s.edit_job,
+            automation_rows,
+            automation_pencil: s.automation_pencil,
+            mixer_vca: s.mixer_vca,
+            elastic_view: s.elastic_view,
+            inspected_track,
+            keyframes: vidcut_commands::KeyframesAnswer {
+                tab_filter: s.keyframes.tab_filter,
+                tray_filter: s.keyframes.tray_filter,
+                params: s.keyframes.params,
+                ruler: s.keyframes.ruler,
+                legacy_speed_mode: s.keyframes.legacy_speed_mode,
+            },
+            stacked_timelines: vidcut_commands::StackedTimelinesAnswer {
+                active_pane: s.stacked_timelines.active_pane,
+                panes: s
+                    .stacked_timelines
+                    .panes
+                    .into_iter()
+                    .map(|p| vidcut_commands::StackedPaneAnswer {
+                        tabs: p.tabs,
+                        active_tab: p.active_tab,
+                    })
+                    .collect(),
+                source_open: s.stacked_timelines.source_open,
+                source_timeline: s.stacked_timelines.source_timeline,
+            },
+            offline_ref: vidcut_commands::OfflineRefAnswer {
+                compare: s.offline_ref.compare,
+                position: s.offline_ref.position,
+                invert: s.offline_ref.invert,
+            },
+            layout_locked: s.layout_locked,
+            active_layout: s.active_layout,
+            layout_modified: s.layout_modified,
+            saved_layouts: s.saved_layouts,
+            pinned_clip: s.pinned_clip,
+        },
+        names,
+    )
 }
 
 pub(super) fn enqueue_gui(

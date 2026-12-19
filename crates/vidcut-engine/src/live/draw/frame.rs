@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
 use vidcut_base::{Error, Result};
 use vidcut_draw::screen::scope::{LARGEST, SMALLEST, marks};
 use vidcut_draw::screen::{Screen, Shown, drawing};
@@ -124,7 +123,7 @@ pub(crate) fn render(
     out: &Path,
     width: Option<u32>,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<vidcut_commands::FrameRenderAnswer> {
     let frame = Frame::of(p, sheet_id, at, playhead)?;
     let s = &p.settings;
     let w = width.unwrap_or(s.width).max(2);
@@ -136,19 +135,19 @@ pub(crate) fn render(
         .ok_or_else(|| failed("the GPU gave no picture back"))?;
     write_png(out, &image)?;
     let picture = &frame.shown.picture;
-    let layers: Vec<Value> = std::iter::once(&**picture)
+    let layers: Vec<vidcut_commands::FrameRenderLayer> = std::iter::once(&**picture)
         .chain(picture.over().iter().map(|o| &*o.picture))
         .map(layer)
         .collect();
-    Ok(json!({
-        "path": out,
-        "frame": frame.at,
-        "width": image.width,
-        "height": image.height,
-        "viewer": true,
-        "renderer": frame.renderer(),
-        "layers": layers,
-    }))
+    Ok(vidcut_commands::FrameRenderAnswer {
+        path: out.to_path_buf(),
+        frame: frame.at,
+        width: image.width,
+        height: image.height,
+        viewer: Some(true),
+        renderer: Some(frame.renderer().to_string()),
+        layers: Some(layers),
+    })
 }
 
 fn scope_size(scope: Scope, (width, height): (Option<u32>, Option<u32>)) -> Result<(u32, u32)> {
@@ -177,7 +176,7 @@ pub(crate) fn scope(
     out: &Path,
     scope: Scope,
     size: (Option<u32>, Option<u32>),
-) -> Result<Value> {
+) -> Result<vidcut_commands::FrameScopeAnswer> {
     let size = scope_size(scope, size)?;
     let frame = Frame::of(p, sheet_id, at, None)?;
     let gpu = drawing(&frame.offscreen);
@@ -194,27 +193,31 @@ pub(crate) fn scope(
         .ok_or_else(|| failed("the GPU gave no scope back"))?;
     write_png(out, &image)?;
     let colors = frame.shown.colors;
-    let marks: Vec<Value> = marks(scope, (colors, prefs), size)
+    let marks: Vec<vidcut_commands::ScopeMark> = marks(scope, (colors, prefs), size)
         .into_iter()
-        .map(|m| json!({ "label": m.label, "x": m.at[0], "y": m.at[1] }))
+        .map(|m| vidcut_commands::ScopeMark {
+            label: m.label,
+            x: m.at[0],
+            y: m.at[1],
+        })
         .collect();
-    Ok(json!({
-        "path": out,
-        "scope": scope,
-        "frame": frame.at,
-        "width": image.width,
-        "height": image.height,
-        "colors": colors.name(),
-        "scale": prefs.scale,
-        "video_levels": prefs.video_levels,
-        "marks": marks,
-        "renderer": frame.renderer(),
-    }))
+    Ok(vidcut_commands::FrameScopeAnswer {
+        path: out.to_path_buf(),
+        scope,
+        frame: frame.at,
+        width: image.width,
+        height: image.height,
+        colors: colors.name().to_string(),
+        scale: prefs.scale,
+        video_levels: prefs.video_levels,
+        marks,
+        renderer: frame.renderer().to_string(),
+    })
 }
 
-fn layer(picture: &vidcut_draw::screen::Picture) -> Value {
-    json!({
-        "layout": format!("{:?}", picture.layout()),
-        "held_in": picture.gpu().map_or("memory".into(), |k| format!("{k:?}")),
-    })
+fn layer(picture: &vidcut_draw::screen::Picture) -> vidcut_commands::FrameRenderLayer {
+    vidcut_commands::FrameRenderLayer {
+        layout: format!("{:?}", picture.layout()),
+        held_in: picture.gpu().map_or("memory".into(), |k| format!("{k:?}")),
+    }
 }

@@ -24,6 +24,7 @@ mod state;
 pub(crate) mod subtitles;
 mod tapes;
 pub(crate) mod timeline;
+pub(crate) mod window;
 
 pub(crate) use diff::climb;
 pub use diff::{Chain, moved_to};

@@ -9,6 +9,7 @@ mod project;
 mod sound;
 mod subtitles;
 mod timeline;
+mod window;
 
 struct Legacy<'a> {
     rev: u64,
@@ -53,6 +54,10 @@ pub fn print(method: &str, r: &Response, json: bool) {
         }
         Answer::Project(proj) => {
             project::print(method, r, proj);
+            return;
+        }
+        Answer::Window(win) => {
+            window::print(method, r, win);
             return;
         }
         Answer::Json(_) => {}
@@ -446,22 +451,6 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 }
             }
         }
-        "frame.render" => println!(
-            "wrote {} (frame {}, {}x{})",
-            r.result["path"].as_str().unwrap_or_default(),
-            r.result["frame"],
-            r.result["width"],
-            r.result["height"]
-        ),
-        "frame.scope" => println!(
-            "wrote {} ({} of frame {}, {}, {}x{})",
-            r.result["path"].as_str().unwrap_or_default(),
-            r.result["scope"].as_str().unwrap_or_default(),
-            r.result["frame"],
-            r.result["colors"].as_str().unwrap_or_default(),
-            r.result["width"],
-            r.result["height"]
-        ),
         "presets.list" => {
             for p in r.result.as_array().into_iter().flatten() {
                 println!(
@@ -878,68 +867,8 @@ fn removed_at_new_rate(result: &Value) {
 fn live(method: &str, r: &Legacy<'_>) -> Option<()> {
     let v = &r.result;
     match method {
-        "player.state"
-        | "player.play"
-        | "player.pause"
-        | "player.toggle"
-        | "player.seek"
-        | "player.step"
-        | "player.mute"
-        | "player.audio_scrubbing"
-        | "player.post_roll"
-        | "player.loop"
-        | "player.bounds"
-        | "viewer.set"
-        | "viewer.load"
-        | "viewer.match_frame"
-        | "viewer.swap"
-        | "viewer.guides"
-        | "viewer.scopes"
-        | "project.open" => {
-            if method == "viewer.guides" {
-                println!(
-                    "guides: {}",
-                    serde_json::to_string(&v["guides"]).unwrap_or_default()
-                );
-            } else if method == "viewer.scopes" {
-                println!(
-                    "scopes: {}",
-                    serde_json::to_string(&v["scopes"]).unwrap_or_default()
-                );
-            } else {
-                println!("{}", state_line(v));
-            }
-        }
-        "player.stats" => {
+        "project.open" => {
             println!("{}", state_line(v));
-            let stats = serde_json::from_value::<vidcut_bridge::PlayerStats>(v["stats"].clone());
-            for (heading, rows) in stats.iter().flat_map(|s| s.groups()) {
-                println!("  {heading}");
-                for (label, fact) in rows {
-                    println!("    {label:<12}  {fact}");
-                }
-            }
-        }
-        "gui.screenshot" => println!(
-            "wrote {} ({}x{})",
-            v["path"].as_str().unwrap_or_default(),
-            v["width"],
-            v["height"]
-        ),
-        "gui.log" => {
-            for e in v.as_array().into_iter().flatten() {
-                let status = match e["error"].as_str() {
-                    Some(err) => format!("  ERROR {err}"),
-                    None => String::new(),
-                };
-                println!(
-                    "#{:<5} {:<7} {}{}",
-                    e["seq"],
-                    e["origin"].as_str().unwrap_or_default(),
-                    e["summary"].as_str().unwrap_or_default(),
-                    status
-                );
-            }
         }
         "selection.get" | "selection.set" => {
             let ids = |k: &str| {
@@ -968,56 +897,6 @@ fn live(method: &str, r: &Legacy<'_>) -> Option<()> {
             "copied {} clip(s); paste with `vidcut edit paste` (GUI) or --clips",
             v["clips"].as_array().map_or(0, Vec::len)
         ),
-        "gui.quit" | "gui.window" | "gui.trim_editor" | "gui.dynamic_trim" => {
-            println!("ok {method}")
-        }
-        "gui.layout.lock" => {
-            println!(
-                "layout {}",
-                if v["locked"] == true {
-                    "locked"
-                } else {
-                    "unlocked"
-                }
-            );
-        }
-        "gui.layout.list" => {
-            let layouts: Vec<&str> = v["layouts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            let active = v["active"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("-");
-            println!(
-                "active {active}, locked {}: {}",
-                if v["locked"] == true { "yes" } else { "no" },
-                if layouts.is_empty() {
-                    "-".to_string()
-                } else {
-                    layouts.join(", ")
-                }
-            );
-        }
-        "gui.layout.save" | "gui.layout.load" | "gui.layout.delete" | "gui.layout.reset" => {
-            let name = v["name"]
-                .as_str()
-                .or_else(|| v["deleted"].as_str())
-                .unwrap_or("default");
-            println!("ok {method} {name}");
-        }
-        "gui.inspector.pin" => {
-            let clip = v["clip"].as_str().unwrap_or("selection");
-            match (r.dry_run, v["pinned"] == true) {
-                (true, true) => println!("would pin inspector to {clip}"),
-                (true, false) => println!("would unpin inspector"),
-                (false, true) => println!("inspector pinned to {clip}"),
-                (false, false) => println!("inspector unpinned"),
-            }
-        }
         "registers.list" => {
             for (scope, key) in [("project", "project"), ("global", "global")] {
                 let Some(slots) = v[key].as_array() else {
@@ -1063,218 +942,6 @@ fn live(method: &str, r: &Legacy<'_>) -> Option<()> {
                 "{verb} {} register #{}",
                 v["scope"].as_str().unwrap_or("project"),
                 v["slot"].as_u64().unwrap_or_default()
-            );
-        }
-        "gui.state"
-        | "gui.show"
-        | "gui.close"
-        | "gui.viewer_overlay"
-        | "gui.target"
-        | "gui.timeline"
-        | "gui.stacked_timelines"
-        | "gui.audio_zoom"
-        | "gui.offline_ref"
-        | "gui.workspace"
-        | "gui.page"
-        | "gui.nodes"
-        | "gui.grade_nodes"
-        | "gui.node_view"
-        | "gui.gallery"
-        | "gui.viewers"
-        | "gui.page_time"
-        | "gui.keyframes" => {
-            let t = &v["timeline"];
-            let nodes: Vec<&str> = v["nodes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            let grade_nodes: Vec<String> = v["grade_nodes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(Value::to_string)
-                .collect();
-            println!("page {}", v["page"].as_str().unwrap_or("-"));
-            println!(
-                "effects clip {}, nodes {}, active {}",
-                v["clip"].as_str().unwrap_or("-"),
-                if nodes.is_empty() {
-                    "-".to_string()
-                } else {
-                    nodes.join(" ")
-                },
-                v["node"].as_str().unwrap_or("-")
-            );
-            let viewers = &v["viewers"];
-            println!(
-                "effects viewers left {}, right {}, shown {}",
-                viewers["left"].as_str().unwrap_or("-"),
-                viewers["right"].as_str().unwrap_or("-"),
-                viewers["shown"].as_str().unwrap_or("-")
-            );
-            println!(
-                "color grade {}, palette {} ({}), window {}, nodes {}, current {}",
-                v["grade"].as_str().unwrap_or("-"),
-                v["palette"].as_str().unwrap_or("-"),
-                v["primaries"].as_str().unwrap_or("-"),
-                v["window"],
-                if grade_nodes.is_empty() {
-                    "-".to_string()
-                } else {
-                    grade_nodes.join(" ")
-                },
-                v["grade_node"]
-                    .as_u64()
-                    .map_or("-".into(), |n| n.to_string())
-            );
-            let on = |k: &str| if t[k] == true { "on" } else { "off" };
-            let windows: Vec<&str> = v["windows"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            let time = &v["time"];
-            if time.is_object() {
-                println!(
-                    "effects playhead {} (source {}..{}, In {}, Out {}), speed {}, loop {}",
-                    time["at"],
-                    time["first"],
-                    time["last"],
-                    time["in"],
-                    time["out"],
-                    time["speed"],
-                    match (time["loop"] == true, time["ping_pong"] == true) {
-                        (false, _) => "off",
-                        (true, false) => "on",
-                        (true, true) => "ping pong",
-                    }
-                );
-            }
-            println!("edit {}", edit_point(&v["edit"]));
-            println!("edits {}", edit_points(&v["edits"]));
-            println!("target {}", v["target"].as_str().unwrap_or("-"));
-            println!(
-                "timeline zoom {} px/frame, fixed playhead {}, snap {}, trim to audio {}, linked selection {}, safe edit {}",
-                t["zoom"],
-                on("fixed_playhead"),
-                on("snap"),
-                on("trim_to_audio"),
-                on("linked_selection"),
-                on("safe_edit")
-            );
-            println!(
-                "clips show names {}, durations {}, status {}, pictures as {}, waveforms {}",
-                on("names"),
-                on("durations"),
-                on("status"),
-                t["clip_view"].as_str().unwrap_or("-"),
-                on("waveforms")
-            );
-            println!(
-                "edit page tracks: video {} pt, audio {} pt, subtitles {}, fixed playhead at {}",
-                t["video_height"],
-                t["audio_height"],
-                on("subtitle_tracks"),
-                t["fixed_at"]
-            );
-            println!(
-                "waveforms: style {}, non-rectified {}, full {}, borders {}, zoom {}",
-                t["waveform_style"].as_str().unwrap_or("-"),
-                on("non_rectified"),
-                on("full_waveforms"),
-                on("waveform_borders"),
-                t["waveform_zoom"]
-            );
-            println!(
-                "boring detector {} (longer than {} s, shorter than {} frames)",
-                on("boring"),
-                t["boring_secs"],
-                t["jump_frames"]
-            );
-            println!("subtitle tracks minimized {}", on("minimize_subtitles"));
-            if let Some(st) = v["stacked_timelines"].as_object() {
-                let active = st.get("active_pane").and_then(Value::as_u64).unwrap_or(0);
-                let panes: Vec<String> = st
-                    .get("panes")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        let cur = p["active_tab"].as_u64().unwrap_or(0) as usize;
-                        let tabs: Vec<String> = p["tabs"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .enumerate()
-                            .map(|(ti, tab)| {
-                                let name = tab.as_str().unwrap_or("-");
-                                if ti == cur {
-                                    format!("*{name}")
-                                } else {
-                                    name.to_string()
-                                }
-                            })
-                            .collect();
-                        let mark = if i as u64 == active { "*" } else { "" };
-                        format!("{mark}p{i}[{}]", tabs.join(","))
-                    })
-                    .collect();
-                let src = if st.get("source_open").and_then(Value::as_bool) == Some(true) {
-                    st.get("source_timeline")
-                        .and_then(Value::as_str)
-                        .unwrap_or("-")
-                } else {
-                    "off"
-                };
-                println!(
-                    "stacked timelines {} ({}, source {})",
-                    on("stacked_timelines"),
-                    panes.join(" "),
-                    src
-                );
-            }
-            println!(
-                "viewer background {}, scrollbar {}, offline compare {} ({:.0}%{})",
-                t["viewer_background"].as_str().unwrap_or("-"),
-                t["scrollbar_mode"].as_str().unwrap_or("-"),
-                v["offline_ref"]["compare"].as_str().unwrap_or("off"),
-                v["offline_ref"]["position"].as_f64().unwrap_or(0.5) * 100.0,
-                if v["offline_ref"]["invert"] == true {
-                    ", inverted"
-                } else {
-                    ""
-                }
-            );
-            println!(
-                "windows {}",
-                if windows.is_empty() {
-                    "-".to_string()
-                } else {
-                    windows.join(" ")
-                }
-            );
-            println!("audio track zoom {} s", v["audio_zoom"]);
-            let yes = |k: &str| if v[k] == true { "on" } else { "off" };
-            println!(
-                "dual screen {}, full screen timeline {}, primary display {}",
-                yes("dual_screen"),
-                yes("full_screen_timeline"),
-                v["primary_display"].as_str().unwrap_or("-")
-            );
-            let hidden = v["hidden_overlay"].as_str();
-            println!("hidden overlay {}", hidden.unwrap_or("-"));
-            println!(
-                "layout locked {}, active {}, modified {}",
-                yes("layout_locked"),
-                v["active_layout"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("-"),
-                yes("layout_modified"),
             );
         }
         _ => return None,

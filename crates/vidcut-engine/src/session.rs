@@ -761,10 +761,18 @@ pub(crate) fn run_with(
             },
         )),
         Request::Window(WindowCommand::ViewerGuides(patch)) => {
-            answer(crate::preferences::set_guides(patch, envelope.dry_run)?)
+            let a = crate::preferences::set_guides(patch, envelope.dry_run)?;
+            Response {
+                result: Answer::Window(vidcut_commands::WindowAnswer::ViewerGuides(a)),
+                ..Response::default()
+            }
         }
         Request::Window(WindowCommand::ViewerScopes(patch)) => {
-            answer(crate::preferences::set_scopes(patch, envelope.dry_run)?)
+            let a = crate::preferences::set_scopes(patch, envelope.dry_run)?;
+            Response {
+                result: Answer::Window(vidcut_commands::WindowAnswer::ViewerScopes(a)),
+                ..Response::default()
+            }
         }
         Request::Export(ExportCommand::RenderStart {
             jobs,
@@ -1257,9 +1265,11 @@ pub(crate) fn render(
                 ));
             }
             let p = masks_made(project, sheet_id, path)?;
-            answer(crate::live::draw::render(
-                &p, sheet_id, at, out, *width, None,
-            )?)
+            let a = crate::live::draw::render(&p, sheet_id, at, out, *width, None)?;
+            Response {
+                result: Answer::Window(vidcut_commands::WindowAnswer::FrameRender(Box::new(a))),
+                ..Response::default()
+            }
         }
         Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
             at,
@@ -1272,7 +1282,7 @@ pub(crate) fn render(
         })) => {
             let generator = vidcut_edit::ops::generators::source_of(*generator, settings)?;
             let p = masks_made(project, sheet_id, path)?;
-            answer(export::frame(
+            let a = export::frame(
                 &p,
                 sheet_id,
                 at,
@@ -1281,7 +1291,11 @@ pub(crate) fn render(
                 generator.as_ref(),
                 *width,
                 None,
-            )?)
+            )?;
+            Response {
+                result: Answer::Window(vidcut_commands::WindowAnswer::FrameRender(Box::new(a))),
+                ..Response::default()
+            }
         }
         Request::Window(WindowCommand::FrameScope(vidcut_commands::FrameScope {
             at,
@@ -1289,14 +1303,20 @@ pub(crate) fn render(
             scope,
             width,
             height,
-        })) => answer(crate::live::draw::scope(
-            &masks_made(project, sheet_id, path)?,
-            sheet_id,
-            at,
-            out,
-            *scope,
-            (*width, *height),
-        )?),
+        })) => {
+            let a = crate::live::draw::scope(
+                &masks_made(project, sheet_id, path)?,
+                sheet_id,
+                at,
+                out,
+                *scope,
+                (*width, *height),
+            )?;
+            Response {
+                result: Answer::Window(vidcut_commands::WindowAnswer::FrameScope(Box::new(a))),
+                ..Response::default()
+            }
+        }
         Request::Media(MediaCommand::StoryboardRender(vidcut_commands::StoryboardRender {
             out,
             columns,

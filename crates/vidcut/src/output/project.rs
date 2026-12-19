@@ -9,7 +9,7 @@ use vidcut_commands::{
 use vidcut_project::export::EncoderChoice;
 use vidcut_project::transcript::Timing;
 
-use super::{flatten, number, size, state_line};
+use super::{flatten, number, size};
 
 pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
     for w in &r.warnings {
@@ -31,7 +31,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
             }
         }
         ProjectAnswer::ProjectOpen(open) => match &**open {
-            ProjectOpenAnswer::State { state, .. } => println!("{}", state_line(state)),
+            ProjectOpenAnswer::State(s) => println!("{}", super::window::state_line(s)),
             ProjectOpenAnswer::Created(c) => pretty(&serde_json::to_value(c).unwrap_or_default()),
         },
         ProjectAnswer::Apply(_)

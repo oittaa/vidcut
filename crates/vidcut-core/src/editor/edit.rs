@@ -229,6 +229,9 @@ pub(super) fn edited(
     if let Some(res) = super::picture::try_edit(p, sheet_id, request, env, playhead) {
         return res.map(|(a, n)| (Answer::Picture(a), n));
     }
+    if let Some(res) = super::window::try_edit(request) {
+        return res.map(|(a, n)| (Answer::Window(a), n));
+    }
     if let Some(res) = super::edit_media::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
     {
         return res.map(|v| (Answer::Json(v), TrackNames::default()));

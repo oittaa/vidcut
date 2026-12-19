@@ -462,6 +462,7 @@ pub(super) enum Until {
     Shown {
         motion: u64,
         at: i64,
+        wrap: fn(Box<vidcut_commands::PlayerStateAnswer>) -> vidcut_commands::WindowAnswer,
     },
     Job {
         id: String,
