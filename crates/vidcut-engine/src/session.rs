@@ -822,14 +822,7 @@ pub(crate) fn run_with(
             ExportCommand::ExportPlan(_) | ExportCommand::RenderList { all_projects: true },
         )
         | Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
-        | Request::Media(
-            MediaCommand::StoryboardRender(_)
-            | MediaCommand::AnalyzeSilence(_)
-            | MediaCommand::AnalyzeScenes(_)
-            | MediaCommand::AnalyzeBlack(_)
-            | MediaCommand::AnalyzeLoudness { .. }
-            | MediaCommand::AnalyzeDucking { .. },
-        ) => {
+        | Request::Media(MediaCommand::StoryboardRender(_)) => {
             let (store, editor) = read()?;
             render(
                 editor.project(),
