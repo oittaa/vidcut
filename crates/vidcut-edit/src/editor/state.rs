@@ -36,7 +36,6 @@ pub struct Editor {
     project: Project,
     history: History,
     moved: Vec<Moved>,
-    handed_moves: usize,
     pending_writes: Vec<WriteSlice>,
     db: Option<Arc<dyn HistoryStore>>,
     base_counts: (usize, usize),
@@ -59,7 +58,6 @@ impl Editor {
             project,
             history,
             moved: Vec::new(),
-            handed_moves: 0,
             pending_writes: Vec::new(),
             db: None,
             base_counts: (0, 0),
@@ -104,11 +102,7 @@ impl Editor {
     }
 
     pub fn take_writes(&mut self) -> Vec<WriteSlice> {
-        let slices = std::mem::take(&mut self.pending_writes);
-        for s in &slices {
-            self.handed_moves += s.moves.len();
-        }
-        slices
+        std::mem::take(&mut self.pending_writes)
     }
 
     fn record_write(&mut self, mut diff: ProjectDiff, rev_changed: bool, from_moved: usize) {
@@ -128,7 +122,6 @@ impl Editor {
 
     pub fn saved(&mut self, moves: usize, meta: &HistoryMeta, added: Vec<Added>) {
         self.moved.drain(..moves);
-        self.handed_moves = self.handed_moves.saturating_sub(moves);
         self.base_counts = (meta.undo, meta.redo);
         self.db_generation = meta.generation;
         let mut cache = self.entry_cache.lock().unwrap_or_else(|e| e.into_inner());

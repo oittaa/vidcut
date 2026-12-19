@@ -122,8 +122,12 @@ impl OpenProject {
             if let Some(loaded) = newer {
                 *editor = crate::project_file::editor_from_loaded(loaded, Some(opened));
             }
+            let was = editor.unsaved();
             let result = apply(editor);
-            let slices = editor.take_writes();
+            let slices = match editor.unsaved() != was {
+                true => editor.take_writes(),
+                false => Vec::new(),
+            };
             (result, slices)
         }) {
             Ok(edited) => (edited.result, edited.changed || edited.refreshed),
@@ -146,8 +150,12 @@ impl OpenProject {
             if let Some(loaded) = newer {
                 *editor = crate::project_file::editor_from_loaded(loaded, Some(opened));
             }
+            let was = editor.unsaved();
             let result = editor.commit_with(output, after_pg);
-            let slices = editor.take_writes();
+            let slices = match editor.unsaved() != was {
+                true => editor.take_writes(),
+                false => Vec::new(),
+            };
             (result, slices)
         }) {
             Ok(edited) => (edited.result, edited.changed || edited.refreshed),
