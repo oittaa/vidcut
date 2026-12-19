@@ -35,23 +35,70 @@ pub(super) enum Step {
     Need(Box<vidcut_core::editor::Need>, Box<InFlight>),
 }
 
-pub(super) fn need_job(request: &Request) -> (&'static str, &'static str) {
+pub(super) fn need_job(
+    request: &Request,
+    project: Option<&Project>,
+    sheet_id: &SheetId,
+    playhead: Option<i64>,
+) -> (String, &'static str) {
     match request {
-        Request::Media(MediaCommand::AnalyzeWords { .. }) => ("Words in the speech", "words"),
-        Request::Media(MediaCommand::MediaTranscribe { .. }) => ("Transcribe Audio", "transcript"),
+        Request::Media(MediaCommand::AnalyzeWords { .. }) => ("Words in the speech".into(), "words"),
+        Request::Media(MediaCommand::MediaTranscribe { .. }) => ("Transcribe Audio".into(), "transcript"),
         Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(
             vidcut_commands::SubtitlesTimeWords { cues: Some(_), .. },
-        )) => ("Update Word Timings", "word_times"),
+        )) => ("Update Word Timings".into(), "word_times"),
         Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(_)) => {
-            ("Synchronize Word Timings", "word_times")
+            ("Synchronize Word Timings".into(), "word_times")
         }
         Request::Subtitles(SubtitlesCommand::SubtitlesRetime(_)) => {
-            ("Re-time Subtitles to Speech", "retime")
+            ("Re-time Subtitles to Speech".into(), "retime")
         }
         Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(_)) => {
-            ("Create Subtitles from Audio", "subtitles")
+            ("Create Subtitles from Audio".into(), "subtitles")
         }
-        _ => ("Transcribe Audio", "transcript"),
+        Request::Picture(PictureCommand::MotionFind { .. }) => {
+            let found = project
+                .and_then(|p| vidcut_core::editor::find_subject(p, sheet_id, request, playhead));
+            (format!("Find {}", found.unwrap_or_default().many()), "find")
+        }
+        Request::Picture(PictureCommand::MotionTrack { .. }) => ("Track".into(), "track"),
+        Request::Color(ColorCommand::GradeMaskTrack { .. }) => ("Track Mask".into(), "mask_track"),
+        Request::Color(ColorCommand::GradeMaskRetrack { .. }) => {
+            (MASKS_FIRST.into(), "mask_retrack")
+        }
+        Request::Color(ColorCommand::GradeWindowTrackRun { .. }) => {
+            ("Track Window".into(), "window_track")
+        }
+        Request::Picture(PictureCommand::PictureStabilize { .. }) => ("Stabilize".into(), "stabilize"),
+        Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) => {
+            ("Lens Correction".into(), "lens")
+        }
+        Request::Picture(PictureCommand::PictureReframe { .. }) => ("Smart Reframe".into(), "reframe"),
+        Request::Sound(SoundCommand::SpeakersMatch(_)) => ("Match Speakers".into(), "voices"),
+        Request::Media(MediaCommand::VoicesSave { .. }) => ("Save Voice".into(), "voices"),
+        Request::Timeline(TimelineCommand::MulticamSmartSwitch(_)) => {
+            ("Multicam SmartSwitch".into(), "smart_switch")
+        }
+        Request::Timeline(
+            TimelineCommand::MulticamCreate { .. } | TimelineCommand::MulticamClip { .. },
+        ) => ("Sync by Sound".into(), "sync"),
+        Request::Timeline(TimelineCommand::MulticamLayout { .. }) => ("Sync by Sound".into(), "measure"),
+        Request::Media(
+            MediaCommand::AnalyzeSilence { .. }
+            | MediaCommand::AnalyzeScenes { .. }
+            | MediaCommand::AnalyzeBlack { .. }
+            | MediaCommand::AnalyzeLoudness { .. }
+            | MediaCommand::AnalyzeDucking { .. },
+        ) => ("Analyze".into(), "analyze"),
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            for cmd in commands {
+                if uses_transcript_loop(cmd) {
+                    return need_job(cmd, project, sheet_id, playhead);
+                }
+            }
+            ("Transcribe Audio".into(), "transcript")
+        }
+        _ => ("Analyze".into(), "measure"),
     }
 }
 
@@ -63,7 +110,75 @@ pub(super) fn uses_transcript_loop(request: &Request) -> bool {
             | SubtitlesCommand::SubtitlesTimeWords(_),
         )
         | Request::Media(
-            MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
+            MediaCommand::AnalyzeWords { .. }
+            | MediaCommand::AnalyzeSilence { .. }
+            | MediaCommand::AnalyzeScenes { .. }
+            | MediaCommand::AnalyzeBlack { .. }
+            | MediaCommand::AnalyzeLoudness { .. }
+            | MediaCommand::AnalyzeDucking { .. }
+            | MediaCommand::MediaTranscribe { .. }
+            | MediaCommand::VoicesSave { .. }
+            | MediaCommand::MediaSet(vidcut_commands::MediaSet { download: true, .. }),
+        )
+        | Request::Sound(SoundCommand::SpeakersMatch(_))
+        | Request::Edit(
+            EditCommand::EditRippleDeleteSilence { .. }
+            | EditCommand::EditRippleDeleteWords { quiet: true, .. }
+            | EditCommand::EditDetectSceneCuts { .. }
+            | EditCommand::EditCloseUp { .. }
+            | EditCommand::ClipNormalize { .. }
+            | EditCommand::ClipSet { .. }
+            | EditCommand::EditDissolve { .. }
+            | EditCommand::EditTransition { .. }
+            | EditCommand::EditChangeSpeed { .. }
+            | EditCommand::SpeedSet { .. },
+        )
+        | Request::Color(
+            ColorCommand::GradeAutoColor { .. }
+            | ColorCommand::GradeQualifierPick { .. }
+            | ColorCommand::GradeMaskClick { .. }
+            | ColorCommand::GradeMaskSet { .. }
+            | ColorCommand::GradeMaskClear { .. }
+            | ColorCommand::GradeMaskTrack { .. }
+            | ColorCommand::GradeMaskRetrack { .. }
+            | ColorCommand::GradeWindowTrackRun { .. },
+        )
+        | Request::Picture(
+            PictureCommand::MotionFind { .. }
+            | PictureCommand::MotionTrack { .. }
+            | PictureCommand::PictureStabilize { .. }
+            | PictureCommand::PictureAnalyzeLens { .. }
+            | PictureCommand::PictureReframe { .. },
+        )
+        | Request::Timeline(
+            TimelineCommand::TrackSet(vidcut_commands::TrackSet {
+                duck: Some(Some(_)),
+                ..
+            })
+            | TimelineCommand::TrackSet(vidcut_commands::TrackSet {
+                voice_isolation_on: Some(true),
+                download: true,
+                ..
+            })
+            | TimelineCommand::TrackSet(vidcut_commands::TrackSet {
+                voice_isolation: Some(_),
+                download: true,
+                ..
+            })
+            | TimelineCommand::MulticamSmartSwitch(_)
+            | TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
+                sync: vidcut_project::model::AngleSync::Sound,
+                rows: None,
+                ..
+            })
+            | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
+                sync: vidcut_project::model::AngleSync::Sound,
+                ..
+            })
+            | TimelineCommand::MulticamLayout {
+                sync: vidcut_project::model::AngleSync::Sound,
+                ..
+            },
         ) => true,
         Request::Project(ProjectCommand::Apply { commands, .. }) => {
             commands.iter().any(uses_transcript_loop)

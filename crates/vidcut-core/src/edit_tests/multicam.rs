@@ -488,7 +488,7 @@ fn media_add_populates_tags_and_groups_multicam_by_camera() {
     assert_eq!(m1.comment.as_deref(), Some("Wide"));
     let laid = layout(
         ed.project(),
-        &env,
+        &mut |a, b, l| env.sound_match(a, b, l),
         &[id1, id2],
         AngleSync::Timecode,
         false,

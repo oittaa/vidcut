@@ -898,49 +898,8 @@ pub(crate) fn run_with(
                     Request::Media(MediaCommand::ProxyGenerate { .. }) if !envelope.dry_run => {
                         work_first(&store, &envelope, &env, hooks, "vidcut-proxies")?;
                     }
-                    Request::Sound(SoundCommand::SpeakersMatch(_)) => {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-voices")?;
-                    }
-                    Request::Picture(
-                        PictureCommand::MotionFind { .. } | PictureCommand::MotionTrack { .. },
-                    )
-                    | Request::Edit(EditCommand::EditCloseUp { .. }) => {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-subjects")?;
-                    }
-                    Request::Picture(PictureCommand::PictureStabilize { .. })
-                        if !envelope.dry_run =>
-                    {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-stabilize")?;
-                    }
-                    Request::Picture(PictureCommand::PictureAnalyzeLens { .. })
-                        if !envelope.dry_run =>
-                    {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-lens")?;
-                    }
                     Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
                         work_first(&store, &envelope, &env, hooks, "vidcut-stills")?;
-                    }
-                    Request::Picture(PictureCommand::PictureReframe { .. })
-                        if !envelope.dry_run =>
-                    {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-subjects")?;
-                    }
-                    Request::Timeline(
-                        TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
-                            sync: vidcut_project::model::AngleSync::Sound,
-                            ..
-                        })
-                        | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
-                            sync: vidcut_project::model::AngleSync::Sound,
-                            ..
-                        }),
-                    ) => {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-sound-sync")?;
-                    }
-                    Request::Timeline(TimelineCommand::MulticamSmartSwitch(_))
-                        if !envelope.dry_run =>
-                    {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-smart-switch")?;
                     }
                     Request::Project(ProjectCommand::Apply { ref commands, .. })
                         if !envelope.dry_run && commands.iter().any(crate::live::runs_long) =>
@@ -1143,7 +1102,75 @@ fn uses_transcript_loop(request: &Request) -> bool {
             | SubtitlesCommand::SubtitlesTimeWords(_),
         )
         | Request::Media(
-            MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
+            MediaCommand::AnalyzeWords { .. }
+            | MediaCommand::AnalyzeSilence { .. }
+            | MediaCommand::AnalyzeScenes { .. }
+            | MediaCommand::AnalyzeBlack { .. }
+            | MediaCommand::AnalyzeLoudness { .. }
+            | MediaCommand::AnalyzeDucking { .. }
+            | MediaCommand::MediaTranscribe { .. }
+            | MediaCommand::VoicesSave { .. }
+            | MediaCommand::MediaSet(vidcut_commands::MediaSet { download: true, .. }),
+        )
+        | Request::Sound(SoundCommand::SpeakersMatch(_))
+        | Request::Edit(
+            EditCommand::EditRippleDeleteSilence { .. }
+            | EditCommand::EditRippleDeleteWords { quiet: true, .. }
+            | EditCommand::EditDetectSceneCuts { .. }
+            | EditCommand::EditCloseUp { .. }
+            | EditCommand::ClipNormalize { .. }
+            | EditCommand::ClipSet { .. }
+            | EditCommand::EditDissolve { .. }
+            | EditCommand::EditTransition { .. }
+            | EditCommand::EditChangeSpeed { .. }
+            | EditCommand::SpeedSet { .. },
+        )
+        | Request::Color(
+            ColorCommand::GradeAutoColor { .. }
+            | ColorCommand::GradeQualifierPick { .. }
+            | ColorCommand::GradeMaskClick { .. }
+            | ColorCommand::GradeMaskSet { .. }
+            | ColorCommand::GradeMaskClear { .. }
+            | ColorCommand::GradeMaskTrack { .. }
+            | ColorCommand::GradeMaskRetrack { .. }
+            | ColorCommand::GradeWindowTrackRun { .. },
+        )
+        | Request::Picture(
+            PictureCommand::MotionFind { .. }
+            | PictureCommand::MotionTrack { .. }
+            | PictureCommand::PictureStabilize { .. }
+            | PictureCommand::PictureAnalyzeLens { .. }
+            | PictureCommand::PictureReframe { .. },
+        )
+        | Request::Timeline(
+            TimelineCommand::TrackSet(vidcut_commands::TrackSet {
+                duck: Some(Some(_)),
+                ..
+            })
+            | TimelineCommand::TrackSet(vidcut_commands::TrackSet {
+                voice_isolation_on: Some(true),
+                download: true,
+                ..
+            })
+            | TimelineCommand::TrackSet(vidcut_commands::TrackSet {
+                voice_isolation: Some(_),
+                download: true,
+                ..
+            })
+            | TimelineCommand::MulticamSmartSwitch(_)
+            | TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
+                sync: vidcut_project::model::AngleSync::Sound,
+                rows: None,
+                ..
+            })
+            | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
+                sync: vidcut_project::model::AngleSync::Sound,
+                ..
+            })
+            | TimelineCommand::MulticamLayout {
+                sync: vidcut_project::model::AngleSync::Sound,
+                ..
+            },
         ) => true,
         Request::Project(ProjectCommand::Apply { commands, .. }) => {
             commands.iter().any(uses_transcript_loop)
@@ -1224,6 +1251,8 @@ fn run_calc(
                             copy_stills: effects.copy_stills,
                             export_stills: effects.export_stills,
                             write_sidecars: effects.write_sidecars,
+                            remove_transcripts: effects.remove_transcripts,
+                            mask_puts: effects.mask_puts,
                         };
                         (
                             fresh.commit(*out, env)?,
@@ -1261,6 +1290,8 @@ fn run_calc(
                                         copy_stills: effects.copy_stills,
                                         export_stills: effects.export_stills,
                                         write_sidecars: effects.write_sidecars,
+                                        remove_transcripts: effects.remove_transcripts,
+                                        mask_puts: effects.mask_puts,
                                     };
                                     break (
                                         fresh.commit(*again, env)?,
@@ -1722,13 +1753,16 @@ impl Ready {
             masks_remade(&p, sheet_id, &env, params.download, &go_on)?;
         }
         if prepared.settings.audio.is_some() {
-            let mut measure = vidcut_plan::render::ducking::measuring(&env, params.download);
-            for o in &mut prepared.outputs {
-                vidcut_plan::render::ducking::hear(&mut o.plan, &p, &mut |m, stream, detect| {
-                    go_on()?;
-                    measure(m, stream, detect)
-                })?;
-            }
+            env.with_audio_sources(|sources| -> Result<()> {
+                let mut measure = vidcut_plan::render::ducking::measuring(sources, params.download);
+                for o in &mut prepared.outputs {
+                    vidcut_plan::render::ducking::hear(&mut o.plan, &p, &mut |m, stream, detect| {
+                        go_on()?;
+                        measure(m, stream, detect)
+                    })?;
+                }
+                Ok(())
+            })?;
         }
         export::as_preferred(&mut prepared, crate::preferences::gpu_acceleration());
         let available = if export::needs_gpu_info(&prepared) {
@@ -1799,11 +1833,11 @@ fn masks_remade(
     let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, sheet_id, download);
     for need in &clicks {
         go_on()?;
-        vidcut_core::editor::mask_made(p, env, need)?;
+        crate::env::mask_made(p, env, need)?;
     }
     for need in &tracks {
         go_on()?;
-        vidcut_core::editor::mask_tracked(p, env, need)?;
+        crate::env::mask_tracked(p, env, need)?;
     }
     Ok(())
 }

@@ -170,7 +170,7 @@ fn set(
     p: &mut Project,
     sheet_id: &SheetId,
     set: &ProjectSet,
-    env: &dyn Env,
+    _env: &dyn Env,
     calc: &CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -179,13 +179,13 @@ fn set(
     let retimed = apply_project_set(p, set, calc)?;
     if set.download && !dry_run {
         let ids: Vec<ClipId> = p.tracks(sheet_id).every_clip().map(|c| c.id).collect();
-        ready_retimes(env, p, sheet_id, &ids)?;
+        ready_retimes(calc, p, sheet_id, &ids)?;
         let media = p.files_played(
             (p.tracks(sheet_id).iter().flat_map(TrackView::every_clip)).map(|c| c.clip),
         );
         let set = lookup::UpscaleSet::default();
         for upscaler in lookup::ai_upscalers(p, &media, &set) {
-            env.ai_upscaler(upscaler, true)?;
+            calc.ai_upscaler(upscaler, true)??;
         }
     }
     Ok((

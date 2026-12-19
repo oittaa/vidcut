@@ -3,12 +3,17 @@ use vidcut_project::model::SheetId;
 
 use vidcut_base::error::Result;
 pub use vidcut_project::analysis::Measured;
-use vidcut_project::analysis::{self, linear};
+use vidcut_project::analysis::{self, AudioLevels, VoiceActivity, linear};
 use vidcut_project::duck::{Dip, DipGrid, THRESHOLD_DB, reach};
 pub use vidcut_project::duck::{GRAPH_POINTS_PER_SECOND, Graph};
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{Duck, DuckDetect, Media, Project, TrackId};
-use vidcut_project::sources::Sources;
+
+pub struct AudioSources<'a> {
+    pub audio_levels: &'a dyn Fn(&Media, u32) -> Result<Arc<AudioLevels>>,
+    pub fine_audio_levels: &'a dyn Fn(&Media, u32) -> Result<Arc<AudioLevels>>,
+    pub voice_activity: &'a dyn Fn(&Media, u32, bool) -> Result<Arc<VoiceActivity>>,
+}
 
 use super::audio::{AudioPiece, BusMix, Ducking, SoundMix, Strip, levelled_tracks};
 use super::plan::{LaneTrack, RenderPlan, with_prepared};
@@ -37,7 +42,7 @@ pub fn measure(
     sheet_id: &SheetId,
     target: TrackId,
     d: &Duck,
-    env: &dyn Sources,
+    sources: &AudioSources<'_>,
     present: &dyn Fn(&Media) -> bool,
     download: bool,
 ) -> Result<()> {
@@ -46,8 +51,8 @@ pub fn measure(
         .filter(|(m, _)| present(m))
     {
         match d.detect() {
-            DuckDetect::Speech => env.voice_activity(m, stream, download).map(drop)?,
-            DuckDetect::Level => env.fine_audio_levels(m, stream).map(drop)?,
+            DuckDetect::Speech => (sources.voice_activity)(m, stream, download).map(drop)?,
+            DuckDetect::Level => (sources.fine_audio_levels)(m, stream).map(drop)?,
         }
     }
     Ok(())
@@ -256,26 +261,26 @@ fn sounding(p: &Project, media: MediaId, stream: u32) -> Option<&Media> {
 pub fn speech_in(
     p: &Project,
     mix: &SoundMix,
-    env: &dyn Sources,
+    sources: &AudioSources<'_>,
     download: bool,
 ) -> Result<Vec<(i64, i64)>> {
     let mut hearing = Hearing {
         p,
         rate: p.settings.sample_rate,
-        measured: &mut measuring(env, download),
+        measured: &mut measuring(sources, download),
         missing: Vec::new(),
     };
     hearing.active(mix, DuckDetect::Speech, THRESHOLD_DB)
 }
 
-pub fn measuring(
-    env: &dyn Sources,
+pub fn measuring<'a>(
+    sources: &'a AudioSources<'a>,
     download: bool,
-) -> impl FnMut(&Media, u32, DuckDetect) -> Result<Option<Measured>> + '_ {
+) -> impl FnMut(&Media, u32, DuckDetect) -> Result<Option<Measured>> + 'a {
     move |m, stream, detect| {
         Ok(Some(match detect {
-            DuckDetect::Speech => Measured::Speech(env.voice_activity(m, stream, download)?),
-            DuckDetect::Level => Measured::Levels(env.fine_audio_levels(m, stream)?),
+            DuckDetect::Speech => Measured::Speech((sources.voice_activity)(m, stream, download)?),
+            DuckDetect::Level => Measured::Levels((sources.fine_audio_levels)(m, stream)?),
         }))
     }
 }
@@ -283,13 +288,13 @@ pub fn measuring(
 pub fn hear_with(
     plan: &mut RenderPlan,
     p: &Project,
-    env: &dyn Sources,
+    sources: &AudioSources<'_>,
     download: bool,
 ) -> Result<()> {
     if !any(plan) {
         return Ok(());
     }
-    hear(plan, p, &mut measuring(env, download)).map(drop)
+    hear(plan, p, &mut measuring(sources, download)).map(drop)
 }
 
 fn hundredths(v: f64) -> f64 {
@@ -302,14 +307,14 @@ pub fn graph(
     target: TrackId,
     d: &Duck,
     (a, b): (i64, i64),
-    env: &dyn Sources,
+    sources: &AudioSources<'_>,
     is_present: &dyn Fn(&Media) -> bool,
 ) -> Result<Graph> {
     let rate = p.settings.sample_rate;
     let mut ducking = with_prepared(p, sheet_id, |p| {
         ducking_of(p, sheet_id, target, d, Vec::new(), (a, b))
     })?;
-    let mut present = measuring(env, false);
+    let mut present = measuring(sources, false);
     let mut hearing = Hearing {
         p,
         rate,
@@ -324,7 +329,7 @@ pub fn graph(
     let mut heard = Vec::new();
     for s in ducking.sources.parts().sounds(rate) {
         if let Some(m) = sounding(p, s.file.media, s.file.stream).filter(|m| is_present(m)) {
-            heard.push((env.audio_levels(m, s.file.stream)?, s));
+            heard.push(((sources.audio_levels)(m, s.file.stream)?, s));
         }
     }
     let rate = f64::from(rate);

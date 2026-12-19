@@ -470,6 +470,8 @@ impl Editor {
         let mut copy_stills = Vec::new();
         let mut export_stills = Vec::new();
         let mut write_sidecars = Vec::new();
+        let mut remove_transcripts = Vec::new();
+        let mut mask_puts = Vec::new();
         let mut calc = CalcCtx {
             settings,
             known,
@@ -478,6 +480,8 @@ impl Editor {
             copy_stills: &mut copy_stills,
             export_stills: &mut export_stills,
             write_sidecars: &mut write_sidecars,
+            remove_transcripts: &mut remove_transcripts,
+            mask_puts: &mut mask_puts,
             step: 0,
         };
         if matches!(request, Request::Project(ProjectCommand::HistoryGet { .. })) {
@@ -530,6 +534,8 @@ impl Editor {
                     copy_stills,
                     export_stills,
                     write_sidecars,
+                    remove_transcripts,
+                    mask_puts,
                 },
                 change: None,
                 dry_run,
@@ -657,6 +663,8 @@ impl Editor {
                     copy_stills: Vec::new(),
                     export_stills: Vec::new(),
                     write_sidecars: Vec::new(),
+                    remove_transcripts: Vec::new(),
+                    mask_puts: Vec::new(),
                 },
                 change: None,
                 dry_run: true,
@@ -688,6 +696,8 @@ impl Editor {
                     copy_stills,
                     export_stills,
                     write_sidecars,
+                    remove_transcripts,
+                    mask_puts,
                 },
                 change: None,
                 dry_run: false,
@@ -730,6 +740,8 @@ impl Editor {
                 copy_stills,
                 export_stills,
                 write_sidecars,
+                remove_transcripts,
+                mask_puts,
             },
             change: Some(change),
             dry_run: false,
@@ -788,6 +800,8 @@ impl Editor {
         let mut copy_stills = Vec::new();
         let mut export_stills = Vec::new();
         let mut write_sidecars = Vec::new();
+        let mut remove_transcripts = Vec::new();
+        let mut mask_puts = Vec::new();
         let mut calc = CalcCtx {
             settings,
             known: &known,
@@ -796,6 +810,8 @@ impl Editor {
             copy_stills: &mut copy_stills,
             export_stills: &mut export_stills,
             write_sidecars: &mut write_sidecars,
+            remove_transcripts: &mut remove_transcripts,
+            mask_puts: &mut mask_puts,
             step: 0,
         };
         if !request.is_mutation() {

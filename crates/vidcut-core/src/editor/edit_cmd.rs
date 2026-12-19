@@ -98,7 +98,7 @@ pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -168,7 +168,15 @@ pub(super) fn try_edit(
             edit_place_on_top(p, sheet_id, params, settings, playhead)
         }
         EditCommand::EditCloseUp { at, zoom, download } => {
-            edit_close_up(p, sheet_id, at.as_ref(), *zoom, *download, env, playhead)
+            return Some(edit_close_up(
+                p,
+                sheet_id,
+                at.as_ref(),
+                *zoom,
+                *download,
+                calc,
+                playhead,
+            ));
         }
         EditCommand::EditSourceOverwrite(params) => {
             edit_source_overwrite(p, sheet_id, params, settings, playhead)
@@ -178,10 +186,12 @@ pub(super) fn try_edit(
         }
         EditCommand::EditJoin { at, clips } => edit_join(p, sheet_id, at.as_ref(), clips, playhead),
         EditCommand::EditDissolve(params) => {
-            edit_dissolve(p, sheet_id, params, env, playhead, dry_run)
+            return Some(edit_dissolve(p, sheet_id, params, calc, playhead, dry_run));
         }
         EditCommand::EditTransition(params) => {
-            edit_transition(p, sheet_id, params, env, playhead, dry_run)
+            return Some(edit_transition(
+                p, sheet_id, params, calc, playhead, dry_run,
+            ));
         }
         EditCommand::EditRemoveTransition(params) => {
             edit_remove_transition(p, sheet_id, params, playhead)
@@ -263,25 +273,29 @@ pub(super) fn try_edit(
             attached,
         } => edit_slide(p, sheet_id, clips, by, *alone, *attached, playhead),
         EditCommand::EditRippleDeleteSilence(params) => {
-            edit_ripple_delete_silence(p, sheet_id, params, env, playhead)
+            return Some(edit_ripple_delete_silence(
+                p, sheet_id, params, calc, playhead,
+            ));
         }
         EditCommand::EditRippleDeleteWords {
             words,
             quiet,
             clear_marks,
             lift,
-        } => edit_ripple_delete_words(
-            p,
-            sheet_id,
-            words,
-            *quiet,
-            *clear_marks,
-            *lift,
-            env,
-            playhead,
-        ),
+        } => {
+            return Some(edit_ripple_delete_words(
+                p,
+                sheet_id,
+                words,
+                *quiet,
+                *clear_marks,
+                *lift,
+                calc,
+                playhead,
+            ));
+        }
         EditCommand::EditDetectSceneCuts(params) => {
-            edit_detect_scene_cuts(p, sheet_id, params, env, playhead)
+            return Some(edit_detect_scene_cuts(p, sheet_id, params, calc, playhead));
         }
         EditCommand::EditAudioRoll { clip, edge, by } => {
             edit_audio_roll(p, sheet_id, clip, *edge, by, playhead)
@@ -308,10 +322,14 @@ pub(super) fn try_edit(
             edit_change_duration(p, sheet_id, params, playhead)
         }
         EditCommand::EditChangeSpeed(params) => {
-            edit_change_speed(p, sheet_id, params, env, playhead, dry_run)
+            return Some(edit_change_speed(
+                p, sheet_id, params, calc, playhead, dry_run,
+            ));
         }
         EditCommand::EditRateStretch(params) => edit_rate_stretch(p, sheet_id, params, playhead),
-        EditCommand::SpeedSet(params) => speed_set(p, sheet_id, params, env, playhead, dry_run),
+        EditCommand::SpeedSet(params) => {
+            return Some(speed_set(p, sheet_id, params, calc, playhead, dry_run));
+        }
         EditCommand::SpeedFreeze {
             clips,
             at,
@@ -338,7 +356,9 @@ pub(super) fn try_edit(
         EditCommand::InsertSet(params) => insert_set(p, sheet_id, params, settings),
         EditCommand::InsertRemove { track, insert } => insert_remove(p, sheet_id, track, *insert),
         EditCommand::InsertMove(params) => insert_move(p, sheet_id, params),
-        EditCommand::ClipSet(params) => clip_set(p, sheet_id, params, env, playhead, dry_run),
+        EditCommand::ClipSet(params) => {
+            return Some(clip_set(p, sheet_id, params, calc, playhead, dry_run));
+        }
         EditCommand::ClipPasteAttributes(params) => {
             clip_paste_attributes(p, sheet_id, params, playhead)
         }
@@ -366,7 +386,9 @@ pub(super) fn try_edit(
             *cross_fade,
             playhead,
         ),
-        EditCommand::ClipNormalize(params) => clip_normalize(p, sheet_id, params, env, playhead),
+        EditCommand::ClipNormalize(params) => {
+            return Some(clip_normalize(p, sheet_id, params, calc, playhead));
+        }
         EditCommand::AdjustmentAdd {
             at,
             duration,
@@ -790,17 +812,17 @@ fn edit_close_up(
     at: Option<&TimeSpec>,
     zoom: Option<f64>,
     download: bool,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let zoom = zoom.unwrap_or(ops::close_up::FACE_ZOOM);
     if !(1.0..=100.0).contains(&zoom) {
-        return Err(Error::usage("zoom (--zoom) is from 1 to 100"));
+        return Err(Error::usage("zoom (--zoom) is from 1 to 100").into());
     }
     let at = close_up_at(p, sheet_id, at, playhead)?;
     match ops::close_up::target(p, sheet_id, at)? {
         Some(clip) => {
-            let framing = close_up_framing(env, p, clip.view(), zoom, download)?;
+            let framing = close_up_framing(calc, p, clip.view(), zoom, download)?;
             let placed = ops::close_up(p, sheet_id, clip, framing)?;
             let mut names = TrackNames::default();
             let track = track_id_of_place(p, sheet_id, &placed.track)?;
@@ -935,10 +957,10 @@ fn edit_dissolve(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditDissolve,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditDissolve {
         at,
         track,
@@ -971,14 +993,15 @@ fn edit_dissolve(
         (Some(b), Some(a)) if length.is_none() && *align == model::Align::default() => {
             let (b, a) = (frames(b)?, frames(a)?);
             if b < 0 || a < 0 {
-                return Err(Error::invalid("a dissolve's sides can't be negative"));
+                return Err(Error::invalid("a dissolve's sides can't be negative").into());
             }
             lookup::transition::Shape::Sides(b, a)
         }
         _ => {
             return Err(Error::usage(
                 "give a dissolve `before` and `after` together, without `length` and `align`",
-            ));
+            )
+            .into());
         }
     };
     let total = match shape {
@@ -986,7 +1009,7 @@ fn edit_dissolve(
         lookup::transition::Shape::Sides(b, a) => b + a,
     };
     if total < 1 {
-        return Err(Error::invalid("a dissolve lasts a frame at least"));
+        return Err(Error::invalid("a dissolve lasts a frame at least").into());
     }
     let made = if clips.is_empty() {
         let main = TrackRef::Slot(model::TrackSlot::MAIN);
@@ -1007,7 +1030,8 @@ fn edit_dissolve(
     } else if track.is_some() || *all {
         return Err(Error::usage(
             "dissolves on `clips` go on their own edits; leave out `track` and `all`",
-        ));
+        )
+        .into());
     } else {
         let ids = resolve_clips(p, sheet_id, clips, playhead)?;
         ops::dissolve_clips(
@@ -1022,7 +1046,7 @@ fn edit_dissolve(
         )?
     };
     if *download && !dry_run && *picture {
-        ready_smooth(env, transition)?;
+        ready_smooth(calc, transition)?;
     }
     let mut names = TrackNames::default();
     let transitions = made
@@ -1039,10 +1063,10 @@ fn edit_transition(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditTransition,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditTransition {
         at,
         track,
@@ -1061,7 +1085,7 @@ fn edit_transition(
             let id = resolve_track(p, sheet_id, track)?;
             let made = ops::set_transition(p, sheet_id, id, at, transition)?;
             if *download && !dry_run {
-                ready_smooth(env, transition)?;
+                ready_smooth(calc, transition)?;
             }
             made
         }
@@ -1080,7 +1104,8 @@ fn edit_transition(
         _ => {
             return Err(Error::usage(
                 "edit.transition needs `transition` or `audio_transition`, not both",
-            ));
+            )
+            .into());
         }
     };
     let mut names = TrackNames::default();
@@ -1649,9 +1674,9 @@ fn edit_ripple_delete_silence(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditRippleDeleteSilence,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditRippleDeleteSilence {
         clips,
         parts: given,
@@ -1689,7 +1714,7 @@ fn edit_ripple_delete_silence(
                 let found = silent_parts(
                     p,
                     sheet_id,
-                    env,
+                    calc,
                     &Target::Clip(c),
                     &settings,
                     speech.as_ref(),
@@ -1742,11 +1767,11 @@ fn edit_ripple_delete_words(
     quiet: bool,
     clear_marks: bool,
     lift: bool,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     if words.is_empty() {
-        return Err(Error::usage("name the words to cut"));
+        return Err(Error::usage("name the words to cut").into());
     }
     let mut spans = Vec::with_capacity(words.len());
     for w in words {
@@ -1755,7 +1780,7 @@ fn edit_ripple_delete_words(
         spans.push((start, end));
     }
     let spans = match quiet {
-        true => quiet_edges(p, sheet_id, env, &spans)?,
+        true => quiet_edges(p, sheet_id, calc, &spans)?,
         false => spans,
     };
     let removed = ops::cut_ranges(p, sheet_id, &spans, lift)?;
@@ -1777,9 +1802,9 @@ fn edit_detect_scene_cuts(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditDetectSceneCuts,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditDetectSceneCuts { clips, threshold } = params;
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let (fps, start, drop) = (p.fps(), p.start_tc(), p.counts_drop_frame());
@@ -1791,7 +1816,7 @@ fn edit_detect_scene_cuts(
         if c.is_block() || c.is_frozen() {
             continue;
         }
-        let found = scene_cuts(p, env, &Target::Clip(c), *threshold)?;
+        let found = scene_cuts(p, calc, &Target::Clip(c), *threshold)?;
         cuts.extend(found.iter().map(|&(frame, score)| DetectedSceneCut {
             clip: *id,
             frame,
@@ -1926,10 +1951,10 @@ fn edit_change_speed(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditChangeSpeed,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditChangeSpeed {
         clips,
         speed,
@@ -1953,7 +1978,7 @@ fn edit_change_speed(
         *keyframes,
     )?;
     if *download && !dry_run {
-        ready_retimes(env, p, sheet_id, &ids)?;
+        ready_retimes(calc, p, sheet_id, &ids)?;
     }
     Ok(plain(EditAnswer::EditChangeSpeed))
 }
@@ -1995,10 +2020,10 @@ fn speed_set(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::SpeedSet,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let vidcut_commands::SpeedSet {
         clips,
         at,
@@ -2011,7 +2036,8 @@ fn speed_set(
     if *overwrite && (*ripple == Some(true) || *across) {
         return Err(Error::usage(
             "speed.set cannot take `overwrite` with `ripple` true or `across`",
-        ));
+        )
+        .into());
     }
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let at = speed_at(p, sheet_id, at.as_ref(), playhead, "speed.set")?;
@@ -2021,7 +2047,7 @@ fn speed_set(
     };
     ops::speed::set(p, sheet_id, &ids, at, *speed, fit)?;
     if *download && !dry_run {
-        ready_retimes(env, p, sheet_id, &ids)?;
+        ready_retimes(calc, p, sheet_id, &ids)?;
     }
     Ok(plain(EditAnswer::SpeedSet))
 }
@@ -2469,10 +2495,10 @@ fn clip_set(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::ClipSet,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let vidcut_commands::ClipSet {
         clips,
         enabled,
@@ -2507,7 +2533,7 @@ fn clip_set(
     let or_none = |v: &Option<String>| v.as_ref().map(|v| (!v.is_empty()).then(|| v.clone()));
     let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
     if lookup::isolation_runs(*voice_isolation_on, voice_isolation) && !dry_run {
-        env.voice_isolation(*download)?;
+        calc.voice_isolation(*download)??;
     }
     let props = ClipProps {
         enabled: *enabled,
@@ -2535,7 +2561,7 @@ fn clip_set(
     };
     ops::set_clips(p, sheet_id, &ids, &props)?;
     if retime.is_some() && *download && !dry_run {
-        ready_retimes(env, p, sheet_id, &ids)?;
+        ready_retimes(calc, p, sheet_id, &ids)?;
     }
     Ok(plain(EditAnswer::ClipSet))
 }
@@ -2665,9 +2691,9 @@ fn clip_normalize(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::ClipNormalize,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let vidcut_commands::ClipNormalize {
         clips,
         mode,
@@ -2678,7 +2704,7 @@ fn clip_normalize(
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let ids = lookup::linked::sounds(p, sheet_id, &ids);
     if ids.is_empty() {
-        return Err(Error::usage("clip.normalize needs at least one clip"));
+        return Err(Error::usage("clip.normalize needs at least one clip").into());
     }
     let (target, limit) = ops::normalize::checked(*mode, *target, *peak_limit)?;
     let mut measured = Vec::new();
@@ -2691,7 +2717,7 @@ fn clip_normalize(
             .clip(sheet_id, *id)
             .and_then(|c| c.clip.audio.as_ref())
             .map_or(0.0, |a| a.top_db());
-        let loudness = env.loudness(p, &plan)?;
+        let loudness = calc.loudness(p, &plan)??;
         measured.push(ops::normalize::Measured {
             id: *id,
             gain_db,
@@ -2707,7 +2733,7 @@ fn clip_normalize(
         match p.tracks_mut(sheet_id).clip_mut(ti, ci).audio.as_mut() {
             Some(a) if a.is_keyed() => a.raise(n.gain_db - n.from_db),
             Some(a) => a.gain_db = n.gain_db,
-            None => return Err(Error::invalid(format!("{} has no audio", n.id))),
+            None => return Err(Error::invalid(format!("{} has no audio", n.id)).into()),
         }
         out.push(NormalizedClipAnswer {
             clip: n.id,

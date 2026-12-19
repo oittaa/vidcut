@@ -54,6 +54,8 @@ pub fn models_after(
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
+    let mut remove_transcripts = Vec::new();
+    let mut mask_puts = Vec::new();
     let mut calc = CalcCtx {
         settings,
         known: &known,
@@ -62,6 +64,8 @@ pub fn models_after(
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,
+        remove_transcripts: &mut remove_transcripts,
+        mask_puts: &mut mask_puts,
         step: 0,
     };
     match run(
@@ -127,17 +131,17 @@ pub(super) fn close_up_look(p: &Project, clip: Timed<&Clip>) -> Option<(Media, L
 }
 
 pub(super) fn close_up_framing(
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     p: &Project,
     clip: Timed<&Clip>,
     zoom: f64,
     download: bool,
-) -> Result<ops::close_up::Framing> {
+) -> Ask<ops::close_up::Framing> {
     let size = p.frame_size();
     let Some((media, look, fit)) = close_up_look(p, clip) else {
         return Ok(ops::close_up::framing(&[], [0.0; 4], size, zoom));
     };
-    let found = env.subjects(&media, Subject::Face, look, download)?;
+    let found = calc.subjects(&media, Subject::Face, look, download)??;
     let faces = found.found.first().map_or(&[][..], Vec::as_slice);
     Ok(ops::close_up::framing(faces, fit, size, zoom))
 }
@@ -863,11 +867,11 @@ pub(super) fn window_tracked(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<vidcut_commands::GradeWindowTrackRunAnswer> {
+) -> Ask<vidcut_commands::GradeWindowTrackRunAnswer> {
     let run = window_run(p, sheet_id, request, playhead)?;
-    let flow = env.window_flow(p, &run.media, &run.plan, run.look.clone())?;
+    let flow = calc.window_flow(p, &run.media, &run.plan, run.look.clone())??;
     let size = p.frame_size();
     let at = run.start + run.look.at;
     let first = ops::grade::frame_of(p, sheet_id, &run.of, at)?;
@@ -1197,9 +1201,9 @@ pub(super) fn reframe_plans(
 
 pub(super) fn reframe_move(
     p: &Project,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     r: &ReframePlan,
-) -> Result<vidcut_project::motion::Reframed> {
+) -> Ask<vidcut_project::motion::Reframed> {
     let mut frames = r.frames.clone();
     let seen = match &r.follows {
         Follows::Subject {
@@ -1209,8 +1213,8 @@ pub(super) fn reframe_move(
             rate,
         } => {
             let found = match subject {
-                Some(s) => env.subjects(&r.media, *s, *look, r.download)?,
-                None => env.salience(&r.media, *look, r.download)?,
+                Some(s) => calc.subjects(&r.media, *s, *look, r.download)??,
+                None => calc.salience(&r.media, *look, r.download)??,
             };
             let origin = r.media.origin();
             let shown = |f: i64| vidcut_project::motion::shown_time(origin, *rate, f);
@@ -1234,7 +1238,7 @@ pub(super) fn reframe_move(
             }
         }
         Follows::Reference { plan, follow, base } => {
-            let found = env.tracked(p, &r.media, plan, follow.clone(), r.download)?;
+            let found = calc.tracked(p, &r.media, plan, follow.clone(), r.download)??;
             vidcut_project::reframe::tracked(&found, *base, &r.files)
         }
     };

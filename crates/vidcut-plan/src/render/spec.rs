@@ -2,14 +2,13 @@ use vidcut_base::error::{Error, Result};
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
 use vidcut_project::measure::{PlanSpec, SilentTarget};
 use vidcut_project::model::{Duck, FIRST_BUS, Media, Project, SheetId, TrackId};
-use vidcut_project::sources::Sources;
 use vidcut_project::transcript;
 
 use super::audio::{AudioPiece, SoundSource, levelled_tracks, sound_of_clip};
 use super::clip::{
     lens_source, node_input, own_picture, sound_alone, sound_of_media, tape, with_only,
 };
-use super::ducking::{Measured, graph, hear_with, measure, speech_in};
+use super::ducking::{AudioSources, Measured, graph, hear_with, measure, speech_in};
 use super::plan::{RenderPlan, flatten, flatten_video, with_prepared};
 use super::quiet::quiet_parts;
 
@@ -111,7 +110,7 @@ pub fn build(p: &Project, spec: &PlanSpec) -> Result<RenderPlan> {
     }
 }
 
-pub fn build_heard(p: &Project, spec: &PlanSpec, env: &dyn Sources) -> Result<RenderPlan> {
+pub fn build_heard(p: &Project, spec: &PlanSpec, sources: &AudioSources<'_>) -> Result<RenderPlan> {
     let mut plan = build(p, spec)?;
     if matches!(
         spec,
@@ -120,7 +119,7 @@ pub fn build_heard(p: &Project, spec: &PlanSpec, env: &dyn Sources) -> Result<Re
             ..
         }
     ) {
-        hear_with(&mut plan, p, env, false)?;
+        hear_with(&mut plan, p, sources, false)?;
     }
     Ok(plan)
 }
@@ -131,10 +130,10 @@ pub fn ducking_graph_with(
     target: TrackId,
     d: &Duck,
     range: (i64, i64),
-    env: &dyn Sources,
+    sources: &AudioSources<'_>,
     present: &dyn Fn(&Media) -> bool,
 ) -> Result<vidcut_project::duck::Graph> {
-    graph(p, sheet_id, target, d, range, env, present)
+    graph(p, sheet_id, target, d, range, sources, present)
 }
 
 pub fn measure_ducking_with(
@@ -142,25 +141,25 @@ pub fn measure_ducking_with(
     sheet_id: &SheetId,
     target: TrackId,
     d: &Duck,
-    env: &dyn Sources,
+    sources: &AudioSources<'_>,
     present: &dyn Fn(&Media) -> bool,
     download: bool,
 ) -> Result<()> {
-    measure(p, sheet_id, target, d, env, present, download)
+    measure(p, sheet_id, target, d, sources, present, download)
 }
 
 pub fn heard_speech_with(
     p: &Project,
     sheet_id: &SheetId,
     heard: &[TrackId],
-    env: &dyn Sources,
+    sources: &AudioSources<'_>,
     download: bool,
 ) -> Result<Vec<(f64, f64)>> {
     let mix = with_prepared(p, sheet_id, |p| {
         levelled_tracks(p, sheet_id, heard, (0, p.end(sheet_id)))
     })?;
     let seconds = |x: i64| x as f64 / f64::from(p.settings.sample_rate);
-    let speech = speech_in(p, &mix, env, download)?;
+    let speech = speech_in(p, &mix, sources, download)?;
     Ok((speech.into_iter())
         .map(|(a, b)| (seconds(a), seconds(b)))
         .collect())
@@ -172,7 +171,7 @@ pub fn silent_parts_with(
     target: SilentTarget,
     settings: &SilenceSettings,
     speech: Option<&SpeechSettings>,
-    env: &dyn Sources,
+    sources: &AudioSources<'_>,
     download: bool,
 ) -> Result<Vec<(i64, i64)>> {
     let rate = p.settings.sample_rate;
@@ -216,8 +215,8 @@ pub fn silent_parts_with(
             .media(id)
             .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
         let measured = match speech {
-            Some(_) => Measured::Speech(env.voice_activity(m, stream, download)?),
-            None => Measured::Levels(env.audio_levels(m, stream)?),
+            Some(_) => Measured::Speech((sources.voice_activity)(m, stream, download)?),
+            None => Measured::Levels((sources.audio_levels)(m, stream)?),
         };
         heard.push((sound, measured));
     }
@@ -240,7 +239,7 @@ pub fn quiet_edges_with(
     sheet_id: &SheetId,
     spans: &[(i64, i64)],
     reach_secs: f64,
-    env: &dyn Sources,
+    sources: &AudioSources<'_>,
     mut known_words: impl FnMut(&Media, u32, &Span) -> Vec<(i64, i64)>,
 ) -> Result<Vec<(i64, i64)>> {
     let fps = p.fps();
@@ -268,7 +267,7 @@ pub fn quiet_edges_with(
             .media(id)
             .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
         known.extend(known_words(m, stream, &span));
-        sounds.push((span, env.audio_levels(m, stream)?, sound));
+        sounds.push((span, (sources.audio_levels)(m, stream)?, sound));
     }
     let per_frame = f64::from(p.settings.sample_rate) / fps.as_f64();
     let level = |frame: i64| -> f64 {

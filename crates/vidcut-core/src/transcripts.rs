@@ -1,8 +1,6 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::editor::Env;
-use vidcut_base::error::Result;
 use vidcut_project::model::{ChangedWord, ChosenWords, Media, WordsChange};
 use vidcut_project::speech::FindSpeech;
 use vidcut_project::transcript::{self, Asked, Said, Speech, Word};
@@ -120,20 +118,19 @@ pub(crate) fn chosen(kept: &[Kept], choice: Option<&ChosenWords>) -> Option<Chos
     })
 }
 
-pub fn read(env: &dyn Env, m: &Media, stream: u32) -> Result<Option<Chosen>> {
-    Ok(chosen(&env.transcripts(m, stream)?, choice(m, stream)))
+pub fn read_from(kept: &[Kept], m: &Media, stream: u32) -> Option<Chosen> {
+    chosen(kept, choice(m, stream))
 }
 
-pub fn made(env: &dyn Env, m: &Media, stream: u32, asked: &Asked) -> Result<Option<Arc<Speech>>> {
-    let kept = env.transcripts(m, stream)?;
-    let chosen = chosen(&kept, choice(m, stream)).filter(|c| asked.made(&c.speech));
-    Ok(match chosen {
+pub fn made_from(kept: &[Kept], m: &Media, stream: u32, asked: &Asked) -> Option<Arc<Speech>> {
+    let chosen = chosen(kept, choice(m, stream)).filter(|c| asked.made(&c.speech));
+    match chosen {
         Some(c) => Some(c.speech),
         None => kept
-            .into_iter()
+            .iter()
             .find(|k| asked.made(&k.speech))
-            .map(|k| k.speech),
-    })
+            .map(|k| k.speech.clone()),
+    }
 }
 
 fn middle(w: &Word) -> f64 {

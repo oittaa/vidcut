@@ -254,6 +254,8 @@ pub fn preview_step(
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
+    let mut remove_transcripts = Vec::new();
+    let mut mask_puts = Vec::new();
     let mut calc = CalcCtx {
         settings,
         known,
@@ -262,6 +264,8 @@ pub fn preview_step(
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,
+        remove_transcripts: &mut remove_transcripts,
+        mask_puts: &mut mask_puts,
         step: 0,
     };
     for request in requests {
@@ -327,6 +331,8 @@ pub fn outcome_step(
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
+    let mut remove_transcripts = Vec::new();
+    let mut mask_puts = Vec::new();
     let mut calc = CalcCtx {
         settings,
         known,
@@ -335,6 +341,8 @@ pub fn outcome_step(
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,
+        remove_transcripts: &mut remove_transcripts,
+        mask_puts: &mut mask_puts,
         step: 0,
     };
     let commands = match &normalized {
@@ -421,10 +429,8 @@ pub(super) fn edited(
             .map(|(a, n)| (Answer::Export(a), n))
             .map_err(Missing::from);
     }
-    if let Some(res) = super::sound::try_edit(p, sheet_id, request, env, calc.settings, playhead) {
-        return res
-            .map(|(a, n)| (Answer::Sound(a), n))
-            .map_err(Missing::from);
+    if let Some(res) = super::sound::try_edit(p, sheet_id, request, calc, playhead) {
+        return res.map(|(a, n)| (Answer::Sound(a), n));
     }
     if let Some(res) = super::subtitles::try_edit(p, sheet_id, request, env, calc, playhead) {
         return res.map(|(a, n)| (Answer::Subtitles(a), n));
@@ -452,11 +458,8 @@ pub(super) fn edited(
     {
         return res.map(|(a, n)| (Answer::Edit(a), n));
     }
-    if let Some(res) = super::picture::try_edit(p, sheet_id, request, env, calc.settings, playhead)
-    {
-        return res
-            .map(|(a, n)| (Answer::Picture(a), n))
-            .map_err(Missing::from);
+    if let Some(res) = super::picture::try_edit(p, sheet_id, request, calc, playhead) {
+        return res.map(|(a, n)| (Answer::Picture(a), n));
     }
     if let Some(res) = super::window::try_edit(request) {
         return res

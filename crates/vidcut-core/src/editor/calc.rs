@@ -9,23 +9,31 @@ use vidcut_commands::steps::Step;
 pub use vidcut_edit::EditSettings;
 pub use vidcut_edit::ops::gallery::{ExportStillImage, WriteStillSidecar};
 use vidcut_edit::ops::markers_pdf::ThumbRgb;
+use vidcut_project::analysis::{
+    Detections, Follow, Listen, Look, Loudness, PictureStats, Shake, Shaky, SilenceSettings,
+    SoundEnvelope, SoundMatch, SpeechSettings, Tracked, WindowFlow, WindowLook,
+};
+use vidcut_project::auto_color::AutoResult;
 use vidcut_project::cue_text::Encoding;
+use vidcut_project::duck::Graph;
 use vidcut_project::folder::Folder;
 use vidcut_project::imported::{Imported, SubtitleWriting, SubtitleWritten, TimelineFile};
 use vidcut_project::lookup;
-use vidcut_project::measure::PlanSpec;
+use vidcut_project::measure::{PlanSpec, SilentTarget};
 use vidcut_project::model::{
-    ImageSequence, Kept, Media, MediaDetails, MediaId, PowerGrades, PowerGradesDelta, Project,
-    SheetId, StillSidecar, SubtitleFileFormat, Title, TrackId,
+    Duck, ImageSequence, Kept, Media, MediaDetails, MediaId, PowerGrades, PowerGradesDelta,
+    Project, Retime, SheetId, StillSidecar, Subject, SubtitleFileFormat, TimelineSpace, Title,
+    TrackId, Upscaler,
 };
 use vidcut_project::speech::SubtitleFormat;
 use vidcut_project::subtitles::{Read as SubtitlesRead, Timed as SubtitlesTimed};
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
-use vidcut_project::voices::Signature;
+use vidcut_project::voices::{KnownVoice, Library as VoiceLibrary, Signature, VoiceSample};
 
 use super::delta::Delta;
 use super::env::ProbedMedia;
+use super::masks::TrackNeed;
 
 pub type PresentKey = (PathBuf, u64, i64, Option<ImageSequence>);
 
@@ -46,12 +54,42 @@ pub struct CopyStill {
     pub name: String,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoveTranscript {
+    pub media: Media,
+    pub stream: u32,
+    pub key: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NeedKey {
     Transcribe(usize),
     TranscribeFiles(usize),
     HeardSpeech(usize),
     VoiceSignatures(usize, MediaId, u32),
+    VoiceSpanSignature(usize, MediaId, u32, u64, u64),
+    Loudness(usize, String),
+    DuckingGraph(usize, SheetId, TrackId, (i64, i64)),
+    MeasureDucking(usize, SheetId, TrackId),
+    SilentParts(usize, SheetId, String),
+    QuietEdges(usize, SheetId, Vec<(i64, i64)>),
+    SoundMatch(PresentKey, PresentKey, u8),
+    SmartSwitchEnvelope(PresentKey, u32, bool),
+    PictureStats(PresentKey),
+    AutoBalance(usize, String, bool),
+    PickedColors(usize, String, Vec<[u64; 2]>),
+    VoiceIsolation(bool),
+    AiUpscaler(String, bool),
+    Interpolator(String, bool),
+    Subjects(PresentKey, String, String, bool),
+    Salience(PresentKey, String, bool),
+    Tracked(usize, PresentKey, String, bool),
+    Shake(usize, Vec<PresentKey>, String),
+    LensDistortion(usize, Vec<PresentKey>, i64),
+    WindowFlow(usize, Vec<PresentKey>, String),
+    SubjectMasks(usize, String, bool),
+    SubjectTracks(usize, String),
+    SaveKnownVoice(usize),
     Other,
 }
 
@@ -166,6 +204,159 @@ pub enum Need {
         lut: Option<PathBuf>,
         dest_dir: PathBuf,
     },
+    Transcripts {
+        media: Box<Media>,
+        stream: u32,
+    },
+    KnownVoices,
+    SaveKnownVoice {
+        step: usize,
+        voice: Option<String>,
+        name: Option<String>,
+        color: Option<String>,
+        sample: VoiceSample,
+        model: String,
+        dry_run: bool,
+    },
+    VoiceSpanSignature {
+        step: usize,
+        project: Box<Project>,
+        media: Box<Media>,
+        stream: u32,
+        spec: Box<PlanSpec>,
+        span: (f64, f64),
+        download: bool,
+    },
+    Loudness {
+        step: usize,
+        project: Box<Project>,
+        spec: Box<PlanSpec>,
+    },
+    DuckingGraph {
+        step: usize,
+        project: Box<Project>,
+        sheet_id: SheetId,
+        target: TrackId,
+        duck: Duck,
+        range: (i64, i64),
+    },
+    MeasureDucking {
+        step: usize,
+        project: Box<Project>,
+        sheet_id: SheetId,
+        target: TrackId,
+        duck: Duck,
+        download: bool,
+    },
+    SilentParts {
+        step: usize,
+        project: Box<Project>,
+        sheet_id: SheetId,
+        target: SilentTarget,
+        settings: SilenceSettings,
+        speech: Option<SpeechSettings>,
+        download: bool,
+    },
+    QuietEdges {
+        step: usize,
+        project: Box<Project>,
+        sheet_id: SheetId,
+        spans: Vec<(i64, i64)>,
+        reach_secs: f64,
+    },
+    SoundMatch {
+        a: Box<Media>,
+        b: Box<Media>,
+        listen: Listen,
+    },
+    SmartSwitchEnvelope {
+        media: Box<Media>,
+        stream: u32,
+        better: bool,
+    },
+    PictureStats {
+        media: Box<Media>,
+    },
+    TimelineColors {
+        project: Box<Project>,
+        sheet_id: SheetId,
+    },
+    AutoBalance {
+        step: usize,
+        project: Box<Project>,
+        spec: Box<PlanSpec>,
+        legacy: bool,
+    },
+    PickedColors {
+        step: usize,
+        project: Box<Project>,
+        spec: Box<PlanSpec>,
+        places: Vec<[f64; 2]>,
+    },
+    VoiceIsolation {
+        download: bool,
+    },
+    AiUpscaler {
+        upscaler: Upscaler,
+        download: bool,
+    },
+    Interpolator {
+        retime: Retime,
+        download: bool,
+    },
+    Subjects {
+        media: Box<Media>,
+        subject: Subject,
+        look: Look,
+        download: bool,
+    },
+    Salience {
+        media: Box<Media>,
+        look: Look,
+        download: bool,
+    },
+    Tracked {
+        step: usize,
+        project: Box<Project>,
+        media: Box<Media>,
+        spec: Box<PlanSpec>,
+        follow: Follow,
+        download: bool,
+    },
+    Shake {
+        step: usize,
+        project: Box<Project>,
+        media: Vec<Media>,
+        spec: Box<PlanSpec>,
+        look: Shaky,
+    },
+    LensDistortion {
+        step: usize,
+        project: Box<Project>,
+        media: Vec<Media>,
+        spec: Box<PlanSpec>,
+        frame: i64,
+    },
+    WindowFlow {
+        step: usize,
+        project: Box<Project>,
+        media: Vec<Media>,
+        spec: Box<PlanSpec>,
+        look: WindowLook,
+    },
+    SubjectMasks {
+        step: usize,
+        project: Box<Project>,
+        spec: Box<PlanSpec>,
+        size: vidcut_project::masks::Size,
+        subjects: Vec<Vec<vidcut_project::masks::Point>>,
+        download: bool,
+    },
+    SubjectTracks {
+        step: usize,
+        project: Box<Project>,
+        need: Box<TrackNeed>,
+    },
 }
 
 impl Need {
@@ -180,6 +371,123 @@ impl Need {
                 stream,
                 ..
             } => NeedKey::VoiceSignatures(*step, media.id, *stream),
+            Self::VoiceSpanSignature {
+                step,
+                media,
+                stream,
+                span,
+                ..
+            } => NeedKey::VoiceSpanSignature(*step, media.id, *stream, span.0.to_bits(), span.1.to_bits()),
+            Self::Loudness { step, spec, .. } => NeedKey::Loudness(*step, format!("{spec:?}")),
+            Self::DuckingGraph {
+                step,
+                sheet_id,
+                target,
+                range,
+                ..
+            } => NeedKey::DuckingGraph(*step, *sheet_id, *target, *range),
+            Self::MeasureDucking {
+                step,
+                sheet_id,
+                target,
+                ..
+            } => NeedKey::MeasureDucking(*step, *sheet_id, *target),
+            Self::SilentParts {
+                step,
+                sheet_id,
+                target,
+                ..
+            } => NeedKey::SilentParts(*step, *sheet_id, format!("{target:?}")),
+            Self::QuietEdges {
+                step,
+                sheet_id,
+                spans,
+                ..
+            } => NeedKey::QuietEdges(*step, *sheet_id, spans.clone()),
+            Self::SoundMatch { a, b, listen } => NeedKey::SoundMatch(
+                present_key(a),
+                present_key(b),
+                match listen {
+                    Listen::FirstChannel => 0,
+                    Listen::EveryChannel => 1,
+                },
+            ),
+            Self::SmartSwitchEnvelope {
+                media,
+                stream,
+                better,
+            } => NeedKey::SmartSwitchEnvelope(present_key(media), *stream, *better),
+            Self::PictureStats { media } => NeedKey::PictureStats(present_key(media)),
+            Self::AutoBalance {
+                step, spec, legacy, ..
+            } => NeedKey::AutoBalance(*step, format!("{spec:?}"), *legacy),
+            Self::PickedColors {
+                step, spec, places, ..
+            } => NeedKey::PickedColors(
+                *step,
+                format!("{spec:?}"),
+                places.iter().map(|p| p.map(f64::to_bits)).collect(),
+            ),
+            Self::VoiceIsolation { download } => NeedKey::VoiceIsolation(*download),
+            Self::AiUpscaler { upscaler, download } => {
+                NeedKey::AiUpscaler(format!("{upscaler:?}"), *download)
+            }
+            Self::Interpolator { retime, download } => {
+                NeedKey::Interpolator(format!("{retime:?}"), *download)
+            }
+            Self::Subjects {
+                media,
+                subject,
+                look,
+                download,
+            } => NeedKey::Subjects(
+                present_key(media),
+                format!("{subject:?}"),
+                format!("{look:?}"),
+                *download,
+            ),
+            Self::Salience {
+                media,
+                look,
+                download,
+            } => NeedKey::Salience(present_key(media), format!("{look:?}"), *download),
+            Self::Tracked {
+                step,
+                media,
+                spec,
+                download,
+                ..
+            } => NeedKey::Tracked(*step, present_key(media), format!("{spec:?}"), *download),
+            Self::Shake {
+                step, media, spec, ..
+            } => NeedKey::Shake(
+                *step,
+                media.iter().map(present_key).collect(),
+                format!("{spec:?}"),
+            ),
+            Self::LensDistortion {
+                step,
+                media,
+                frame,
+                ..
+            } => NeedKey::LensDistortion(*step, media.iter().map(present_key).collect(), *frame),
+            Self::WindowFlow {
+                step, media, spec, ..
+            } => NeedKey::WindowFlow(
+                *step,
+                media.iter().map(present_key).collect(),
+                format!("{spec:?}"),
+            ),
+            Self::SubjectMasks {
+                step,
+                spec,
+                download,
+                ..
+            } => NeedKey::SubjectMasks(*step, format!("{spec:?}"), *download),
+            Self::SubjectTracks { step, need, .. } => {
+                NeedKey::SubjectTracks(*step, format!("{:?}", need.plan))
+            }
+            Self::SaveKnownVoice { step, .. } => NeedKey::SaveKnownVoice(*step),
             _ => NeedKey::Other,
         }
     }
@@ -191,6 +499,29 @@ impl Need {
                 | Self::TranscribeFiles { .. }
                 | Self::HeardSpeech { .. }
                 | Self::VoiceSignatures { .. }
+                | Self::SaveKnownVoice { .. }
+                | Self::VoiceSpanSignature { .. }
+                | Self::Loudness { .. }
+                | Self::DuckingGraph { .. }
+                | Self::MeasureDucking { .. }
+                | Self::SilentParts { .. }
+                | Self::QuietEdges { .. }
+                | Self::SoundMatch { .. }
+                | Self::SmartSwitchEnvelope { .. }
+                | Self::PictureStats { .. }
+                | Self::AutoBalance { .. }
+                | Self::PickedColors { .. }
+                | Self::VoiceIsolation { .. }
+                | Self::AiUpscaler { .. }
+                | Self::Interpolator { .. }
+                | Self::Subjects { .. }
+                | Self::Salience { .. }
+                | Self::Tracked { .. }
+                | Self::Shake { .. }
+                | Self::LensDistortion { .. }
+                | Self::WindowFlow { .. }
+                | Self::SubjectMasks { .. }
+                | Self::SubjectTracks { .. }
         )
     }
 
@@ -214,8 +545,33 @@ impl Need {
             Self::HeardSpeech { .. } => {
                 "the timeline's sound changed while detecting speech; run it again"
             }
-            Self::VoiceSignatures { .. } => {
+            Self::VoiceSignatures { .. } | Self::VoiceSpanSignature { .. } => {
                 "the audio changed while extracting voice signatures; run it again"
+            }
+            Self::Loudness { .. }
+            | Self::DuckingGraph { .. }
+            | Self::MeasureDucking { .. }
+            | Self::SilentParts { .. }
+            | Self::QuietEdges { .. }
+            | Self::SoundMatch { .. }
+            | Self::SmartSwitchEnvelope { .. } => {
+                "the timeline's sound changed while measuring it; run it again"
+            }
+            Self::PictureStats { .. }
+            | Self::AutoBalance { .. }
+            | Self::PickedColors { .. }
+            | Self::Subjects { .. }
+            | Self::Salience { .. }
+            | Self::Tracked { .. }
+            | Self::Shake { .. }
+            | Self::LensDistortion { .. }
+            | Self::WindowFlow { .. }
+            | Self::SubjectMasks { .. }
+            | Self::SubjectTracks { .. } => {
+                "the picture changed while analyzing it; run it again"
+            }
+            Self::VoiceIsolation { .. } | Self::AiUpscaler { .. } | Self::Interpolator { .. } => {
+                "the project changed while preparing AI models; run it again"
             }
             _ => "the project changed while reading files; run it again",
         }
@@ -281,6 +637,65 @@ type KnownImportedStill = (
     PathBuf,
     Result<String>,
 );
+type KnownSavedVoice = (
+    usize,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    VoiceSample,
+    String,
+    bool,
+    Result<(KnownVoice, bool, PathBuf)>,
+);
+type KnownSpanSignature = (
+    usize,
+    MediaId,
+    u32,
+    PlanSpec,
+    (f64, f64),
+    bool,
+    Result<Signature>,
+);
+type KnownDuckingGraph = (usize, SheetId, TrackId, Duck, (i64, i64), Result<Graph>);
+type KnownSilentParts = (
+    usize,
+    SheetId,
+    SilentTarget,
+    SilenceSettings,
+    Option<SpeechSettings>,
+    bool,
+    Result<Vec<(i64, i64)>>,
+);
+type KnownQuietEdges = (usize, SheetId, Vec<(i64, i64)>, f64, Result<Vec<(i64, i64)>>);
+type KnownSoundMatch = (PresentKey, PresentKey, Listen, Result<Option<SoundMatch>>);
+type KnownEnvelope = (PresentKey, u32, bool, Result<Arc<SoundEnvelope>>);
+type KnownSubject = (PresentKey, Subject, Look, bool, Result<Arc<Detections>>);
+type KnownSalience = (PresentKey, Look, bool, Result<Arc<Detections>>);
+type KnownTracked = (
+    usize,
+    PresentKey,
+    PlanSpec,
+    Follow,
+    bool,
+    Result<Arc<Tracked>>,
+);
+type KnownShake = (usize, Vec<PresentKey>, PlanSpec, Shaky, Result<Arc<Shake>>);
+type KnownWindowFlow = (
+    usize,
+    Vec<PresentKey>,
+    PlanSpec,
+    WindowLook,
+    Result<Arc<WindowFlow>>,
+);
+type KnownSubjectMasks = (
+    usize,
+    PlanSpec,
+    vidcut_project::masks::Size,
+    Vec<Vec<vidcut_project::masks::Point>>,
+    bool,
+    Result<Vec<Arc<[f32]>>>,
+);
+type KnownSubjectTracks = (usize, TrackNeed, Result<Vec<(i64, Vec<Arc<[f32]>>)>>);
 
 #[derive(Debug, Clone, Default)]
 pub struct KnownValues {
@@ -316,6 +731,32 @@ pub struct KnownValues {
     )>,
     pub rendered_stills: Vec<(usize, PlanSpec, bool, Result<String>)>,
     pub imported_stills: Vec<KnownImportedStill>,
+    pub kept_transcripts: Vec<(PresentKey, u32, Result<Vec<crate::transcripts::Kept>>)>,
+    pub known_voices: Option<Result<VoiceLibrary>>,
+    pub saved_voices: Vec<KnownSavedVoice>,
+    pub voice_span_signatures: Vec<KnownSpanSignature>,
+    pub loudness: Vec<(usize, PlanSpec, Result<Loudness>)>,
+    pub ducking_graphs: Vec<KnownDuckingGraph>,
+    pub measured_ducking: Vec<(usize, SheetId, TrackId, Duck, bool, Result<()>)>,
+    pub silent_parts: Vec<KnownSilentParts>,
+    pub quiet_edges: Vec<KnownQuietEdges>,
+    pub sound_matches: Vec<KnownSoundMatch>,
+    pub smart_switch_envelopes: Vec<KnownEnvelope>,
+    pub picture_stats: Vec<(PresentKey, Result<Arc<PictureStats>>)>,
+    pub timeline_colors: Vec<(SheetId, TimelineSpace)>,
+    pub auto_balances: Vec<(usize, PlanSpec, bool, Result<AutoResult>)>,
+    pub picked_colors: Vec<(usize, PlanSpec, Vec<[f64; 2]>, Result<Vec<[f64; 3]>>)>,
+    pub voice_isolation: Vec<(bool, Result<()>)>,
+    pub ai_upscalers: Vec<(Upscaler, bool, Result<()>)>,
+    pub interpolators: Vec<(Retime, bool, Result<()>)>,
+    pub subjects: Vec<KnownSubject>,
+    pub salience: Vec<KnownSalience>,
+    pub tracked: Vec<KnownTracked>,
+    pub shakes: Vec<KnownShake>,
+    pub lens_distortions: Vec<(usize, Vec<PresentKey>, PlanSpec, i64, Result<f64>)>,
+    pub window_flows: Vec<KnownWindowFlow>,
+    pub subject_masks: Vec<KnownSubjectMasks>,
+    pub subject_tracks: Vec<KnownSubjectTracks>,
 }
 
 impl KnownValues {
@@ -412,6 +853,8 @@ pub struct EditEffects {
     pub copy_stills: Vec<CopyStill>,
     pub export_stills: Vec<ExportStillImage>,
     pub write_sidecars: Vec<WriteStillSidecar>,
+    pub remove_transcripts: Vec<RemoveTranscript>,
+    pub mask_puts: Vec<(String, Arc<[f32]>)>,
 }
 
 impl EditEffects {
@@ -420,6 +863,8 @@ impl EditEffects {
             || !self.copy_stills.is_empty()
             || !self.export_stills.is_empty()
             || !self.write_sidecars.is_empty()
+            || !self.remove_transcripts.is_empty()
+            || !self.mask_puts.is_empty()
     }
 }
 
@@ -475,6 +920,8 @@ pub(crate) struct CalcCtx<'a> {
     pub copy_stills: &'a mut Vec<CopyStill>,
     pub export_stills: &'a mut Vec<ExportStillImage>,
     pub write_sidecars: &'a mut Vec<WriteStillSidecar>,
+    pub remove_transcripts: &'a mut Vec<RemoveTranscript>,
+    pub mask_puts: &'a mut Vec<(String, Arc<[f32]>)>,
     pub step: usize,
 }
 
@@ -889,5 +1336,563 @@ impl CalcCtx<'_> {
             to_dir: to_dir.to_path_buf(),
             name: name.to_string(),
         });
+    }
+
+    pub fn remove_transcript(&mut self, media: &Media, stream: u32, key: &str) {
+        self.remove_transcripts.push(RemoveTranscript {
+            media: media.clone(),
+            stream,
+            key: key.to_string(),
+        });
+    }
+
+    pub fn transcripts(&self, media: &Media, stream: u32) -> Ask<Result<Vec<crate::transcripts::Kept>>> {
+        let key = present_key(media);
+        if let Some((_, _, r)) = self
+            .known
+            .kept_transcripts
+            .iter()
+            .find(|(k, s, _)| *k == key && *s == stream)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::Transcripts {
+            media: Box::new(media.clone()),
+            stream,
+        })))
+    }
+
+    pub fn known_voices(&self) -> Ask<Result<VoiceLibrary>> {
+        if let Some(r) = &self.known.known_voices {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::KnownVoices)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_known_voice(
+        &self,
+        voice: Option<&str>,
+        name: Option<&str>,
+        color: Option<String>,
+        sample: VoiceSample,
+        model: &str,
+        dry_run: bool,
+    ) -> Ask<Result<(KnownVoice, bool, PathBuf)>> {
+        if let Some((_, _, _, _, _, _, _, r)) = self.known.saved_voices.iter().find(|(st, v, n, c, s, m, d, _)| {
+            *st == self.step
+                && v.as_deref() == voice
+                && n.as_deref() == name
+                && *c == color
+                && *s == sample
+                && m == model
+                && *d == dry_run
+        }) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::SaveKnownVoice {
+            step: self.step,
+            voice: voice.map(str::to_string),
+            name: name.map(str::to_string),
+            color,
+            sample,
+            model: model.to_string(),
+            dry_run,
+        })))
+    }
+
+    pub fn voice_span_signature(
+        &self,
+        p: &Project,
+        (media, stream): (&Media, u32),
+        spec: &PlanSpec,
+        span: (f64, f64),
+        download: bool,
+    ) -> Ask<Result<Signature>> {
+        if let Some((_, _, _, _, _, _, r)) = self.known.voice_span_signatures.iter().find(
+            |(st, id, s, sp, se, dl, _)| {
+                *st == self.step
+                    && *id == media.id
+                    && *s == stream
+                    && sp == spec
+                    && *se == span
+                    && *dl == download
+            },
+        ) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::VoiceSpanSignature {
+            step: self.step,
+            project: Box::new(p.clone()),
+            media: Box::new(media.clone()),
+            stream,
+            spec: Box::new(spec.clone()),
+            span,
+            download,
+        })))
+    }
+
+    pub fn loudness(&self, p: &Project, spec: &PlanSpec) -> Ask<Result<Loudness>> {
+        if let Some((_, _, r)) = self
+            .known
+            .loudness
+            .iter()
+            .find(|(st, sp, _)| *st == self.step && sp == spec)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::Loudness {
+            step: self.step,
+            project: Box::new(p.clone()),
+            spec: Box::new(spec.clone()),
+        })))
+    }
+
+    pub fn ducking_graph(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: TrackId,
+        d: &Duck,
+        range: (i64, i64),
+    ) -> Ask<Result<Graph>> {
+        if let Some((_, _, _, _, _, r)) = self.known.ducking_graphs.iter().find(
+            |(st, sh, t, dk, rg, _)| {
+                *st == self.step && sh == sheet_id && *t == target && dk == d && *rg == range
+            },
+        ) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::DuckingGraph {
+            step: self.step,
+            project: Box::new(p.clone()),
+            sheet_id: *sheet_id,
+            target,
+            duck: d.clone(),
+            range,
+        })))
+    }
+
+    pub fn measure_ducking(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: TrackId,
+        d: &Duck,
+        download: bool,
+    ) -> Ask<Result<()>> {
+        if let Some((_, _, _, _, _, r)) = self.known.measured_ducking.iter().find(
+            |(st, sh, t, dk, dl, _)| {
+                *st == self.step && sh == sheet_id && *t == target && dk == d && *dl == download
+            },
+        ) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::MeasureDucking {
+            step: self.step,
+            project: Box::new(p.clone()),
+            sheet_id: *sheet_id,
+            target,
+            duck: d.clone(),
+            download,
+        })))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn silent_parts(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: SilentTarget,
+        settings: &SilenceSettings,
+        speech: Option<&SpeechSettings>,
+        download: bool,
+    ) -> Ask<Result<Vec<(i64, i64)>>> {
+        if let Some((_, _, _, _, _, _, r)) = self.known.silent_parts.iter().find(
+            |(st, sh, tg, set, sp, dl, _)| {
+                *st == self.step
+                    && sh == sheet_id
+                    && *tg == target
+                    && set == settings
+                    && sp.as_ref() == speech
+                    && *dl == download
+            },
+        ) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::SilentParts {
+            step: self.step,
+            project: Box::new(p.clone()),
+            sheet_id: *sheet_id,
+            target,
+            settings: *settings,
+            speech: speech.copied(),
+            download,
+        })))
+    }
+
+    pub fn quiet_edges(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        spans: &[(i64, i64)],
+        reach_secs: f64,
+    ) -> Ask<Result<Vec<(i64, i64)>>> {
+        if let Some((_, _, _, _, r)) = self.known.quiet_edges.iter().find(
+            |(st, sh, sp, rc, _)| {
+                *st == self.step && sh == sheet_id && sp.as_slice() == spans && *rc == reach_secs
+            },
+        ) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::QuietEdges {
+            step: self.step,
+            project: Box::new(p.clone()),
+            sheet_id: *sheet_id,
+            spans: spans.to_vec(),
+            reach_secs,
+        })))
+    }
+
+    pub fn sound_match(
+        &self,
+        a: &Media,
+        b: &Media,
+        listen: Listen,
+    ) -> Ask<Result<Option<SoundMatch>>> {
+        let (ka, kb) = (present_key(a), present_key(b));
+        if let Some((_, _, _, r)) = self
+            .known
+            .sound_matches
+            .iter()
+            .find(|(x, y, l, _)| *x == ka && *y == kb && *l == listen)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::SoundMatch {
+            a: Box::new(a.clone()),
+            b: Box::new(b.clone()),
+            listen,
+        })))
+    }
+
+    pub fn smart_switch_envelope(
+        &self,
+        media: &Media,
+        stream: u32,
+        better: bool,
+    ) -> Ask<Result<Arc<SoundEnvelope>>> {
+        let key = present_key(media);
+        if let Some((_, _, _, r)) = self
+            .known
+            .smart_switch_envelopes
+            .iter()
+            .find(|(k, s, b, _)| *k == key && *s == stream && *b == better)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::SmartSwitchEnvelope {
+            media: Box::new(media.clone()),
+            stream,
+            better,
+        })))
+    }
+
+    pub fn picture_stats(&self, media: &Media) -> Ask<Result<Arc<PictureStats>>> {
+        let key = present_key(media);
+        if let Some((_, r)) = self.known.picture_stats.iter().find(|(k, _)| *k == key) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::PictureStats {
+            media: Box::new(media.clone()),
+        })))
+    }
+
+    pub fn timeline_colors(&self, p: &Project, sheet_id: &SheetId) -> Ask<TimelineSpace> {
+        if let Some((_, s)) = self
+            .known
+            .timeline_colors
+            .iter()
+            .find(|(sh, _)| sh == sheet_id)
+        {
+            return Ok(*s);
+        }
+        Err(Missing::Need(Box::new(Need::TimelineColors {
+            project: Box::new(p.clone()),
+            sheet_id: *sheet_id,
+        })))
+    }
+
+    pub fn auto_balance(
+        &self,
+        p: &Project,
+        spec: &PlanSpec,
+        legacy: bool,
+    ) -> Ask<Result<AutoResult>> {
+        if let Some((_, _, _, r)) = self
+            .known
+            .auto_balances
+            .iter()
+            .find(|(st, sp, lg, _)| *st == self.step && sp == spec && *lg == legacy)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::AutoBalance {
+            step: self.step,
+            project: Box::new(p.clone()),
+            spec: Box::new(spec.clone()),
+            legacy,
+        })))
+    }
+
+    pub fn picked_colors(
+        &self,
+        p: &Project,
+        spec: &PlanSpec,
+        places: &[[f64; 2]],
+    ) -> Ask<Result<Vec<[f64; 3]>>> {
+        if let Some((_, _, _, r)) = self
+            .known
+            .picked_colors
+            .iter()
+            .find(|(st, sp, pl, _)| *st == self.step && sp == spec && pl.as_slice() == places)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::PickedColors {
+            step: self.step,
+            project: Box::new(p.clone()),
+            spec: Box::new(spec.clone()),
+            places: places.to_vec(),
+        })))
+    }
+
+    pub fn voice_isolation(&self, download: bool) -> Ask<Result<()>> {
+        if let Some((_, r)) = self
+            .known
+            .voice_isolation
+            .iter()
+            .find(|(dl, _)| *dl == download)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::VoiceIsolation { download })))
+    }
+
+    pub fn ai_upscaler(&self, upscaler: Upscaler, download: bool) -> Ask<Result<()>> {
+        if let Some((_, _, r)) = self
+            .known
+            .ai_upscalers
+            .iter()
+            .find(|(u, dl, _)| *u == upscaler && *dl == download)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::AiUpscaler {
+            upscaler,
+            download,
+        })))
+    }
+
+    pub fn interpolator(&self, retime: Retime, download: bool) -> Ask<Result<()>> {
+        if let Some((_, _, r)) = self
+            .known
+            .interpolators
+            .iter()
+            .find(|(rt, dl, _)| *rt == retime && *dl == download)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::Interpolator {
+            retime,
+            download,
+        })))
+    }
+
+    pub fn subjects(
+        &self,
+        media: &Media,
+        subject: Subject,
+        look: Look,
+        download: bool,
+    ) -> Ask<Result<Arc<Detections>>> {
+        let key = present_key(media);
+        if let Some((_, _, _, _, r)) = self
+            .known
+            .subjects
+            .iter()
+            .find(|(k, s, l, dl, _)| *k == key && *s == subject && *l == look && *dl == download)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::Subjects {
+            media: Box::new(media.clone()),
+            subject,
+            look,
+            download,
+        })))
+    }
+
+    pub fn salience(
+        &self,
+        media: &Media,
+        look: Look,
+        download: bool,
+    ) -> Ask<Result<Arc<Detections>>> {
+        let key = present_key(media);
+        if let Some((_, _, _, r)) = self
+            .known
+            .salience
+            .iter()
+            .find(|(k, l, dl, _)| *k == key && *l == look && *dl == download)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::Salience {
+            media: Box::new(media.clone()),
+            look,
+            download,
+        })))
+    }
+
+    pub fn tracked(
+        &self,
+        p: &Project,
+        media: &Media,
+        spec: &PlanSpec,
+        follow: Follow,
+        download: bool,
+    ) -> Ask<Result<Arc<Tracked>>> {
+        let key = present_key(media);
+        if let Some((_, _, _, _, _, r)) = self.known.tracked.iter().find(
+            |(st, k, sp, fl, dl, _)| {
+                *st == self.step && *k == key && sp == spec && *fl == follow && *dl == download
+            },
+        ) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::Tracked {
+            step: self.step,
+            project: Box::new(p.clone()),
+            media: Box::new(media.clone()),
+            spec: Box::new(spec.clone()),
+            follow,
+            download,
+        })))
+    }
+
+    pub fn shake(
+        &self,
+        p: &Project,
+        media: &[Media],
+        spec: &PlanSpec,
+        look: Shaky,
+    ) -> Ask<Result<Arc<Shake>>> {
+        let keys: Vec<PresentKey> = media.iter().map(present_key).collect();
+        if let Some((_, _, _, _, r)) = self.known.shakes.iter().find(
+            |(st, k, sp, lk, _)| *st == self.step && *k == keys && sp == spec && *lk == look,
+        ) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::Shake {
+            step: self.step,
+            project: Box::new(p.clone()),
+            media: media.to_vec(),
+            spec: Box::new(spec.clone()),
+            look,
+        })))
+    }
+
+    pub fn lens_distortion(
+        &self,
+        p: &Project,
+        media: &[Media],
+        spec: &PlanSpec,
+        frame: i64,
+    ) -> Ask<Result<f64>> {
+        let keys: Vec<PresentKey> = media.iter().map(present_key).collect();
+        if let Some((_, _, _, _, r)) = self.known.lens_distortions.iter().find(
+            |(st, k, sp, fr, _)| *st == self.step && *k == keys && sp == spec && *fr == frame,
+        ) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::LensDistortion {
+            step: self.step,
+            project: Box::new(p.clone()),
+            media: media.to_vec(),
+            spec: Box::new(spec.clone()),
+            frame,
+        })))
+    }
+
+    pub fn window_flow(
+        &self,
+        p: &Project,
+        media: &[Media],
+        spec: &PlanSpec,
+        look: WindowLook,
+    ) -> Ask<Result<Arc<WindowFlow>>> {
+        let keys: Vec<PresentKey> = media.iter().map(present_key).collect();
+        if let Some((_, _, _, _, r)) = self.known.window_flows.iter().find(
+            |(st, k, sp, lk, _)| *st == self.step && *k == keys && sp == spec && *lk == look,
+        ) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::WindowFlow {
+            step: self.step,
+            project: Box::new(p.clone()),
+            media: media.to_vec(),
+            spec: Box::new(spec.clone()),
+            look,
+        })))
+    }
+
+    pub fn subject_masks(
+        &self,
+        p: &Project,
+        spec: &PlanSpec,
+        size: vidcut_project::masks::Size,
+        subjects: &[Vec<vidcut_project::masks::Point>],
+        download: bool,
+    ) -> Ask<Result<Vec<Arc<[f32]>>>> {
+        if let Some((_, _, _, _, _, r)) = self.known.subject_masks.iter().find(
+            |(st, sp, sz, sb, dl, _)| {
+                *st == self.step
+                    && sp == spec
+                    && *sz == size
+                    && sb.as_slice() == subjects
+                    && *dl == download
+            },
+        ) {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::SubjectMasks {
+            step: self.step,
+            project: Box::new(p.clone()),
+            spec: Box::new(spec.clone()),
+            size,
+            subjects: subjects.to_vec(),
+            download,
+        })))
+    }
+
+    pub fn subject_tracks(
+        &self,
+        p: &Project,
+        need: &TrackNeed,
+    ) -> Ask<Result<Vec<(i64, Vec<Arc<[f32]>>)>>> {
+        if let Some((_, _, r)) = self
+            .known
+            .subject_tracks
+            .iter()
+            .find(|(st, nd, _)| *st == self.step && nd == need)
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::SubjectTracks {
+            step: self.step,
+            project: Box::new(p.clone()),
+            need: Box::new(need.clone()),
+        })))
     }
 }

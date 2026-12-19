@@ -597,7 +597,7 @@ fn transcribe(
                         .map(|n| vidcut_project::speakers::heard_person(run, n))
                         .collect();
                     if !s.signatures.is_empty()
-                        && let Ok(lib) = env.known_voices()
+                        && let Ok(lib) = calc.known_voices()?
                     {
                         let known: Vec<_> = lib
                             .voices

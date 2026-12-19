@@ -849,9 +849,7 @@ impl PlaybackFiles {
     }
 
     pub fn stills_in(&self, project_dir: &Path) -> PathBuf {
-        project_dir
-            .join(&self.folder)
-            .join(vidcut_project::sources::STILLS_FOLDER)
+        project_dir.join(&self.folder).join("stills")
     }
 
     pub fn render_cache_in(&self, project_dir: &Path) -> PathBuf {

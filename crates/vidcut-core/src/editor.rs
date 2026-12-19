@@ -26,7 +26,8 @@ pub(super) use calc::{Ask, CalcCtx, Missing};
 pub use calc::{
     CopyStill, EditEffects, EditOutcome, EditOutput, EditSettings, ExportStillImage, FileWrite,
     KnownFileTranscripts, KnownHeardSpeech, KnownTranscript, KnownValues, KnownVoiceSignatures,
-    Need, NeedKey, PgPending, PresentKey, UsedTranscript, WriteStillSidecar, present_key,
+    Need, NeedKey, PgPending, PresentKey, RemoveTranscript, UsedTranscript, WriteStillSidecar,
+    present_key,
 };
 
 pub(crate) use diff::climb;
@@ -43,8 +44,8 @@ pub use looks::{
     still_looks, subject_looks, window_track_looks,
 };
 pub use masks::{
-    TrackNeed, mask_looks, mask_made, mask_remakes, mask_retrack_looks, mask_track_looks,
-    mask_tracked, masked, masks_made_only, masks_refreshed, track_looks,
+    MaskNeed, TrackNeed, mask_looks, mask_remakes, mask_retrack_looks, mask_track_looks, masked,
+    masks_made_only, masks_refreshed, prepared_for_plan, track_looks,
 };
 pub(crate) use query::query;
 pub use resolve::{

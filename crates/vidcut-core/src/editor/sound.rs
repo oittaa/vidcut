@@ -28,7 +28,7 @@ use crate::transcripts;
 use super::import::{automation_pick, marked_span};
 use super::resolve::*;
 use super::speech::*;
-use super::{EditSettings, Env};
+use super::{Ask, CalcCtx, EditSettings, Missing};
 
 fn note_track(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: TrackId) {
     if let Some(place) = p.tracks(sheet_id).place_of(id) {
@@ -58,72 +58,87 @@ pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Option<Result<(SoundAnswer, TrackNames)>> {
+) -> Option<Ask<(SoundAnswer, TrackNames)>> {
+    let settings = calc.settings;
     let Request::Sound(cmd) = request else {
         return None;
     };
-    Some(match cmd {
+    let plain = |r: Result<(SoundAnswer, TrackNames)>| r.map_err(Missing::from);
+    let out: Ask<(SoundAnswer, TrackNames)> = match cmd {
         SoundCommand::SpeakersSet {
             person,
             name,
             color,
-        } => speakers_set(p, person, name.as_deref(), color.as_deref()),
+        } => plain(speakers_set(p, person, name.as_deref(), color.as_deref())),
         SoundCommand::SpeakersJoin { person, into } => {
-            speakers_join(p, sheet_id, person, into, env)
+            speakers_join(p, sheet_id, person, into, calc)
         }
         SoundCommand::SpeakersLink {
             media,
             stream,
             speaker,
             person,
-        } => speakers_link(p, *media, *stream, *speaker, person.as_deref()),
-        SoundCommand::SpeakersAssign(params) => speakers_assign(p, params),
-        SoundCommand::SpeakersMatch(params) => speakers_match(p, sheet_id, params, env),
-        SoundCommand::SpeakersReset {} => speakers_reset(p),
+        } => plain(speakers_link(p, *media, *stream, *speaker, person.as_deref())),
+        SoundCommand::SpeakersAssign(params) => plain(speakers_assign(p, params)),
+        SoundCommand::SpeakersMatch(params) => speakers_match(p, sheet_id, params, calc),
+        SoundCommand::SpeakersReset {} => plain(speakers_reset(p)),
         SoundCommand::BusAdd {
             format,
             name,
             color,
-        } => bus_add(p, *format, name.as_deref(), color.as_deref()),
-        SoundCommand::BusSet(params) => bus_set(p, sheet_id, params),
-        SoundCommand::BusRemove { bus } => bus_remove(p, sheet_id, *bus),
-        SoundCommand::SendAdd(params) => send_add(p, sheet_id, params),
-        SoundCommand::SendSet(params) => send_set(p, sheet_id, params),
+        } => plain(bus_add(p, *format, name.as_deref(), color.as_deref())),
+        SoundCommand::BusSet(params) => plain(bus_set(p, sheet_id, params)),
+        SoundCommand::BusRemove { bus } => plain(bus_remove(p, sheet_id, *bus)),
+        SoundCommand::SendAdd(params) => plain(send_add(p, sheet_id, params)),
+        SoundCommand::SendSet(params) => plain(send_set(p, sheet_id, params)),
         SoundCommand::SendRemove { track, bus, only } => {
-            send_remove(p, sheet_id, track, *bus, *only)
+            plain(send_remove(p, sheet_id, track, *bus, *only))
         }
         SoundCommand::AutomationButton { on, at } => {
-            automation_button(p, sheet_id, *on, at.as_ref(), playhead)
+            plain(automation_button(p, sheet_id, *on, at.as_ref(), playhead))
         }
         SoundCommand::AutomationAdd {
             track,
             param,
             at,
             value,
-        } => automation_add(p, sheet_id, track, *param, at.as_ref(), *value, playhead),
-        SoundCommand::AutomationSet(params) => automation_set(p, sheet_id, params, playhead),
-        SoundCommand::AutomationRemove(params) => automation_remove(p, sheet_id, params, playhead),
-        SoundCommand::AutomationTrim(params) => automation_trim(p, sheet_id, params, playhead),
+        } => plain(automation_add(
+            p,
+            sheet_id,
+            track,
+            *param,
+            at.as_ref(),
+            *value,
+            playhead,
+        )),
+        SoundCommand::AutomationSet(params) => plain(automation_set(p, sheet_id, params, playhead)),
+        SoundCommand::AutomationRemove(params) => {
+            plain(automation_remove(p, sheet_id, params, playhead))
+        }
+        SoundCommand::AutomationTrim(params) => {
+            plain(automation_trim(p, sheet_id, params, playhead))
+        }
         SoundCommand::AutomationNudge {
             track,
             param,
             range,
             by,
-        } => automation_nudge(p, sheet_id, track, *param, range, *by, playhead),
+        } => plain(automation_nudge(
+            p, sheet_id, track, *param, range, *by, playhead,
+        )),
         SoundCommand::AutomationDraw {
             track,
             param,
             points,
-        } => automation_draw(p, sheet_id, track, *param, points),
+        } => plain(automation_draw(p, sheet_id, track, *param, points)),
         SoundCommand::AutomationCut {
             track,
             param,
             at,
             range,
-        } => automation_cut(
+        } => plain(automation_cut(
             p,
             sheet_id,
             track,
@@ -131,16 +146,23 @@ pub(super) fn try_edit(
             at.as_ref(),
             range.as_ref(),
             playhead,
-        ),
-        SoundCommand::AutomationPaste(params) => automation_paste(p, sheet_id, params, playhead),
-        SoundCommand::AutomationRecord { stop, moves } => {
-            automation_record(p, sheet_id, stop.as_ref(), moves, settings, playhead)
+        )),
+        SoundCommand::AutomationPaste(params) => {
+            plain(automation_paste(p, sheet_id, params, playhead))
         }
+        SoundCommand::AutomationRecord { stop, moves } => plain(automation_record(
+            p,
+            sheet_id,
+            stop.as_ref(),
+            moves,
+            settings,
+            playhead,
+        )),
         SoundCommand::AutomationClear { track, mode, at } => {
-            automation_clear(p, sheet_id, track, *mode, at.as_ref(), playhead)
+            plain(automation_clear(p, sheet_id, track, *mode, at.as_ref(), playhead))
         }
-        SoundCommand::VcaAssign { strip, vca } => vca_assign(p, sheet_id, strip, *vca),
-        SoundCommand::VcaSet(params) => vca_set(p, params),
+        SoundCommand::VcaAssign { strip, vca } => plain(vca_assign(p, sheet_id, strip, *vca)),
+        SoundCommand::VcaSet(params) => plain(vca_set(p, params)),
         SoundCommand::SpeakersList {}
         | SoundCommand::BusList {}
         | SoundCommand::VcaList {}
@@ -153,31 +175,35 @@ pub(super) fn try_edit(
         | SoundCommand::LoudnessGet {}
         | SoundCommand::LoudnessSet { .. }
         | SoundCommand::LoudnessReset {} => return None,
-    })
+    };
+    Some(out)
 }
 
 pub(super) fn try_query(
     p: &Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<(SoundAnswer, TrackNames)>> {
+) -> Option<Ask<(SoundAnswer, TrackNames)>> {
     let Request::Sound(cmd) = request else {
         return None;
     };
-    Some(match cmd {
-        SoundCommand::SpeakersList {} => speakers_list(p, sheet_id, env),
-        SoundCommand::BusList {} => bus_list(p, sheet_id),
-        SoundCommand::VcaList {} => vca_list(p, sheet_id),
-        SoundCommand::AutomationList { track } => automation_list(p, sheet_id, track.as_ref()),
+    let plain = |r: Result<(SoundAnswer, TrackNames)>| r.map_err(Missing::from);
+    let out: Ask<(SoundAnswer, TrackNames)> = match cmd {
+        SoundCommand::SpeakersList {} => speakers_list(p, sheet_id, calc),
+        SoundCommand::BusList {} => plain(bus_list(p, sheet_id)),
+        SoundCommand::VcaList {} => plain(vca_list(p, sheet_id)),
+        SoundCommand::AutomationList { track } => {
+            plain(automation_list(p, sheet_id, track.as_ref()))
+        }
         SoundCommand::AutomationCopy {
             track,
             param,
             at,
             range,
-        } => automation_copy(
+        } => plain(automation_copy(
             p,
             sheet_id,
             track,
@@ -185,13 +211,13 @@ pub(super) fn try_query(
             at.as_ref(),
             range.as_ref(),
             playhead,
-        ),
+        )),
         SoundCommand::DynamicsPresetsSave {
             name,
             track: Some(target),
             dynamics,
             overwrite,
-        } => dynamics_presets_save(
+        } => plain(dynamics_presets_save(
             p,
             sheet_id,
             name,
@@ -199,13 +225,16 @@ pub(super) fn try_query(
             dynamics.as_deref(),
             *overwrite,
             dry_run,
-        ),
+        )),
         SoundCommand::DynamicsPresetsList {}
         | SoundCommand::DynamicsPresetsSave { track: None, .. }
-        | SoundCommand::DynamicsPresetsDelete { .. } => Err(Error::internal(format!(
-            "{} is answered by the session, not the editor",
-            request.method()
-        ))),
+        | SoundCommand::DynamicsPresetsDelete { .. } => {
+            return Some(Err(Error::internal(format!(
+                "{} is answered by the session, not the editor",
+                request.method()
+            ))
+            .into()));
+        }
         SoundCommand::SpeakersSet { .. }
         | SoundCommand::SpeakersJoin { .. }
         | SoundCommand::SpeakersLink { .. }
@@ -235,19 +264,21 @@ pub(super) fn try_query(
         | SoundCommand::LoudnessGet {}
         | SoundCommand::LoudnessSet { .. }
         | SoundCommand::LoudnessReset {} => return None,
-    })
+    };
+    Some(out)
 }
 
 fn speakers_list(
     p: &Project,
     sheet_id: &SheetId,
-    env: &dyn Env,
-) -> Result<(SoundAnswer, TrackNames)> {
+    calc: &CalcCtx<'_>,
+) -> Ask<(SoundAnswer, TrackNames)> {
     let mut people: Vec<(String, Vec<SpeakerVoice>, usize, usize, bool, f64)> = Vec::new();
     let mut counted_sigs: HashSet<(String, MediaId, u32, u32)> = HashSet::new();
     for m in &p.media {
         for a in &m.info.audio {
-            let Some(chosen) = transcripts::read(env, m, a.index)? else {
+            let kept = calc.transcripts(m, a.index)??;
+            let Some(chosen) = transcripts::read_from(&kept, m, a.index) else {
                 continue;
             };
             let speech = &chosen.speech;
@@ -355,19 +386,20 @@ fn speakers_join(
     sheet_id: &SheetId,
     person: &str,
     into: &str,
-    env: &dyn Env,
-) -> Result<(SoundAnswer, TrackNames)> {
+    calc: &CalcCtx<'_>,
+) -> Ask<(SoundAnswer, TrackNames)> {
     let (from, to) = (p.speakers.key_for(person), p.speakers.key_for(into));
     if from.is_empty() || to.is_empty() {
-        return Err(Error::usage("person and into: people from speakers.list"));
+        return Err(Error::usage("person and into: people from speakers.list").into());
     }
     if from == to {
-        return Err(Error::invalid(format!("{from} is {to} already")));
+        return Err(Error::invalid(format!("{from} is {to} already")).into());
     }
     let mut voices = Vec::new();
     for m in &p.media {
         for a in &m.info.audio {
-            let Some(chosen) = transcripts::read(env, m, a.index)? else {
+            let kept = calc.transcripts(m, a.index)??;
+            let Some(chosen) = transcripts::read_from(&kept, m, a.index) else {
                 continue;
             };
             let speech = &chosen.speech;
@@ -468,8 +500,8 @@ fn speakers_match(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &SpeakersMatch,
-    env: &dyn Env,
-) -> Result<(SoundAnswer, TrackNames)> {
+    calc: &CalcCtx<'_>,
+) -> Ask<(SoundAnswer, TrackNames)> {
     let SpeakersMatch {
         media,
         threshold,
@@ -480,7 +512,7 @@ fn speakers_match(
     } = params;
     let threshold = threshold.unwrap_or(vidcut_project::voices::MATCH_THRESHOLD);
     if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
-        return Err(Error::usage("threshold: a number from 0 to 1"));
+        return Err(Error::usage("threshold: a number from 0 to 1").into());
     }
     let target = match media {
         Some(list) => {
@@ -502,13 +534,7 @@ fn speakers_match(
         replace: *replace,
         download: *download,
     };
-    let (report, signed) = match match_project_voices(p, &mut sp, env, &opts, &[], None) {
-        Ok(v) => v,
-        Err(super::Missing::Err(e)) => return Err(e),
-        Err(super::Missing::Need(_)) => {
-            return Err(Error::internal("unexpected need in speakers.match"));
-        }
-    };
+    let (report, signed) = match_project_voices(p, &mut sp, calc, &opts, &[])?;
     p.speakers = sp;
     let cues = relink_cues(p, sheet_id, &report.relinked);
     Ok((

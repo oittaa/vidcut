@@ -720,7 +720,7 @@ pub(super) fn click_maps(
     Ok(needs)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TrackNeed {
     pub plan: PlanSpec,
     pub size: vidcut_project::masks::Size,
@@ -968,7 +968,7 @@ pub fn mask_retrack_looks(
     mask_retrack(&mut p.clone(), sheet_id, download).unwrap_or_default()
 }
 
-fn prepared_for_plan<'a>(
+pub fn prepared_for_plan<'a>(
     p: &'a Project,
     spec: &PlanSpec,
     widen: Option<(i64, i64)>,
@@ -999,7 +999,11 @@ fn prepared_for_plan<'a>(
     }
 }
 
-pub fn mask_tracked(p: &Project, env: &dyn Env, need: &TrackNeed) -> Result<()> {
+pub(crate) fn mask_tracked_calc(
+    p: &Project,
+    calc: &mut CalcCtx<'_>,
+    need: &TrackNeed,
+) -> Ask<()> {
     if need
         .names
         .iter()
@@ -1008,14 +1012,15 @@ pub fn mask_tracked(p: &Project, env: &dyn Env, need: &TrackNeed) -> Result<()> 
         return Ok(());
     }
     let prepared = prepared_for_plan(p, &need.plan, need.widen);
-    env.subject_tracks(&prepared, need, &mut |f, maps| {
+    let frames = calc.subject_tracks(&prepared, need)??;
+    for (f, maps) in frames {
         for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
             if let Some(map) = maps.get(*k) {
-                vidcut_project::masks::put(name, map.clone());
+                calc.mask_puts.push((name.clone(), map.clone()));
             }
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 pub fn mask_track_looks(
@@ -1031,13 +1036,13 @@ pub fn mask_track_looks(
         .collect()
 }
 
-pub fn mask_made(p: &Project, env: &dyn Env, need: &MaskNeed) -> Result<()> {
+pub(crate) fn mask_made_calc(p: &Project, calc: &mut CalcCtx<'_>, need: &MaskNeed) -> Ask<()> {
     let points: Vec<Vec<vidcut_project::masks::Point>> =
         need.subjects.iter().map(|(_, p)| p.clone()).collect();
     let prepared = prepared_for_plan(p, &need.plan, None);
-    let maps = env.subject_masks(&prepared, &need.plan, need.size, &points, need.download)?;
+    let maps = calc.subject_masks(&prepared, &need.plan, need.size, &points, need.download)??;
     for ((name, _), map) in need.subjects.iter().zip(maps) {
-        vidcut_project::masks::put(name, map);
+        calc.mask_puts.push((name.clone(), map));
     }
     Ok(())
 }

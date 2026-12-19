@@ -17,7 +17,6 @@ use vidcut_project::model::{
     AudioInfo, ClipId, Head, ImageSequence, Media, MediaInfo, Project, Settings, TrackId, TrackMut,
     TrackSlot, TrackView, VideoInfo, proxy_size,
 };
-use vidcut_project::sources::Sources;
 use vidcut_project::time::Rational;
 
 pub(crate) fn media_info(secs: f64, fps: Rational, audio: bool) -> MediaInfo {
@@ -600,6 +599,275 @@ impl FakeEnv {
                     .imported_stills
                     .push((step, image, lut, dest_dir, res));
             }
+            Need::Transcripts { media, stream } => {
+                let key = crate::editor::present_key(&media);
+                let res = self.transcripts(&media, stream);
+                known.kept_transcripts.push((key, stream, res));
+            }
+            Need::KnownVoices => {
+                known.known_voices = Some(self.known_voices());
+            }
+            Need::SaveKnownVoice {
+                step,
+                voice,
+                name,
+                color,
+                sample,
+                model,
+                dry_run,
+            } => {
+                let res = self.save_known_voice(
+                    voice.as_deref(),
+                    name.as_deref(),
+                    color.clone(),
+                    sample.clone(),
+                    &model,
+                    dry_run,
+                );
+                known
+                    .saved_voices
+                    .push((step, voice, name, color, sample, model, dry_run, res));
+            }
+            Need::VoiceSpanSignature {
+                step,
+                project: _,
+                media,
+                stream,
+                spec,
+                span,
+                download,
+            } => {
+                let res = Err(Error::usage(
+                    "voice signatures are measured by the vidcut program",
+                ));
+                known
+                    .voice_span_signatures
+                    .push((step, media.id, stream, *spec, span, download, res));
+            }
+            Need::Loudness {
+                step,
+                project,
+                spec,
+            } => {
+                let res = self.loudness(&project, &spec);
+                known.loudness.push((step, *spec, res));
+            }
+            Need::DuckingGraph {
+                step,
+                project,
+                sheet_id,
+                target,
+                duck,
+                range,
+            } => {
+                let res = self.ducking_graph(&project, &sheet_id, target, &duck, range);
+                known
+                    .ducking_graphs
+                    .push((step, sheet_id, target, duck, range, res));
+            }
+            Need::MeasureDucking {
+                step,
+                project,
+                sheet_id,
+                target,
+                duck,
+                download,
+            } => {
+                let res = self.measure_ducking(&project, &sheet_id, target, &duck, download);
+                known
+                    .measured_ducking
+                    .push((step, sheet_id, target, duck, download, res));
+            }
+            Need::SilentParts {
+                step,
+                project,
+                sheet_id,
+                target,
+                settings,
+                speech,
+                download,
+            } => {
+                let res = self.silent_parts(
+                    &project,
+                    &sheet_id,
+                    target,
+                    &settings,
+                    speech.as_ref(),
+                    download,
+                );
+                known
+                    .silent_parts
+                    .push((step, sheet_id, target, settings, speech, download, res));
+            }
+            Need::QuietEdges {
+                step,
+                project,
+                sheet_id,
+                spans,
+                reach_secs,
+            } => {
+                let res = self.quiet_edges(&project, &sheet_id, &spans, reach_secs);
+                known
+                    .quiet_edges
+                    .push((step, sheet_id, spans, reach_secs, res));
+            }
+            Need::SoundMatch { a, b, listen } => {
+                let key_a = crate::editor::present_key(&a);
+                let key_b = crate::editor::present_key(&b);
+                let res = self.sound_match(&a, &b, listen);
+                known.sound_matches.push((key_a, key_b, listen, res));
+            }
+            Need::SmartSwitchEnvelope {
+                media,
+                stream,
+                better,
+            } => {
+                let key = crate::editor::present_key(&media);
+                let res = self.smart_switch_envelope(&media, stream, better);
+                known
+                    .smart_switch_envelopes
+                    .push((key, stream, better, res));
+            }
+            Need::PictureStats { media } => {
+                let key = crate::editor::present_key(&media);
+                let res = self.picture_stats(&media);
+                known.picture_stats.push((key, res));
+            }
+            Need::TimelineColors { project, sheet_id } => {
+                let colors = self.timeline_colors(&project, &sheet_id);
+                known.timeline_colors.push((sheet_id, colors));
+            }
+            Need::AutoBalance {
+                step,
+                project: _,
+                spec,
+                legacy,
+            } => {
+                let res = Err(Error::usage(
+                    "Auto Color reads the picture in the vidcut program",
+                ));
+                known.auto_balances.push((step, *spec, legacy, res));
+            }
+            Need::PickedColors {
+                step,
+                project: _,
+                spec,
+                places,
+            } => {
+                let res = Err(Error::usage(
+                    "the picker reads the picture in the vidcut program",
+                ));
+                known.picked_colors.push((step, *spec, places, res));
+            }
+            Need::VoiceIsolation { download } => {
+                let res = Err(Error::usage("voice isolation runs in the vidcut program"));
+                known.voice_isolation.push((download, res));
+            }
+            Need::AiUpscaler { upscaler, download } => {
+                let res = Err(Error::usage("the AI upscalers run in the vidcut program"));
+                known.ai_upscalers.push((upscaler, download, res));
+            }
+            Need::Interpolator { retime, download } => {
+                let res = Err(Error::usage(
+                    "the frame interpolation models run in the vidcut program",
+                ));
+                known.interpolators.push((retime, download, res));
+            }
+            Need::Subjects {
+                media,
+                subject,
+                look,
+                download,
+            } => {
+                let key = crate::editor::present_key(&media);
+                let res = self.subjects(&media, subject, look, download);
+                known.subjects.push((key, subject, look, download, res));
+            }
+            Need::Salience {
+                media,
+                look,
+                download,
+            } => {
+                let key = crate::editor::present_key(&media);
+                let res = Err(Error::usage(
+                    "what stands out in a picture is found by the vidcut program",
+                ));
+                known.salience.push((key, look, download, res));
+            }
+            Need::Tracked {
+                step,
+                media,
+                spec,
+                follow,
+                download,
+                ..
+            } => {
+                let key = crate::editor::present_key(&media);
+                let res = Err(Error::usage(
+                    "a thing in a picture is followed by the vidcut program",
+                ));
+                known
+                    .tracked
+                    .push((step, key, *spec, follow, download, res));
+            }
+            Need::Shake {
+                step,
+                media,
+                spec,
+                look,
+                ..
+            } => {
+                let keys = media.iter().map(crate::editor::present_key).collect();
+                let res = Err(Error::usage(
+                    "the motion of the camera is measured by the vidcut program",
+                ));
+                known.shakes.push((step, keys, *spec, look, res));
+            }
+            Need::LensDistortion {
+                step,
+                project,
+                media,
+                spec,
+                frame,
+            } => {
+                let keys = media.iter().map(crate::editor::present_key).collect();
+                let res = self.lens_distortion(&project, &media, &spec, frame);
+                known
+                    .lens_distortions
+                    .push((step, keys, *spec, frame, res));
+            }
+            Need::WindowFlow {
+                step,
+                media,
+                spec,
+                look,
+                ..
+            } => {
+                let keys = media.iter().map(crate::editor::present_key).collect();
+                let res = Err(Error::usage("a window is tracked by the vidcut program"));
+                known.window_flows.push((step, keys, *spec, look, res));
+            }
+            Need::SubjectMasks {
+                step,
+                spec,
+                size,
+                subjects,
+                download,
+                ..
+            } => {
+                let res = Err(Error::usage(
+                    "the Magic Mask reads the picture in the vidcut program",
+                ));
+                known
+                    .subject_masks
+                    .push((step, *spec, size, subjects, download, res));
+            }
+            Need::SubjectTracks { step, need, .. } => {
+                let res = Err(Error::usage(
+                    "the Magic Mask reads the picture in the vidcut program",
+                ));
+                known.subject_tracks.push((step, *need, res));
+            }
             Need::Transcribe { .. }
             | Need::TranscribeFiles { .. }
             | Need::HeardSpeech { .. }
@@ -622,6 +890,9 @@ impl FakeEnv {
         }
         for w in &effects.file_writes {
             self.write_file(&w.path, &w.bytes)?;
+        }
+        for (name, map) in &effects.mask_puts {
+            vidcut_project::masks::put(name, map.clone());
         }
         Ok(())
     }
@@ -675,6 +946,8 @@ impl FakeEnv {
         let mut copy_stills = Vec::new();
         let mut export_stills = Vec::new();
         let mut write_sidecars = Vec::new();
+        let mut remove_transcripts = Vec::new();
+        let mut mask_puts = Vec::new();
         loop {
             let calc = crate::editor::CalcCtx {
                 settings: &settings,
@@ -684,6 +957,8 @@ impl FakeEnv {
                 copy_stills: &mut copy_stills,
                 export_stills: &mut export_stills,
                 write_sidecars: &mut write_sidecars,
+                remove_transcripts: &mut remove_transcripts,
+                mask_puts: &mut mask_puts,
                 step: 0,
             };
             match crate::editor::open_otio_calc(&text, base, &calc) {
@@ -693,9 +968,23 @@ impl FakeEnv {
             }
         }
     }
-}
 
-impl Sources for FakeEnv {
+    fn with_audio_sources<T>(
+        &self,
+        f: impl FnOnce(&vidcut_plan::render::ducking::AudioSources<'_>) -> T,
+    ) -> T {
+        let audio_levels = |m: &Media, s: u32| self.audio_levels(m, s);
+        let fine_audio_levels = |m: &Media, s: u32| self.audio_levels(m, s);
+        let voice_activity =
+            |_: &Media, _: u32, _: bool| Err(Error::usage("speech is detected by the vidcut program"));
+        let sources = vidcut_plan::render::ducking::AudioSources {
+            audio_levels: &audio_levels,
+            fine_audio_levels: &fine_audio_levels,
+            voice_activity: &voice_activity,
+        };
+        f(&sources)
+    }
+
     fn audio_levels(&self, media: &Media, _stream: u32) -> Result<Arc<AudioLevels>> {
         Ok(Arc::new(
             self.levels
@@ -705,7 +994,21 @@ impl Sources for FakeEnv {
         ))
     }
 
-    fn sound_match(
+    fn smart_switch_envelope(
+        &self,
+        media: &Media,
+        stream: u32,
+        _better: bool,
+    ) -> Result<Arc<vidcut_project::analysis::SoundEnvelope>> {
+        let levels = self.audio_levels(media, stream)?;
+        Ok(Arc::new(vidcut_project::analysis::SoundEnvelope {
+            per_second: levels.per_second,
+            start: levels.start,
+            rms: levels.peaks.clone(),
+        }))
+    }
+
+    pub(crate) fn sound_match(
         &self,
         _a: &Media,
         _b: &Media,
@@ -723,9 +1026,7 @@ impl Sources for FakeEnv {
     ) -> Result<Arc<vidcut_project::analysis::Detections>> {
         Ok(self.subjects.get(&media.path).cloned().unwrap_or_default())
     }
-}
 
-impl Env for FakeEnv {
     fn transcripts(&self, media: &Media, _stream: u32) -> Result<Vec<crate::transcripts::Kept>> {
         Ok(self
             .transcripts
@@ -796,23 +1097,6 @@ impl Env for FakeEnv {
             .unwrap_or(0.0))
     }
 
-    fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
-        Ok(self
-            .powergrades
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone())
-    }
-
-    fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
-        *self.powergrades.lock().unwrap_or_else(|e| e.into_inner()) = pg.clone();
-        Ok(())
-    }
-
-    fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
-        Ok(None)
-    }
-
     fn ducking_graph(
         &self,
         p: &Project,
@@ -821,8 +1105,16 @@ impl Env for FakeEnv {
         d: &vidcut_project::model::Duck,
         range: (i64, i64),
     ) -> Result<vidcut_project::duck::Graph> {
-        vidcut_plan::render::spec::ducking_graph_with(p, sheet_id, target, d, range, self, &|m| {
-            self.present(m)
+        self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::ducking_graph_with(
+                p,
+                sheet_id,
+                target,
+                d,
+                range,
+                sources,
+                &|m| self.present(m),
+            )
         })
     }
 
@@ -834,17 +1126,20 @@ impl Env for FakeEnv {
         d: &vidcut_project::model::Duck,
         download: bool,
     ) -> Result<()> {
-        vidcut_plan::render::spec::measure_ducking_with(
-            p,
-            sheet_id,
-            target,
-            d,
-            self,
-            &|m| self.present(m),
-            download,
-        )
+        self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::measure_ducking_with(
+                p,
+                sheet_id,
+                target,
+                d,
+                sources,
+                &|m| self.present(m),
+                download,
+            )
+        })
     }
 
+    #[allow(dead_code)]
     fn heard_speech(
         &self,
         p: &Project,
@@ -852,7 +1147,9 @@ impl Env for FakeEnv {
         heard: &[TrackId],
         download: bool,
     ) -> Result<Vec<(f64, f64)>> {
-        vidcut_plan::render::spec::heard_speech_with(p, sheet_id, heard, self, download)
+        self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::heard_speech_with(p, sheet_id, heard, sources, download)
+        })
     }
 
     fn silent_parts(
@@ -864,9 +1161,11 @@ impl Env for FakeEnv {
         speech: Option<&vidcut_project::analysis::SpeechSettings>,
         download: bool,
     ) -> Result<Vec<(i64, i64)>> {
-        vidcut_plan::render::spec::silent_parts_with(
-            p, sheet_id, target, settings, speech, self, download,
-        )
+        self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::silent_parts_with(
+                p, sheet_id, target, settings, speech, sources, download,
+            )
+        })
     }
 
     fn quiet_edges(
@@ -876,29 +1175,35 @@ impl Env for FakeEnv {
         spans: &[(i64, i64)],
         reach_secs: f64,
     ) -> Result<Vec<(i64, i64)>> {
-        vidcut_plan::render::spec::quiet_edges_with(
-            p,
-            sheet_id,
-            spans,
-            reach_secs,
-            self,
-            |m, stream, span| {
-                let Ok(Some(chosen)) = crate::transcripts::read(self, m, stream) else {
-                    return Vec::new();
-                };
-                let Ok(timed) = vidcut_project::transcript::spoken(&chosen.speech) else {
-                    return Vec::new();
-                };
-                vidcut_project::analysis::words_in(span, &timed, m.skipped())
-                    .into_iter()
-                    .map(|(_, a, b)| (a, b))
-                    .collect()
-            },
-        )
+        self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::quiet_edges_with(
+                p,
+                sheet_id,
+                spans,
+                reach_secs,
+                sources,
+                |m, stream, span| {
+                    let Ok(kept) = self.transcripts(m, stream) else {
+                        return Vec::new();
+                    };
+                    let Some(chosen) = crate::transcripts::read_from(&kept, m, stream) else {
+                        return Vec::new();
+                    };
+                    let Ok(timed) = vidcut_project::transcript::spoken(&chosen.speech) else {
+                        return Vec::new();
+                    };
+                    vidcut_project::analysis::words_in(span, &timed, m.skipped())
+                        .into_iter()
+                        .map(|(_, a, b)| (a, b))
+                        .collect()
+                },
+            )
+        })
     }
 
     fn loudness(&self, p: &Project, spec: &vidcut_project::measure::PlanSpec) -> Result<Loudness> {
-        let plan = vidcut_plan::render::spec::build_heard(p, spec, self)?;
+        let plan = self
+            .with_audio_sources(|sources| vidcut_plan::render::spec::build_heard(p, spec, sources))?;
         let gains: Vec<f64> = plan
             .audio
             .iter()
@@ -920,6 +1225,25 @@ impl Env for FakeEnv {
             momentary_max: integrated + 2.0,
             short_max: integrated + 1.0,
         })
+    }
+}
+
+impl Env for FakeEnv {
+    fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
+        Ok(self
+            .powergrades
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone())
+    }
+
+    fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
+        *self.powergrades.lock().unwrap_or_else(|e| e.into_inner()) = pg.clone();
+        Ok(())
+    }
+
+    fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
+        Ok(None)
     }
 
     fn generate_proxy(

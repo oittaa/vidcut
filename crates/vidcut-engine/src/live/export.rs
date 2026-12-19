@@ -11,11 +11,10 @@ use vidcut_commands::{
     PictureCommand, ProjectCommand, Request, Response, SoundCommand, TimelineCommand,
     WindowCommand,
 };
-use vidcut_core::editor::{Env, resolve_clip};
+use vidcut_core::editor::resolve_clip;
 use vidcut_project::Project;
 use vidcut_project::export::ExportParams;
 use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId, RenderStatus};
-use vidcut_project::sources::Sources;
 use vidcut_project::speech::Detect;
 use vidcut_project::time::TimeSpec;
 use vidcut_system::dirs;
@@ -261,7 +260,6 @@ impl Live {
             }
             let project = p.clone();
             return Some(plain(move || {
-                use vidcut_core::Env;
                 for (plan, legacy) in &looks {
                     AvEnv::new().auto_balance(&project, plan, *legacy)?;
                 }
@@ -284,7 +282,6 @@ impl Live {
             }
             let project = p.clone();
             return Some(plain(move || {
-                use vidcut_core::Env;
                 for plan in &looks {
                     AvEnv::new().picked_colors(&project, plan, &pts)?;
                 }
@@ -305,7 +302,7 @@ impl Live {
             return Some(plain(move || {
                 let env = AvEnv::new();
                 for need in &looks {
-                    vidcut_core::editor::mask_made(&project, &env, need)?;
+                    crate::env::mask_made(&project, &env, need)?;
                 }
                 Ok(())
             }));
@@ -319,7 +316,7 @@ impl Live {
             return Some(plain(move || {
                 let env = AvEnv::new();
                 for need in &looks {
-                    vidcut_core::editor::mask_tracked(&project, &env, need)?;
+                    crate::env::mask_tracked(&project, &env, need)?;
                 }
                 Ok(())
             }));
@@ -334,7 +331,7 @@ impl Live {
             return Some(plain(move || {
                 let env = AvEnv::new();
                 for need in &looks {
-                    vidcut_core::editor::mask_tracked(&project, &env, need)?;
+                    crate::env::mask_tracked(&project, &env, need)?;
                 }
                 Ok(())
             }));
@@ -347,7 +344,6 @@ impl Live {
             }
             let project = p.clone();
             return Some(plain(move || {
-                use vidcut_core::Env;
                 for (media, plan, look) in &looks {
                     AvEnv::new().shake(&project, media, plan, *look)?;
                 }
@@ -361,7 +357,6 @@ impl Live {
             }
             let project = p.clone();
             return Some(plain(move || {
-                use vidcut_core::Env;
                 for (media, plan, frame) in &looks {
                     AvEnv::new().lens_distortion(&project, media, plan, *frame)?;
                 }
@@ -377,7 +372,6 @@ impl Live {
             }
             let project = p.clone();
             return Some(Box::new(move || {
-                use vidcut_core::Env;
                 let env = AvEnv::new();
                 let mut handed = Vec::new();
                 for look in &looks {
@@ -505,7 +499,6 @@ impl Live {
             }
         }
         Some(plain(move || {
-            use vidcut_core::Env;
             for (m, stream) in &needed {
                 match stream {
                     Some(s) if speech => AvEnv::new().voice_activity(m, *s, download).map(drop)?,
@@ -1057,7 +1050,13 @@ impl Live {
         need: vidcut_core::editor::Need,
         mut inflight: InFlight,
     ) {
-        let (title, kind) = need_job(&inflight.envelope.request);
+        let sheet_id = self.sheet();
+        let (title, kind) = need_job(
+            &inflight.envelope.request,
+            self.project.as_ref().map(|o| o.project()),
+            &sheet_id,
+            inflight.playhead,
+        );
         if HEARS.contains(&kind) {
             self.hearing += 1;
             self.follow_budget();
@@ -1075,10 +1074,10 @@ impl Live {
             kind,
             job.origin.name(),
             job.request.clone(),
-            title.to_string(),
+            title.clone(),
         );
         self.add_job(info, jobs::JobControl::simple(cancel.clone()));
-        let gate = self.take_turn(&id, false, title, progress.as_ref());
+        let gate = self.take_turn(&id, false, &title, progress.as_ref());
         inflight.job = Some(job);
         let tx = self.tx.clone();
         inflight.encode_id = Some(id.clone());

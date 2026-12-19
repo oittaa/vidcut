@@ -23,10 +23,8 @@ pub(crate) fn query(
             .map(|(a, n)| (Answer::Export(a), n))
             .map_err(Missing::from);
     }
-    if let Some(res) = super::sound::try_query(p, sheet_id, request, env, playhead, dry_run) {
-        return res
-            .map(|(a, n)| (Answer::Sound(a), n))
-            .map_err(Missing::from);
+    if let Some(res) = super::sound::try_query(p, sheet_id, request, calc, playhead, dry_run) {
+        return res.map(|(a, n)| (Answer::Sound(a), n));
     }
     if let Some(res) = super::subtitles::try_query(p, sheet_id, request, calc, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Subtitles(a), n));

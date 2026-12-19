@@ -19,7 +19,6 @@ use vidcut_project::model::{
     Project, Sheet, SyncGroup, Track, TrackFormat, TrackKind, TrackView, Tracks,
 };
 use vidcut_project::pace::per_frame;
-use vidcut_project::sources::Sources;
 use vidcut_project::tape::{GridCamera, GridFile, visible};
 use vidcut_project::time::{format_timecode, rescale};
 
@@ -252,16 +251,16 @@ fn whole_files<'a>(p: &Project, files: &[&'a Media]) -> Vec<Placed<'a>> {
         .collect()
 }
 
-pub fn layout(
+pub fn layout<E: From<Error>>(
     p: &Project,
-    env: &dyn Sources,
+    sound_match: &mut impl FnMut(&Media, &Media, Listen) -> std::result::Result<Option<SoundMatch>, E>,
     ids: &[MediaId],
     sync: AngleSync,
     full_extents: bool,
     listen: Listen,
-) -> Result<Layout> {
+) -> std::result::Result<Layout, E> {
     if ids.is_empty() {
-        return Err(Error::usage("name the media of the angles"));
+        return Err(Error::usage("name the media of the angles").into());
     }
     let mut placed: Vec<Placed<'_>> = Vec::with_capacity(ids.len());
     for &id in ids {
@@ -275,7 +274,7 @@ pub fn layout(
         placed.push((m, record_start(p, m, sync, &part), part));
     }
     let (unmatched, pairs) = match sync {
-        AngleSync::Sound => by_sound(p, env, &mut placed, listen)?,
+        AngleSync::Sound => by_sound(p, sound_match, &mut placed, listen)?,
         _ => Default::default(),
     };
     let (mut rows, dropped) = ruled_rows(p, &placed, sync);
@@ -307,17 +306,17 @@ fn group_start(p: &Project, sync: AngleSync, first: i64) -> i64 {
     }
 }
 
-fn by_sound(
+fn by_sound<E: From<Error>>(
     p: &Project,
-    env: &dyn Sources,
+    sound_match: &mut impl FnMut(&Media, &Media, Listen) -> std::result::Result<Option<SoundMatch>, E>,
     placed: &mut [Placed<'_>],
     listen: Listen,
-) -> Result<(Vec<MediaId>, Vec<SoundPair>)> {
+) -> std::result::Result<(Vec<MediaId>, Vec<SoundPair>), E> {
     let n = placed.len();
     let mut found = Vec::new();
     for i in 0..n {
         for j in i + 1..n {
-            if let Some(s) = env.sound_match(placed[i].0, placed[j].0, listen)? {
+            if let Some(s) = sound_match(placed[i].0, placed[j].0, listen)? {
                 found.push((i, j, s));
             }
         }
@@ -446,12 +445,12 @@ pub struct Created<Id> {
     pub unmatched: Vec<MediaId>,
 }
 
-pub fn create(
+pub fn create<E: From<Error>>(
     p: &mut Project,
-    env: &dyn Sources,
+    sound_match: &mut impl FnMut(&Media, &Media, Listen) -> std::result::Result<Option<SoundMatch>, E>,
     ids: &[MediaId],
     new: NewGroup<'_>,
-) -> Result<Created<SyncGroupId>> {
+) -> std::result::Result<Created<SyncGroupId>, E> {
     let NewGroup {
         sync,
         rows,
@@ -459,17 +458,22 @@ pub fn create(
         bin,
     } = new;
     if !has_bin(p, bin) {
-        return Err(Error::not_found(format!(
-            "no bin {bin:?}; add it with bins.add"
-        )));
+        return Err(Error::not_found(format!("no bin {bin:?}; add it with bins.add")).into());
     }
     let (start, rows, unmatched) = match rows {
         Some(rows) => {
-            layout(p, env, ids, AngleSync::Timecode, true, Listen::EveryChannel)?;
+            layout(
+                p,
+                sound_match,
+                ids,
+                AngleSync::Timecode,
+                true,
+                Listen::EveryChannel,
+            )?;
             (one_hour(p), by_hand(p, ids, rows)?, Vec::new())
         }
         None => {
-            let lined_up = layout(p, env, ids, sync, true, Listen::EveryChannel)?;
+            let lined_up = layout(p, sound_match, ids, sync, true, Listen::EveryChannel)?;
             let mut rows = lined_up.rows;
             lock_lined_up(&mut rows, &lined_up.unmatched);
             (lined_up.start, rows, lined_up.unmatched)
@@ -734,28 +738,25 @@ pub fn audio_layout<'a>(p: &Project, k: impl Into<Played<'a>>) -> Vec<MulticamTr
     }
 }
 
-pub fn new_clip(
+pub fn new_clip<E: From<Error>>(
     p: &mut Project,
-    env: &dyn Sources,
+    sound_match: &mut impl FnMut(&Media, &Media, Listen) -> std::result::Result<Option<SoundMatch>, E>,
     ids: &[MediaId],
     new: NewClip<'_>,
-) -> Result<Created<TimelineId>> {
+) -> std::result::Result<Created<TimelineId>, E> {
     if !has_bin(p, new.bin) {
-        return Err(Error::not_found(format!(
-            "no bin {:?}; add it with bins.add",
-            new.bin
-        )));
+        return Err(Error::not_found(format!("no bin {:?}; add it with bins.add", new.bin)).into());
     }
     let lined_up = layout(
         p,
-        env,
+        sound_match,
         ids,
         new.sync,
         new.full_extents,
         Listen::FirstChannel,
     )?;
     if lined_up.frames < 1 {
-        return Err(Error::invalid("the angles have no frames"));
+        return Err(Error::invalid("the angles have no frames").into());
     }
     let name = clip_name(p, new.name);
     let mut link = 0;

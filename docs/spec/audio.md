@@ -970,7 +970,7 @@
     - With a Hold of 0 ms, the recovery can start up to 4.4 ms before the source ends.
     - vidcut: a Hold remainder from 2.5 ms goes up.
     - vidcut: a Rise Time remainder from 5 ms goes up.
-    - vidcut reads the peak of each 1 ms of a source file (`Env::fine_audio_levels`). A block can change where a source starts within 1 ms of a block edge.
+    - vidcut reads the peak of each 1 ms of a source file (`AvEnv::fine_audio_levels`). A block can change where a source starts within 1 ms of a block edge.
   - **Speech:**
     - A source is active from s to e.
     - The fall starts at s − Lookahead − Rise Time, and ends at s − Lookahead.

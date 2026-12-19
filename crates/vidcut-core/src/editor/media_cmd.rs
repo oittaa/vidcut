@@ -120,12 +120,17 @@ pub(super) fn try_edit(
             media,
             stream,
             transcript,
-        } => media_transcripts_main(p, *media, *stream, transcript.as_deref(), env),
-        MediaCommand::MediaWordsSet(params) => media_words_set(p, params, env),
-        MediaCommand::MediaSet(params) => {
+        } => {
             return Some(
-                media_set(p, params, env, calc, dry_run).map(|a| (a, TrackNames::default())),
+                media_transcripts_main(p, *media, *stream, transcript.as_deref(), calc)
+                    .map(|a| (a, TrackNames::default())),
             );
+        }
+        MediaCommand::MediaWordsSet(params) => {
+            return Some(media_words_set(p, params, calc).map(|a| (a, TrackNames::default())));
+        }
+        MediaCommand::MediaSet(params) => {
+            return Some(media_set(p, params, calc, dry_run).map(|a| (a, TrackNames::default())));
         }
         MediaCommand::MediaMarksSet(params) => media_marks_set(p, sheet_id, params),
         MediaCommand::MediaFlagsAdd {
@@ -232,47 +237,31 @@ pub(super) fn try_query(
             again,
         } => media_transcribe_query(p, media, *stream, speech, *again, env, calc)
             .map(|a| (a, TrackNames::default())),
-        MediaCommand::VoicesSave(params) => plain(voices_save(p, params, env, dry_run)),
+        MediaCommand::VoicesSave(params) => {
+            voices_save(p, params, calc, dry_run).map(|a| (a, TrackNames::default()))
+        }
         MediaCommand::MediaTranscriptsList { media, stream } => {
-            plain(media_transcripts_list(p, *media, *stream, env))
+            media_transcripts_list(p, *media, *stream, calc).map(|a| (a, TrackNames::default()))
         }
         MediaCommand::MediaTranscriptsRemove {
             media,
             stream,
             transcripts,
-        } => plain(media_transcripts_remove(
-            p,
-            *media,
-            *stream,
-            transcripts,
-            env,
-            dry_run,
-        )),
+        } => media_transcripts_remove(p, *media, *stream, transcripts, calc, dry_run)
+            .map(|a| (a, TrackNames::default())),
         MediaCommand::BinsList {} => Ok((bins_list(p), TrackNames::default())),
-        MediaCommand::AnalyzeSilence(params) => {
-            analyze_silence(p, sheet_id, params, env, playhead).map_err(Missing::from)
-        }
-        MediaCommand::AnalyzeScenes(params) => {
-            analyze_scenes(p, sheet_id, params, env, playhead).map_err(Missing::from)
-        }
-        MediaCommand::AnalyzeBlack(params) => {
-            analyze_black(p, sheet_id, params, env, playhead).map_err(Missing::from)
-        }
+        MediaCommand::AnalyzeSilence(params) => analyze_silence(p, sheet_id, params, calc, playhead),
+        MediaCommand::AnalyzeScenes(params) => analyze_scenes(p, sheet_id, params, calc, playhead),
+        MediaCommand::AnalyzeBlack(params) => analyze_black(p, sheet_id, params, calc, playhead),
         MediaCommand::AnalyzeLoudness { range } => {
-            plain(analyze_loudness(p, sheet_id, range.as_ref(), env, playhead))
+            analyze_loudness(p, sheet_id, range.as_ref(), calc, playhead)
+                .map(|a| (a, TrackNames::default()))
         }
-        MediaCommand::AnalyzeDucking { track, range, duck } => analyze_ducking(
-            p,
-            sheet_id,
-            track,
-            range.as_ref(),
-            duck.as_ref(),
-            env,
-            playhead,
-        )
-        .map_err(Missing::from),
+        MediaCommand::AnalyzeDucking { track, range, duck } => {
+            analyze_ducking(p, sheet_id, track, range.as_ref(), duck.as_ref(), calc, playhead)
+        }
         MediaCommand::AnalyzeWords(params) => {
-            return Some(analyze_words(p, sheet_id, params, env, calc, playhead));
+            return Some(analyze_words(p, sheet_id, params, calc, playhead));
         }
         MediaCommand::RawGet { clip } => plain(raw_get(p, sheet_id, clip.as_ref(), playhead)),
         MediaCommand::VoicesList {}
@@ -334,15 +323,14 @@ pub(super) fn media_item(
         let frames = m.timecode_at(fps).round() as i64;
         format_timecode(frames, fps, 0, tc.drop_frame)
     });
-    let transcripts = (0..m.info.audio.len() as u32)
-        .flat_map(|s| {
-            let kept = env.transcripts(m, s).unwrap_or_default();
-            let main = transcripts::main(&kept, transcripts::choice(m, s))
-                .map(|k| k.key.clone())
-                .unwrap_or_default();
-            kept_info(s, &kept, &main)
-        })
-        .collect();
+    let mut transcripts = Vec::new();
+    for s in 0..m.info.audio.len() as u32 {
+        let kept = calc.transcripts(m, s)?.unwrap_or_default();
+        let main = transcripts::main(&kept, transcripts::choice(m, s))
+            .map(|k| k.key.clone())
+            .unwrap_or_default();
+        transcripts.extend(kept_info(s, &kept, &main));
+    }
     Ok(MediaItemAnswer {
         id: m.id,
         name: m.name.clone(),
@@ -625,7 +613,7 @@ fn media_transcribe_edit(
     stream: u32,
     speech: &SpeechParams,
     again: bool,
-    env: &dyn Env,
+    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
 ) -> Ask<MediaAnswer> {
     let mut sp = p.speakers.clone();
@@ -635,7 +623,7 @@ fn media_transcribe_edit(
         again,
         asked: speech.to_asked(),
     };
-    let out = run_media_transcribe(p, Some(&mut sp), env, calc, &ask)?;
+    let out = run_media_transcribe(p, Some(&mut sp), calc, &ask)?;
     p.speakers = sp;
     Ok(MediaAnswer::MediaTranscribe(out))
 }
@@ -646,7 +634,7 @@ fn media_transcribe_query(
     stream: u32,
     speech: &SpeechParams,
     again: bool,
-    env: &dyn Env,
+    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
 ) -> Ask<MediaAnswer> {
     let ask = MediaTranscribeParams {
@@ -655,15 +643,15 @@ fn media_transcribe_query(
         again,
         asked: speech.to_asked(),
     };
-    run_media_transcribe(p, None, env, calc, &ask).map(MediaAnswer::MediaTranscribe)
+    run_media_transcribe(p, None, calc, &ask).map(MediaAnswer::MediaTranscribe)
 }
 
 fn voices_save(
     p: &Project,
     params: &VoicesSave,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     dry_run: bool,
-) -> Result<MediaAnswer> {
+) -> Ask<MediaAnswer> {
     let VoicesSave {
         person,
         media,
@@ -685,13 +673,14 @@ fn voices_save(
         (Some(who), None) => {
             let key = p.speakers.key_for(who);
             if key.is_empty() {
-                return Err(Error::usage("person: name a person from speakers.list"));
+                return Err(Error::usage("person: name a person from speakers.list").into());
             }
             let mut sigs: Vec<(f64, Vec<f32>)> = Vec::new();
             let mut sources: Vec<String> = Vec::new();
             for m in &p.media {
                 for a in &m.info.audio {
-                    let Some(chosen) = transcripts::read(env, m, a.index)? else {
+                    let kept = calc.transcripts(m, a.index)??;
+                    let Some(chosen) = transcripts::read_from(&kept, m, a.index) else {
                         continue;
                     };
                     let speech = &chosen.speech;
@@ -714,7 +703,7 @@ fn voices_save(
                     if matching.is_empty() {
                         continue;
                     }
-                    let extracted = signatures_of_speech(p, env, m, a.index, speech, *download)?;
+                    let extracted = signatures_of_speech(p, calc, m, a.index, speech, *download)?;
                     for n in matching {
                         if let Some(sig) = extracted.get(&n) {
                             sigs.push((sig.secs, sig.vector.clone()));
@@ -730,7 +719,8 @@ fn voices_save(
                 return Err(Error::invalid(format!(
                     "no clean speech found for {} to make a voice signature",
                     p.speakers.name(&key)
-                )));
+                ))
+                .into());
             };
             let secs: f64 = sigs.iter().map(|(s, _)| *s).sum();
             (
@@ -749,15 +739,17 @@ fn voices_save(
                 return Err(Error::invalid(format!(
                     "{id} has {} sound stream(s), counted from 0",
                     m.info.audio.len()
-                )));
+                ))
+                .into());
             }
             let sample = match (speaker, start, end) {
                 (Some(n), None, None) => {
-                    let chosen = transcripts::read(env, m, *stream)?.ok_or_else(|| {
+                    let kept = calc.transcripts(m, *stream)??;
+                    let chosen = transcripts::read_from(&kept, m, *stream).ok_or_else(|| {
                         Error::invalid(format!("{id} has no transcript: transcribe it first"))
                     })?;
                     let extracted =
-                        signatures_of_speech(p, env, m, *stream, &chosen.speech, *download)?;
+                        signatures_of_speech(p, calc, m, *stream, &chosen.speech, *download)?;
                     let sig = extracted.get(n).ok_or_else(|| {
                         Error::invalid(format!("no clean speech found for speaker {n} in {id}"))
                     })?;
@@ -770,7 +762,7 @@ fn voices_save(
                 (None, Some(a), Some(b)) => {
                     let plan = media_sound_plan(p, m, *stream, 1)?;
                     let sig =
-                        env.voice_span_signature(p, (m, *stream), &plan, (*a, *b), *download)?;
+                        calc.voice_span_signature(p, (m, *stream), &plan, (*a, *b), *download)??;
                     vidcut_project::voices::VoiceSample {
                         secs: sig.secs,
                         vector: sig.vector,
@@ -780,7 +772,8 @@ fn voices_save(
                 _ => {
                     return Err(Error::usage(
                         "with media, give either speaker or both start and end",
-                    ));
+                    )
+                    .into());
                 }
             };
             (sample, None, None)
@@ -788,7 +781,8 @@ fn voices_save(
         _ => {
             return Err(Error::usage(
                 "give either person (from speakers.list) or media",
-            ));
+            )
+            .into());
         }
     };
     let chosen_name = name
@@ -798,14 +792,14 @@ fn voices_save(
         .map(String::from)
         .or(fallback_name);
     let chosen_color = color_checked.or(fallback_color);
-    let (saved, created, path) = env.save_known_voice(
+    let (saved, created, path) = calc.save_known_voice(
         voice.as_deref(),
         chosen_name.as_deref(),
         chosen_color,
         sample,
         vidcut_project::voices::MODEL,
         dry_run,
-    )?;
+    )??;
     Ok(MediaAnswer::VoicesSave(VoicesSaveAnswer {
         voice: KnownVoiceInfo::of(&saved),
         created,
@@ -836,8 +830,8 @@ fn media_transcripts_list(
     p: &Project,
     media: MediaId,
     stream: Option<u32>,
-    env: &dyn Env,
-) -> Result<MediaAnswer> {
+    calc: &CalcCtx<'_>,
+) -> Ask<MediaAnswer> {
     let m = pool_item(p, media)?;
     let streams: Vec<u32> = match stream {
         Some(s) => vec![s],
@@ -845,7 +839,7 @@ fn media_transcripts_list(
     };
     let mut list = Vec::new();
     for s in streams {
-        let kept = env.transcripts(m, s)?;
+        let kept = calc.transcripts(m, s)??;
         let main = transcripts::main(&kept, transcripts::choice(m, s))
             .map(|k| k.key.clone())
             .unwrap_or_default();
@@ -864,9 +858,9 @@ fn media_transcripts_main(
     media: MediaId,
     stream: u32,
     transcript: Option<&str>,
-    env: &dyn Env,
-) -> Result<MediaAnswer> {
-    let kept = env.transcripts(pool_item(p, media)?, stream)?;
+    calc: &CalcCtx<'_>,
+) -> Ask<MediaAnswer> {
+    let kept = calc.transcripts(pool_item(p, media)?, stream)??;
     if let Some(key) = transcript {
         known_transcript(&kept, media, key)?;
     }
@@ -888,17 +882,17 @@ fn media_transcripts_remove(
     media: MediaId,
     stream: u32,
     keys: &[String],
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
-) -> Result<MediaAnswer> {
+) -> Ask<MediaAnswer> {
     let m = pool_item(p, media)?;
-    let kept = env.transcripts(m, stream)?;
+    let kept = calc.transcripts(m, stream)??;
     for key in keys {
         known_transcript(&kept, media, key)?;
     }
     if !dry_run {
         for key in keys {
-            env.remove_transcript(m, stream, key)?;
+            calc.remove_transcript(m, stream, key);
         }
     }
     Ok(MediaAnswer::MediaTranscriptsRemove(
@@ -910,7 +904,11 @@ fn media_transcripts_remove(
     ))
 }
 
-fn media_words_set(p: &mut Project, params: &MediaWordsSet, env: &dyn Env) -> Result<MediaAnswer> {
+fn media_words_set(
+    p: &mut Project,
+    params: &MediaWordsSet,
+    calc: &CalcCtx<'_>,
+) -> Ask<MediaAnswer> {
     let MediaWordsSet {
         media,
         stream,
@@ -923,11 +921,12 @@ fn media_words_set(p: &mut Project, params: &MediaWordsSet, env: &dyn Env) -> Re
     if !(start.is_finite() && end.is_finite() && end > start) {
         return Err(Error::usage(
             "end must be after start, in seconds of the sound",
-        ));
+        )
+        .into());
     }
     let (start, end) = (*start, *end);
     let m = pool_item(p, *media)?;
-    let kept = env.transcripts(m, *stream)?;
+    let kept = calc.transcripts(m, *stream)??;
     let chosen = transcripts::chosen(&kept, transcripts::choice(m, *stream))
         .ok_or_else(|| Error::invalid(format!("{media} has no transcript")))?;
     let new = match (from, text, *back) {
@@ -948,7 +947,8 @@ fn media_words_set(p: &mut Project, params: &MediaWordsSet, env: &dyn Env) -> Re
             if typed.trim().is_empty() {
                 return Err(Error::usage(
                     "text is empty: to leave words out, use media.leave_out",
-                ));
+                )
+                .into());
             }
             let words = transcript::spoken(&chosen.speech).map_err(Error::invalid)?;
             let replaced: Vec<transcript::Word> = words
@@ -965,7 +965,7 @@ fn media_words_set(p: &mut Project, params: &MediaWordsSet, env: &dyn Env) -> Re
                 from: None,
             })
         }
-        _ => return Err(Error::usage("give one of from, text or back")),
+        _ => return Err(Error::usage("give one of from, text or back").into()),
     };
     let m = pool_item_mut(p, *media)?;
     let choice = transcripts::choice_mut(m, *stream);
@@ -982,7 +982,6 @@ fn media_words_set(p: &mut Project, params: &MediaWordsSet, env: &dyn Env) -> Re
 fn media_set(
     p: &mut Project,
     params: &MediaSet,
-    env: &dyn Env,
     calc: &CalcCtx<'_>,
     dry_run: bool,
 ) -> Ask<MediaAnswer> {
@@ -1065,7 +1064,7 @@ fn media_set(
     }
     if *download && !dry_run {
         for upscaler in lookup::ai_upscalers(p, &media.to_vec(), &set) {
-            env.ai_upscaler(upscaler, true)?;
+            calc.ai_upscaler(upscaler, true)??;
         }
     }
     if !set.is_empty() {
@@ -1218,9 +1217,9 @@ fn analyze_silence(
     p: &Project,
     sheet_id: &SheetId,
     params: &AnalyzeSilence,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(MediaAnswer, TrackNames)> {
+) -> Ask<(MediaAnswer, TrackNames)> {
     let AnalyzeSilence {
         media,
         clips,
@@ -1251,7 +1250,7 @@ fn analyze_silence(
         let ranges = silent_parts(
             p,
             sheet_id,
-            env,
+            calc,
             &target,
             &settings,
             speech.as_ref(),
@@ -1272,9 +1271,9 @@ fn analyze_scenes(
     p: &Project,
     sheet_id: &SheetId,
     params: &AnalyzeScenes,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(MediaAnswer, TrackNames)> {
+) -> Ask<(MediaAnswer, TrackNames)> {
     let AnalyzeScenes {
         media,
         clips,
@@ -1283,7 +1282,7 @@ fn analyze_scenes(
     let mut names = TrackNames::default();
     let mut out = Vec::new();
     for target in targets(p, sheet_id, *media, clips, playhead, Needs::Picture)? {
-        let cuts = scene_cuts(p, env, &target, *threshold)?
+        let cuts = scene_cuts(p, calc, &target, *threshold)?
             .into_iter()
             .map(|(f, score)| AnalyzedSceneCut {
                 frame: f,
@@ -1306,9 +1305,9 @@ fn analyze_black(
     p: &Project,
     sheet_id: &SheetId,
     params: &AnalyzeBlack,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(MediaAnswer, TrackNames)> {
+) -> Ask<(MediaAnswer, TrackNames)> {
     let AnalyzeBlack {
         media,
         clips,
@@ -1320,7 +1319,7 @@ fn analyze_black(
     let mut out = Vec::new();
     for target in targets(p, sheet_id, *media, clips, playhead, Needs::Picture)? {
         let m = target.media(p)?;
-        let stats = env.picture_stats(m)?;
+        let stats = calc.picture_stats(m)??;
         let ranges = analysis::joined(&target.spans(p)?, |span| {
             analysis::black_parts(span, &stats, *share, min)
         });
@@ -1339,9 +1338,9 @@ fn analyze_loudness(
     p: &Project,
     sheet_id: &SheetId,
     range: Option<&RangeSpec>,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<MediaAnswer> {
+) -> Ask<MediaAnswer> {
     let (a, b) = measured_range(p, sheet_id, playhead, range)?;
     let plan = vidcut_project::measure::PlanSpec::Flatten {
         sheet: *sheet_id,
@@ -1349,7 +1348,7 @@ fn analyze_loudness(
         to: b,
         hear_ducking: true,
     };
-    let l = env.loudness(p, &plan)?;
+    let l = calc.loudness(p, &plan)??;
     Ok(MediaAnswer::AnalyzeLoudness(AnalyzeLoudnessAnswer {
         integrated: finite(l.integrated),
         range: l.range,
@@ -1370,9 +1369,9 @@ fn analyze_ducking(
     track: &TrackRef,
     range: Option<&RangeSpec>,
     duck: Option<&vidcut_project::sound_sets::DuckSet>,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(MediaAnswer, TrackNames)> {
+) -> Ask<(MediaAnswer, TrackNames)> {
     let (a, b) = measured_range(p, sheet_id, playhead, range)?;
     let id = resolve_track(p, sheet_id, track)?;
     let tracks = p.tracks(sheet_id);
@@ -1386,7 +1385,7 @@ fn analyze_ducking(
             names.tracks.insert(src, place);
         }
     }
-    let g = env.ducking_graph(p, sheet_id, id, &d, (a, b))?;
+    let g = calc.ducking_graph(p, sheet_id, id, &d, (a, b))??;
     Ok((
         MediaAnswer::AnalyzeDucking(AnalyzeDuckingAnswer {
             track: id,
@@ -1417,7 +1416,6 @@ fn analyze_words(
     p: &Project,
     sheet_id: &SheetId,
     params: &AnalyzeWords,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
 ) -> Ask<(MediaAnswer, TrackNames)> {
@@ -1444,9 +1442,16 @@ fn analyze_words(
             let stream = match &target {
                 Target::Media(m) => match stream {
                     Some(s) => *s,
-                    None => (0..m.info.audio.len() as u32)
-                        .find(|s| env.transcripts(m, *s).is_ok_and(|k| !k.is_empty()))
-                        .unwrap_or(0),
+                    None => {
+                        let mut found = 0;
+                        for s in 0..m.info.audio.len() as u32 {
+                            if calc.transcripts(m, s)?.is_ok_and(|k| !k.is_empty()) {
+                                found = s;
+                                break;
+                            }
+                        }
+                        found
+                    }
                 },
                 Target::Clip(c) => c
                     .audio
@@ -1454,7 +1459,7 @@ fn analyze_words(
                     .map(|a| a.stream)
                     .ok_or_else(|| Error::invalid(format!("{} has no sound", c.id)))?,
             };
-            let kept = env.transcripts(m, stream)?;
+            let kept = calc.transcripts(m, stream)??;
             let chosen =
                 transcripts::chosen(&kept, transcripts::choice(m, stream)).ok_or_else(|| {
                     Error::invalid(format!(

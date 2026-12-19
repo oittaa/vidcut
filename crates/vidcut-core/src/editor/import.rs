@@ -1884,6 +1884,8 @@ pub fn project_from_otio_step(
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
+    let mut remove_transcripts = Vec::new();
+    let mut mask_puts = Vec::new();
     let calc = CalcCtx {
         settings,
         known,
@@ -1892,6 +1894,8 @@ pub fn project_from_otio_step(
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,
+        remove_transcripts: &mut remove_transcripts,
+        mask_puts: &mut mask_puts,
         step: 0,
     };
     match project_from_otio_ask(path, format, write, env, &calc) {

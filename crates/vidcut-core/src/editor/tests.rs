@@ -125,6 +125,8 @@ fn project_set_applies_plain_options() {
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
+    let mut remove_transcripts = Vec::new();
+    let mut mask_puts = Vec::new();
     let calc = CalcCtx {
         settings: &settings,
         known: &known,
@@ -133,6 +135,8 @@ fn project_set_applies_plain_options() {
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,
+        remove_transcripts: &mut remove_transcripts,
+        mask_puts: &mut mask_puts,
         step: 0,
     };
     assert!(project_set(&mut p, &set, &calc).is_ok());
@@ -197,6 +201,8 @@ fn project_set_changes_fps_of_a_timeline_that_uses_the_project_settings() {
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
+    let mut remove_transcripts = Vec::new();
+    let mut mask_puts = Vec::new();
     let calc = CalcCtx {
         settings: &settings,
         known: &known,
@@ -205,6 +211,8 @@ fn project_set_changes_fps_of_a_timeline_that_uses_the_project_settings() {
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,
+        remove_transcripts: &mut remove_transcripts,
+        mask_puts: &mut mask_puts,
         step: 0,
     };
     assert!(

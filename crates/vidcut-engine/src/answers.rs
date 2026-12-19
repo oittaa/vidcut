@@ -95,13 +95,16 @@ impl Edits for Answers {
     }
 
     fn transcript(&self, m: &Media, stream: u32) -> Option<std::sync::Arc<Speech>> {
-        let chosen = vidcut_core::transcripts::read(&AvEnv::new(), m, stream);
-        chosen.ok().flatten().map(|c| c.speech)
+        let kept = AvEnv::new().transcripts(m, stream).ok()?;
+        let chosen = vidcut_core::transcripts::read_from(&kept, m, stream)?;
+        Some(chosen.speech)
     }
 
     fn transcribed(&self, m: &Media, stream: u32, asked: &Asked) -> bool {
-        let made = vidcut_core::transcripts::made(&AvEnv::new(), m, stream, asked);
-        made.is_ok_and(|s| s.is_some())
+        let Ok(kept) = AvEnv::new().transcripts(m, stream) else {
+            return false;
+        };
+        vidcut_core::transcripts::made_from(&kept, m, stream, asked).is_some()
     }
 
     fn otio_file(&self, path: &Path) -> Result<OtioFile> {
