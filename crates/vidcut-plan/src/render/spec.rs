@@ -187,7 +187,7 @@ pub fn silent_parts_with(
         }
         SilentTarget::Clip(id) => {
             let c = p
-                .clip(sheet_id, id)
+                .any_clip(sheet_id, id)
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
             if c.audio.is_none() {
                 return Err(Error::invalid(format!(
