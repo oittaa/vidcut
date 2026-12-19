@@ -891,13 +891,15 @@ pub(crate) fn run_with(
         _ => {
             let store = open()?;
             let env = AvEnv::for_project(store.path());
-            if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
+            let unpacked = if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
                 let copy = store.load_project()?;
                 let mut check = envelope.clone();
                 check.request.check_and_normalize()?;
                 check.check_rev(copy.project().rev)?;
-                crate::env::unpack_otioz(&env, &check.request)?;
-            }
+                Some(crate::env::unpack_otioz_tracked(&env, &check.request)?)
+            } else {
+                None
+            };
             let mut prepared = false;
             if !envelope.dry_run
                 && matches!(
@@ -909,7 +911,7 @@ pub(crate) fn run_with(
                 work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
                 prepared = true;
             }
-            if uses_transcript_loop(&envelope.request) {
+            let resp = if uses_transcript_loop(&envelope.request) {
                 let env = match prepared {
                     true => env.heard_only(),
                     false => env,
@@ -985,7 +987,13 @@ pub(crate) fn run_with(
                         None,
                     )?
                 }
+            };
+            if let Some(u) = unpacked
+                && !resp.dry_run
+            {
+                u.commit();
             }
+            resp
         }
     };
     response.rev = response.rev.max(rev.get());

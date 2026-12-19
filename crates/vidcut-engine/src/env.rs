@@ -61,10 +61,44 @@ pub struct AvEnv {
     follows: bool,
 }
 
+#[derive(Debug, Default)]
+struct UnpackedInner {
+    files: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+    committed: bool,
+}
+
+impl Drop for UnpackedInner {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        for f in &self.files {
+            let _ = std::fs::remove_file(f);
+        }
+        for d in self.dirs.iter().rev() {
+            let _ = std::fs::remove_dir(d);
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Unpacked(Arc<Mutex<UnpackedInner>>);
+
+impl Unpacked {
+    pub(crate) fn commit(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .committed = true;
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Hand {
     Track(Arc<Tracked>),
     Flow(Arc<WindowFlow>),
+    Unpacked(Unpacked),
 }
 
 pub(crate) type Handed = Vec<(MeasureKey, Hand)>;
@@ -93,6 +127,14 @@ impl AvEnv {
 
     pub(crate) fn with_tracks(self, handed: Handed) -> Self {
         Self { handed, ..self }
+    }
+
+    pub(crate) fn commit_unpacked(&self) {
+        for (_, h) in &self.handed {
+            if let Hand::Unpacked(u) = h {
+                u.commit();
+            }
+        }
     }
 
     pub(crate) fn clear_transcript_cache(&self) {
@@ -214,7 +256,7 @@ impl AvEnv {
         let key = analysis_of(media, &key);
         let mut flows = (self.handed.iter()).filter_map(|(k, h)| match h {
             Hand::Flow(v) => Some((k, v)),
-            Hand::Track(_) => None,
+            Hand::Track(_) | Hand::Unpacked(_) => None,
         });
         if let Some((k, v)) = flows.next() {
             return match *k == key {
@@ -2193,6 +2235,104 @@ pub(crate) fn has_otioz_import(request: &vidcut_commands::Request) -> bool {
     }
 }
 
+pub(crate) fn unpacked_handed(u: Unpacked) -> Handed {
+    vec![(
+        (
+            PathBuf::new(),
+            Origin {
+                name: Arc::from("otioz"),
+                text: Arc::from(""),
+            },
+        ),
+        Hand::Unpacked(u),
+    )]
+}
+
+fn otioz_folders(request: &vidcut_commands::Request, out: &mut Vec<PathBuf>) {
+    use vidcut_commands::{ProjectCommand, Request, TimelineCommand};
+    match request {
+        Request::Timeline(TimelineCommand::TimelineImport(vidcut_commands::TimelineImport {
+            path: Some(path),
+            unpack,
+            ..
+        })) if vidcut_project::lookup::timelines::is_otioz(path) => {
+            let dir = unpack.clone().unwrap_or_else(|| path.with_extension(""));
+            if !out.contains(&dir) {
+                out.push(dir);
+            }
+        }
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            for cmd in commands {
+                otioz_folders(cmd, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn walk_tree(root: &Path) -> (HashSet<PathBuf>, Vec<PathBuf>) {
+    let mut files = HashSet::new();
+    let mut dirs = Vec::new();
+    if !root.exists() {
+        return (files, dirs);
+    }
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        dirs.push(dir.clone());
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            match p.symlink_metadata() {
+                Ok(m) if m.is_dir() => stack.push(p),
+                Ok(_) => {
+                    files.insert(p);
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    (files, dirs)
+}
+
+pub(crate) fn unpack_otioz_tracked(
+    env: &AvEnv,
+    request: &vidcut_commands::Request,
+) -> Result<Unpacked> {
+    let mut folders = Vec::new();
+    otioz_folders(request, &mut folders);
+    let mut before_files = HashSet::new();
+    let mut before_dirs = HashSet::new();
+    for f in &folders {
+        let (fs, ds) = walk_tree(f);
+        before_files.extend(fs);
+        before_dirs.extend(ds);
+    }
+    let res = unpack_otioz(env, request);
+    let mut created_files = Vec::new();
+    let mut created_dirs = Vec::new();
+    for f in &folders {
+        let (fs, ds) = walk_tree(f);
+        for p in fs {
+            if !before_files.contains(&p) {
+                created_files.push(p);
+            }
+        }
+        for d in ds {
+            if !before_dirs.contains(&d) {
+                created_dirs.push(d);
+            }
+        }
+    }
+    let unpacked = Unpacked(Arc::new(Mutex::new(UnpackedInner {
+        files: created_files,
+        dirs: created_dirs,
+        committed: false,
+    })));
+    res.map(|()| unpacked)
+}
+
 pub(crate) fn unpack_otioz(env: &AvEnv, request: &vidcut_commands::Request) -> Result<()> {
     use vidcut_commands::{ProjectCommand, Request, TimelineCommand};
     match request {
@@ -2294,13 +2434,17 @@ pub(crate) fn apply_sync(
                     }
                     return Ok(out.response);
                 }
-                return editor.commit_with(*out, env, || {
+                let res = editor.commit_with(*out, env, || {
                     if !dry_run {
                         apply_file_effects(env, &file_effects)
                     } else {
                         Ok(())
                     }
                 });
+                if res.is_ok() && !dry_run {
+                    env.commit_unpacked();
+                }
+                return res;
             }
         }
     }

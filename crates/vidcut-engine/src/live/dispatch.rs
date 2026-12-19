@@ -2355,17 +2355,23 @@ impl Live {
                 let copy = envelope.clone();
                 let measure = move || {
                     let env = AvEnv::for_project(&path);
-                    if crate::env::has_otioz_import(&copy.request) {
+                    let handed = if crate::env::has_otioz_import(&copy.request) {
                         let mut check = copy.clone();
                         check.request.check_and_normalize()?;
                         check.check_rev(project.rev)?;
-                        crate::env::unpack_otioz(&env, &check.request)?;
-                    }
+                        crate::env::unpacked_handed(crate::env::unpack_otioz_tracked(
+                            &env,
+                            &check.request,
+                        )?)
+                    } else {
+                        Vec::new()
+                    };
                     let settings = env.settings_for(&copy.request);
                     let editor = vidcut_core::Editor::new(project, Default::default());
                     crate::env::prepare_sync(&editor, &copy, &settings, &env, playhead)
+                        .map(|()| handed)
                 };
-                Step::Measure(plain(measure), Box::new(envelope), playhead)
+                Step::Measure(Box::new(measure), Box::new(envelope), playhead)
             }
             Request::Project(ProjectCommand::Apply { commands, .. })
                 if !envelope.dry_run && commands.iter().any(runs_long) =>
@@ -2378,12 +2384,17 @@ impl Live {
                 let copy = envelope.clone();
                 let measure = move || {
                     let env = AvEnv::for_project(&path);
-                    if crate::env::has_otioz_import(&copy.request) {
+                    let handed = if crate::env::has_otioz_import(&copy.request) {
                         let mut check = copy.clone();
                         check.request.check_and_normalize()?;
                         check.check_rev(project.rev)?;
-                        crate::env::unpack_otioz(&env, &check.request)?;
-                    }
+                        crate::env::unpacked_handed(crate::env::unpack_otioz_tracked(
+                            &env,
+                            &check.request,
+                        )?)
+                    } else {
+                        Vec::new()
+                    };
                     let settings = env.settings_for(&copy.request);
                     crate::env::prepare_sync(
                         &vidcut_core::Editor::new(project, Default::default()),
@@ -2392,8 +2403,9 @@ impl Live {
                         &env,
                         playhead,
                     )
+                    .map(|()| handed)
                 };
-                Step::Measure(plain(measure), Box::new(envelope), playhead)
+                Step::Measure(Box::new(measure), Box::new(envelope), playhead)
             }
             _ if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run => {
                 let Some(open) = &self.project else {
@@ -2408,9 +2420,11 @@ impl Live {
                     return Step::Now(Err(e));
                 }
                 let path = open.store.path().to_path_buf();
-                let unpack_bundle =
-                    move || crate::env::unpack_otioz(&AvEnv::for_project(&path), &check.request);
-                Step::Measure(plain(unpack_bundle), Box::new(envelope), None)
+                let unpack_bundle = move || {
+                    crate::env::unpack_otioz_tracked(&AvEnv::for_project(&path), &check.request)
+                        .map(crate::env::unpacked_handed)
+                };
+                Step::Measure(Box::new(unpack_bundle), Box::new(envelope), None)
             }
             Request::Project(ProjectCommand::Apply { commands, .. })
                 if commands.iter().any(uses_transcript_loop) =>
@@ -3271,6 +3285,9 @@ impl Live {
                             Ok(())
                         }
                     });
+                    if result.is_ok() && !dry_run {
+                        env.commit_unpacked();
+                    }
                     self.after_edit(&request, origin, &result, changed || refreshed);
                     return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                 }
