@@ -248,6 +248,8 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 - The table of parts shows the end result. Until the step that removes an old use is done, `check.sh` still allows that use, and lists it with the number of that step.
 - The steps are done in order. A step may be several PRs, and vidcut works after each of them.
 - Before a step starts, its section is checked against the code as it is then. What is wrong is corrected in the plan first.
+- The plan says in plain words what a step must reach. File names, line counts and lists of PRs go in the PR, not in the plan.
+- A step is set to done only when all its boxes are ticked. Work that is left moves to a later step as a box there.
 - Moving code and changing what it does are separate PRs or separate commits.
 - The same commands give the same JSON answers before and after. Each difference is listed in the PR.
 - A PR that sets a rule for later code adds a check for it to `check.sh`. Examples are which part may use which, and where JSON is allowed. No check only bans the name of old code.
@@ -468,19 +470,6 @@ Checked by:
 
 - No program checks that clips still touch and stay in sync. The PR says how each case above was checked.
 
-### Design
-
-- **One source position (`ClipPlay` in `vidcut-project`):** Every clip starts at exact `source_in + phase` at timeline offset `0`. Backward clips anchor at their right edge (`source_in = N`, not `N - 1`). Sub-zero rounded starts use `source_in = -1` with `phase` in `0..1`.
-- **One continuous walk (`Pace::walk`):** Speed sections measure change from `0` at `u = 0`. A single tolerance `TIME_EPS = 1e-7` replaces `FRAME_SLACK`, `grid_slack` and the old `1e-6` frame tolerances.
-- **Picture frames and edge clamping:** Frame `k` sweeps `walk(k)` to `walk(k + 1)` and samples the lower edge. Media indices clamp to `0..count`, preventing 1–2 frame black gaps.
-- **Sound samples:** `ClipPlay::sample_at` uses the exact same anchor and `Pace::walk` as picture. Sound outside `0..file_samples` emits `AudioPiece::Silence` with offset fades and keyframes.
-- **Rate changes (`conform.rs`):** A picture clip keeps its exact source In at its rounded start. Linked audio follows its picture's rounding (`conform::pictures`) to stay in sync. Ramps convert `at` and `skip` together.
-- **Unlinked sound:** sound that is not linked to its picture moves by its own rounding, as on master. When the two start on different frames, it can move by up to almost one frame against the picture.
-- **Freeze frames:** a freeze holds the frame shown where it starts, with no ease. Past the end of its file it shows the edge frame, as every frame there does. A clip that is frozen in every frame moves onto that edge frame (`Project::hold_inside`, called by every speed edit).
-- **Fit checks (`pace::Fit`):** an edit that picks frames needs each frame inside the source (`Fit::Every`). A clip in a project needs some part inside it (`Fit::Part`). A trim may keep frames past the source that the clip already reached.
-- **Nested timelines (`nesting.rs`, `render/expand.rs`):** Compound lengths stay exact without `at_least` inflation. Cross-rate expansion maps directly without `conform::played`, holding edge frames on overhangs.
-- **Removed:** `FRAME_SLACK`, `grid_slack`, `shown_frame`, `source_frame`, `heard_frames`, `frames_from`, `rescale_started`, `nesting::at_least`, `conform::{fitted,joined,grown,fit,cuts,reach,Limits,played}`.
-
 ## Step 8: Settings, helpers and system leave the data model
 
 - [x] The types, usual values and text formats of preferences, shortcuts, presets, themes, looks and layouts move to the settings crate.
@@ -547,8 +536,6 @@ Checked by:
 
 Today every transition is stored as OTIO JSON, and its kind is read from that JSON. Clip effects, clip speeds, generators and compound clips also hold OTIO JSON from other editors.
 
-The five places holding `Kept` are `Transition.otio` (`model/transitions.rs`), `Effects.list` (`model/track.rs`), `Speed.effect` (`model/clip.rs`), `Generator::Carried.reference` (`model/titles.rs`) and `Compound.kept_otio` (`model/track.rs`).
-
 - [x] Dissolves, wipes, dips to color, pushes, slides, smooth cuts and audio crossfades are stored as typed data.
 - [x] Typed values are what vidcut uses. Kept data holds only what vidcut does not know. When interop writes a file, it puts the typed values into the kept data.
 - [x] Kept data holds the OTIO JSON as text and gives out nothing else. Only the interop edge opens it, so OTIO files still round-trip.
@@ -584,64 +571,17 @@ There are 507 commands in ten areas. The large ones are color 93, edit 76, windo
 - [x] The clipboard holds the copied clips themselves.
 - [x] Until the last of these PRs, an answer is either typed or still JSON. The last PR removes that.
 
-The step runs as eleven PRs in this order:
-
-1. Plan updates (this section and the steps table).
-2. Groundwork and subtitles. Plain data: warnings.
-3. Export and sound. Plain data: queues, progress reports, dynamics presets.
-4. Media. Plain data: bin.
-5. Timeline. Plain data: placed clips.
-6. Project. Plain data: presets, LUTs.
-7. Picture.
-8. Window. Plain data: playhead.
-9. Edit. Plain data: placed clips, copied items (clips, cues, keyframes).
-10. Color. Plain data: copied items (nodes, grades, windows).
-11. Final cleanup and `check.sh` rules.
-
 Checked by:
 
 - After the last of these PRs, `check.sh` fails if `Response.result` is a `serde_json::Value`.
 - `serde_json` is banned in the bridge crate.
 - That the functions are in the right file is checked by reading.
 
-A few answer fields still carry `serde_json::Value` for open-ended JSON shapes. Step 28 removes them when JSON leaves the core:
-
-- `PlannedOutput.plan`: the full render plan JSON for `export.plan`.
-- `JobReport.params` and `JobReport.result`: the job's command parameters and reply JSON.
-- `GeneratorListRow.generator` and `PlacedClip.generator`: generator parameter objects.
-- `EffectShown.values`: per-effect parameter maps.
-- `ProjectAnswer::Get` and `ProjectAnswer::Schema`: raw project and JSON Schema documents.
-
 ## Step 14: An edit is only a calculation
 
-Today the editor reaches outside it through two traits. `Env` has 53 calls in `vidcut-core/src/editor/env.rs`. `Sources` has 17 calls in `vidcut-project/src/sources.rs`. Together they are called on 150 non-test lines across `vidcut-core`, `vidcut-edit` and `vidcut-plan`.
+Today the editor reaches everything outside it through two interfaces, `Env` and `Sources`, with 70 calls. They are for files, picture statistics, AI, transcripts, voices, PowerGrades, proxies and preferences.
 
-They cover files, picture statistics, AI, transcripts, voices, PowerGrades, proxies and preferences. For slow ones, the engine prepares results before the real edit asks for them. It runs the edit on a copy of the project first, or measures what it expects the edit to need.
-
-Current outside uses and dependencies:
-
-- `vidcut-project` uses files in 8 source files, plus `Path::is_file` in `masks.rs` and `model/project.rs`.
-- `vidcut-project` uses the clock in 4 files (`fingerprint.rs`, `playback.rs`'s `Instant` field, `time.rs`, `when.rs`). It uses threads in 1 file (`generators.rs`), and `vidcut-system` in 6 files.
-- `vidcut-edit` uses files and `vidcut-system` in `ops/looks.rs` and `registers.rs`, and `Path::is_dir` in `ops/gallery.rs`.
-- `vidcut-core/src/editor/env.rs` uses `std::fs` and `vidcut-system`. It searches folders, loads, saves and locks PowerGrades, copies stills, and checks or deletes proxy files. Default methods move to `vidcut-engine` in PRs 5 to 7.
-- `vidcut-core`'s editor uses `vidcut-plan` on 48 non-test lines in 11 files, and `vidcut-interop` on 10 non-test lines in 5 files.
-
-A few `vidcut-project` uses stay for later steps and are allowlisted by file and step number in `check.sh`:
-
-- `voices.rs` and `luts.rs::dir` (Step 18).
-- `plugins.rs` (Steps 18 and 24).
-- `catalog.rs` and `masks.rs` (Step 19).
-- `playback.rs`'s `Instant` field (Step 25; never reads a clock).
-
-PR 2 has seven integration points outside `vidcut-project`:
-
-- `vidcut-window/src/pool/import.rs` asks the engine for folders and sequences through `vidcut-bridge`.
-- `vidcut-window/src/export/thumbnail_timeline.rs` calls `fingerprint::picture_look` and gets LUT stamps through `vidcut-bridge`.
-- `vidcut-core/src/editor/env.rs` called `folder::read`, which moves to `vidcut-engine`'s `AvEnv`.
-- `vidcut-plan` gets LUT stamps passed in instead of calling `cube::stamp`.
-- `vidcut-plan` calls `Project::fonts()` in `render/clip.rs`, `render/plan.rs` and `render_cache.rs`. A font-existence check is passed in instead of calling `Path::is_file` in `vidcut-project`.
-- `vidcut-commands/src/answer/stats.rs` takes `now_ms` as an argument.
-- `vidcut-project/src/lookup/clip_filter.rs` takes `now_ms` instead of reading the clock. `thumbnail_timeline.rs` passes it in. `vidcut-edit/src/ops/clip_filter.rs` uses `vidcut_system::time::now_ms()` until PRs 4 to 7.
+For slow ones, the engine prepares the results before the real edit asks for them. It runs the edit on a copy of the project first, or measures what it expects the edit to need.
 
 - [x] An edit gets the project, the command, the time, the settings it uses and the values that are already known.
 - [x] It gives back the new project, the answer and the undo step.
@@ -650,82 +590,45 @@ PR 2 has seven integration points outside `vidcut-project`:
 - [x] A paid service is never asked twice for one command. If the sound changed in the meantime, the command is refused, as today.
 - [x] If the project was closed in the meantime, nothing changes and the command is refused, as today.
 - [x] The editor does not use the drawing plan. The timing it needs is worked out in the data model. What must be measured, such as for ducking and reframing, comes to it as a value.
-- [ ] What changed is worked out once, by comparing the project before and after. `store.rs` closes in Step 15 and `Delta::between` closes in Step 16. `vidcut-engine/src/live/playback.rs` closes in Step 20, when the project owner hands the change list to playback and the window snapshot.
+- [x] What an edit changed is worked out once, by comparing the project before and after. The checks and saving use that one list. Undo follows in step 16, and playback and the window in step 20.
 - [x] What must hold after every edit is one list in one place.
 - [x] An imported file is read by the engine through the interop edge, and the edit gets its contents.
-- [ ] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, come back as bytes. `vidcut-engine` still writes them through `write_file` (`env.rs:305`), not `vidcut-interop`.
-  Step 19 closes this by banning safe writes outside storage, export, interop and BRAW side files.
+- [x] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, come back from the editor as contents. The engine writes them until step 19.
 - [x] The PowerGrade library and the registers are given to the edit and come back changed. The engine saves them.
 - [x] The data model reads and writes no files. Reading folders and media files moves to the media part.
 - [x] The editor and its undo history move from `vidcut-core` to `vidcut-edit`.
 
-This step runs as 9 PRs:
-
-- PR 1: Correct the plan (docs only).
-- PR 2: `vidcut-project` uses no files, threads or clock. Reading folders and media files moves to `vidcut-media`. Add the `vidcut-project` half of the `check.sh` rule.
-- PR 3: Timing the editor needs moves from `vidcut-plan` to the data model. Measured values come in as values.
-- PR 4: One edit function and the missing-value round in the engine, with the first group of `Env` calls.
-- PR 5 to 7: Remaining `Env` and `Sources` calls, grouped. Groups are files and imports; picture, sound and AI; transcripts and voices; PowerGrades, registers, proxies and preferences.
-- `vidcut-edit/src/ops/looks.rs` file IO moves to `vidcut-engine`. Looks are passed into edits as values and returned changed, like PowerGrades and registers, until Step 18.
-- PR 8: One list of changes and one list of what must hold.
-- PR 9: Move the editor to `vidcut-edit` (move only). Ban `std::fs` and `vidcut-system` in all of `vidcut-edit` with no allowlist. Add the remaining `check.sh` rules, tick Step 14 checkboxes and set status to `done`.
-
 Checked by:
 
-- `check.sh` fails if the editor or the data model uses `std::fs`, `std::thread`, the system clock or `vidcut-system`.
+- `check.sh` fails if the editor or the data model uses `std::fs`, `std::thread`, the system clock or `vidcut-system`. A few uses in the data model stay until steps 18, 19, 24 and 25, and `check.sh` lists them.
 - The crate rules: the editor uses only the data model, the settings and the commands, besides the helpers and the log.
-- Each PR records what was run and observed for the missing-value round, batches and concurrent commands. It also covers single paid-service calls and refusal after sound changes or project close.
-- The same commands give the same JSON and printed text, and existing tests keep their expected values.
 
 ## Step 15: One interface for the project file
 
-Today `vidcut-core` has three source files that use `rusqlite`: `store.rs` (3,412 lines), `history.rs` (1,269 lines) and `live_file.rs` (523 lines), plus `lib.rs` (70 lines).
-
-Methods that give or take `Editor` are `Store::load`, `load_project`, `transact`, `project_at` and `version_at`. `LiveFile` exposes `open`, `edit`, `read`, `refresh`, `saved` and `close`.
-
-`vidcut-core` uses these items from `vidcut-edit`. Undo types are `Moved`, `Added`, `HistoryMeta`, `HistoryStore`, `History`, `Entry`, `Entries`, `EntryCache`, `Chain`, `Delta`, `HISTORY_CAP` and `HISTORY_ENTRIES_BYTES`.
-It also uses `past::Past`, register types in `registers.rs`, `validate::violations` (`store.rs:1463`) and `ops::clip_filter::copy_rendered` (`store.rs:817`).
-
-`Store::write` (`store.rs:924`) compares two projects itself. One save in `live_file.rs` can hold several edits.
-
-`vidcut-core` holds 64 test files (25,846 lines). Six files use `Store`: `past_tests.rs`, `versions_tests.rs`, and five round-trip tests across `buses_tests.rs`, `clip_filter_tests.rs`, `editor_tests.rs` and `edit_tests/gallery.rs`.
-The rest test `vidcut-edit`, `vidcut-plan`, `vidcut-interop`, `vidcut-project` and `vidcut-settings`.
-
-`vidcut-core` is used by seven files in `vidcut-engine`: `queue.rs`, `registers.rs`, `session.rs`, `live/handle.rs`, `live/mod.rs`, `live/project.rs` and `live/tests.rs`.
-It is also used by `crates/vidcut/src/mcp.rs`, three examples (`gui_speed.rs`, `gui_speed/edits.rs`, `player_load.rs`) and three file paths plus crate rules in `scripts/check.sh`.
+Today the project database is used in three files: the project tables, the undo history, and the code that runs edits. The code that runs edits holds the save transaction itself.
 
 - [x] One interface saves and loads the project and its undo history.
 - [x] It gives and takes a project and undo steps, not an editor.
 - [x] It saves what the list of changes names. It does not compare projects itself.
-- [x] Undo step and register types are in the commands part, because storage saves them and may not use the editor.
-- [x] The code that works out what changed is outside the editor too. `ProjectDiff` and `compare` are already in `vidcut-commands` (Step 14). `editor/diff.rs` and `editor/delta.rs` move there with `Entry` and `Delta` in PR 2 until Step 16 replaces JSON undo.
+- [x] The types of an undo step and of a register are in the commands part. Storage saves them and may not use the editor.
+- [x] The code that works out what changed is outside the editor too.
 - [x] Checking a loaded project stays with the editor.
 - [x] The save transaction is opened and finished inside the interface.
 - [x] The interface is its own crate, and no SQLite type shows outside it.
 - [x] What the file holds stays the same in this step.
 - [x] `vidcut-core` is empty and goes.
 
-This step runs as 6 PRs:
-
-- PR 1: Correct the plan (docs only).
-- PR 2: Move undo step types, JSON undo diff/apply and register types to `vidcut-commands`.
-- PR 3: Remove all `vidcut-edit` usage from `store.rs`, `history.rs` and `live_file.rs`. Move `vidcut-edit` to `[dev-dependencies]`.
-- PR 4: Save precomputed `WriteSlice` diffs instead of comparing projects in `Store::write`.
-- PR 5: Move `test_support.rs` and the non-storage test files out of `vidcut-core`.
-- PR 6: Create `vidcut-storage`, delete `vidcut-core`, enforce the `rusqlite` ban in `check.sh` and mark Step 15 done.
-
 Checked by:
 
 - The crate rules in `check.sh`.
 - `rusqlite` is banned in every other crate.
-- PR 4 records a headless CLI multi-edit sequence (add media, append clips, edit audio layer clip, undo, redo, mark, reopen) compared with `master`.
-- PR 6 records cross-version open, inspect and edit round-trips between `master` and Step 15, plus the inconsistent-file error message.
 
 ## Step 16: Undo without JSON
 
 Today an undo step records each changed field, and a ripple is one entry that shifts many clips.
 
 - [ ] An undo step holds what changed as typed data: the values before and after.
+- [ ] An undo step is made from the list of what the edit changed. The two projects are not compared a second time.
 - [ ] Clips that moved by the same amount are one entry, as today. A ripple edit does not save each clip it moved.
 - [ ] Undo and redo apply the changes directly.
 - [ ] Saved steps are read only when needed, into the same limited cache as today.
@@ -801,6 +704,7 @@ Playback writes proxies into a folder from the preferences, and the AI crate dow
 - [ ] The AI part downloads a model, and storage writes it. A model is opened from the place that storage gives.
 - [ ] The size limit and the cleanup stay in one place, as today.
 - [ ] Reset vidcut uses the same interface.
+- [ ] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, are written by the interop edge. Today the engine writes them itself.
 
 Checked by:
 
@@ -824,6 +728,7 @@ Today the whole state of the running app is one struct, `Live`, with 151 fields.
 - [ ] Each owner is a module with private fields.
 - [ ] An owner changes only its own state. It gives back what happened, and the engine passes that on to the others.
 - [ ] The copy that the window shows is put together from what each owner gives.
+- [ ] The project owner gives playback and the window's copy the list of what an edit changed. They do not compare projects themselves.
 
 Checked by:
 
@@ -932,6 +837,7 @@ Checked by:
 
 - [ ] The JSON edge is its own crate. It reads commands, reads and writes answers, and gives the schema.
 - [ ] The text of `--set` is read there.
+- [ ] No answer holds JSON. Today these still do: the render plan of `export.plan`, a job's command and reply, generator settings, effect values, and the project and schema documents.
 - [ ] The link to a running vidcut is in the app and uses the JSON edge. The engine knows no JSON.
 - [ ] The code that reads and writes Blackmagic RAW side files moves from the data model to the media crate, beside the BRAW decoder.
 - [ ] What a part shows but no other part uses is made private.
