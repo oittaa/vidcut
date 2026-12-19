@@ -563,25 +563,25 @@ pub(super) fn adopt_size(p: &mut Project, v: &VideoInfo) {
 }
 
 pub(super) fn ready_retimes(
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     p: &Project,
     sheet_id: &SheetId,
     ids: &[ClipId],
-) -> Result<()> {
+) -> Ask<()> {
     for r in ops::ai_retimes(p, sheet_id, ids) {
-        env.interpolator(r, true)?;
+        calc.interpolator(r, true)??;
     }
     Ok(())
 }
 
 pub(super) fn ready_smooth(
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     kind: &vidcut_project::model::PictureTransition,
-) -> Result<()> {
+) -> Ask<()> {
     if let vidcut_project::model::PictureTransition::SmoothCut { process, .. } = kind
         && process.retime().ai()
     {
-        env.interpolator(process.retime(), true)?;
+        calc.interpolator(process.retime(), true)??;
     }
     Ok(())
 }

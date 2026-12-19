@@ -68,7 +68,7 @@ pub(super) fn try_edit(
     sheet_id: &SheetId,
     pg: &mut PowerGrades,
     request: &Request,
-    env: &dyn Env,
+    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -95,25 +95,21 @@ pub(super) fn try_edit(
             at,
             tool,
         } => {
-            return Some(
-                grade_auto_color(
-                    p,
-                    sheet_id,
-                    request,
-                    target,
-                    (*node, at.as_ref(), *tool),
-                    env,
-                    settings,
-                    playhead,
-                )
-                .map_err(Missing::from),
-            );
+            return Some(grade_auto_color(
+                p,
+                sheet_id,
+                request,
+                target,
+                (*node, at.as_ref(), *tool),
+                calc,
+                settings,
+                playhead,
+            ));
         }
         ColorCommand::GradeQualifierPick(params) => {
-            return Some(
-                grade_qualifier_pick(p, sheet_id, request, params, env, playhead)
-                    .map_err(Missing::from),
-            );
+            return Some(grade_qualifier_pick(
+                p, sheet_id, request, params, calc, playhead,
+            ));
         }
         ColorCommand::GradeAdd(params) => {
             return Some(grade_add(p, sheet_id, params, playhead).map_err(Missing::from));
@@ -130,18 +126,15 @@ pub(super) fn try_edit(
             at,
             change,
         } => {
-            return Some(
-                grade_effect_set(
-                    p,
-                    sheet_id,
-                    target,
-                    *node,
-                    (at.as_ref(), playhead),
-                    change,
-                    env,
-                )
-                .map_err(Missing::from),
-            );
+            return Some(grade_effect_set(
+                p,
+                sheet_id,
+                target,
+                *node,
+                (at.as_ref(), playhead),
+                change,
+                calc,
+            ));
         }
         ColorCommand::GradeEffectKey {
             target,
@@ -425,7 +418,9 @@ pub(super) fn try_edit(
             frames,
         } => grade_window_track_clear(p, sheet_id, target, (*node, *window), *frames, playhead),
         ColorCommand::GradeWindowTrackRun(_) => {
-            grade_window_track_run(p, sheet_id, request, env, playhead, dry_run)
+            return Some(grade_window_track_run(
+                p, sheet_id, request, calc, playhead, dry_run,
+            ));
         }
         ColorCommand::GradeWindowConvert {
             target,
@@ -433,22 +428,32 @@ pub(super) fn try_edit(
             window,
         } => grade_window_convert(p, sheet_id, target, (*node, *window), playhead),
         ColorCommand::GradeMaskClick(_) => {
-            grade_mask_click(p, sheet_id, request, env, playhead, dry_run)
+            return Some(grade_mask_click(
+                p, sheet_id, request, calc, playhead, dry_run,
+            ));
         }
         ColorCommand::GradeMaskPaint(_) => {
-            grade_mask_paint(p, sheet_id, request, env, playhead, dry_run)
+            return Some(grade_mask_paint(
+                p, sheet_id, request, calc, playhead, dry_run,
+            ));
         }
         ColorCommand::GradeMaskSet { .. } => {
-            grade_mask_set(p, sheet_id, request, env, playhead, dry_run)
+            return Some(grade_mask_set(
+                p, sheet_id, request, calc, playhead, dry_run,
+            ));
         }
         ColorCommand::GradeMaskClear(_) => {
-            grade_mask_clear(p, sheet_id, request, env, playhead, dry_run)
+            return Some(grade_mask_clear(
+                p, sheet_id, request, calc, playhead, dry_run,
+            ));
         }
         ColorCommand::GradeMaskTrack { .. } => {
-            grade_mask_track(p, sheet_id, request, env, playhead, dry_run)
+            return Some(grade_mask_track(
+                p, sheet_id, request, calc, playhead, dry_run,
+            ));
         }
         ColorCommand::GradeMaskRetrack { download } => {
-            grade_mask_retrack(p, sheet_id, *download, env, dry_run)
+            return Some(grade_mask_retrack(p, sheet_id, *download, calc, dry_run));
         }
         ColorCommand::GradeWindowPaste(params) => grade_window_paste(p, sheet_id, params, playhead),
         ColorCommand::GradeGet { .. }
@@ -714,10 +719,10 @@ fn grade_auto_color(
     request: &Request,
     target: &vidcut_commands::GradeGroupTarget,
     opts: (Option<u32>, Option<&TimeSpec>, bool),
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     settings: &EditSettings,
     playhead: Option<i64>,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
     let (node, at, tool) = opts;
     let of = target_of(p, sheet_id, target, playhead)?;
     let n = node.unwrap_or(1);
@@ -730,7 +735,7 @@ fn grade_auto_color(
         sheet_id,
         &of,
         (n, at),
-        env.auto_balance(p, &plan, legacy)?,
+        calc.auto_balance(p, &plan, legacy)??,
     )?;
     Ok(ColorAnswer::GradeAutoColor)
 }
@@ -740,28 +745,28 @@ fn grade_qualifier_pick(
     sheet_id: &SheetId,
     request: &Request,
     params: &GradeQualifierPick,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
     let mut pts = Vec::new();
     if let Some(p0) = params.place {
         pts.push(p0);
     }
     pts.extend_from_slice(&params.places);
     if pts.is_empty() {
-        return Err(Error::usage("give `place` or `places`"));
+        return Err(Error::usage("give `place` or `places`").into());
     }
     if !pts
         .iter()
         .all(|pt| pt.iter().all(|v| (0.0..=1.0).contains(v)))
     {
-        return Err(Error::usage("`place` is from 0 to 1 across and down"));
+        return Err(Error::usage("`place` is from 0 to 1 across and down").into());
     }
     let of = target_of(p, sheet_id, &params.target, playhead)?;
     let n = params.node.unwrap_or(1);
     let at = time_or_playhead(p, sheet_id, params.at.as_ref(), playhead)?;
     let plan = pick_plan(p, sheet_id, &of, n, at)?;
-    let colors = env.picked_colors(p, &plan, &pts)?;
+    let colors = calc.picked_colors(p, &plan, &pts)??;
     let _ = request;
     ops::grade::qualifier_pick(p, sheet_id, &of, (n, at), params.op, pts, &colors)?;
     Ok(ColorAnswer::GradeQualifierPick)
@@ -810,11 +815,11 @@ fn grade_effect_set(
     node: Option<u32>,
     (at, playhead): (Option<&TimeSpec>, Option<i64>),
     change: &vidcut_commands::EffectChange,
-    env: &dyn Env,
-) -> Result<ColorAnswer> {
+    calc: &CalcCtx<'_>,
+) -> Ask<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     let at = time_or_playhead(p, sheet_id, at, playhead)?;
-    let timeline = env.timeline_colors(p, sheet_id);
+    let timeline = calc.timeline_colors(p, sheet_id)?;
     ops::grade::effect_set(p, sheet_id, &of, node.unwrap_or(1), change, at, timeline)?;
     Ok(ColorAnswer::GradeEffectSet)
 }
@@ -2057,17 +2062,17 @@ fn grade_window_track_run(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
     match dry_run {
         true => {
             window_run(p, sheet_id, request, playhead)?;
             Ok(ColorAnswer::GradeWindowTrackRun(None))
         }
         false => Ok(ColorAnswer::GradeWindowTrackRun(Some(window_tracked(
-            p, sheet_id, request, env, playhead,
+            p, sheet_id, request, calc, playhead,
         )?))),
     }
 }
@@ -2113,14 +2118,14 @@ fn run_mask_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
     let edit = mask_edit(p, sheet_id, request, playhead)?;
     if !dry_run {
         for need in &edit.needs {
-            mask_made(p, env, need)?;
+            mask_made_calc(p, calc, need)?;
         }
     }
     ops::grade_masks::put(p, sheet_id, &edit.of, edit.n, edit.mask)?;
@@ -2131,61 +2136,61 @@ fn grade_mask_click(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
-    run_mask_edit(p, sheet_id, request, env, playhead, dry_run)
+) -> Ask<ColorAnswer> {
+    run_mask_edit(p, sheet_id, request, calc, playhead, dry_run)
 }
 
 fn grade_mask_paint(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
-    run_mask_edit(p, sheet_id, request, env, playhead, dry_run)
+) -> Ask<ColorAnswer> {
+    run_mask_edit(p, sheet_id, request, calc, playhead, dry_run)
 }
 
 fn grade_mask_set(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
-    run_mask_edit(p, sheet_id, request, env, playhead, dry_run)
+) -> Ask<ColorAnswer> {
+    run_mask_edit(p, sheet_id, request, calc, playhead, dry_run)
 }
 
 fn grade_mask_clear(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
-    run_mask_edit(p, sheet_id, request, env, playhead, dry_run)
+) -> Ask<ColorAnswer> {
+    run_mask_edit(p, sheet_id, request, calc, playhead, dry_run)
 }
 
 fn grade_mask_track(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
     let edit = mask_track(p, sheet_id, request, playhead)?;
     if !dry_run {
         for need in &edit.needs {
-            mask_made(p, env, need)?;
+            mask_made_calc(p, calc, need)?;
         }
         if let Some(need) = &edit.need {
-            mask_tracked(p, env, need)?;
+            mask_tracked_calc(p, calc, need)?;
         }
     }
     ops::grade_masks::put(p, sheet_id, &edit.of, edit.n, edit.mask)?;
@@ -2196,14 +2201,14 @@ fn grade_mask_retrack(
     p: &mut Project,
     sheet_id: &SheetId,
     download: bool,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
     let mut after = p.clone();
     let (frames, needs) = mask_retrack(&mut after, sheet_id, download)?;
     if !dry_run {
         for need in &needs {
-            mask_tracked(p, env, need)?;
+            mask_tracked_calc(p, calc, need)?;
         }
     }
     *p = after;

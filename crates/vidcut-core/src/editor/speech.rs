@@ -173,7 +173,7 @@ pub(super) struct Placed {
 pub(super) fn clip_speech(
     p: &Project,
     sheet_id: &SheetId,
-    env: &dyn Env,
+    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     (a, b): (i64, i64),
     heard: &[TrackId],
@@ -228,13 +228,14 @@ pub(super) fn clip_speech(
             files.push((m, stream));
         }
     }
-    let mut kept: Vec<Option<Arc<Speech>>> = files
-        .iter()
-        .map(|(m, s)| match use_kept {
-            Reuse::Any => Ok(transcripts::read(env, m, *s)?.map(|c| c.speech)),
-            _ => transcripts::made(env, m, *s, asked),
-        })
-        .collect::<Result<_>>()?;
+    let mut kept: Vec<Option<Arc<Speech>>> = Vec::with_capacity(files.len());
+    for (m, s) in &files {
+        let list = calc.transcripts(m, *s)??;
+        kept.push(match use_kept {
+            Reuse::Any => transcripts::read_from(&list, m, *s).map(|c| c.speech),
+            _ => transcripts::made_from(&list, m, *s, asked),
+        });
+    }
     if use_kept == Reuse::Any
         && let Some(i) = kept.iter().position(Option::is_none)
         && !(asked.model_file.is_none() && asked.model.times_words())
@@ -299,7 +300,7 @@ pub(super) fn clip_speech(
             .zip(&kept)
             .filter_map(|((m, s), sp)| sp.as_ref().map(|sp| (m.id, *s, sp.clone())))
             .collect();
-        match match_project_voices(p, sp, env, &opts, &fresh, Some(calc)) {
+        match match_project_voices(p, sp, calc, &opts, &fresh) {
             Ok(_) => {}
             Err(Missing::Need(n)) => return Err(Missing::Need(n)),
             Err(Missing::Err(e)) => speech
@@ -471,10 +472,10 @@ pub(super) const QUIET_REACH: f64 = 0.12;
 pub(super) fn quiet_edges(
     p: &Project,
     sheet_id: &SheetId,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     spans: &[(i64, i64)],
-) -> Result<Vec<(i64, i64)>> {
-    env.quiet_edges(p, sheet_id, spans, QUIET_REACH)
+) -> Ask<Vec<(i64, i64)>> {
+    Ok(calc.quiet_edges(p, sheet_id, spans, QUIET_REACH)??)
 }
 
 pub(super) fn filler_language(asked: &Option<String>, speech: &Speech) -> Option<String> {
@@ -860,17 +861,17 @@ pub(super) fn given_parts(
 pub(super) fn silent_parts(
     p: &Project,
     sheet_id: &SheetId,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     target: &Target<'_>,
     settings: &SilenceSettings,
     speech: Option<&SpeechSettings>,
     download: bool,
-) -> Result<Vec<(i64, i64)>> {
+) -> Ask<Vec<(i64, i64)>> {
     let target = match target {
         Target::Media(m) => SilentTarget::Media(m.id),
         Target::Clip(c) => SilentTarget::Clip(c.id),
     };
-    env.silent_parts(p, sheet_id, target, settings, speech, download)
+    Ok(calc.silent_parts(p, sheet_id, target, settings, speech, download)??)
 }
 
 pub(super) fn time_words(
@@ -914,8 +915,9 @@ pub(super) fn time_from_kept(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     id: CueId,
-) -> Result<()> {
+) -> Ask<()> {
     let Some((ti, ci)) = p.find_cue(sheet_id, id) else {
         return Ok(());
     };
@@ -925,39 +927,20 @@ pub(super) fn time_from_kept(
     };
     let heard = heard_tracks(p, sheet_id, None)?;
     let asked = parakeet_asked(None, false, None, None);
-    let known = KnownValues::default();
-    let mut used = Vec::new();
-    let mut file_writes = Vec::new();
-    let mut render_stills = Vec::new();
-    let mut import_stills = Vec::new();
-    let mut copy_stills = Vec::new();
-    let mut export_stills = Vec::new();
-    let mut write_sidecars = Vec::new();
-    let settings = EditSettings::default();
-    let mut calc = CalcCtx {
-        settings: &settings,
-        known: &known,
-        used: &mut used,
-        file_writes: &mut file_writes,
-        render_stills: &mut render_stills,
-        import_stills: &mut import_stills,
-        copy_stills: &mut copy_stills,
-        export_stills: &mut export_stills,
-        write_sidecars: &mut write_sidecars,
-        step: 0,
-    };
-    let Ok((speech, _, _)) = clip_speech(
+    let speech = match clip_speech(
         p,
         sheet_id,
         env,
-        &mut calc,
+        calc,
         (a, b),
         &heard,
         &asked,
         Reuse::Made,
         None,
-    ) else {
-        return Ok(());
+    ) {
+        Ok((speech, _, _)) => speech,
+        Err(Missing::Need(n)) => return Err(Missing::Need(n)),
+        Err(Missing::Err(_)) => return Ok(()),
     };
     if !speech.said.is_empty() {
         time_words(p, sheet_id, ti, &[ci], &speech.said, a);
@@ -967,10 +950,10 @@ pub(super) fn time_from_kept(
 
 pub(super) fn scene_cuts(
     p: &Project,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     target: &Target<'_>,
     threshold: f64,
-) -> Result<Vec<(i64, f32)>> {
+) -> Ask<Vec<(i64, f32)>> {
     let m = target.media(p)?;
     if m.info.video.is_none() || matches!(target, Target::Clip(c) if !c.video) {
         return Err(Error::invalid(format!(
@@ -979,9 +962,10 @@ pub(super) fn scene_cuts(
                 Target::Media(m) => &m.id as &dyn std::fmt::Display,
                 Target::Clip(c) => &c.id,
             }
-        )));
+        ))
+        .into());
     }
-    let stats = env.picture_stats(m)?;
+    let stats = calc.picture_stats(m)??;
     Ok((target.spans(p)?.iter())
         .flat_map(|span| analysis::scene_cuts(span, &stats, threshold))
         .collect())
@@ -997,7 +981,6 @@ pub(super) struct MediaTranscribeParams<'a> {
 pub(super) fn run_media_transcribe(
     p: &Project,
     speakers_out: Option<&mut vidcut_project::model::Speakers>,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     params: &MediaTranscribeParams<'_>,
 ) -> Ask<MediaTranscribeAnswer> {
@@ -1033,13 +1016,15 @@ pub(super) fn run_media_transcribe(
         }
         files.push(m);
     }
-    let mut heard: Vec<Option<Arc<Speech>>> = files
-        .iter()
-        .map(|m| match params.again {
-            true => Ok(None),
-            false => transcripts::made(env, m, params.stream, asked),
-        })
-        .collect::<Result<_>>()?;
+    let mut heard: Vec<Option<Arc<Speech>>> = Vec::with_capacity(files.len());
+    for m in &files {
+        if params.again {
+            heard.push(None);
+        } else {
+            let list = calc.transcripts(m, params.stream)??;
+            heard.push(transcripts::made_from(&list, m, params.stream, asked));
+        }
+    }
     if asked.model.paid() && asked.speakers && heard.iter().any(Option::is_none) {
         heard.iter_mut().for_each(|h| *h = None);
     }
@@ -1115,7 +1100,7 @@ pub(super) fn run_media_transcribe(
             .zip(&heard)
             .filter_map(|(m, sp)| sp.as_ref().map(|sp| (m.id, params.stream, sp.clone())))
             .collect();
-        match match_project_voices(p, sp, env, &opts, &fresh, Some(calc)) {
+        match match_project_voices(p, sp, calc, &opts, &fresh) {
             Ok((report, _)) => {
                 matched_known = Some(report.known);
                 matched_clips = Some(report.matched);
@@ -1144,12 +1129,12 @@ pub(super) struct MatchOptions<'a> {
 
 pub(super) fn signatures_of_speech(
     p: &Project,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     m: &Media,
     stream: u32,
-    speech: &Speech,
+    speech: &Arc<Speech>,
     download: bool,
-) -> Result<std::collections::BTreeMap<u32, vidcut_project::voices::Signature>> {
+) -> Ask<std::collections::BTreeMap<u32, vidcut_project::voices::Signature>> {
     if !speech.signatures.is_empty()
         && speech
             .signatures
@@ -1159,16 +1144,15 @@ pub(super) fn signatures_of_speech(
         return Ok(speech.signatures.clone());
     }
     let plan = media_sound_plan(p, m, stream, 1)?;
-    env.voice_signatures(p, m, stream, &plan, speech, download)
+    Ok(calc.voice_signatures(p, m, stream, &plan, speech, download)??)
 }
 
 pub(super) fn match_project_voices(
     p: &Project,
     speakers: &mut vidcut_project::model::Speakers,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     opts: &MatchOptions<'_>,
     fresh: &[(MediaId, u32, Arc<Speech>)],
-    calc: Option<&CalcCtx<'_>>,
 ) -> Ask<(vidcut_project::voices::MatchReport, usize)> {
     let mut clips: Vec<vidcut_project::voices::ClipVoice> = Vec::new();
     for m in &p.media {
@@ -1179,10 +1163,13 @@ pub(super) fn match_project_voices(
                 .map(|(_, _, sp)| sp.clone())
             {
                 Some(sp) => sp,
-                None => match transcripts::read(env, m, a.index)? {
-                    Some(chosen) => chosen.speech,
-                    None => continue,
-                },
+                None => {
+                    let list = calc.transcripts(m, a.index)??;
+                    match transcripts::read_from(&list, m, a.index) {
+                        Some(chosen) => chosen.speech,
+                        None => continue,
+                    }
+                }
             };
             let Some(run) = &speech.speakers else {
                 continue;
@@ -1197,12 +1184,7 @@ pub(super) fn match_project_voices(
                 speech.signatures.clone()
             } else if need_compute {
                 let plan = media_sound_plan(p, m, a.index, 1)?;
-                match calc {
-                    Some(calc) => {
-                        calc.voice_signatures(p, m, a.index, &plan, &speech, opts.download)??
-                    }
-                    None => env.voice_signatures(p, m, a.index, &plan, &speech, opts.download)?,
-                }
+                calc.voice_signatures(p, m, a.index, &plan, &speech, opts.download)??
             } else {
                 continue;
             };
@@ -1219,7 +1201,7 @@ pub(super) fn match_project_voices(
     }
     let signed = clips.len();
     let library = if opts.known {
-        env.known_voices()?
+        calc.known_voices()??
     } else {
         Default::default()
     };

@@ -59,7 +59,6 @@ pub mod sequence;
 pub mod shared;
 pub mod slate;
 pub mod sound_sets;
-pub mod sources;
 pub mod speakers;
 pub mod speech;
 pub mod stabilize;

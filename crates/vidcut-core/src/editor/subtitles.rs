@@ -67,9 +67,7 @@ pub(super) fn try_edit(
         SubtitlesCommand::SubtitlesAdd(params) => {
             add(p, sheet_id, params, playhead).map_err(Missing::from)
         }
-        SubtitlesCommand::SubtitlesSet(params) => {
-            set(p, sheet_id, params, env, playhead).map_err(Missing::from)
-        }
+        SubtitlesCommand::SubtitlesSet(params) => set(p, sheet_id, params, env, calc, playhead),
         SubtitlesCommand::SubtitlesSetWord { cue, word, style } => {
             set_word(p, sheet_id, cue, *word, style, playhead).map_err(Missing::from)
         }
@@ -244,8 +242,9 @@ fn set(
     sheet_id: &SheetId,
     params: &SubtitlesSet,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(SubtitlesAnswer, TrackNames)> {
+) -> Ask<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesSet {
         cue,
         text,
@@ -277,7 +276,7 @@ fn set(
         words.clone(),
     )?;
     if how == ops::subtitles::Words::Spread {
-        time_from_kept(p, sheet_id, env, id)?;
+        time_from_kept(p, sheet_id, env, calc, id)?;
     }
     ops::subtitles::set_who(p, sheet_id, id, speaker.as_deref(), color.as_deref())?;
     if let Some(style) = style {
@@ -597,7 +596,7 @@ fn transcribe(
                         .map(|n| vidcut_project::speakers::heard_person(run, n))
                         .collect();
                     if !s.signatures.is_empty()
-                        && let Ok(lib) = env.known_voices()
+                        && let Ok(lib) = calc.known_voices()?
                     {
                         let known: Vec<_> = lib
                             .voices

@@ -54,6 +54,7 @@ pub(crate) struct Job {
 
 pub(crate) struct InFlight {
     pub(super) job: Option<Job>,
+    pub(super) origin: Origin,
     pub(super) envelope: Envelope,
     pub(super) now_ms: u64,
     pub(super) project: Option<(PathBuf, u64)>,

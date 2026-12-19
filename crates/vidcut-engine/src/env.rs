@@ -26,7 +26,6 @@ use vidcut_project::model::{
     AudioInfo, DuckDetect, FieldOrder, Hdr, Media, MediaInfo, StartTimecode, StillSidecar, Subject,
     VideoInfo, proxy_size,
 };
-use vidcut_project::sources::Sources;
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_system::dirs;
@@ -908,8 +907,23 @@ fn looked(name: String, look: &Look) -> String {
     )
 }
 
-impl Sources for AvEnv {
-    fn audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
+impl AvEnv {
+    pub(crate) fn with_audio_sources<T>(
+        &self,
+        f: impl FnOnce(&vidcut_plan::render::ducking::AudioSources<'_>) -> T,
+    ) -> T {
+        let audio_levels = |m: &Media, s: u32| self.audio_levels(m, s);
+        let fine_audio_levels = |m: &Media, s: u32| self.fine_audio_levels(m, s);
+        let voice_activity = |m: &Media, s: u32, dl: bool| self.voice_activity(m, s, dl);
+        let sources = vidcut_plan::render::ducking::AudioSources {
+            audio_levels: &audio_levels,
+            fine_audio_levels: &fine_audio_levels,
+            voice_activity: &voice_activity,
+        };
+        f(&sources)
+    }
+
+    pub(crate) fn audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
         measured(
             &self.memos.levels,
             analysis_file(media, &format!("levels{stream}")),
@@ -919,7 +933,7 @@ impl Sources for AvEnv {
         )
     }
 
-    fn fine_audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
+    pub(crate) fn fine_audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
         measured(
             &self.memos.levels,
             measure_key(media, stream, DuckDetect::Level),
@@ -929,7 +943,7 @@ impl Sources for AvEnv {
         )
     }
 
-    fn smart_switch_envelope(
+    pub(crate) fn smart_switch_envelope(
         &self,
         media: &Media,
         stream: u32,
@@ -948,7 +962,12 @@ impl Sources for AvEnv {
         )
     }
 
-    fn sound_match(&self, a: &Media, b: &Media, listen: Listen) -> Result<Option<SoundMatch>> {
+    pub(crate) fn sound_match(
+        &self,
+        a: &Media,
+        b: &Media,
+        listen: Listen,
+    ) -> Result<Option<SoundMatch>> {
         if a.info.audio.is_empty() || b.info.audio.is_empty() {
             return Ok(None);
         }
@@ -976,7 +995,7 @@ impl Sources for AvEnv {
         Ok(found)
     }
 
-    fn voice_activity(
+    pub(crate) fn voice_activity(
         &self,
         media: &Media,
         stream: u32,
@@ -999,7 +1018,7 @@ impl Sources for AvEnv {
         )
     }
 
-    fn subjects(
+    pub(crate) fn subjects(
         &self,
         media: &Media,
         subject: Subject,
@@ -1037,8 +1056,8 @@ fn ungraded_picture(plan: &RenderPlan) -> Result<(u32, u32, Vec<[f32; 3]>)> {
         .map_err(av_error)
 }
 
-impl Env for AvEnv {
-    fn picture_stats(&self, media: &Media) -> Result<Arc<PictureStats>> {
+impl AvEnv {
+    pub(crate) fn picture_stats(&self, media: &Media) -> Result<Arc<PictureStats>> {
         let pictures = media.sequence.as_ref().map(|s| s.count);
         let key = match pictures {
             Some(n) => format!("pictures-{n}"),
@@ -1060,7 +1079,7 @@ impl Env for AvEnv {
         )
     }
 
-    fn timeline_colors(
+    pub(crate) fn timeline_colors(
         &self,
         p: &Project,
         sheet_id: &SheetId,
@@ -1068,35 +1087,7 @@ impl Env for AvEnv {
         vidcut_plan::render::timeline_colors(p, sheet_id)
     }
 
-    fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
-        let path = self.powergrades_dir().join("library.json");
-        match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| Error::invalid(format!("{}: {e}", path.display()))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
-            Err(e) => Err(Error::usage(format!("{}: {e}", path.display()))),
-        }
-    }
-
-    fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
-        let dir = self.powergrades_dir();
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-        let path = dir.join("library.json");
-        let bytes = serde_json::to_vec_pretty(pg)
-            .map_err(|e| Error::internal(format!("saving PowerGrades: {e}")))?;
-        vidcut_system::temp::write(&path, &bytes)
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
-    }
-
-    fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
-        let path = self.powergrades_dir().join("library.json");
-        vidcut_system::temp::lock(&path)
-            .map(Some)
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
-    }
-
-    fn auto_balance(
+    pub(crate) fn auto_balance(
         &self,
         p: &Project,
         spec: &vidcut_project::measure::PlanSpec,
@@ -1127,19 +1118,7 @@ impl Env for AvEnv {
         Ok(result)
     }
 
-    fn picked_color(
-        &self,
-        p: &Project,
-        spec: &vidcut_project::measure::PlanSpec,
-        place: [f64; 2],
-    ) -> Result<[f64; 3]> {
-        self.picked_colors(p, spec, &[place])?
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::invalid("the picture has no pixels"))
-    }
-
-    fn picked_colors(
+    pub(crate) fn picked_colors(
         &self,
         p: &Project,
         spec: &vidcut_project::measure::PlanSpec,
@@ -1199,19 +1178,32 @@ impl Env for AvEnv {
         Ok(out)
     }
 
-    fn voice_isolation(&self, download: bool) -> Result<()> {
+    pub(crate) fn voice_isolation(&self, download: bool) -> Result<()> {
         vidcut_ai::isolate::get_ready(&dirs::models(), download).map_err(av_error)
     }
 
-    fn ai_upscaler(&self, upscaler: vidcut_project::model::Upscaler, download: bool) -> Result<()> {
+    pub(crate) fn ai_upscaler(
+        &self,
+        upscaler: vidcut_project::model::Upscaler,
+        download: bool,
+    ) -> Result<()> {
         vidcut_ai::upscale::get_ready(&dirs::models(), upscaler, download).map_err(av_error)
     }
 
-    fn interpolator(&self, retime: vidcut_project::model::Retime, download: bool) -> Result<()> {
+    pub(crate) fn interpolator(
+        &self,
+        retime: vidcut_project::model::Retime,
+        download: bool,
+    ) -> Result<()> {
         vidcut_ai::interpolate::get_ready(&dirs::models(), retime, download).map_err(av_error)
     }
 
-    fn salience(&self, media: &Media, look: Look, download: bool) -> Result<Arc<Detections>> {
+    pub(crate) fn salience(
+        &self,
+        media: &Media,
+        look: Look,
+        download: bool,
+    ) -> Result<Arc<Detections>> {
         let dir = dirs::models();
         vidcut_ai::salience::get_ready(&dir, download).map_err(av_error)?;
         measured(
@@ -1228,7 +1220,7 @@ impl Env for AvEnv {
         )
     }
 
-    fn tracked(
+    pub(crate) fn tracked(
         &self,
         p: &Project,
         media: &Media,
@@ -1240,7 +1232,7 @@ impl Env for AvEnv {
         self.track(media, &plan, follow, download).map(|(_, v)| v)
     }
 
-    fn window_flow(
+    pub(crate) fn window_flow_spec(
         &self,
         p: &Project,
         media: &[Media],
@@ -1248,10 +1240,10 @@ impl Env for AvEnv {
         look: WindowLook,
     ) -> Result<Arc<WindowFlow>> {
         let plan = vidcut_plan::render::spec::build(p, spec)?;
-        AvEnv::window_flow(self, media, &plan, look).map(|(_, v)| v)
+        self.window_flow(media, &plan, look).map(|(_, v)| v)
     }
 
-    fn shake(
+    pub(crate) fn shake(
         &self,
         p: &Project,
         media: &[Media],
@@ -1286,7 +1278,7 @@ impl Env for AvEnv {
         )
     }
 
-    fn lens_distortion(
+    pub(crate) fn lens_distortion(
         &self,
         p: &Project,
         media: &[Media],
@@ -1313,7 +1305,7 @@ impl Env for AvEnv {
         Ok(*v)
     }
 
-    fn subject_masks(
+    pub(crate) fn subject_masks(
         &self,
         p: &Project,
         spec: &vidcut_project::measure::PlanSpec,
@@ -1361,7 +1353,7 @@ impl Env for AvEnv {
         Ok(found.into_iter().map(|f| f.logits.into()).collect())
     }
 
-    fn subject_tracks(
+    pub(crate) fn subject_tracks(
         &self,
         p: &Project,
         need: &vidcut_core::editor::TrackNeed,
@@ -1420,8 +1412,14 @@ impl Env for AvEnv {
         }
     }
 
-    fn loudness(&self, p: &Project, spec: &vidcut_project::measure::PlanSpec) -> Result<Loudness> {
-        let plan = &vidcut_plan::render::spec::build_heard(p, spec, self)?;
+    pub(crate) fn loudness(
+        &self,
+        p: &Project,
+        spec: &vidcut_project::measure::PlanSpec,
+    ) -> Result<Loudness> {
+        let plan = &self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::build_heard(p, spec, sources)
+        })?;
         let lock = || LOUD.lock().unwrap_or_else(PoisonError::into_inner);
         let key = loud_key(plan);
         if self.heard_only
@@ -1434,7 +1432,7 @@ impl Env for AvEnv {
         Ok(l)
     }
 
-    fn ducking_graph(
+    pub(crate) fn ducking_graph(
         &self,
         p: &Project,
         sheet_id: &SheetId,
@@ -1442,12 +1440,20 @@ impl Env for AvEnv {
         d: &vidcut_project::model::Duck,
         range: (i64, i64),
     ) -> Result<vidcut_project::duck::Graph> {
-        vidcut_plan::render::spec::ducking_graph_with(p, sheet_id, target, d, range, self, &|m| {
-            self.present(m)
+        self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::ducking_graph_with(
+                p,
+                sheet_id,
+                target,
+                d,
+                range,
+                sources,
+                &|m| self.present(m),
+            )
         })
     }
 
-    fn measure_ducking(
+    pub(crate) fn measure_ducking(
         &self,
         p: &Project,
         sheet_id: &SheetId,
@@ -1455,28 +1461,32 @@ impl Env for AvEnv {
         d: &vidcut_project::model::Duck,
         download: bool,
     ) -> Result<()> {
-        vidcut_plan::render::spec::measure_ducking_with(
-            p,
-            sheet_id,
-            target,
-            d,
-            self,
-            &|m| self.present(m),
-            download,
-        )
+        self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::measure_ducking_with(
+                p,
+                sheet_id,
+                target,
+                d,
+                sources,
+                &|m| self.present(m),
+                download,
+            )
+        })
     }
 
-    fn heard_speech(
+    pub(crate) fn heard_speech(
         &self,
         p: &Project,
         sheet_id: &SheetId,
         heard: &[vidcut_project::model::TrackId],
         download: bool,
     ) -> Result<Vec<(f64, f64)>> {
-        vidcut_plan::render::spec::heard_speech_with(p, sheet_id, heard, self, download)
+        self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::heard_speech_with(p, sheet_id, heard, sources, download)
+        })
     }
 
-    fn silent_parts(
+    pub(crate) fn silent_parts(
         &self,
         p: &Project,
         sheet_id: &SheetId,
@@ -1485,40 +1495,47 @@ impl Env for AvEnv {
         speech: Option<&vidcut_project::analysis::SpeechSettings>,
         download: bool,
     ) -> Result<Vec<(i64, i64)>> {
-        vidcut_plan::render::spec::silent_parts_with(
-            p, sheet_id, target, settings, speech, self, download,
-        )
+        self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::silent_parts_with(
+                p, sheet_id, target, settings, speech, sources, download,
+            )
+        })
     }
 
-    fn quiet_edges(
+    pub(crate) fn quiet_edges(
         &self,
         p: &Project,
         sheet_id: &SheetId,
         spans: &[(i64, i64)],
         reach_secs: f64,
     ) -> Result<Vec<(i64, i64)>> {
-        vidcut_plan::render::spec::quiet_edges_with(
-            p,
-            sheet_id,
-            spans,
-            reach_secs,
-            self,
-            |m, stream, span| {
-                let Ok(Some(chosen)) = vidcut_core::transcripts::read(self, m, stream) else {
-                    return Vec::new();
-                };
-                let Ok(timed) = vidcut_project::transcript::spoken(&chosen.speech) else {
-                    return Vec::new();
-                };
-                vidcut_project::analysis::words_in(span, &timed, m.skipped())
-                    .into_iter()
-                    .map(|(_, a, b)| (a, b))
-                    .collect()
-            },
-        )
+        self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::quiet_edges_with(
+                p,
+                sheet_id,
+                spans,
+                reach_secs,
+                sources,
+                |m, stream, span| {
+                    let Ok(kept) = self.transcripts(m, stream) else {
+                        return Vec::new();
+                    };
+                    let Some(chosen) = vidcut_core::transcripts::read_from(&kept, m, stream) else {
+                        return Vec::new();
+                    };
+                    let Ok(timed) = vidcut_project::transcript::spoken(&chosen.speech) else {
+                        return Vec::new();
+                    };
+                    vidcut_project::analysis::words_in(span, &timed, m.skipped())
+                        .into_iter()
+                        .map(|(_, a, b)| (a, b))
+                        .collect()
+                },
+            )
+        })
     }
 
-    fn transcripts(&self, media: &Media, stream: u32) -> Result<Vec<Kept>> {
+    pub(crate) fn transcripts(&self, media: &Media, stream: u32) -> Result<Vec<Kept>> {
         let lock = || {
             self.memos
                 .transcripts
@@ -1534,7 +1551,7 @@ impl Env for AvEnv {
         Ok(kept)
     }
 
-    fn remove_transcript(&self, media: &Media, stream: u32, key: &str) -> Result<()> {
+    pub(crate) fn remove_transcript(&self, media: &Media, stream: u32, key: &str) -> Result<()> {
         let origin = fingerprint::media_origin(media);
         let file = transcript_file(&origin, stream, key);
         match std::fs::remove_file(&file) {
@@ -1550,11 +1567,11 @@ impl Env for AvEnv {
         Ok(())
     }
 
-    fn known_voices(&self) -> Result<vidcut_project::voices::Library> {
+    pub(crate) fn known_voices(&self) -> Result<vidcut_project::voices::Library> {
         vidcut_project::voices::read(&vidcut_project::voices::path())
     }
 
-    fn save_known_voice(
+    pub(crate) fn save_known_voice(
         &self,
         voice: Option<&str>,
         name: Option<&str>,
@@ -1570,7 +1587,7 @@ impl Env for AvEnv {
         Ok((saved, created, path))
     }
 
-    fn voice_signatures(
+    pub(crate) fn voice_signatures(
         &self,
         p: &Project,
         media: &Media,
@@ -1626,7 +1643,7 @@ impl Env for AvEnv {
         Ok(extracted)
     }
 
-    fn voice_span_signature(
+    pub(crate) fn voice_span_signature(
         &self,
         p: &Project,
         (_media, _stream): (&Media, u32),
@@ -1644,6 +1661,74 @@ impl Env for AvEnv {
             download,
         )
         .map_err(av_error)
+    }
+}
+
+pub(crate) fn mask_made(
+    p: &Project,
+    env: &AvEnv,
+    need: &vidcut_core::editor::MaskNeed,
+) -> Result<()> {
+    let points: Vec<Vec<vidcut_project::masks::Point>> =
+        need.subjects.iter().map(|(_, p)| p.clone()).collect();
+    let prepared = vidcut_core::editor::prepared_for_plan(p, &need.plan, None);
+    let maps = env.subject_masks(&prepared, &need.plan, need.size, &points, need.download)?;
+    for ((name, _), map) in need.subjects.iter().zip(maps) {
+        vidcut_project::masks::put(name, map);
+    }
+    Ok(())
+}
+
+pub(crate) fn mask_tracked(
+    p: &Project,
+    env: &AvEnv,
+    need: &vidcut_core::editor::TrackNeed,
+) -> Result<()> {
+    if need
+        .names
+        .iter()
+        .all(|(_, _, name)| vidcut_project::masks::get(name).is_some())
+    {
+        return Ok(());
+    }
+    let prepared = vidcut_core::editor::prepared_for_plan(p, &need.plan, need.widen);
+    env.subject_tracks(&prepared, need, &mut |f, maps| {
+        for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
+            if let Some(map) = maps.get(*k) {
+                vidcut_project::masks::put(name, map.clone());
+            }
+        }
+        Ok(())
+    })
+}
+
+impl Env for AvEnv {
+    fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
+        let path = self.powergrades_dir().join("library.json");
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| Error::invalid(format!("{}: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+            Err(e) => Err(Error::usage(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
+        let dir = self.powergrades_dir();
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
+        let path = dir.join("library.json");
+        let bytes = serde_json::to_vec_pretty(pg)
+            .map_err(|e| Error::internal(format!("saving PowerGrades: {e}")))?;
+        vidcut_system::temp::write(&path, &bytes)
+            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
+    }
+
+    fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
+        let path = self.powergrades_dir().join("library.json");
+        vidcut_system::temp::lock(&path)
+            .map(Some)
+            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
 
     fn generate_proxy(
@@ -1791,6 +1876,160 @@ pub(crate) enum NeedValue {
         download: bool,
         signatures: Result<std::collections::BTreeMap<u32, vidcut_project::voices::Signature>>,
     },
+    SaveKnownVoice {
+        step: usize,
+        voice: Option<String>,
+        name: Option<String>,
+        color: Option<String>,
+        sample: vidcut_project::voices::VoiceSample,
+        model: String,
+        dry_run: bool,
+        res: Result<(vidcut_project::voices::KnownVoice, bool, PathBuf)>,
+        updated_lib: Option<vidcut_project::voices::Library>,
+    },
+    VoiceSpanSignature {
+        step: usize,
+        media: MediaId,
+        stream: u32,
+        spec: vidcut_project::measure::PlanSpec,
+        span: (f64, f64),
+        download: bool,
+        res: Result<vidcut_project::voices::Signature>,
+    },
+    Loudness {
+        step: usize,
+        spec: vidcut_project::measure::PlanSpec,
+        res: Result<Loudness>,
+    },
+    DuckingGraph {
+        step: usize,
+        sheet_id: SheetId,
+        target: vidcut_project::model::TrackId,
+        duck: vidcut_project::model::Duck,
+        range: (i64, i64),
+        res: Result<vidcut_project::duck::Graph>,
+    },
+    MeasureDucking {
+        step: usize,
+        sheet_id: SheetId,
+        target: vidcut_project::model::TrackId,
+        duck: vidcut_project::model::Duck,
+        download: bool,
+        res: Result<()>,
+    },
+    SilentParts {
+        step: usize,
+        sheet_id: SheetId,
+        target: vidcut_project::measure::SilentTarget,
+        settings: vidcut_project::analysis::SilenceSettings,
+        speech: Option<vidcut_project::analysis::SpeechSettings>,
+        download: bool,
+        res: Result<Vec<(i64, i64)>>,
+    },
+    QuietEdges {
+        step: usize,
+        sheet_id: SheetId,
+        spans: Vec<(i64, i64)>,
+        reach_secs: f64,
+        res: Result<Vec<(i64, i64)>>,
+    },
+    SoundMatch {
+        a: vidcut_core::editor::PresentKey,
+        b: vidcut_core::editor::PresentKey,
+        listen: Listen,
+        res: Result<Option<SoundMatch>>,
+    },
+    SmartSwitchEnvelope {
+        media: vidcut_core::editor::PresentKey,
+        stream: u32,
+        better: bool,
+        res: Result<Arc<SoundEnvelope>>,
+    },
+    PictureStats {
+        media: vidcut_core::editor::PresentKey,
+        res: Result<Arc<PictureStats>>,
+    },
+    AutoBalance {
+        step: usize,
+        spec: vidcut_project::measure::PlanSpec,
+        legacy: bool,
+        res: Result<AutoResult>,
+    },
+    PickedColors {
+        step: usize,
+        spec: vidcut_project::measure::PlanSpec,
+        places: Vec<[f64; 2]>,
+        res: Result<Vec<[f64; 3]>>,
+    },
+    VoiceIsolation {
+        download: bool,
+        res: Result<()>,
+    },
+    AiUpscaler {
+        upscaler: vidcut_project::model::Upscaler,
+        download: bool,
+        res: Result<()>,
+    },
+    Interpolator {
+        retime: vidcut_project::model::Retime,
+        download: bool,
+        res: Result<()>,
+    },
+    Subjects {
+        media: vidcut_core::editor::PresentKey,
+        subject: Subject,
+        look: Look,
+        download: bool,
+        res: Result<Arc<Detections>>,
+    },
+    Salience {
+        media: vidcut_core::editor::PresentKey,
+        look: Look,
+        download: bool,
+        res: Result<Arc<Detections>>,
+    },
+    Tracked {
+        step: usize,
+        media: vidcut_core::editor::PresentKey,
+        spec: vidcut_project::measure::PlanSpec,
+        follow: vidcut_project::analysis::Follow,
+        download: bool,
+        res: Result<Arc<Tracked>>,
+    },
+    Shake {
+        step: usize,
+        media: Vec<vidcut_core::editor::PresentKey>,
+        spec: vidcut_project::measure::PlanSpec,
+        look: Shaky,
+        res: Result<Arc<Shake>>,
+    },
+    LensDistortion {
+        step: usize,
+        media: Vec<vidcut_core::editor::PresentKey>,
+        spec: vidcut_project::measure::PlanSpec,
+        frame: i64,
+        res: Result<f64>,
+    },
+    WindowFlow {
+        step: usize,
+        media: Vec<vidcut_core::editor::PresentKey>,
+        spec: vidcut_project::measure::PlanSpec,
+        look: WindowLook,
+        res: Result<Arc<WindowFlow>>,
+    },
+    SubjectMasks {
+        step: usize,
+        spec: vidcut_project::measure::PlanSpec,
+        size: vidcut_project::masks::Size,
+        subjects: Vec<Vec<vidcut_project::masks::Point>>,
+        download: bool,
+        res: Result<Vec<Arc<[f32]>>>,
+    },
+    SubjectTracks {
+        step: usize,
+        need: vidcut_core::editor::TrackNeed,
+        res: Result<Vec<String>>,
+    },
 }
 
 impl NeedValue {
@@ -1865,6 +2104,208 @@ impl NeedValue {
                         download,
                         signatures,
                     });
+            }
+            Self::SaveKnownVoice {
+                step,
+                voice,
+                name,
+                color,
+                sample,
+                model,
+                dry_run,
+                res,
+                updated_lib,
+            } => {
+                if let Some(lib) = updated_lib {
+                    known.known_voices = Some(Ok(lib));
+                }
+                known
+                    .saved_voices
+                    .push((step, voice, name, color, sample, model, dry_run, res));
+            }
+            Self::VoiceSpanSignature {
+                step,
+                media,
+                stream,
+                spec,
+                span,
+                download,
+                res,
+            } => {
+                known
+                    .voice_span_signatures
+                    .push((step, media, stream, spec, span, download, res));
+            }
+            Self::Loudness { step, spec, res } => {
+                known.loudness.push((step, spec, res));
+            }
+            Self::DuckingGraph {
+                step,
+                sheet_id,
+                target,
+                duck,
+                range,
+                res,
+            } => {
+                known
+                    .ducking_graphs
+                    .push((step, sheet_id, target, duck, range, res));
+            }
+            Self::MeasureDucking {
+                step,
+                sheet_id,
+                target,
+                duck,
+                download,
+                res,
+            } => {
+                known
+                    .measured_ducking
+                    .push((step, sheet_id, target, duck, download, res));
+            }
+            Self::SilentParts {
+                step,
+                sheet_id,
+                target,
+                settings,
+                speech,
+                download,
+                res,
+            } => {
+                known
+                    .silent_parts
+                    .push((step, sheet_id, target, settings, speech, download, res));
+            }
+            Self::QuietEdges {
+                step,
+                sheet_id,
+                spans,
+                reach_secs,
+                res,
+            } => {
+                known
+                    .quiet_edges
+                    .push((step, sheet_id, spans, reach_secs, res));
+            }
+            Self::SoundMatch { a, b, listen, res } => {
+                known.sound_matches.push((a, b, listen, res));
+            }
+            Self::SmartSwitchEnvelope {
+                media,
+                stream,
+                better,
+                res,
+            } => {
+                known
+                    .smart_switch_envelopes
+                    .push((media, stream, better, res));
+            }
+            Self::PictureStats { media, res } => {
+                known.picture_stats.push((media, res));
+            }
+            Self::AutoBalance {
+                step,
+                spec,
+                legacy,
+                res,
+            } => {
+                known.auto_balances.push((step, spec, legacy, res));
+            }
+            Self::PickedColors {
+                step,
+                spec,
+                places,
+                res,
+            } => {
+                known.picked_colors.push((step, spec, places, res));
+            }
+            Self::VoiceIsolation { download, res } => {
+                known.voice_isolation.push((download, res));
+            }
+            Self::AiUpscaler {
+                upscaler,
+                download,
+                res,
+            } => {
+                known.ai_upscalers.push((upscaler, download, res));
+            }
+            Self::Interpolator {
+                retime,
+                download,
+                res,
+            } => {
+                known.interpolators.push((retime, download, res));
+            }
+            Self::Subjects {
+                media,
+                subject,
+                look,
+                download,
+                res,
+            } => {
+                known.subjects.push((media, subject, look, download, res));
+            }
+            Self::Salience {
+                media,
+                look,
+                download,
+                res,
+            } => {
+                known.salience.push((media, look, download, res));
+            }
+            Self::Tracked {
+                step,
+                media,
+                spec,
+                follow,
+                download,
+                res,
+            } => {
+                known
+                    .tracked
+                    .push((step, media, spec, follow, download, res));
+            }
+            Self::Shake {
+                step,
+                media,
+                spec,
+                look,
+                res,
+            } => {
+                known.shakes.push((step, media, spec, look, res));
+            }
+            Self::LensDistortion {
+                step,
+                media,
+                spec,
+                frame,
+                res,
+            } => {
+                known.lens_distortions.push((step, media, spec, frame, res));
+            }
+            Self::WindowFlow {
+                step,
+                media,
+                spec,
+                look,
+                res,
+            } => {
+                known.window_flows.push((step, media, spec, look, res));
+            }
+            Self::SubjectMasks {
+                step,
+                spec,
+                size,
+                subjects,
+                download,
+                res,
+            } => {
+                known
+                    .subject_masks
+                    .push((step, spec, size, subjects, download, res));
+            }
+            Self::SubjectTracks { step, need, res } => {
+                known.subject_tracks.push((step, need, res));
             }
         }
     }
@@ -2023,6 +2464,393 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 spec: *spec,
                 download,
                 signatures,
+            })
+        }
+        vidcut_core::editor::Need::SaveKnownVoice {
+            step,
+            voice,
+            name,
+            color,
+            sample,
+            model,
+            dry_run,
+        } => {
+            let path = vidcut_project::voices::path();
+            let (res, updated_lib) = match vidcut_project::voices::change(&path, true, |lib| {
+                let (saved, created) = lib.enroll(
+                    voice.as_deref(),
+                    name.as_deref(),
+                    color.clone(),
+                    sample.clone(),
+                    &model,
+                )?;
+                Ok((saved, created, lib.clone()))
+            }) {
+                Ok((saved, created, lib)) => (Ok((saved, created, path)), Some(lib)),
+                Err(e) => (Err(e), None),
+            };
+            Ok(NeedValue::SaveKnownVoice {
+                step,
+                voice,
+                name,
+                color,
+                sample,
+                model,
+                dry_run,
+                res,
+                updated_lib,
+            })
+        }
+        vidcut_core::editor::Need::VoiceSpanSignature {
+            step,
+            project,
+            media,
+            stream,
+            spec,
+            span,
+            download,
+        } => {
+            let env = AvEnv::new();
+            let res = env.voice_span_signature(&project, (&media, stream), &spec, span, download);
+            Ok(NeedValue::VoiceSpanSignature {
+                step,
+                media: media.id,
+                stream,
+                spec: *spec,
+                span,
+                download,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::Loudness {
+            step,
+            project,
+            spec,
+        } => {
+            let env = AvEnv::new();
+            let res = env.loudness(&project, &spec);
+            Ok(NeedValue::Loudness {
+                step,
+                spec: *spec,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::DuckingGraph {
+            step,
+            project,
+            sheet_id,
+            target,
+            duck,
+            range,
+        } => {
+            let env = AvEnv::new();
+            let res = env.ducking_graph(&project, &sheet_id, target, &duck, range);
+            Ok(NeedValue::DuckingGraph {
+                step,
+                sheet_id,
+                target,
+                duck,
+                range,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::MeasureDucking {
+            step,
+            project,
+            sheet_id,
+            target,
+            duck,
+            download,
+        } => {
+            let env = AvEnv::new();
+            let res = env.measure_ducking(&project, &sheet_id, target, &duck, download);
+            Ok(NeedValue::MeasureDucking {
+                step,
+                sheet_id,
+                target,
+                duck,
+                download,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::SilentParts {
+            step,
+            project,
+            sheet_id,
+            target,
+            settings,
+            speech,
+            download,
+        } => {
+            let env = AvEnv::new();
+            let res = env.silent_parts(
+                &project,
+                &sheet_id,
+                target,
+                &settings,
+                speech.as_ref(),
+                download,
+            );
+            Ok(NeedValue::SilentParts {
+                step,
+                sheet_id,
+                target,
+                settings,
+                speech,
+                download,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::QuietEdges {
+            step,
+            project,
+            sheet_id,
+            spans,
+            reach_secs,
+        } => {
+            let env = AvEnv::new();
+            let res = env.quiet_edges(&project, &sheet_id, &spans, reach_secs);
+            Ok(NeedValue::QuietEdges {
+                step,
+                sheet_id,
+                spans,
+                reach_secs,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::SoundMatch { a, b, listen } => {
+            let env = AvEnv::new();
+            let key_a = vidcut_core::editor::present_key(&a);
+            let key_b = vidcut_core::editor::present_key(&b);
+            let res = env.sound_match(&a, &b, listen);
+            Ok(NeedValue::SoundMatch {
+                a: key_a,
+                b: key_b,
+                listen,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::SmartSwitchEnvelope {
+            media,
+            stream,
+            better,
+        } => {
+            let env = AvEnv::new();
+            let key = vidcut_core::editor::present_key(&media);
+            let res = env.smart_switch_envelope(&media, stream, better);
+            Ok(NeedValue::SmartSwitchEnvelope {
+                media: key,
+                stream,
+                better,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::PictureStats { media } => {
+            let env = AvEnv::new();
+            let key = vidcut_core::editor::present_key(&media);
+            let res = env.picture_stats(&media);
+            Ok(NeedValue::PictureStats { media: key, res })
+        }
+        vidcut_core::editor::Need::AutoBalance {
+            step,
+            project,
+            spec,
+            legacy,
+        } => {
+            let env = AvEnv::new();
+            let res = env.auto_balance(&project, &spec, legacy);
+            Ok(NeedValue::AutoBalance {
+                step,
+                spec: *spec,
+                legacy,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::PickedColors {
+            step,
+            project,
+            spec,
+            places,
+        } => {
+            let env = AvEnv::new();
+            let res = env.picked_colors(&project, &spec, &places);
+            Ok(NeedValue::PickedColors {
+                step,
+                spec: *spec,
+                places,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::VoiceIsolation { download } => {
+            let env = AvEnv::new();
+            let res = env.voice_isolation(download);
+            Ok(NeedValue::VoiceIsolation { download, res })
+        }
+        vidcut_core::editor::Need::AiUpscaler { upscaler, download } => {
+            let env = AvEnv::new();
+            let res = env.ai_upscaler(upscaler, download);
+            Ok(NeedValue::AiUpscaler {
+                upscaler,
+                download,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::Interpolator { retime, download } => {
+            let env = AvEnv::new();
+            let res = env.interpolator(retime, download);
+            Ok(NeedValue::Interpolator {
+                retime,
+                download,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::Subjects {
+            media,
+            subject,
+            look,
+            download,
+        } => {
+            let env = AvEnv::new();
+            let key = vidcut_core::editor::present_key(&media);
+            let res = env.subjects(&media, subject, look, download);
+            Ok(NeedValue::Subjects {
+                media: key,
+                subject,
+                look,
+                download,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::Salience {
+            media,
+            look,
+            download,
+        } => {
+            let env = AvEnv::new();
+            let key = vidcut_core::editor::present_key(&media);
+            let res = env.salience(&media, look, download);
+            Ok(NeedValue::Salience {
+                media: key,
+                look,
+                download,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::Tracked {
+            step,
+            project,
+            media,
+            spec,
+            follow,
+            download,
+        } => {
+            let env = AvEnv::new();
+            let key = vidcut_core::editor::present_key(&media);
+            let res = env.tracked(&project, &media, &spec, follow.clone(), download);
+            Ok(NeedValue::Tracked {
+                step,
+                media: key,
+                spec: *spec,
+                follow,
+                download,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::Shake {
+            step,
+            project,
+            media,
+            spec,
+            look,
+        } => {
+            let env = AvEnv::new();
+            let keys = media.iter().map(vidcut_core::editor::present_key).collect();
+            let res = env.shake(&project, &media, &spec, look);
+            Ok(NeedValue::Shake {
+                step,
+                media: keys,
+                spec: *spec,
+                look,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::LensDistortion {
+            step,
+            project,
+            media,
+            spec,
+            frame,
+        } => {
+            let env = AvEnv::new();
+            let keys = media.iter().map(vidcut_core::editor::present_key).collect();
+            let res = env.lens_distortion(&project, &media, &spec, frame);
+            Ok(NeedValue::LensDistortion {
+                step,
+                media: keys,
+                spec: *spec,
+                frame,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::WindowFlow {
+            step,
+            project,
+            media,
+            spec,
+            look,
+        } => {
+            let env = AvEnv::new();
+            let keys = media.iter().map(vidcut_core::editor::present_key).collect();
+            let res = env.window_flow_spec(&project, &media, &spec, look.clone());
+            Ok(NeedValue::WindowFlow {
+                step,
+                media: keys,
+                spec: *spec,
+                look,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::SubjectMasks {
+            step,
+            project,
+            spec,
+            size,
+            subjects,
+            download,
+        } => {
+            let env = AvEnv::new();
+            let res = env.subject_masks(&project, &spec, size, &subjects, download);
+            Ok(NeedValue::SubjectMasks {
+                step,
+                spec: *spec,
+                size,
+                subjects,
+                download,
+                res,
+            })
+        }
+        vidcut_core::editor::Need::SubjectTracks {
+            step,
+            project,
+            need,
+        } => {
+            let env = AvEnv::new();
+            let mut written = Vec::new();
+            let res = env
+                .subject_tracks(&project, &need, &mut |f, maps| {
+                    for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
+                        if let Some(map) = maps.get(*k) {
+                            vidcut_project::masks::put(name, map.clone());
+                            written.push(name.clone());
+                        }
+                    }
+                    Ok(())
+                })
+                .map(|()| written);
+            Ok(NeedValue::SubjectTracks {
+                step,
+                need: *need,
+                res,
             })
         }
         other => Err(Error::internal(format!(
@@ -2211,12 +3039,33 @@ pub(crate) fn fetch_sync_need(
                 .imported_stills
                 .push((step, image, lut, dest_dir, res));
         }
-        Need::Transcribe { .. }
-        | Need::TranscribeFiles { .. }
-        | Need::HeardSpeech { .. }
-        | Need::VoiceSignatures { .. } => {
+        Need::Transcripts {
+            step,
+            media,
+            stream,
+        } => {
+            let key = vidcut_core::editor::present_key(&media);
+            let res = env.transcripts(&media, stream);
+            known.kept_transcripts.push((step, key, stream, res));
+        }
+        Need::KnownVoices => {
+            known.known_voices = Some(env.known_voices());
+        }
+        Need::TimelineColors { project, sheet_id } => {
+            let colors = env.timeline_colors(&project, &sheet_id);
+            let media = project
+                .media
+                .iter()
+                .map(|m| (m.id, m.color_space))
+                .collect();
+            known
+                .timeline_colors
+                .push((sheet_id, project.timeline_colors(), media, colors));
+        }
+        other if other.is_async() => {
             return Err(Error::internal("need is async"));
         }
+        _ => unreachable!("all sync needs handled"),
     }
     Ok(())
 }
@@ -2315,6 +3164,22 @@ pub(crate) fn apply_file_effects(
     for w in &effects.file_writes {
         env.write_file(&w.path, &w.bytes)?;
     }
+    for r in &effects.remove_transcripts {
+        env.remove_transcript(&r.media, r.stream, &r.key)?;
+    }
+    for (name, map) in &effects.mask_puts {
+        vidcut_project::masks::put(name, map.clone());
+    }
+    for v in &effects.save_voices {
+        env.save_known_voice(
+            v.voice.as_deref(),
+            v.name.as_deref(),
+            v.color.clone(),
+            v.sample.clone(),
+            &v.model,
+            false,
+        )?;
+    }
     Ok(())
 }
 
@@ -2363,6 +3228,9 @@ pub(crate) fn apply_sync(
                     copy_stills: effects.copy_stills,
                     export_stills: effects.export_stills,
                     write_sidecars: effects.write_sidecars,
+                    remove_transcripts: effects.remove_transcripts,
+                    mask_puts: effects.mask_puts,
+                    save_voices: effects.save_voices,
                 };
                 if !out.commits() {
                     if !dry_run {

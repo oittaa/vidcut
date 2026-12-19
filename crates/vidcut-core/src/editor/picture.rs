@@ -26,7 +26,7 @@ use crate::describe::{Words, key_change, key_param, key_value, quoted, set};
 
 use super::looks::*;
 use super::resolve::*;
-use super::{EditSettings, Env};
+use super::{Ask, CalcCtx, EditSettings, Missing};
 
 fn err_json(e: serde_json::Error) -> Error {
     Error::internal(e.to_string())
@@ -140,46 +140,74 @@ pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Option<Result<(PictureAnswer, TrackNames)>> {
+) -> Option<Ask<(PictureAnswer, TrackNames)>> {
+    let settings = calc.settings;
     let Request::Picture(cmd) = request else {
         return None;
     };
-    Some(match cmd {
-        PictureCommand::KeyframesAdd(params) => keyframes_add(p, sheet_id, params, playhead),
-        PictureCommand::KeyframesAddAudio { clips, at } => {
-            keyframes_add_audio(p, sheet_id, clips, at.as_ref(), playhead)
-        }
-        PictureCommand::KeyframesSet(params) => keyframes_set(p, sheet_id, params, playhead),
-        PictureCommand::KeyframesMove { target, by, to } => {
-            keyframes_move(p, sheet_id, target, *by, to.as_ref(), playhead)
-        }
+    let ok = |r: Result<(PictureAnswer, TrackNames)>| r.map_err(Missing::from);
+    let out: Ask<(PictureAnswer, TrackNames)> = match cmd {
+        PictureCommand::KeyframesAdd(params) => ok(keyframes_add(p, sheet_id, params, playhead)),
+        PictureCommand::KeyframesAddAudio { clips, at } => ok(keyframes_add_audio(
+            p,
+            sheet_id,
+            clips,
+            at.as_ref(),
+            playhead,
+        )),
+        PictureCommand::KeyframesSet(params) => ok(keyframes_set(p, sheet_id, params, playhead)),
+        PictureCommand::KeyframesMove { target, by, to } => ok(keyframes_move(
+            p,
+            sheet_id,
+            target,
+            *by,
+            to.as_ref(),
+            playhead,
+        )),
         PictureCommand::KeyframesRemove { target } => {
-            keyframes_remove(p, sheet_id, target, playhead)
+            ok(keyframes_remove(p, sheet_id, target, playhead))
         }
         PictureCommand::KeyframesCut { clip, keys } => {
-            keyframes_cut(p, sheet_id, clip, keys.as_deref(), playhead)
+            ok(keyframes_cut(p, sheet_id, clip, keys.as_deref(), playhead))
         }
-        PictureCommand::KeyframesReverse { clip, keys } => {
-            keyframes_reverse(p, sheet_id, clip, keys.as_deref(), playhead)
+        PictureCommand::KeyframesReverse { clip, keys } => ok(keyframes_reverse(
+            p,
+            sheet_id,
+            clip,
+            keys.as_deref(),
+            playhead,
+        )),
+        PictureCommand::KeyframesScale(params) => {
+            ok(keyframes_scale(p, sheet_id, params, playhead))
         }
-        PictureCommand::KeyframesScale(params) => keyframes_scale(p, sheet_id, params, playhead),
-        PictureCommand::KeyframesStep { clip, keys, step } => {
-            keyframes_step(p, sheet_id, clip, keys.as_deref(), *step, playhead)
-        }
+        PictureCommand::KeyframesStep { clip, keys, step } => ok(keyframes_step(
+            p,
+            sheet_id,
+            clip,
+            keys.as_deref(),
+            *step,
+            playhead,
+        )),
         PictureCommand::KeyframesLoop {
             clip,
             keys,
             loop_type,
-        } => keyframes_loop(p, sheet_id, clip, keys.as_deref(), *loop_type, playhead),
+        } => ok(keyframes_loop(
+            p,
+            sheet_id,
+            clip,
+            keys.as_deref(),
+            *loop_type,
+            playhead,
+        )),
         PictureCommand::KeyframesPaste {
             clips,
             at,
             keyframes,
             fps,
-        } => keyframes_paste(
+        } => ok(keyframes_paste(
             p,
             sheet_id,
             clips,
@@ -187,32 +215,50 @@ pub(super) fn try_edit(
             keyframes.as_deref(),
             *fps,
             playhead,
-        ),
-        PictureCommand::TitlesAdd(params) => titles_add(p, sheet_id, params, settings, playhead),
-        PictureCommand::TitlesSet { clip, at, change } => {
-            titles_set(p, sheet_id, clip, at.as_ref(), change, settings, playhead)
+        )),
+        PictureCommand::TitlesAdd(params) => {
+            ok(titles_add(p, sheet_id, params, settings, playhead))
         }
-        PictureCommand::GeneratorsAdd(params) => generators_add(p, sheet_id, params, playhead),
-        PictureCommand::GeneratorsSet { clip, settings, at } => {
-            generators_set(p, sheet_id, clip, settings, at.as_ref(), playhead)
-        }
-        PictureCommand::PictureSet { clips, at, change } => {
-            picture_set(p, sheet_id, clips, at.as_ref(), change, playhead)
-        }
+        PictureCommand::TitlesSet { clip, at, change } => ok(titles_set(
+            p,
+            sheet_id,
+            clip,
+            at.as_ref(),
+            change,
+            settings,
+            playhead,
+        )),
+        PictureCommand::GeneratorsAdd(params) => ok(generators_add(p, sheet_id, params, playhead)),
+        PictureCommand::GeneratorsSet { clip, settings, at } => ok(generators_set(
+            p,
+            sheet_id,
+            clip,
+            settings,
+            at.as_ref(),
+            playhead,
+        )),
+        PictureCommand::PictureSet { clips, at, change } => ok(picture_set(
+            p,
+            sheet_id,
+            clips,
+            at.as_ref(),
+            change,
+            playhead,
+        )),
         PictureCommand::PictureClear { clips, tool } => {
-            picture_clear(p, sheet_id, clips, *tool, playhead)
+            ok(picture_clear(p, sheet_id, clips, *tool, playhead))
         }
         PictureCommand::PictureStabilize(params) => {
-            picture_stabilize(p, sheet_id, request, params, env, playhead)
+            picture_stabilize(p, sheet_id, request, params, calc, playhead)
         }
         PictureCommand::PictureReframe(params) => {
-            picture_reframe(p, sheet_id, request, params, env, playhead)
+            picture_reframe(p, sheet_id, request, params, calc, playhead)
         }
         PictureCommand::PictureAnalyzeLens { clips, at } => {
-            picture_analyze_lens(p, sheet_id, request, clips, at.as_ref(), env, playhead)
+            picture_analyze_lens(p, sheet_id, request, clips, at.as_ref(), calc, playhead)
         }
         PictureCommand::EffectsAdd { clips, kind } => {
-            effects_add(p, sheet_id, clips, *kind, playhead)
+            ok(effects_add(p, sheet_id, clips, *kind, playhead))
         }
         PictureCommand::EffectsSet {
             clip,
@@ -226,83 +272,118 @@ pub(super) fn try_edit(
             *effect,
             (at.as_ref(), playhead),
             change,
-            env,
+            calc,
         ),
         PictureCommand::EffectsKey {
             clip,
             effect,
             at,
             ease,
-        } => effects_key(p, sheet_id, clip, *effect, at, *ease, playhead),
+        } => ok(effects_key(p, sheet_id, clip, *effect, at, *ease, playhead)),
         PictureCommand::EffectsReset { clip, effect } => {
-            effects_reset(p, sheet_id, clip, *effect, playhead)
+            ok(effects_reset(p, sheet_id, clip, *effect, playhead))
         }
         PictureCommand::EffectsRemove { clip, effect } => {
-            effects_remove(p, sheet_id, clip, *effect, playhead)
+            ok(effects_remove(p, sheet_id, clip, *effect, playhead))
         }
         PictureCommand::EffectsMove { clip, effect, to } => {
-            effects_move(p, sheet_id, clip, *effect, *to, playhead)
+            ok(effects_move(p, sheet_id, clip, *effect, *to, playhead))
         }
-        PictureCommand::PluginsAdd(params) => plugins_add(p, sheet_id, params, settings, playhead),
+        PictureCommand::PluginsAdd(params) => {
+            ok(plugins_add(p, sheet_id, params, settings, playhead))
+        }
         PictureCommand::PluginsSet {
             clip,
             plugin,
             change,
-        } => plugins_set(p, sheet_id, clip, *plugin, change, playhead),
+        } => ok(plugins_set(p, sheet_id, clip, *plugin, change, playhead)),
         PictureCommand::PluginsReset { clip, plugin } => {
-            plugins_reset(p, sheet_id, clip, *plugin, playhead)
+            ok(plugins_reset(p, sheet_id, clip, *plugin, playhead))
         }
         PictureCommand::PluginsRemove { clip, plugin } => {
-            plugins_remove(p, sheet_id, clip, *plugin, playhead)
+            ok(plugins_remove(p, sheet_id, clip, *plugin, playhead))
         }
         PictureCommand::PluginsMove { clip, plugin, to } => {
-            plugins_move(p, sheet_id, clip, *plugin, *to, playhead)
+            ok(plugins_move(p, sheet_id, clip, *plugin, *to, playhead))
         }
-        PictureCommand::CompAdd { clip, tool, after } => {
-            comp_add(p, sheet_id, clip, *tool, after.as_deref(), playhead)
-        }
+        PictureCommand::CompAdd { clip, tool, after } => ok(comp_add(
+            p,
+            sheet_id,
+            clip,
+            *tool,
+            after.as_deref(),
+            playhead,
+        )),
         PictureCommand::CompSet {
             clip,
             node,
             frame,
             change,
-        } => comp_set(p, sheet_id, clip, node, (*frame, playhead), change, env),
+        } => comp_set(p, sheet_id, clip, node, (*frame, playhead), change, calc),
         PictureCommand::CompConnect {
             clip,
             node,
             input,
             from,
-        } => comp_connect(p, sheet_id, clip, node, *input, from.as_deref(), playhead),
+        } => ok(comp_connect(
+            p,
+            sheet_id,
+            clip,
+            node,
+            *input,
+            from.as_deref(),
+            playhead,
+        )),
         PictureCommand::CompRename { clip, node, to } => {
-            comp_rename(p, sheet_id, clip, node, to, playhead)
+            ok(comp_rename(p, sheet_id, clip, node, to, playhead))
         }
-        PictureCommand::CompRemove { clip, node } => comp_remove(p, sheet_id, clip, node, playhead),
-        PictureCommand::CompPaste(params) => comp_paste(p, sheet_id, params, playhead),
-        PictureCommand::CompKey(params) => comp_key(p, sheet_id, params, playhead),
-        PictureCommand::CompReset { clip, node } => comp_reset(p, sheet_id, clip, node, playhead),
+        PictureCommand::CompRemove { clip, node } => {
+            ok(comp_remove(p, sheet_id, clip, node, playhead))
+        }
+        PictureCommand::CompPaste(params) => ok(comp_paste(p, sheet_id, params, playhead)),
+        PictureCommand::CompKey(params) => ok(comp_key(p, sheet_id, params, playhead)),
+        PictureCommand::CompReset { clip, node } => {
+            ok(comp_reset(p, sheet_id, clip, node, playhead))
+        }
         PictureCommand::CompLoop {
             clip,
             on,
             ping_pong,
-        } => comp_loop(p, sheet_id, clip, *on, *ping_pong, playhead),
+        } => ok(comp_loop(p, sheet_id, clip, *on, *ping_pong, playhead)),
         PictureCommand::MotionAdd {
             clip,
             node,
             name,
             samples,
-        } => motion_add(p, sheet_id, clip, node, name.as_deref(), samples, playhead),
-        PictureCommand::MotionSet(params) => motion_set(p, sheet_id, params, playhead),
+        } => ok(motion_add(
+            p,
+            sheet_id,
+            clip,
+            node,
+            name.as_deref(),
+            samples,
+            playhead,
+        )),
+        PictureCommand::MotionSet(params) => ok(motion_set(p, sheet_id, params, playhead)),
         PictureCommand::MotionRemove {
             clip,
             node,
             patterns,
-        } => motion_remove(p, sheet_id, clip, node, patterns.as_ref(), playhead),
+        } => ok(motion_remove(
+            p,
+            sheet_id,
+            clip,
+            node,
+            patterns.as_ref(),
+            playhead,
+        )),
         PictureCommand::MotionFind(params) => {
-            motion_find(p, sheet_id, request, params, env, playhead)
+            motion_find(p, sheet_id, request, params, calc, playhead)
         }
-        PictureCommand::MotionTrack(params) => motion_track(p, sheet_id, params, env, playhead),
+        PictureCommand::MotionTrack(params) => motion_track(p, sheet_id, params, calc, playhead),
         _ => return None,
-    })
+    };
+    Some(out)
 }
 
 pub(super) fn try_query(
@@ -985,11 +1066,11 @@ fn picture_stabilize(
     sheet_id: &SheetId,
     request: &Request,
     _params: &PictureStabilize,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(PictureAnswer, TrackNames)> {
+) -> Ask<(PictureAnswer, TrackNames)> {
     let s = stabilize_plan(p, sheet_id, request, playhead)?;
-    let shake = env.shake(p, &s.media, &s.plan, s.look)?;
+    let shake = calc.shake(p, &s.media, &s.plan, s.look)??;
     let made = vidcut_project::stabilize::steadied(&shake, &s.stabilization.values, s.shot);
     let v = ops::picture::stabilized(p, sheet_id, s.id, s.stabilization, made)?;
     let ans: PictureStabilizeAnswer = serde_json::from_value(v).map_err(err_json)?;
@@ -1001,12 +1082,12 @@ fn picture_reframe(
     sheet_id: &SheetId,
     request: &Request,
     _params: &PictureReframe,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(PictureAnswer, TrackNames)> {
+) -> Ask<(PictureAnswer, TrackNames)> {
     let mut clips = Vec::new();
     for r in reframe_plans(p, sheet_id, request, playhead)? {
-        let moved = reframe_move(p, env, &r)?;
+        let moved = reframe_move(p, calc, &r)?;
         let v = ops::picture::reframed(p, sheet_id, r.id, moved)?;
         clips.push(serde_json::from_value(v).map_err(err_json)?);
     }
@@ -1021,12 +1102,12 @@ fn picture_analyze_lens(
     request: &Request,
     _clips: &OneOrMany<vidcut_commands::ClipRef>,
     _at: Option<&TimeSpec>,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(PictureAnswer, TrackNames)> {
+) -> Ask<(PictureAnswer, TrackNames)> {
     let mut clips = Vec::new();
     for plan in lens_plans(p, sheet_id, request, playhead)? {
-        let d = env.lens_distortion(p, &plan.media, &plan.plan, plan.frame)?;
+        let d = calc.lens_distortion(p, &plan.media, &plan.plan, plan.frame)??;
         let v = ops::picture::lens_analyzed(p, sheet_id, plan.id, d, plan.at)?;
         clips.push(serde_json::from_value(v).map_err(err_json)?);
     }
@@ -1055,8 +1136,8 @@ fn effects_set(
     effect: usize,
     (at, playhead): (Option<&TimeSpec>, Option<i64>),
     change: &EffectChange,
-    env: &dyn Env,
-) -> Result<(PictureAnswer, TrackNames)> {
+    calc: &CalcCtx<'_>,
+) -> Ask<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let at = match at {
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
@@ -1071,7 +1152,7 @@ fn effects_set(
                 .transpose()
         })
         .transpose()?;
-    let timeline = env.timeline_colors(p, sheet_id);
+    let timeline = calc.timeline_colors(p, sheet_id)?;
     ops::effect::set(p, sheet_id, id, effect, change, mask.as_ref(), at, timeline)?;
     Ok(plain(PictureAnswer::EffectsSet))
 }
@@ -1222,11 +1303,11 @@ fn comp_set(
     node: &str,
     (frame, playhead): (Option<i64>, Option<i64>),
     change: &NodeChange,
-    env: &dyn Env,
-) -> Result<(PictureAnswer, TrackNames)> {
+    calc: &CalcCtx<'_>,
+) -> Ask<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let frame = comp_frame(p, sheet_id, id, frame, playhead);
-    let timeline = env.timeline_colors(p, sheet_id);
+    let timeline = calc.timeline_colors(p, sheet_id)?;
     ops::comp::set(p, sheet_id, id, node, change, frame, timeline)?;
     Ok(plain(PictureAnswer::CompSet))
 }
@@ -1456,12 +1537,12 @@ fn motion_find(
     sheet_id: &SheetId,
     request: &Request,
     params: &MotionFind,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(PictureAnswer, TrackNames)> {
+) -> Ask<(PictureAnswer, TrackNames)> {
     let MotionFind { node, download, .. } = params;
     let f = find_plan(p, sheet_id, request, playhead)?;
-    let found = env.subjects(&f.media, f.subject, f.look, *download)?;
+    let found = calc.subjects(&f.media, f.subject, f.look, *download)??;
     let tracks =
         vidcut_project::motion::joined(&found, f.media.origin(), f.rate, f.frames, &f.rules);
     let mut out = ops::motion::found(p, sheet_id, f.id, (f.subject, node), tracks)?;
@@ -1474,9 +1555,9 @@ fn motion_track(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &MotionTrack,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(PictureAnswer, TrackNames)> {
+) -> Ask<(PictureAnswer, TrackNames)> {
     let MotionTrack {
         clip,
         node,
@@ -1490,7 +1571,7 @@ fn motion_track(
     let k = pattern.unwrap_or(1);
     let on = (node.as_str(), k, *frame);
     let (media, start, plan, follow) = track_start(p, sheet_id, id, on, playhead, (*way, *length))?;
-    let found = env.tracked(p, &media, &plan, follow.clone(), *download)?;
+    let found = calc.tracked(p, &media, &plan, follow.clone(), *download)??;
     let (samples, score) =
         vidcut_project::motion::followed(&found, start.base, &start.own, start.bounds);
     let ends = (start.frames.0 - start.base, start.frames.1 - start.base);

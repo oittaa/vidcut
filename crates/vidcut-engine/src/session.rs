@@ -9,11 +9,11 @@ use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
     Answer, ColorAnswer, ColorCommand, DynamicsPresetDeletedAnswer, DynamicsPresetSavedAnswer,
-    DynamicsPresetsListAnswer, EditCommand, Envelope, ExportAnswer, ExportCommand,
-    ExportMediaResult, ExportNote, ExportPlanAnswer, ExportStartAnswer, ExportTimelinePlan,
-    ExportTimelineResult, MediaCommand, PictureCommand, ProjectCommand, RegisterScope,
-    RenderAddAnswer, RenderStartAnswer, RenderUpdateAnswer, RenderedJob, Request, Response,
-    SoundAnswer, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
+    DynamicsPresetsListAnswer, Envelope, ExportAnswer, ExportCommand, ExportMediaResult,
+    ExportNote, ExportPlanAnswer, ExportStartAnswer, ExportTimelinePlan, ExportTimelineResult,
+    MediaCommand, PictureCommand, ProjectCommand, RegisterScope, RenderAddAnswer,
+    RenderStartAnswer, RenderUpdateAnswer, RenderedJob, Request, Response, SoundAnswer,
+    SoundCommand, TimelineCommand, WindowCommand,
 };
 use vidcut_core::Editor;
 use vidcut_core::store::Store;
@@ -803,7 +803,7 @@ pub(crate) fn run_with(
                 ),
             };
             let tracked = first.is_some();
-            let note = tracked_first(&store, first)?;
+            let note = tracked_first(&store, first, hooks)?;
             let editor = match tracked {
                 true => store.load_project()?,
                 false => editor,
@@ -822,14 +822,7 @@ pub(crate) fn run_with(
             ExportCommand::ExportPlan(_) | ExportCommand::RenderList { all_projects: true },
         )
         | Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
-        | Request::Media(
-            MediaCommand::StoryboardRender(_)
-            | MediaCommand::AnalyzeSilence(_)
-            | MediaCommand::AnalyzeScenes(_)
-            | MediaCommand::AnalyzeBlack(_)
-            | MediaCommand::AnalyzeLoudness { .. }
-            | MediaCommand::AnalyzeDucking { .. },
-        ) => {
+        | Request::Media(MediaCommand::StoryboardRender(_)) => {
             let (store, editor) = read()?;
             render(
                 editor.project(),
@@ -900,94 +893,12 @@ pub(crate) fn run_with(
             } else {
                 None
             };
-            let mut prepared = false;
-            if !envelope.dry_run
-                && matches!(
-                    &envelope.request,
-                    Request::Project(ProjectCommand::Apply { commands, .. })
-                        if commands.iter().any(|c| crate::live::runs_long(c) && !uses_transcript_loop(c))
-                )
+            if let Request::Media(MediaCommand::ProxyGenerate { .. }) = &envelope.request
+                && !envelope.dry_run
             {
-                work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
-                prepared = true;
+                work_first(&store, &envelope, &env, hooks, "vidcut-proxies")?;
             }
-            let resp = if uses_transcript_loop(&envelope.request) {
-                let env = match prepared {
-                    true => env.heard_only(),
-                    false => env,
-                };
-                run_calc(&store, envelope, &env, hooks)?
-            } else {
-                match envelope.request {
-                    Request::Media(MediaCommand::ProxyGenerate { .. }) if !envelope.dry_run => {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-proxies")?;
-                    }
-                    Request::Sound(SoundCommand::SpeakersMatch(_)) => {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-voices")?;
-                    }
-                    Request::Picture(
-                        PictureCommand::MotionFind { .. } | PictureCommand::MotionTrack { .. },
-                    )
-                    | Request::Edit(EditCommand::EditCloseUp { .. }) => {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-subjects")?;
-                    }
-                    Request::Picture(PictureCommand::PictureStabilize { .. })
-                        if !envelope.dry_run =>
-                    {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-stabilize")?;
-                    }
-                    Request::Picture(PictureCommand::PictureAnalyzeLens { .. })
-                        if !envelope.dry_run =>
-                    {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-lens")?;
-                    }
-                    Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-stills")?;
-                    }
-                    Request::Picture(PictureCommand::PictureReframe { .. })
-                        if !envelope.dry_run =>
-                    {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-subjects")?;
-                    }
-                    Request::Timeline(
-                        TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
-                            sync: vidcut_project::model::AngleSync::Sound,
-                            ..
-                        })
-                        | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
-                            sync: vidcut_project::model::AngleSync::Sound,
-                            ..
-                        }),
-                    ) => {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-sound-sync")?;
-                    }
-                    Request::Timeline(TimelineCommand::MulticamSmartSwitch(_))
-                        if !envelope.dry_run =>
-                    {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-smart-switch")?;
-                    }
-                    Request::Project(ProjectCommand::Apply { ref commands, .. })
-                        if !envelope.dry_run && commands.iter().any(crate::live::runs_long) =>
-                    {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
-                    }
-                    _ => {}
-                }
-                let settings = env.settings_for(&envelope.request);
-                if envelope.request.is_mutation() {
-                    store.transact(|editor| {
-                        crate::env::apply_sync(editor, envelope, &settings, &env, None)
-                    })?
-                } else {
-                    crate::env::apply_sync(
-                        &mut store.load_project()?,
-                        envelope,
-                        &settings,
-                        &env,
-                        None,
-                    )?
-                }
-            };
+            let resp = run_calc(&store, envelope, &env, hooks)?;
             if let Some(u) = unpacked
                 && !resp.dry_run
             {
@@ -1027,7 +938,7 @@ fn render_queue(
         exports,
     );
     let tracked = first.is_some();
-    let note = tracked_first(&store, first)?;
+    let note = tracked_first(&store, first, hooks)?;
     if tracked {
         editor = store.load_project()?;
         plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
@@ -1116,15 +1027,13 @@ pub(crate) fn masks_first<'a>(
 fn tracked_first(
     store: &Store,
     first: Option<Request>,
+    hooks: &mut Hooks<'_>,
 ) -> Result<Option<vidcut_commands::ExportNote>> {
     let Some(first) = first else {
         return Ok(None);
     };
     let env = AvEnv::for_project(store.path());
-    let settings = env.settings_for(&first);
-    let r = store.transact(|editor| {
-        crate::env::apply_sync(editor, Envelope::new(first), &settings, &env, None)
-    })?;
+    let r = run_calc(store, Envelope::new(first), &env, hooks)?;
     Ok(masks_note(&r.result))
 }
 
@@ -1165,23 +1074,6 @@ pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>)
     }
 }
 
-fn uses_transcript_loop(request: &Request) -> bool {
-    match request {
-        Request::Subtitles(
-            SubtitlesCommand::SubtitlesTranscribe(_)
-            | SubtitlesCommand::SubtitlesRetime(_)
-            | SubtitlesCommand::SubtitlesTimeWords(_),
-        )
-        | Request::Media(
-            MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
-        ) => true,
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            commands.iter().any(uses_transcript_loop)
-        }
-        _ => false,
-    }
-}
-
 fn fetch_on_thread(
     need: vidcut_core::editor::Need,
     hooks: &mut Hooks<'_>,
@@ -1216,6 +1108,22 @@ fn run_calc(
     env: &AvEnv,
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
+    if matches!(
+        &envelope.request,
+        Request::Project(
+            ProjectCommand::HistoryUndo(_)
+                | ProjectCommand::HistoryRedo(_)
+                | ProjectCommand::HistoryGo { .. }
+                | ProjectCommand::HistoryMark { .. }
+                | ProjectCommand::HistoryUnmark { .. }
+                | ProjectCommand::HistoryRestore { .. }
+                | ProjectCommand::HistoryGet { .. }
+        ) | Request::Export(ExportCommand::RenderEnded { .. })
+    ) {
+        let settings = env.settings_for(&envelope.request);
+        return store
+            .transact(|editor| crate::env::apply_sync(editor, envelope, &settings, env, None));
+    }
     let now_ms = vidcut_system::time::now_ms();
     let settings = env.settings_for(&envelope.request);
     let mut known = vidcut_core::editor::KnownValues::default();
@@ -1258,6 +1166,9 @@ fn run_calc(
                             copy_stills: effects.copy_stills,
                             export_stills: effects.export_stills,
                             write_sidecars: effects.write_sidecars,
+                            remove_transcripts: effects.remove_transcripts,
+                            mask_puts: effects.mask_puts,
+                            save_voices: effects.save_voices,
                         };
                         fresh.commit_with(*out, env, || {
                             if !envelope.dry_run {
@@ -1299,6 +1210,9 @@ fn run_calc(
                                         copy_stills: effects.copy_stills,
                                         export_stills: effects.export_stills,
                                         write_sidecars: effects.write_sidecars,
+                                        remove_transcripts: effects.remove_transcripts,
+                                        mask_puts: effects.mask_puts,
+                                        save_voices: effects.save_voices,
                                     };
                                     if !again.commits() {
                                         if !envelope.dry_run {
@@ -1757,13 +1671,20 @@ impl Ready {
             masks_remade(&p, sheet_id, &env, params.download, &go_on)?;
         }
         if prepared.settings.audio.is_some() {
-            let mut measure = vidcut_plan::render::ducking::measuring(&env, params.download);
-            for o in &mut prepared.outputs {
-                vidcut_plan::render::ducking::hear(&mut o.plan, &p, &mut |m, stream, detect| {
-                    go_on()?;
-                    measure(m, stream, detect)
-                })?;
-            }
+            env.with_audio_sources(|sources| -> Result<()> {
+                let mut measure = vidcut_plan::render::ducking::measuring(sources, params.download);
+                for o in &mut prepared.outputs {
+                    vidcut_plan::render::ducking::hear(
+                        &mut o.plan,
+                        &p,
+                        &mut |m, stream, detect| {
+                            go_on()?;
+                            measure(m, stream, detect)
+                        },
+                    )?;
+                }
+                Ok(())
+            })?;
         }
         export::as_preferred(&mut prepared, crate::preferences::gpu_acceleration());
         let available = if export::needs_gpu_info(&prepared) {
@@ -1834,11 +1755,11 @@ fn masks_remade(
     let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, sheet_id, download);
     for need in &clicks {
         go_on()?;
-        vidcut_core::editor::mask_made(p, env, need)?;
+        crate::env::mask_made(p, env, need)?;
     }
     for need in &tracks {
         go_on()?;
-        vidcut_core::editor::mask_tracked(p, env, need)?;
+        crate::env::mask_tracked(p, env, need)?;
     }
     Ok(())
 }

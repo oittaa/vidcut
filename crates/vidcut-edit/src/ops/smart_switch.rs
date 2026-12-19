@@ -17,7 +17,6 @@ use vidcut_project::model::{
     Clip, ClipId, Compound, FindModel, Media, MulticamAudio, Project, Subject, TrackKind,
     TrackView, Tracks,
 };
-use vidcut_project::sources::Sources;
 
 const NOISE_FLOOR: f32 = 0.005;
 const ADAPTIVE_CAP: f32 = 0.03;
@@ -665,15 +664,15 @@ fn face_look_for(
     })
 }
 
-fn sample_angles(
+fn sample_angles<E: From<Error>>(
     p: &Project,
-    env: &dyn Sources,
+    envelope: &mut impl FnMut(&Media, u32, bool) -> std::result::Result<Arc<SoundEnvelope>, E>,
     k: &Compound,
     piece_clips: &[Timed],
     span_start: i64,
     span_frames: usize,
     better: bool,
-) -> Result<Vec<Vec<f32>>> {
+) -> std::result::Result<Vec<Vec<f32>>, E> {
     let lead = &piece_clips[0];
     let count = angle_count(p, lead).unwrap_or(0) as usize;
     let tracks = k.contents().tracks;
@@ -703,7 +702,7 @@ fn sample_angles(
             let stream = ac.audio.as_ref().map_or(0, |a| a.stream);
             let key = (media.id, stream);
             if let std::collections::hash_map::Entry::Vacant(e) = envelopes.entry(key) {
-                e.insert(env.smart_switch_envelope(media, stream, better)?);
+                e.insert(envelope(media, stream, better)?);
             }
         }
         let k_frames = k.frames.max(1);
@@ -739,15 +738,15 @@ fn sample_angles(
     Ok(activities)
 }
 
-fn sample_faces(
+fn sample_faces<E: From<Error>>(
     p: &Project,
-    env: &dyn Sources,
+    subjects: &mut impl FnMut(&Media, Subject, Look, bool) -> std::result::Result<Arc<Detections>, E>,
     k: &Compound,
     piece_clips: &[Timed],
     span_start: i64,
     span_frames: usize,
     settings: &SmartSwitchSettings,
-) -> Result<Vec<AngleFaces>> {
+) -> std::result::Result<Vec<AngleFaces>, E> {
     let lead = &piece_clips[0];
     let count = angle_count(p, lead).unwrap_or(0) as usize;
     let tracks = k.contents().tracks;
@@ -799,7 +798,7 @@ fn sample_faces(
             let det = match cache.get(&key) {
                 Some(d) => d.clone(),
                 None => {
-                    let d = env.subjects(media, Subject::Face, look, settings.download)?;
+                    let d = subjects(media, Subject::Face, look, settings.download)?;
                     cache.insert(key, d.clone());
                     d
                 }
@@ -1239,14 +1238,15 @@ pub fn looks(
     out
 }
 
-pub fn apply(
+pub fn apply<E: From<Error>>(
     p: &mut Project,
     sheet_id: &SheetId,
-    env: &dyn Sources,
+    envelope: &mut impl FnMut(&Media, u32, bool) -> std::result::Result<Arc<SoundEnvelope>, E>,
+    subjects: &mut impl FnMut(&Media, Subject, Look, bool) -> std::result::Result<Arc<Detections>, E>,
     ids: &[ClipId],
     at: Option<i64>,
     settings: &SmartSwitchSettings,
-) -> Result<SmartSwitchResult> {
+) -> std::result::Result<SmartSwitchResult, E> {
     settings.checked()?;
     let groups = target_groups(p, sheet_id, ids, at, settings.switch)?;
     let mut all_clips = Vec::new();
@@ -1266,7 +1266,7 @@ pub fn apply(
             .clone();
         let count = angle_count(p, &lead).unwrap_or(0);
         if count < 2 {
-            return Err(Error::invalid("SmartSwitch needs two angles or more"));
+            return Err(Error::invalid("SmartSwitch needs two angles or more").into());
         }
         let k = p
             .compound(group.compound_id)
@@ -1289,12 +1289,12 @@ pub fn apply(
             .unwrap_or_else(|| lead.end());
         let span_frames = (span_end - span_start).max(0) as usize;
         if span_frames == 0 {
-            return Err(Error::invalid("the multicam clip has no frames"));
+            return Err(Error::invalid("the multicam clip has no frames").into());
         }
         let names = angle_names(p, &lead);
         let activities = sample_angles(
             p,
-            env,
+            envelope,
             &k,
             &piece_clips,
             span_start,
@@ -1304,13 +1304,22 @@ pub fn apply(
         let faces = if settings.audio_only {
             None
         } else {
-            let found = sample_faces(p, env, &k, &piece_clips, span_start, span_frames, settings)?;
+            let found = sample_faces(
+                p,
+                subjects,
+                &k,
+                &piece_clips,
+                span_start,
+                span_frames,
+                settings,
+            )?;
             if found.iter().any(|af| af.frames_checked > 0)
                 && found.iter().all(|af| af.frames_with_face == 0)
             {
                 return Err(Error::invalid(
                     "no faces found in any angle; enable audio_only for audio-only SmartSwitch",
-                ));
+                )
+                .into());
             }
             Some(found)
         };

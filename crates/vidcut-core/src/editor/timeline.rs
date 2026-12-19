@@ -77,12 +77,12 @@ pub(super) fn try_edit(
         TimelineCommand::TimelineImport(params) => {
             timeline_import(p, sheet_id, params, env, calc, dry_run).map(plain)
         }
-        TimelineCommand::MulticamCreate(params) => multicam_create(p, env, settings, params)
-            .map(plain)
-            .map_err(Missing::from),
-        TimelineCommand::MulticamClip(params) => multicam_clip(p, env, params)
-            .map(plain)
-            .map_err(Missing::from),
+        TimelineCommand::MulticamCreate(params) => {
+            return Some(multicam_create(p, calc, settings, params).map(plain));
+        }
+        TimelineCommand::MulticamClip(params) => {
+            return Some(multicam_clip(p, calc, params).map(plain));
+        }
         TimelineCommand::MulticamCut { angle, at, tracks } => {
             multicam_cut(p, sheet_id, *angle, at.as_ref(), *tracks, playhead)
                 .map(plain)
@@ -97,9 +97,7 @@ pub(super) fn try_edit(
             .map(plain)
             .map_err(Missing::from),
         TimelineCommand::MulticamSmartSwitch(_) => {
-            multicam_smart_switch(p, sheet_id, request, env, playhead)
-                .map(plain)
-                .map_err(Missing::from)
+            return Some(multicam_smart_switch(p, sheet_id, request, calc, playhead).map(plain));
         }
         TimelineCommand::MulticamSet { group, rows } => multicam_set(p, *group, rows)
             .map(plain)
@@ -187,9 +185,9 @@ pub(super) fn try_edit(
         TimelineCommand::TrackMove { track, to } => track_move(p, sheet_id, track, to)
             .map(plain)
             .map_err(Missing::from),
-        TimelineCommand::TrackSet(params) => track_set(p, sheet_id, params, env, settings, dry_run)
-            .map(plain)
-            .map_err(Missing::from),
+        TimelineCommand::TrackSet(params) => {
+            return Some(track_set(p, sheet_id, params, calc, settings, dry_run).map(plain));
+        }
         TimelineCommand::MulticamLayout { .. }
         | TimelineCommand::MulticamList {}
         | TimelineCommand::MulticamRows { .. }
@@ -216,7 +214,7 @@ pub(super) fn try_query(
     p: &Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -230,9 +228,7 @@ pub(super) fn try_query(
             sync,
             full_extents,
             group,
-        } => multicam_layout(p, env, &media.to_vec(), *sync, *full_extents, *group)
-            .map(plain)
-            .map_err(Missing::from),
+        } => multicam_layout(p, calc, &media.to_vec(), *sync, *full_extents, *group).map(plain),
         TimelineCommand::MulticamList {} => Ok(plain(multicam_list(p))),
         TimelineCommand::MulticamRows { bin, at } => {
             multicam_rows(p, sheet_id, bin.as_deref(), at.as_ref(), playhead)
@@ -522,10 +518,10 @@ fn timeline_import(
 
 fn multicam_create(
     p: &mut Project,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     settings: &EditSettings,
     params: &MulticamCreate,
-) -> Result<TimelineAnswer> {
+) -> Ask<TimelineAnswer> {
     let MulticamCreate {
         media,
         sync,
@@ -541,7 +537,12 @@ fn multicam_create(
             .unwrap_or_else(|| format!("Media Sync {}", settings.local_stamp)),
         bin: bin.as_deref().unwrap_or_default(),
     };
-    let made = vidcut_edit::multicam::create(p, env, &media.to_vec(), new)?;
+    let mut sound_match =
+        |a: &vidcut_project::model::Media,
+         b: &vidcut_project::model::Media,
+         listen: analysis::Listen|
+         -> Ask<Option<analysis::SoundMatch>> { Ok(calc.sound_match(a, b, listen)??) };
+    let made = vidcut_edit::multicam::create(p, &mut sound_match, &media.to_vec(), new)?;
     let g = p.group(made.id).expect("just made");
     Ok(TimelineAnswer::MulticamCreate(Box::new(sync_group_answer(
         p,
@@ -550,7 +551,11 @@ fn multicam_create(
     ))))
 }
 
-fn multicam_clip(p: &mut Project, env: &dyn Env, params: &MulticamClip) -> Result<TimelineAnswer> {
+fn multicam_clip(
+    p: &mut Project,
+    calc: &CalcCtx<'_>,
+    params: &MulticamClip,
+) -> Ask<TimelineAnswer> {
     let MulticamClip {
         media,
         sync,
@@ -566,7 +571,12 @@ fn multicam_clip(p: &mut Project, env: &dyn Env, params: &MulticamClip) -> Resul
         bin: bin.as_deref().unwrap_or_default(),
         audio: *audio,
     };
-    let made = vidcut_edit::multicam::new_clip(p, env, &media.to_vec(), new)?;
+    let mut sound_match =
+        |a: &vidcut_project::model::Media,
+         b: &vidcut_project::model::Media,
+         listen: analysis::Listen|
+         -> Ask<Option<analysis::SoundMatch>> { Ok(calc.sound_match(a, b, listen)??) };
+    let made = vidcut_edit::multicam::new_clip(p, &mut sound_match, &media.to_vec(), new)?;
     Ok(TimelineAnswer::MulticamClip(MulticamClipAnswer {
         compound: made.id,
         unmatched: made.unmatched,
@@ -612,12 +622,33 @@ fn multicam_smart_switch(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<TimelineAnswer> {
+) -> Ask<TimelineAnswer> {
     let asked = super::looks::smart_switch_asked(p, sheet_id, request, playhead);
     let (ids, at, settings) = asked.expect("matched")?;
-    let out = ops::smart_switch::apply(p, sheet_id, env, &ids, at, &settings)?;
+    let mut envelope = |m: &vidcut_project::model::Media,
+                        stream: u32,
+                        better: bool|
+     -> Ask<std::sync::Arc<analysis::SoundEnvelope>> {
+        Ok(calc.smart_switch_envelope(m, stream, better)??)
+    };
+    let mut subjects = |m: &vidcut_project::model::Media,
+                        subject: vidcut_project::model::Subject,
+                        look: analysis::Look,
+                        download: bool|
+     -> Ask<std::sync::Arc<analysis::Detections>> {
+        Ok(calc.subjects(m, subject, look, download)??)
+    };
+    let out = ops::smart_switch::apply(
+        p,
+        sheet_id,
+        &mut envelope,
+        &mut subjects,
+        &ids,
+        at,
+        &settings,
+    )?;
     Ok(TimelineAnswer::MulticamSmartSwitch(Box::new(
         SmartSwitchAnswer {
             clips: out.clips,
@@ -1086,10 +1117,10 @@ fn track_set(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &TrackSet,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     settings: &EditSettings,
     dry_run: bool,
-) -> Result<TimelineAnswer> {
+) -> Ask<TimelineAnswer> {
     let TrackSet {
         track,
         locked,
@@ -1163,10 +1194,13 @@ fn track_set(
         {
             return Err(Error::usage(
                 "a subtitle track takes locked, name, shown, destination, language, style and look",
-            ));
+            )
+            .into());
         }
         let style = match (style, look) {
-            (Some(_), Some(_)) => return Err(Error::usage("give style or look, not both")),
+            (Some(_), Some(_)) => {
+                return Err(Error::usage("give style or look, not both").into());
+            }
             (Some(s), None) => Some(lookup::subtitles::checked_style(s)?),
             (None, Some(l)) => Some(
                 ops::looks::subtitle_look(
@@ -1201,18 +1235,19 @@ fn track_set(
             "shown, destination, language, style and look are a subtitle track's; a title \
              takes a look \
              with titles.set",
-        ));
+        )
+        .into());
     }
     let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
     if lookup::isolation_runs(*voice_isolation_on, voice_isolation) && !dry_run {
-        env.voice_isolation(*download)?;
+        calc.voice_isolation(*download)??;
     }
     let id = resolve_any_track(p, sheet_id, track)?;
     let duck = match duck {
         Some(Some(set)) => {
             let d = patch_duck(p, sheet_id, id, set)?;
             if d.on && !dry_run {
-                env.measure_ducking(p, sheet_id, id, &d, *download)?;
+                calc.measure_ducking(p, sheet_id, id, &d, *download)??;
             }
             Some(Some(d))
         }
@@ -1266,15 +1301,20 @@ fn track_set(
 
 fn multicam_layout(
     p: &Project,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     media: &[MediaId],
     sync: vidcut_project::model::AngleSync,
     full_extents: bool,
     group: bool,
-) -> Result<TimelineAnswer> {
+) -> Ask<TimelineAnswer> {
+    let mut sound_match =
+        |a: &vidcut_project::model::Media,
+         b: &vidcut_project::model::Media,
+         listen: analysis::Listen|
+         -> Ask<Option<analysis::SoundMatch>> { Ok(calc.sound_match(a, b, listen)??) };
     let out = vidcut_edit::multicam::layout(
         p,
-        env,
+        &mut sound_match,
         media,
         sync,
         full_extents,

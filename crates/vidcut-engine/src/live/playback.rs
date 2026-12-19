@@ -654,13 +654,13 @@ impl Live {
             let mut failed = Vec::new();
             let mut error = None;
             for need in &clicks {
-                if let Err(e) = vidcut_core::editor::mask_made(&project, &env, need) {
+                if let Err(e) = crate::env::mask_made(&project, &env, need) {
                     error.get_or_insert(e.message);
                     failed.extend(need.subjects.iter().map(|(v, _)| v.clone()));
                 }
             }
             for need in &tracks {
-                if let Err(e) = vidcut_core::editor::mask_tracked(&project, &env, need) {
+                if let Err(e) = crate::env::mask_tracked(&project, &env, need) {
                     error.get_or_insert(e.message);
                     failed.extend(need.names.iter().map(|(_, _, v)| v.clone()));
                 }

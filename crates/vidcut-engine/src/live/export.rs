@@ -11,14 +11,12 @@ use vidcut_commands::{
     PictureCommand, ProjectCommand, Request, Response, SoundCommand, TimelineCommand,
     WindowCommand,
 };
-use vidcut_core::editor::{Env, resolve_clip};
+use vidcut_core::editor::resolve_clip;
 use vidcut_project::Project;
 use vidcut_project::export::ExportParams;
 use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId, RenderStatus};
-use vidcut_project::sources::Sources;
 use vidcut_project::speech::Detect;
 use vidcut_project::time::TimeSpec;
-use vidcut_system::dirs;
 use vidcut_system::threads::Work;
 
 use super::helpers::*;
@@ -26,165 +24,6 @@ use super::*;
 use vidcut_project::lookup;
 
 impl Live {
-    pub(super) fn models_missing(&self, request: &Request) -> vidcut_core::editor::Models {
-        let sheet_id = &self.sheet();
-        let Some(open) = self.project.as_ref() else {
-            return Default::default();
-        };
-        let playhead = Some(self.player.position(TIMELINE));
-        let env = AvEnv::new();
-        let settings = env.settings_for(request);
-        let after = vidcut_core::editor::models_after(
-            open.project(),
-            sheet_id,
-            request,
-            &settings,
-            &env,
-            playhead,
-        );
-        let (retimes, upscalers) = after.unwrap_or_default();
-        let dir = dirs::models();
-        (
-            retimes
-                .into_iter()
-                .filter(|r| !vidcut_ai::interpolate::needed(&dir, *r).is_empty())
-                .collect(),
-            upscalers
-                .into_iter()
-                .filter(|u| !vidcut_ai::upscale::needed(&dir, *u).is_empty())
-                .collect(),
-        )
-    }
-
-    pub(super) fn ai_missing(
-        &self,
-        media: &[MediaId],
-        on: Option<bool>,
-        upscaler: Option<vidcut_project::model::MediaUpscaler>,
-    ) -> Vec<vidcut_project::model::Upscaler> {
-        let Some(open) = self.project.as_ref() else {
-            return Vec::new();
-        };
-        let set = lookup::UpscaleSet {
-            on,
-            sharpness: None,
-            upscaler,
-        };
-        lookup::ai_upscalers(open.project(), media, &set)
-            .into_iter()
-            .filter(|u| !vidcut_ai::upscale::needed(&dirs::models(), *u).is_empty())
-            .collect()
-    }
-
-    pub(super) fn duck_measure(&self, envelope: &Envelope) -> Option<Measure> {
-        let sheet_id = &self.sheet();
-        let p = self.project.as_ref()?.project();
-        let Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
-            track,
-            duck: Some(Some(set)),
-            download,
-            voice_isolation,
-            voice_isolation_on,
-            ..
-        })) = &envelope.request
-        else {
-            return None;
-        };
-        let track_ref = match track {
-            vidcut_commands::AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Track(id)) => {
-                vidcut_commands::TrackRef::Id(*id)
-            }
-            vidcut_commands::AnyTrackRef::Slot(vidcut_project::model::AnyTrackSlot::Track(
-                slot,
-            )) => vidcut_commands::TrackRef::Slot(*slot),
-            vidcut_commands::AnyTrackRef::Name(name) => {
-                vidcut_commands::TrackRef::Name(name.clone())
-            }
-            vidcut_commands::AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Subtitle(_))
-            | vidcut_commands::AnyTrackRef::Slot(vidcut_project::model::AnyTrackSlot::Subtitle(
-                _,
-            )) => return None,
-        };
-        let track_id = vidcut_core::editor::resolve_track(p, sheet_id, &track_ref).ok()?;
-        let d = vidcut_core::editor::patch_duck(p, sheet_id, track_id, set).ok()?;
-        let isolate = lookup::isolation_runs(*voice_isolation_on, *voice_isolation)
-            && *download
-            && !vidcut_ai::isolate::needed(&dirs::models()).is_empty();
-        let detect = d.detect();
-        let kept = self.duck_kept.lock();
-        let kept = kept.unwrap_or_else(PoisonError::into_inner);
-        let needed: Vec<(vidcut_project::model::Media, u32)> = match d.on {
-            true => vidcut_plan::render::ducking::sounds(p, sheet_id, track_id, &d)
-                .ok()?
-                .into_iter()
-                .filter(|(m, _)| !self.missing.contains(&m.id))
-                .filter(|(m, s)| !kept.contains(&crate::env::measure_key(m, *s, detect)))
-                .map(|(m, s)| (m.clone(), s))
-                .collect(),
-            false => Vec::new(),
-        };
-        if needed.is_empty() && !isolate {
-            return None;
-        }
-        let download = *download;
-        let tx = self.tx.clone();
-        Some(plain(move || {
-            if isolate {
-                vidcut_ai::isolate::get_ready(&dirs::models(), true).map_err(|e| {
-                    crate::export::av_error(&e, vidcut_base::ErrorCode::Media, String::new())
-                })?;
-            }
-            let kept = needed
-                .iter()
-                .map(|(m, stream)| crate::env::measure_duck(m, *stream, detect, download))
-                .collect::<Result<Vec<_>>>()?;
-            let _ = tx.send(Msg::DuckHeard {
-                measured: Vec::new(),
-                kept,
-                failed: None,
-                failed_ids: Vec::new(),
-            });
-            Ok(())
-        }))
-    }
-
-    pub(super) fn loudness_measure(&self, envelope: &Envelope) -> Option<Measure> {
-        let sheet_id = &self.sheet();
-        let p = self.project.as_ref()?.project();
-        let Request::Edit(EditCommand::ClipNormalize(vidcut_commands::ClipNormalize {
-            clips, ..
-        })) = &envelope.request
-        else {
-            return None;
-        };
-        let playhead = Some(self.player.position(TIMELINE));
-        let plans: Vec<_> = clips
-            .to_vec()
-            .iter()
-            .filter_map(|r| resolve_clip(p, sheet_id, r, playhead).ok())
-            .filter_map(|id| {
-                let spec = vidcut_project::measure::PlanSpec::SoundAlone {
-                    sheet: *sheet_id,
-                    clip: id,
-                };
-                vidcut_plan::render::spec::build(p, &spec)
-                    .ok()
-                    .map(|_| spec)
-            })
-            .collect();
-        if plans.is_empty() {
-            return None;
-        }
-        let project = p.clone();
-        Some(plain(move || {
-            let env = AvEnv::new();
-            for plan in &plans {
-                env.loudness(&project, plan)?;
-            }
-            Ok(())
-        }))
-    }
-
     pub(super) fn measuring(&self, envelope: &Envelope) -> Option<Measure> {
         let sheet_id = &self.sheet();
         let p = self.project.as_ref()?.project();
@@ -261,7 +100,6 @@ impl Live {
             }
             let project = p.clone();
             return Some(plain(move || {
-                use vidcut_core::Env;
                 for (plan, legacy) in &looks {
                     AvEnv::new().auto_balance(&project, plan, *legacy)?;
                 }
@@ -284,7 +122,6 @@ impl Live {
             }
             let project = p.clone();
             return Some(plain(move || {
-                use vidcut_core::Env;
                 for plan in &looks {
                     AvEnv::new().picked_colors(&project, plan, &pts)?;
                 }
@@ -305,7 +142,7 @@ impl Live {
             return Some(plain(move || {
                 let env = AvEnv::new();
                 for need in &looks {
-                    vidcut_core::editor::mask_made(&project, &env, need)?;
+                    crate::env::mask_made(&project, &env, need)?;
                 }
                 Ok(())
             }));
@@ -319,7 +156,7 @@ impl Live {
             return Some(plain(move || {
                 let env = AvEnv::new();
                 for need in &looks {
-                    vidcut_core::editor::mask_tracked(&project, &env, need)?;
+                    crate::env::mask_tracked(&project, &env, need)?;
                 }
                 Ok(())
             }));
@@ -334,7 +171,7 @@ impl Live {
             return Some(plain(move || {
                 let env = AvEnv::new();
                 for need in &looks {
-                    vidcut_core::editor::mask_tracked(&project, &env, need)?;
+                    crate::env::mask_tracked(&project, &env, need)?;
                 }
                 Ok(())
             }));
@@ -347,7 +184,6 @@ impl Live {
             }
             let project = p.clone();
             return Some(plain(move || {
-                use vidcut_core::Env;
                 for (media, plan, look) in &looks {
                     AvEnv::new().shake(&project, media, plan, *look)?;
                 }
@@ -361,7 +197,6 @@ impl Live {
             }
             let project = p.clone();
             return Some(plain(move || {
-                use vidcut_core::Env;
                 for (media, plan, frame) in &looks {
                     AvEnv::new().lens_distortion(&project, media, plan, *frame)?;
                 }
@@ -377,7 +212,6 @@ impl Live {
             }
             let project = p.clone();
             return Some(Box::new(move || {
-                use vidcut_core::Env;
                 let env = AvEnv::new();
                 let mut handed = Vec::new();
                 for look in &looks {
@@ -505,7 +339,6 @@ impl Live {
             }
         }
         Some(plain(move || {
-            use vidcut_core::Env;
             for (m, stream) in &needed {
                 match stream {
                     Some(s) if speech => AvEnv::new().voice_activity(m, *s, download).map(drop)?,
@@ -1056,8 +889,47 @@ impl Live {
         job: Job,
         need: vidcut_core::editor::Need,
         mut inflight: InFlight,
-    ) {
-        let (title, kind) = need_job(&inflight.envelope.request);
+    ) -> Option<String> {
+        let is_speakers_match = matches!(
+            &inflight.envelope.request,
+            Request::Sound(SoundCommand::SpeakersMatch(_))
+        ) || matches!(
+            &inflight.envelope.request,
+            Request::Project(ProjectCommand::Apply { commands, .. })
+                if commands.iter().any(|c| matches!(c, Request::Sound(SoundCommand::SpeakersMatch(_))))
+        );
+        if !need.is_job() && !is_speakers_match {
+            let cancel = job
+                .reply
+                .as_ref()
+                .map(|r| r.cancel.clone())
+                .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+            inflight.job = Some(job);
+            inflight.encode_id = None;
+            inflight.fetched_steps.insert(need.key());
+            let tx = self.tx.clone();
+            let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Interactive, move || {
+                let stopped = cancel.load(Ordering::Relaxed);
+                let _guard = vidcut_media::cancel::Guard::set(cancel);
+                let result = if stopped {
+                    Err(cancelled())
+                } else {
+                    crate::env::fetch_need(need)
+                };
+                let _ = tx.send(Msg::NeedDone {
+                    inflight: Box::new(inflight),
+                    result,
+                });
+            });
+            return None;
+        }
+        let sheet_id = self.sheet();
+        let (title, kind) = need_job(
+            &inflight.envelope.request,
+            self.project.as_ref().map(|o| o.project()),
+            &sheet_id,
+            inflight.playhead,
+        );
         if HEARS.contains(&kind) {
             self.hearing += 1;
             self.follow_budget();
@@ -1075,14 +947,15 @@ impl Live {
             kind,
             job.origin.name(),
             job.request.clone(),
-            title.to_string(),
+            title.clone(),
         );
         self.add_job(info, jobs::JobControl::simple(cancel.clone()));
-        let gate = self.take_turn(&id, false, title, progress.as_ref());
+        let gate = self.take_turn(&id, false, &title, progress.as_ref());
         inflight.job = Some(job);
         let tx = self.tx.clone();
         inflight.encode_id = Some(id.clone());
         inflight.fetched_steps.insert(need.key());
+        let out_id = id.clone();
         let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
             let _ = gate.recv();
             let stopped = cancel.load(Ordering::Relaxed);
@@ -1147,6 +1020,7 @@ impl Live {
                 result,
             });
         });
+        Some(out_id)
     }
 
     pub(super) fn take_turn(
