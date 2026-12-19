@@ -614,9 +614,28 @@ A few answer fields still carry `serde_json::Value` for open-ended JSON shapes. 
 
 ## Step 14: An edit is only a calculation
 
-Today the editor reaches everything outside it through one interface, `Env`, with 52 calls. They are for files, picture statistics, AI, transcripts, voices, PowerGrades, proxies and preferences.
+Today the editor reaches outside it through two traits. `Env` has 53 calls in `vidcut-core/src/editor/env.rs`. `Sources` has 17 calls in `vidcut-project/src/sources.rs`. Together they are called on 150 non-test lines across `vidcut-core`, `vidcut-edit` and `vidcut-plan`.
 
-For slow ones, the engine prepares the results before the real edit asks for them. It runs the edit on a copy of the project first, or measures what it expects the edit to need.
+They cover files, picture statistics, AI, transcripts, voices, PowerGrades, proxies and preferences. For slow ones, the engine prepares results before the real edit asks for them. It runs the edit on a copy of the project first, or measures what it expects the edit to need.
+
+Current outside uses and dependencies:
+
+- `vidcut-project` uses files in 8 source files, plus `Path::is_file` in `masks.rs` and `model/project.rs`.
+- `vidcut-project` uses the clock in 4 files (`fingerprint.rs`, `playback.rs`'s `Instant` field, `time.rs`, `when.rs`). It uses threads in 1 file (`generators.rs`), and `vidcut-system` in 6 files.
+- `vidcut-edit` uses files and `vidcut-system` in `ops/looks.rs` and `registers.rs`, and `Path::is_dir` in `ops/gallery.rs`.
+- `vidcut-core`'s editor uses `vidcut-plan` on 48 non-test lines in 11 files, and `vidcut-interop` on 10 non-test lines in 5 files.
+
+A few `vidcut-project` uses stay for later steps and are allowlisted by file and step number in `check.sh`:
+
+- `sources.rs` (Step 14).
+- `voices.rs` and `luts.rs::dir` (Step 18).
+- `plugins.rs` (Steps 18 and 24).
+- `catalog.rs` and `masks.rs` (Step 19).
+- `playback.rs`'s `Instant` field (Step 25; never reads a clock).
+
+PR 2 has three integration points outside `vidcut-project`. `vidcut-window/src/pool/import.rs` asks the engine for folders and sequences through `vidcut-bridge`. `vidcut-plan` gets LUT stamps passed in instead of calling `cube::stamp`.
+
+`vidcut-commands/src/answer/stats.rs` takes `now_ms` as an argument.
 
 - [ ] An edit gets the project, the command, the time, the settings it uses and the values that are already known.
 - [ ] It gives back the new project, the answer and the undo step.
@@ -633,10 +652,22 @@ For slow ones, the engine prepares the results before the real edit asks for the
 - [ ] The data model reads and writes no files. Reading folders and media files moves to the media part.
 - [ ] The editor and its undo history move from `vidcut-core` to `vidcut-edit`.
 
+This step runs as 9 PRs:
+
+- PR 1: Correct the plan (docs only).
+- PR 2: `vidcut-project` uses no files, threads or clock. Reading folders and media files moves to `vidcut-media`. Add the `vidcut-project` half of the `check.sh` rule.
+- PR 3: Timing the editor needs moves from `vidcut-plan` to the data model. Measured values come in as values.
+- PR 4: One edit function and the missing-value round in the engine, with the first group of `Env` calls.
+- PR 5 to 7: Remaining `Env` and `Sources` calls, grouped. Groups are files and imports; picture, sound and AI; transcripts and voices; PowerGrades, registers, proxies and preferences.
+- PR 8: One list of changes and one list of what must hold.
+- PR 9: Move the editor to `vidcut-edit` (move only). Add the remaining `check.sh` rules, tick Step 14 checkboxes and set status to `done`.
+
 Checked by:
 
 - `check.sh` fails if the editor or the data model uses `std::fs`, `std::thread`, the system clock or `vidcut-system`.
 - The crate rules: the editor uses only the data model, the settings and the commands, besides the helpers and the log.
+- Tests cover the missing-value round, batches and concurrent commands. They check one paid-service call per command, and refusal if sound changed or the project closed.
+- The same commands give the same JSON and printed text, and existing tests keep their expected values.
 
 ## Step 15: One interface for the project file
 
