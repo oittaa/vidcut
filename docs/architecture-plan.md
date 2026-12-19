@@ -520,11 +520,11 @@ Today OTIO code is in `vidcut-core` and `vidcut-project`, OTIO bundles are in `v
 
 - [x] Reading and writing OTIO files, OTIO bundles and subtitle files happens in one crate, the interop edge.
 - [x] An edit gives and gets a still side file as typed data. The interop edge reads and writes the JSON.
-- [x] Value checks that OTIO import takes from `vidcut-edit` move to the data model. Those are `ops::NewMarker`, `values`, `ops::subtitles::within`, `ops::picture::checked` and `ops::titles::checked`.
-- [x] Cue text styling, language codes (`three_letter`) and WebVTT position settings (`vtt::settings`) stay in the data model. The export uses them too.
+- [x] Value checks that OTIO import takes from the editor move to the data model.
+- [x] Cue text styling, language codes and WebVTT position settings stay in the data model. The export uses them too.
 - [x] The window asks the engine for the contents of a subtitle file.
 - [x] LUT files and fonts are read by the media part. Drawing gets their contents, plus file sizes and times, and reads no files.
-- [x] The LUT folder list (`LutList::read`) and `cube::stamp` stay in the data model until step 14. The disk cache in `light.rs` stays until step 19.
+- [x] Reading the LUT folders stays in the data model until step 14. The disk cache of the drawing part stays until step 19.
 - [x] Apart from that, this step only moves code.
 
 Checked by:
@@ -553,8 +553,6 @@ Checked by:
 ## Step 13: Each command has one home and a typed answer
 
 Today one command is spread over several very long functions. One does the edit, one writes the undo label, one answers questions and one prints the answer. Answers are JSON.
-
-There are 507 commands in ten areas. The large ones are color 93, edit 76, window 63, picture 58, project 51 and timeline 50. The small ones are media 46, sound 37, export 19 and subtitles 14.
 
 - [x] The answer of each command is a type beside its command.
 - [x] Commands answered by the engine itself get typed answers too. Their code stays in the engine.
@@ -705,6 +703,7 @@ Playback writes proxies into a folder from the preferences, and the AI crate dow
 - [ ] The size limit and the cleanup stay in one place, as today.
 - [ ] Reset vidcut uses the same interface.
 - [ ] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, are written by the interop edge. Today the engine writes them itself.
+- [ ] The Blackmagic RAW side file that a command saves is written by the media part. Today the engine writes it too.
 
 Checked by:
 
