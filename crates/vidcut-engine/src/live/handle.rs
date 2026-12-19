@@ -70,8 +70,8 @@ impl Engine for Handle {
             .map_err(|_| Error::no_instance("the vidcut GUI is shutting down"))?;
         loop {
             match rx.recv_timeout(CLIENT_POLL) {
-                Ok(ReplyEvent::Progress(v)) => {
-                    if !progress(Some(v)) {
+                Ok(ReplyEvent::Progress(r)) => {
+                    if !progress(serde_json::to_value(r).ok()) {
                         cancel.store(true, Ordering::Relaxed);
                     }
                 }

@@ -329,7 +329,8 @@ impl VcaId {
 }
 
 /// An audio track (`TrackId`) or VCA (`VcaId`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TrackOrVca {
     Track(TrackId),
     Vca(VcaId),
@@ -384,7 +385,8 @@ impl From<VcaId> for TrackOrVca {
 }
 
 /// A Mixer strip: a track (`TrackId`), a bus (`BusId`) or a VCA (`VcaId`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Strip {
     Track(TrackId),
     Bus(BusId),

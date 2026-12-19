@@ -4,32 +4,10 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Serialize;
 use serde_json::{Value, json};
 use vidcut_base::Error;
-use vidcut_project::export::color::ColorChoice;
-use vidcut_project::export::metadata::MetadataChoice;
-use vidcut_project::export::notes::{
-    AudioNote, Note, Progress, SourceNote, SpeechNote, Stage, Tried, UpscaleNote, VideoNote,
-};
-use vidcut_project::export::{Copied, Rounded};
+pub use vidcut_commands::{JobDetails, JobOutput, JobReport, JobState, ProgressReport};
+use vidcut_project::export::Copied;
+use vidcut_project::export::notes::{Progress, Stage};
 use vidcut_project::model::{RenderJobId, TimelineId};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobState {
-    Queued,
-    Running,
-    Paused,
-    Done,
-    Failed,
-    Cancelled,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct JobOutput {
-    pub path: PathBuf,
-    pub frames: i64,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub more: Vec<PathBuf>,
-}
 
 #[derive(Debug, Clone, Default)]
 pub struct JobPlan {
@@ -71,6 +49,8 @@ pub struct JobInfo {
     pub range: Option<(i64, i64)>,
     #[serde(default)]
     pub rewindable: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<vidcut_commands::ExportNote>,
     #[serde(skip)]
     pub project_path: Option<PathBuf>,
     #[serde(skip)]
@@ -79,96 +59,32 @@ pub struct JobInfo {
     paused_since: Option<Instant>,
     #[serde(skip)]
     paused_total: Duration,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct JobDetails {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub video: Option<VideoNote>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub audio: Vec<AudioNote>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub color: Option<ColorChoice>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<MetadataChoice>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub tried: Vec<Tried>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub sources: Vec<SourceNote>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rounded: Option<Rounded>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub upscaled: Vec<UpscaleNote>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub downloading: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub speech: Option<SpeechNote>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub not_heard: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub not_rewound: Option<String>,
-    pub gpu_frames: i64,
-    pub gpu_decoded: i64,
-    pub copied: Copied,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fps: Option<f64>,
     #[serde(skip)]
     each: Vec<(i64, i64, Copied)>,
 }
 
-impl JobDetails {
-    pub fn note(&mut self, note: Note) {
-        match note {
-            Note::Video(v) => self.video = Some(v),
-            Note::Audio(a) => {
-                self.audio.retain(|n| n.track != a.track);
-                self.audio.push(a);
-                self.audio.sort_by_key(|n| n.track);
-            }
-            Note::Color { color, metadata } => (self.color, self.metadata) = (color, metadata),
-            Note::Tried(t) => {
-                if !self.tried.contains(&t) {
-                    self.tried.push(t);
-                }
-            }
-            Note::Source(s) => match self.sources.iter_mut().find(|o| o.path == s.path) {
-                Some(o) => *o = s,
-                None => self.sources.push(s),
-            },
-            Note::Rounded(r) => self.rounded = Some(r),
-            Note::Upscaled(u) => match self.upscaled.iter_mut().find(|o| o.path == u.path) {
-                Some(o) => *o = u,
-                None => self.upscaled.push(u),
-            },
-            Note::Downloading { name } => self.downloading = Some(name),
-            Note::Speech(s) => self.speech = Some(s),
-            Note::NotRewound { why } => self.not_rewound = Some(why),
-            Note::NotHeard { message } => {
-                if !self.not_heard.contains(&message) {
-                    self.not_heard.push(message);
-                }
-            }
-        }
+fn counted(
+    details: &mut JobDetails,
+    each: &mut Vec<(i64, i64, Copied)>,
+    output: usize,
+    p: &Progress,
+) {
+    if each.len() <= output {
+        each.resize(output + 1, (0, 0, Copied::default()));
     }
-
-    fn counted(&mut self, output: usize, p: &Progress) {
-        if self.each.len() <= output {
-            self.each.resize(output + 1, (0, 0, Copied::default()));
-        }
-        self.each[output] = (p.gpu_frames, p.gpu_decoded, p.copied);
-        self.gpu_frames = self.each.iter().map(|e| e.0).sum();
-        self.gpu_decoded = self.each.iter().map(|e| e.1).sum();
-        self.copied = self.each.iter().fold(Copied::default(), |a, e| Copied {
-            down: a.down + e.2.down,
-            down_bytes: a.down_bytes + e.2.down_bytes,
-            up: a.up + e.2.up,
-            up_bytes: a.up_bytes + e.2.up_bytes,
-        });
-        let secs = p.elapsed.as_secs_f64();
-        let encodes = self.video.is_some() || !self.audio.is_empty();
-        self.fps = (encodes && p.stage.is_none() && secs > 0.0 && p.frames > 0)
-            .then(|| p.frames as f64 / secs);
-    }
+    each[output] = (p.gpu_frames, p.gpu_decoded, p.copied);
+    details.gpu_frames = each.iter().map(|e| e.0).sum();
+    details.gpu_decoded = each.iter().map(|e| e.1).sum();
+    details.copied = each.iter().fold(Copied::default(), |a, e| Copied {
+        down: a.down + e.2.down,
+        down_bytes: a.down_bytes + e.2.down_bytes,
+        up: a.up + e.2.up,
+        up_bytes: a.up_bytes + e.2.up_bytes,
+    });
+    let secs = p.elapsed.as_secs_f64();
+    let encodes = details.video.is_some() || !details.audio.is_empty();
+    details.fps = (encodes && p.stage.is_none() && secs > 0.0 && p.frames > 0)
+        .then(|| p.frames as f64 / secs);
 }
 
 fn now() -> f64 {
@@ -216,10 +132,12 @@ impl JobInfo {
             timeline: None,
             range: None,
             rewindable: false,
+            notes: Vec::new(),
             project_path: None,
             clock: Instant::now(),
             paused_since: None,
             paused_total: Duration::ZERO,
+            each: Vec::new(),
         }
     }
 
@@ -317,7 +235,7 @@ impl JobInfo {
         }
         self.output = output;
         (self.pass, self.passes) = (p.pass, p.passes);
-        self.details.counted(output, &p);
+        counted(&mut self.details, &mut self.each, output, &p);
         self.frames = (before + p.done()).min(self.total);
         self.elapsed = self.active_elapsed();
         self.progress = if self.total > 0 {
@@ -375,6 +293,38 @@ impl JobInfo {
         active
     }
 
+    pub fn report(&self) -> JobReport {
+        JobReport {
+            id: self.id.clone(),
+            kind: self.kind.to_string(),
+            title: self.title.clone(),
+            origin: self.origin.to_string(),
+            params: self.params.clone(),
+            state: self.state,
+            outputs: self.outputs.clone(),
+            output: self.output,
+            frames: self.frames,
+            total: self.total,
+            pass: self.pass,
+            passes: self.passes,
+            measuring: self.measuring,
+            stage: self.stage,
+            progress: self.progress,
+            elapsed: self.elapsed,
+            eta: self.eta,
+            started: self.started,
+            finished: self.finished,
+            result: self.result.clone(),
+            error: self.error.clone(),
+            details: self.details.clone(),
+            render: self.render,
+            timeline: self.timeline,
+            range: self.range,
+            rewindable: self.rewindable,
+            notes: self.notes.clone(),
+        }
+    }
+
     pub fn to_json(&self) -> Value {
         serde_json::to_value(self).unwrap_or_else(|_| json!({ "id": self.id }))
     }
@@ -383,6 +333,7 @@ impl JobInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vidcut_project::export::notes::{Note, SourceNote, Tried};
 
     fn tried(encoder: &str) -> Note {
         Note::Tried(Tried {
@@ -434,16 +385,20 @@ mod tests {
     #[test]
     fn gpu_frames_add_up_across_the_files_of_a_job() {
         let mut d = JobDetails::default();
-        d.counted(0, &made(10));
-        d.counted(1, &made(5));
-        d.counted(0, &made(12));
+        let mut each = Vec::new();
+        counted(&mut d, &mut each, 0, &made(10));
+        counted(&mut d, &mut each, 1, &made(5));
+        counted(&mut d, &mut each, 0, &made(12));
         assert_eq!(d.gpu_frames, 17);
     }
 
     #[test]
     fn a_job_that_encodes_nothing_has_no_frame_rate() {
         let mut d = JobDetails::default();
-        d.counted(
+        let mut each = Vec::new();
+        counted(
+            &mut d,
+            &mut each,
             0,
             &Progress::single(500, 1000, std::time::Duration::from_secs(1)),
         );

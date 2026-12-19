@@ -1,5 +1,5 @@
 use crate::env::{AvEnv, Hand};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -596,6 +596,7 @@ impl Live {
             .flatten();
         info.timeline = timeline;
         info.project_path = Some(project_path.clone());
+        info.notes = job.notes.clone();
         let title = info.title.clone();
         let export_ctrl = jobs::ExportControl {
             render: vidcut_media::control::RenderControl::new(cancel.clone()),
@@ -612,7 +613,18 @@ impl Live {
         if job.reply.is_some() {
             self.job_replies.insert(id.clone(), (job, background));
         } else {
-            self.finish(job, Ok(answer(json!({ "job": id }))));
+            self.finish(
+                job,
+                Ok(Response {
+                    result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Start(
+                        Box::new(vidcut_commands::ExportStartAnswer::Queued {
+                            job: id.clone(),
+                            notes: Vec::new(),
+                        }),
+                    )),
+                    ..answer(Value::Null)
+                }),
+            );
         }
         self.spawn_export(
             id,
@@ -727,7 +739,13 @@ impl Live {
                 Err(e) => return self.finish(job, Err(e)),
             };
         if envelope.dry_run {
-            return self.finish(job, Ok(answer(plan.json())));
+            return self.finish(
+                job,
+                Ok(Response {
+                    result: vidcut_commands::Answer::Export(plan.dry_run_answer()),
+                    ..answer(Value::Null)
+                }),
+            );
         }
         if let Err(e) = plan.refuse(*again) {
             return self.finish(job, Err(e));
@@ -747,6 +765,7 @@ impl Live {
             info.render = Some(picked.job);
             info.timeline = timeline;
             info.project_path = Some(project_path.clone());
+            info.notes = job.notes.clone();
             let title = info.title.clone();
             let export_ctrl = jobs::ExportControl {
                 render: vidcut_media::control::RenderControl::new(cancel.clone()),
@@ -760,7 +779,10 @@ impl Live {
             };
             self.add_job(info, control);
             let gate = self.take_turn(&id, true, &title, None);
-            started.push(json!({ "job": picked.job, "id": id }));
+            started.push(vidcut_commands::StartedRender {
+                job: picked.job,
+                id: id.clone(),
+            });
             self.spawn_export(
                 id,
                 picked.project,
@@ -774,9 +796,18 @@ impl Live {
         }
         self.finish(
             job,
-            Ok(answer(
-                json!({ "started": started, "skipped": plan.skipped }),
-            )),
+            Ok(Response {
+                result: vidcut_commands::Answer::Export(
+                    vidcut_commands::ExportAnswer::RenderStart(
+                        vidcut_commands::RenderStartAnswer::Started {
+                            started,
+                            skipped: plan.skipped,
+                            notes: Vec::new(),
+                        },
+                    ),
+                ),
+                ..answer(Value::Null)
+            }),
         );
     }
 
@@ -808,12 +839,21 @@ impl Live {
                         progress: p,
                     });
                     if let Some(ptx) = &progress_tx {
-                        let _ = ptx.send(ReplyEvent::Progress(json!({
-                            "job": id, "output": i, "outputs": n, "path": out,
-                            "frames": p.frames, "total": p.total,
-                            "pass": p.pass, "passes": p.passes, "measuring": p.measuring,
-                            "elapsed": p.elapsed.as_secs_f64(),
-                        })));
+                        let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
+                            job: Some(id.clone()),
+                            title: None,
+                            queued: None,
+                            output: Some(i),
+                            outputs: Some(n),
+                            path: Some(out.to_path_buf()),
+                            frames: Some(p.frames),
+                            total: Some(p.total),
+                            pass: Some(p.pass),
+                            passes: Some(p.passes),
+                            measuring: Some(p.measuring),
+                            stage: None,
+                            elapsed: Some(p.elapsed.as_secs_f64()),
+                        }));
                     }
                 };
             let _guard = vidcut_media::cancel::Guard::set(cancel.clone());
@@ -947,11 +987,21 @@ impl Live {
                             progress: p,
                         });
                         if let Some(ptx) = &progress {
-                            let _ = ptx.send(ReplyEvent::Progress(json!({
-                                "job": id, "output": output, "path": out,
-                                "frames": p.frames, "total": p.total, "stage": p.stage,
-                                "elapsed": p.elapsed.as_secs_f64(),
-                            })));
+                            let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
+                                job: Some(id.clone()),
+                                title: None,
+                                queued: None,
+                                output: Some(output),
+                                outputs: None,
+                                path: Some(out.to_path_buf()),
+                                frames: Some(p.frames),
+                                total: Some(p.total),
+                                pass: None,
+                                passes: None,
+                                measuring: None,
+                                stage: p.stage,
+                                elapsed: Some(p.elapsed.as_secs_f64()),
+                            }));
                         }
                     },
                 ))
@@ -989,9 +1039,21 @@ impl Live {
             j.state = JobState::Queued;
         }
         if let Some(p) = progress {
-            let _ = p.send(ReplyEvent::Progress(
-                json!({ "job": id, "title": title, "queued": true }),
-            ));
+            let _ = p.send(ReplyEvent::Progress(ProgressReport {
+                job: Some(id.to_string()),
+                title: Some(title.to_string()),
+                queued: Some(true),
+                output: None,
+                outputs: None,
+                path: None,
+                frames: None,
+                total: None,
+                pass: None,
+                passes: None,
+                measuring: None,
+                stage: None,
+                elapsed: None,
+            }));
         }
         gate
     }
@@ -1019,7 +1081,12 @@ impl Live {
         if self.job_replies.get(&id).is_some_and(|(_, bg)| *bg)
             && let Some((job, _)) = self.job_replies.remove(&id)
         {
-            let r = self.job_json(&id).map(answer);
+            let r = self.job_report(&id).map(|r| Response {
+                result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Start(
+                    Box::new(vidcut_commands::ExportStartAnswer::Job(Box::new(r))),
+                )),
+                ..answer(Value::Null)
+            });
             self.finish(job, r);
         }
     }
@@ -1036,7 +1103,7 @@ impl Live {
         }
     }
 
-    pub(super) fn pause_job(&mut self, id: &str) -> Result<Value> {
+    pub(super) fn pause_job(&mut self, id: &str) -> Result<JobReport> {
         let Some(ctrl) = self.job_controls.get(id) else {
             return Err(Error::not_found(format!("no running job {id}")));
         };
@@ -1054,12 +1121,12 @@ impl Live {
         }
         exp.render.pause();
         j.pause();
-        let out = j.to_json();
+        let out = j.report();
         self.dirty = true;
         Ok(out)
     }
 
-    pub(super) fn resume_job(&mut self, id: &str) -> Result<Value> {
+    pub(super) fn resume_job(&mut self, id: &str) -> Result<JobReport> {
         let Some(ctrl) = self.job_controls.get(id) else {
             return Err(Error::not_found(format!("no running job {id}")));
         };
@@ -1077,12 +1144,12 @@ impl Live {
         }
         exp.render.resume();
         j.resume();
-        let out = j.to_json();
+        let out = j.report();
         self.dirty = true;
         Ok(out)
     }
 
-    pub(super) fn rewind_job(&mut self, id: &str, to: &TimeSpec) -> Result<Value> {
+    pub(super) fn rewind_job(&mut self, id: &str, to: &TimeSpec) -> Result<JobReport> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let Some(ctrl) = self.job_controls.get(id) else {
             return Err(Error::not_found(format!("no running job {id}")));
@@ -1125,7 +1192,7 @@ impl Live {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(snapshot);
         exp.render.request_rewind(target_j);
         j.resume();
-        let out = j.to_json();
+        let out = j.report();
         self.dirty = true;
         Ok(out)
     }
@@ -1233,11 +1300,11 @@ impl Live {
         }
     }
 
-    pub(super) fn job_json(&self, id: &str) -> Result<Value> {
+    pub(super) fn job_report(&self, id: &str) -> Result<JobReport> {
         self.jobs
             .iter()
             .find(|j| j.id == id)
-            .map(JobInfo::to_json)
+            .map(JobInfo::report)
             .ok_or_else(|| Error::not_found(format!("no job {id}")))
     }
 

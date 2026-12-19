@@ -1,15 +1,14 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::path::Path;
-use vidcut_project::model::{MediaId, SheetId, Timed};
+use vidcut_project::model::{SheetId, Timed};
 
 use serde_json::{Value, json};
 
 use crate::transcripts;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    Answer, ColorCommand, EditCommand, ExportCommand, MediaCommand, PictureCommand, ProjectCommand,
-    Request, SoundCommand, TimelineCommand, TrackNames, WindowCommand,
+    Answer, ColorCommand, EditCommand, MediaCommand, PictureCommand, ProjectCommand, Request,
+    TimelineCommand, TrackNames, WindowCommand,
 };
 use vidcut_edit::ops::{self};
 use vidcut_interop::otio;
@@ -19,7 +18,6 @@ use vidcut_project::speech::Detect;
 use vidcut_project::time::{RangeSpec, TimeSpec, format_timecode, now_ms};
 use vidcut_project::transcript::{self};
 
-use super::import::automation_pick;
 use super::media::{raw_get_clip, raw_target};
 use super::resolve::*;
 use super::speech::*;
@@ -96,6 +94,12 @@ pub(crate) fn query(
     let sheet_id = &p.open_sheet();
     let swapped = ops::layers::swapped(p, sheet_id, request)?;
     let p = swapped.as_ref().unwrap_or(p);
+    if let Some(res) = super::export::try_query(p, request) {
+        return res.map(|(a, n)| (Answer::Export(a), n));
+    }
+    if let Some(res) = super::sound::try_query(p, sheet_id, request, env, playhead, dry_run) {
+        return res.map(|(a, n)| (Answer::Sound(a), n));
+    }
     if let Some(res) = super::subtitles::try_query(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Subtitles(a), n));
     }
@@ -232,19 +236,6 @@ pub(crate) fn query(
                     .transpose()?;
                 ops::keyframes::list(p, sheet_id, ids.as_deref())?
             }
-            Request::Sound(SoundCommand::AutomationCopy {
-                track,
-                param,
-                at,
-                range,
-            }) => {
-                let pick = automation_pick(p, sheet_id, playhead, at.as_ref(), range.as_ref())?;
-                let id = resolve_shown_automation(p, sheet_id, track)?;
-                let copied = ops::automation::copy(p, sheet_id, id, *param, &pick)?;
-                let mut out = copied.reply("automation");
-                out["track"] = json!(id.place(p.tracks(sheet_id)));
-                out
-            }
             Request::Picture(PictureCommand::KeyframesCopy { clip, keys }) => {
                 let id = resolve_holder(p, sheet_id, clip, playhead)?;
                 let picks = ops::keyframes::chosen(p, sheet_id, &id, keys.as_deref())?;
@@ -325,20 +316,8 @@ pub(crate) fn query(
                 }))
                 .collect::<Vec<_>>()
         ),
-            Request::Sound(SoundCommand::BusList {}) => lookup::buses::list(p, sheet_id),
-            Request::Sound(SoundCommand::VcaList {}) => ops::vcas::list(p, sheet_id),
-            Request::Sound(SoundCommand::AutomationList { track }) => {
-                let id = track
-                    .as_ref()
-                    .map(|t| resolve_track_or_vca(p, sheet_id, t))
-                    .transpose()?;
-                ops::automation::list(p, sheet_id, id)?
-            }
             Request::Media(MediaCommand::BinsList {}) => json!(p.bins),
             Request::Timeline(TimelineCommand::TimelineList {}) => ops::timelines::list(p),
-            Request::Export(ExportCommand::RenderList {
-                all_projects: false,
-            }) => ops::render::list(p),
             Request::Color(ColorCommand::GradeCopy { target, node }) => match node {
                 Some(n) => {
                     let of = target_of(p, sheet_id, target, playhead)?;
@@ -988,12 +967,6 @@ pub(crate) fn query(
                 })
             }
             Request::Project(ProjectCommand::Schema { .. } | ProjectCommand::Doctor {})
-            | Request::Export(
-                ExportCommand::ExportPlan(_)
-                | ExportCommand::ExportStart(_)
-                | ExportCommand::RenderList { all_projects: true }
-                | ExportCommand::RenderStart { .. },
-            )
             | Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
             | Request::Media(MediaCommand::StoryboardRender(_))
             | Request::Project(
@@ -1008,11 +981,6 @@ pub(crate) fn query(
                 PictureCommand::LooksList { .. }
                 | PictureCommand::LooksSave { .. }
                 | PictureCommand::LooksDelete { .. },
-            )
-            | Request::Sound(
-                SoundCommand::DynamicsPresetsList {}
-                | SoundCommand::DynamicsPresetsSave { track: None, .. }
-                | SoundCommand::DynamicsPresetsDelete { .. },
             )
             | Request::Project(ProjectCommand::LutsList {})
             | Request::Picture(
@@ -1034,55 +1002,6 @@ pub(crate) fn query(
                     "{} is answered by the session, not the editor",
                     request.method()
                 )));
-            }
-            Request::Sound(SoundCommand::DynamicsPresetsSave {
-                name,
-                track: Some(target),
-                dynamics,
-                overwrite,
-            }) => {
-                if dynamics.is_some() {
-                    return Err(Error::usage(
-                        "dynamics.presets.save takes `track` or `dynamics`, not both",
-                    ));
-                }
-                let track_dynamics = |t: Option<vidcut_project::model::TrackView<'_>>| {
-                    let t =
-                        t.ok_or_else(|| Error::not_found(format!("no track or bus {target}")))?;
-                    if !t.has_sound() {
-                        return Err(Error::invalid(format!(
-                            "{} is a video track: it has no Dynamics",
-                            t.place()
-                        )));
-                    }
-                    Ok(t.dynamics
-                        .clone()
-                        .unwrap_or_else(vidcut_project::dynamics::first))
-                };
-                let current = match target {
-                    vidcut_commands::TrackOrBusRef::Id(vidcut_project::model::BusOrTrack::Bus(
-                        id,
-                    )) => p
-                        .bus(*id)
-                        .ok_or_else(|| Error::not_found(format!("no track or bus {id}")))?
-                        .dynamics
-                        .unwrap_or_else(vidcut_project::dynamics::first),
-                    vidcut_commands::TrackOrBusRef::Id(
-                        vidcut_project::model::BusOrTrack::Track(id),
-                    ) => track_dynamics(p.tracks(sheet_id).by_id(*id))?,
-                    vidcut_commands::TrackOrBusRef::Slot(slot) => {
-                        track_dynamics(p.tracks(sheet_id).by_slot(*slot))?
-                    }
-                    vidcut_commands::TrackOrBusRef::Name(_) => track_dynamics(None)?,
-                };
-                let (preset, path) = vidcut_settings::dynamics::save_user_preset(
-                    &vidcut_settings::dynamics::presets_dir(),
-                    name,
-                    &current,
-                    *overwrite,
-                    dry_run,
-                )?;
-                json!({ "preset": preset, "path": path })
             }
             Request::Media(MediaCommand::VoicesSave(vidcut_commands::VoicesSave {
                 person,
@@ -1243,77 +1162,6 @@ pub(crate) fn query(
                     "voice": known_voice_json(&saved),
                     "created": created,
                     "path": path,
-                })
-            }
-            Request::Sound(SoundCommand::SpeakersList {}) => {
-                let mut people: Vec<(String, Vec<Value>, usize, usize, bool, f64)> = Vec::new();
-                let mut counted_sigs: HashSet<(String, MediaId, u32, u32)> = HashSet::new();
-                for m in &p.media {
-                    for a in &m.info.audio {
-                        let Some(chosen) = transcripts::read(env, m, a.index)? else {
-                            continue;
-                        };
-                        let speech = &chosen.speech;
-                        let Some(run) = &speech.speakers else {
-                            continue;
-                        };
-                        for w in speech.said.iter().flat_map(|s| s.words.iter()) {
-                            let Some(n) = w.speaker else { continue };
-                            let at = (w.start + w.end) / 2.0;
-                            let person = p.speakers.person(m.id, a.index, run, n, at);
-                            let voice = json!({ "media": m.id, "stream": a.index, "speaker": n });
-                            let sig = speech.signatures.get(&n);
-                            let sig_key = (person.clone(), m.id, a.index, n);
-                            let add_secs = if sig.is_some() && counted_sigs.insert(sig_key) {
-                                sig.map_or(0.0, |s| s.secs)
-                            } else {
-                                0.0
-                            };
-                            match people.iter_mut().find(|(k, ..)| *k == person) {
-                                Some((_, voices, words, _, signed, secs)) => {
-                                    *words += 1;
-                                    if !voices.contains(&voice) {
-                                        voices.push(voice);
-                                    }
-                                    if sig.is_some() {
-                                        *signed = true;
-                                        *secs += add_secs;
-                                    }
-                                }
-                                None => people.push((
-                                    person,
-                                    vec![voice],
-                                    1,
-                                    0,
-                                    sig.is_some(),
-                                    add_secs,
-                                )),
-                            }
-                        }
-                    }
-                }
-                for c in p.subtitles(sheet_id).iter().flat_map(|t| t.cues.iter()) {
-                    let Some(person) = &c.speaker else { continue };
-                    match people.iter_mut().find(|(k, ..)| k == person) {
-                        Some((_, _, _, cues, _, _)) => *cues += 1,
-                        None => people.push((person.clone(), Vec::new(), 0, 1, false, 0.0)),
-                    }
-                }
-                json!({
-                    "people": people
-                        .into_iter()
-                        .map(|(person, voices, words, cues, signed, secs)| json!({
-                            "person": person,
-                            "name": p.speakers.name(&person),
-                            "color": p.speakers.colors.get(&person),
-                            "known_voice": vidcut_project::voices::known_id(&person),
-                            "signed": signed,
-                            "speech_secs": (secs * 10.0).round() / 10.0,
-                            "voices": voices,
-                            "words": words,
-                            "cues": cues,
-                        }))
-                        .collect::<Vec<_>>(),
                 })
             }
             Request::Media(MediaCommand::MediaTranscriptsList { media, stream }) => {

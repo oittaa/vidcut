@@ -958,7 +958,7 @@ impl VideoSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rounded {
     pub asked: (u32, u32),
     pub written: (u32, u32),
@@ -2673,7 +2673,7 @@ pub enum SubtitlesAs {
     Burn,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Copied {
     pub down: u64,
     pub down_bytes: u64,

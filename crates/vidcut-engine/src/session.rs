@@ -8,9 +8,12 @@ use vidcut_system::threads::Work;
 use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
-    ColorCommand, EditCommand, Envelope, ExportCommand, MediaCommand, PictureCommand,
-    ProjectCommand, RegisterScope, Request, Response, SoundCommand, SubtitlesCommand,
-    TimelineCommand, WindowCommand,
+    Answer, ColorCommand, DynamicsPresetDeletedAnswer, DynamicsPresetSavedAnswer,
+    DynamicsPresetsListAnswer, EditCommand, Envelope, ExportAnswer, ExportCommand,
+    ExportMediaResult, ExportNote, ExportPlanAnswer, ExportStartAnswer, ExportTimelinePlan,
+    ExportTimelineResult, MediaCommand, PictureCommand, ProjectCommand, RegisterScope,
+    RenderAddAnswer, RenderStartAnswer, RenderUpdateAnswer, RenderedJob, Request, Response,
+    SoundAnswer, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
 };
 use vidcut_core::Editor;
 use vidcut_core::store::Store;
@@ -334,10 +337,15 @@ pub(crate) fn run_with(
         }
         Request::Sound(SoundCommand::DynamicsPresetsList {}) => {
             let dir = vidcut_settings::dynamics::presets_dir();
-            answer(json!({
-                "path": dir,
-                "presets": vidcut_settings::dynamics::list_all_presets(&dir),
-            }))
+            Response {
+                result: Answer::Sound(SoundAnswer::DynamicsPresetsList(
+                    DynamicsPresetsListAnswer {
+                        presets: vidcut_settings::dynamics::list_all_presets(&dir),
+                        path: dir,
+                    },
+                )),
+                ..answer(Value::Null)
+            }
         }
         Request::Sound(SoundCommand::DynamicsPresetsSave {
             name,
@@ -359,12 +367,25 @@ pub(crate) fn run_with(
                 *overwrite,
                 envelope.dry_run,
             )?;
-            answer(json!({ "preset": preset, "path": path }))
+            Response {
+                result: Answer::Sound(SoundAnswer::DynamicsPresetsSave(
+                    DynamicsPresetSavedAnswer { preset, path },
+                )),
+                ..answer(Value::Null)
+            }
         }
         Request::Sound(SoundCommand::DynamicsPresetsDelete { name }) => {
             let dir = vidcut_settings::dynamics::presets_dir();
             let path = vidcut_settings::dynamics::delete_user_preset(&dir, name, envelope.dry_run)?;
-            answer(json!({ "deleted": name.trim(), "path": path }))
+            Response {
+                result: Answer::Sound(SoundAnswer::DynamicsPresetsDelete(
+                    DynamicsPresetDeletedAnswer {
+                        deleted: name.trim().to_string(),
+                        path,
+                    },
+                )),
+                ..answer(Value::Null)
+            }
         }
         Request::Media(MediaCommand::VoicesList {}) => {
             let path = vidcut_project::voices::path();
@@ -684,7 +705,20 @@ pub(crate) fn run_with(
             let job = crate::queue::updated(&envelope.request);
             let files = crate::queue::existing(editor.project(), job, params, &env.proxy_dir())?;
             if envelope.dry_run {
-                answer(json!({ "existing": files }))
+                let result = match &envelope.request {
+                    Request::Export(ExportCommand::RenderUpdate { .. }) => {
+                        Answer::Export(ExportAnswer::RenderUpdate(RenderUpdateAnswer::Existing {
+                            existing: files,
+                        }))
+                    }
+                    _ => Answer::Export(ExportAnswer::RenderAdd(RenderAddAnswer::Existing {
+                        existing: files,
+                    })),
+                };
+                Response {
+                    result,
+                    ..answer(Value::Null)
+                }
             } else {
                 crate::queue::refuse_existing(&files)?;
                 store.transact(|editor| editor.apply(envelope, &env, None))?
@@ -785,7 +819,10 @@ fn render_queue(
     let env = AvEnv::for_project(store.path());
     let mut plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
     if dry_run {
-        return Ok(answer(plan.json()));
+        return Ok(Response {
+            result: Answer::Export(plan.dry_run_answer()),
+            ..answer(Value::Null)
+        });
     }
     plan.refuse(again)?;
     let exports = plan.render.iter().map(|j| (&j.project, &j.params));
@@ -828,7 +865,10 @@ fn render_queue(
         rev = store
             .transact(|editor| editor.apply(ended, &env, None))?
             .rev;
-        rendered.push(json!({ "job": picked.job, "status": status }));
+        rendered.push(RenderedJob {
+            job: picked.job,
+            status,
+        });
         if let Err(e) = result
             && failed.is_none()
         {
@@ -838,7 +878,14 @@ fn render_queue(
     match failed {
         Some(e) => Err(e),
         None => {
-            let mut r = answer(json!({ "rendered": rendered, "skipped": plan.skipped }));
+            let mut r = Response {
+                result: Answer::Export(ExportAnswer::RenderStart(RenderStartAnswer::Rendered {
+                    rendered,
+                    skipped: plan.skipped,
+                    notes: Vec::new(),
+                })),
+                ..answer(Value::Null)
+            };
             r.rev = rev;
             noted(&mut r, note);
             Ok(r)
@@ -869,7 +916,10 @@ pub(crate) fn masks_first<'a>(
     (frames > 0).then_some(Request::Color(ColorCommand::GradeMaskRetrack { download }))
 }
 
-fn tracked_first(store: &Store, first: Option<Request>) -> Result<Option<Value>> {
+fn tracked_first(
+    store: &Store,
+    first: Option<Request>,
+) -> Result<Option<vidcut_commands::ExportNote>> {
     let Some(first) = first else {
         return Ok(None);
     };
@@ -878,24 +928,48 @@ fn tracked_first(store: &Store, first: Option<Request>) -> Result<Option<Value>>
     Ok(masks_note(r.result.as_json()))
 }
 
-pub(crate) fn masks_note(result: &Value) -> Option<Value> {
+pub(crate) fn masks_note(result: &Value) -> Option<vidcut_commands::ExportNote> {
     let frames = result["frames"].as_u64().filter(|f| *f > 0)?;
-    Some(json!({
-        "code": "masks_tracked",
-        "message": format!("tracked {frames} red frames of the Magic Masks first"),
-    }))
+    Some(vidcut_commands::ExportNote {
+        code: "masks_tracked".into(),
+        message: format!("tracked {frames} red frames of the Magic Masks first"),
+        set: Vec::new(),
+    })
 }
 
-pub(crate) fn noted(r: &mut Response, note: Option<Value>) {
-    let (Some(note), Some(m)) = (note, r.result.as_json_mut().and_then(Value::as_object_mut))
-    else {
+pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>) {
+    let Some(note) = note else {
         return;
     };
-    match m.get_mut("notes").and_then(Value::as_array_mut) {
-        Some(notes) => notes.insert(0, note),
-        None => {
-            m.insert("notes".into(), json!([note]));
+    match &mut r.result {
+        Answer::Export(ExportAnswer::Start(a)) => match a.as_mut() {
+            vidcut_commands::ExportStartAnswer::Media(m) => m.notes.insert(0, note),
+            vidcut_commands::ExportStartAnswer::Timeline(t) => t.notes.insert(0, note),
+            vidcut_commands::ExportStartAnswer::Job(j) => {
+                if !j.notes.contains(&note) {
+                    j.notes.insert(0, note);
+                }
+            }
+            vidcut_commands::ExportStartAnswer::Queued { notes, .. } => {
+                if !notes.contains(&note) {
+                    notes.insert(0, note);
+                }
+            }
+        },
+        Answer::Export(ExportAnswer::RenderStart(
+            RenderStartAnswer::Rendered { notes, .. } | RenderStartAnswer::Started { notes, .. },
+        )) => notes.insert(0, note),
+        Answer::Json(Value::Object(m)) => {
+            if let Ok(v) = serde_json::to_value(note) {
+                match m.get_mut("notes").and_then(Value::as_array_mut) {
+                    Some(notes) => notes.insert(0, v),
+                    None => {
+                        m.insert("notes".into(), json!([v]));
+                    }
+                }
+            }
         }
+        _ => {}
     }
 }
 
@@ -942,9 +1016,18 @@ pub(crate) fn render(
             if export::timeline_format(&params.output).is_some() =>
         {
             let name = export::timeline_name(project, path);
-            answer(export::timeline(
-                project, sheet_id, &name, params, None, None,
-            )?)
+            let planned = export::timeline(project, sheet_id, &name, params, None, None)?;
+            Response {
+                result: Answer::Export(ExportAnswer::Plan(Box::new(ExportPlanAnswer::Timeline(
+                    ExportTimelinePlan {
+                        preset: None,
+                        format: planned.format,
+                        outputs: vec![planned.output],
+                        notes: planned.notes,
+                    },
+                )))),
+                ..answer(Value::Null)
+            }
         }
         Request::Export(ExportCommand::ExportStart(params))
             if export::timeline_format(&params.output).is_some() =>
@@ -976,17 +1059,24 @@ pub(crate) fn render(
             export::choose_colors(&mut prepared, project, sheet_id, &available, None)?;
             let subtitles = export::subtitles_beside(project, sheet_id, &prepared, params)?;
             let mut plan = export::describe(&prepared, project, sheet_id, &available);
-            plan["auto"] = export::auto_picks(&prepared, project, &available, gpu);
+            plan.auto = export::auto_picks(&prepared, project, &available, gpu);
             if !subtitles.is_empty() {
-                plan["subtitles"] = export::subtitle_files(&subtitles);
+                plan.subtitles = export::subtitle_files(&subtitles);
             }
-            if let Some(notes) = plan["notes"].as_array_mut() {
-                notes.extend(export::subtitle_notes(&subtitles));
-                if let Err(e) = export::refuse_written_twice(params) {
-                    notes.push(json!({ "code": "written_twice", "message": e.message }));
-                }
+            plan.notes.extend(export::subtitle_notes(&subtitles));
+            if let Err(e) = export::refuse_written_twice(params) {
+                plan.notes.push(ExportNote {
+                    code: "written_twice".to_string(),
+                    message: e.message,
+                    set: Vec::new(),
+                });
             }
-            answer(plan)
+            Response {
+                result: Answer::Export(ExportAnswer::Plan(Box::new(ExportPlanAnswer::Media(
+                    Box::new(plan),
+                )))),
+                ..answer(Value::Null)
+            }
         }
         Request::Export(ExportCommand::ExportStart(params)) => export_media(
             project,
@@ -997,9 +1087,12 @@ pub(crate) fn render(
             &mut Vec::new(),
             &mut |_| Ok(()),
         )?,
-        Request::Export(ExportCommand::RenderList { all_projects: true }) => {
-            answer(crate::queue::list_all(project, path))
-        }
+        Request::Export(ExportCommand::RenderList { all_projects: true }) => Response {
+            result: Answer::Export(ExportAnswer::RenderList(crate::queue::list_all(
+                project, path,
+            ))),
+            ..answer(Value::Null)
+        },
         Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
             at,
             out,
@@ -1106,7 +1199,7 @@ pub(crate) fn export_media(
     if export::timeline_format(&params.output).is_some() {
         let name = export::timeline_name(p, path);
         let plan = export::timeline(p, sheet_id, &name, params, None, None)?;
-        let frames = plan["outputs"][0]["frames"].as_i64().unwrap_or(0);
+        let frames = plan.output.frames;
         started(JobPlan {
             outputs: vec![JobOutput {
                 path: params.output.clone(),
@@ -1142,7 +1235,15 @@ pub(crate) fn export_media(
                 progress: &mut bytes,
             }),
         )?;
-        let mut r = answer(written);
+        let mut r = Response {
+            result: Answer::Export(ExportAnswer::Start(Box::new(ExportStartAnswer::Timeline(
+                ExportTimelineResult {
+                    outputs: vec![written.output],
+                    notes: written.notes,
+                },
+            )))),
+            ..answer(Value::Null)
+        };
         r.rev = p.rev;
         return Ok(r);
     }
@@ -1206,14 +1307,22 @@ pub(crate) fn export_media(
     let mut notes = export::notes(&prepared, &available);
     notes.extend(export::subtitle_notes(&subtitles));
     let told = told.lock().map(|t| t.clone()).unwrap_or_default();
-    let not_heard = |message| json!({ "code": "effect_not_heard", "message": message });
-    notes.extend(told.not_heard.iter().map(not_heard));
-    let mut r = answer(json!({
-        "outputs": reports,
-        "upscaled": told.upscaled,
-        "notes": notes,
-        "subtitles": export::subtitle_files(&subtitles),
+    notes.extend(told.not_heard.iter().map(|message| ExportNote {
+        code: "effect_not_heard".to_string(),
+        message: message.clone(),
+        set: Vec::new(),
     }));
+    let mut r = Response {
+        result: Answer::Export(ExportAnswer::Start(Box::new(ExportStartAnswer::Media(
+            Box::new(ExportMediaResult {
+                outputs: reports.into_iter().map(export::output_report).collect(),
+                upscaled: told.upscaled,
+                notes,
+                subtitles: export::subtitle_files(&subtitles),
+            }),
+        )))),
+        ..answer(Value::Null)
+    };
     r.rev = rev;
     Ok(r)
 }

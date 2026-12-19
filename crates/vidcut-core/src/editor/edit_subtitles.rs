@@ -2,21 +2,16 @@ use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
-use crate::transcripts;
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{
-    EditCommand, MediaCommand, ProjectCommand, Request, SoundCommand, TimelineCommand,
-};
+use vidcut_commands::{EditCommand, MediaCommand, ProjectCommand, Request, TimelineCommand};
 use vidcut_edit::ops::{self};
 use vidcut_project::model::Project;
-use vidcut_project::transcript::{self};
 
 use super::edit::{Pass, batch};
 use super::import::*;
 use super::resolve::*;
 use super::speech::*;
 use super::*;
-use vidcut_project::lookup;
 
 pub(super) fn try_edit(
     p: &mut Project,
@@ -178,178 +173,6 @@ pub(super) fn try_edit(
             }
             Request::Project(ProjectCommand::Apply { commands, .. }) => {
                 batch(p, pg, commands, env, playhead, Pass::edit(dry_run), None)?
-            }
-            Request::Sound(SoundCommand::SpeakersSet {
-                person,
-                name,
-                color,
-            }) => {
-                let person = person.trim();
-                if person.is_empty() {
-                    return Err(Error::usage("name a person from speakers.list"));
-                }
-                match color.as_deref().map(str::trim) {
-                    None => {}
-                    Some("") => {
-                        p.speakers.colors.remove(person);
-                    }
-                    Some(c) => {
-                        let c = lookup::subtitles::checked_color(Some(c), "person's")?;
-                        p.speakers
-                            .colors
-                            .insert(person.to_string(), c.unwrap_or_default());
-                    }
-                }
-                match name.as_deref().map(str::trim) {
-                    None => None,
-                    Some("") => p.speakers.names.remove(person),
-                    Some(n) => p.speakers.names.insert(person.to_string(), n.to_string()),
-                };
-                json!({
-                    "person": person,
-                    "name": p.speakers.name(person),
-                    "color": p.speakers.colors.get(person),
-                })
-            }
-            Request::Sound(SoundCommand::SpeakersJoin { person, into }) => {
-                let (from, to) = (p.speakers.key_for(person), p.speakers.key_for(into));
-                if from.is_empty() || to.is_empty() {
-                    return Err(Error::usage("person and into: people from speakers.list"));
-                }
-                if from == to {
-                    return Err(Error::invalid(format!("{from} is {to} already")));
-                }
-                let mut voices = Vec::new();
-                for m in &p.media {
-                    for a in &m.info.audio {
-                        let Some(chosen) = transcripts::read(env, m, a.index)? else {
-                            continue;
-                        };
-                        let speech = &chosen.speech;
-                        let Some(run) = &speech.speakers else {
-                            continue;
-                        };
-                        for n in 1..=transcript::speaker_count(&speech.said) {
-                            let voice = vidcut_project::speakers::voice(m.id, a.index, n);
-                            let is = p.speakers.links.get(&voice).cloned();
-                            if is.unwrap_or_else(|| vidcut_project::speakers::heard_person(run, n))
-                                == from
-                            {
-                                voices.push(voice);
-                            }
-                        }
-                    }
-                }
-                let voiced = voices.len();
-                p.speakers.join(&from, &to, voices);
-                let mut cues = 0;
-                let tracks = p
-                    .subtitles_mut(sheet_id)
-                    .into_iter()
-                    .flat_map(|t| t.iter_mut());
-                for t in tracks.filter(|t| !t.locked) {
-                    for c in t
-                        .cues
-                        .iter_mut()
-                        .filter(|c| c.speaker.as_deref() == Some(&from))
-                    {
-                        c.speaker = Some(to.clone());
-                        cues += 1;
-                    }
-                }
-                json!({ "person": from, "into": to, "cues": cues, "voices": voiced })
-            }
-            Request::Sound(SoundCommand::SpeakersLink {
-                media,
-                stream,
-                speaker,
-                person,
-            }) => {
-                pool_item(p, *media)?;
-                let voice = vidcut_project::speakers::voice(*media, *stream, *speaker);
-                match person.as_deref().map(str::trim) {
-                    Some("") => return Err(Error::usage("person: a name from speakers.list")),
-                    Some(k) => p.speakers.links.insert(voice.clone(), k.to_string()),
-                    None => p.speakers.links.remove(&voice),
-                };
-                json!({ "voice": voice, "person": p.speakers.links.get(&voice) })
-            }
-            Request::Sound(SoundCommand::SpeakersAssign(vidcut_commands::SpeakersAssign {
-                media,
-                stream,
-                start,
-                end,
-                person,
-            })) => {
-                pool_item(p, *media)?;
-                if !(start.is_finite() && end.is_finite() && end > start) {
-                    return Err(Error::usage("start and end: seconds, end after start"));
-                }
-                let person = person.as_deref().map(str::trim).unwrap_or_default();
-                p.speakers.assign(vidcut_project::speakers::Assigned {
-                    media: *media,
-                    stream: *stream,
-                    start: *start,
-                    end: *end,
-                    person: person.to_string(),
-                });
-                json!({ "media": media, "stream": stream, "start": start, "end": end, "person": person })
-            }
-            Request::Sound(SoundCommand::SpeakersMatch(vidcut_commands::SpeakersMatch {
-                media,
-                threshold,
-                known,
-                clips,
-                replace,
-                download,
-            })) => {
-                let threshold = threshold.unwrap_or(vidcut_project::voices::MATCH_THRESHOLD);
-                if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
-                    return Err(Error::usage("threshold: a number from 0 to 1"));
-                }
-                let target = match media {
-                    Some(list) => {
-                        let mut set = std::collections::BTreeSet::new();
-                        for id in list.to_vec() {
-                            pool_item(p, id)?;
-                            set.insert(id);
-                        }
-                        Some(set)
-                    }
-                    None => None,
-                };
-                let mut sp = p.speakers.clone();
-                let opts = MatchOptions {
-                    target: target.as_ref(),
-                    threshold,
-                    known: *known,
-                    clips: *clips,
-                    replace: *replace,
-                    download: *download,
-                };
-                let (report, signed) = match_project_voices(p, &mut sp, env, &opts)?;
-                p.speakers = sp;
-                let cues = relink_cues(p, sheet_id, &report.relinked);
-                json!({
-                    "known": report.known,
-                    "matched": report.matched,
-                    "cues": cues,
-                    "signed": signed,
-                    "threshold": threshold,
-                })
-            }
-            Request::Sound(SoundCommand::SpeakersReset {}) => {
-                let names = p.speakers.names.len();
-                let links = p.speakers.links.len();
-                let assigned = p.speakers.assigned.len();
-                let colors = p.speakers.colors.len();
-                p.speakers = Default::default();
-                json!({
-                    "names": names,
-                    "links": links,
-                    "assigned": assigned,
-                    "colors": colors,
-                })
             }
             Request::Media(MediaCommand::MediaTranscribe {
                 media,

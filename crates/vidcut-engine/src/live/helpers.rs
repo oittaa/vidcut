@@ -25,6 +25,7 @@ use super::*;
 pub(super) type Task =
     Box<dyn FnOnce(Option<(Sender<ReplyEvent>, Arc<AtomicBool>)>) -> Result<Response> + Send>;
 
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Step {
     Now(Result<Response>),
     Wait(Until),
@@ -73,7 +74,12 @@ pub(super) fn answer(result: Value) -> Response {
 pub(super) fn job_answer(j: &JobInfo) -> Result<Response> {
     match &j.error {
         Some(e) => Err(Error::new(e.code, format!("job {}: {}", j.id, e.message))),
-        None => Ok(answer(j.to_json())),
+        None => Ok(Response {
+            result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::JobsWait(
+                Box::new(j.report()),
+            )),
+            ..Response::default()
+        }),
     }
 }
 

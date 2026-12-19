@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{HdrMetadata, HdrValues, ManualHdr, MasteringPrimaries, VideoCodec, VideoSettings};
 use crate::color_spaces::{BT709, BT2020, D65, P3};
@@ -29,7 +29,7 @@ enum Unknown {
     Missing(&'static str),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MetadataChoice {
     pub mode: HdrMetadata,
     pub mastering: Option<MasteringDisplay>,

@@ -927,7 +927,16 @@ impl Editor {
     fn recorded(&mut self, request: &Request, dry_run: bool) -> Result<Response> {
         let mut working = self.project.clone();
         let sheet_id = &working.open_sheet();
-        let result = ops::render::change(&mut working, request)?;
+        let Request::Export(ExportCommand::RenderEnded {
+            job,
+            status,
+            rendered_clips,
+        }) = request
+        else {
+            return Err(Error::internal("not a render.ended request"));
+        };
+        let result =
+            super::export::render_ended(&mut working, *job, status.clone(), rendered_clips)?;
         let changes = diff(&self.project, sheet_id, &working);
         if !dry_run {
             working.rev = self.project.rev + 1;
@@ -936,7 +945,7 @@ impl Editor {
         Ok(Response {
             rev: self.project.rev,
             changes,
-            result: Answer::Json(result),
+            result: Answer::Export(result),
             track_names: TrackNames::default(),
             dry_run,
             via: String::new(),

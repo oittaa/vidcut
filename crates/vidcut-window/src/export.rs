@@ -1305,21 +1305,25 @@ impl Workspace {
             && let Some(r) = ask.take()
         {
             self.export.other_queues_ask = None;
-            match r.and_then(|r| {
-                serde_json::from_value::<Vec<crate::bridge::ProjectQueue>>(
-                    r.result.as_json()["projects"].clone(),
-                )
-                .map_err(|e| Error::internal(e.to_string()))
-            }) {
-                Ok(list) => {
-                    let current = self.snap.project.as_ref().map(|p| {
-                        vidcut_system::dirs::canonical(&p.path).unwrap_or_else(|_| p.path.clone())
-                    });
-                    self.export.other_queues = list
-                        .into_iter()
-                        .filter(|q| Some(&q.project) != current.as_ref())
-                        .collect();
-                }
+            match r {
+                Ok(r) => match &r.result {
+                    vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::RenderList(
+                        list,
+                    )) => {
+                        let current = self.snap.project.as_ref().map(|p| {
+                            vidcut_system::dirs::canonical(&p.path)
+                                .unwrap_or_else(|_| p.path.clone())
+                        });
+                        self.export.other_queues = list
+                            .projects
+                            .clone()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|q| Some(&q.project) != current.as_ref())
+                            .collect();
+                    }
+                    _ => self.export.other_queues.clear(),
+                },
                 Err(e) => self.say(format!("render queue: {}", e.message)),
             }
         }
@@ -1751,11 +1755,20 @@ impl Workspace {
             s.check = None;
             match r {
                 Ok(r) => {
-                    let files = r.result.as_json()["existing"]
-                        .as_array()
-                        .into_iter()
-                        .flatten();
-                    s.existing = files.filter_map(Value::as_str).map(String::from).collect();
+                    s.existing = match &r.result {
+                        vidcut_commands::Answer::Export(
+                            vidcut_commands::ExportAnswer::RenderAdd(
+                                vidcut_commands::RenderAddAnswer::Existing { existing },
+                            )
+                            | vidcut_commands::ExportAnswer::RenderUpdate(
+                                vidcut_commands::RenderUpdateAnswer::Existing { existing },
+                            ),
+                        ) => existing
+                            .iter()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .collect(),
+                        _ => Vec::new(),
+                    };
                     if s.existing.is_empty() {
                         self.send_now(sheet_id, ctx, &mut s);
                     }
@@ -1834,15 +1847,13 @@ impl Workspace {
                 Ok(r) => match s.from {
                     From::Quick => self.export.quick = None,
                     From::Page => {
-                        if let Some(text) = r.result.as_json()["id"].as_str()
-                            && let Some(id) = self
-                                .live
-                                .snapshot()
-                                .project()
-                                .and_then(|p| p.queue.iter().find(|j| j.id.to_string() == text))
-                                .map(|j| j.id)
+                        if let vidcut_commands::Answer::Export(
+                            vidcut_commands::ExportAnswer::RenderAdd(
+                                vidcut_commands::RenderAddAnswer::Added { id },
+                            ),
+                        ) = &r.result
                         {
-                            self.export.selected = vec![id];
+                            self.export.selected = vec![*id];
                         }
                         if let Some(d) = &mut self.export.render {
                             d.output_tab = 0;
@@ -1949,10 +1960,7 @@ impl Workspace {
             && let Some(r) = ask.take()
         {
             d.plan = None;
-            d.plan_result = Some(
-                r.map(|r| r.result.take_json().unwrap_or_default())
-                    .map_err(|e| e.message),
-            );
+            d.plan_result = Some(r.map(|r| r.result_public_json()).map_err(|e| e.message));
         }
         if d.plan.is_some() {
             return;
@@ -2593,22 +2601,30 @@ impl Workspace {
             },
             Otio::Exporting(ask) => match ask.take() {
                 None => Some(Otio::Exporting(ask)),
-                Some(Ok(r)) if r.result.as_json()["id"].is_string() => {
-                    let v = r.result.as_json();
-                    let id = v["id"].as_str().unwrap_or_default().to_string();
-                    self.say(format!(
-                        "Writing {} ({id})",
-                        r.result.as_json()["title"].as_str().unwrap_or("the bundle")
-                    ));
-                    None
-                }
                 Some(Ok(r)) => {
-                    let o = &r.result.as_json()["outputs"][0];
-                    self.say(format!(
-                        "Wrote {} ({} clips)",
-                        o["path"].as_str().unwrap_or_default(),
-                        o["clips"]
-                    ));
+                    if let vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Start(
+                        start,
+                    )) = &r.result
+                    {
+                        match start.as_ref() {
+                            vidcut_commands::ExportStartAnswer::Job(j) => {
+                                self.say(format!("Writing {} ({})", j.title, j.id));
+                            }
+                            vidcut_commands::ExportStartAnswer::Queued { job, .. } => {
+                                self.say(format!("Writing the bundle ({job})"));
+                            }
+                            vidcut_commands::ExportStartAnswer::Timeline(t) => {
+                                if let Some(o) = t.outputs.first() {
+                                    self.say(format!(
+                                        "Wrote {} ({} clips)",
+                                        o.path.display(),
+                                        o.clips
+                                    ));
+                                }
+                            }
+                            vidcut_commands::ExportStartAnswer::Media(_) => {}
+                        }
+                    }
                     None
                 }
                 Some(Err(e)) => {

@@ -1636,11 +1636,17 @@ impl Workspace {
                 None => Some(QueueStep::Checking { jobs, again, ask }),
                 Some(Err(e)) => Some(QueueStep::Error(e.message)),
                 Some(Ok(r)) => {
-                    let existing: Vec<String> = (r.result.as_json()["existing"].as_array())
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|v| v.as_str().map(String::from))
-                        .collect();
+                    let existing: Vec<String> = match &r.result {
+                        vidcut_commands::Answer::Export(
+                            vidcut_commands::ExportAnswer::RenderStart(
+                                vidcut_commands::RenderStartAnswer::DryRun { existing, .. },
+                            ),
+                        ) => existing
+                            .iter()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .collect(),
+                        _ => Vec::new(),
+                    };
                     match existing.is_empty() {
                         true => Some(self.start_queue(ctx, jobs, again, false)),
                         false => Some(QueueStep::Replace {
@@ -1672,11 +1678,14 @@ impl Workspace {
                         d.output_tab = 0;
                     }
                     Some(QueueStep::Rendering {
-                        started: (r.result.as_json()["started"].as_array())
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|s| s["id"].as_str().map(String::from))
-                            .collect(),
+                        started: match &r.result {
+                            vidcut_commands::Answer::Export(
+                                vidcut_commands::ExportAnswer::RenderStart(
+                                    vidcut_commands::RenderStartAnswer::Started { started, .. },
+                                ),
+                            ) => started.iter().map(|s| s.id.clone()).collect(),
+                            _ => Vec::new(),
+                        },
                     })
                 }
             },

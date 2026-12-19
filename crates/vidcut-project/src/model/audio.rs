@@ -68,7 +68,7 @@ impl TrackFormat {
         }
     }
 
-    pub(crate) fn name(self) -> String {
+    pub fn name(self) -> String {
         match self {
             Self::Mono => "mono".into(),
             Self::Stereo => "stereo".into(),
