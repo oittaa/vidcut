@@ -70,11 +70,15 @@ pub(super) fn print(method: &str, r: &Response, answer: &TimelineAnswer) {
             }
         }
         TimelineAnswer::MulticamClip(a) => multicam_clip(method, r, a),
+        TimelineAnswer::MulticamSet(a) | TimelineAnswer::MulticamPlace(a) => {
+            mutation_ok(method, r);
+            if !a.bin.is_empty() {
+                println!("  bin      {}", a.bin);
+            }
+        }
         TimelineAnswer::MulticamCut(_)
         | TimelineAnswer::MulticamSwitch(_)
         | TimelineAnswer::MulticamSmartSwitch(_)
-        | TimelineAnswer::MulticamSet(_)
-        | TimelineAnswer::MulticamPlace(_)
         | TimelineAnswer::MulticamRemove
         | TimelineAnswer::MulticamRename
         | TimelineAnswer::MulticamMove
@@ -371,7 +375,7 @@ fn timeline_get(a: &TimelineGetAnswer, names: &TrackNames) {
         for item in &track.items {
             match item {
                 TimelineTrackItem::Gap(g) => println!(
-                    "  {:<5} {} -> {} {:>6}f  gap",
+                    "  {:<5} {} -> {} {}f  gap",
                     "--", g.start_tc, g.end_tc, g.duration
                 ),
                 TimelineTrackItem::Clip(c) => println!("  {}", clip_line(c)),
@@ -420,7 +424,12 @@ fn timeline_boring(a: &TimelineBoringAnswer) {
             }
         );
         for c in clips {
-            println!("  {:<5} {}  {}", c.clip, c.start_tc, c.duration_tc);
+            println!(
+                "  {:<5} {}  {}",
+                c.clip.to_string(),
+                c.start_tc,
+                c.duration_tc
+            );
         }
     }
 }
@@ -442,8 +451,8 @@ fn clip_line(c: &PlacedClip) -> String {
         Some(ClipSpeed::Label(_)) | None => String::new(),
     };
     format!(
-        "{:<5} {} -> {} {:>6}f  {}  [{} src {}..{}, {}{}{}]",
-        c.id,
+        "{:<5} {} -> {} {}f  {}  [{} src {}..{}, {}{}{}]",
+        c.id.to_string(),
         c.start_tc,
         c.end_tc,
         c.duration,

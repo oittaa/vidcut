@@ -32,6 +32,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &PictureAnswer) {
         | PictureAnswer::EffectsReset
         | PictureAnswer::EffectsRemove
         | PictureAnswer::EffectsMove
+        | PictureAnswer::EffectsFavorites(_)
         | PictureAnswer::MotionSet
         | PictureAnswer::MotionRemove => {
             mutation_header(method, r);

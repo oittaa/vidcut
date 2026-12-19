@@ -80,9 +80,64 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &WindowCommand) -
             None if *g == vidcut_settings::preferences::GuidesPatch::default() => {
                 "Framing guides on or off".into()
             }
-            None => "Viewer guides".into(),
+            None => {
+                let mut f = Fields::new();
+                f.opt_disp("enabled", &g.enabled);
+                f.opt("framing", &g.framing);
+                f.opt_disp("extents", &g.extents);
+                f.opt_disp("action", &g.action);
+                f.opt_disp("title", &g.title);
+                f.opt_disp("center", &g.center);
+                f.finish("Viewer guides")
+            }
         },
-        WindowCommand::ViewerScopes(_) => "Viewer scopes".into(),
+        WindowCommand::ViewerScopes(s) => {
+            let mut f = Fields::new();
+            f.opt_disp("waveform", &s.waveform);
+            f.opt_disp("parade", &s.parade);
+            f.opt_disp("vectorscope", &s.vectorscope);
+            f.opt_disp("histogram", &s.histogram);
+            f.opt_disp("chromaticity", &s.chromaticity);
+            f.opt("scale", &s.scale);
+            f.opt_disp("video_levels", &s.video_levels);
+            f.opt_disp("low_pass", &s.low_pass);
+            f.opt("waveform_mode", &s.waveform_mode);
+            f.opt_disp("waveform_red", &s.waveform_red);
+            f.opt_disp("waveform_green", &s.waveform_green);
+            f.opt_disp("waveform_blue", &s.waveform_blue);
+            f.opt_disp("waveform_colorize", &s.waveform_colorize);
+            f.opt_disp("waveform_extents", &s.waveform_extents);
+            f.opt_disp("waveform_brightness", &s.waveform_brightness);
+            f.opt_disp("waveform_graticule", &s.waveform_graticule);
+            f.opt("parade_mode", &s.parade_mode);
+            f.opt_disp("parade_colorize", &s.parade_colorize);
+            f.opt_disp("parade_extents", &s.parade_extents);
+            f.opt_disp("parade_brightness", &s.parade_brightness);
+            f.opt_disp("parade_graticule", &s.parade_graticule);
+            f.opt_disp("skin_tone", &s.skin_tone);
+            f.opt_disp("vectorscope_colorize", &s.vectorscope_colorize);
+            f.opt_disp("vectorscope_extents", &s.vectorscope_extents);
+            f.opt_disp("vectorscope_brightness", &s.vectorscope_brightness);
+            f.opt_disp("vectorscope_graticule", &s.vectorscope_graticule);
+            f.opt_disp("vectorscope_zoom", &s.vectorscope_zoom);
+            f.opt_disp("vectorscope_show_graticule", &s.vectorscope_show_graticule);
+            f.opt("vectorscope_tone", &s.vectorscope_tone);
+            f.opt_disp("vectorscope_low", &s.vectorscope_low);
+            f.opt_disp("vectorscope_high", &s.vectorscope_high);
+            f.opt("histogram_mode", &s.histogram_mode);
+            f.opt_disp("histogram_gain", &s.histogram_gain);
+            f.opt_disp("histogram_graticule", &s.histogram_graticule);
+            f.opt("chromaticity_mode", &s.chromaticity_mode);
+            f.opt("chromaticity_gamut", &s.chromaticity_gamut);
+            f.opt_disp("chromaticity_brightness", &s.chromaticity_brightness);
+            f.opt_disp("chromaticity_graticule", &s.chromaticity_graticule);
+            f.opt_disp("chromaticity_zoom", &s.chromaticity_zoom);
+            f.opt_disp(
+                "chromaticity_show_graticule",
+                &s.chromaticity_show_graticule,
+            );
+            f.finish("Viewer scopes")
+        }
         WindowCommand::ViewerLoad(vidcut_commands::ViewerLoad {
             media,
             compound,
@@ -137,23 +192,23 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &WindowCommand) -
             Some(false) => "Loop playback off".into(),
             None => "Loop playback on or off".into(),
         },
-        WindowCommand::PlayerBounds { from: None, .. } => "Play without bounds".into(),
         WindowCommand::PlayerBounds {
-            from: Some(from),
-            to: Some(to),
+            from,
+            to,
             looping,
             ping_pong,
         } => {
-            let mut parts = vec![format!("from={from}"), format!("to={to}")];
-            if *looping {
-                parts.push("loop".into());
+            if from.is_none() && to.is_none() && !*looping && !*ping_pong {
+                "Play without bounds".into()
+            } else {
+                let mut f = Fields::new();
+                f.opt_disp("from", from);
+                f.opt_disp("to", to);
+                f.flag("loop", *looping);
+                f.flag("ping_pong", *ping_pong);
+                f.finish("Play bounds")
             }
-            if *ping_pong {
-                parts.push("ping_pong".into());
-            }
-            format!("Play bounds: {}", parts.join(" "))
         }
-        WindowCommand::PlayerBounds { .. } => "Play bounds".into(),
         WindowCommand::PlayerFastReview { on } => match on {
             Some(true) => "Fast review on".into(),
             Some(false) => "Fast review off".into(),
@@ -177,10 +232,46 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &WindowCommand) -
                 n => format!("Select nodes {}", n.join(", ")),
             }
         }
-        WindowCommand::GuiNodeView { .. } => "Node view".into(),
-        WindowCommand::GuiGallery(_) => "Gallery".into(),
-        WindowCommand::GuiWipe(_) => "Gallery wipe".into(),
-        WindowCommand::GuiSplitScreen { .. } => "Split screen".into(),
+        WindowCommand::GuiNodeView { zoom, list, wide } => {
+            let mut f = Fields::new();
+            f.opt("zoom", zoom);
+            f.opt_disp("list", list);
+            f.opt_disp("wide", wide);
+            f.finish("Node view")
+        }
+        WindowCommand::GuiGallery(g) => {
+            let mut f = Fields::new();
+            f.opt_disp("album", &g.album);
+            f.opt_disp("albums", &g.albums);
+            f.opt_disp("memories", &g.memories);
+            f.opt("album_sort", &g.album_sort);
+            f.opt("album_sort_order", &g.album_sort_order);
+            f.opt_disp("preview_memory", &g.preview_memory);
+            f.finish("Gallery")
+        }
+        WindowCommand::GuiWipe(w) => {
+            let mut f = Fields::new();
+            f.opt_disp("on", &w.on);
+            if let Some(still) = &w.still {
+                match still {
+                    Some(id) => f.0.push(format!("still={id}")),
+                    None => f.0.push("still=none".into()),
+                }
+            }
+            f.opt("style", &w.style);
+            f.opt_disp("invert", &w.invert);
+            f.opt_disp("position", &w.position);
+            f.opt_disp("angle", &w.angle);
+            f.opt("box_rect", &w.box_rect);
+            f.finish("Gallery wipe")
+        }
+        WindowCommand::GuiSplitScreen { on, mode, outline } => {
+            let mut f = Fields::new();
+            f.opt_disp("on", on);
+            f.opt("mode", mode);
+            f.opt_disp("outline", outline);
+            f.finish("Split screen")
+        }
         WindowCommand::GuiViewers { left, right, shown } => {
             let mut parts = Vec::new();
             if let Some(l) = left {
@@ -225,7 +316,16 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &WindowCommand) -
                 format!("Effects page playhead: {}", parts.join(" "))
             }
         }
-        WindowCommand::GuiKeyframes(_) => "Keyframes view".into(),
+        WindowCommand::GuiKeyframes(k) => {
+            let mut f = Fields::new();
+            f.opt("tab_filter", &k.tab_filter);
+            f.opt("tray_filter", &k.tray_filter);
+            f.opt("params", &k.params);
+            f.opt("ruler", &k.ruler);
+            f.opt_disp("legacy_speed_mode", &k.legacy_speed_mode);
+            f.flag("reset", k.reset);
+            f.finish("Keyframes view")
+        }
         WindowCommand::GuiState {} => "GUI state".into(),
         WindowCommand::GuiOnly {
             video_only,
@@ -237,7 +337,12 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &WindowCommand) -
             (_, Some(false)) => "Audio only off".into(),
             _ => "Source edit filter".into(),
         },
-        WindowCommand::GuiSourceTracks { .. } => "Source tracks".into(),
+        WindowCommand::GuiSourceTracks { off, rows } => {
+            let mut f = Fields::new();
+            f.opt("off", off);
+            f.opt("rows", rows);
+            f.finish("Source tracks")
+        }
         WindowCommand::GuiAutomation { tracks, pencil } => {
             let mut parts: Vec<String> = tracks
                 .0
@@ -265,25 +370,87 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &WindowCommand) -
         WindowCommand::GuiTarget { track } => {
             format!("Target track {}", d.track_name(sheet_id, track))
         }
-        WindowCommand::GuiTimeline { track_heights, .. } => {
-            if track_heights.is_empty() {
-                "Timeline view".into()
-            } else {
-                let names: Vec<String> = track_heights
-                    .keys()
-                    .map(|k| d.track_name(sheet_id, k))
+        WindowCommand::GuiTimeline {
+            options,
+            track_heights,
+        } => {
+            let mut f = Fields::new();
+            f.opt_disp("zoom", &options.zoom);
+            f.opt_disp("fixed_playhead", &options.fixed_playhead);
+            f.opt_disp("snap", &options.snap);
+            f.opt_disp("trim_to_audio", &options.trim_to_audio);
+            f.opt_disp("linked_selection", &options.linked_selection);
+            f.opt_disp("safe_edit", &options.safe_edit);
+            f.opt_disp("names", &options.names);
+            f.opt_disp("durations", &options.durations);
+            f.opt_disp("status", &options.status);
+            f.opt_disp("speed_keyframes", &options.speed_keyframes);
+            f.opt("clip_view", &options.clip_view);
+            f.opt_disp("waveforms", &options.waveforms);
+            f.opt_disp("subtitle_tracks", &options.subtitle_tracks);
+            f.opt_disp("stacked_timelines", &options.stacked_timelines);
+            f.opt_disp("video_height", &options.video_height);
+            f.opt_disp("audio_height", &options.audio_height);
+            f.opt_disp("fixed_at", &options.fixed_at);
+            f.opt_disp("non_rectified", &options.non_rectified);
+            f.opt_disp("full_waveforms", &options.full_waveforms);
+            f.opt_disp("waveform_borders", &options.waveform_borders);
+            f.opt("waveform_style", &options.waveform_style);
+            f.opt_disp("waveform_zoom", &options.waveform_zoom);
+            f.opt_disp("boring", &options.boring);
+            f.opt_disp("boring_secs", &options.boring_secs);
+            f.opt_disp("jump_frames", &options.jump_frames);
+            f.opt_disp("minimize_subtitles", &options.minimize_subtitles);
+            f.opt_disp("exclusive_solo", &options.exclusive_solo);
+            f.opt_disp("multiview", &options.multiview);
+            f.opt_disp("layers", &options.layers);
+            f.opt_disp("layered", &options.layered);
+            f.opt_disp("preview_marks", &options.preview_marks);
+            f.opt_disp(
+                "selection_follows_playhead",
+                &options.selection_follows_playhead,
+            );
+            f.opt("flag_color", &options.flag_color);
+            f.opt("hidden_flags", &options.hidden_flags);
+            f.opt("viewer_background", &options.viewer_background);
+            f.opt("scrollbar_mode", &options.scrollbar_mode);
+            f.opt("offline_compare", &options.offline_compare);
+            if !track_heights.is_empty() {
+                let heights: Vec<String> = track_heights
+                    .iter()
+                    .map(|(k, v)| format!("{}={v}", d.track_name(sheet_id, k)))
                     .collect();
-                format!("Timeline view: {}", names.join(", "))
+                f.0.push(format!("track_heights={}", heights.join(",")));
             }
+            f.finish("Timeline view")
         }
-        WindowCommand::GuiStackedTimelines(p) => match &p.timeline {
-            Some(t) => format!("Stacked timelines: {}", d.timeline(std::slice::from_ref(t))),
-            None => "Stacked timelines".into(),
-        },
+        WindowCommand::GuiStackedTimelines(p) => {
+            let mut f = Fields::new();
+            f.0.push(format!("action={:?}", p.action));
+            f.opt_disp("pane", &p.pane);
+            f.opt_disp("tab", &p.tab);
+            if let Some(t) = &p.timeline {
+                f.0.push(format!("timeline={}", d.timeline(std::slice::from_ref(t))));
+            }
+            f.opt_disp("to_pane", &p.to_pane);
+            f.opt_disp("to_tab", &p.to_tab);
+            f.opt_disp("source", &p.source);
+            f.finish("Stacked timelines")
+        }
         WindowCommand::GuiAudioZoom { seconds } => {
             format!("Audio Track zoom: {} s", num(*seconds))
         }
-        WindowCommand::GuiOfflineRef { .. } => "Offline reference view".into(),
+        WindowCommand::GuiOfflineRef {
+            compare,
+            position,
+            invert,
+        } => {
+            let mut f = Fields::new();
+            f.opt("compare", compare);
+            f.opt_disp("position", position);
+            f.opt_disp("invert", invert);
+            f.finish("Offline reference view")
+        }
         WindowCommand::GuiWorkspace {
             dual_screen,
             full_screen_timeline,
@@ -325,12 +492,62 @@ pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &WindowCommand) -
             None if p.close => "Close Trim editor".into(),
             None => "Trim editor".into(),
         },
-        WindowCommand::GuiDynamicTrim { .. } => "Dynamic Trim".into(),
-        WindowCommand::GuiEditTool { .. } => "gui.edit_tool".into(),
-        WindowCommand::GuiWindow(_) => "Window".into(),
+        WindowCommand::GuiDynamicTrim(p) => {
+            let mut f = Fields::new();
+            f.opt_disp("on", &p.on);
+            f.opt("side", &p.side);
+            f.opt("mode", &p.mode);
+            f.opt_disp("run", &p.run);
+            f.opt_disp("step", &p.step);
+            f.finish("Dynamic Trim")
+        }
+        WindowCommand::GuiEditTool { tool } => format!("gui.edit_tool tool={tool:?}"),
+        WindowCommand::GuiWindow(w) => {
+            let mut f = Fields::new();
+            f.opt("size", &w.size);
+            f.opt("position", &w.position);
+            f.opt_disp("minimized", &w.minimized);
+            f.opt_disp("maximized", &w.maximized);
+            f.opt_disp("fullscreen", &w.fullscreen);
+            f.finish("Window")
+        }
         WindowCommand::GuiQuit {} => "Quit".into(),
         WindowCommand::GuiLog { .. } => "Command log".into(),
         WindowCommand::GuiScreenshot { .. } => "Screenshot".into(),
+    }
+}
+
+struct Fields(Vec<String>);
+
+impl Fields {
+    fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    fn opt<T: std::fmt::Debug>(&mut self, key: &str, value: &Option<T>) {
+        if let Some(v) = value {
+            self.0.push(format!("{key}={v:?}"));
+        }
+    }
+
+    fn opt_disp<T: std::fmt::Display>(&mut self, key: &str, value: &Option<T>) {
+        if let Some(v) = value {
+            self.0.push(format!("{key}={v}"));
+        }
+    }
+
+    fn flag(&mut self, key: &str, on: bool) {
+        if on {
+            self.0.push(key.into());
+        }
+    }
+
+    fn finish(self, base: &str) -> String {
+        if self.0.is_empty() {
+            base.into()
+        } else {
+            format!("{base}: {}", self.0.join(" "))
+        }
     }
 }
 
