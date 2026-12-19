@@ -24,6 +24,16 @@ pub struct ProjectDiff {
     pub sheet_key_changed: bool,
     pub color_groups_changed: bool,
     pub shared_nodes_changed: bool,
+    pub groups_changed: bool,
+    pub stills_changed: bool,
+    pub albums_changed: bool,
+    pub recent_changed: bool,
+    pub compound_path_changed: bool,
+    pub tape_marks_changed: bool,
+    pub next_id_changed: bool,
+    pub speakers_changed: bool,
+    pub queue_changed: bool,
+    pub memories_changed: bool,
     pub ground_changed: bool,
     pub media: MediaDiff,
     pub timelines: SheetListDiff<TimelineId>,
@@ -75,6 +85,14 @@ pub struct SheetEntryDiff<Id> {
     pub sheet: Option<SheetDiff>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipEdit {
+    pub id: ClipId,
+    pub was: Option<(TrackId, usize)>,
+    pub now: Option<(TrackId, usize)>,
+    pub same_clip: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SheetDiff {
     pub tracks_changed: bool,
@@ -82,6 +100,8 @@ pub struct SheetDiff {
     pub tracks_removed: Vec<TrackId>,
     pub tracks_meta_changed: Vec<(TrackId, usize)>,
     pub tracks_reordered: Vec<(TrackId, usize)>,
+    pub layers_resized: Vec<TrackId>,
+    pub clip_edits: Vec<ClipEdit>,
     pub clips_added: Vec<(ClipId, TrackId, usize)>,
     pub clips_modified: Vec<(ClipId, TrackId, usize)>,
     pub clips_moved: Vec<(ClipId, TrackId, usize, i64)>,
@@ -136,20 +156,29 @@ pub fn compare_on(before: &Project, sheet_id: &SheetId, after: &Project) -> Proj
     let color_groups_changed = before.color_groups != after.color_groups;
     let shared_nodes_changed = before.shared_nodes != after.shared_nodes;
     let groups_changed = before.groups != after.groups;
-    let stills_changed = before.stills != after.stills || before.albums != after.albums;
+    let stills_changed = before.stills != after.stills;
+    let albums_changed = before.albums != after.albums;
+    let recent_changed = before.recent != after.recent;
+    let compound_path_changed = before.compound_path != after.compound_path;
+    let tape_marks_changed = before.tape_marks != after.tape_marks;
+    let next_id_changed = before.next_id != after.next_id;
+    let speakers_changed = before.speakers != after.speakers;
+    let queue_changed = before.queue != after.queue;
+    let memories_changed = before.memories != after.memories;
     let meta_changed = settings_changed
         || bins_changed
         || color_groups_changed
         || shared_nodes_changed
         || groups_changed
         || stills_changed
-        || before.recent != after.recent
-        || before.compound_path != after.compound_path
-        || before.tape_marks != after.tape_marks
-        || before.next_id != after.next_id
-        || before.speakers != after.speakers
-        || before.queue != after.queue
-        || before.memories != after.memories;
+        || albums_changed
+        || recent_changed
+        || compound_path_changed
+        || tape_marks_changed
+        || next_id_changed
+        || speakers_changed
+        || queue_changed
+        || memories_changed;
     let rev_changed = (before.rev, before.edited) != (after.rev, after.edited);
     let open_sheet_changed = before.open_sheet() != after.open_sheet();
     let sheet_key_changed = before.sheet_key() != after.sheet_key();
@@ -180,7 +209,7 @@ pub fn compare_on(before: &Project, sheet_id: &SheetId, after: &Project) -> Proj
         same_open,
         &media,
         groups_changed,
-        stills_changed,
+        stills_changed || albums_changed,
         color_groups_changed,
     );
     let places = build_places(before, sheet_id, after, same_open);
@@ -195,6 +224,16 @@ pub fn compare_on(before: &Project, sheet_id: &SheetId, after: &Project) -> Proj
         sheet_key_changed,
         color_groups_changed,
         shared_nodes_changed,
+        groups_changed,
+        stills_changed,
+        albums_changed,
+        recent_changed,
+        compound_path_changed,
+        tape_marks_changed,
+        next_id_changed,
+        speakers_changed,
+        queue_changed,
+        memories_changed,
         ground_changed,
         media,
         timelines,
@@ -452,6 +491,9 @@ fn diff_tracks(old: &Tracks, new: &Tracks) -> SheetDiff {
                 if old_t.head.transitions != t.head.transitions {
                     d.transitions_changed = true;
                 }
+                if old_t.head.layers.len() != t.head.layers.len() {
+                    d.layers_resized.push(t.id);
+                }
                 if !track_meta_same(old_t.head, t.head) {
                     d.tracks_meta_changed.push((t.id, ord));
                 } else if old_ord != ord {
@@ -461,6 +503,16 @@ fn diff_tracks(old: &Tracks, new: &Tracks) -> SheetDiff {
         }
     }
     for e in new.edited(old) {
+        let same_clip =
+            matches!((e.was, e.now), (Some(was), Some(now)) if was.clip.same_clip(now.clip));
+        if let Some(spot) = e.now.or(e.was) {
+            d.clip_edits.push(ClipEdit {
+                id: spot.clip.id,
+                was: e.was.map(|s| (s.track, s.layer)),
+                now: e.now.map(|s| (s.track, s.layer)),
+                same_clip,
+            });
+        }
         match (e.was, e.now) {
             (Some(was), Some(now)) if was.clip.same_clip(now.clip) => {
                 d.clips_moved
@@ -482,6 +534,7 @@ fn diff_tracks(old: &Tracks, new: &Tracks) -> SheetDiff {
         || !d.tracks_removed.is_empty()
         || !d.tracks_meta_changed.is_empty()
         || !d.tracks_reordered.is_empty()
+        || !d.layers_resized.is_empty()
         || !d.clips_added.is_empty()
         || !d.clips_modified.is_empty()
         || !d.clips_moved.is_empty()

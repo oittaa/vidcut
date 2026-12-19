@@ -9,7 +9,6 @@ use vidcut_commands::{
     Answer, Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request,
     Response, SoundCommand, SubtitlesCommand, TimelineCommand, TrackNames,
 };
-use vidcut_project::change::Change;
 use vidcut_project::model::{PowerGradesDelta, Project};
 use vidcut_project::shared::Shared;
 
@@ -257,11 +256,11 @@ impl Editor {
         let mut project = start;
         if to < from {
             for e in entries.iter().rev() {
-                e.change.step(&mut project, false).map_err(fits)?;
+                e.change.apply(&mut project, false).map_err(fits)?;
             }
         } else {
             for e in &entries {
-                e.change.step(&mut project, true).map_err(fits)?;
+                e.change.apply(&mut project, true).map_err(fits)?;
             }
         }
         Ok(project)
@@ -615,10 +614,7 @@ impl Editor {
             })));
         }
         let same = p_diff.is_empty;
-        debug_assert_eq!(
-            same,
-            changed(&mut self.project.clone(), &mut working.clone()).is_none()
-        );
+        debug_assert_eq!(same, same_content(&self.project, &working));
         if same && pg_pending.is_none() {
             let response = Response {
                 rev: self.project.rev,
@@ -653,7 +649,7 @@ impl Editor {
             })));
         }
         let (clips, spans) = p_diff.places.clone();
-        let change = Delta::between(&self.project, &working);
+        let change = ProjectChange::from_diff(&self.project, &working, &p_diff).unwrap_or_default();
         let next_project = Project {
             rev: self.project.rev + 1,
             edited: Some(now_ms),
@@ -988,8 +984,7 @@ impl Editor {
         let diff = vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &project);
         let (clips, spans) = diff.places.clone();
         let kind = Some("file".to_string());
-        let change = changed(&mut self.project, &mut project)
-            .unwrap_or_else(|| Change::Fields(Default::default()));
+        let change = ProjectChange::from_diff(&self.project, &project, &diff).unwrap_or_default();
         project.rev = project.rev.max(self.project.rev + 1);
         if project.edited == self.project.edited {
             project.edited = Some(now_ms);
@@ -1008,7 +1003,7 @@ impl Editor {
                 ..Step::default()
             }
             .into(),
-            change: change.into(),
+            change,
             powergrades: None,
         });
         self.record_write(diff, true, from_moved);
@@ -1054,8 +1049,6 @@ impl Editor {
             )));
         }
         let mut project = self.project.clone();
-        #[cfg(debug_assertions)]
-        let mut json = to_json(&self.project);
         let fits = |e: String| Error::internal(format!("the undo history doesn't fit: {e}"));
         let mut history = match self.db {
             None => self.history.clone(),
@@ -1070,6 +1063,8 @@ impl Editor {
         };
         let mut moved = Vec::new();
         let mut pg_ops = Vec::new();
+        #[cfg(debug_assertions)]
+        let mut applied = Vec::with_capacity(steps as usize);
         for _ in 0..steps {
             let (from, to) = if undo {
                 (&mut history.undo, &mut history.redo)
@@ -1077,9 +1072,9 @@ impl Editor {
                 (&mut history.redo, &mut history.undo)
             };
             let entry = from.pop().expect("checked");
-            entry.change.step(&mut project, !undo).map_err(fits)?;
+            entry.change.apply(&mut project, !undo).map_err(fits)?;
             #[cfg(debug_assertions)]
-            entry.change.json().apply(&mut json, !undo).map_err(fits)?;
+            applied.push(entry.clone());
             if let Some(pg) = &entry.powergrades {
                 pg_ops.push(((**pg).clone(), !undo));
             }
@@ -1087,10 +1082,16 @@ impl Editor {
             to.push(entry);
         }
         #[cfg(debug_assertions)]
-        assert!(
-            serde_json::from_value::<Project>(json).is_ok_and(|q| q == project),
-            "the undo step makes another project as JSON"
-        );
+        {
+            let mut back = project.clone();
+            for entry in applied.iter().rev() {
+                entry.change.apply(&mut back, undo).map_err(fits)?;
+            }
+            assert!(
+                same_content(&back, &self.project),
+                "the undo step does not reverse cleanly"
+            );
+        }
         Ok((project, history, moved, pg_ops))
     }
 

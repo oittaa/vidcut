@@ -1303,13 +1303,39 @@ fn a_split_before_a_dissolve_changes_only_the_dissolve() {
         json!({"otio": dissolve(), "mode": "append"}),
     ));
     f.ok(req("edit.split", json!({"at": "20f"})));
-    let step = serde_json::to_value(&f.editor.history_view(1).unwrap().0[0].change).unwrap();
-    let timeline = &step["fields"]["timelines"]["items"]["changed"]["t1"]["fields"];
-    let track = &timeline["tracks"]["items"]["changed"]["tr2"]["fields"];
+    let change = &f.editor.history_view(1).unwrap().0[0].change;
+    let timelines = change.timelines.as_ref().unwrap();
+    let tl = &timelines
+        .modified
+        .iter()
+        .find(|(id, _)| id.to_string() == "t1")
+        .unwrap()
+        .1;
+    let track = &tl
+        .tracks
+        .as_ref()
+        .unwrap()
+        .modified
+        .iter()
+        .find(|(id, _)| id.to_string() == "tr2")
+        .unwrap()
+        .1;
+    let transitions = track.transitions.as_ref().unwrap();
+    assert!(transitions.removed.is_empty() && transitions.added.is_empty());
+    assert!(transitions.order.is_none() && transitions.runs.is_empty());
+    assert_eq!(transitions.modified.len(), 1);
+    let (id, swap) = &transitions.modified[0];
+    assert_eq!(id.to_string(), "t1");
     assert_eq!(
-        track["transitions"],
-        json!({"items": {"changed": {"t1": {"fields": {"from": {"set": {"was": "c1", "is": "c5"}}}}}}})
+        (
+            swap.before.from.map(|c| c.to_string()),
+            swap.after.from.map(|c| c.to_string()),
+        ),
+        (Some("c1".to_string()), Some("c5".to_string()))
     );
+    let mut expected = swap.before.clone();
+    expected.from = swap.after.from;
+    assert_eq!(expected, swap.after);
 }
 
 #[test]

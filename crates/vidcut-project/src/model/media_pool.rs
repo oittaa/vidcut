@@ -8,7 +8,6 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{Media, MediaId};
-use crate::change::placed;
 use crate::shared::{Shared, SharedVec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -219,4 +218,17 @@ impl JsonSchema for MediaPool {
     fn json_schema(generator: &mut SchemaGenerator) -> Schema {
         Vec::<Media>::json_schema(generator)
     }
+}
+
+pub(crate) fn placed<T>(list: Vec<T>, items: Vec<(usize, T)>) -> Vec<T> {
+    let mut out = Vec::with_capacity(list.len() + items.len());
+    let mut items = items.into_iter().peekable();
+    for x in list {
+        while let Some((_, item)) = items.next_if(|(at, _)| *at <= out.len()) {
+            out.push(item);
+        }
+        out.push(x);
+    }
+    out.extend(items.map(|(_, item)| item));
+    out
 }
