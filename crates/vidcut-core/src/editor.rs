@@ -25,8 +25,9 @@ pub(crate) mod window;
 pub(super) use calc::{Ask, CalcCtx, Missing};
 pub use calc::{
     CopyStill, EditEffects, EditOutcome, EditOutput, EditSettings, ExportStillImage, FileWrite,
-    KnownFileTranscripts, KnownHeardSpeech, KnownTranscript, KnownValues, KnownVoiceSignatures,
-    Need, NeedKey, PgPending, PresentKey, UsedTranscript, WriteStillSidecar, present_key,
+    ImportStillEffect, KnownFileTranscripts, KnownHeardSpeech, KnownTranscript, KnownValues,
+    KnownVoiceSignatures, Need, NeedKey, PgPending, PresentKey, RenderStillEffect, UsedTranscript,
+    WriteStillSidecar, present_key,
 };
 
 pub(crate) use diff::climb;

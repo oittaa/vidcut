@@ -492,7 +492,7 @@ impl FakeEnv {
                 unpack,
                 write,
             } => {
-                let res = self.open_timeline(&path, unpack.as_deref(), write);
+                let res = self.open_timeline(&path, unpack.as_deref(), false);
                 known.timelines.push((step, path, unpack, write, res));
             }
             Need::ParseOtio {
@@ -620,6 +620,12 @@ impl FakeEnv {
     }
 
     pub(crate) fn apply_file_effects(&self, effects: &crate::editor::EditEffects) -> Result<()> {
+        for r in &effects.render_stills {
+            self.still(&r.project, &r.spec, false)?;
+        }
+        for i in &effects.import_stills {
+            self.import_still_image(i.image.as_deref(), i.lut.as_deref(), &i.dest_dir)?;
+        }
         for c in &effects.copy_stills {
             self.copy_still(&c.from_dir, &c.to_dir, &c.name)?;
         }
@@ -661,11 +667,33 @@ impl FakeEnv {
         loop {
             match ed.calculate(envelope.clone(), 0, &settings, &known, self, playhead)? {
                 crate::editor::EditOutcome::Need(need) => self.fulfill(need, &mut known)?,
-                crate::editor::EditOutcome::Done(out) => {
-                    if !out.dry_run {
-                        self.apply_file_effects(&out.effects)?;
+                crate::editor::EditOutcome::Done(mut out) => {
+                    let dry_run = out.dry_run;
+                    let effects = std::mem::take(&mut out.effects);
+                    out.effects.pg = effects.pg;
+                    let file_effects = crate::editor::EditEffects {
+                        used_transcripts: Vec::new(),
+                        pg: None,
+                        file_writes: effects.file_writes,
+                        render_stills: effects.render_stills,
+                        import_stills: effects.import_stills,
+                        copy_stills: effects.copy_stills,
+                        export_stills: effects.export_stills,
+                        write_sidecars: effects.write_sidecars,
+                    };
+                    if !out.commits() {
+                        if !dry_run {
+                            self.apply_file_effects(&file_effects)?;
+                        }
+                        return Ok(out.response);
                     }
-                    return ed.commit(*out, self);
+                    return ed.commit_with(*out, self, || {
+                        if !dry_run {
+                            self.apply_file_effects(&file_effects)
+                        } else {
+                            Ok(())
+                        }
+                    });
                 }
             }
         }
@@ -681,6 +709,8 @@ impl FakeEnv {
         let mut known = crate::editor::KnownValues::default();
         let mut used = Vec::new();
         let mut file_writes = Vec::new();
+        let mut render_stills = Vec::new();
+        let mut import_stills = Vec::new();
         let mut copy_stills = Vec::new();
         let mut export_stills = Vec::new();
         let mut write_sidecars = Vec::new();
@@ -690,6 +720,8 @@ impl FakeEnv {
                 known: &known,
                 used: &mut used,
                 file_writes: &mut file_writes,
+                render_stills: &mut render_stills,
+                import_stills: &mut import_stills,
                 copy_stills: &mut copy_stills,
                 export_stills: &mut export_stills,
                 write_sidecars: &mut write_sidecars,

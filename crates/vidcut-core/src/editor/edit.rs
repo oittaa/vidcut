@@ -55,7 +55,7 @@ pub(super) fn run(
                 )
             })
         }
-        _ => mutate(p, pg, request, env, calc, playhead, pass == Pass::DryRun),
+        _ => mutate(p, pg, request, env, calc, playhead, pass != Pass::Edit),
     }
 }
 
@@ -142,6 +142,8 @@ pub(super) fn batch(
         let mut trial_pg = pg.clone();
         let mut trial_used = Vec::new();
         let mut file_writes = Vec::new();
+        let mut render_stills = Vec::new();
+        let mut import_stills = Vec::new();
         let mut copy_stills = Vec::new();
         let mut export_stills = Vec::new();
         let mut write_sidecars = Vec::new();
@@ -150,6 +152,8 @@ pub(super) fn batch(
             known: calc.known,
             used: &mut trial_used,
             file_writes: &mut file_writes,
+            render_stills: &mut render_stills,
+            import_stills: &mut import_stills,
             copy_stills: &mut copy_stills,
             export_stills: &mut export_stills,
             write_sidecars: &mut write_sidecars,
@@ -217,7 +221,7 @@ fn batch_run(
             }
             let was = vidcut_project::nesting::lengths(p);
             let r =
-                mutate(p, pg, cmd, env, calc, playhead, pass == Pass::DryRun).and_then(|(a, n)| {
+                mutate(p, pg, cmd, env, calc, playhead, pass != Pass::Edit).and_then(|(a, n)| {
                     need_timeline(p, &p.open_sheet())
                         .map(|_| (a, n))
                         .map_err(Missing::from)
@@ -276,6 +280,8 @@ pub fn preview_step(
 ) -> Result<std::result::Result<(), Need>> {
     let mut used = Vec::new();
     let mut file_writes = Vec::new();
+    let mut render_stills = Vec::new();
+    let mut import_stills = Vec::new();
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
@@ -284,6 +290,8 @@ pub fn preview_step(
         known,
         used: &mut used,
         file_writes: &mut file_writes,
+        render_stills: &mut render_stills,
+        import_stills: &mut import_stills,
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,
@@ -349,6 +357,8 @@ pub fn outcome_step(
     let mut q = p.clone();
     let mut used = Vec::new();
     let mut file_writes = Vec::new();
+    let mut render_stills = Vec::new();
+    let mut import_stills = Vec::new();
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
@@ -357,6 +367,8 @@ pub fn outcome_step(
         known,
         used: &mut used,
         file_writes: &mut file_writes,
+        render_stills: &mut render_stills,
+        import_stills: &mut import_stills,
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,

@@ -2356,8 +2356,8 @@ impl Live {
                 let measure = move || {
                     let env = AvEnv::for_project(&path);
                     let settings = env.settings_for(&copy.request);
-                    vidcut_core::Editor::new(project, Default::default())
-                        .prepare(copy, &settings, &env, playhead)
+                    let editor = vidcut_core::Editor::new(project, Default::default());
+                    crate::env::prepare_sync(&editor, &copy, &settings, &env, playhead)
                 };
                 Step::Measure(plain(measure), Box::new(envelope), playhead)
             }
@@ -2772,18 +2772,9 @@ impl Live {
                     _ => Step::Measure(plain(hear), Box::new(envelope), None),
                 }
             }
-            Request::Timeline(TimelineCommand::TimelineImport(
-                vidcut_commands::TimelineImport {
-                    path: Some(path),
-                    unpack,
-                    ..
-                },
-            )) if vidcut_project::lookup::timelines::is_otioz(&path) && !envelope.dry_run => {
-                let unpack_bundle = move || {
-                    AvEnv::new()
-                        .open_timeline(&path, unpack.as_deref(), true)
-                        .map(drop)
-                };
+            _ if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run => {
+                let copy = envelope.request.clone();
+                let unpack_bundle = move || crate::env::unpack_otioz(&AvEnv::new(), &copy);
                 Step::Measure(plain(unpack_bundle), Box::new(envelope), None)
             }
             Request::Media(MediaCommand::MediaTranscriptsRemove { .. }) => {
@@ -3197,23 +3188,37 @@ impl Live {
                     if let Err(e) = crate::env::verify_transcripts(&out.effects.used_transcripts) {
                         return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
                     }
+                    let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
                     let effects = std::mem::take(&mut out.effects);
                     out.effects.pg = effects.pg;
                     let file_effects = vidcut_core::editor::EditEffects {
                         used_transcripts: Vec::new(),
                         pg: None,
                         file_writes: effects.file_writes,
+                        render_stills: effects.render_stills,
+                        import_stills: effects.import_stills,
                         copy_stills: effects.copy_stills,
                         export_stills: effects.export_stills,
                         write_sidecars: effects.write_sidecars,
                     };
-                    if !inflight.envelope.dry_run
-                        && let Err(e) = crate::env::apply_file_effects(&env, &file_effects)
-                    {
-                        return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
+                    let dry_run = inflight.envelope.dry_run;
+                    if !mutation || !out.commits() {
+                        let result = if !dry_run {
+                            crate::env::apply_file_effects(&env, &file_effects)
+                                .map(|()| out.response)
+                        } else {
+                            Ok(out.response)
+                        };
+                        self.after_edit(&request, origin, &result, refreshed);
+                        return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                     }
-                    let (result, changed) = open.commit(*out, mutation, &env);
-                    let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
+                    let (result, changed) = open.commit_with(*out, mutation, &env, || {
+                        if !dry_run {
+                            crate::env::apply_file_effects(&env, &file_effects)
+                        } else {
+                            Ok(())
+                        }
+                    });
                     self.after_edit(&request, origin, &result, changed || refreshed);
                     return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                 }

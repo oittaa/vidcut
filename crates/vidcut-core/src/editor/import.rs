@@ -1889,6 +1889,8 @@ pub fn project_from_otio_step(
 ) -> Result<std::result::Result<(Project, Vec<String>), Need>> {
     let mut used = Vec::new();
     let mut file_writes = Vec::new();
+    let mut render_stills = Vec::new();
+    let mut import_stills = Vec::new();
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
@@ -1897,6 +1899,8 @@ pub fn project_from_otio_step(
         known,
         used: &mut used,
         file_writes: &mut file_writes,
+        render_stills: &mut render_stills,
+        import_stills: &mut import_stills,
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,
@@ -1925,7 +1929,17 @@ fn project_from_otio_ask(
             ))
             .into());
         }
-        if let Some(opened) = open_otio_calc(&file.text, Some(&file.base), calc)? {
+        if let Some(opened) =
+            open_otio_calc(&file.text, Some(&file.base), calc).map_err(|m| match m {
+                Missing::Err(e) if !e.message.starts_with(&path.display().to_string()) => {
+                    Missing::Err(Error::new(
+                        e.code,
+                        format!("{}: {}", path.display(), e.message),
+                    ))
+                }
+                other => other,
+            })?
+        {
             return Ok(opened);
         }
     }

@@ -893,7 +893,13 @@ fn gallery_grab(
         lookup::color_groups::of_clip(p, sheet_id, clip)?;
     }
     let plan = still_plan(p, sheet_id, t)?;
-    let picture = calc.still(p, &plan, dry_run)??;
+    let picture = calc.still(p, &plan, true)??;
+    if !dry_run {
+        calc.render_stills.push(RenderStillEffect {
+            project: Box::new(p.clone()),
+            spec: Box::new(plan),
+        });
+    }
     if to_pg && !dry_run {
         calc.copy_still(&settings.stills_dir, &settings.powergrades_dir, &picture);
     }
@@ -1037,7 +1043,7 @@ fn gallery_import(
     album: Option<AlbumId>,
     with_output_lut: bool,
     output_lut: Option<&std::path::Path>,
-    calc: &CalcCtx<'_>,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
 ) -> Ask<ColorAnswer> {
     let settings = calc.settings;
@@ -1103,7 +1109,16 @@ fn gallery_import(
         };
         let picture = match dry_run {
             true => "dry-run.exr".to_string(),
-            false => calc.import_still_image(image.as_deref(), lut.as_deref(), dest_dir)??,
+            false => {
+                let name =
+                    calc.import_still_image(image.as_deref(), lut.as_deref(), dest_dir)??;
+                calc.import_stills.push(ImportStillEffect {
+                    image,
+                    lut,
+                    dest_dir: dest_dir.to_path_buf(),
+                });
+                name
+            }
         };
         prepared.push((g.stem, picture, sidecar));
     }

@@ -879,6 +879,15 @@ pub fn import_still_image(
     output_lut: Option<&vidcut_project::cube::Cube>,
     dest_dir: &Path,
 ) -> Result<String> {
+    import_still_image_if(src_image, output_lut, dest_dir, true)
+}
+
+pub fn import_still_image_if(
+    src_image: Option<&Path>,
+    output_lut: Option<&vidcut_project::cube::Cube>,
+    dest_dir: &Path,
+    write: bool,
+) -> Result<String> {
     let (w, h, mut rgba) = match src_image {
         None => {
             let (w, h) = (160u32, 90u32);
@@ -908,11 +917,13 @@ pub fn import_still_image(
     seed.extend_from_slice(&h.to_le_bytes());
     seed.extend_from_slice(&planes);
     let name = format!("{}.exr", vidcut_project::fingerprint::digest(&seed));
-    std::fs::create_dir_all(dest_dir)
-        .map_err(|e| Error::Invalid(format!("creating {}: {e}", dest_dir.display())))?;
-    let dst = dest_dir.join(&name);
-    if !dst.is_file() {
-        write_exr_planes(w, h, &planes, &dst)?;
+    if write {
+        std::fs::create_dir_all(dest_dir)
+            .map_err(|e| Error::Invalid(format!("creating {}: {e}", dest_dir.display())))?;
+        let dst = dest_dir.join(&name);
+        if !dst.is_file() {
+            write_exr_planes(w, h, &planes, &dst)?;
+        }
     }
     Ok(name)
 }
