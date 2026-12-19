@@ -1802,7 +1802,21 @@ pub(crate) fn doctor() -> vidcut_commands::DoctorAnswer {
         .collect();
     let ffmpeg_missing = vidcut_media::parts::missing()
         .into_iter()
-        .map(|p| serde_json::to_value(p).unwrap_or_default())
+        .map(|p| vidcut_commands::MissingFfmpegPart {
+            kind: match p.kind {
+                vidcut_media::parts::Kind::Encoder => vidcut_commands::FfmpegPartKind::Encoder,
+                vidcut_media::parts::Kind::Filter => vidcut_commands::FfmpegPartKind::Filter,
+            },
+            names: p
+                .names
+                .iter()
+                .map(|n| vidcut_commands::FfmpegPartName {
+                    name: n.name.to_string(),
+                    library: n.library.map(String::from),
+                })
+                .collect(),
+            used_for: p.used_for.to_string(),
+        })
         .collect();
     let ffmpeg_stand_ins = vidcut_media::parts::stand_ins()
         .iter()

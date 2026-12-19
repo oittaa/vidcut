@@ -278,13 +278,13 @@ pub(super) fn history_get(
                 .checked_sub(1)
                 .ok_or_else(|| Error::invalid("a version's steps count from 1"))?;
             let then = crate::past::Past::default().version_at(editor, id, k)?;
-            Some(vidcut_commands::steps::since_version(&then, editor.project(), id).json(step))
+            Some(vidcut_commands::steps::since_version(&then, editor.project(), id).answer(step))
         }
         (Some(step), None) => {
             let then = editor.project_at(step)?;
             Some(
                 vidcut_commands::steps::since_step(&then, editor.project(), step, steps.done)
-                    .json(step),
+                    .answer(step),
             )
         }
         (None, Some(_)) => {

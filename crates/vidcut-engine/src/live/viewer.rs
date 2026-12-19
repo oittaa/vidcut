@@ -2005,7 +2005,7 @@ impl Live {
                     None => s,
                 }
             })
-            .and_then(|s| serde_json::to_value(s).ok().map(Box::new));
+            .map(Box::new);
         let answer = vidcut_commands::PlayerStateAnswer {
             project: self.project.as_ref().map(|o| o.store.path().to_path_buf()),
             viewer: self.viewer,

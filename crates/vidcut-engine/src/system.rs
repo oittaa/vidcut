@@ -1,7 +1,6 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use serde_json::{Value, json};
 use vidcut_commands::Request;
 
 pub struct Program {
@@ -44,12 +43,12 @@ pub fn version() -> String {
         .to_string()
 }
 
-pub(crate) fn gpus() -> Vec<Value> {
+pub(crate) fn gpus() -> Vec<vidcut_commands::DoctorGpuInfo> {
     #[cfg(windows)]
     {
         windows::adapters()
             .into_iter()
-            .map(|(name, driver)| json!({ "name": name, "driver": driver }))
+            .map(|(name, driver)| vidcut_commands::DoctorGpuInfo::Windows { name, driver })
             .collect()
     }
     #[cfg(target_os = "macos")]
@@ -57,7 +56,9 @@ pub(crate) fn gpus() -> Vec<Value> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         pollster::block_on(instance.enumerate_adapters(wgpu::Backends::METAL))
             .iter()
-            .map(|a| json!({ "name": a.get_info().name }))
+            .map(|a| vidcut_commands::DoctorGpuInfo::Macos {
+                name: a.get_info().name,
+            })
             .collect()
     }
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -69,7 +70,11 @@ pub(crate) fn gpus() -> Vec<Value> {
             .into_iter()
             .map(|(node, driver)| {
                 let version = (driver == "nvidia").then(|| nvidia.clone()).flatten();
-                json!({ "node": node, "driver": driver, "version": version })
+                vidcut_commands::DoctorGpuInfo::Linux {
+                    node,
+                    driver,
+                    version,
+                }
             })
             .collect()
     }

@@ -2370,7 +2370,7 @@ impl Workspace {
                                 .wrap(),
                             );
                         }
-                        for n in job_lines(j, "notes") {
+                        for n in job_notes(j) {
                             ui.add(egui::Label::new(dim(n)).wrap());
                         }
                         let can_rewind = self.can_rewind_job(j);
@@ -3151,21 +3151,29 @@ fn job_details(ui: &mut egui::Ui, j: &JobInfo, rate: Option<f64>, project: Optio
         });
 }
 
-fn job_warnings(j: &JobInfo) -> Vec<String> {
-    let mut lines = job_lines(j, "warnings");
-    lines.extend(j.details.not_heard.iter().cloned());
+fn job_warnings(j: &JobInfo) -> Vec<&str> {
+    let mut lines: Vec<&str> = j
+        .result
+        .as_deref()
+        .map(|r| r.result.warning_messages())
+        .unwrap_or(&[])
+        .iter()
+        .map(String::as_str)
+        .collect();
+    lines.extend(j.details.not_heard.iter().map(String::as_str));
     lines
 }
 
-fn job_lines(j: &JobInfo, field: &str) -> Vec<String> {
-    j.result
-        .as_deref()
-        .map(Response::result_public_json)
-        .and_then(|r| r[field].as_array().cloned())
-        .into_iter()
-        .flatten()
-        .filter_map(|w| w.as_str().map(String::from))
-        .collect()
+fn job_notes(j: &JobInfo) -> Vec<&str> {
+    let mut lines: Vec<&str> = j.notes.iter().map(|n| n.message.as_str()).collect();
+    if let Some(r) = j.result.as_deref() {
+        for n in r.result.note_messages() {
+            if !lines.contains(&n) {
+                lines.push(n);
+            }
+        }
+    }
+    lines
 }
 
 fn job_method(j: &JobInfo) -> Option<&'static str> {

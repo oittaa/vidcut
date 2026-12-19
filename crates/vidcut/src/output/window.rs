@@ -35,9 +35,8 @@ pub(super) fn print(method: &str, r: &Response, answer: &WindowAnswer) {
         ),
         WindowAnswer::PlayerStats(s) => {
             println!("{}", state_line(s));
-            if let Some(raw) = &s.stats {
-                let stats = serde_json::from_value::<vidcut_bridge::PlayerStats>((**raw).clone());
-                for (heading, rows) in stats.iter().flat_map(|st| st.groups()) {
+            if let Some(stats) = &s.stats {
+                for (heading, rows) in stats.groups() {
                     println!("  {heading}");
                     for (label, fact) in rows {
                         println!("    {label:<12}  {fact}");

@@ -604,6 +604,14 @@ Checked by:
 - `serde_json` is banned in the bridge crate.
 - That the functions are in the right file is checked by reading.
 
+A few answer fields still carry `serde_json::Value` for open-ended JSON shapes. Step 28 removes them when JSON leaves the core:
+
+- `PlannedOutput.plan`: the full render plan JSON for `export.plan`.
+- `JobReport.params` and `JobReport.result`: the job's command parameters and reply JSON.
+- `GeneratorListRow.generator` and `PlacedClip.generator`: generator parameter objects.
+- `EffectShown.values`: per-effect parameter maps.
+- `ProjectAnswer::Get` and `ProjectAnswer::Schema`: raw project and JSON Schema documents.
+
 ## Step 14: An edit is only a calculation
 
 Today the editor reaches everything outside it through one interface, `Env`, with 52 calls. They are for files, picture statistics, AI, transcripts, voices, PowerGrades, proxies and preferences.

@@ -661,6 +661,17 @@ pub struct HistoryMarkInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistorySinceAnswer {
+    #[serde(flatten)]
+    pub since: crate::steps::Since,
+    pub step: usize,
+    pub text: String,
+    pub redo: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HistoryListingAnswer {
     pub at: usize,
     pub undo_steps: usize,
@@ -672,7 +683,7 @@ pub struct HistoryListingAnswer {
     pub branches: Vec<HistoryBranchInfo>,
     pub marks: Vec<HistoryMarkInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub since: Option<Value>,
+    pub since: Option<HistorySinceAnswer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -741,16 +752,53 @@ pub enum DevicesValue {
     Error(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FfmpegPartKind {
+    Encoder,
+    Filter,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FfmpegPartName {
+    pub name: String,
+    pub library: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissingFfmpegPart {
+    pub kind: FfmpegPartKind,
+    pub names: Vec<FfmpegPartName>,
+    pub used_for: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum DoctorGpuInfo {
+    Windows {
+        name: String,
+        driver: String,
+    },
+    Linux {
+        node: String,
+        driver: String,
+        version: Option<String>,
+    },
+    Macos {
+        name: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DoctorAnswer {
     pub vidcut: String,
     pub system: String,
     pub ffmpeg: BTreeMap<String, String>,
-    pub ffmpeg_missing: Vec<Value>,
+    pub ffmpeg_missing: Vec<MissingFfmpegPart>,
     pub ffmpeg_stand_ins: Vec<StandInInfo>,
     pub audio_output: DeviceValue,
     pub audio_outputs: DevicesValue,
-    pub gpus: Vec<Value>,
+    pub gpus: Vec<DoctorGpuInfo>,
     pub display_gpus: Vec<String>,
     pub state_dir: PathBuf,
     pub test_data: PathBuf,
@@ -826,7 +874,7 @@ fn listing_public_json(a: &HistoryListingAnswer, names: &TrackNames) -> Value {
         "marks": a.marks,
     });
     if let Some(since) = &a.since {
-        out["since"] = since.clone();
+        out["since"] = serde_json::to_value(since).unwrap_or_default();
     }
     out
 }

@@ -12,6 +12,7 @@ pub mod media;
 pub mod picture;
 pub mod project;
 pub mod sound;
+pub mod stats;
 pub mod subtitles;
 pub mod timeline;
 pub mod window;
@@ -23,6 +24,7 @@ pub use media::*;
 pub use picture::*;
 pub use project::*;
 pub use sound::*;
+pub use stats::*;
 pub use subtitles::*;
 pub use timeline::*;
 pub use window::*;
@@ -241,6 +243,35 @@ impl Answer {
             Self::Timeline(t) => t.warning_messages(),
             Self::Window(w) => w.warning_messages(),
             Self::Color(_) | Self::Export(_) | Self::Picture(_) | Self::Sound(_) => &[],
+        }
+    }
+
+    pub fn note_messages(&self) -> Vec<&str> {
+        match self {
+            Self::Media(MediaAnswer::MediaTranscribe(a)) => {
+                a.notes.iter().map(String::as_str).collect()
+            }
+            Self::Media(MediaAnswer::AnalyzeWords(AnalyzeWordsAnswer::Mix(a))) => {
+                a.notes.iter().map(String::as_str).collect()
+            }
+            Self::Subtitles(SubtitlesAnswer::Transcribe(a)) => {
+                a.notes.iter().map(String::as_str).collect()
+            }
+            Self::Export(ExportAnswer::Start(a)) => match a.as_ref() {
+                ExportStartAnswer::Media(m) => m.notes.iter().map(|n| n.message.as_str()).collect(),
+                ExportStartAnswer::Timeline(t) => {
+                    t.notes.iter().map(|n| n.message.as_str()).collect()
+                }
+                ExportStartAnswer::Job(j) => j.notes.iter().map(|n| n.message.as_str()).collect(),
+                ExportStartAnswer::Queued { notes, .. } => {
+                    notes.iter().map(|n| n.message.as_str()).collect()
+                }
+            },
+            Self::Export(ExportAnswer::RenderStart(
+                RenderStartAnswer::Started { notes, .. }
+                | RenderStartAnswer::Rendered { notes, .. },
+            )) => notes.iter().map(|n| n.message.as_str()).collect(),
+            _ => Vec::new(),
         }
     }
 }
