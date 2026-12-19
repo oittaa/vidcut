@@ -628,7 +628,6 @@ Current outside uses and dependencies:
 
 A few `vidcut-project` uses stay for later steps and are allowlisted by file and step number in `check.sh`:
 
-- `sources.rs` (Step 14).
 - `voices.rs` and `luts.rs::dir` (Step 18).
 - `plugins.rs` (Steps 18 and 24).
 - `catalog.rs` and `masks.rs` (Step 19).
@@ -651,10 +650,10 @@ PR 2 has seven integration points outside `vidcut-project`:
 - [x] A paid service is never asked twice for one command. If the sound changed in the meantime, the command is refused, as today.
 - [x] If the project was closed in the meantime, nothing changes and the command is refused, as today.
 - [x] The editor does not use the drawing plan. The timing it needs is worked out in the data model. What must be measured, such as for ducking and reframing, comes to it as a value.
-- [x] What changed is worked out once, by comparing the project before and after. Checks, undo, saving, caches and the window all use that one list.
+- [ ] What changed is worked out once, by comparing the project before and after. `store.rs`, `live/playback.rs` and `Delta::between` still do their own comparisons (Steps 15 and 16).
 - [x] What must hold after every edit is one list in one place.
 - [x] An imported file is read by the engine through the interop edge, and the edit gets its contents.
-- [x] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, come back from the editor as contents. The interop edge writes them.
+- [ ] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, come back as bytes. `vidcut-engine` writes them via `write_file`.
 - [x] The PowerGrade library and the registers are given to the edit and come back changed. The engine saves them.
 - [x] The data model reads and writes no files. Reading folders and media files moves to the media part.
 - [x] The editor and its undo history move from `vidcut-core` to `vidcut-edit`.

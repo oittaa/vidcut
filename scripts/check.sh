@@ -974,18 +974,22 @@ edit_io=$(
       /^[ \t]*#\[cfg\(test\)\]/ {
         line = $0
         sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
-        if (line == "") { pending = 1; next }
         pending = 1
+        if (line == "") next
       }
       pending {
-        s = clean(line != "" ? line : $0)
-        line = ""
-        if (s ~ /^[ \t]*#\[/) next
-        pending = 0
-        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?mod[ \t]+[A-Za-z0-9_]+[ \t]*;/) next
-        in_test = 1
-        depth = 0
-        started = 0
+        line = (line != "") ? line : $0
+        if (line ~ /^[ \t]*#\[/) { line = ""; next }
+        s = clean(line); line = ""
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) {
+          started = 1; in_test = 1; pending = 0; depth = o - c
+          if (depth <= 0) { in_test = 0; started = 0 }
+        } else if (s ~ /;[ \t]*$/) {
+          pending = 0
+        }
+        next
       }
       in_test {
         s = clean($0)
