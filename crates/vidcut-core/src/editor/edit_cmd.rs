@@ -2655,12 +2655,15 @@ fn clip_normalize(
     let (target, limit) = ops::normalize::checked(*mode, *target, *peak_limit)?;
     let mut measured = Vec::new();
     for id in &ids {
-        let plan = vidcut_plan::render::sound_alone(p, sheet_id, *id)?;
+        let plan = vidcut_project::measure::PlanSpec::SoundAlone {
+            sheet: *sheet_id,
+            clip: *id,
+        };
         let gain_db = p
             .clip(sheet_id, *id)
             .and_then(|c| c.clip.audio.as_ref())
             .map_or(0.0, |a| a.top_db());
-        let loudness = env.loudness(&plan)?;
+        let loudness = env.loudness(p, &plan)?;
         measured.push(ops::normalize::Measured {
             id: *id,
             gain_db,

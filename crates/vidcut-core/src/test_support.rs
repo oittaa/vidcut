@@ -392,14 +392,33 @@ impl Env for FakeEnv {
         ))
     }
 
-    fn lens_distortion(&self, media: &[Media], _plan: &RenderPlan, _frame: i64) -> Result<f64> {
+    fn timeline_colors(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> vidcut_project::model::TimelineSpace {
+        vidcut_plan::render::timeline_colors(p, sheet_id)
+    }
+
+    fn lens_distortion(
+        &self,
+        _p: &Project,
+        media: &[Media],
+        _spec: &vidcut_project::measure::PlanSpec,
+        _frame: i64,
+    ) -> Result<f64> {
         Ok(media
             .first()
             .and_then(|m| self.lens_distortions.get(&m.path).copied())
             .unwrap_or(0.0))
     }
 
-    fn still(&self, _plan: &RenderPlan, _dry_run: bool) -> Result<String> {
+    fn still(
+        &self,
+        _p: &Project,
+        _spec: &vidcut_project::measure::PlanSpec,
+        _dry_run: bool,
+    ) -> Result<String> {
         Ok("still.exr".into())
     }
 
@@ -424,7 +443,82 @@ impl Env for FakeEnv {
         Ok(())
     }
 
-    fn loudness(&self, plan: &RenderPlan) -> Result<Loudness> {
+    fn ducking_graph(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: TrackId,
+        d: &vidcut_project::model::Duck,
+        range: (i64, i64),
+    ) -> Result<vidcut_project::duck::Graph> {
+        vidcut_plan::render::spec::ducking_graph_with(p, sheet_id, target, d, range, self)
+    }
+
+    fn measure_ducking(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: TrackId,
+        d: &vidcut_project::model::Duck,
+        download: bool,
+    ) -> Result<()> {
+        vidcut_plan::render::spec::measure_ducking_with(p, sheet_id, target, d, self, download)
+    }
+
+    fn heard_speech(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        heard: &[TrackId],
+        download: bool,
+    ) -> Result<Vec<(f64, f64)>> {
+        vidcut_plan::render::spec::heard_speech_with(p, sheet_id, heard, self, download)
+    }
+
+    fn silent_parts(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: vidcut_project::measure::SilentTarget,
+        settings: &vidcut_project::analysis::SilenceSettings,
+        speech: Option<&vidcut_project::analysis::SpeechSettings>,
+        download: bool,
+    ) -> Result<Vec<(i64, i64)>> {
+        vidcut_plan::render::spec::silent_parts_with(
+            p, sheet_id, target, settings, speech, self, download,
+        )
+    }
+
+    fn quiet_edges(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        spans: &[(i64, i64)],
+        reach_secs: f64,
+    ) -> Result<Vec<(i64, i64)>> {
+        vidcut_plan::render::spec::quiet_edges_with(
+            p,
+            sheet_id,
+            spans,
+            reach_secs,
+            self,
+            |m, stream, span| {
+                let Ok(Some(chosen)) = crate::transcripts::read(self, m, stream) else {
+                    return Vec::new();
+                };
+                let Ok(timed) = vidcut_project::transcript::spoken(&chosen.speech) else {
+                    return Vec::new();
+                };
+                vidcut_project::analysis::words_in(span, &timed, m.skipped())
+                    .into_iter()
+                    .map(|(_, a, b)| (a, b))
+                    .collect()
+            },
+        )
+    }
+
+    fn loudness(&self, p: &Project, spec: &vidcut_project::measure::PlanSpec) -> Result<Loudness> {
+        let plan = vidcut_plan::render::spec::build_heard(p, spec, self)?;
         let gains: Vec<f64> = plan
             .audio
             .iter()
@@ -706,4 +800,43 @@ pub(crate) fn row(
     source_in: i64,
 ) -> (ClipId, i64, i64, i64) {
     (id, start, duration, source_in)
+}
+
+pub(crate) fn compound_tape(
+    p: &Project,
+    id: vidcut_project::model::TimelineId,
+) -> Result<RenderPlan> {
+    let mut alone = p.clone();
+    vidcut_edit::ops::compound::open_pooled_id(&mut alone, id)?;
+    let sheet_id = &alone.open_sheet();
+    let k = alone
+        .pooled_compound(id)
+        .ok_or_else(|| Error::not_found(format!("no compound clip {id}")))?;
+    let (frames, name) = (
+        vidcut_project::nesting::length(&alone, sheet_id, k),
+        k.name.clone(),
+    );
+    if k.multicam {
+        alone.tracks_mut(sheet_id).retain(|t| t.number() == 1);
+    }
+    let mut plan = vidcut_plan::render::flatten(&alone, sheet_id, 0, frames)?;
+    plan.timeline_grade = None;
+    plan.name = name;
+    Ok(plan)
+}
+
+pub(crate) fn timeline_tape(
+    p: &Project,
+    id: vidcut_project::model::TimelineId,
+) -> Result<RenderPlan> {
+    let mut alone = p.clone();
+    vidcut_edit::ops::timelines::open_id(&mut alone, id)?;
+    let sheet_id = &alone.open_sheet();
+    let name = alone
+        .find_timeline(id)
+        .map_or_else(|| id.to_string(), |t| t.name.clone());
+    let frames = alone.end(sheet_id);
+    let mut plan = vidcut_plan::render::flatten(&alone, sheet_id, 0, frames)?;
+    plan.name = name;
+    Ok(plan)
 }

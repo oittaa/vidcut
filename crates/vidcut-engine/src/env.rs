@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::{MediaId, Project, SheetId};
 
 use vidcut_base::lru::Lru;
 use vidcut_base::{Error, Result};
@@ -789,7 +789,21 @@ impl Env for AvEnv {
         )
     }
 
-    fn auto_balance(&self, plan: &RenderPlan, legacy: bool) -> Result<AutoResult> {
+    fn timeline_colors(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+    ) -> vidcut_project::model::TimelineSpace {
+        vidcut_plan::render::timeline_colors(p, sheet_id)
+    }
+
+    fn auto_balance(
+        &self,
+        p: &Project,
+        spec: &vidcut_project::measure::PlanSpec,
+        legacy: bool,
+    ) -> Result<AutoResult> {
+        let plan = &vidcut_plan::render::spec::build(p, spec)?;
         let lock = || BALANCES.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (legacy, Self::plan_digest(plan)?);
         if let Some(v) = lock().get(&key) {
@@ -814,14 +828,25 @@ impl Env for AvEnv {
         Ok(result)
     }
 
-    fn picked_color(&self, plan: &RenderPlan, place: [f64; 2]) -> Result<[f64; 3]> {
-        self.picked_colors(plan, &[place])?
+    fn picked_color(
+        &self,
+        p: &Project,
+        spec: &vidcut_project::measure::PlanSpec,
+        place: [f64; 2],
+    ) -> Result<[f64; 3]> {
+        self.picked_colors(p, spec, &[place])?
             .into_iter()
             .next()
             .ok_or_else(|| Error::invalid("the picture has no pixels"))
     }
 
-    fn picked_colors(&self, plan: &RenderPlan, places: &[[f64; 2]]) -> Result<Vec<[f64; 3]>> {
+    fn picked_colors(
+        &self,
+        p: &Project,
+        spec: &vidcut_project::measure::PlanSpec,
+        places: &[[f64; 2]],
+    ) -> Result<Vec<[f64; 3]>> {
+        let plan = &vidcut_plan::render::spec::build(p, spec)?;
         if places.is_empty() {
             return Ok(Vec::new());
         }
@@ -875,7 +900,13 @@ impl Env for AvEnv {
         Ok(out)
     }
 
-    fn still(&self, plan: &RenderPlan, dry_run: bool) -> Result<String> {
+    fn still(
+        &self,
+        p: &Project,
+        spec: &vidcut_project::measure::PlanSpec,
+        dry_run: bool,
+    ) -> Result<String> {
+        let plan = &vidcut_plan::render::spec::build(p, spec)?;
         let name = format!("{}.exr", Self::plan_digest(plan)?);
         let dir = self.stills_dir();
         let path = dir.join(&name);
@@ -924,24 +955,35 @@ impl Env for AvEnv {
 
     fn tracked(
         &self,
+        p: &Project,
         media: &Media,
-        plan: &RenderPlan,
+        spec: &vidcut_project::measure::PlanSpec,
         follow: vidcut_project::analysis::Follow,
         download: bool,
     ) -> Result<Arc<Tracked>> {
-        self.track(media, plan, follow, download).map(|(_, v)| v)
+        let plan = vidcut_plan::render::spec::build(p, spec)?;
+        self.track(media, &plan, follow, download).map(|(_, v)| v)
     }
 
     fn window_flow(
         &self,
+        p: &Project,
         media: &[Media],
-        plan: &RenderPlan,
+        spec: &vidcut_project::measure::PlanSpec,
         look: WindowLook,
     ) -> Result<Arc<WindowFlow>> {
-        AvEnv::window_flow(self, media, plan, look).map(|(_, v)| v)
+        let plan = vidcut_plan::render::spec::build(p, spec)?;
+        AvEnv::window_flow(self, media, &plan, look).map(|(_, v)| v)
     }
 
-    fn shake(&self, media: &[Media], plan: &RenderPlan, look: Shaky) -> Result<Arc<Shake>> {
+    fn shake(
+        &self,
+        p: &Project,
+        media: &[Media],
+        spec: &vidcut_project::measure::PlanSpec,
+        look: Shaky,
+    ) -> Result<Arc<Shake>> {
+        let plan = &vidcut_plan::render::spec::build(p, spec)?;
         let key = format!(
             "{}-{}-{}-{}-{}",
             vidcut_play::stabilize::name(),
@@ -969,7 +1011,14 @@ impl Env for AvEnv {
         )
     }
 
-    fn lens_distortion(&self, media: &[Media], plan: &RenderPlan, frame: i64) -> Result<f64> {
+    fn lens_distortion(
+        &self,
+        p: &Project,
+        media: &[Media],
+        spec: &vidcut_project::measure::PlanSpec,
+        frame: i64,
+    ) -> Result<f64> {
+        let plan = &vidcut_plan::render::spec::build(p, spec)?;
         let key = format!(
             "{}-{}-{frame}",
             vidcut_draw::lens::name(),
@@ -991,11 +1040,13 @@ impl Env for AvEnv {
 
     fn subject_masks(
         &self,
-        plan: &RenderPlan,
+        p: &Project,
+        spec: &vidcut_project::measure::PlanSpec,
         size: vidcut_project::masks::Size,
         subjects: &[Vec<vidcut_project::masks::Point>],
         download: bool,
     ) -> Result<Vec<Arc<[f32]>>> {
+        let plan = &vidcut_plan::render::spec::build(p, spec)?;
         if self.heard_only {
             return Err(Error::conflict(
                 "the picture changed while the Magic Mask read it; click again",
@@ -1037,6 +1088,7 @@ impl Env for AvEnv {
 
     fn subject_tracks(
         &self,
+        p: &Project,
         need: &vidcut_core::editor::TrackNeed,
         each: &mut dyn FnMut(i64, Vec<Arc<[f32]>>) -> Result<()>,
     ) -> Result<()> {
@@ -1045,13 +1097,14 @@ impl Env for AvEnv {
                 "the picture changed while the Magic Mask tracked it; track again",
             ));
         }
+        let plan = vidcut_plan::render::spec::build(p, &need.plan)?;
         vidcut_play::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
         let dir = dirs::models();
         let size = mask_size(need.size);
         vidcut_play::mask::get_ready(&dir, size, need.download).map_err(av_error)?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
         let run = vidcut_play::mask::Run {
-            plan: &need.plan,
+            plan: &plan,
             source: &need.source,
             at: need.at,
             backward: need.backward,
@@ -1092,7 +1145,8 @@ impl Env for AvEnv {
         }
     }
 
-    fn loudness(&self, plan: &RenderPlan) -> Result<Loudness> {
+    fn loudness(&self, p: &Project, spec: &vidcut_project::measure::PlanSpec) -> Result<Loudness> {
+        let plan = &vidcut_plan::render::spec::build_heard(p, spec, self)?;
         let lock = || LOUD.lock().unwrap_or_else(PoisonError::into_inner);
         let key = loud_key(plan);
         if self.heard_only
@@ -1105,7 +1159,13 @@ impl Env for AvEnv {
         Ok(l)
     }
 
-    fn transcribe(&self, plan: &RenderPlan, asked: &Asked) -> Result<Arc<Speech>> {
+    fn transcribe(
+        &self,
+        p: &Project,
+        spec: &vidcut_project::measure::PlanSpec,
+        asked: &Asked,
+    ) -> Result<Arc<Speech>> {
+        let plan = &vidcut_plan::render::spec::build(p, spec)?;
         let lock = || HEARD.lock().unwrap_or_else(PoisonError::into_inner);
         let key = heard_key(plan, asked);
         let reuse = self.heard_only || !asked.model.paid();
@@ -1122,6 +1182,80 @@ impl Env for AvEnv {
         let speech = Arc::new(speech);
         lock().insert(key, speech.clone());
         Ok(speech)
+    }
+
+    fn ducking_graph(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: vidcut_project::model::TrackId,
+        d: &vidcut_project::model::Duck,
+        range: (i64, i64),
+    ) -> Result<vidcut_project::duck::Graph> {
+        vidcut_plan::render::spec::ducking_graph_with(p, sheet_id, target, d, range, self)
+    }
+
+    fn measure_ducking(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: vidcut_project::model::TrackId,
+        d: &vidcut_project::model::Duck,
+        download: bool,
+    ) -> Result<()> {
+        vidcut_plan::render::spec::measure_ducking_with(p, sheet_id, target, d, self, download)
+    }
+
+    fn heard_speech(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        heard: &[vidcut_project::model::TrackId],
+        download: bool,
+    ) -> Result<Vec<(f64, f64)>> {
+        vidcut_plan::render::spec::heard_speech_with(p, sheet_id, heard, self, download)
+    }
+
+    fn silent_parts(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: vidcut_project::measure::SilentTarget,
+        settings: &vidcut_project::analysis::SilenceSettings,
+        speech: Option<&vidcut_project::analysis::SpeechSettings>,
+        download: bool,
+    ) -> Result<Vec<(i64, i64)>> {
+        vidcut_plan::render::spec::silent_parts_with(
+            p, sheet_id, target, settings, speech, self, download,
+        )
+    }
+
+    fn quiet_edges(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        spans: &[(i64, i64)],
+        reach_secs: f64,
+    ) -> Result<Vec<(i64, i64)>> {
+        vidcut_plan::render::spec::quiet_edges_with(
+            p,
+            sheet_id,
+            spans,
+            reach_secs,
+            self,
+            |m, stream, span| {
+                let Ok(Some(chosen)) = vidcut_core::transcripts::read(self, m, stream) else {
+                    return Vec::new();
+                };
+                let Ok(timed) = vidcut_project::transcript::spoken(&chosen.speech) else {
+                    return Vec::new();
+                };
+                vidcut_project::analysis::words_in(span, &timed, m.skipped())
+                    .into_iter()
+                    .map(|(_, a, b)| (a, b))
+                    .collect()
+            },
+        )
     }
 
     fn media_details(&self, media: &Media) -> Result<vidcut_project::model::MediaDetails> {
@@ -1217,27 +1351,33 @@ impl Env for AvEnv {
 
     fn transcribe_media(
         &self,
+        p: &Project,
         media: &Media,
         stream: u32,
-        plan: &RenderPlan,
+        spec: &vidcut_project::measure::PlanSpec,
         asked: &Asked,
     ) -> Result<Arc<Speech>> {
-        let speech = self.transcribe(plan, asked)?;
+        let speech = self.transcribe(p, spec, asked)?;
         keep_transcript(&self.memos, media, stream, speech)
     }
 
     fn transcribe_files(
         &self,
-        files: &[(&Media, u32, &RenderPlan)],
+        p: &Project,
+        files: &[(&Media, u32, vidcut_project::measure::PlanSpec)],
         asked: &Asked,
     ) -> Result<Vec<Arc<Speech>>> {
         if !asked.model.paid() || asked.model_file.is_some() {
             return files
                 .iter()
-                .map(|(m, s, plan)| self.transcribe_media(m, *s, plan, asked))
+                .map(|(m, s, spec)| self.transcribe_media(p, m, *s, spec, asked))
                 .collect();
         }
-        let plans: Vec<&RenderPlan> = files.iter().map(|f| f.2).collect();
+        let built: Vec<RenderPlan> = files
+            .iter()
+            .map(|f| vidcut_plan::render::spec::build(p, &f.2))
+            .collect::<Result<_>>()?;
+        let plans: Vec<&RenderPlan> = built.iter().collect();
         let lock = || PAID.lock().unwrap_or_else(PoisonError::into_inner);
         let key = plans
             .iter()
@@ -1283,9 +1423,10 @@ impl Env for AvEnv {
 
     fn voice_signatures(
         &self,
+        p: &Project,
         media: &Media,
         stream: u32,
-        plan: &RenderPlan,
+        spec: &vidcut_project::measure::PlanSpec,
         speech: &Speech,
         download: bool,
     ) -> Result<std::collections::BTreeMap<u32, vidcut_project::voices::Signature>> {
@@ -1297,6 +1438,7 @@ impl Env for AvEnv {
         {
             return Ok(speech.signatures.clone());
         }
+        let plan = &vidcut_plan::render::spec::build(p, spec)?;
         let spans = vidcut_project::voices::speaker_spans(&speech.said);
         if spans.is_empty() {
             return Ok(Default::default());
@@ -1337,13 +1479,13 @@ impl Env for AvEnv {
 
     fn voice_span_signature(
         &self,
-        _media: &Media,
-        _stream: u32,
-        plan: &RenderPlan,
-        start: f64,
-        end: f64,
+        p: &Project,
+        (_media, _stream): (&Media, u32),
+        spec: &vidcut_project::measure::PlanSpec,
+        (start, end): (f64, f64),
         download: bool,
     ) -> Result<vidcut_project::voices::Signature> {
+        let plan = &vidcut_plan::render::spec::build(p, spec)?;
         vidcut_ai::voices::extract_span_from_plan(
             &dirs::models(),
             plan,

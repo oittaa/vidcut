@@ -81,7 +81,8 @@ fn lens_looks_and_keyed_analyze_match_trimmed_and_middle_frames() {
         crate::editor::lens_looks(&with_comp, &with_comp.open_sheet(), &at_five, Some(5));
     assert_eq!(looks_comp.len(), 1);
     assert_eq!(looks_comp[0].2, 45);
-    assert!(looks_comp[0].1.video.iter().all(|piece| {
+    let plan = vidcut_plan::render::spec::build(&with_comp, &looks_comp[0].1).unwrap();
+    assert!(plan.video.iter().all(|piece| {
         piece
             .placed()
             .iter()

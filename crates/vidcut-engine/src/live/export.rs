@@ -159,15 +159,24 @@ impl Live {
             .to_vec()
             .iter()
             .filter_map(|r| resolve_clip(p, sheet_id, r, playhead).ok())
-            .filter_map(|id| vidcut_plan::render::sound_alone(p, sheet_id, id).ok())
+            .filter_map(|id| {
+                let spec = vidcut_project::measure::PlanSpec::SoundAlone {
+                    sheet: *sheet_id,
+                    clip: id,
+                };
+                vidcut_plan::render::spec::build(p, &spec)
+                    .ok()
+                    .map(|_| spec)
+            })
             .collect();
         if plans.is_empty() {
             return None;
         }
+        let project = p.clone();
         Some(plain(move || {
             let env = AvEnv::new();
             for plan in &plans {
-                env.loudness(plan)?;
+                env.loudness(&project, plan)?;
             }
             Ok(())
         }))
@@ -225,11 +234,12 @@ impl Live {
                 return None;
             }
             let path = self.project.as_ref()?.store.path().to_path_buf();
+            let project = p.clone();
             return Some(plain(move || {
                 use vidcut_core::Env;
                 let env = AvEnv::for_project(&path);
                 for plan in &looks {
-                    env.still(plan, false)?;
+                    env.still(&project, plan, false)?;
                 }
                 Ok(())
             }));
@@ -247,10 +257,11 @@ impl Live {
             if looks.is_empty() {
                 return None;
             }
+            let project = p.clone();
             return Some(plain(move || {
                 use vidcut_core::Env;
                 for (plan, legacy) in &looks {
-                    AvEnv::new().auto_balance(plan, *legacy)?;
+                    AvEnv::new().auto_balance(&project, plan, *legacy)?;
                 }
                 Ok(())
             }));
@@ -269,10 +280,11 @@ impl Live {
             if looks.is_empty() || pts.is_empty() {
                 return None;
             }
+            let project = p.clone();
             return Some(plain(move || {
                 use vidcut_core::Env;
                 for plan in &looks {
-                    AvEnv::new().picked_colors(plan, &pts)?;
+                    AvEnv::new().picked_colors(&project, plan, &pts)?;
                 }
                 Ok(())
             }));
@@ -287,10 +299,11 @@ impl Live {
             if looks.is_empty() {
                 return None;
             }
+            let project = p.clone();
             return Some(plain(move || {
                 let env = AvEnv::new();
                 for need in &looks {
-                    vidcut_core::editor::mask_made(&env, need)?;
+                    vidcut_core::editor::mask_made(&project, &env, need)?;
                 }
                 Ok(())
             }));
@@ -300,10 +313,11 @@ impl Live {
             if looks.is_empty() {
                 return None;
             }
+            let project = p.clone();
             return Some(plain(move || {
                 let env = AvEnv::new();
                 for need in &looks {
-                    vidcut_core::editor::mask_tracked(&env, need)?;
+                    vidcut_core::editor::mask_tracked(&project, &env, need)?;
                 }
                 Ok(())
             }));
@@ -314,10 +328,11 @@ impl Live {
             if looks.is_empty() {
                 return None;
             }
+            let project = p.clone();
             return Some(plain(move || {
                 let env = AvEnv::new();
                 for need in &looks {
-                    vidcut_core::editor::mask_tracked(&env, need)?;
+                    vidcut_core::editor::mask_tracked(&project, &env, need)?;
                 }
                 Ok(())
             }));
@@ -328,10 +343,11 @@ impl Live {
             if looks.is_empty() {
                 return None;
             }
+            let project = p.clone();
             return Some(plain(move || {
                 use vidcut_core::Env;
                 for (media, plan, look) in &looks {
-                    AvEnv::new().shake(media, plan, *look)?;
+                    AvEnv::new().shake(&project, media, plan, *look)?;
                 }
                 Ok(())
             }));
@@ -341,10 +357,11 @@ impl Live {
             if looks.is_empty() {
                 return None;
             }
+            let project = p.clone();
             return Some(plain(move || {
                 use vidcut_core::Env;
                 for (media, plan, frame) in &looks {
-                    AvEnv::new().lens_distortion(media, plan, *frame)?;
+                    AvEnv::new().lens_distortion(&project, media, plan, *frame)?;
                 }
                 Ok(())
             }));
@@ -356,6 +373,7 @@ impl Live {
             if looks.is_empty() {
                 return None;
             }
+            let project = p.clone();
             return Some(Box::new(move || {
                 use vidcut_core::Env;
                 let env = AvEnv::new();
@@ -369,8 +387,10 @@ impl Live {
                             env.salience(media, *span, *download)?;
                         }
                         ReframeLook::Track(t) => {
-                            let (media, plan, follow, download) = t.as_ref();
-                            let (key, track) = env.track(media, plan, follow.clone(), *download)?;
+                            let (media, spec, follow, download) = t.as_ref();
+                            let plan = vidcut_plan::render::spec::build(&project, spec)?;
+                            let (key, track) =
+                                env.track(media, &plan, follow.clone(), *download)?;
                             handed.push((key, Hand::Track(track)));
                         }
                     }
@@ -379,11 +399,20 @@ impl Live {
             }));
         }
         if let Request::Picture(PictureCommand::MotionTrack { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::track_looks(p, sheet_id, &envelope.request, playhead);
+            let looks: Vec<_> =
+                vidcut_core::editor::track_looks(p, sheet_id, &envelope.request, playhead)
+                    .into_iter()
+                    .filter(|(_, spec, _, _)| vidcut_plan::render::spec::build(p, spec).is_ok())
+                    .collect();
+            if looks.is_empty() {
+                return None;
+            }
+            let project = p.clone();
             return Some(Box::new(move || {
                 let env = AvEnv::new();
-                let found = looks.iter().map(|(media, plan, follow, download)| {
-                    let (key, track) = env.track(media, plan, follow.clone(), *download)?;
+                let found = looks.iter().map(|(media, spec, follow, download)| {
+                    let plan = vidcut_plan::render::spec::build(&project, spec)?;
+                    let (key, track) = env.track(media, &plan, follow.clone(), *download)?;
                     Ok((key, Hand::Track(track)))
                 });
                 found.collect()
@@ -395,10 +424,12 @@ impl Live {
             if looks.is_empty() {
                 return None;
             }
+            let project = p.clone();
             return Some(Box::new(move || {
                 let env = AvEnv::new();
-                let found = looks.iter().map(|(media, plan, look)| {
-                    let (key, flow) = env.window_flow(media, plan, look.clone())?;
+                let found = looks.iter().map(|(media, spec, look)| {
+                    let plan = vidcut_plan::render::spec::build(&project, spec)?;
+                    let (key, flow) = env.window_flow(media, &plan, look.clone())?;
                     Ok((key, Hand::Flow(flow)))
                 });
                 found.collect()

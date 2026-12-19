@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ColorAnswer, ColorCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
-use vidcut_plan::render::RenderPlan;
+use vidcut_project::measure::PlanSpec;
 use vidcut_project::model::{ClipId, Played, Project, TimelineId};
 
 use super::looks::{solo_plan, track_start};
@@ -20,7 +20,7 @@ pub(super) fn mask_plan(
     of: &lookup::grade::GradeOf,
     n: u32,
     t: i64,
-) -> Result<RenderPlan> {
+) -> Result<PlanSpec> {
     let lookup::grade::GradeOf::Clip(id, _) = of else {
         return Err(Error::invalid(
             "the Magic Mask works on the grade of a clip",
@@ -404,7 +404,7 @@ pub(super) fn mask_track_plan(
     of: &lookup::grade::GradeOf,
     n: u32,
     frames: (i64, i64),
-) -> Result<RenderPlan> {
+) -> Result<PlanSpec> {
     let lookup::grade::GradeOf::Clip(..) = of else {
         return Err(Error::invalid(
             "the Magic Mask works on the grade of a clip",
@@ -422,7 +422,7 @@ pub(super) fn mask_track_plan(
 
 #[derive(Debug, Clone)]
 pub struct MaskNeed {
-    pub plan: RenderPlan,
+    pub plan: PlanSpec,
     pub size: vidcut_project::masks::Size,
     pub subjects: Vec<(String, Vec<vidcut_project::masks::Point>)>,
     pub download: bool,
@@ -722,7 +722,7 @@ pub(super) fn click_maps(
 
 #[derive(Debug, Clone)]
 pub struct TrackNeed {
-    pub plan: RenderPlan,
+    pub plan: PlanSpec,
     pub size: vidcut_project::masks::Size,
     pub source: std::path::PathBuf,
     pub at: i64,
@@ -733,6 +733,7 @@ pub struct TrackNeed {
     pub later: Vec<(i64, usize, Vec<vidcut_project::masks::Point>)>,
     pub names: Vec<(i64, usize, String)>,
     pub download: bool,
+    pub widen: Option<(i64, i64)>,
 }
 
 pub(super) struct TrackEdit {
@@ -880,6 +881,7 @@ pub(super) fn mask_track(
         later,
         names,
         download: *download,
+        widen: None,
     });
     Ok(TrackEdit {
         of,
@@ -966,7 +968,38 @@ pub fn mask_retrack_looks(
     mask_retrack(&mut p.clone(), sheet_id, download).unwrap_or_default()
 }
 
-pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
+fn prepared_for_plan<'a>(
+    p: &'a Project,
+    spec: &PlanSpec,
+    widen: Option<(i64, i64)>,
+) -> std::borrow::Cow<'a, Project> {
+    let mut owned: Option<Project> = None;
+    if let PlanSpec::Solo {
+        sheet: SheetId::Compound(id),
+        ..
+    } = spec
+        && p.open_sheet() != SheetId::Compound(*id)
+    {
+        let mut inside = p.clone();
+        if ops::compound::open_alone(&mut inside, *id).is_ok() {
+            owned = Some(inside);
+        }
+    }
+    if let Some((lo, hi)) = widen
+        && let PlanSpec::Solo { sheet, clip, .. } = spec
+    {
+        let base = owned.as_ref().unwrap_or(p);
+        if let Some(wide) = widened(base, sheet, *clip, (lo, hi)) {
+            owned = Some(wide);
+        }
+    }
+    match owned {
+        Some(q) => std::borrow::Cow::Owned(q),
+        None => std::borrow::Cow::Borrowed(p),
+    }
+}
+
+pub fn mask_tracked(p: &Project, env: &dyn Env, need: &TrackNeed) -> Result<()> {
     if need
         .names
         .iter()
@@ -974,7 +1007,8 @@ pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
     {
         return Ok(());
     }
-    env.subject_tracks(need, &mut |f, maps| {
+    let prepared = prepared_for_plan(p, &need.plan, need.widen);
+    env.subject_tracks(&prepared, need, &mut |f, maps| {
         for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
             if let Some(map) = maps.get(*k) {
                 vidcut_project::masks::put(name, map.clone());
@@ -997,10 +1031,11 @@ pub fn mask_track_looks(
         .collect()
 }
 
-pub fn mask_made(env: &dyn Env, need: &MaskNeed) -> Result<()> {
+pub fn mask_made(p: &Project, env: &dyn Env, need: &MaskNeed) -> Result<()> {
     let points: Vec<Vec<vidcut_project::masks::Point>> =
         need.subjects.iter().map(|(_, p)| p.clone()).collect();
-    let maps = env.subject_masks(&need.plan, need.size, &points, need.download)?;
+    let prepared = prepared_for_plan(p, &need.plan, None);
+    let maps = env.subject_masks(&prepared, &need.plan, need.size, &points, need.download)?;
     for ((name, _), map) in need.subjects.iter().zip(maps) {
         vidcut_project::masks::put(name, map);
     }
@@ -1095,6 +1130,7 @@ pub(super) fn track_remake(
         later,
         names,
         download,
+        widen: Some((lo, hi)),
     })
 }
 

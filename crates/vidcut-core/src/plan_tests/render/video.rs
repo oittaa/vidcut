@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::editor::timeline_tape;
+use crate::test_support::timeline_tape;
 use crate::test_support::{Fixture, track, track_mut};
 use vidcut_project::model::*;
 use vidcut_project::time::Rational;

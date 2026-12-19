@@ -578,7 +578,7 @@ fn transcribe(
         }
         HearFrom::Mix => {
             upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
-            let s = env.transcribe(&sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
+            let s = env.transcribe(p, &sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
             let people = match &s.speakers {
                 Some(run) => {
                     let count = transcript::speaker_count(&s.said);

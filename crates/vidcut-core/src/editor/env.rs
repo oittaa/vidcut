@@ -6,11 +6,15 @@ use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_edit::ops::{self};
-use vidcut_plan::render::RenderPlan;
-use vidcut_project::analysis::{Detections, Look, Loudness, PictureStats};
+use vidcut_project::analysis::{
+    Detections, Look, Loudness, PictureStats, SilenceSettings, SpeechSettings,
+};
+use vidcut_project::duck::Graph;
 use vidcut_project::folder::Folder;
+use vidcut_project::measure::{PlanSpec, SilentTarget};
 use vidcut_project::model::{
-    ImageSequence, Media, MediaInfo, PowerGrades, PowerGradesDelta, Project,
+    Duck, ImageSequence, Media, MediaInfo, PowerGrades, PowerGradesDelta, Project, TimelineSpace,
+    TrackId,
 };
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{self, Speech};
@@ -116,33 +120,44 @@ pub trait Env: Sources {
 
     fn picture_stats(&self, media: &Media) -> Result<Arc<PictureStats>>;
 
+    fn timeline_colors(&self, p: &Project, sheet_id: &SheetId) -> TimelineSpace {
+        let _ = (p, sheet_id);
+        TimelineSpace::Sdr
+    }
+
     fn auto_balance(
         &self,
-        plan: &RenderPlan,
+        p: &Project,
+        spec: &PlanSpec,
         legacy: bool,
     ) -> Result<vidcut_project::auto_color::AutoResult> {
-        let _ = (plan, legacy);
+        let _ = (p, spec, legacy);
         Err(Error::usage(
             "Auto Color reads the picture in the vidcut program",
         ))
     }
 
-    fn picked_color(&self, plan: &RenderPlan, place: [f64; 2]) -> Result<[f64; 3]> {
-        let _ = (plan, place);
+    fn picked_color(&self, p: &Project, spec: &PlanSpec, place: [f64; 2]) -> Result<[f64; 3]> {
+        let _ = (p, spec, place);
         Err(Error::usage(
             "the picker reads the picture in the vidcut program",
         ))
     }
 
-    fn picked_colors(&self, plan: &RenderPlan, places: &[[f64; 2]]) -> Result<Vec<[f64; 3]>> {
+    fn picked_colors(
+        &self,
+        p: &Project,
+        spec: &PlanSpec,
+        places: &[[f64; 2]],
+    ) -> Result<Vec<[f64; 3]>> {
         places
             .iter()
-            .map(|&place| self.picked_color(plan, place))
+            .map(|&place| self.picked_color(p, spec, place))
             .collect()
     }
 
-    fn still(&self, plan: &RenderPlan, dry_run: bool) -> Result<String> {
-        let _ = (plan, dry_run);
+    fn still(&self, p: &Project, spec: &PlanSpec, dry_run: bool) -> Result<String> {
+        let _ = (p, spec, dry_run);
         Err(Error::usage("stills are drawn by the vidcut program"))
     }
 
@@ -190,12 +205,13 @@ pub trait Env: Sources {
 
     fn subject_masks(
         &self,
-        plan: &RenderPlan,
+        p: &Project,
+        spec: &PlanSpec,
         size: vidcut_project::masks::Size,
         subjects: &[Vec<vidcut_project::masks::Point>],
         download: bool,
     ) -> Result<Vec<Arc<[f32]>>> {
-        let _ = (plan, size, subjects, download);
+        let _ = (p, spec, size, subjects, download);
         Err(Error::usage(
             "the Magic Mask reads the picture in the vidcut program",
         ))
@@ -203,20 +219,85 @@ pub trait Env: Sources {
 
     fn subject_tracks(
         &self,
+        p: &Project,
         need: &TrackNeed,
         each: &mut dyn FnMut(i64, Vec<Arc<[f32]>>) -> Result<()>,
     ) -> Result<()> {
-        let _ = (need, each);
+        let _ = (p, need, each);
         Err(Error::usage(
             "the Magic Mask reads the picture in the vidcut program",
         ))
     }
 
-    fn loudness(&self, plan: &RenderPlan) -> Result<Loudness>;
+    fn loudness(&self, p: &Project, spec: &PlanSpec) -> Result<Loudness>;
 
-    fn transcribe(&self, plan: &RenderPlan, asked: &transcript::Asked) -> Result<Arc<Speech>> {
-        let _ = (plan, asked);
+    fn transcribe(
+        &self,
+        p: &Project,
+        spec: &PlanSpec,
+        asked: &transcript::Asked,
+    ) -> Result<Arc<Speech>> {
+        let _ = (p, spec, asked);
         Err(Error::usage("speech is transcribed by the vidcut program"))
+    }
+
+    fn ducking_graph(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: TrackId,
+        d: &Duck,
+        range: (i64, i64),
+    ) -> Result<Graph> {
+        let _ = (p, sheet_id, target, d, range);
+        Err(Error::usage("ducking is measured by the vidcut program"))
+    }
+
+    fn measure_ducking(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: TrackId,
+        d: &Duck,
+        download: bool,
+    ) -> Result<()> {
+        let _ = (p, sheet_id, target, d, download);
+        Err(Error::usage("ducking is measured by the vidcut program"))
+    }
+
+    fn heard_speech(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        heard: &[TrackId],
+        download: bool,
+    ) -> Result<Vec<(f64, f64)>> {
+        let _ = (p, sheet_id, heard, download);
+        Err(Error::usage("speech is detected by the vidcut program"))
+    }
+
+    fn silent_parts(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        target: SilentTarget,
+        settings: &SilenceSettings,
+        speech: Option<&SpeechSettings>,
+        download: bool,
+    ) -> Result<Vec<(i64, i64)>> {
+        let _ = (p, sheet_id, target, settings, speech, download);
+        Err(Error::usage("silence is measured by the vidcut program"))
+    }
+
+    fn quiet_edges(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        spans: &[(i64, i64)],
+        reach_secs: f64,
+    ) -> Result<Vec<(i64, i64)>> {
+        let _ = (p, sheet_id, spans, reach_secs);
+        Err(Error::usage("silence is measured by the vidcut program"))
     }
 
     fn voice_isolation(&self, download: bool) -> Result<()> {
@@ -233,12 +314,13 @@ pub trait Env: Sources {
 
     fn tracked(
         &self,
+        p: &Project,
         media: &Media,
-        plan: &RenderPlan,
+        spec: &PlanSpec,
         follow: vidcut_project::analysis::Follow,
         download: bool,
     ) -> Result<Arc<vidcut_project::analysis::Tracked>> {
-        let _ = (media, plan, follow, download);
+        let _ = (p, media, spec, follow, download);
         Err(Error::usage(
             "a thing in a picture is followed by the vidcut program",
         ))
@@ -246,18 +328,25 @@ pub trait Env: Sources {
 
     fn shake(
         &self,
+        p: &Project,
         media: &[Media],
-        plan: &RenderPlan,
+        spec: &PlanSpec,
         look: vidcut_project::analysis::Shaky,
     ) -> Result<Arc<vidcut_project::analysis::Shake>> {
-        let _ = (media, plan, look);
+        let _ = (p, media, spec, look);
         Err(Error::usage(
             "the motion of the camera is measured by the vidcut program",
         ))
     }
 
-    fn lens_distortion(&self, media: &[Media], plan: &RenderPlan, frame: i64) -> Result<f64> {
-        let _ = (media, plan, frame);
+    fn lens_distortion(
+        &self,
+        p: &Project,
+        media: &[Media],
+        spec: &PlanSpec,
+        frame: i64,
+    ) -> Result<f64> {
+        let _ = (p, media, spec, frame);
         Err(Error::usage(
             "lens distortion is measured by the vidcut program",
         ))
@@ -265,11 +354,12 @@ pub trait Env: Sources {
 
     fn window_flow(
         &self,
+        p: &Project,
         media: &[Media],
-        plan: &RenderPlan,
+        spec: &PlanSpec,
         look: vidcut_project::analysis::WindowLook,
     ) -> Result<Arc<vidcut_project::analysis::WindowFlow>> {
-        let _ = (media, plan, look);
+        let _ = (p, media, spec, look);
         Err(Error::usage("a window is tracked by the vidcut program"))
     }
 
@@ -325,23 +415,25 @@ pub trait Env: Sources {
 
     fn transcribe_media(
         &self,
+        p: &Project,
         media: &Media,
         stream: u32,
-        plan: &RenderPlan,
+        spec: &PlanSpec,
         asked: &transcript::Asked,
     ) -> Result<Arc<Speech>> {
-        let _ = (media, stream, plan, asked);
+        let _ = (p, media, stream, spec, asked);
         Err(Error::usage("speech is transcribed by the vidcut program"))
     }
 
     fn transcribe_files(
         &self,
-        files: &[(&Media, u32, &RenderPlan)],
+        p: &Project,
+        files: &[(&Media, u32, PlanSpec)],
         asked: &transcript::Asked,
     ) -> Result<Vec<Arc<Speech>>> {
         files
             .iter()
-            .map(|(m, s, plan)| self.transcribe_media(m, *s, plan, asked))
+            .map(|(m, s, spec)| self.transcribe_media(p, m, *s, spec, asked))
             .collect()
     }
 
@@ -364,26 +456,26 @@ pub trait Env: Sources {
 
     fn voice_signatures(
         &self,
+        p: &Project,
         media: &Media,
         stream: u32,
-        plan: &RenderPlan,
+        spec: &PlanSpec,
         speech: &Speech,
         download: bool,
     ) -> Result<std::collections::BTreeMap<u32, vidcut_project::voices::Signature>> {
-        let _ = (media, stream, plan, download);
+        let _ = (p, media, stream, spec, download);
         Ok(speech.signatures.clone())
     }
 
     fn voice_span_signature(
         &self,
-        media: &Media,
-        stream: u32,
-        plan: &RenderPlan,
-        start: f64,
-        end: f64,
+        p: &Project,
+        (media, stream): (&Media, u32),
+        spec: &PlanSpec,
+        (start, end): (f64, f64),
         download: bool,
     ) -> Result<vidcut_project::voices::Signature> {
-        let _ = (media, stream, plan, start, end, download);
+        let _ = (p, media, stream, spec, start, end, download);
         Err(Error::usage(
             "voice signatures are measured by the vidcut program",
         ))

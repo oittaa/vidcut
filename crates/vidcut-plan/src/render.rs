@@ -10,6 +10,7 @@ mod quiet;
 mod share;
 mod shown;
 mod sounds;
+pub mod spec;
 mod stretch;
 mod video;
 mod video_plan;

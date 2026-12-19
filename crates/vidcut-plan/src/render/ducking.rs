@@ -2,8 +2,10 @@ use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::Result;
-use vidcut_project::analysis::{self, AudioLevels, VoiceActivity, linear};
+pub use vidcut_project::analysis::Measured;
+use vidcut_project::analysis::{self, linear};
 use vidcut_project::duck::{Dip, DipGrid, THRESHOLD_DB, reach};
+pub use vidcut_project::duck::{GRAPH_POINTS_PER_SECOND, Graph};
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{Duck, DuckDetect, Media, Project, TrackId};
 use vidcut_project::sources::Sources;
@@ -119,12 +121,6 @@ fn ducking_of(
         threshold_db: d.threshold(),
         sources,
     })
-}
-
-#[derive(Debug, Clone)]
-pub enum Measured {
-    Speech(Arc<VoiceActivity>),
-    Levels(Arc<AudioLevels>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -293,14 +289,6 @@ pub fn hear_with(
         return Ok(());
     }
     hear(plan, p, &mut measuring(env, download)).map(drop)
-}
-
-pub const GRAPH_POINTS_PER_SECOND: u32 = 100;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Graph {
-    pub source_db: Vec<Option<f64>>,
-    pub duck_db: Vec<f64>,
 }
 
 fn hundredths(v: f64) -> f64 {

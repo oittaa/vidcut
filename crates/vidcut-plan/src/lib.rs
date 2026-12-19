@@ -1,5 +1,5 @@
 pub mod place;
 pub mod preview;
-pub mod reframe;
+pub use vidcut_project::reframe;
 pub mod render;
 pub mod render_cache;

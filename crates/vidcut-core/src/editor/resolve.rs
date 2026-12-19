@@ -809,7 +809,7 @@ pub(super) fn hear_speech(
             (Arc::new(s), Some(media))
         }
         HearFrom::Mix => (
-            env.transcribe(&sound_plan(p, sheet_id, span.0, span.1, heard)?, asked)?,
+            env.transcribe(p, &sound_plan(p, sheet_id, span.0, span.1, heard)?, asked)?,
             None,
         ),
     };
@@ -1418,7 +1418,7 @@ pub(super) fn tape_sources(
     if tm.order.is_empty() {
         return Err(Error::invalid("Source Tape marks have no media order"));
     }
-    let entries = vidcut_plan::render::tape(p, &tm.order)?.1;
+    let entries = vidcut_project::tape::entries(p, &tm.order, p.fps())?;
     let pieces = vidcut_project::tape::span_pieces(&entries, mark_in, mark_out);
     if pieces.is_empty() {
         return Err(Error::invalid("Source Tape marks cover no media"));
