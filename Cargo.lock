@@ -5692,7 +5692,6 @@ dependencies = [
  "rmp-serde",
  "rusqlite",
  "serde",
- "serde_json",
  "tempfile",
  "vidcut-base",
  "vidcut-commands",

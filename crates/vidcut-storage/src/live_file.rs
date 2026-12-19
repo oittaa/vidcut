@@ -439,17 +439,17 @@ impl Batch {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
     use crate::store::{editor_from_loaded, load_editor, transact_editor};
     use crate::test_support::FakeEnv;
-    use vidcut_commands::Envelope;
+    use vidcut_commands::{Envelope, MediaCommand, Request};
     use vidcut_edit::editor::Editor;
     use vidcut_project::model::Settings;
 
     fn bin(name: &str) -> Envelope {
-        Envelope::from_json(json!({"method": "bins.add", "params": {"path": name}})).unwrap()
+        Envelope::new(Request::Media(MediaCommand::BinsAdd {
+            path: name.to_string(),
+        }))
     }
 
     fn apply_written(editor: &mut Editor, written: Vec<Written>) {

@@ -9,8 +9,6 @@ mod past_tests;
 #[cfg(test)]
 mod store_tests;
 #[cfg(test)]
-#[allow(dead_code)]
-#[path = "../../vidcut-edit/src/tests/support.rs"]
 mod test_support;
 #[cfg(test)]
 mod versions_tests;
