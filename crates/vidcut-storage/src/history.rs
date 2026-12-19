@@ -8,6 +8,8 @@ use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::lock::Ownership;
+use crate::store::BUSY_TIMEOUT;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::history::{
     Added, Chain, Entries, Entry, EntryCache, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History,
@@ -59,6 +61,7 @@ fn mp_dec_err(e: rmp_serde::decode::Error) -> Error {
 pub(crate) struct HistoryDb {
     path: PathBuf,
     conn: Mutex<Option<Connection>>,
+    ownership: Ownership,
 }
 
 impl std::fmt::Debug for HistoryDb {
@@ -74,6 +77,7 @@ impl Clone for HistoryDb {
         Self {
             path: self.path.clone(),
             conn: Mutex::new(None),
+            ownership: self.ownership.cloned_for_store(),
         }
     }
 }
@@ -106,10 +110,11 @@ impl HistoryStore for HistoryDb {
 }
 
 impl HistoryDb {
-    pub(crate) fn new(path: PathBuf) -> Self {
+    pub(crate) fn new(path: PathBuf, ownership: Ownership) -> Self {
         Self {
             path,
             conn: Mutex::new(None),
+            ownership,
         }
     }
 
@@ -131,6 +136,9 @@ impl HistoryDb {
     }
 
     fn with_conn_mut<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
+        let _turn = self
+            .ownership
+            .acquire_turn(&self.path, BUSY_TIMEOUT, false)?;
         let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if guard.is_none() {
             *guard = Some(crate::store::open_conn(&self.path)?);
@@ -988,7 +996,7 @@ mod tests {
         let path = dir.join("p.vidcut");
         let project = project_n(0);
         Store::create(&path, &project).unwrap();
-        let db = HistoryDb::new(path);
+        let db = HistoryDb::new(path, Ownership::turn());
         let h = History {
             undo: (1..=n).map(|k| step(k).into()).collect(),
             ..History::default()
@@ -1007,7 +1015,7 @@ mod tests {
         let path = dir.join("p.vidcut");
         let project = project_n(0);
         Store::create(&path, &project).unwrap();
-        let db = HistoryDb::new(path);
+        let db = HistoryDb::new(path, Ownership::turn());
         let h = History {
             undo: (1..=n).map(|k| step(k).into()).collect(),
             ..History::default()

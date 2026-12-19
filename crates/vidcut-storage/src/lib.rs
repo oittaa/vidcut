@@ -1,7 +1,9 @@
 mod history;
 pub mod live_file;
+mod lock;
 pub mod store;
 
+pub use lock::is_window_owned;
 pub use store::{Commit, Loaded, Store};
 
 #[cfg(test)]

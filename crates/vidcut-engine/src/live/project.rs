@@ -194,7 +194,7 @@ impl OpenProject {
     }
 
     pub(crate) fn compact(&self) {
-        let store = (*self.store).clone();
+        let store = Arc::clone(&self.store);
         let _ = vidcut_system::threads::spawn(
             "vidcut-history",
             vidcut_system::threads::Work::Job,
@@ -338,21 +338,22 @@ mod tests {
     }
 
     #[test]
-    fn reload_sees_external_commit() {
+    fn reload_rejects_external_writer_while_open() {
         let dir = tempfile::tempdir().unwrap();
-        let mut open = opened(dir.path());
+        let open = opened(dir.path());
         let env = crate::env::AvEnv::for_project(open.store.path());
         let ext = Store::open(open.store.path()).unwrap();
         let add_b =
             Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "b"}}))
                 .unwrap();
         let settings = env.settings_for(&add_b.request);
-        crate::project_file::transact(&ext, |ed| {
+        let err = crate::project_file::transact(&ext, |ed| {
             crate::env::apply_sync(ed, add_b, &settings, &env, None)
         })
+        .err()
         .unwrap();
-        assert!(open.refresh().unwrap());
-        assert_eq!(open.project().bins, vec!["b"]);
+        assert_eq!(err.code, vidcut_base::error::ErrorCode::Conflict);
+        assert!(open.project().bins.is_empty());
     }
 
     #[test]
