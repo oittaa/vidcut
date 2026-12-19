@@ -1,7 +1,6 @@
 mod delta;
 mod diff;
 mod edit;
-mod edit_effects;
 mod edit_gallery;
 mod edit_grade;
 mod edit_media;
@@ -15,6 +14,7 @@ mod looks;
 mod masks;
 mod media;
 pub(crate) mod media_cmd;
+pub(crate) mod picture;
 pub(crate) mod project;
 mod query;
 mod resolve;

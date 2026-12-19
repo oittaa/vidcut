@@ -439,7 +439,7 @@ fn words_slice(a: &[String]) -> String {
         .join(", ")
 }
 
-pub(super) fn title_case(s: &str) -> String {
+pub(crate) fn title_case(s: &str) -> String {
     s.split(['_', ' ', '.'])
         .filter(|w| !w.is_empty())
         .map(|w| {
@@ -794,7 +794,7 @@ fn style_leaves(
     }
 }
 
-pub(super) fn title_set(
+pub(crate) fn title_set(
     w: &Words<'_>,
     sheet_id: &SheetId,
     clip: &ClipRef,
@@ -960,7 +960,7 @@ pub(crate) fn cue_set(w: &Words<'_>, sheet_id: &SheetId, p: CueSet<'_>) -> Strin
     s.f.text()
 }
 
-pub(super) fn picture_set(
+pub(crate) fn picture_set(
     w: &Words<'_>,
     sheet_id: &SheetId,
     clips: &[ClipRef],

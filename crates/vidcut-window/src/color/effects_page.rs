@@ -1464,17 +1464,20 @@ impl Workspace {
                 None => true,
             });
         for (r, then) in done {
-            let Some(result) = r.ok().and_then(|r| r.result.take_json()) else {
+            let Some((node, all)) = r.ok().and_then(|r| match r.result {
+                vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::CompAdd(a)) => {
+                    Some((a.node, a.nodes))
+                }
+                vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::CompRename(a)) => {
+                    Some((a.node, None))
+                }
+                vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::CompPaste(a)) => {
+                    Some((a.node, Some(a.nodes)))
+                }
+                _ => None,
+            }) else {
                 continue;
             };
-            let Some(node) = result["node"].as_str().map(str::to_owned) else {
-                continue;
-            };
-            let all: Option<Vec<String>> = result["nodes"].as_array().map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            });
             if let Then::Renamed(old) = &then
                 && let Some(id) = self.color.seen
                 && let Some(viewed) = self.color.viewed.get_mut(&id)

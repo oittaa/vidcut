@@ -1615,42 +1615,60 @@ impl Live {
                 n => format!("Detect Scene Cuts: split at {n} shot changes"),
             },
             Request::Picture(PictureCommand::MotionFind { .. }) => {
-                let subject = v["subject"].as_str();
-                let subject = subject.and_then(vidcut_project::model::Subject::named);
-                let many = subject.map_or("Subjects", vidcut_project::model::Subject::many);
-                let found = v["patterns"].as_array().map_or(0, Vec::len);
-                match found {
+                let vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::MotionFind(a)) =
+                    &r.result
+                else {
+                    return;
+                };
+                let many = a.subject.many();
+                match a.patterns.len() {
                     0 => format!("Find {many}: none found"),
                     n => format!("Find {many}: {n} found"),
                 }
             }
             Request::Picture(PictureCommand::MotionTrack { .. }) => {
-                let frame = |key: &str| v[key].as_i64().unwrap_or(0);
-                let frames = frame("last") - frame("first") + 1;
-                let stopped = |key: &str| v[key].as_str() == Some("stopped");
-                match stopped("backward") || stopped("forward") {
+                let vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::MotionTrack(
+                    a,
+                )) = &r.result
+                else {
+                    return;
+                };
+                let frames = a.last.unwrap_or(0) - a.first.unwrap_or(0) + 1;
+                match a.backward == "stopped" || a.forward == "stopped" {
                     true => format!("Track: {frames} frames, then stopped"),
                     false => format!("Track: {frames} frames"),
                 }
             }
             Request::Picture(PictureCommand::PictureStabilize { .. }) => {
-                let frames = v["frames"].as_i64().unwrap_or(0);
-                let zoom = v["zoom"].as_f64().unwrap_or(1.0) * 100.0;
-                format!("Stabilize: {frames} frames, zoom {zoom:.0}%")
+                let vidcut_commands::Answer::Picture(
+                    vidcut_commands::PictureAnswer::PictureStabilize(a),
+                ) = &r.result
+                else {
+                    return;
+                };
+                let zoom = a.zoom * 100.0;
+                format!("Stabilize: {} frames, zoom {zoom:.0}%", a.frames)
             }
             Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) => {
-                let clips = v["clips"].as_array().map_or(&[][..], Vec::as_slice);
-                match clips {
-                    [one] => {
-                        let d = one["distortion"].as_f64().unwrap_or(0.0);
-                        format!("Lens Correction: {d:.3}")
-                    }
+                let vidcut_commands::Answer::Picture(
+                    vidcut_commands::PictureAnswer::PictureAnalyzeLens(a),
+                ) = &r.result
+                else {
+                    return;
+                };
+                match a.clips.as_slice() {
+                    [one] => format!("Lens Correction: {:.3}", one.distortion),
                     many => format!("Lens Correction: {} clips", many.len()),
                 }
             }
             Request::Picture(PictureCommand::PictureReframe { .. }) => {
-                let clips = v["clips"].as_array().map_or(&[][..], Vec::as_slice);
-                let keys: i64 = clips.iter().filter_map(|c| c["keys"].as_i64()).sum();
+                let vidcut_commands::Answer::Picture(
+                    vidcut_commands::PictureAnswer::PictureReframe(a),
+                ) = &r.result
+                else {
+                    return;
+                };
+                let keys: usize = a.clips.iter().map(|c| c.keys).sum();
                 format!("Smart Reframe: {keys} keyframes")
             }
             Request::Media(MediaCommand::MediaAddFolder { .. }) => {

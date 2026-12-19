@@ -4,6 +4,7 @@ use vidcut_commands::{Answer, Changes, Response};
 
 mod export;
 mod media;
+mod picture;
 mod project;
 mod sound;
 mod subtitles;
@@ -32,6 +33,10 @@ pub fn print(method: &str, r: &Response, json: bool) {
         }
         Answer::Media(m) => {
             media::print(method, r, m);
+            return;
+        }
+        Answer::Picture(p) => {
+            picture::print(method, r, p);
             return;
         }
         Answer::Sound(s) => {
@@ -87,19 +92,14 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 | "project"
                 | "track"
                 | "bins"
-                | "picture"
                 | "grade"
                 | "color_group"
-                | "effects"
                 | "speed"
-                | "generators"
                 | "adjustment"
-                | "motion"
         )
     ) && !matches!(
         method,
-        "generators.list"
-            | "media.list"
+        "media.list"
             | "media.get"
             | "media.details"
             | "media.transcribe"
@@ -119,12 +119,10 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
             | "index.layouts.save"
             | "index.layouts.use"
             | "index.layouts.delete"
-            | "picture.get"
             | "grade.get"
             | "color_group.get"
             | "grade.copy"
             | "grade.window.copy"
-            | "motion.list"
     );
     if mutation {
         if r.dry_run {
@@ -170,27 +168,8 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
         if method == "project.set" {
             removed_at_new_rate(r.result);
         }
-        if method == "motion.add" {
-            println!(
-                "  pattern  {} of {}",
-                r.result["pattern"],
-                r.result["node"].as_str().unwrap_or_default()
-            );
-        }
-        if method == "motion.find" {
-            found_paths(r.result);
-        }
         if method == "grade.add" {
             println!("  node     {}", r.result["node"]);
-        }
-        if method == "motion.track" {
-            let v = &r.result;
-            let text = |key: &str| v[key].as_str().unwrap_or("-").to_string();
-            println!("  pattern  {} ({})", v["pattern"], text("name"));
-            println!("  frames   {} to {}", v["first"], v["last"]);
-            println!("  score    {}", v["score"]);
-            println!("  backward {}", text("backward"));
-            println!("  forward  {}", text("forward"));
         }
         if let Some(removed) = r.result.get("removed").and_then(Value::as_array) {
             if let Some(frames) = r.result.get("frames") {
@@ -791,74 +770,6 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 println!("no GPU decoder here");
             }
         }
-        "plugins.list" | "plugins.rescan" => {
-            let rows: Vec<[String; 5]> = r.result["plugins"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|p| {
-                    let text = |k: &str| p[k].as_str().unwrap_or_default().to_string();
-                    [
-                        text("name"),
-                        text("format").to_ascii_uppercase(),
-                        text("category"),
-                        text("status"),
-                        text("id"),
-                    ]
-                })
-                .collect();
-            let width = |c: usize| rows.iter().map(|r| r[c].len()).max().unwrap_or(0);
-            let (w0, w1, w2, w3) = (width(0), width(1), width(2), width(3));
-            for [name, format, category, status, id] in &rows {
-                println!("{name:<w0$}  {format:<w1$}  {category:<w2$}  {status:<w3$}  {id}");
-            }
-            if rows.is_empty() {
-                println!("no audio plugins found");
-            }
-            if let Some(failed) = r.result["failed"].as_array()
-                && !failed.is_empty()
-            {
-                println!("failed ({}):", failed.len());
-                for f in failed {
-                    println!(
-                        "  {} ({}): {}",
-                        f["name"].as_str().unwrap_or_default(),
-                        f["format"].as_str().unwrap_or_default(),
-                        f["error"].as_str().unwrap_or_default()
-                    );
-                }
-            }
-        }
-        "plugins.params" => {
-            let name = r.result["name"].as_str().unwrap_or_default();
-            let fmt = r.result["format"]
-                .as_str()
-                .unwrap_or_default()
-                .to_ascii_uppercase();
-            println!("{name} ({fmt})");
-            let rows: Vec<[String; 5]> = r.result["params"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|p| {
-                    let id = p["id"].as_u64().map_or_else(String::new, |v| v.to_string());
-                    let pname = p["name"].as_str().unwrap_or_default().to_string();
-                    let units = p["units"].as_str().unwrap_or_default().to_string();
-                    let def = p["default"].as_f64().map_or_else(String::new, number);
-                    let range = format!(
-                        "{}..{}",
-                        p["min"].as_f64().map_or_else(String::new, number),
-                        p["max"].as_f64().map_or_else(String::new, number)
-                    );
-                    [id, pname, range, def, units]
-                })
-                .collect();
-            let width = |c: usize| rows.iter().map(|r| r[c].len()).max().unwrap_or(0);
-            let (w0, w1, w2, w3) = (width(0), width(1), width(2), width(3));
-            for [id, pname, range, def, units] in &rows {
-                println!("  {id:>w0$}  {pname:<w1$}  {range:<w2$}  default {def:<w3$}  {units}");
-            }
-        }
         "encoders.list" => {
             let rows: Vec<[String; 4]> = r.result["encoders"]
                 .as_array()
@@ -915,100 +826,6 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 );
             }
         }
-        "picture.get" => {
-            let v = &r.result;
-            let pair = |k: &str| {
-                let n = |i: usize| v[k][i].as_f64().unwrap_or_default();
-                format!("{}, {}", n(0), n(1))
-            };
-            let crop = &v["crop"];
-            let side = |k: &str| crop[k].as_f64().unwrap_or_default();
-            println!(
-                "{}  position {}  zoom {}  rotation {}°  anchor {}  pitch {}  yaw {}",
-                v["clip"].as_str().unwrap_or_default(),
-                pair("position"),
-                pair("zoom"),
-                v["rotation"].as_f64().unwrap_or_default(),
-                pair("anchor"),
-                v["pitch"].as_f64().unwrap_or_default(),
-                v["yaw"].as_f64().unwrap_or_default(),
-            );
-            let flips: Vec<&str> = [
-                ("flip_horizontal", "horizontal"),
-                ("flip_vertical", "vertical"),
-            ]
-            .into_iter()
-            .filter(|(k, _)| v[*k] == true)
-            .map(|(_, name)| name)
-            .collect();
-            if !flips.is_empty() {
-                println!("  flipped {}", flips.join(" and "));
-            }
-            println!(
-                "  crop left {}  right {}  top {}  bottom {}  softness {}",
-                side("left"),
-                side("right"),
-                side("top"),
-                side("bottom"),
-                side("softness")
-            );
-            println!(
-                "  composite {}  opacity {}",
-                v["composite_mode"].as_str().unwrap_or("normal"),
-                v["opacity"].as_f64().unwrap_or_default()
-            );
-            let distortion = v["distortion"].as_f64().unwrap_or_default();
-            let lens_off = v["lens_correction_off"] == true;
-            if distortion != 0.0 || lens_off {
-                let state = if lens_off { " (off)" } else { "" };
-                println!("  lens distortion {distortion}{state}");
-            }
-            let z = &v["dynamic_zoom"];
-            if z.is_object() {
-                let end = |k: &str| {
-                    let b = &z[k];
-                    let n = |i: usize| b["center"][i].as_f64().unwrap_or_default();
-                    format!(
-                        "{} at {}, {}",
-                        b["size"].as_f64().unwrap_or_default(),
-                        n(0),
-                        n(1)
-                    )
-                };
-                println!(
-                    "  dynamic zoom from {} to {}  {}",
-                    end("start"),
-                    end("end"),
-                    z["ease"].as_str().unwrap_or_default()
-                );
-            }
-            for (i, e) in v["effects"].as_array().into_iter().flatten().enumerate() {
-                let values = match e["kind"].as_str() {
-                    Some("mosaic_blur") => mosaic_values(e),
-                    Some("glow") => glow_values(e),
-                    Some("film_grain") => grain_values(e),
-                    Some("vignette") => vignette_values(e),
-                    Some("sharpen") => sharpen_values(e),
-                    _ => gaussian_values(e),
-                };
-                println!(
-                    "  effect {i} {}{}  {values}  blend {}{}{}",
-                    e["kind"].as_str().unwrap_or_default(),
-                    if e["on"] == true { "" } else { " (off)" },
-                    effect_number(e, "blend"),
-                    if e["use_alpha"] == true {
-                        ""
-                    } else {
-                        "  alpha not used"
-                    },
-                    if e["render_cache"] == true {
-                        "  render cache"
-                    } else {
-                        ""
-                    },
-                );
-            }
-        }
         "timeline.edit_points" => {
             for p in r.result.as_array().into_iter().flatten() {
                 println!("{}  {}", p["tc"].as_str().unwrap_or_default(), p["frame"]);
@@ -1056,183 +873,6 @@ fn removed_at_new_rate(result: &Value) {
             println!("  removed {n} {one}{s} at the new frame rate");
         }
     }
-}
-
-fn effect_number(e: &Value, key: &str) -> f64 {
-    e[key].as_f64().unwrap_or_default()
-}
-
-fn gaussian_values(e: &Value) -> String {
-    let n = |k: &str| effect_number(e, k);
-    let list = |k: &str| number_list(e, k);
-    let strength = match e["split"] == true {
-        true => format!(
-            "strength {} across, {} down",
-            n("strength"),
-            n("vertical_strength")
-        ),
-        false => format!("strength {}", n("strength")),
-    };
-    format!(
-        "{strength}  channels across {}  down {}  border {}",
-        list("horizontal_channels"),
-        list("vertical_channels"),
-        e["border"].as_str().unwrap_or_default(),
-    )
-}
-
-fn number_list(e: &Value, key: &str) -> String {
-    let all: Vec<String> = e[key]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|x| x.as_f64().unwrap_or_default().to_string())
-        .collect();
-    all.join(", ")
-}
-
-fn glow_values(e: &Value) -> String {
-    let n = |k: &str| effect_number(e, k);
-    let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
-    let second = match e["secondary"] == true {
-        true => format!(
-            "  secondary gain {} spread {} color {}",
-            n("secondary_gain"),
-            n("secondary_spread"),
-            number_list(e, "secondary_color"),
-        ),
-        false => String::new(),
-    };
-    let atmosphere = match e["atmosphere"] == true {
-        true => format!(
-            "  atmosphere strength {} detail {} scale {} ratio {} evolution {} seethe {}",
-            n("atmosphere_strength"),
-            n("atmosphere_detail"),
-            n("atmosphere_scale"),
-            n("atmosphere_ratio"),
-            n("atmosphere_evolution"),
-            n("atmosphere_seethe"),
-        ),
-        false => String::new(),
-    };
-    format!(
-        "{}  alpha {}  threshold {} alpha threshold {}  spread {} ratio {} relative {}  gain {} gamma {} saturation {} filter {}{second}{atmosphere}  {} {} opacity {} recovery {}{}",
-        s("output"),
-        s("input_alpha"),
-        n("threshold"),
-        n("alpha_threshold"),
-        n("spread"),
-        n("hv_ratio"),
-        number_list(e, "relative_spread"),
-        n("gain"),
-        n("gamma"),
-        n("saturation"),
-        number_list(e, "color_filter"),
-        s("framing"),
-        s("composite_type"),
-        n("opacity"),
-        n("recovery"),
-        if e["invert"] == true {
-            "  inverted"
-        } else {
-            ""
-        },
-    )
-}
-
-fn grain_values(e: &Value) -> String {
-    let n = |k: &str| effect_number(e, k);
-    let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
-    let on = |k: &str, text: &'static str| if e[k] == true { text } else { "" };
-    format!(
-        "{}  {} opacity {}  texture {} size {} aspect {} strength {} offset {} symmetry {} softness {} saturation {} detail loss {}  gains {}  tones {}, {}, {}{}{}{}",
-        s("preset"),
-        s("grain_composite"),
-        n("opacity"),
-        n("texture"),
-        n("grain_size"),
-        n("grain_aspect"),
-        n("grain_strength"),
-        n("offset"),
-        n("symmetry"),
-        n("softness"),
-        n("saturation"),
-        n("detail_loss"),
-        number_list(e, "channel_gains"),
-        n("shadows"),
-        n("midtones"),
-        n("highlights"),
-        on("grain_only", "  grain only"),
-        on("freeze", "  frozen"),
-        on("animate", "  animate"),
-    )
-}
-
-fn mosaic_values(e: &Value) -> String {
-    let n = |k: &str| effect_number(e, k);
-    let at = |i: usize| e["position"][i].as_f64().unwrap_or_default();
-    format!(
-        "pixel frequency {}  smooth strength {}  {} cells  aliasing {}  offset {}, {}  aspect {}  position {}, {}  border {}{}{}{}",
-        n("pixel_frequency"),
-        n("smooth_strength"),
-        e["cell_shape"].as_str().unwrap_or_default(),
-        n("aliasing"),
-        n("x_offset"),
-        n("y_offset"),
-        n("aspect"),
-        at(0),
-        at(1),
-        e["border"].as_str().unwrap_or_default(),
-        if e["antialias"] == true {
-            "  antialias"
-        } else {
-            ""
-        },
-        if e["blur_alpha"] == true {
-            ""
-        } else {
-            "  alpha not blurred"
-        },
-        if e["whole_cells"] == true {
-            "  whole cells only"
-        } else {
-            ""
-        },
-    )
-}
-
-fn vignette_values(e: &Value) -> String {
-    let n = |k: &str| effect_number(e, k);
-    let at = |k: &str, i: usize| e[k][i].as_f64().unwrap_or_default();
-    format!(
-        "{}  {}  size {}  rotation {}  anamorphism {}  center {}, {}  softness {}  transparency {}  color {}, {}, {}  {}",
-        e["operating_mode"].as_str().unwrap_or_default(),
-        e["border_shape"].as_str().unwrap_or_default(),
-        n("size"),
-        n("rotation"),
-        n("anamorphism"),
-        at("center", 0),
-        at("center", 1),
-        n("softness"),
-        n("transparency"),
-        at("color", 0),
-        at("color", 1),
-        at("color", 2),
-        e["composite_type"].as_str().unwrap_or_default(),
-    )
-}
-
-fn sharpen_values(e: &Value) -> String {
-    let n = |k: &str| effect_number(e, k);
-    format!(
-        "amount {}  fine detail size {}  details {}, {}, {}  chroma {}",
-        n("sharpen_amount"),
-        n("fine_detail_size"),
-        n("fine_details"),
-        n("medium_details"),
-        n("large_details"),
-        n("sharpen_chroma"),
-    )
 }
 
 fn live(method: &str, r: &Legacy<'_>) -> Option<()> {
@@ -1645,26 +1285,6 @@ fn live(method: &str, r: &Legacy<'_>) -> Option<()> {
 fn warnings(result: &Value) {
     for w in result["warnings"].as_array().into_iter().flatten() {
         println!("  warning: {}", w.as_str().unwrap_or_default());
-    }
-}
-
-fn found_paths(result: &Value) {
-    let patterns = result["patterns"].as_array().map_or(&[][..], Vec::as_slice);
-    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_string();
-    let (clip, node) = (text(result, "clip"), text(result, "node"));
-    println!("  {clip} {node}  {} new patterns", patterns.len());
-    for p in patterns {
-        println!(
-            "    {:<5}{:<10} source {}..{}  seen on {} frames, score {}, {} samples, {} gaps",
-            p["pattern"].as_u64().unwrap_or(0),
-            text(p, "name"),
-            p["first"],
-            p["last"],
-            p["seen"],
-            p["score"],
-            p["count"],
-            p["gaps"].as_array().map_or(0, Vec::len)
-        );
     }
 }
 

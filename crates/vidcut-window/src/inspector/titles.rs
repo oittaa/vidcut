@@ -1,5 +1,4 @@
 use eframe::egui::{self, RichText};
-use serde::Deserialize;
 use vidcut_commands::{
     ClipRef, HolderRef, KeyframesAdd, KeyframesPick, KeyframesSet, OneOrMany, Page, PictureChange,
     PictureCommand, Request, TitlesAdd, TitlesChange,
@@ -833,8 +832,11 @@ impl Workspace {
             self.inspector.adding_title = None;
             match result {
                 Ok(r) => {
-                    if let Ok(id) = ClipId::deserialize(&r.result.as_json()["clip"]) {
-                        self.open_title(sheet_id, id);
+                    if let vidcut_commands::Answer::Picture(
+                        vidcut_commands::PictureAnswer::TitlesAdd(a),
+                    ) = r.result
+                    {
+                        self.open_title(sheet_id, a.clip);
                     }
                 }
                 Err(e) => self.say(format!("Add Title: {}", e.message)),
