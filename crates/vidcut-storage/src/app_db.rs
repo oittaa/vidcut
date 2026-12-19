@@ -1,0 +1,879 @@
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use vidcut_base::error::{Error, Result};
+use vidcut_commands::registers::{Register, Slot, Slots, check_slot, empty_slots};
+use vidcut_project::model::{
+    Album, AlbumId, ClipId, Copied, Grab, PowerGrades, PowerGradesDelta, Still, StillId, TimelineId,
+};
+use vidcut_project::voices::{KnownVoice, Library as VoiceLibrary, VoiceSample};
+
+pub const FILE_NAME: &str = "app.db";
+const APP_ID: i32 = 0x5643_4150;
+const SCHEMA_VERSION: i32 = 1;
+const RECENT_LIMIT: usize = 10;
+
+const SCHEMA: &str = "\
+PRAGMA application_id = 1447248208;
+PRAGMA user_version = 1;
+CREATE TABLE registers (
+    slot INTEGER PRIMARY KEY CHECK (slot BETWEEN 1 AND 5),
+    body BLOB NOT NULL
+);
+CREATE TABLE voices (
+    id TEXT PRIMARY KEY,
+    ord INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT,
+    model TEXT NOT NULL,
+    body BLOB NOT NULL
+);
+CREATE TABLE powergrades_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    next_album INTEGER NOT NULL,
+    next_still INTEGER NOT NULL,
+    rev INTEGER NOT NULL
+);
+CREATE TABLE powergrade_albums (
+    id INTEGER PRIMARY KEY,
+    ord INTEGER NOT NULL,
+    name TEXT NOT NULL
+);
+CREATE TABLE powergrade_stills (
+    id INTEGER PRIMARY KEY,
+    ord INTEGER NOT NULL,
+    album_id INTEGER NOT NULL REFERENCES powergrade_albums(id),
+    label TEXT NOT NULL,
+    picture TEXT NOT NULL,
+    body BLOB NOT NULL
+);
+CREATE TABLE recent_projects (
+    ord INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE
+);
+CREATE TABLE known_projects (
+    ord INTEGER PRIMARY KEY AUTOINCREMENT,
+    path TEXT NOT NULL UNIQUE
+);
+INSERT INTO powergrades_meta (id, next_album, next_still, rev) VALUES (1, 2, 1, 0);
+INSERT INTO powergrade_albums (id, ord, name) VALUES (1, 0, 'PowerGrade 1');
+";
+
+#[derive(Serialize, Deserialize)]
+struct StillBody {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clip: Option<ClipId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeline: Option<TimelineId>,
+    track: usize,
+    shot: usize,
+    grab: Copied<Grab>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    imported: bool,
+}
+
+pub fn path() -> PathBuf {
+    path_in(&vidcut_system::dirs::config())
+}
+
+pub fn path_in(dir: &Path) -> PathBuf {
+    dir.join(FILE_NAME)
+}
+
+pub fn powergrades_dir() -> PathBuf {
+    vidcut_system::dirs::config().join("powergrades")
+}
+
+pub fn is_sidecar_of(path: &Path, db_path: &Path) -> bool {
+    let Some(name) = db_path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    path.parent() == db_path.parent()
+        && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            n.strip_prefix(name)
+                .is_some_and(|rest| rest == "-wal" || rest == "-shm")
+        })
+}
+
+fn db_err(path: &Path, e: impl std::fmt::Display) -> Error {
+    Error::internal(format!("{}: {e}", path.display()))
+}
+
+fn mp_enc<T: Serialize>(v: &T) -> Result<Vec<u8>> {
+    rmp_serde::to_vec_named(v).map_err(|e| Error::internal(e.to_string()))
+}
+
+fn mp_dec<T: DeserializeOwned>(path: &Path, bytes: &[u8]) -> Result<T> {
+    rmp_serde::from_slice(bytes).map_err(|e| Error::invalid(format!("{}: {e}", path.display())))
+}
+
+fn configure_conn(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
+    conn.busy_timeout(crate::store::BUSY_TIMEOUT)?;
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    let remote = vidcut_system::dirs::on_network(path);
+    let want = if remote { "delete" } else { "wal" };
+    let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    if !mode.eq_ignore_ascii_case(want) {
+        let pragma = if remote {
+            "PRAGMA journal_mode = DELETE;"
+        } else {
+            "PRAGMA journal_mode = WAL;"
+        };
+        conn.execute_batch(pragma)?;
+    }
+    conn.execute_batch("PRAGMA synchronous = NORMAL;")
+}
+
+fn verify_header(conn: &Connection, path: &Path) -> Result<i32> {
+    let version: i32 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|e| db_err(path, e))?;
+    if version == 0 {
+        return Ok(0);
+    }
+    let app_id: i32 = conn
+        .query_row("PRAGMA application_id", [], |r| r.get(0))
+        .map_err(|e| db_err(path, e))?;
+    if app_id != APP_ID || version != SCHEMA_VERSION {
+        return Err(Error::invalid(format!(
+            "{} is not a supported vidcut app database (app_id={app_id}, version={version})",
+            path.display()
+        )));
+    }
+    Ok(version)
+}
+
+fn ensure_schema(conn: &mut Connection, path: &Path) -> Result<()> {
+    if verify_header(conn, path)? == SCHEMA_VERSION {
+        return Ok(());
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| db_err(path, e))?;
+    if verify_header(&tx, path)? == 0 {
+        tx.execute_batch(SCHEMA).map_err(|e| db_err(path, e))?;
+    }
+    tx.commit().map_err(|e| db_err(path, e))
+}
+
+pub struct AppDb {
+    conn: Connection,
+    path: PathBuf,
+}
+
+impl AppDb {
+    pub fn open() -> Result<Self> {
+        Self::open_in(&vidcut_system::dirs::config())
+    }
+
+    pub fn open_in(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir).map_err(|e| db_err(dir, e))?;
+        let path = path_in(dir);
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let mut conn = Connection::open_with_flags(&path, flags).map_err(|e| db_err(&path, e))?;
+        configure_conn(&conn, &path).map_err(|e| db_err(&path, e))?;
+        ensure_schema(&mut conn, &path)?;
+        Ok(Self { conn, path })
+    }
+
+    fn open_existing(dir: &Path) -> Result<Option<Self>> {
+        let path = path_in(dir);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(&path, flags).map_err(|e| db_err(&path, e))?;
+        configure_conn(&conn, &path).map_err(|e| db_err(&path, e))?;
+        if verify_header(&conn, &path)? == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Self { conn, path }))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn read_registers_tx(tx: &Transaction<'_>, path: &Path) -> Result<Slots> {
+        let mut slots = empty_slots();
+        let mut stmt = tx
+            .prepare_cached("SELECT slot, body FROM registers ORDER BY slot ASC")
+            .map_err(|e| db_err(path, e))?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))
+            .map_err(|e| db_err(path, e))?;
+        for row in rows {
+            let (slot, body) = row.map_err(|e| db_err(path, e))?;
+            if let Ok(slot_u8) = u8::try_from(slot)
+                && let Ok(idx) = check_slot(slot_u8)
+            {
+                slots[idx] = match rmp_serde::from_slice(&body) {
+                    Ok(reg) => Slot::Filled(reg),
+                    Err(e) => Slot::Unreadable(e.to_string()),
+                };
+            }
+        }
+        Ok(slots)
+    }
+
+    pub fn registers(&self) -> Result<Slots> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| db_err(&self.path, e))?;
+        let slots = Self::read_registers_tx(&tx, &self.path)?;
+        tx.commit().map_err(|e| db_err(&self.path, e))?;
+        Ok(slots)
+    }
+
+    pub fn set_register(&mut self, slot: u8, reg: Option<&Register>) -> Result<Slots> {
+        check_slot(slot)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&self.path, e))?;
+        match reg {
+            Some(r) => {
+                let body = mp_enc(r)?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO registers (slot, body) VALUES (?1, ?2)",
+                    params![i64::from(slot), body],
+                )
+                .map_err(|e| db_err(&self.path, e))?;
+            }
+            None => {
+                tx.execute(
+                    "DELETE FROM registers WHERE slot = ?1",
+                    params![i64::from(slot)],
+                )
+                .map_err(|e| db_err(&self.path, e))?;
+            }
+        }
+        let slots = Self::read_registers_tx(&tx, &self.path)?;
+        tx.commit().map_err(|e| db_err(&self.path, e))?;
+        Ok(slots)
+    }
+
+    pub fn registers_in(dir: &Path) -> Result<Slots> {
+        match Self::open_existing(dir)? {
+            Some(db) => db.registers(),
+            None => Ok(empty_slots()),
+        }
+    }
+
+    pub fn set_register_in(dir: &Path, slot: u8, reg: Option<&Register>) -> Result<Slots> {
+        Self::open_in(dir)?.set_register(slot, reg)
+    }
+
+    fn read_voices_tx(tx: &Transaction<'_>, path: &Path) -> Result<VoiceLibrary> {
+        let mut stmt = tx
+            .prepare_cached("SELECT id, name, color, model, body FROM voices ORDER BY ord ASC")
+            .map_err(|e| db_err(path, e))?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Vec<u8>>(4)?,
+                ))
+            })
+            .map_err(|e| db_err(path, e))?;
+        let mut voices = Vec::new();
+        for row in rows {
+            let (id, name, color, model, body) = row.map_err(|e| db_err(path, e))?;
+            let samples: Vec<VoiceSample> = mp_dec(path, &body)?;
+            voices.push(KnownVoice {
+                id,
+                name,
+                color,
+                model,
+                samples,
+            });
+        }
+        Ok(VoiceLibrary { voices })
+    }
+
+    fn write_voices_tx(tx: &Transaction<'_>, path: &Path, lib: &VoiceLibrary) -> Result<()> {
+        tx.execute("DELETE FROM voices", [])
+            .map_err(|e| db_err(path, e))?;
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO voices (id, ord, name, color, model, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )
+            .map_err(|e| db_err(path, e))?;
+        for (ord, v) in lib.voices.iter().enumerate() {
+            let body = mp_enc(&v.samples)?;
+            stmt.execute(params![v.id, ord as i64, v.name, v.color, v.model, body])
+                .map_err(|e| db_err(path, e))?;
+        }
+        Ok(())
+    }
+
+    pub fn voices(&self) -> Result<VoiceLibrary> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| db_err(&self.path, e))?;
+        let lib = Self::read_voices_tx(&tx, &self.path)?;
+        tx.commit().map_err(|e| db_err(&self.path, e))?;
+        Ok(lib)
+    }
+
+    pub fn voices_change<T>(
+        &mut self,
+        dry_run: bool,
+        edit: impl FnOnce(&mut VoiceLibrary) -> Result<T>,
+    ) -> Result<T> {
+        if dry_run {
+            return edit(&mut self.voices()?);
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&self.path, e))?;
+        let mut lib = Self::read_voices_tx(&tx, &self.path)?;
+        let done = edit(&mut lib)?;
+        Self::write_voices_tx(&tx, &self.path, &lib)?;
+        tx.commit().map_err(|e| db_err(&self.path, e))?;
+        Ok(done)
+    }
+
+    pub fn load_voices() -> Result<VoiceLibrary> {
+        match Self::open_existing(&vidcut_system::dirs::config())? {
+            Some(db) => db.voices(),
+            None => Ok(VoiceLibrary::default()),
+        }
+    }
+
+    pub fn change_voices<T>(
+        dry_run: bool,
+        edit: impl FnOnce(&mut VoiceLibrary) -> Result<T>,
+    ) -> Result<T> {
+        if dry_run {
+            return edit(&mut Self::load_voices()?);
+        }
+        Self::open()?.voices_change(false, edit)
+    }
+
+    fn read_powergrades_tx(tx: &Transaction<'_>, path: &Path) -> Result<(PowerGrades, u64)> {
+        let (next_album, next_still, rev): (i64, i64, i64) = tx
+            .query_row(
+                "SELECT next_album, next_still, rev FROM powergrades_meta WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .map_err(|e| db_err(path, e))?;
+        let mut albums = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare_cached("SELECT id, name FROM powergrade_albums ORDER BY ord ASC")
+                .map_err(|e| db_err(path, e))?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+                .map_err(|e| db_err(path, e))?;
+            for row in rows {
+                let (id, name) = row.map_err(|e| db_err(path, e))?;
+                albums.push(Album {
+                    id: AlbumId::powergrade_id(id.max(0) as u64),
+                    name,
+                });
+            }
+        }
+        let mut stills = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare_cached(
+                    "SELECT id, album_id, label, picture, body FROM powergrade_stills ORDER BY ord ASC",
+                )
+                .map_err(|e| db_err(path, e))?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Vec<u8>>(4)?,
+                    ))
+                })
+                .map_err(|e| db_err(path, e))?;
+            for row in rows {
+                let (id, album_id, label, picture, body_bytes) =
+                    row.map_err(|e| db_err(path, e))?;
+                let body: StillBody = mp_dec(path, &body_bytes)?;
+                stills.push(Still {
+                    id: StillId::powergrade_id(id.max(0) as u64),
+                    album: AlbumId::powergrade_id(album_id.max(0) as u64),
+                    clip: body.clip,
+                    timeline: body.timeline,
+                    track: body.track,
+                    shot: body.shot,
+                    grab: body.grab,
+                    label,
+                    picture,
+                    imported: body.imported,
+                });
+            }
+        }
+        let pg = if albums.is_empty() {
+            PowerGrades::default()
+        } else {
+            PowerGrades {
+                albums,
+                stills,
+                next_album: next_album.max(1) as u64,
+                next_still: next_still.max(1) as u64,
+            }
+        };
+        Ok((pg, rev.max(0) as u64))
+    }
+
+    fn write_powergrades_tx(tx: &Transaction<'_>, path: &Path, pg: &PowerGrades) -> Result<()> {
+        tx.execute("DELETE FROM powergrade_stills", [])
+            .map_err(|e| db_err(path, e))?;
+        tx.execute("DELETE FROM powergrade_albums", [])
+            .map_err(|e| db_err(path, e))?;
+        {
+            let mut stmt = tx
+                .prepare_cached("INSERT INTO powergrade_albums (id, ord, name) VALUES (?1, ?2, ?3)")
+                .map_err(|e| db_err(path, e))?;
+            for (ord, album) in pg.albums.iter().enumerate() {
+                let id = album
+                    .id
+                    .powergrade()
+                    .ok_or_else(|| Error::invalid(format!("non-PowerGrade album {}", album.id)))?;
+                stmt.execute(params![id as i64, ord as i64, album.name])
+                    .map_err(|e| db_err(path, e))?;
+            }
+        }
+        {
+            let mut stmt = tx
+                .prepare_cached(
+                    "INSERT INTO powergrade_stills (id, ord, album_id, label, picture, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                )
+                .map_err(|e| db_err(path, e))?;
+            for (ord, still) in pg.stills.iter().enumerate() {
+                let id = still
+                    .id
+                    .powergrade()
+                    .ok_or_else(|| Error::invalid(format!("non-PowerGrade still {}", still.id)))?;
+                let album_id = still.album.powergrade().ok_or_else(|| {
+                    Error::invalid(format!("non-PowerGrade album {}", still.album))
+                })?;
+                let body = mp_enc(&StillBody {
+                    clip: still.clip,
+                    timeline: still.timeline,
+                    track: still.track,
+                    shot: still.shot,
+                    grab: still.grab.clone(),
+                    imported: still.imported,
+                })?;
+                stmt.execute(params![
+                    id as i64,
+                    ord as i64,
+                    album_id as i64,
+                    still.label,
+                    still.picture,
+                    body,
+                ])
+                .map_err(|e| db_err(path, e))?;
+            }
+        }
+        tx.execute(
+            "UPDATE powergrades_meta SET next_album = ?1, next_still = ?2, rev = rev + 1 WHERE id = 1",
+            params![pg.next_album as i64, pg.next_still as i64],
+        )
+        .map_err(|e| db_err(path, e))?;
+        Ok(())
+    }
+
+    pub fn powergrades_with_rev(&self) -> Result<(PowerGrades, u64)> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| db_err(&self.path, e))?;
+        let res = Self::read_powergrades_tx(&tx, &self.path)?;
+        tx.commit().map_err(|e| db_err(&self.path, e))?;
+        Ok(res)
+    }
+
+    pub fn powergrades(&self) -> Result<PowerGrades> {
+        Ok(self.powergrades_with_rev()?.0)
+    }
+
+    pub fn save_powergrades(&mut self, pg: &PowerGrades) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&self.path, e))?;
+        Self::write_powergrades_tx(&tx, &self.path, pg)?;
+        tx.commit().map_err(|e| db_err(&self.path, e))
+    }
+
+    pub fn apply_powergrades_deltas_in(
+        dir: &Path,
+        deltas: &[(PowerGradesDelta, bool)],
+    ) -> Result<()> {
+        if deltas.is_empty() {
+            return Ok(());
+        }
+        let mut db = Self::open_in(dir)?;
+        let tx = db
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&db.path, e))?;
+        let (mut now, _) = Self::read_powergrades_tx(&tx, &db.path)?;
+        for (delta, forward) in deltas {
+            delta.apply(&mut now, *forward);
+        }
+        Self::write_powergrades_tx(&tx, &db.path, &now)?;
+        tx.commit().map_err(|e| db_err(&db.path, e))
+    }
+
+    pub fn apply_powergrades_deltas(deltas: &[(PowerGradesDelta, bool)]) -> Result<()> {
+        Self::apply_powergrades_deltas_in(&vidcut_system::dirs::config(), deltas)
+    }
+
+    pub fn apply_powergrades_if_matches_in(
+        dir: &Path,
+        delta: &PowerGradesDelta,
+        expected: Option<&PowerGrades>,
+        dry_run: bool,
+    ) -> Result<()> {
+        if dry_run {
+            let orig = Self::load_powergrades_in(dir)?;
+            if expected.is_some_and(|e| orig != *e) {
+                return Err(Error::conflict(
+                    "the PowerGrades changed while computing the edit; run it again",
+                ));
+            }
+            return Ok(());
+        }
+        let mut db = Self::open_in(dir)?;
+        let tx = db
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&db.path, e))?;
+        let (mut now, _) = Self::read_powergrades_tx(&tx, &db.path)?;
+        if expected.is_some_and(|e| now != *e) {
+            return Err(Error::conflict(
+                "the PowerGrades changed while computing the edit; run it again",
+            ));
+        }
+        delta.apply(&mut now, true);
+        Self::write_powergrades_tx(&tx, &db.path, &now)?;
+        tx.commit().map_err(|e| db_err(&db.path, e))
+    }
+
+    pub fn apply_powergrades_if_matches(
+        delta: &PowerGradesDelta,
+        expected: Option<&PowerGrades>,
+        dry_run: bool,
+    ) -> Result<()> {
+        Self::apply_powergrades_if_matches_in(
+            &vidcut_system::dirs::config(),
+            delta,
+            expected,
+            dry_run,
+        )
+    }
+
+    pub fn load_powergrades_in(dir: &Path) -> Result<PowerGrades> {
+        Ok(Self::load_powergrades_with_rev_in(dir)?.0)
+    }
+
+    pub fn load_powergrades_with_rev_in(dir: &Path) -> Result<(PowerGrades, u64)> {
+        match Self::open_existing(dir)? {
+            Some(db) => db.powergrades_with_rev(),
+            None => Ok((PowerGrades::default(), 0)),
+        }
+    }
+
+    pub fn load_powergrades() -> Result<PowerGrades> {
+        Self::load_powergrades_in(&vidcut_system::dirs::config())
+    }
+
+    pub fn load_powergrades_with_rev() -> Result<(PowerGrades, u64)> {
+        Self::load_powergrades_with_rev_in(&vidcut_system::dirs::config())
+    }
+
+    pub fn powergrades_rev_in(dir: &Path) -> Result<u64> {
+        let Some(db) = Self::open_existing(dir)? else {
+            return Ok(0);
+        };
+        let rev: i64 = db
+            .conn
+            .query_row("SELECT rev FROM powergrades_meta WHERE id = 1", [], |r| {
+                r.get(0)
+            })
+            .map_err(|e| db_err(&db.path, e))?;
+        Ok(rev.max(0) as u64)
+    }
+
+    pub fn powergrades_rev() -> Result<u64> {
+        Self::powergrades_rev_in(&vidcut_system::dirs::config())
+    }
+
+    fn read_paths_tx(tx: &Transaction<'_>, path: &Path, table: &str) -> Result<Vec<PathBuf>> {
+        let sql = format!("SELECT path FROM {table} ORDER BY ord ASC");
+        let mut stmt = tx.prepare_cached(&sql).map_err(|e| db_err(path, e))?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(|e| db_err(path, e))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(PathBuf::from(row.map_err(|e| db_err(path, e))?));
+        }
+        Ok(out)
+    }
+
+    pub fn recent_projects(&self) -> Result<Vec<PathBuf>> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| db_err(&self.path, e))?;
+        let out = Self::read_paths_tx(&tx, &self.path, "recent_projects")?;
+        tx.commit().map_err(|e| db_err(&self.path, e))?;
+        Ok(out)
+    }
+
+    pub fn remember_recent_project(&mut self, project: &Path) -> Result<()> {
+        let text = project.to_string_lossy().into_owned();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&self.path, e))?;
+        let mut recent = Self::read_paths_tx(&tx, &self.path, "recent_projects")?;
+        let canonical = PathBuf::from(&text);
+        recent.retain(|p| p != &canonical);
+        recent.insert(0, canonical);
+        recent.truncate(RECENT_LIMIT);
+        tx.execute("DELETE FROM recent_projects", [])
+            .map_err(|e| db_err(&self.path, e))?;
+        {
+            let mut stmt = tx
+                .prepare_cached("INSERT INTO recent_projects (ord, path) VALUES (?1, ?2)")
+                .map_err(|e| db_err(&self.path, e))?;
+            for (ord, p) in recent.iter().enumerate() {
+                stmt.execute(params![ord as i64, p.to_string_lossy().as_ref()])
+                    .map_err(|e| db_err(&self.path, e))?;
+            }
+        }
+        tx.commit().map_err(|e| db_err(&self.path, e))
+    }
+
+    pub fn load_recent_projects_in(dir: &Path) -> Result<Vec<PathBuf>> {
+        match Self::open_existing(dir)? {
+            Some(db) => db.recent_projects(),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn load_recent_projects() -> Result<Vec<PathBuf>> {
+        Self::load_recent_projects_in(&vidcut_system::dirs::config())
+    }
+
+    pub fn remember_recent_project_in(dir: &Path, project: &Path) -> Result<()> {
+        Self::open_in(dir)?.remember_recent_project(project)
+    }
+
+    pub fn known_projects(&self) -> Result<Vec<PathBuf>> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| db_err(&self.path, e))?;
+        let out = Self::read_paths_tx(&tx, &self.path, "known_projects")?;
+        tx.commit().map_err(|e| db_err(&self.path, e))?;
+        Ok(out)
+    }
+
+    pub fn remember_known_project(&mut self, project: &Path) -> Result<()> {
+        let text = project.to_string_lossy().into_owned();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&self.path, e))?;
+        tx.execute(
+            "INSERT OR IGNORE INTO known_projects (path) VALUES (?1)",
+            params![text],
+        )
+        .map_err(|e| db_err(&self.path, e))?;
+        tx.commit().map_err(|e| db_err(&self.path, e))
+    }
+
+    pub fn load_known_projects_in(dir: &Path) -> Result<Vec<PathBuf>> {
+        match Self::open_existing(dir)? {
+            Some(db) => db.known_projects(),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    pub fn load_known_projects() -> Result<Vec<PathBuf>> {
+        Self::load_known_projects_in(&vidcut_system::dirs::config())
+    }
+
+    pub fn remember_known_project_in(dir: &Path, project: &Path) -> Result<()> {
+        Self::open_in(dir)?.remember_known_project(project)
+    }
+
+    pub fn reset_report(dir: &Path) -> Result<Vec<String>> {
+        let Some(db) = Self::open_existing(dir)? else {
+            return Ok(Vec::new());
+        };
+        let tx = db
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| db_err(&db.path, e))?;
+        let mut removed = Vec::new();
+        let (pg, _) = Self::read_powergrades_tx(&tx, &db.path)?;
+        if pg != PowerGrades::default() {
+            removed.push("powergrades".into());
+        }
+        let has = |table: &str| -> Result<bool> {
+            let sql = format!("SELECT EXISTS(SELECT 1 FROM {table} LIMIT 1)");
+            tx.query_row(&sql, [], |r| r.get::<_, i64>(0))
+                .map(|n| n != 0)
+                .map_err(|e| db_err(&db.path, e))
+        };
+        if has("recent_projects")? {
+            removed.push("recent_projects".into());
+        }
+        if has("known_projects")? {
+            removed.push("known_projects".into());
+        }
+        tx.commit().map_err(|e| db_err(&db.path, e))?;
+        Ok(removed)
+    }
+
+    pub fn reset_keep_user_data(dir: &Path) -> Result<()> {
+        let Some(mut db) = Self::open_existing(dir)? else {
+            return Ok(());
+        };
+        let tx = db
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&db.path, e))?;
+        tx.execute("DELETE FROM powergrade_stills", [])
+            .map_err(|e| db_err(&db.path, e))?;
+        tx.execute("DELETE FROM powergrade_albums", [])
+            .map_err(|e| db_err(&db.path, e))?;
+        tx.execute(
+            "INSERT INTO powergrade_albums (id, ord, name) VALUES (1, 0, 'PowerGrade 1')",
+            [],
+        )
+        .map_err(|e| db_err(&db.path, e))?;
+        tx.execute(
+            "UPDATE powergrades_meta SET next_album = 2, next_still = 1, rev = rev + 1 WHERE id = 1",
+            [],
+        )
+        .map_err(|e| db_err(&db.path, e))?;
+        tx.execute("DELETE FROM recent_projects", [])
+            .map_err(|e| db_err(&db.path, e))?;
+        tx.execute("DELETE FROM known_projects", [])
+            .map_err(|e| db_err(&db.path, e))?;
+        tx.commit().map_err(|e| db_err(&db.path, e))?;
+        let _ = db.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_commands::PasteKeyTiming;
+    use vidcut_project::time::Rational;
+
+    fn plain(name: &str) -> Register {
+        Register {
+            name: name.into(),
+            clips: Vec::new(),
+            fps: Rational::new(24, 1).unwrap(),
+            attributes: Vec::new(),
+            keyframes: PasteKeyTiming::None,
+            ripple: false,
+            flags: Vec::new(),
+            saved_at: None,
+        }
+    }
+
+    #[test]
+    fn unreadable_global_slot_stays_reported_until_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = AppDb::open_in(dir.path()).unwrap();
+        db.conn
+            .execute(
+                "INSERT INTO registers (slot, body) VALUES (2, ?1)",
+                params![b"not msgpack".as_slice()],
+            )
+            .unwrap();
+        drop(db);
+        assert!(matches!(
+            AppDb::registers_in(dir.path()).unwrap()[1],
+            Slot::Unreadable(_)
+        ));
+
+        let saved = AppDb::set_register_in(dir.path(), 1, Some(&plain("A"))).unwrap();
+        assert_eq!(saved[0], Slot::Filled(plain("A")));
+        assert!(matches!(saved[1], Slot::Unreadable(_)));
+
+        let cleared = AppDb::set_register_in(dir.path(), 2, None).unwrap();
+        assert_eq!(cleared[1], Slot::Empty);
+        assert_eq!(
+            AppDb::registers_in(dir.path()).unwrap()[0],
+            Slot::Filled(plain("A"))
+        );
+    }
+
+    #[test]
+    fn invalid_app_db_file_returns_error() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(path_in(dir.path()), "not sqlite").unwrap();
+        assert!(AppDb::registers_in(dir.path()).is_err());
+    }
+
+    #[test]
+    fn library_enroll_rename_and_remove_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AppDb::open_in(dir.path()).unwrap();
+        let mut lib = db.voices().unwrap();
+        assert!(lib.voices.is_empty());
+        let (v, created) = lib
+            .enroll(
+                None,
+                Some("Alice"),
+                None,
+                VoiceSample {
+                    secs: 3.0,
+                    vector: vec![3.0, 4.0],
+                    source: Some("clip1".into()),
+                },
+                vidcut_project::voices::MODEL,
+            )
+            .unwrap();
+        assert!(created);
+        assert_eq!(v.id, "v1");
+        let renamed = lib
+            .rename("v1", Some("Alice Smith"), Some(Some("#00ff00".into())))
+            .unwrap();
+        assert_eq!(renamed.name, "Alice Smith");
+        assert_eq!(renamed.color.as_deref(), Some("#00ff00"));
+        db.voices_change(false, |saved| {
+            *saved = lib;
+            Ok(())
+        })
+        .unwrap();
+        let mut back = AppDb::open_in(dir.path()).unwrap().voices().unwrap();
+        assert_eq!(back.voices.len(), 1);
+        assert_eq!(back.voices[0].name, "Alice Smith");
+        let removed = back.remove("alice smith").unwrap();
+        assert_eq!(removed.id, "v1");
+        assert!(back.voices.is_empty());
+    }
+}

@@ -1,3 +1,4 @@
+pub mod app_db;
 mod history;
 pub mod live_file;
 mod lock;

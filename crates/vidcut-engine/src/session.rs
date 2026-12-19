@@ -444,8 +444,8 @@ pub(crate) fn run_with(
             }
         }
         Request::Media(MediaCommand::VoicesList {}) => {
-            let path = vidcut_project::voices::path();
-            let lib = vidcut_project::voices::read(&path)?;
+            let path = vidcut_storage::app_db::path();
+            let lib = vidcut_storage::app_db::AppDb::load_voices()?;
             let voices = lib
                 .voices
                 .iter()
@@ -466,8 +466,8 @@ pub(crate) fn run_with(
                     lookup::subtitles::checked_color(Some(c), "voice's")?.unwrap_or_default(),
                 )),
             };
-            let path = vidcut_project::voices::path();
-            let updated = vidcut_project::voices::change(&path, envelope.dry_run, |lib| {
+            let path = vidcut_storage::app_db::path();
+            let updated = vidcut_storage::app_db::AppDb::change_voices(envelope.dry_run, |lib| {
                 lib.rename(voice, name.as_deref(), color_patch)
             })?;
             Response {
@@ -481,9 +481,10 @@ pub(crate) fn run_with(
             }
         }
         Request::Media(MediaCommand::VoicesRemove { voice }) => {
-            let path = vidcut_project::voices::path();
-            let removed =
-                vidcut_project::voices::change(&path, envelope.dry_run, |lib| lib.remove(voice))?;
+            let path = vidcut_storage::app_db::path();
+            let removed = vidcut_storage::app_db::AppDb::change_voices(envelope.dry_run, |lib| {
+                lib.remove(voice)
+            })?;
             Response {
                 result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::VoicesRemove(
                     vidcut_commands::VoicesRemoveAnswer {

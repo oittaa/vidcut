@@ -188,9 +188,7 @@ fn canonical(path: &Path) -> PathBuf {
 
 fn candidate_projects(current: &Path) -> Vec<PathBuf> {
     let mut out = crate::render_caches::known_projects();
-    if let Ok(text) = std::fs::read_to_string(vidcut_system::dirs::state().join("recent.json"))
-        && let Ok(recent) = serde_json::from_str::<Vec<PathBuf>>(&text)
-    {
+    if let Ok(recent) = vidcut_storage::app_db::AppDb::load_recent_projects() {
         out.extend(recent);
     }
     if let Some(dir) = current.parent()

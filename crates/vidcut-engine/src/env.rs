@@ -161,7 +161,7 @@ impl AvEnv {
     }
 
     pub(crate) fn powergrades_dir(&self) -> PathBuf {
-        dirs::config().join("powergrades")
+        vidcut_storage::app_db::powergrades_dir()
     }
 
     pub(crate) fn looks_listing(
@@ -216,7 +216,7 @@ impl AvEnv {
             audio_plugins,
             proxy_dir: prefs.playback_files.proxies_in(&base_dir),
             stills_dir: prefs.playback_files.stills_in(&base_dir),
-            powergrades_dir: dirs::config().join("powergrades"),
+            powergrades_dir: vidcut_storage::app_db::powergrades_dir(),
         }
     }
 
@@ -1565,7 +1565,7 @@ impl AvEnv {
     }
 
     pub(crate) fn known_voices(&self) -> Result<vidcut_project::voices::Library> {
-        vidcut_project::voices::read(&vidcut_project::voices::path())
+        vidcut_storage::app_db::AppDb::load_voices()
     }
 
     pub(crate) fn save_known_voice(
@@ -1577,8 +1577,8 @@ impl AvEnv {
         model: &str,
         dry_run: bool,
     ) -> Result<(vidcut_project::voices::KnownVoice, bool, PathBuf)> {
-        let path = vidcut_project::voices::path();
-        let (saved, created) = vidcut_project::voices::change(&path, dry_run, |lib| {
+        let path = vidcut_storage::app_db::path();
+        let (saved, created) = vidcut_storage::app_db::AppDb::change_voices(dry_run, |lib| {
             lib.enroll(voice, name, color, sample, model)
         })?;
         Ok((saved, created, path))
@@ -1701,31 +1701,13 @@ pub(crate) fn mask_tracked(
 
 impl AvEnv {
     pub(crate) fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
-        let path = self.powergrades_dir().join("library.json");
-        match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| Error::invalid(format!("{}: {e}", path.display()))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
-            Err(e) => Err(Error::usage(format!("{}: {e}", path.display()))),
-        }
+        vidcut_storage::app_db::AppDb::load_powergrades()
     }
 
-    pub(crate) fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
-        let dir = self.powergrades_dir();
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-        let path = dir.join("library.json");
-        let bytes = serde_json::to_vec_pretty(pg)
-            .map_err(|e| Error::internal(format!("saving PowerGrades: {e}")))?;
-        vidcut_system::temp::write(&path, &bytes)
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
-    }
-
-    pub(crate) fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
-        let path = self.powergrades_dir().join("library.json");
-        vidcut_system::temp::lock(&path)
-            .map(Some)
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
+    pub(crate) fn load_powergrades_with_rev(
+        &self,
+    ) -> Result<(vidcut_project::model::PowerGrades, u64)> {
+        vidcut_storage::app_db::AppDb::load_powergrades_with_rev()
     }
 
     pub(crate) fn remove_proxy_file(&self, path: &Path) -> Result<()> {
@@ -2508,20 +2490,21 @@ pub(crate) fn fetch_need(need: vidcut_edit::editor::Need) -> Result<NeedValue> {
             model,
             dry_run,
         } => {
-            let path = vidcut_project::voices::path();
-            let (res, updated_lib) = match vidcut_project::voices::change(&path, true, |lib| {
-                let (saved, created) = lib.enroll(
-                    voice.as_deref(),
-                    name.as_deref(),
-                    color.clone(),
-                    sample.clone(),
-                    &model,
-                )?;
-                Ok((saved, created, lib.clone()))
-            }) {
-                Ok((saved, created, lib)) => (Ok((saved, created, path)), Some(lib)),
-                Err(e) => (Err(e), None),
-            };
+            let path = vidcut_storage::app_db::path();
+            let (res, updated_lib) =
+                match vidcut_storage::app_db::AppDb::change_voices(true, |lib| {
+                    let (saved, created) = lib.enroll(
+                        voice.as_deref(),
+                        name.as_deref(),
+                        color.clone(),
+                        sample.clone(),
+                        &model,
+                    )?;
+                    Ok((saved, created, lib.clone()))
+                }) {
+                    Ok((saved, created, lib)) => (Ok((saved, created, path)), Some(lib)),
+                    Err(e) => (Err(e), None),
+                };
             Ok(NeedValue::SaveKnownVoice {
                 step,
                 voice,
@@ -3224,18 +3207,10 @@ fn unpack_otioz_into(
 }
 
 pub(crate) fn apply_powergrades(
-    env: &AvEnv,
+    _env: &AvEnv,
     deltas: &[(vidcut_project::model::PowerGradesDelta, bool)],
 ) -> Result<()> {
-    if deltas.is_empty() {
-        return Ok(());
-    }
-    let _lock = env.lock_powergrades()?;
-    let mut now = env.load_powergrades()?;
-    for (delta, forward) in deltas {
-        delta.apply(&mut now, *forward);
-    }
-    env.save_powergrades(&now)
+    vidcut_storage::app_db::AppDb::apply_powergrades_deltas(deltas)
 }
 
 pub(crate) fn commit_effects(
@@ -3245,28 +3220,13 @@ pub(crate) fn commit_effects(
     file_effects: &vidcut_edit::editor::EditEffects,
     dry_run: bool,
 ) -> Result<()> {
-    let _lock = match pg {
-        Some(_) => Some(env.lock_powergrades()?),
-        None => None,
-    };
-    let saved = match pg {
-        Some(delta) => {
-            let orig = env.load_powergrades()?;
-            if expected_pg.is_some_and(|expected| orig != *expected) {
-                return Err(Error::conflict(
-                    "the PowerGrades changed while computing the edit; run it again",
-                ));
-            }
-            let mut now = orig.clone();
-            delta.apply(&mut now, true);
-            env.save_powergrades(&now)?;
-            Some(orig)
-        }
-        None => None,
-    };
+    if let Some(delta) = pg {
+        vidcut_storage::app_db::AppDb::apply_powergrades_if_matches(delta, expected_pg, dry_run)?;
+    }
     if !dry_run && let Err(e) = apply_file_effects(env, file_effects) {
-        if let Some(orig) = saved {
-            let _ = env.save_powergrades(&orig);
+        if let Some(delta) = pg {
+            let _ =
+                vidcut_storage::app_db::AppDb::apply_powergrades_deltas(&[(delta.clone(), false)]);
         }
         return Err(e);
     }

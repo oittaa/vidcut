@@ -789,28 +789,33 @@ fn registers_list_omitted_scope_and_global_clear_sync_live_snapshot() {
 }
 
 #[test]
-fn registers_list_picks_up_outside_global_writes_and_reports_unreadable_slot() {
+fn registers_list_picks_up_outside_global_writes() {
     let dir = tempfile::tempdir().unwrap();
     let (handle, thread, _, _) = start_nested_live(&dir);
     let regs = dir.path().join("registers");
-    std::fs::create_dir_all(&regs).unwrap();
-    std::fs::write(
-        regs.join("registers.json"),
-        r#"{"slots": [{"name": 7}, null, null, null, null]}"#,
-    )
-    .unwrap();
-    assert_eq!(handle.snapshot().registers.global[0].error, None);
+    let reg = vidcut_commands::registers::Register {
+        name: "Outside".into(),
+        clips: Vec::new(),
+        fps: vidcut_project::time::Rational::new(24, 1).unwrap(),
+        attributes: Vec::new(),
+        keyframes: vidcut_commands::PasteKeyTiming::None,
+        ripple: false,
+        flags: Vec::new(),
+        saved_at: None,
+    };
+    vidcut_storage::app_db::AppDb::set_register_in(&regs, 1, Some(&reg)).unwrap();
+    assert!(!handle.snapshot().registers.global[0].filled);
 
     let listed = call(&handle, "registers.list", json!({ "scope": "global" }));
-    assert!(listed["global"][0]["error"].is_string());
-    assert!(handle.snapshot().registers.global[0].error.is_some());
+    assert_eq!(listed["global"][0]["name"], json!("Outside"));
+    assert!(handle.snapshot().registers.global[0].filled);
 
     call(
         &handle,
         "registers.clear",
         json!({ "slot": 1, "scope": "global" }),
     );
-    assert_eq!(handle.snapshot().registers.global[0].error, None);
+    assert!(!handle.snapshot().registers.global[0].filled);
     handle.shutdown();
     thread.join().unwrap();
 }

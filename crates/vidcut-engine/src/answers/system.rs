@@ -84,4 +84,12 @@ impl System for Answers {
     fn themes(&self) -> Vec<Listed> {
         vidcut_settings::themes::list(&crate::look::current())
     }
+
+    fn recent_projects(&self) -> Vec<std::path::PathBuf> {
+        vidcut_storage::app_db::AppDb::load_recent_projects()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p.exists())
+            .collect()
+    }
 }
