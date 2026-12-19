@@ -7,7 +7,7 @@ use vidcut_base::Result;
 use vidcut_commands::steps::Steps;
 use vidcut_commands::{Envelope, ProjectCommand, Request, Response};
 use vidcut_core::Store;
-use vidcut_core::live_file::{LiveFile, Saved, Saving};
+use vidcut_core::live_file::{LiveFile, PendingSave, Saved, Saving, Written};
 use vidcut_edit::Editor;
 use vidcut_project::Project;
 use vidcut_project::model::Settings;
@@ -18,6 +18,8 @@ pub(crate) struct OpenProject {
     pub store: Arc<Store>,
     pub editor: Editor,
     file: LiveFile,
+    opened: u64,
+    given: usize,
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
@@ -38,17 +40,25 @@ impl OpenProject {
         }
         let opened = vidcut_system::time::now_ms();
         let saved = inbox.clone();
-        let (file, editor) = LiveFile::open(path, opened, move || {
-            let _ = saved.send(Msg::Saved);
-        })?;
+        let (file, loaded) =
+            LiveFile::open(path, vidcut_edit::validate::check_loaded, move || {
+                let _ = saved.send(Msg::Saved);
+            })?;
+        let editor = crate::project_file::editor_from_loaded(loaded, Some(opened));
         let store = file.store().clone();
         let watcher = watch_project(store.path(), inbox, || Msg::FileChanged);
         Ok(Self {
             store,
             editor,
             file,
+            opened,
+            given: 0,
             _watcher: watcher,
         })
+    }
+
+    fn apply_written(&mut self, written: Vec<Written>) {
+        apply_written(&mut self.editor, &mut self.given, written);
     }
 
     pub(crate) fn project(&self) -> &Project {
@@ -58,12 +68,27 @@ impl OpenProject {
     pub(crate) fn steps(&mut self) -> Result<Arc<Steps>> {
         match self.editor.known_steps() {
             Some(steps) => Ok(steps),
-            None => self.file.read(&mut self.editor, Editor::history_steps),
+            None => {
+                let (editor, given) = (&mut self.editor, &mut self.given);
+                self.file.read(|written| {
+                    apply_written(editor, given, written);
+                    editor.history_steps()
+                })
+            }
         }
     }
 
     pub(crate) fn refresh(&mut self) -> Result<bool> {
-        self.file.refresh(&mut self.editor)
+        let (written, newer) = self.file.refresh()?;
+        self.apply_written(written);
+        Ok(match newer {
+            Some(loaded) => {
+                self.editor = crate::project_file::editor_from_loaded(loaded, Some(self.opened));
+                self.given = 0;
+                true
+            }
+            None => false,
+        })
     }
 
     pub(crate) fn apply(
@@ -83,12 +108,29 @@ impl OpenProject {
         if !mutation {
             let refreshed = self.refresh().unwrap_or(false);
             let result = match history {
-                true => self.file.read(&mut self.editor, apply),
+                true => {
+                    let (editor, given) = (&mut self.editor, &mut self.given);
+                    self.file.read(|written| {
+                        apply_written(editor, given, written);
+                        apply(editor)
+                    })
+                }
                 false => apply(&mut self.editor),
             };
             return (result, refreshed);
         }
-        match self.file.edit(&mut self.editor, apply) {
+        let (editor, given, opened) = (&mut self.editor, &mut self.given, self.opened);
+        match self.file.edit(|written, newer| {
+            apply_written(editor, given, written);
+            if let Some(loaded) = newer {
+                *editor = crate::project_file::editor_from_loaded(loaded, Some(opened));
+                *given = 0;
+            }
+            let was = editor.unsaved();
+            let result = apply(editor);
+            let pending = (editor.unsaved() != was).then(|| take_pending(editor, given));
+            (result, pending)
+        }) {
             Ok(edited) => (edited.result, edited.changed || edited.refreshed),
             Err(e) => (Err(e), false),
         }
@@ -103,8 +145,17 @@ impl OpenProject {
         if !mutation || !output.commits() {
             return (Ok(output.response), false);
         }
-        match self.file.edit(&mut self.editor, |editor| {
-            editor.commit_with(output, after_pg)
+        let (editor, given, opened) = (&mut self.editor, &mut self.given, self.opened);
+        match self.file.edit(|written, newer| {
+            apply_written(editor, given, written);
+            if let Some(loaded) = newer {
+                *editor = crate::project_file::editor_from_loaded(loaded, Some(opened));
+                *given = 0;
+            }
+            let was = editor.unsaved();
+            let result = editor.commit_with(output, after_pg);
+            let pending = (editor.unsaved() != was).then(|| take_pending(editor, given));
+            (result, pending)
         }) {
             Ok(edited) => (edited.result, edited.changed || edited.refreshed),
             Err(e) => (Err(e), false),
@@ -112,7 +163,11 @@ impl OpenProject {
     }
 
     pub(crate) fn read<T>(&mut self, f: impl FnOnce(&mut Editor) -> T) -> T {
-        self.file.read(&mut self.editor, f)
+        let (editor, given) = (&mut self.editor, &mut self.given);
+        self.file.read(|written| {
+            apply_written(editor, given, written);
+            f(editor)
+        })
     }
 
     pub(crate) fn untold_save(&self) -> Option<u64> {
@@ -132,7 +187,9 @@ impl OpenProject {
     }
 
     pub(crate) fn saved(&mut self) -> Vec<Saved> {
-        self.file.saved(&mut self.editor)
+        let (written, saved) = self.file.saved();
+        self.apply_written(written);
+        saved
     }
 
     pub(crate) fn compact(&self) {
@@ -145,7 +202,28 @@ impl OpenProject {
     }
 
     pub(crate) fn close(&mut self) -> Vec<Saved> {
-        self.file.close(&mut self.editor)
+        let (editor, given) = (&mut self.editor, &mut self.given);
+        let (written, saved) = self.file.close(|| take_pending(editor, given));
+        apply_written(editor, given, written);
+        editor.close_db();
+        saved
+    }
+}
+
+fn apply_written(editor: &mut Editor, given: &mut usize, written: Vec<Written>) {
+    for w in written {
+        editor.saved(w.moves, &w.meta, w.added);
+        *given -= w.moves;
+    }
+}
+
+fn take_pending(editor: &mut Editor, given: &mut usize) -> PendingSave {
+    let moves = editor.moved()[*given..].to_vec();
+    *given = editor.moved().len();
+    PendingSave {
+        project: editor.project().clone(),
+        moves,
+        generation: editor.db_generation(),
     }
 }
 
@@ -280,8 +358,10 @@ mod tests {
             Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "b"}}))
                 .unwrap();
         let settings = env.settings_for(&add_b.request);
-        ext.transact(|ed| crate::env::apply_sync(ed, add_b, &settings, &env, None))
-            .unwrap();
+        crate::project_file::transact(&ext, |ed| {
+            crate::env::apply_sync(ed, add_b, &settings, &env, None)
+        })
+        .unwrap();
         assert!(open.refresh().unwrap());
         assert_eq!(open.project().bins, vec!["b"]);
     }

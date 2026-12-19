@@ -388,10 +388,12 @@ pub(super) fn start_previews(
             }
             let result = match (job.saving.wait(), job.at) {
                 (false, _) => Err(Error::internal("the last edit isn't saved")),
-                (true, PreviewAt::Step(step)) => job.store.project_at(&mut past, job.project, step),
-                (true, PreviewAt::Version(id, k)) => {
-                    (job.store).version_at(&mut past, job.project, id, k)
-                }
+                (true, PreviewAt::Step(step)) => job.store.history().and_then(|(db, meta)| {
+                    past.project_at(&vidcut_edit::Editor::on_db(job.project, db, &meta), step)
+                }),
+                (true, PreviewAt::Version(id, k)) => job.store.history().and_then(|(db, meta)| {
+                    past.version_at(&vidcut_edit::Editor::on_db(job.project, db, &meta), id, k)
+                }),
             };
             let done = Msg::Previewed {
                 at: job.at,

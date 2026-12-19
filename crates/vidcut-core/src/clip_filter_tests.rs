@@ -308,7 +308,10 @@ fn store_reload_after_render_ended_keeps_rendered_without_external_step() {
         .unwrap()
         .to_string();
     let store = Store::create(&path, f.editor.project()).unwrap();
-    let before = store.load().unwrap().history_counts().0;
+    let before = crate::store::load_editor(&store)
+        .unwrap()
+        .history_counts()
+        .0;
     let ended = Envelope::from_json(json!({
         "method": "render.ended",
         "params": {
@@ -318,10 +321,11 @@ fn store_reload_after_render_ended_keeps_rendered_without_external_step() {
         }
     }))
     .unwrap();
-    store
-        .transact(|ed| ed.apply(ended, &f.env.settings(), None, 0, |_| Ok(())))
-        .unwrap();
-    let loaded = store.load().unwrap();
+    crate::store::transact_editor(&store, |ed| {
+        ed.apply(ended, &f.env.settings(), None, 0, |_| Ok(()))
+    })
+    .unwrap();
+    let loaded = crate::store::load_editor(&store).unwrap();
     assert_eq!(loaded.history_counts().0, before);
     assert!(
         loaded

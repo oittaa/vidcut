@@ -516,7 +516,7 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(
-        loaded.project().offline_ref(),
+        loaded.project.offline_ref(),
         Some(&OfflineRef {
             media: m2,
             offset: -12,

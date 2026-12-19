@@ -304,7 +304,7 @@ fn a_saved_project_keeps_its_buses_and_outputs() {
     let path = dir.path().join("p.vidcut");
     crate::Store::create(&path, f.editor.project()).unwrap();
     let back = crate::Store::open(&path).unwrap().load().unwrap();
-    let p = back.project();
+    let p = &back.project;
     assert_eq!(
         (p.buses()[1].name.as_str(), outputs_of(p)),
         ("Dialog", vec![p.buses()[1].id])

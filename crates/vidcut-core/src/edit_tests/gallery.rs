@@ -106,7 +106,7 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
             .apply_with_env(ed, vidcut_commands::Envelope::from_json(req).unwrap(), None)
             .unwrap()
     };
-    let mut ed = store.load().unwrap();
+    let mut ed = crate::store::load_editor(&store).unwrap();
     let was = ed.project().clone();
     run(
         &mut ed,
@@ -120,7 +120,7 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
         &mut ed,
         json!({ "method": "gallery.move", "params": { "stills": "s1", "album": "p1" } }),
     );
-    store.save(&mut ed, &was).unwrap();
+    crate::store::save_editor(&store, &mut ed, &was).unwrap();
 
     let mut other = f.env.load_powergrades().unwrap();
     let other_album = other.alloc_album_id();
@@ -130,7 +130,7 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
     });
     f.env.save_powergrades(&other).unwrap();
 
-    let mut ed = crate::store::Store::open(&path).unwrap().load().unwrap();
+    let mut ed = crate::store::load_editor(&crate::store::Store::open(&path).unwrap()).unwrap();
     run(
         &mut ed,
         json!({ "method": "history.undo", "params": { "steps": 1 } }),
@@ -155,7 +155,7 @@ fn disk_backed_history_restores_powergrade_branch() {
             .apply_with_env(ed, vidcut_commands::Envelope::from_json(req).unwrap(), None)
             .unwrap()
     };
-    let mut ed = store.load().unwrap();
+    let mut ed = crate::store::load_editor(&store).unwrap();
     let was = ed.project().clone();
     run(
         &mut ed,
@@ -177,9 +177,9 @@ fn disk_backed_history_restores_powergrade_branch() {
         &mut ed,
         json!({ "method": "gallery.album.add", "params": { "name": "Extra" } }),
     );
-    store.save(&mut ed, &was).unwrap();
+    crate::store::save_editor(&store, &mut ed, &was).unwrap();
 
-    let mut ed = crate::store::Store::open(&path).unwrap().load().unwrap();
+    let mut ed = crate::store::load_editor(&crate::store::Store::open(&path).unwrap()).unwrap();
     let h = run(&mut ed, json!({ "method": "history.get", "params": {} })).result_public_json();
     let branch = h["branches"][0]["steps"][0]["id"].as_u64().unwrap();
     run(

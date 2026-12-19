@@ -26,7 +26,10 @@ fn main() {
         .find(|a| *a != "gpu")
         .map_or(5, |s| s.parse().expect("SECONDS"));
     let store = vidcut_core::store::Store::open(&path).expect("project");
-    let project = store.load().expect("project").project().clone();
+    let project = vidcut_engine::project_file::load_editor(&store)
+        .expect("project")
+        .project()
+        .clone();
     let (plan, _) = flatten_lanes(&project, &project.open_sheet(), 0, 1).expect("a plan");
     println!(
         "{}: {}x{} at {} fps, {seconds} s from frame {PLAY_FROM}, decoding on {}",

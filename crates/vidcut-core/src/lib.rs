@@ -5,7 +5,7 @@ pub mod live_file;
 mod otio_tests;
 pub mod store;
 
-pub use store::Store;
+pub use store::{Commit, Loaded, Store};
 
 #[cfg(test)]
 mod editor_tests;

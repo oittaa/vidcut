@@ -12,8 +12,7 @@ use serde_json::{Value, json};
 use crate::history::{self, HistoryDb, compress_bytes, decompress_bytes};
 use vidcut_base::error::{Error, Result};
 use vidcut_base::lru::Lru;
-use vidcut_commands::history::{Added, HistoryMeta, Moved};
-use vidcut_edit::editor::Editor;
+use vidcut_commands::history::{Added, HistoryMeta, HistoryStore, Moved};
 use vidcut_project::change::Change;
 #[cfg(test)]
 use vidcut_project::model::MediaId;
@@ -164,6 +163,19 @@ CREATE TRIGGER tr_compounds_i AFTER INSERT ON compounds BEGIN UPDATE history_met
 CREATE TRIGGER tr_compounds_u AFTER UPDATE ON compounds BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 CREATE TRIGGER tr_compounds_d AFTER DELETE ON compounds BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 ";
+
+pub struct Loaded {
+    pub project: Project,
+    pub meta: HistoryMeta,
+    pub history: Arc<dyn HistoryStore>,
+    pub external_prev: Option<Project>,
+}
+
+pub struct Commit {
+    pub project: Project,
+    pub moves: Vec<Moved>,
+    pub generation: u64,
+}
 
 pub(crate) struct Unsaved<'a> {
     pub project: &'a Project,
@@ -791,33 +803,24 @@ impl Store {
         Ok(out)
     }
 
-    pub fn load(&self) -> Result<Editor> {
-        self.with_conn(|conn| self.read_in(conn, |conn| Ok(self.load_in(conn)?.0)))
+    pub fn load(&self) -> Result<Loaded> {
+        self.with_conn(|conn| self.read_in(conn, |conn| self.load_in(conn)))
     }
 
-    pub(crate) fn load_in(&self, conn: &Connection) -> Result<(Editor, Option<Project>)> {
+    pub(crate) fn load_in(&self, conn: &Connection) -> Result<Loaded> {
         let project =
             load_project_from_conn(conn, &self.path, self.dir(), Some(&self.blob_hashes))?;
         let meta = HistoryDb::read_meta_in(conn)?;
-        if !meta.external_dirty {
-            let editor = Editor::on_db(project.clone(), Arc::new(self.history_db()), &meta);
-            return Ok((editor, Some(project)));
-        }
-        let Some(mut last) = HistoryDb::last_saved_in(conn, self.dir()) else {
-            return Ok((
-                Editor::on_db(project, Arc::new(self.history_db()), &meta),
-                None,
-            ));
-        };
-        for job in &mut last.queue {
-            if let Some(now) = project.queue.iter().find(|j| j.id == job.id) {
-                job.status.clone_from(&now.status);
-            }
-        }
-        vidcut_edit::ops::clip_filter::copy_rendered(&project, &mut last);
-        let mut editor = Editor::on_db(last, Arc::new(self.history_db()), &meta);
-        editor.record_external(project, vidcut_system::time::now_ms());
-        Ok((editor, None))
+        let external_prev = meta
+            .external_dirty
+            .then(|| HistoryDb::last_saved_in(conn, self.dir()))
+            .flatten();
+        Ok(Loaded {
+            project,
+            meta,
+            history: Arc::new(self.history_db()),
+            external_prev,
+        })
     }
 
     pub fn rev(&self) -> Result<u64> {
@@ -831,40 +834,28 @@ impl Store {
             })
     }
 
-    pub fn load_project(&self) -> Result<Editor> {
+    pub fn load_project(&self) -> Result<Loaded> {
         let mut conn = open_ro_or_rw(&self.path)?;
         let (project, meta) = read_tx(&mut conn, &self.path, |tx| {
             let project =
                 load_project_from_conn(tx, &self.path, self.dir(), Some(&self.blob_hashes))?;
             Ok((project, HistoryDb::read_meta_in(tx)?))
         })?;
-        Ok(Editor::on_db(project, Arc::new(self.history_db()), &meta))
+        Ok(Loaded {
+            project,
+            meta,
+            history: Arc::new(self.history_db()),
+            external_prev: None,
+        })
     }
 
-    pub fn project_at(
-        &self,
-        past: &mut vidcut_edit::past::Past,
-        current: Project,
-        step: usize,
-    ) -> Result<std::sync::Arc<Project>> {
+    pub fn history(&self) -> Result<(Arc<dyn HistoryStore>, HistoryMeta)> {
         let db = self.history_db();
         let meta = db.meta()?;
-        past.project_at(&Editor::on_db(current, Arc::new(db), &meta), step)
+        Ok((Arc::new(db), meta))
     }
 
-    pub fn version_at(
-        &self,
-        past: &mut vidcut_edit::past::Past,
-        current: Project,
-        id: u64,
-        k: usize,
-    ) -> Result<std::sync::Arc<Project>> {
-        let db = self.history_db();
-        let meta = db.meta()?;
-        past.version_at(&Editor::on_db(current, Arc::new(db), &meta), id, k)
-    }
-
-    pub fn transact<T>(&self, f: impl FnOnce(&mut Editor) -> Result<T>) -> Result<T> {
+    pub fn transact<T>(&self, f: impl FnOnce(Loaded) -> Result<(T, Option<Commit>)>) -> Result<T> {
         let (out, compact) = {
             let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             if guard.is_none() {
@@ -874,16 +865,16 @@ impl Store {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(&self.path, e))?;
-            let (mut editor, in_file) = self.load_in(&tx)?;
-            let was = editor.unsaved();
-            let out = f(&mut editor)?;
-            if editor.unsaved() == was {
+            let loaded = self.load_in(&tx)?;
+            let in_file = (!loaded.meta.external_dirty).then(|| loaded.project.clone());
+            let (out, commit) = f(loaded)?;
+            let Some(commit) = commit else {
                 return Ok(out);
-            }
+            };
             let unsaved = Unsaved {
-                project: editor.project(),
-                moves: editor.moved(),
-                generation: editor.db_generation(),
+                project: &commit.project,
+                moves: &commit.moves,
+                generation: commit.generation,
             };
             let (meta, _) = self.write(&tx, in_file.as_ref(), &unsaved)?;
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
@@ -897,21 +888,20 @@ impl Store {
     }
 
     #[cfg(test)]
-    pub(crate) fn save(&self, editor: &mut Editor, was: &Project) -> Result<()> {
+    pub(crate) fn save(&self, was: &Project, commit: &Commit) -> Result<(HistoryMeta, Vec<Added>)> {
         self.with_conn(|conn| {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(&self.path, e))?;
             let unsaved = Unsaved {
-                project: editor.project(),
-                moves: editor.moved(),
-                generation: editor.db_generation(),
+                project: &commit.project,
+                moves: &commit.moves,
+                generation: commit.generation,
             };
             let (meta, added) = self.write(&tx, Some(was), &unsaved)?;
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
             settle(conn);
-            editor.saved(editor.moved().len(), &meta, added);
-            Ok(())
+            Ok((meta, added))
         })
     }
 
@@ -1460,14 +1450,6 @@ fn load_project_from_conn(
         memories: meta.memories.into_owned().into(),
     };
     resolve_paths(&mut project, dir);
-    let problems = vidcut_edit::validate::violations(&project, &project.open_sheet());
-    if !problems.is_empty() {
-        return Err(Error::invalid(format!(
-            "{} is inconsistent: {}",
-            path.display(),
-            problems.join("; ")
-        )));
-    }
     Ok(project)
 }
 
@@ -2591,6 +2573,9 @@ fn absolute_anywhere(path: &Path) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) use self::tests::{editor_from_loaded, load_editor, save_editor, transact_editor};
+
+#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
@@ -2599,10 +2584,72 @@ mod tests {
     use super::*;
     use crate::test_support::FakeEnv;
     use vidcut_commands::Envelope;
+    use vidcut_edit::editor::Editor;
     use vidcut_project::model::{
         ClipCache, ClipId, ClipRetime, Composition, MotionPath, Node, PathSample, Pattern, Picture,
         Settings, Stabilization, Stabilized, Stabilizing, Tracker,
     };
+
+    pub(crate) fn editor_from_loaded(loaded: Loaded) -> Editor {
+        if loaded.meta.external_dirty
+            && let Some(mut last) = loaded.external_prev
+        {
+            for job in &mut last.queue {
+                if let Some(now) = loaded.project.queue.iter().find(|j| j.id == job.id) {
+                    job.status.clone_from(&now.status);
+                }
+            }
+            vidcut_edit::ops::clip_filter::copy_rendered(&loaded.project, &mut last);
+            let mut editor = Editor::on_db(last, loaded.history, &loaded.meta);
+            editor.record_external(loaded.project, vidcut_system::time::now_ms());
+            return editor;
+        }
+        Editor::on_db(loaded.project, loaded.history, &loaded.meta)
+    }
+
+    pub(crate) fn load_editor(store: &Store) -> Result<Editor> {
+        let loaded = store.load()?;
+        vidcut_edit::validate::check_loaded(store.path(), &loaded.project)?;
+        Ok(editor_from_loaded(loaded))
+    }
+
+    pub(crate) fn load_project_editor(store: &Store) -> Result<Editor> {
+        let loaded = store.load_project()?;
+        vidcut_edit::validate::check_loaded(store.path(), &loaded.project)?;
+        Ok(editor_from_loaded(loaded))
+    }
+
+    pub(crate) fn transact_editor<T>(
+        store: &Store,
+        f: impl FnOnce(&mut Editor) -> Result<T>,
+    ) -> Result<T> {
+        store.transact(|loaded| {
+            vidcut_edit::validate::check_loaded(store.path(), &loaded.project)?;
+            let mut ed = editor_from_loaded(loaded);
+            let was = ed.unsaved();
+            let out = f(&mut ed)?;
+            if ed.unsaved() == was {
+                return Ok((out, None));
+            }
+            let commit = Commit {
+                project: ed.project().clone(),
+                moves: ed.moved().to_vec(),
+                generation: ed.db_generation(),
+            };
+            Ok((out, Some(commit)))
+        })
+    }
+
+    pub(crate) fn save_editor(store: &Store, ed: &mut Editor, was: &Project) -> Result<()> {
+        let commit = Commit {
+            project: ed.project().clone(),
+            moves: ed.moved().to_vec(),
+            generation: ed.db_generation(),
+        };
+        let (meta, added) = store.save(was, &commit)?;
+        ed.saved(commit.moves.len(), &meta, added);
+        Ok(())
+    }
 
     fn project_in(dir: &Path) -> Store {
         let path = dir.join("p.vidcut");
@@ -2615,17 +2662,16 @@ mod tests {
 
     fn add_bin(store: &Store, name: &str) {
         let request = json!({"method": "bins.add", "params": {"path": name}});
-        store
-            .transact(|ed| {
-                ed.apply(
-                    Envelope::from_json(request).unwrap(),
-                    &FakeEnv::default().settings(),
-                    None,
-                    0,
-                    |_| Ok(()),
-                )
-            })
-            .unwrap();
+        transact_editor(store, |ed| {
+            ed.apply(
+                Envelope::from_json(request).unwrap(),
+                &FakeEnv::default().settings(),
+                None,
+                0,
+                |_| Ok(()),
+            )
+        })
+        .unwrap();
     }
 
     fn external_flip_ripple(path: &Path) {
@@ -2780,8 +2826,8 @@ mod tests {
         project.media.get_mut(m1).unwrap().path = dir.join("1.mp4");
         let path = dir.join("p.vidcut");
         let store = Store::create(&path, &project).unwrap();
-        let mut editor = store.load().unwrap();
-        store.save(&mut editor, &project).unwrap();
+        let mut editor = load_editor(&store).unwrap();
+        save_editor(&store, &mut editor, &project).unwrap();
         assert_eq!(editor.project().media(m1).unwrap().path, dir.join("1.mp4"));
     }
 
@@ -2802,7 +2848,7 @@ mod tests {
         let store = project_in(dir.path());
         add_bin(&store, "a");
         external_flip_ripple(store.path());
-        let newest = store.load().unwrap().history_view(1).unwrap().0;
+        let newest = load_editor(&store).unwrap().history_view(1).unwrap().0;
         assert_eq!(newest[0].step.label, vidcut_commands::history::EXTERNAL);
     }
 
@@ -2813,19 +2859,24 @@ mod tests {
         add_bin(&store, "a");
         external_flip_ripple(store.path());
         let request = json!({"method": "bins.add", "params": {"path": "b"}, "dry_run": true});
-        store
-            .transact(|ed| {
-                ed.apply(
-                    Envelope::from_json(request).unwrap(),
-                    &FakeEnv::default().settings(),
-                    None,
-                    0,
-                    |_| Ok(()),
-                )
-            })
-            .unwrap();
+        transact_editor(&store, |ed| {
+            ed.apply(
+                Envelope::from_json(request).unwrap(),
+                &FakeEnv::default().settings(),
+                None,
+                0,
+                |_| Ok(()),
+            )
+        })
+        .unwrap();
         assert!(store.history_db().meta().unwrap().external_dirty);
-        assert!(!store.load_project().unwrap().project().settings.ripple_on);
+        assert!(
+            !load_project_editor(&store)
+                .unwrap()
+                .project()
+                .settings
+                .ripple_on
+        );
     }
 
     #[test]
@@ -2884,7 +2935,7 @@ mod tests {
             ]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
-        let mut ed = store.load().unwrap();
+        let mut ed = load_editor(&store).unwrap();
         store
             .with_conn(|c| {
                 c.execute_batch(
@@ -2905,7 +2956,7 @@ mod tests {
         let was = ed.project().clone();
         ed.apply(req, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
-        store.save(&mut ed, &was).unwrap();
+        save_editor(&store, &mut ed, &was).unwrap();
         let written: Vec<i64> = store
             .with_conn(|c| {
                 let mut stmt = c
@@ -2943,7 +2994,7 @@ mod tests {
         drop(store);
         let path_b = b.join("p.vidcut");
         std::fs::rename(&path_a, &path_b).unwrap();
-        let moved = Store::open(&path_b).unwrap().load().unwrap();
+        let moved = load_editor(&Store::open(&path_b).unwrap()).unwrap();
         assert_eq!(
             (
                 moved.project().media(m1).unwrap().path.clone(),
@@ -2966,20 +3017,17 @@ mod tests {
             .replace(vec![motion_clip(c1, m1, 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
-        store
-            .transact(|ed| {
-                ed.apply(
-                    Envelope::from_json(
-                        json!({"method": "edit.delete", "params": {"clips": "c1"}}),
-                    )
+        transact_editor(&store, |ed| {
+            ed.apply(
+                Envelope::from_json(json!({"method": "edit.delete", "params": {"clips": "c1"}}))
                     .unwrap(),
-                    &FakeEnv::default().settings(),
-                    None,
-                    0,
-                    |_| Ok(()),
-                )
-            })
-            .unwrap();
+                &FakeEnv::default().settings(),
+                None,
+                0,
+                |_| Ok(()),
+            )
+        })
+        .unwrap();
         let count_after_gc: i64 = store
             .with_conn(|c| {
                 let tx = c.transaction().unwrap();
@@ -3000,7 +3048,7 @@ mod tests {
         let s2 = store.clone();
         add_bin(&s1, "one");
         add_bin(&s2, "two");
-        let loaded = store.load().unwrap();
+        let loaded = load_editor(&store).unwrap();
         assert_eq!(
             (loaded.project().bins.clone(), loaded.history_counts()),
             (vec!["one".into(), "two".into()], (2, 0))
@@ -3019,7 +3067,7 @@ mod tests {
             .replace(vec![motion_clip(c1, m1, 0, sample_path())]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
-        let mut ed = store.load().unwrap();
+        let mut ed = load_editor(&store).unwrap();
         store
             .with_conn(|c| {
                 c.execute("DELETE FROM blobs", [])
@@ -3034,14 +3082,14 @@ mod tests {
         let was = ed.project().clone();
         ed.apply(rename, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
-        store.save(&mut ed, &was).unwrap();
+        save_editor(&store, &mut ed, &was).unwrap();
         let blobs: i64 = store
             .with_conn(|c| {
                 c.query_row("SELECT COUNT(*) FROM blobs", [], |r| r.get(0))
                     .map_err(|e| sqlite_err(&path, e))
             })
             .unwrap();
-        let reloaded = store.load().unwrap();
+        let reloaded = load_editor(&store).unwrap();
         let comp = reloaded
             .project()
             .tracks(&reloaded.project().open_sheet())
@@ -3068,7 +3116,7 @@ mod tests {
         let store = project_in(dir.path());
         add_bin(&store, "a");
         add_bin(&store, "b");
-        let mut ed = store.load().unwrap();
+        let mut ed = load_editor(&store).unwrap();
         store
             .with_conn(|c| {
                 c.execute("UPDATE history_meta SET generation = 2 WHERE id = 1", [])
@@ -3081,8 +3129,8 @@ mod tests {
         let was = ed.project().clone();
         ed.apply(add_c, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
-        store.save(&mut ed, &was).unwrap();
-        let loaded = store.load().unwrap();
+        save_editor(&store, &mut ed, &was).unwrap();
+        let loaded = load_editor(&store).unwrap();
         assert_eq!(
             (loaded.history_counts(), loaded.project().bins.clone()),
             ((3, 0), vec!["a".into(), "b".into(), "c".into()])
@@ -3107,7 +3155,7 @@ mod tests {
         std::fs::rename(&a, &b).unwrap();
         let path_b = b.join("p.vidcut");
         external_flip_ripple(&path_b);
-        let mut moved = Store::open(&path_b).unwrap().load().unwrap();
+        let mut moved = load_editor(&Store::open(&path_b).unwrap()).unwrap();
         let undo =
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
         moved
@@ -3152,13 +3200,11 @@ mod tests {
             }
         }))
         .unwrap();
-        store
-            .transact(|ed| env.apply_with_env(ed, relink, None))
-            .unwrap();
+        transact_editor(&store, |ed| env.apply_with_env(ed, relink, None)).unwrap();
         store.close();
         drop(store);
         std::fs::rename(&a, &b).unwrap();
-        let mut moved = Store::open(&b.join("p.vidcut")).unwrap().load().unwrap();
+        let mut moved = load_editor(&Store::open(&b.join("p.vidcut")).unwrap()).unwrap();
         let undo =
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
         moved
@@ -3278,7 +3324,7 @@ mod tests {
                 Ok((blobs, raw))
             })
             .unwrap();
-        let loaded = store.load().unwrap();
+        let loaded = load_editor(&store).unwrap();
         let frames = &loaded
             .project()
             .tracks(&loaded.project().open_sheet())
@@ -3330,7 +3376,10 @@ mod tests {
             .unwrap();
         add_bin(&store, "remote-bin");
         assert!(!sidecar(&path, "-wal").exists());
-        assert_eq!(store.load().unwrap().project().bins, vec!["remote-bin"]);
+        assert_eq!(
+            load_editor(&store).unwrap().project().bins,
+            vec!["remote-bin"]
+        );
     }
 
     #[test]
