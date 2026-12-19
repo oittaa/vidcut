@@ -650,10 +650,11 @@ PR 2 has seven integration points outside `vidcut-project`:
 - [x] A paid service is never asked twice for one command. If the sound changed in the meantime, the command is refused, as today.
 - [x] If the project was closed in the meantime, nothing changes and the command is refused, as today.
 - [x] The editor does not use the drawing plan. The timing it needs is worked out in the data model. What must be measured, such as for ducking and reframing, comes to it as a value.
-- [ ] What changed is worked out once, by comparing the project before and after. `store.rs`, `live/playback.rs` and `Delta::between` still do their own comparisons (Steps 15 and 16).
+- [ ] What changed is worked out once, by comparing the project before and after. `store.rs` closes in Step 15 and `Delta::between` closes in Step 16. `vidcut-engine/src/live/playback.rs` closes in Step 20, when the project owner hands the change list to playback and the window snapshot.
 - [x] What must hold after every edit is one list in one place.
 - [x] An imported file is read by the engine through the interop edge, and the edit gets its contents.
-- [ ] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, come back as bytes. `vidcut-engine` writes them via `write_file`.
+- [ ] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, come back as bytes. `vidcut-engine` still writes them through `write_file` (`env.rs:305`), not `vidcut-interop`.
+  Step 19 closes this by banning safe writes outside storage, export, interop and BRAW side files.
 - [x] The PowerGrade library and the registers are given to the edit and come back changed. The engine saves them.
 - [x] The data model reads and writes no files. Reading folders and media files moves to the media part.
 - [x] The editor and its undo history move from `vidcut-core` to `vidcut-edit`.
@@ -678,23 +679,47 @@ Checked by:
 
 ## Step 15: One interface for the project file
 
-Today the project database is used in three files: the project tables, the undo history, and the code that runs edits. The code that runs edits holds the save transaction itself.
+Today `vidcut-core` has three source files that use `rusqlite`: `store.rs` (3,412 lines), `history.rs` (1,269 lines) and `live_file.rs` (523 lines), plus `lib.rs` (70 lines).
+
+Methods that give or take `Editor` are `Store::load`, `load_project`, `transact`, `project_at` and `version_at`. `LiveFile` exposes `open`, `edit`, `read`, `refresh`, `saved` and `close`.
+
+`vidcut-core` uses these items from `vidcut-edit`. Undo types are `Moved`, `Added`, `HistoryMeta`, `HistoryStore`, `History`, `Entry`, `Entries`, `EntryCache`, `Chain`, `Delta`, `HISTORY_CAP` and `HISTORY_ENTRIES_BYTES`.
+It also uses `past::Past`, register types in `registers.rs`, `validate::violations` (`store.rs:1463`) and `ops::clip_filter::copy_rendered` (`store.rs:817`).
+
+`Store::write` (`store.rs:924`) compares two projects itself. One save in `live_file.rs` can hold several edits.
+
+`vidcut-core` holds 64 test files (25,846 lines). Six files use `Store`: `past_tests.rs`, `versions_tests.rs`, and five round-trip tests across `buses_tests.rs`, `clip_filter_tests.rs`, `editor_tests.rs` and `edit_tests/gallery.rs`.
+The rest test `vidcut-edit`, `vidcut-plan`, `vidcut-interop`, `vidcut-project` and `vidcut-settings`.
+
+`vidcut-core` is used by seven files in `vidcut-engine`: `queue.rs`, `registers.rs`, `session.rs`, `live/handle.rs`, `live/mod.rs`, `live/project.rs` and `live/tests.rs`.
+It is also used by `crates/vidcut/src/mcp.rs`, three examples (`gui_speed.rs`, `gui_speed/edits.rs`, `player_load.rs`) and three file paths plus crate rules in `scripts/check.sh`.
 
 - [ ] One interface saves and loads the project and its undo history.
 - [ ] It gives and takes a project and undo steps, not an editor.
 - [ ] It saves what the list of changes names. It does not compare projects itself.
 - [ ] The types of an undo step and of a register are in the commands part, because storage saves them and may not use the editor.
-- [ ] The code that works out what changed is outside the editor too.
+- [x] The code that works out what changed is outside the editor too. `ProjectDiff` and `compare` are already in `vidcut-commands` (Step 14). `editor/diff.rs` and `editor/delta.rs` move there with `Entry` and `Delta` in PR 2 until Step 16 replaces JSON undo.
 - [ ] Checking a loaded project stays with the editor.
 - [ ] The save transaction is opened and finished inside the interface.
 - [ ] The interface is its own crate, and no SQLite type shows outside it.
 - [ ] What the file holds stays the same in this step.
 - [ ] `vidcut-core` is empty and goes.
 
+This step runs as 6 PRs:
+
+- PR 1: Correct the plan (docs only).
+- PR 2: Move undo step types, JSON undo diff/apply and register types to `vidcut-commands`.
+- PR 3: Remove all `vidcut-edit` usage from `store.rs`, `history.rs` and `live_file.rs`. Move `vidcut-edit` to `[dev-dependencies]`.
+- PR 4: Save precomputed `WriteSlice` diffs instead of comparing projects in `Store::write`.
+- PR 5: Move `test_support.rs` and the non-storage test files out of `vidcut-core`.
+- PR 6: Create `vidcut-storage`, delete `vidcut-core`, enforce the `rusqlite` ban in `check.sh` and mark Step 15 done.
+
 Checked by:
 
 - The crate rules in `check.sh`.
 - `rusqlite` is banned in every other crate.
+- PR 4 records a headless CLI multi-edit sequence (add media, append clips, edit audio layer clip, undo, redo, mark, reopen) compared with `master`.
+- PR 6 records cross-version open, inspect and edit round-trips between `master` and Step 15, plus the inconsistent-file error message.
 
 ## Step 16: Undo without JSON
 
