@@ -13,18 +13,18 @@ This plan is from 2026-12-15, for master at `c2856f2da`. It contains no measured
 - vidcut uses JSON only for the command line, scripts and MCP, and where an external format or service makes it necessary.
 - Files that users edit or give to other users stay text. vidcut saves all other data as binary.
 
-Work on speed comes after this plan. A PR can make vidcut slower.
+Work on speed comes after this plan. A PR is permitted to make vidcut slower.
 
 ## The parts
 
-A part can use only the parts in its last column. "Data" is the data model, and "plan" is the drawing plan. All parts but the speech library can also use the helpers and the log. The helpers and the log use no other part.
+A part can use only the parts in its last column. "Data" is the data model, and "plan" is the drawing plan. All parts but the speech library can also use the helpers and the log. The helpers and the log use no parts.
 
 | Part | Crate | Its task | Can use |
 |---|---|---|---|
 | Log | `vidcut-log` (new) | Log lines with levels, and the locations that get them | none |
 | Helpers | `vidcut-base` (new) | Caches with a limit, and errors. It only calculates | none |
-| System | `vidcut-system` (new) | Threads. It also writes files safely | no other part |
-| Data model | `vidcut-project` | Timelines, clips, grades, ids and times, and calculations on them | no other part |
+| System | `vidcut-system` (new) | Threads. It also writes files safely | only the helpers and the log |
+| Data model | `vidcut-project` | Timelines, clips, grades, ids and times, and calculations on them | only the helpers and the log |
 | Settings | `vidcut-settings` (new) | The contents of preferences, shortcuts, presets, themes and layouts, and their text formats | data |
 | Commands | `vidcut-commands` | Each command and its answer, undo steps and registers | data, settings |
 | Drawing plan | `vidcut-plan` | The items that the user sees and hears at each moment | data |
@@ -230,13 +230,13 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 
 ## Rules of the architecture
 
-1. A part uses only the parts in its row of the table. `check.sh` gives an error if a part uses a different part.
+1. A part uses only the parts that the section "The parts" permits for it. `check.sh` gives an error if it uses a different part.
 2. A part shows only the code that other parts use. All its other code is private.
 3. The helpers, the data model, the settings, the commands, the drawing plan and the editor only calculate. They use no files, no threads and no clock.
 4. Only storage, the export and the interop edge write files. The media part writes Blackmagic RAW side files, and the log writes the log files.
 5. The renderer, the player, the export and the analysis do not know storage. If one of them must keep data, it has a small dedicated interface for that data. The engine connects that interface to storage.
 6. A part gets the settings that it uses. No part below the engine reads them.
-7. A value that all of the process uses is permitted only for an item that the process has one time. Examples are the graphics card, FFmpeg, the log and loaded AI models.
+7. A value that all of the process uses is permitted only if the process has only one item of that type. Examples are the graphics card, FFmpeg, the log and loaded AI models.
 8. The viewer, stills and export get their pictures from the same renderer. Differences, for example a smaller size or a proxy, are settings that they give to the renderer.
 9. The renderer is not the owner of project state or app state. It can always make again the data that it keeps between moments.
 10. Three JSON formats stay in the parts that read them: speech services, the headers of AI model files, and Blackmagic RAW side files.
@@ -245,12 +245,12 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 
 ## Rules for each PR
 
-- The table of parts shows the result at the end of the plan. Some parts use parts that are not in their row, until a step stops this. Until that step is done, `check.sh` gives no error for this. It shows this in a list, with the number of the step.
+- The table of parts shows the result at the end of the plan. Some parts use parts that are not permitted for them, until a step stops this. Until that step is done, `check.sh` gives no error for this. It shows this in a list, with the number of the step.
 - Do the steps in their sequence. A step can be more than one PR, and vidcut operates correctly after each PR.
 - Before a step starts, compare its section with the code at that time. Where the section is incorrect, correct the plan first.
 - The plan tells in easy words the result that a step must give. Put file names, line counts and lists of PRs in the PR, not in the plan.
 - Set a step to done only when all its boxes have a tick. Move work that is not done to a subsequent step, as a box in that step.
-- A PR or a commit that moves code does not also change the operation of that code.
+- Move code in one commit or PR, and change its operation in a different commit or PR.
 - The same commands give the same JSON answers before and after a PR. The PR shows each difference in a list.
 - A PR that sets a rule for subsequent code adds a check for that rule to `check.sh`. Examples are which part can use which part, and where code can use JSON. Do not add a check that gives an error only for the name of removed code.
 - When a PR changes how vidcut operates, a review does not stop it for a difference that a user cannot see or hear. But a review stops it for a defect that can break a project.
@@ -321,7 +321,7 @@ Before this step, vidcut prints warnings to the terminal and does not keep them 
 - [x] Messages of FFmpeg and the AI libraries go to the same log.
 - [x] The terminal continues to show warnings and errors when there is a terminal. The log does not go to standard output, because scripts and MCP read standard output.
 - [x] vidcut writes a crash to the log.
-- [x] The log records each command and each job with its name, its result and the time that it used.
+- [x] The log records each command and each job with its name, its result and the time from its start to its end.
 - [x] vidcut measures these times with the most accurate steady clock of the system and keeps them in nanoseconds. It rounds only the values that it shows.
 - [x] The log does not contain the keys of speech services.
 - [x] A message that the user must see stays a notice in the window. The log also records an error notice.
@@ -424,7 +424,7 @@ This step changes how vidcut operates, and thus it is a dedicated PR. Its number
 
 - [x] The frame rate and drop-frame of a project or a timeline can always change, also while a compound clip is open.
 - [x] All items on the timeline keep their time, to the nearest frame of the new rate. This includes transitions, keyframes, markers, In/Out marks, subtitles, track automation, the timeline grade and the offline reference.
-- [x] Clips that touch each other continue to touch, but not in the conditions that step 7c gives. The playhead stays at the same time, also in timelines that are not open.
+- [x] Clips that touch each other continue to touch. Step 7c gives the conditions in which this is not correct. The playhead stays at the same time, also in timelines that are not open.
 - [x] The start timecode keeps its label. A timeline that starts at 01:00:00:00 continues to start there.
 - [x] A new project rate converts each timeline that uses the project's settings. Timelines that do not use the project's settings, compound clips and multicam clips keep their rate.
 - [x] A timeline that plays in a different timeline keeps its position and length there. vidcut also converts the limit to which a user can trim its clip out.
@@ -463,7 +463,7 @@ These must stay correct:
 - Linked picture and sound stay in sync in J and L cuts, also in compound and multicam clips.
 - Sound that was recorded independently stays aligned with its picture when the two are linked or start on the same frame.
 - vidcut does not remove backward clips, freeze frames and clips with speed ramps.
-- Nested timelines at a different frame rate show the correct frames, but not in the conditions above.
+- In the conditions that are not in the list above, nested timelines at a different frame rate show the correct frames.
 - The initial frame of a picture clip stays the frame of its In after a rate change or a decompose.
 
 Checks:
@@ -681,12 +681,12 @@ It is always safe to delete the cache database:
 Other items:
 
 - [ ] More than one vidcut process can use the two databases at the same time.
-- [ ] Reset vidcut removes and keeps the same items as before this step. The log files are the only difference.
+- [ ] Reset vidcut removes and keeps the same items as before this plan. The log files are the only difference.
 - [ ] The file of each vidcut process stays a small dedicated file. `vidcut instances` continues to print JSON.
 - [ ] Preferences, presets, shortcut sets, dynamics presets, themes, looks and layouts stay files that users can edit or give to other users. Storage reads and writes them.
 - [ ] Storage sees when a user edits one of these files, and tells the engine.
 - [ ] The window does not save files. It gets its saved values when it starts, and sends changes through the bridge.
-- [ ] Storage knows only the data model, the settings and the commands. Storage saves data for the window, the engine and the export. The types of that data move into one of those three parts, not into storage. For example, the options of the mixer move to the settings.
+- [ ] Storage knows only the data model, the settings and the commands. Storage saves data for the window, the engine and the export. The types of that data move into the data model, the settings or the commands, not into storage. For example, the options of the mixer move to the settings.
 - [ ] The app gives the log its folder when vidcut starts.
 
 Checks:
@@ -750,7 +750,7 @@ Before this step, a command runs through one function of 2,059 lines when the wi
 - [ ] The code for each command is in one location, in the file of its area.
 - [ ] A command that cannot run without the window tells this when there is no window. This step does not change that.
 - [ ] If a vidcut process has the project open, the command line sends the command to that process. This step does not change that.
-- [ ] The log also gives the name of the part that did each piece of a command, and the time that the piece used.
+- [ ] The log also gives the name of the part that did each piece of a command. It also gives the time from the start to the end of that piece.
 
 Checks:
 
@@ -765,14 +765,14 @@ Checks:
 
 Checks:
 
-- `check.sh` gives an error if the engine starts a thread that is not in the jobs module. The check contains a list of the threads that must always run.
+- `check.sh` gives an error if code of the engine that is not in the jobs module starts a thread. The check contains a list of the threads that must always run.
 
 ## Step 23: Parts get their settings and do not read them
 
 - [ ] Only the settings owner of the engine gets preferences from storage.
 - [ ] Each other part gets the values that it uses when a caller calls it or starts it.
 - [ ] A changed preference goes to the parts through the engine.
-- [ ] This step removes the values that all of the process uses, but not those for items that the process has one time.
+- [ ] This step removes the values that all of the process uses. A value stays if the process has only one item of that type.
 
 Checks:
 
@@ -839,7 +839,7 @@ Checks:
 Checks:
 
 - `check.sh` has a list of the files that this step changes, and gives an error if `serde_json` is in them.
-- `check.sh` gives an error if `json!` is in the window, but not for tests.
+- `check.sh` gives an error if `json!` is in code of the window that is not a test.
 
 ## Step 28: One JSON edge, and checks that keep the architecture
 
