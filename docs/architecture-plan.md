@@ -656,6 +656,7 @@ Checked by:
 
 - `serde_json` is banned in the storage crate.
 - `check.sh` fails if a table has a `data TEXT` column.
+- No program checks who owns an open project. The PR says how each case was checked. The cases are a second vidcut beside a window, two commands at once without a window, and a crashed owner.
 
 ## Step 18: The app's own files in one place
 
@@ -688,7 +689,7 @@ The rest:
 Checked by:
 
 - `check.sh` fails if code outside the storage crate and the start of the app calls `dirs::config()` or `dirs::state()`.
-- `check.sh` fails if the settings crate uses `std::fs` or `vidcut-system`.
+- `check.sh` fails if the settings crate uses `std::fs`, `std::thread`, the system clock or `vidcut-system`.
 
 ## Step 19: Cached files, proxies and AI models in one place
 
@@ -704,11 +705,13 @@ Playback writes proxies into a folder from the preferences, and the AI crate dow
 - [ ] Reset vidcut uses the same interface.
 - [ ] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, are written by the interop edge. Today the engine writes them itself.
 - [ ] The Blackmagic RAW side file that a command saves is written by the media part. Today the engine writes it too.
+- [ ] Pictures that a command saves, such as a frame, a scope or the storyboard, are written by the export. Today the engine writes them itself.
 
 Checked by:
 
 - `check.sh` fails if code outside the storage crate calls `dirs::cache()` or `dirs::models()`, or uses the cache helper.
-- `check.sh` fails if code outside storage, the export, the interop edge and the writer of Blackmagic RAW side files uses the safe writing of `vidcut-system`.
+- `check.sh` fails if code outside storage, the export, the interop edge, the log and the writer of Blackmagic RAW side files changes files. That means creating, writing, moving or deleting a file or folder, with `std::fs` or with `vidcut-system`. Tests and examples do not count.
+- `check.sh` fails if the helpers, the commands or the drawing plan use `std::fs`, `std::thread`, the system clock or `vidcut-system`. The commands still start one thread, for the schema. It stays until step 28, and `check.sh` lists it.
 
 ## Step 20: Each piece of the running app's state has an owner
 
