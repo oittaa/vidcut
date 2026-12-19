@@ -884,19 +884,27 @@ pub(crate) fn run_with(
         _ => {
             let store = open()?;
             let env = AvEnv::for_project(store.path());
-            if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
+            let unpacked = if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
                 let copy = store.load_project()?;
                 let mut check = envelope.clone();
                 check.request.check_and_normalize()?;
                 check.check_rev(copy.project().rev)?;
-                crate::env::unpack_otioz(&env, &check.request)?;
-            }
+                Some(crate::env::unpack_otioz_tracked(&env, &check.request)?)
+            } else {
+                None
+            };
             if let Request::Media(MediaCommand::ProxyGenerate { .. }) = &envelope.request
                 && !envelope.dry_run
             {
                 work_first(&store, &envelope, &env, hooks, "vidcut-proxies")?;
             }
-            run_calc(&store, envelope, &env, hooks)?
+            let resp = run_calc(&store, envelope, &env, hooks)?;
+            if let Some(u) = unpacked
+                && !resp.dry_run
+            {
+                u.commit();
+            }
+            resp
         }
     };
     response.rev = response.rev.max(rev.get());

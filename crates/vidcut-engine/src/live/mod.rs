@@ -441,6 +441,7 @@ impl Live {
                         let job = Job { rev, ..job };
                         let at = playhead.unwrap_or_else(|| self.player.position(TIMELINE));
                         let inflight = InFlight {
+                            origin: job.origin,
                             job: Some(job),
                             envelope,
                             now_ms: vidcut_system::time::now_ms(),

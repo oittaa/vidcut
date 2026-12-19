@@ -2292,9 +2292,11 @@ impl Live {
                     return Step::Now(Err(e));
                 }
                 let path = open.store.path().to_path_buf();
-                let unpack_bundle =
-                    move || crate::env::unpack_otioz(&AvEnv::for_project(&path), &check.request);
-                Step::Measure(plain(unpack_bundle), Box::new(envelope), None)
+                let unpack_bundle = move || {
+                    crate::env::unpack_otioz_tracked(&AvEnv::for_project(&path), &check.request)
+                        .map(crate::env::unpacked_handed)
+                };
+                Step::Measure(Box::new(unpack_bundle), Box::new(envelope), None)
             }
             Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
                 match self.measuring(&envelope) {
@@ -2333,6 +2335,7 @@ impl Live {
                 let playhead = self.player.position(TIMELINE);
                 let inflight = InFlight {
                     job: None,
+                    origin: job.origin,
                     envelope,
                     now_ms: vidcut_system::time::now_ms(),
                     project: Some(tag),
@@ -2379,6 +2382,7 @@ impl Live {
                 };
                 let inflight = InFlight {
                     job: None,
+                    origin: job.origin,
                     envelope,
                     now_ms: vidcut_system::time::now_ms(),
                     project: Some(tag),
@@ -2613,6 +2617,7 @@ impl Live {
         };
         let inflight = InFlight {
             job: None,
+            origin,
             envelope,
             now_ms: vidcut_system::time::now_ms(),
             project: Some(tag),
@@ -2843,12 +2848,9 @@ impl Live {
         let Some(open) = self.project.as_mut() else {
             return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(no_project())));
         };
-        let mut env = AvEnv::for_project(open.store.path()).following(
-            inflight
-                .job
-                .as_ref()
-                .is_none_or(|j| j.origin != (Origin::Gui { drag: true })),
-        );
+        let origin = inflight.origin;
+        let mut env =
+            AvEnv::for_project(open.store.path()).following(origin != (Origin::Gui { drag: true }));
         if inflight.heard_only {
             env = env.heard_only();
         }
@@ -2859,7 +2861,6 @@ impl Live {
         let mutation = request.is_mutation();
         let refreshed = open.refresh().unwrap_or(false);
         let settings = env.settings_for(&request);
-        let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
         loop {
             let calc = open.editor.calculate(
                 inflight.envelope.clone(),
@@ -2940,6 +2941,9 @@ impl Live {
                             Ok(())
                         }
                     });
+                    if result.is_ok() && !dry_run {
+                        env.commit_unpacked();
+                    }
                     self.after_edit(&request, origin, &result, changed || refreshed);
                     return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                 }
