@@ -1,6 +1,6 @@
 use vidcut_base::Result;
-use vidcut_core::{Commit, Loaded, Store};
 use vidcut_edit::Editor;
+use vidcut_storage::{Commit, Loaded, Store};
 
 pub fn editor_from_loaded(loaded: Loaded, opened: Option<u64>) -> Editor {
     let mut editor = if loaded.meta.external_dirty

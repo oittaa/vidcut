@@ -12,9 +12,9 @@ use vidcut_commands::{
     RegisterScope, RegisterSummary, RegistersClearAnswer, RegistersListAnswer,
     RegistersPasteAnswer, RegistersSaveAnswer, Request,
 };
-use vidcut_core::Store;
 use vidcut_project::Project;
 use vidcut_project::model::ClipId;
+use vidcut_storage::Store;
 
 fn read_raw(path: &Path) -> Result<std::result::Result<[serde_json::Value; SLOTS], String>> {
     let text = match std::fs::read_to_string(path) {

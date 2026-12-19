@@ -436,7 +436,7 @@ fn start_nested_live(
     }))
     .unwrap();
     p.tracks_mut(&p.open_sheet()).clips_mut(0).push(c_nest);
-    vidcut_core::Store::create(&path, &p).unwrap();
+    vidcut_storage::Store::create(&path, &p).unwrap();
     let (handle, thread) = start(Config {
         project: Some(path),
         create: false,

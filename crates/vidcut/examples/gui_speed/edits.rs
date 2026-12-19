@@ -8,10 +8,10 @@ use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 use vidcut_bridge::{Bridge, Card};
 use vidcut_commands::Envelope;
-use vidcut_core::Store;
 use vidcut_engine::live;
 use vidcut_media::card::device;
 use vidcut_project::model::{Clip, ClipId, Project, Timed, TrackView};
+use vidcut_storage::Store;
 
 const STEP: i64 = 12;
 const EDITS: usize = 70;

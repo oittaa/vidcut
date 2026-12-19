@@ -228,7 +228,7 @@ fn all_project_queues(
             continue;
         }
         seen.push(key.clone());
-        let Ok(store) = vidcut_core::Store::open(path) else {
+        let Ok(store) = vidcut_storage::Store::open(path) else {
             continue;
         };
         let Ok(editor) = crate::project_file::load_project_editor(&store) else {
@@ -285,15 +285,15 @@ mod tests {
         let mut a = Project::new(Default::default());
         let job_a = job(&a.queue, "alpha.mp4");
         a.queue.push(job_a);
-        vidcut_core::Store::create(&a_path, &a).unwrap();
+        vidcut_storage::Store::create(&a_path, &a).unwrap();
 
         let mut b = Project::new(Default::default());
         let job_b = job(&b.queue, "beta.mp4");
         b.queue.push(job_b);
-        vidcut_core::Store::create(&b_path, &b).unwrap();
+        vidcut_storage::Store::create(&b_path, &b).unwrap();
 
         let empty = Project::new(Default::default());
-        vidcut_core::Store::create(&empty_path, &empty).unwrap();
+        vidcut_storage::Store::create(&empty_path, &empty).unwrap();
 
         let listed = all_project_queues(&a, &a_path, &[a_path.clone(), b_path.clone(), empty_path]);
         assert_eq!(listed.len(), 2);

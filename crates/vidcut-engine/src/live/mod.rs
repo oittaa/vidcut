@@ -1251,9 +1251,9 @@ impl Live {
         self.saved(saved.unwrap_or_default());
     }
 
-    fn saved(&mut self, saved: Vec<vidcut_core::live_file::Saved>) -> bool {
+    fn saved(&mut self, saved: Vec<vidcut_storage::live_file::Saved>) -> bool {
         let mut told = false;
-        for vidcut_core::live_file::Saved { no, result } in saved {
+        for vidcut_storage::live_file::Saved { no, result } in saved {
             let waiting = |a: &&mut Answering| a.save.is_some_and(|save| save <= no);
             let warning = result.as_ref().err().map(project::unsaved_warning);
             for a in self.answers.iter_mut().filter(waiting) {

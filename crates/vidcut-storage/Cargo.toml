@@ -1,6 +1,6 @@
 [package]
-name = "vidcut-core"
-description = "vidcut project handling: undo, saving, import and export of projects"
+name = "vidcut-storage"
+description = "vidcut project file storage: SQLite project tables, undo history and live saves"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
