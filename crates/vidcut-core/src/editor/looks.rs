@@ -42,16 +42,16 @@ pub fn models_after(
     p: &Project,
     sheet_id: &SheetId,
     request: &Request,
+    settings: &EditSettings,
     env: &dyn Env,
     playhead: Option<i64>,
 ) -> Result<Models> {
     let mut working = p.clone();
     let mut pg = powergrades_for(request, env)?;
-    let settings = EditSettings::default();
     let known = KnownValues::default();
     let mut used = Vec::new();
     let mut calc = CalcCtx {
-        settings: &settings,
+        settings,
         known: &known,
         used: &mut used,
         step: 0,

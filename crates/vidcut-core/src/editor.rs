@@ -24,8 +24,8 @@ pub(crate) mod window;
 
 pub(super) use calc::{Ask, CalcCtx, Missing};
 pub use calc::{
-    EditEffects, EditOutcome, EditOutput, EditSettings, KnownFileTranscripts, KnownTranscript,
-    KnownValues, Need, PgPending, UsedTranscript,
+    EditEffects, EditOutcome, EditOutput, EditSettings, KnownFileTranscripts, KnownHeardSpeech,
+    KnownTranscript, KnownValues, KnownVoiceSignatures, Need, NeedKey, PgPending, UsedTranscript,
 };
 
 pub(crate) use diff::climb;

@@ -56,10 +56,10 @@ pub(crate) struct InFlight {
     pub(super) job: Option<Job>,
     pub(super) envelope: Envelope,
     pub(super) now_ms: u64,
-    pub(super) project: Option<PathBuf>,
+    pub(super) project: Option<(PathBuf, u64)>,
     pub(super) playhead: Option<i64>,
     pub(super) known: vidcut_core::editor::KnownValues,
-    pub(super) fetched_steps: std::collections::HashSet<usize>,
+    pub(super) fetched_steps: std::collections::HashSet<vidcut_core::editor::NeedKey>,
     pub(super) encode_id: Option<String>,
 }
 
@@ -96,7 +96,7 @@ pub(crate) enum Msg {
         envelope: Envelope,
         result: Result<Handed>,
         encode: Option<String>,
-        project: Option<PathBuf>,
+        project: Option<(PathBuf, u64)>,
         playhead: Option<i64>,
     },
     NeedDone {

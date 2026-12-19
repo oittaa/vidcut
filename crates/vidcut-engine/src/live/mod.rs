@@ -213,6 +213,7 @@ struct Live {
     uncolored: Option<Arc<Project>>,
     playheads: vidcut_base::lru::Lru<SheetKey, i64, PLAYHEADS_KEPT>,
     open_timeline: Option<(PathBuf, SheetKey)>,
+    open_epoch: u64,
     heard: Option<Arc<timeline::Heard>>,
     source_cache: Option<SourceCache>,
     registers: Arc<RegistersSnapshot>,
@@ -431,7 +432,7 @@ impl Live {
                 playhead,
             } => {
                 let job = *job;
-                let open = self.open_path();
+                let open = self.open_tag();
                 let measured = result.and_then(|h| still_open(project, open).map(|()| h));
                 let (job, result) = match measured {
                     Err(e) => (job, Err(e)),
@@ -469,7 +470,7 @@ impl Live {
             Msg::NeedDone { inflight, result } => {
                 let mut inflight = *inflight;
                 let encode_id = inflight.encode_id.take();
-                let open = self.open_path();
+                let open = self.open_tag();
                 let value =
                     result.and_then(|v| still_open(inflight.project.clone(), open).map(|()| v));
                 match value {
@@ -479,7 +480,8 @@ impl Live {
                             self.job_ended(id, &res, Vec::new());
                         }
                         if let Some(job) = inflight.job {
-                            self.finish(job, res);
+                            let rev = self.project.as_ref().map(|p| p.project().rev);
+                            self.finish(Job { rev, ..job }, res);
                         }
                         self.refresh_transcribed(encode_id.is_some());
                     }
@@ -491,7 +493,8 @@ impl Live {
                                     self.job_ended(id, &res, Vec::new());
                                 }
                                 if let Some(job) = job {
-                                    self.finish(*job, *res);
+                                    let rev = self.project.as_ref().map(|p| p.project().rev);
+                                    self.finish(Job { rev, ..*job }, *res);
                                 }
                                 self.refresh_transcribed(true);
                             }
@@ -1139,6 +1142,7 @@ impl Live {
 
     pub(super) fn close_project(&mut self) {
         let saved = self.project.as_mut().map(OpenProject::close);
+        self.open_epoch = self.open_epoch.wrapping_add(1);
         self.saved(saved.unwrap_or_default());
     }
 
@@ -1437,7 +1441,7 @@ impl Live {
             }
             Step::Measure(measure, then, playhead) => {
                 let tx = self.tx.clone();
-                let project = self.open_path();
+                let project = self.open_tag();
                 let cancel = job
                     .reply
                     .as_ref()

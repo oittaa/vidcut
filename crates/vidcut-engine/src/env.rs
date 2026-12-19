@@ -180,6 +180,7 @@ impl AvEnv {
     ) -> Result<()> {
         for u in used {
             let vidcut_core::editor::UsedTranscript::Files {
+                step,
                 project,
                 files,
                 asked,
@@ -188,11 +189,12 @@ impl AvEnv {
             else {
                 continue;
             };
-            let Some(found) = known
-                .file_transcripts
-                .iter()
-                .find(|k| k.files == *files && k.asked == *asked && k.sound_key == *sound_key)
-            else {
+            let Some(found) = known.file_transcripts.iter().find(|k| {
+                k.step == *step
+                    && k.files == *files
+                    && k.asked == *asked
+                    && k.sound_key == *sound_key
+            }) else {
                 continue;
             };
             for ((id, stream, _), speech) in files.iter().zip(&found.speeches) {
@@ -1667,6 +1669,21 @@ pub(crate) enum NeedValue {
         sound_key: String,
         speeches: Vec<Arc<Speech>>,
     },
+    HeardSpeech {
+        step: usize,
+        sheet_id: SheetId,
+        tracks: Vec<vidcut_project::model::TrackId>,
+        download: bool,
+        spans: Vec<(f64, f64)>,
+    },
+    VoiceSignatures {
+        step: usize,
+        media: MediaId,
+        stream: u32,
+        spec: vidcut_project::measure::PlanSpec,
+        download: bool,
+        signatures: std::collections::BTreeMap<u32, vidcut_project::voices::Signature>,
+    },
 }
 
 impl NeedValue {
@@ -1704,6 +1721,42 @@ impl NeedValue {
                         asked,
                         sound_key,
                         speeches,
+                    });
+            }
+            Self::HeardSpeech {
+                step,
+                sheet_id,
+                tracks,
+                download,
+                spans,
+            } => {
+                known
+                    .heard_speech
+                    .push(vidcut_core::editor::KnownHeardSpeech {
+                        step,
+                        sheet_id,
+                        tracks,
+                        download,
+                        spans,
+                    });
+            }
+            Self::VoiceSignatures {
+                step,
+                media,
+                stream,
+                spec,
+                download,
+                signatures,
+            } => {
+                known
+                    .voice_signatures
+                    .push(vidcut_core::editor::KnownVoiceSignatures {
+                        step,
+                        media,
+                        stream,
+                        spec,
+                        download,
+                        signatures,
                     });
             }
         }
@@ -1802,6 +1855,44 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 speeches,
             })
         }
+        vidcut_core::editor::Need::HeardSpeech {
+            step,
+            project,
+            sheet_id,
+            tracks,
+            download,
+        } => {
+            let env = AvEnv::new();
+            let spans = env.heard_speech(&project, &sheet_id, &tracks, download)?;
+            Ok(NeedValue::HeardSpeech {
+                step,
+                sheet_id,
+                tracks,
+                download,
+                spans,
+            })
+        }
+        vidcut_core::editor::Need::VoiceSignatures {
+            step,
+            project,
+            media,
+            stream,
+            spec,
+            speech,
+            download,
+        } => {
+            let env = AvEnv::new();
+            let signatures =
+                env.voice_signatures(&project, &media, stream, &spec, &speech, download)?;
+            Ok(NeedValue::VoiceSignatures {
+                step,
+                media: media.id,
+                stream,
+                spec: *spec,
+                download,
+                signatures,
+            })
+        }
     }
 }
 
@@ -1826,6 +1917,7 @@ pub(crate) fn verify_transcripts(used: &[vidcut_core::editor::UsedTranscript]) -
                 files,
                 asked,
                 sound_key,
+                ..
             } => {
                 let plans: Vec<RenderPlan> = files
                     .iter()

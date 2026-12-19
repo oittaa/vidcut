@@ -32,11 +32,14 @@ impl Live {
             return Default::default();
         };
         let playhead = Some(self.player.position(TIMELINE));
+        let env = AvEnv::new();
+        let settings = env.settings_for(request);
         let after = vidcut_core::editor::models_after(
             open.project(),
             sheet_id,
             request,
-            &AvEnv::new(),
+            &settings,
+            &env,
             playhead,
         );
         let (retimes, upscalers) = after.unwrap_or_default();
@@ -980,7 +983,7 @@ impl Live {
         self.add_job(info, jobs::JobControl::simple(cancel.clone()));
         let gate = self.take_turn(&id, false, &title, progress.as_ref());
         let tx = self.tx.clone();
-        let project = self.open_path();
+        let project = self.open_tag();
         let started = id.clone();
         let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
             let _ = gate.recv();
@@ -1080,7 +1083,7 @@ impl Live {
         inflight.job = Some(job);
         let tx = self.tx.clone();
         inflight.encode_id = Some(id.clone());
-        inflight.fetched_steps.insert(need.step());
+        inflight.fetched_steps.insert(need.key());
         let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
             let _ = gate.recv();
             let stopped = cancel.load(Ordering::Relaxed);

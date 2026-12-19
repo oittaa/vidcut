@@ -1184,13 +1184,13 @@ fn run_calc(
     loop {
         match editor.calculate(envelope.clone(), now_ms, &settings, &known, env, None)? {
             vidcut_core::editor::EditOutcome::Need(need) => {
-                if !fetched_steps.insert(need.step()) {
+                if !fetched_steps.insert(need.key()) {
                     return Err(Error::conflict(need.conflict_message()));
                 }
                 let value = fetch_on_thread(need, hooks)?;
                 value.insert_into(&mut known);
             }
-            vidcut_core::editor::EditOutcome::Done(out) => {
+            vidcut_core::editor::EditOutcome::Done(mut out) => {
                 crate::env::verify_transcripts(&out.effects.used_transcripts)?;
                 if !envelope.request.is_mutation() || !out.commits() {
                     if !envelope.dry_run {
@@ -1199,11 +1199,9 @@ fn run_calc(
                     return Ok(out.response);
                 }
                 return store.transact(|fresh| {
-                    if fresh.project().rev == base_rev {
-                        if !envelope.dry_run {
-                            env.persist_file_transcripts(&out.effects.used_transcripts, &known)?;
-                        }
-                        fresh.commit(*out, env)
+                    let (mut resp, used) = if fresh.project().rev == base_rev {
+                        let used = std::mem::take(&mut out.effects.used_transcripts);
+                        (fresh.commit(*out, env)?, used)
                     } else {
                         match fresh.calculate(
                             envelope.clone(),
@@ -1214,20 +1212,22 @@ fn run_calc(
                             None,
                         )? {
                             vidcut_core::editor::EditOutcome::Need(need) => {
-                                Err(Error::conflict(need.conflict_message()))
+                                return Err(Error::conflict(need.conflict_message()));
                             }
-                            vidcut_core::editor::EditOutcome::Done(again) => {
+                            vidcut_core::editor::EditOutcome::Done(mut again) => {
                                 crate::env::verify_transcripts(&again.effects.used_transcripts)?;
-                                if !envelope.dry_run {
-                                    env.persist_file_transcripts(
-                                        &again.effects.used_transcripts,
-                                        &known,
-                                    )?;
-                                }
-                                fresh.commit(*again, env)
+                                let used = std::mem::take(&mut again.effects.used_transcripts);
+                                (fresh.commit(*again, env)?, used)
                             }
                         }
+                    };
+                    if !envelope.dry_run
+                        && let Err(e) = env.persist_file_transcripts(&used, &known)
+                    {
+                        resp.warnings
+                            .push(format!("transcript cache not saved: {}", e.message));
                     }
+                    Ok(resp)
                 });
             }
         }

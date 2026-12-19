@@ -502,7 +502,13 @@ fn speakers_match(
         replace: *replace,
         download: *download,
     };
-    let (report, signed) = match_project_voices(p, &mut sp, env, &opts)?;
+    let (report, signed) = match match_project_voices(p, &mut sp, env, &opts, &[], None) {
+        Ok(v) => v,
+        Err(super::Missing::Err(e)) => return Err(e),
+        Err(super::Missing::Need(_)) => {
+            return Err(Error::internal("unexpected need in speakers.match"));
+        }
+    };
     p.speakers = sp;
     let cues = relink_cues(p, sheet_id, &report.relinked);
     Ok((

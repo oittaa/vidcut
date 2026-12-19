@@ -953,7 +953,7 @@ fn retime_cmd(
         return Err(Error::usage("max_offset: longer than 0").into());
     }
     let heard = heard_tracks(p, sheet_id, r.tracks.as_deref())?;
-    let speech = heard_speech(p, sheet_id, env, &heard, r.download)?;
+    let speech = calc.heard_speech(p, sheet_id, &heard, r.download)?;
     let lined = retime::line_up(&speech, (0.0, p.end(sheet_id) as f64 / fps), &cues, max);
     let clear = lined.ok().filter(|l| l.clear);
     let mut warnings = Vec::new();

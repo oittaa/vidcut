@@ -59,6 +59,84 @@ pub(super) fn run(
     }
 }
 
+fn is_transcript_cmd(cmd: &Request) -> bool {
+    matches!(
+        cmd,
+        Request::Subtitles(
+            vidcut_commands::SubtitlesCommand::SubtitlesTranscribe(_)
+                | vidcut_commands::SubtitlesCommand::SubtitlesRetime(_)
+                | vidcut_commands::SubtitlesCommand::SubtitlesTimeWords(_),
+        ) | Request::Media(
+            vidcut_commands::MediaCommand::AnalyzeWords { .. }
+                | vidcut_commands::MediaCommand::MediaTranscribe { .. },
+        )
+    )
+}
+
+fn blocks_transcript_batch(cmd: &Request) -> bool {
+    use vidcut_commands::{
+        ColorCommand, MediaCommand, PictureCommand, SidecarAction, SoundCommand, TimelineCommand,
+    };
+    use vidcut_project::model::AngleSync;
+    matches!(
+        cmd,
+        Request::Timeline(
+            TimelineCommand::TimelineIndex(vidcut_commands::TimelineIndex { out: Some(_), .. })
+                | TimelineCommand::MarkersExport(_)
+                | TimelineCommand::TimelineImport(_)
+                | TimelineCommand::MulticamSmartSwitch(_)
+                | TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
+                    sync: AngleSync::Sound,
+                    ..
+                })
+                | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
+                    sync: AngleSync::Sound,
+                    ..
+                })
+        ) | Request::Subtitles(vidcut_commands::SubtitlesCommand::SubtitlesExport(_))
+            | Request::Sound(
+                SoundCommand::SpeakersMatch(_) | SoundCommand::DynamicsPresetsSave { .. }
+            )
+            | Request::Media(
+                MediaCommand::MediaTranscriptsRemove { .. }
+                    | MediaCommand::VoicesSave(_)
+                    | MediaCommand::ProxyGenerate { .. }
+                    | MediaCommand::ProxyRemove { .. }
+                    | MediaCommand::MediaRelink { .. }
+                    | MediaCommand::RawSidecar {
+                        action: SidecarAction::Save,
+                        ..
+                    }
+            )
+            | Request::Color(
+                ColorCommand::GalleryExport(_)
+                    | ColorCommand::GalleryGrab { .. }
+                    | ColorCommand::GalleryMove { .. }
+                    | ColorCommand::GalleryImport { .. }
+                    | ColorCommand::GradeAutoColor { .. }
+                    | ColorCommand::GradeQualifierPick(_)
+                    | ColorCommand::GradeMaskClick(_)
+                    | ColorCommand::GradeMaskSet { .. }
+                    | ColorCommand::GradeMaskClear(_)
+                    | ColorCommand::GradeMaskTrack { .. }
+                    | ColorCommand::GradeMaskRetrack { .. }
+                    | ColorCommand::GradeWindowTrackRun(_)
+            )
+            | Request::Edit(
+                EditCommand::ClipNormalize(_)
+                    | EditCommand::EditDetectSceneCuts(_)
+                    | EditCommand::EditRippleDeleteWords { quiet: true, .. }
+            )
+            | Request::Picture(
+                PictureCommand::MotionFind(_)
+                    | PictureCommand::MotionTrack(_)
+                    | PictureCommand::PictureStabilize { .. }
+                    | PictureCommand::PictureAnalyzeLens { .. }
+                    | PictureCommand::PictureReframe(_)
+            )
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn batch(
     p: &mut Project,
@@ -70,6 +148,19 @@ pub(super) fn batch(
     pass: Pass,
     mut labels: Option<&mut Vec<String>>,
 ) -> Ask<ApplyAnswer> {
+    if commands.iter().any(is_transcript_cmd)
+        && let Some((i, cmd)) = commands
+            .iter()
+            .enumerate()
+            .find(|(_, cmd)| blocks_transcript_batch(cmd))
+    {
+        return Err(Error::usage(format!(
+            "entry {}: {} cannot be batched with a transcription command",
+            i + 1,
+            cmd.method()
+        ))
+        .into());
+    }
     let mut results = Vec::new();
     for (i, cmd) in commands.iter().enumerate() {
         calc.step = i;

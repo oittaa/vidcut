@@ -324,7 +324,10 @@ pub(super) fn fetches(r: &Request) -> bool {
     }
 }
 
-pub(super) fn still_open(asked: Option<PathBuf>, open: Option<PathBuf>) -> Result<()> {
+pub(super) fn still_open(
+    asked: Option<(PathBuf, u64)>,
+    open: Option<(PathBuf, u64)>,
+) -> Result<()> {
     if asked == open {
         return Ok(());
     }

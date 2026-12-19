@@ -70,7 +70,9 @@ impl Edits for Answers {
     }
 
     fn models_after(&self, p: &Project, sheet_id: &SheetId, command: &Request) -> Result<Models> {
-        editor::models_after(p, sheet_id, command, &AvEnv::new(), None)
+        let env = AvEnv::new();
+        let settings = env.settings_for(command);
+        editor::models_after(p, sheet_id, command, &settings, &env, None)
     }
 
     fn mask_size(

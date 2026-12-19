@@ -338,6 +338,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         uncolored: None,
         playheads: vidcut_base::lru::Lru::new(),
         open_timeline: None,
+        open_epoch: 0,
         heard: None,
         source_cache: None,
     };

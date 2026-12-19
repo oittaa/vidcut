@@ -2343,16 +2343,15 @@ impl Live {
             Request::Project(ProjectCommand::Apply { commands, .. })
                 if commands.iter().any(uses_transcript_loop) =>
             {
-                let Some(open) = &self.project else {
+                let Some(tag) = self.open_tag() else {
                     return Step::Now(Err(no_project()));
                 };
-                let path = open.store.path().to_path_buf();
                 let playhead = self.player.position(TIMELINE);
                 let inflight = InFlight {
                     job: None,
                     envelope,
                     now_ms: vidcut_system::time::now_ms(),
-                    project: Some(path),
+                    project: Some(tag),
                     playhead: Some(playhead),
                     known: vidcut_core::editor::KnownValues::default(),
                     fetched_steps: std::collections::HashSet::new(),
@@ -2570,7 +2569,8 @@ impl Live {
                 let Some(open) = &self.project else {
                     return Step::Now(Err(no_project()));
                 };
-                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                let project = open.project().clone();
+                let tag = self.open_tag();
                 let playhead = self.player.position(TIMELINE);
                 let context = project.time_context(sheet_id, Some(playhead));
                 let envelope = bind_playhead(envelope, &context);
@@ -2578,7 +2578,7 @@ impl Live {
                     job: None,
                     envelope,
                     now_ms: vidcut_system::time::now_ms(),
-                    project: Some(path),
+                    project: tag,
                     playhead: Some(playhead),
                     known: vidcut_core::editor::KnownValues::default(),
                     fetched_steps: std::collections::HashSet::new(),
@@ -3116,11 +3116,7 @@ impl Live {
         );
         let request = inflight.envelope.request.clone();
         let mutation = request.is_mutation();
-        let refreshed = if !mutation {
-            open.refresh().unwrap_or(false)
-        } else {
-            false
-        };
+        let refreshed = open.refresh().unwrap_or(false);
         let settings = env.settings_for(&request);
         let calc = open.editor.calculate(
             inflight.envelope.clone(),
@@ -3133,7 +3129,7 @@ impl Live {
         match calc {
             Err(e) => CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e))),
             Ok(vidcut_core::editor::EditOutcome::Need(need)) => {
-                if inflight.fetched_steps.contains(&need.step()) {
+                if inflight.fetched_steps.contains(&need.key()) {
                     return CalcStep::Done(
                         inflight.job.map(Box::new),
                         Box::new(Err(Error::conflict(need.conflict_message()))),
@@ -3141,17 +3137,24 @@ impl Live {
                 }
                 CalcStep::Need(Box::new(need), Box::new(inflight))
             }
-            Ok(vidcut_core::editor::EditOutcome::Done(out)) => {
+            Ok(vidcut_core::editor::EditOutcome::Done(mut out)) => {
                 if let Err(e) = crate::env::verify_transcripts(&out.effects.used_transcripts) {
                     return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
                 }
+                let used_transcripts = std::mem::take(&mut out.effects.used_transcripts);
+                let committed = mutation && out.commits();
+                let (mut result, changed) = open.commit(*out, mutation, &env);
                 if !inflight.envelope.dry_run
-                    && let Err(e) =
-                        env.persist_file_transcripts(&out.effects.used_transcripts, &inflight.known)
+                    && let Ok(ref mut resp) = result
+                    && let Err(e) = env.persist_file_transcripts(&used_transcripts, &inflight.known)
                 {
-                    return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
+                    if committed {
+                        resp.warnings
+                            .push(format!("transcript cache not saved: {}", e.message));
+                    } else {
+                        result = Err(e);
+                    }
                 }
-                let (result, changed) = open.commit(*out, mutation, &env);
                 let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
                 self.after_edit(&request, origin, &result, changed || refreshed);
                 CalcStep::Done(inflight.job.map(Box::new), Box::new(result))

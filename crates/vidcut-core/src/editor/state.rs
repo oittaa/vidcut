@@ -511,6 +511,7 @@ impl Editor {
                 saved: None,
             };
             return Ok(EditOutcome::Done(Box::new(EditOutput {
+                base_rev: self.project.rev,
                 project: self.project.clone(),
                 response,
                 step: None,
@@ -633,6 +634,7 @@ impl Editor {
                 saved: None,
             };
             return Ok(EditOutcome::Done(Box::new(EditOutput {
+                base_rev: self.project.rev,
                 project: self.project.clone(),
                 response,
                 step: None,
@@ -659,6 +661,7 @@ impl Editor {
                 ..Response::default()
             };
             return Ok(EditOutcome::Done(Box::new(EditOutput {
+                base_rev: self.project.rev,
                 project: self.project.clone(),
                 response,
                 step: None,
@@ -696,6 +699,7 @@ impl Editor {
             saved: None,
         };
         Ok(EditOutcome::Done(Box::new(EditOutput {
+            base_rev: self.project.rev,
             project: next_project,
             response,
             step: Some(step),
@@ -719,6 +723,11 @@ impl Editor {
         let Some(change) = output.change else {
             return Ok(output.response);
         };
+        if self.project.rev != output.base_rev {
+            return Err(Error::conflict(
+                "the project changed while computing the edit; run it again",
+            ));
+        }
         let powergrades = match output.effects.pg {
             Some(mut pg) => {
                 pg.delta.apply(&mut pg.now, true);

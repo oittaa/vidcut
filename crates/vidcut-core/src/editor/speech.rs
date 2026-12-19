@@ -294,10 +294,17 @@ pub(super) fn clip_speech(
             replace: false,
             download: asked.download,
         };
-        if let Err(e) = match_project_voices(p, sp, env, &opts) {
-            speech
+        let fresh: Vec<(MediaId, u32, Arc<Speech>)> = files
+            .iter()
+            .zip(&kept)
+            .filter_map(|((m, s), sp)| sp.as_ref().map(|sp| (m.id, *s, sp.clone())))
+            .collect();
+        match match_project_voices(p, sp, env, &opts, &fresh, Some(calc)) {
+            Ok(_) => {}
+            Err(Missing::Need(n)) => return Err(Missing::Need(n)),
+            Err(Missing::Err(e)) => speech
                 .warnings
-                .push(format!("voice matching skipped: {}", e.message));
+                .push(format!("voice matching skipped: {}", e.message)),
         }
     }
     let resolved_speakers = speakers_out.as_deref().unwrap_or(&p.speakers);
@@ -866,16 +873,6 @@ pub(super) fn silent_parts(
     env.silent_parts(p, sheet_id, target, settings, speech, download)
 }
 
-pub(super) fn heard_speech(
-    p: &Project,
-    sheet_id: &SheetId,
-    env: &dyn Env,
-    heard: &[TrackId],
-    download: bool,
-) -> Result<Vec<(f64, f64)>> {
-    env.heard_speech(p, sheet_id, heard, download)
-}
-
 pub(super) fn time_words(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -1101,12 +1098,18 @@ pub(super) fn run_media_transcribe(
             replace: false,
             download: asked.download,
         };
-        match match_project_voices(p, sp, env, &opts) {
+        let fresh: Vec<(MediaId, u32, Arc<Speech>)> = files
+            .iter()
+            .zip(&heard)
+            .filter_map(|(m, sp)| sp.as_ref().map(|sp| (m.id, params.stream, sp.clone())))
+            .collect();
+        match match_project_voices(p, sp, env, &opts, &fresh, Some(calc)) {
             Ok((report, _)) => {
                 matched_known = Some(report.known);
                 matched_clips = Some(report.matched);
             }
-            Err(e) => warnings.push(format!("voice matching skipped: {}", e.message)),
+            Err(Missing::Need(n)) => return Err(Missing::Need(n)),
+            Err(Missing::Err(e)) => warnings.push(format!("voice matching skipped: {}", e.message)),
         }
     }
     Ok(MediaTranscribeAnswer {
@@ -1152,14 +1155,23 @@ pub(super) fn match_project_voices(
     speakers: &mut vidcut_project::model::Speakers,
     env: &dyn Env,
     opts: &MatchOptions<'_>,
-) -> Result<(vidcut_project::voices::MatchReport, usize)> {
+    fresh: &[(MediaId, u32, Arc<Speech>)],
+    calc: Option<&CalcCtx<'_>>,
+) -> Ask<(vidcut_project::voices::MatchReport, usize)> {
     let mut clips: Vec<vidcut_project::voices::ClipVoice> = Vec::new();
     for m in &p.media {
         for a in &m.info.audio {
-            let Some(chosen) = transcripts::read(env, m, a.index)? else {
-                continue;
+            let speech = match fresh
+                .iter()
+                .find(|(id, s, _)| *id == m.id && *s == a.index)
+                .map(|(_, _, sp)| sp.clone())
+            {
+                Some(sp) => sp,
+                None => match transcripts::read(env, m, a.index)? {
+                    Some(chosen) => chosen.speech,
+                    None => continue,
+                },
             };
-            let speech = &chosen.speech;
             let Some(run) = &speech.speakers else {
                 continue;
             };
@@ -1173,7 +1185,12 @@ pub(super) fn match_project_voices(
                 speech.signatures.clone()
             } else if need_compute {
                 let plan = media_sound_plan(p, m, a.index, 1)?;
-                env.voice_signatures(p, m, a.index, &plan, speech, opts.download)?
+                match calc {
+                    Some(calc) => {
+                        calc.voice_signatures(p, m, a.index, &plan, &speech, opts.download)?
+                    }
+                    None => env.voice_signatures(p, m, a.index, &plan, &speech, opts.download)?,
+                }
             } else {
                 continue;
             };
