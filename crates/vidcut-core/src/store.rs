@@ -1773,11 +1773,12 @@ fn sync_tracks(
         .map_err(|e| Error::internal(e.to_string()))?;
     }
     for &(clip_id, track_id, layer) in diff.clips_added.iter().chain(&diff.clips_modified) {
-        if let Some(track) = new.by_id(track_id)
-            && let Some(clip) = track.clip(clip_id)
-        {
-            put_clip(tx, owner, (track_id, layer), clip, blob_hashes)?;
-        }
+        let clip = new.clip(clip_id).ok_or_else(|| {
+            Error::internal(format!(
+                "diff named clip {clip_id} on {track_id} layer {layer}, but it is missing"
+            ))
+        })?;
+        put_clip(tx, owner, (track_id, layer), clip, blob_hashes)?;
     }
     for &clip_id in &diff.clips_removed {
         tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
