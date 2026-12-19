@@ -3157,23 +3157,37 @@ impl Live {
             &env,
             inflight.playhead,
         );
+        let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
         match calc {
-            Err(e) => CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e))),
+            Err(e) => {
+                let result = Err(e);
+                if refreshed {
+                    self.after_edit(&request, origin, &result, true);
+                }
+                CalcStep::Done(inflight.job.map(Box::new), Box::new(result))
+            }
             Ok(vidcut_core::editor::EditOutcome::Need(need)) => {
                 if inflight.fetched_steps.contains(&need.key()) {
-                    return CalcStep::Done(
-                        inflight.job.map(Box::new),
-                        Box::new(Err(Error::conflict(need.conflict_message()))),
-                    );
+                    let result = Err(Error::conflict(need.conflict_message()));
+                    if refreshed {
+                        self.after_edit(&request, origin, &result, true);
+                    }
+                    return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
+                }
+                if refreshed {
+                    self.project_changed(None);
                 }
                 CalcStep::Need(Box::new(need), Box::new(inflight))
             }
             Ok(vidcut_core::editor::EditOutcome::Done(out)) => {
                 if let Err(e) = crate::env::verify_transcripts(&out.effects.used_transcripts) {
-                    return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
+                    let result = Err(e);
+                    if refreshed {
+                        self.after_edit(&request, origin, &result, true);
+                    }
+                    return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                 }
                 let (result, changed) = open.commit(*out, mutation, &env);
-                let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
                 self.after_edit(&request, origin, &result, changed || refreshed);
                 CalcStep::Done(inflight.job.map(Box::new), Box::new(result))
             }
