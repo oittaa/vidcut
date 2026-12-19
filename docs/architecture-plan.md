@@ -276,7 +276,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 11 | One interop edge | no | done |
 | 12 | Typed transitions, and closed data from other editors | yes | done |
 | 13 | Each command has one home and a typed answer | yes | done |
-| 14 | An edit is only a calculation | no | open |
+| 14 | An edit is only a calculation | no | done |
 | | **Saving** | | |
 | 15 | One interface for the project file | no | open |
 | 16 | Undo without JSON | yes | open |
@@ -644,20 +644,20 @@ PR 2 has seven integration points outside `vidcut-project`:
 - `vidcut-commands/src/answer/stats.rs` takes `now_ms` as an argument.
 - `vidcut-project/src/lookup/clip_filter.rs` takes `now_ms` instead of reading the clock. `thumbnail_timeline.rs` passes it in. `vidcut-edit/src/ops/clip_filter.rs` uses `vidcut_system::time::now_ms()` until PRs 4 to 7.
 
-- [ ] An edit gets the project, the command, the time, the settings it uses and the values that are already known.
-- [ ] It gives back the new project, the answer and the undo step.
-- [ ] If a value is missing, it says which one. The engine gets the value and runs the edit again. A batch of commands works the same way.
-- [ ] While the engine gets a missing value, other commands run as usual.
-- [ ] A paid service is never asked twice for one command. If the sound changed in the meantime, the command is refused, as today.
-- [ ] If the project was closed in the meantime, nothing changes and the command is refused, as today.
-- [ ] The editor does not use the drawing plan. The timing it needs is worked out in the data model. What must be measured, such as for ducking and reframing, comes to it as a value.
-- [ ] What changed is worked out once, by comparing the project before and after. Checks, undo, saving, caches and the window all use that one list.
-- [ ] What must hold after every edit is one list in one place.
-- [ ] An imported file is read by the engine through the interop edge, and the edit gets its contents.
-- [ ] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, come back from the editor as contents. The interop edge writes them.
-- [ ] The PowerGrade library and the registers are given to the edit and come back changed. The engine saves them.
-- [ ] The data model reads and writes no files. Reading folders and media files moves to the media part.
-- [ ] The editor and its undo history move from `vidcut-core` to `vidcut-edit`.
+- [x] An edit gets the project, the command, the time, the settings it uses and the values that are already known.
+- [x] It gives back the new project, the answer and the undo step.
+- [x] If a value is missing, it says which one. The engine gets the value and runs the edit again. A batch of commands works the same way.
+- [x] While the engine gets a missing value, other commands run as usual.
+- [x] A paid service is never asked twice for one command. If the sound changed in the meantime, the command is refused, as today.
+- [x] If the project was closed in the meantime, nothing changes and the command is refused, as today.
+- [x] The editor does not use the drawing plan. The timing it needs is worked out in the data model. What must be measured, such as for ducking and reframing, comes to it as a value.
+- [x] What changed is worked out once, by comparing the project before and after. Checks, undo, saving, caches and the window all use that one list.
+- [x] What must hold after every edit is one list in one place.
+- [x] An imported file is read by the engine through the interop edge, and the edit gets its contents.
+- [x] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, come back from the editor as contents. The interop edge writes them.
+- [x] The PowerGrade library and the registers are given to the edit and come back changed. The engine saves them.
+- [x] The data model reads and writes no files. Reading folders and media files moves to the media part.
+- [x] The editor and its undo history move from `vidcut-core` to `vidcut-edit`.
 
 This step runs as 9 PRs:
 
