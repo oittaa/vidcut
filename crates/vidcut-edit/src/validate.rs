@@ -3,14 +3,12 @@ use std::ffi::OsStr;
 use std::path::Path;
 use vidcut_project::model::{MediaId, SheetId, Timed, TimelineId};
 
-use vidcut_project::edited::{self, Held, Of};
+use vidcut_project::edited;
 use vidcut_project::lookup;
 use vidcut_project::model::{
-    Canvas, Clip, ClipAt, ClipId, Clips, ColorGroupId, Contents, Copied, CueId, Draft, Edited,
-    Grab, Grade, MarkerId, Media, Project, SharedNode, SubtitleTrack, Timeline, TrackId, TrackKind,
-    TrackView, TransitionId,
+    Clip, ClipAt, ClipId, Clips, ColorGroupId, Copied, CueId, Draft, Edited, Grab, Grade, MarkerId,
+    Media, Project, SharedNode, SubtitleTrack, TrackId, TrackKind, TrackView, TransitionId,
 };
-use vidcut_project::nesting;
 use vidcut_project::shared::SharedVec;
 use vidcut_project::time::Rational;
 use vidcut_project::values;
@@ -215,62 +213,34 @@ fn sheet(
     }
 }
 
-pub fn after_edit(before: &Project, sheet_id: &SheetId, p: &Project) -> Vec<String> {
-    if !(same_ground(before, sheet_id, p) && edits_fit(before, sheet_id, p)) {
+pub fn check_after_edit(
+    before: &Project,
+    after: &Project,
+    sheet_id: &SheetId,
+    diff: &vidcut_commands::project_diff::ProjectDiff,
+    method: &str,
+) -> vidcut_base::Result<()> {
+    let problems = after_edit(before, sheet_id, after, diff);
+    if !problems.is_empty() {
+        return Err(vidcut_base::Error::internal(format!(
+            "{method} would break project invariants (a vidcut bug): {}",
+            problems.join("; ")
+        )));
+    }
+    crate::ops::position_lock::check(before, sheet_id, after, diff)
+}
+
+pub fn after_edit(
+    before: &Project,
+    sheet_id: &SheetId,
+    p: &Project,
+    diff: &vidcut_commands::project_diff::ProjectDiff,
+) -> Vec<String> {
+    if !(!diff.ground_changed && edits_fit(before, sheet_id, p)) {
         return violations(p, sheet_id);
     }
     debug_assert_eq!(violations(p, sheet_id), Vec::<String>::new());
     Vec::new()
-}
-
-pub fn same_ground(a: &Project, sheet_id: &SheetId, b: &Project) -> bool {
-    let own = |p: &Project| -> Vec<(TimelineId, Option<Canvas>, Rational, bool)> {
-        let own = |t: &Timeline| (t.id, t.own, t.sheet.fps, t.sheet.drop_frame);
-        p.timelines.iter().map(own).collect()
-    };
-    a.open_sheet() == *sheet_id
-        && b.open_sheet() == *sheet_id
-        && a.media.same(&b.media)
-        && a.settings == b.settings
-        && a.bins == b.bins
-        && a.color_groups == b.color_groups
-        && a.shared_nodes == b.shared_nodes
-        && own(a) == own(b)
-        && lengths(a) == lengths(b)
-        && closed_kept(a, b, sheet_id)
-}
-
-fn lengths(p: &Project) -> Vec<(TimelineId, Rational, i64, bool)> {
-    let held: HashSet<TimelineId> = edited::tracks(p)
-        .flat_map(|(_, t)| t.compounds_held())
-        .collect();
-    let compounds = (p.compounds.iter()).map(|k| (k.id, k.sheet.fps, k.frames, k.multicam));
-    let ends = nesting::lengths(p);
-    let timelines = (p.timelines.iter()).map(|t| (t.id, t.sheet.fps, ends[&t.id].0, false));
-    (compounds.chain(timelines))
-        .filter(|(id, ..)| held.contains(id))
-        .collect()
-}
-
-fn closed_kept(a: &Project, b: &Project, sheet_id: &SheetId) -> bool {
-    let was: HashMap<Option<Of>, Contents<'_>> =
-        edited::contents(a).map(|(_, of, s)| (of, s)).collect();
-    let open = sheet_id.of();
-    let same = |(_, of, s): (Held, Option<Of>, Contents<'_>)| {
-        was.get(&of).is_some_and(|w| {
-            s.tracks.same(w.tracks)
-                && s.marks == w.marks
-                && kept(s.markers, w.markers)
-                && kept(s.subtitles, w.subtitles)
-        })
-    };
-    edited::contents(b)
-        .filter(|(_, of, _)| *of != open)
-        .all(same)
-}
-
-fn kept<T: PartialEq>(a: &[T], b: &[T]) -> bool {
-    std::ptr::eq(a, b) || a == b
 }
 
 fn edits_fit(before: &Project, sheet_id: &SheetId, p: &Project) -> bool {

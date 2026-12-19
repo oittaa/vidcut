@@ -1066,6 +1066,7 @@ pub struct EditOutput {
     pub response: Response,
     pub step: Option<Step>,
     pub effects: EditEffects,
+    pub diff: vidcut_commands::project_diff::ProjectDiff,
     pub(crate) change: Option<Delta>,
     pub(crate) dry_run: bool,
     pub(crate) no_op: bool,

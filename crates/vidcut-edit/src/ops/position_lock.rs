@@ -1,13 +1,37 @@
 use vidcut_base::error::{Error, Result};
+use vidcut_commands::project_diff::ProjectDiff;
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Clip, Project, Timed, TrackId, TrackKind};
 
-pub fn check(before: &Project, sheet_id: &SheetId, after: &Project) -> Result<()> {
-    if before.open_id() != after.open_id()
-        || before.compound_path.len() != after.compound_path.len()
+pub fn check(
+    before: &Project,
+    sheet_id: &SheetId,
+    after: &Project,
+    diff: &ProjectDiff,
+) -> Result<()> {
+    if diff.open_sheet_changed
+        || diff.sheet_key_changed
         || before.open_sheet() != *sheet_id
         || before.fps() != after.fps()
     {
+        return Ok(());
+    }
+    let sheet_diff = match sheet_id {
+        SheetId::Timeline(id) => diff
+            .timelines
+            .modified
+            .iter()
+            .find(|e| e.id == *id)
+            .and_then(|e| e.sheet.as_ref()),
+        SheetId::Compound(id) => diff
+            .compounds
+            .modified
+            .iter()
+            .find(|e| e.id == *id)
+            .and_then(|e| e.sheet.as_ref()),
+        SheetId::Draft => diff.draft.as_ref(),
+    };
+    if sheet_diff.is_none_or(|d| !d.tracks_changed) {
         return Ok(());
     }
     let all = before.settings.position_lock;

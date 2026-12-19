@@ -1,6 +1,7 @@
 mod answer;
 mod area;
 mod defaults;
+pub mod project_diff;
 mod protocol;
 pub mod steps;
 mod types;

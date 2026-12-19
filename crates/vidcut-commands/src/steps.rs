@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
 use serde::{Deserialize, Serialize};
@@ -6,9 +6,9 @@ use serde_json::Value;
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
-    AnyTrackId, Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, MarkerId, Marks,
-    Project, Spot, SubtitleTrack, SubtitleTrackId, Timed, TimelineId, Track, TrackId, TrackView,
-    Tracks, Transition, TransitionId, Transitions,
+    AnyTrackId, Canvas, Clip, ClipId, CompoundTarget, Contents, Cue, CueId, Marks, Project, Spot,
+    SubtitleTrack, SubtitleTrackId, Timed, TimelineId, Track, TrackId, TrackView, Tracks,
+    Transition, TransitionId, Transitions,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
@@ -374,151 +374,7 @@ pub fn groups(line: &[Shared<Step>]) -> Vec<Group> {
     out
 }
 
-pub fn places(before: &Project, sheet_id: &SheetId, after: &Project) -> (Vec<ClipId>, Vec<Span>) {
-    if before.sheet_key() != after.sheet_key() || before.open_sheet() != *sheet_id {
-        return (Vec::new(), Vec::new());
-    }
-    let mut clips = Vec::new();
-    let mut spans: Vec<Span> = Vec::new();
-    let mut shifted = Vec::new();
-    let tracks: Vec<TrackId> = after
-        .tracks(sheet_id)
-        .iter()
-        .chain(before.tracks(sheet_id))
-        .map(|t| t.id)
-        .collect();
-    let mut seen = HashSet::new();
-    let edited = after.tracks(sheet_id).edited(before.tracks(sheet_id));
-    for id in tracks {
-        if !seen.insert(id) {
-            continue;
-        }
-        let (ta, tb) = (
-            before.tracks(sheet_id).by_id(id),
-            after.tracks(sheet_id).by_id(id),
-        );
-        let on = |from: i64, to: i64| Span {
-            track: Some(AnyTrackId::Track(id)),
-            from,
-            to,
-        };
-        let mut here: Vec<_> = (edited.iter())
-            .map(|e| {
-                (
-                    e.was.and_then(|x| clip_on(x, id)),
-                    e.now.and_then(|x| clip_on(x, id)),
-                )
-            })
-            .filter(|(was, now)| was.is_some() || now.is_some())
-            .collect();
-        here.sort_by_key(|(was, now)| match (was, now) {
-            (Some(c), _) => (0, c.start),
-            (None, n) => (1, n.map_or(0, |n| n.start)),
-        });
-        for (was, now) in here {
-            match (was, now) {
-                (Some(c), None) => spans.push(on(c.start, c.end())),
-                (Some(c), Some(n)) if c.clip == n.clip => {
-                    shifted.push((n.id, on(c.start, c.end())));
-                    shifted.push((n.id, on(n.start, n.end())));
-                }
-                (Some(c), Some(n)) => {
-                    clips.push(n.id);
-                    spans.push(on(c.start.min(n.start), c.end().max(n.end())));
-                }
-                (None, Some(n)) => {
-                    clips.push(n.id);
-                    spans.push(on(n.start, n.end()));
-                }
-                (None, None) => {}
-            }
-        }
-        let (xa, xb) = (transitions_on(ta), transitions_on(tb));
-        if xa == xb {
-            continue;
-        }
-        let around = |t: Option<TrackView<'_>>, x: &Transition| {
-            cut(t?, x).map(|at| on(at - x.before, at + x.after))
-        };
-        let old: HashMap<TransitionId, &Transition> = xa.iter().map(|x| (x.id, x)).collect();
-        for x in xb {
-            if old.get(&x.id) != Some(&x) {
-                spans.extend(around(tb, x));
-                if let Some(o) = old.get(&x.id) {
-                    spans.extend(around(ta, o));
-                }
-            }
-        }
-        let left: HashSet<TransitionId> = xb.iter().map(|x| x.id).collect();
-        for x in xa.iter().filter(|x| !left.contains(&x.id)) {
-            spans.extend(around(ta, x));
-        }
-    }
-    if spans.is_empty() && clips.is_empty() {
-        let mut named = HashSet::new();
-        for (id, span) in shifted {
-            if named.insert(id) {
-                clips.push(id);
-            }
-            spans.push(span);
-        }
-    }
-    if before.markers(sheet_id) != after.markers(sheet_id) {
-        let marked = |p: &Project| -> BTreeMap<MarkerId, (i64, i64)> {
-            p.markers(sheet_id)
-                .iter()
-                .map(|k| (k.id, (k.at, k.at + k.duration.max(1))))
-                .collect()
-        };
-        let (ka, kb) = (marked(before), marked(after));
-        for (id, span) in ka.iter().chain(&kb) {
-            let a = ka.get(id);
-            let b = kb.get(id);
-            if a != b {
-                spans.push(Span {
-                    track: None,
-                    from: span.0,
-                    to: span.1,
-                });
-            }
-        }
-    }
-    if before.subtitles(sheet_id) != after.subtitles(sheet_id) {
-        let (qa, qb) = (
-            cues(before.contents(sheet_id)),
-            cues(after.contents(sheet_id)),
-        );
-        let mut hits: Vec<(SubtitleTrackId, &Cue)> = Vec::new();
-        for (id, &(track, c)) in &qa {
-            match qb.get(id) {
-                Some(&now) if now == (track, c) => {}
-                Some(&(t, n)) => {
-                    hits.push((track, c));
-                    hits.push((t, n));
-                }
-                None => hits.push((track, c)),
-            }
-        }
-        for (id, &(track, c)) in &qb {
-            if !qa.contains_key(id) {
-                hits.push((track, c));
-            }
-        }
-        let mut touched: BTreeMap<SubtitleTrackId, (i64, i64)> = BTreeMap::new();
-        for (track, c) in hits {
-            let e = touched.entry(track).or_insert((c.start, c.end()));
-            *e = (e.0.min(c.start), e.1.max(c.end()));
-        }
-        spans.extend(touched.into_iter().map(|(track, (from, to))| Span {
-            track: Some(AnyTrackId::Subtitle(track)),
-            from,
-            to,
-        }));
-    }
-    (clips, merged(spans))
-}
-
-fn cues<'a>(p: Contents<'a>) -> HashMap<CueId, (SubtitleTrackId, &'a Cue)> {
+pub(crate) fn cues<'a>(p: Contents<'a>) -> HashMap<CueId, (SubtitleTrackId, &'a Cue)> {
     (p.subtitles.iter())
         .flat_map(|t| t.cues.iter().map(move |c| (c.id, (t.id, c))))
         .collect()
@@ -966,22 +822,22 @@ pub fn note_branch_tracks(
     }
 }
 
-fn clip_on<'a>(x: Spot<'a>, track: TrackId) -> Option<Timed<&'a Clip>> {
+pub(crate) fn clip_on<'a>(x: Spot<'a>, track: TrackId) -> Option<Timed<&'a Clip>> {
     (x.track == track).then_some(x.clip)
 }
 
-fn transitions_on(t: Option<TrackView<'_>>) -> &[Transition] {
+pub(crate) fn transitions_on(t: Option<TrackView<'_>>) -> &[Transition] {
     t.map_or(&[], |t| &t.head.transitions)
 }
 
-fn cut(track: TrackView<'_>, x: &Transition) -> Option<i64> {
+pub(crate) fn cut(track: TrackView<'_>, x: &Transition) -> Option<i64> {
     let clip = |id: Option<ClipId>| track.clip(id?);
     clip(x.from)
         .map(|c| c.end())
         .or_else(|| clip(x.to).map(|c| c.start))
 }
 
-fn merged(mut spans: Vec<Span>) -> Vec<Span> {
+pub(crate) fn merged(mut spans: Vec<Span>) -> Vec<Span> {
     spans.sort_by(|a, b| (&a.track, a.from, a.to).cmp(&(&b.track, b.from, b.to)));
     let mut out: Vec<Span> = Vec::new();
     for s in spans {

@@ -139,12 +139,15 @@ impl Live {
         }
         let p = open.project();
         let shown = (self.project_snap.as_ref()).filter(|s| s.path == open.store.path());
-        let same_media = shown.filter(|s| s.project.media.same(&p.media));
-        let same_settings = shown.is_some_and(|s| s.project.settings == p.settings);
-        let fonts = same_media.map_or_else(|| crate::present_fonts(p).into(), |s| s.fonts.clone());
+        let p_diff = shown.map(|s| vidcut_commands::project_diff::compare(&s.project, p));
+        let same_media = p_diff.as_ref().is_some_and(|d| !d.media.changed);
+        let same_settings = p_diff.as_ref().is_some_and(|d| !d.settings_changed);
+        let fonts = match (shown, same_media) {
+            (Some(s), true) => s.fonts.clone(),
+            _ => crate::present_fonts(p).into(),
+        };
         let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
         let proxy_dir_changed = *self.proxy_dir != *folder;
-        let same_media = same_media.is_some();
         if !same_media || proxy_dir_changed {
             let proxy = |m: &Media| Some((m.id, m.proxy.as_ref()?.path_in(&folder)));
             self.missing_watch.watch(
@@ -171,10 +174,9 @@ impl Live {
             }
             None => Default::default(),
         };
-        let prev_project = self.project_snap.as_ref().map(|s| s.project.clone());
         let was = self.project_snap.as_ref().filter(|s| s.path == path);
         let prev_colors = was.map(|s| s.colors);
-        let before = was.map(|s| s.project.clone());
+        let before_fps = was.map(|s| s.project.fps());
         let colors = self.colors_of(sheet_id, &project, prev_colors);
         self.history_preview = None;
         self.preview_wanted = None;
@@ -235,14 +237,13 @@ impl Live {
         }
         let at = self.player.position(TIMELINE);
         self.schedule_timeline();
-        if let Some(before) = before {
-            self.retimed_playheads(&before, p, at);
+        if let (Some(was_fps), Some(diff)) = (before_fps, p_diff.as_ref()) {
+            self.retimed_playheads(was_fps, p.fps(), diff, at);
         }
         self.switch_playhead();
         if fonts_changed
             || source_needs_refresh(
-                prev_project.as_deref(),
-                &project,
+                p_diff.as_ref(),
                 proxy_dir_changed,
                 compound_open || source_timeline_open,
                 self.source_generator.is_some(),
@@ -309,26 +310,33 @@ impl Live {
         }
     }
 
-    fn retimed_playheads(&mut self, was: &Project, now: &Project, at: i64) {
-        let rate = |p: &Project, key: &SheetKey| {
-            let id = key.timeline.filter(|_| key.path.is_empty())?;
-            Some(p.find_timeline(id)?.sheet.fps)
-        };
-        let held: Vec<(SheetKey, i64)> = (self.playheads.iter())
-            .map(|(key, &at)| (key.clone(), at))
-            .collect();
-        let moved = |key: &SheetKey| match (rate(was, key), rate(now, key)) {
-            (Some(a), Some(b)) => (a != b).then_some((a, b)),
-            _ => None,
-        };
-        if held.iter().any(|(key, _)| moved(key).is_some()) {
-            for (key, at) in held {
-                let at = moved(&key).map_or(at, |(a, b)| rescale(at, a, b));
-                self.playheads.insert(key, at);
+    fn retimed_playheads(
+        &mut self,
+        was_fps: vidcut_project::time::Rational,
+        now_fps: vidcut_project::time::Rational,
+        diff: &vidcut_commands::project_diff::ProjectDiff,
+        at: i64,
+    ) {
+        if !diff.retimed.is_empty() {
+            let held: Vec<(SheetKey, i64)> = (self.playheads.iter())
+                .map(|(key, &at)| (key.clone(), at))
+                .collect();
+            let moved = |key: &SheetKey| {
+                let id = key.timeline.filter(|_| key.path.is_empty())?;
+                diff.retimed
+                    .iter()
+                    .find(|(t, _, _)| *t == id)
+                    .map(|(_, a, b)| (*a, *b))
+            };
+            if held.iter().any(|(key, _)| moved(key).is_some()) {
+                for (key, at) in held {
+                    let at = moved(&key).map_or(at, |(a, b)| rescale(at, a, b));
+                    self.playheads.insert(key, at);
+                }
             }
         }
-        if was.sheet_key() == now.sheet_key() && was.fps() != now.fps() {
-            self.seek(TIMELINE, rescale(at, was.fps(), now.fps()), false);
+        if !diff.sheet_key_changed && was_fps != now_fps {
+            self.seek(TIMELINE, rescale(at, was_fps, now_fps), false);
         }
     }
 
