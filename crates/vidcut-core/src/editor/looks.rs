@@ -1,8 +1,6 @@
 use std::collections::HashSet;
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ColorCommand, EditCommand, PictureCommand, Request, TimelineCommand};
 use vidcut_edit::ops::{self};
@@ -846,7 +844,7 @@ pub(super) fn window_tracked(
     request: &Request,
     env: &dyn Env,
     playhead: Option<i64>,
-) -> Result<Value> {
+) -> Result<vidcut_commands::GradeWindowTrackRunAnswer> {
     let run = window_run(p, sheet_id, request, playhead)?;
     let flow = env.window_flow(&run.media, &run.plan, run.look.clone())?;
     let size = p.frame_size();
@@ -873,7 +871,11 @@ pub(super) fn window_tracked(
     }
     let [lo, hi] =
         ops::grade_windows::track_run(p, sheet_id, &run.of, (run.n, run.i), (first, &put))?;
-    Ok(json!({ "first": lo, "last": hi, "whole": flow.whole }))
+    Ok(vidcut_commands::GradeWindowTrackRunAnswer {
+        first: lo,
+        last: hi,
+        whole: flow.whole,
+    })
 }
 
 pub fn stabilize_looks(

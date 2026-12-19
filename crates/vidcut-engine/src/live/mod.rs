@@ -443,7 +443,7 @@ impl Live {
                     .and_then(|id| self.after_tracks.iter().position(|a| a.0 == *id))
                     .map(|i| self.after_tracks.remove(i));
                 let tracked = match &result {
-                    Ok(r) => Ok(crate::session::masks_note(r.result.as_json())),
+                    Ok(r) => Ok(crate::session::masks_note(&r.result)),
                     Err(e) => Err(e.clone()),
                 };
                 self.finish(job, result);

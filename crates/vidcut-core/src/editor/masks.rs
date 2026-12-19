@@ -4,7 +4,7 @@ use vidcut_project::model::SheetId;
 use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{ColorCommand, PictureCommand, Request};
+use vidcut_commands::{ColorAnswer, ColorCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
 use vidcut_plan::render::RenderPlan;
 use vidcut_project::model::{ClipId, Played, Project, TimelineId};
@@ -433,7 +433,7 @@ pub(super) struct MaskEdit {
     pub(super) n: u32,
     pub(super) mask: vidcut_project::model::MagicMask,
     pub(super) needs: Vec<MaskNeed>,
-    pub(super) out: Value,
+    pub(super) out: ColorAnswer,
 }
 
 pub(super) fn mask_edit(
@@ -464,7 +464,7 @@ pub(super) fn mask_edit(
             })?;
             let frame = ops::grade::frame_of(p, sheet_id, &of, t)?;
             let (s, click) = clicked(&mut mask, frame, (*place, *negative), *subject)?;
-            let out = json!({ "subject": s, "click": click });
+            let out = ColorAnswer::GradeMaskClick { subject: s, click };
             (of, n, mask, vec![(frame, s)], out, *download)
         }
         Request::Color(ColorCommand::GradeMaskPaint(vidcut_commands::GradeMaskPaint {
@@ -500,7 +500,9 @@ pub(super) fn mask_edit(
                 width: *width,
                 subtract: *subtract,
             });
-            let out = json!({ "stroke": mask.strokes.len() });
+            let out = ColorAnswer::GradeMaskPaint {
+                stroke: mask.strokes.len(),
+            };
             (of, n, mask, Vec::new(), out, false)
         }
         Request::Color(ColorCommand::GradeMaskSet {
@@ -567,7 +569,7 @@ pub(super) fn mask_edit(
                     touched.dedup();
                 }
             }
-            (of, n, mask, touched, Value::Null, *download)
+            (of, n, mask, touched, ColorAnswer::GradeMaskSet, *download)
         }
         Request::Color(ColorCommand::GradeMaskClear(vidcut_commands::GradeMaskClear {
             target,
@@ -633,7 +635,7 @@ pub(super) fn mask_edit(
                 }
                 _ => return Err(Error::usage("give one of `click`, `at` and `from`")),
             };
-            (of, n, mask, touched, Value::Null, *download)
+            (of, n, mask, touched, ColorAnswer::GradeMaskClear, *download)
         }
         _ => return Err(Error::invalid("not a Magic Mask request")),
     };
@@ -739,7 +741,7 @@ pub(super) struct TrackEdit {
     pub(super) mask: vidcut_project::model::MagicMask,
     pub(super) needs: Vec<MaskNeed>,
     pub(super) need: Option<TrackNeed>,
-    pub(super) out: Value,
+    pub(super) out: ColorAnswer,
 }
 
 pub(super) fn mask_track(
@@ -860,12 +862,12 @@ pub(super) fn mask_track(
         |v: Option<[i64; 2]>| Some(v.map_or([first, last], |[a, b]| [a.min(first), b.max(last)]));
     mask.tracked = joined(mask.tracked);
     mask.current = joined(mask.current);
-    let out = json!({
-        "subjects": subjects,
-        "first": first,
-        "last": last,
-        "maps": count,
-    });
+    let out = ColorAnswer::GradeMaskTrack {
+        subjects,
+        first,
+        last,
+        maps: count,
+    };
     let need = (!names.is_empty()).then(|| TrackNeed {
         plan,
         size,

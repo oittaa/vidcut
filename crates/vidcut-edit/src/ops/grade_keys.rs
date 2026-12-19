@@ -1,8 +1,6 @@
 use std::collections::BTreeSet;
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
 use vidcut_project::model::{
     EffectKeys, Grade, GradeKey, GradeKeyKind, GradeNode, KeyStep, Keyframe, Project, Timed,
@@ -254,7 +252,7 @@ pub fn add(
     (n, window): (Option<u32>, Option<usize>),
     at: i64,
     kind: GradeKeyKind,
-) -> Result<Value> {
+) -> Result<(i64, Vec<u32>)> {
     let frame = Clock::of(p, sheet_id, of)?.frame(at);
     let profile = p.settings.dynamics_profile;
     let mut made = Vec::new();
@@ -286,7 +284,7 @@ pub fn add(
         }
         Ok(())
     })?;
-    Ok(json!({ "frame": frame, "nodes": made }))
+    Ok((frame, made))
 }
 
 fn edl_frames(p: &Project, sheet_id: &SheetId) -> Vec<i64> {
@@ -299,7 +297,11 @@ fn edl_frames(p: &Project, sheet_id: &SheetId) -> Vec<i64> {
     frames.into_iter().collect()
 }
 
-pub fn add_marks(p: &mut Project, sheet_id: &SheetId, n: Option<u32>) -> Result<Value> {
+pub fn add_marks(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    n: Option<u32>,
+) -> Result<(Vec<i64>, Vec<u32>)> {
     let frames = edl_frames(p, sheet_id);
     if frames.is_empty() {
         return Err(Error::invalid("the timeline has no edits"));
@@ -335,7 +337,7 @@ pub fn add_marks(p: &mut Project, sheet_id: &SheetId, n: Option<u32>) -> Result<
         }
         Ok(())
     })?;
-    Ok(json!({ "frames": frames, "nodes": made }))
+    Ok((frames, made))
 }
 
 pub fn remove_marks(

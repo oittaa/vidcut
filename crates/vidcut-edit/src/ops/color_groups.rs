@@ -2,9 +2,8 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
+use vidcut_commands::ColorGroupAnswer;
 use vidcut_project::grade::GroupGrade;
 use vidcut_project::model::{
     Clip, ClipId, ColorGroup, ColorGroupId, Grade, Project, Timed, Tracks,
@@ -188,29 +187,29 @@ pub fn collapse(p: &mut Project, sheet_id: &SheetId, clips: &[ClipId]) -> Result
     Ok(())
 }
 
-pub fn get(p: &Project, sheet_id: &SheetId) -> Value {
+pub fn get(p: &Project, sheet_id: &SheetId) -> Vec<ColorGroupAnswer> {
     let mut clips: Vec<Timed<&Clip>> = (p.tracks(sheet_id).every_clip())
         .filter(|c| c.color_group.is_some())
         .collect();
     clips.sort_by_key(|c| c.start);
-    let groups: Vec<Value> = (p.color_groups.iter())
+    p.color_groups
+        .iter()
         .map(|g| {
             let members: Vec<ClipId> = (clips.iter())
                 .filter(|c| c.color_group == Some(g.id))
                 .map(|c| c.id)
                 .collect();
             let v = lookup::group_versions::listed(g);
-            let names: Vec<&str> = v.list.iter().map(|x| x.name.as_str()).collect();
-            json!({
-                "id": g.id,
-                "name": g.name,
-                "clips": members,
-                "pre_clip": g.pre.is_some(),
-                "post_clip": g.post.is_some(),
-                "versions": names,
-                "version": v.current,
-            })
+            let names: Vec<String> = v.list.into_iter().map(|x| x.name).collect();
+            ColorGroupAnswer {
+                id: g.id,
+                name: g.name.clone(),
+                clips: members,
+                pre_clip: g.pre.is_some(),
+                post_clip: g.post.is_some(),
+                versions: names,
+                version: v.current,
+            }
         })
-        .collect();
-    json!(groups)
+        .collect()
 }
