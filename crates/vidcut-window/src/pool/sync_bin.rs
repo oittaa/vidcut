@@ -94,7 +94,16 @@ impl Workspace {
         self.pool.sync_bin.edit = None;
         match result {
             Ok(r) => {
-                let stays = self.pool.sync_bin.past == r.result.as_json()["playhead"].as_i64();
+                let playhead = match &r.result {
+                    vidcut_commands::Answer::Edit(
+                        vidcut_commands::EditAnswer::EditSourceOverwrite(a),
+                    ) => Some(a.playhead),
+                    vidcut_commands::Answer::Edit(vidcut_commands::EditAnswer::EditCloseUp(
+                        Some(a),
+                    )) => Some(a.playhead),
+                    _ => None,
+                };
+                let stays = self.pool.sync_bin.past == playhead;
                 if !stays {
                     self.pool.sync_bin.past = None;
                 }

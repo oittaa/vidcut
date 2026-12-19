@@ -1,6 +1,5 @@
 use eframe::egui::{self, Color32, Sense, Stroke, pos2, vec2};
-use serde_json::Value;
-use vidcut_commands::{ClipRef, EditCommand, OneOrMany, Request};
+use vidcut_commands::{Answer, ClipRef, EditAnswer, EditCommand, OneOrMany, Request};
 use vidcut_project::fades::{SHAPES, shaped};
 use vidcut_project::model::ClipId;
 use vidcut_project::sound_sets::{BatchCrossFade, BatchFade, CrossFadeKind};
@@ -156,8 +155,11 @@ fn side_rows(ui: &mut egui::Ui, name: &str, s: &mut Side, falling: bool) {
     });
 }
 
-fn told(result: &Value) -> Option<String> {
-    let skipped = result["skipped"].as_array().map_or(0, Vec::len);
+fn told(answer: &Answer) -> Option<String> {
+    let Answer::Edit(EditAnswer::ClipBatchFades(a)) = answer else {
+        return None;
+    };
+    let skipped = a.skipped.len();
     (skipped > 0).then(|| format!("{skipped} ends kept: an existing fade or no room"))
 }
 
@@ -171,7 +173,7 @@ impl Workspace {
             match result {
                 Ok(r) => {
                     self.timeline.batch_last = Some(d.settings);
-                    if let Some(text) = told(r.result.as_json()) {
+                    if let Some(text) = told(&r.result) {
                         self.desk.flash = Some((text, std::time::Instant::now()));
                     }
                     return;

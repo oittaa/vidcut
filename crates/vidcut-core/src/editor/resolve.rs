@@ -5,7 +5,7 @@ use vidcut_project::model::{
     SubtitleTrack, SubtitleTrackId, TrackId, TrackOrVca, TrackSlot, TrackView,
 };
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
@@ -15,8 +15,7 @@ use vidcut_commands::{
 };
 use vidcut_edit::ops::{self, Source};
 use vidcut_project::model::{
-    ClipId, Compound, Copied, CueId, Generator, KeyHolder, Marks, Media, Played, Project,
-    TimelineId, TrackKind,
+    ClipId, CueId, Generator, KeyHolder, Marks, Media, Played, Project, TimelineId, TrackKind,
 };
 use vidcut_project::speech::{FindSpeech, HearFrom, SpeechModel};
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec};
@@ -1442,14 +1441,6 @@ pub(super) fn tape_sources(
         .collect())
 }
 
-pub(super) fn clip_ids(ids: &[ClipId]) -> Value {
-    let mut v = json!({ "clip": ids.first().map_or(json!(""), |id| json!(id)) });
-    if ids.len() > 1 {
-        v["clips"] = json!(ids);
-    }
-    v
-}
-
 pub(super) fn matte_target(
     p: &Project,
     matte: Option<&vidcut_project::model::Matte>,
@@ -1558,19 +1549,6 @@ pub(super) fn drop_unused_removed(p: &mut Project) {
         }
         p.media.retain(|m| !unused.contains(&m.id));
     }
-}
-
-pub(super) fn copied_json(
-    p: &Project,
-    clips: Vec<vidcut_project::model::TrackClip>,
-    compounds: Vec<Compound>,
-) -> Value {
-    let mut out = Copied::new(clips, p.fps()).reply("clips");
-    if !compounds.is_empty() {
-        let named: Vec<_> = compounds.iter().map(Compound::named).collect();
-        out["compounds"] = json!(named);
-    }
-    out
 }
 
 pub(super) fn forget_tape_marks(p: &mut Project, media: MediaId) {
@@ -1873,28 +1851,6 @@ pub(super) fn source(p: &Project, sheet_id: &SheetId, params: &SourceParams) -> 
     })
 }
 
-pub(super) fn moved(playhead: Option<i64>, to: impl FnOnce(i64) -> i64) -> Value {
-    match playhead.map(|t| (t, to(t))) {
-        Some((t, to)) if to != t => json!({ "playhead": to }),
-        _ => Value::Null,
-    }
-}
-
-pub(super) fn deleted_playhead(playhead: Option<i64>, taken: &[(i64, i64)], held: bool) -> Value {
-    match held {
-        true => moved(playhead, |t| {
-            (taken.iter())
-                .find(|&&(a, b)| a <= t && t < b)
-                .map_or(t, |&(a, _)| a)
-        }),
-        false => past_cuts(playhead, taken),
-    }
-}
-
-pub(super) fn past_cuts(playhead: Option<i64>, taken: &[(i64, i64)]) -> Value {
-    moved(playhead, |t| ops::past_cuts(t, taken))
-}
-
 pub(super) fn marked_any(marks: &Marks) -> bool {
     let span = marks.span();
     span.mark_in.is_some() || span.mark_out.is_some()
@@ -1969,6 +1925,7 @@ pub fn rate(num: i64, den: i64) -> Rational {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn audio_stream_routes_only_chosen_stream_as_audio_only() {

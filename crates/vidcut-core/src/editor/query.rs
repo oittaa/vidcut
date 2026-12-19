@@ -1,29 +1,12 @@
-use std::borrow::Cow;
-use vidcut_project::model::SheetId;
-
 use serde_json::{Value, json};
-
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{Answer, ColorCommand, EditCommand, Request, TrackNames};
+use vidcut_commands::{Answer, ColorCommand, Request, TrackNames};
 use vidcut_edit::ops::{self};
-use vidcut_project::model::Project;
+use vidcut_project::lookup;
+use vidcut_project::model::{Project, SheetId};
 
 use super::resolve::*;
 use super::*;
-use vidcut_project::lookup;
-
-fn shown_timeline<'a>(
-    p: &'a Project,
-    timeline: Option<&vidcut_commands::TimelineRef>,
-    playhead: Option<i64>,
-) -> Result<(Cow<'a, Project>, Option<i64>)> {
-    let Some(q) = timeline else {
-        return Ok((Cow::Borrowed(p), playhead));
-    };
-    let mut view = p.clone();
-    ops::timelines::open(&mut view, q)?;
-    Ok((Cow::Owned(view), None))
-}
 
 pub(crate) fn query(
     p: &Project,
@@ -53,6 +36,9 @@ pub(crate) fn query(
     }
     if let Some(res) = super::timeline::try_query(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Timeline(a), n));
+    }
+    if let Some(res) = super::edit_cmd::try_query(p, request, playhead) {
+        return res.map(|(a, n)| (Answer::Edit(a), n));
     }
     if let Some(res) = super::picture::try_query(p, sheet_id, request, playhead) {
         return res.map(|(a, n)| (Answer::Picture(a), n));
@@ -138,54 +124,6 @@ pub(crate) fn query(
             Request::Color(ColorCommand::ColorGroupGet {}) => ops::color_groups::get(p, sheet_id),
             Request::Color(ColorCommand::GalleryMemoryList {}) => {
                 ops::gallery::memories(p, &env.stills_dir())
-            }
-            Request::Edit(EditCommand::EditCopy(vidcut_commands::EditCopy {
-                clips,
-                range,
-                cues,
-                timeline,
-                auto_select,
-            })) => {
-                let (src, at) = &shown_timeline(p, timeline.as_ref(), playhead)?;
-                let at = *at;
-                let sheet_id = &src.open_sheet();
-                match (clips, range, cues) {
-                    (Some(clips), None, None) => {
-                        let ids = resolve_clips(src, sheet_id, &clips.to_vec(), at)?;
-                        let copied = lookup::copy_clips(src, sheet_id, &ids)?;
-                        let compounds = lookup::compound::copied_compounds(src, &copied);
-                        copied_json(src, copied, compounds)
-                    }
-                    (None, Some(range), None) => {
-                        let (a, b) = ctx(src, sheet_id, at).range(range)?;
-                        let copied = ops::copy_range_on(src, sheet_id, a, b, *auto_select)?;
-                        let compounds = lookup::compound::copied_compounds(src, &copied);
-                        copied_json(src, copied, compounds)
-                    }
-                    (None, None, Some(cues)) => {
-                        let ids = resolve_cues(src, sheet_id, &cues.to_vec(), at)?;
-                        lookup::subtitles::copy_cues(src, sheet_id, &ids)?.reply("cues")
-                    }
-                    _ => return Err(Error::usage("give `clips`, `range` or `cues`")),
-                }
-            }
-            Request::Edit(EditCommand::EditCopyRanges {
-                ranges,
-                timeline,
-                auto_select,
-            }) => {
-                let (src, at) = &shown_timeline(p, timeline.as_ref(), playhead)?;
-                let at = *at;
-                let sheet_id = &src.open_sheet();
-                let c = ctx(src, sheet_id, at);
-                let mut resolved = Vec::with_capacity(ranges.len());
-                for r in ranges {
-                    let (a, b) = c.range(r)?;
-                    resolved.push(vidcut_commands::FrameRange { start: a, end: b });
-                }
-                let copied = ops::copy_ranges_on(src, sheet_id, &resolved, *auto_select)?;
-                let compounds = lookup::compound::copied_compounds(src, &copied);
-                copied_json(src, copied, compounds)
             }
             live if live.is_live() => {
                 return Err(Error::no_instance(format!(

@@ -5,6 +5,7 @@ use serde_json::Value;
 use vidcut_base::{Error, Result};
 use vidcut_project::model::{AnyTrackId, SubtitleTrackId, TrackId};
 
+pub mod edit;
 pub mod export;
 pub mod media;
 pub mod picture;
@@ -14,6 +15,7 @@ pub mod subtitles;
 pub mod timeline;
 pub mod window;
 
+pub use edit::*;
 pub use export::*;
 pub use media::*;
 pub use picture::*;
@@ -64,6 +66,7 @@ impl TrackNames {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
+    Edit(EditAnswer),
     Export(ExportAnswer),
     Media(MediaAnswer),
     Picture(PictureAnswer),
@@ -84,6 +87,7 @@ impl Default for Answer {
 impl Answer {
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Json(Value::Null))
+            || matches!(self, Self::Edit(e) if e.is_null())
             || matches!(self, Self::Export(e) if e.is_null())
             || matches!(self, Self::Media(m) if m.is_null())
             || matches!(self, Self::Picture(p) if p.is_null())
@@ -118,6 +122,7 @@ impl Answer {
 
     pub fn to_public_json(&self, names: &TrackNames) -> Value {
         match self {
+            Self::Edit(e) => e.to_public_json(names),
             Self::Export(e) => e.to_public_json(),
             Self::Media(m) => m.to_public_json(names),
             Self::Picture(p) => p.to_public_json(names),
@@ -132,6 +137,7 @@ impl Answer {
 
     pub fn to_ipc_json(&self) -> Value {
         match self {
+            Self::Edit(e) => e.to_ipc_json(),
             Self::Export(e) => e.to_ipc_json(),
             Self::Media(m) => m.to_ipc_json(),
             Self::Picture(p) => p.to_ipc_json(),
@@ -211,6 +217,9 @@ impl Answer {
         ) {
             return SoundAnswer::from_ipc_json(method, value).map(Self::Sound);
         }
+        if edit::is_edit_method(method) {
+            return EditAnswer::from_ipc_json(method, value).map(Self::Edit);
+        }
         if picture::is_picture_method(method) {
             return PictureAnswer::from_ipc_json(method, value).map(Self::Picture);
         }
@@ -242,6 +251,7 @@ impl Answer {
 
     pub fn warning_messages(&self) -> &[String] {
         match self {
+            Self::Edit(e) => e.warning_messages(),
             Self::Media(m) => m.warning_messages(),
             Self::Project(p) => p.warning_messages(),
             Self::Subtitles(s) => s.warning_messages(),

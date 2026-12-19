@@ -1459,32 +1459,32 @@ pub(crate) fn vca_set(w: &Words<'_>, p: VcaSet) -> String {
     s.f.text()
 }
 
-pub(super) struct ClipSet<'a> {
-    pub(super) clips: &'a [ClipRef],
-    pub(super) enabled: Option<bool>,
-    pub(super) muted: Option<bool>,
-    pub(super) gain_db: Option<f64>,
-    pub(super) gain_by: Option<f64>,
-    pub(super) pan: Option<f64>,
-    pub(super) pan_on: Option<bool>,
-    pub(super) equalizer: &'a Option<Option<vidcut_project::sound_sets::EqualizerSet>>,
-    pub(super) dialogue_leveler: &'a Option<Option<vidcut_project::sound_sets::DialogueLevelerSet>>,
-    pub(super) compressor: &'a Option<Option<vidcut_project::sound_sets::CompressorSet>>,
-    pub(super) noise_reduction: &'a Option<Option<vidcut_project::sound_sets::NoiseReductionSet>>,
-    pub(super) reverb: &'a Option<Option<vidcut_project::sound_sets::ReverbSet>>,
-    pub(super) fade_in: &'a Option<Option<vidcut_project::sound_sets::SoundFadeSet>>,
-    pub(super) fade_out: &'a Option<Option<vidcut_project::sound_sets::SoundFadeSet>>,
-    pub(super) at: Option<&'a TimeSpec>,
-    pub(super) name: Option<&'a str>,
-    pub(super) color: Option<&'a str>,
-    pub(super) voice_isolation: Option<f64>,
-    pub(super) voice_isolation_on: Option<bool>,
-    pub(super) retime: Option<ClipRetime>,
-    pub(super) render_cache: Option<ClipCache>,
-    pub(super) channel: Option<u32>,
+pub(crate) struct ClipSet<'a> {
+    pub(crate) clips: &'a [ClipRef],
+    pub(crate) enabled: Option<bool>,
+    pub(crate) muted: Option<bool>,
+    pub(crate) gain_db: Option<f64>,
+    pub(crate) gain_by: Option<f64>,
+    pub(crate) pan: Option<f64>,
+    pub(crate) pan_on: Option<bool>,
+    pub(crate) equalizer: &'a Option<Option<vidcut_project::sound_sets::EqualizerSet>>,
+    pub(crate) dialogue_leveler: &'a Option<Option<vidcut_project::sound_sets::DialogueLevelerSet>>,
+    pub(crate) compressor: &'a Option<Option<vidcut_project::sound_sets::CompressorSet>>,
+    pub(crate) noise_reduction: &'a Option<Option<vidcut_project::sound_sets::NoiseReductionSet>>,
+    pub(crate) reverb: &'a Option<Option<vidcut_project::sound_sets::ReverbSet>>,
+    pub(crate) fade_in: &'a Option<Option<vidcut_project::sound_sets::SoundFadeSet>>,
+    pub(crate) fade_out: &'a Option<Option<vidcut_project::sound_sets::SoundFadeSet>>,
+    pub(crate) at: Option<&'a TimeSpec>,
+    pub(crate) name: Option<&'a str>,
+    pub(crate) color: Option<&'a str>,
+    pub(crate) voice_isolation: Option<f64>,
+    pub(crate) voice_isolation_on: Option<bool>,
+    pub(crate) retime: Option<ClipRetime>,
+    pub(crate) render_cache: Option<ClipCache>,
+    pub(crate) channel: Option<u32>,
 }
 
-pub(super) fn clip_set(w: &Words<'_>, sheet_id: &SheetId, p: ClipSet<'_>) -> String {
+pub(crate) fn clip_set(w: &Words<'_>, sheet_id: &SheetId, p: ClipSet<'_>) -> String {
     let clips = w.clip_list(sheet_id, p.clips);
     let named = matches!(clips.as_slice(), [c] if c.name.as_deref().is_some_and(|n| !n.is_empty()));
     let mut s = Set::new(

@@ -3123,17 +3123,53 @@ impl Live {
                     | EditCommand::EditCopyRanges { .. }
                     | EditCommand::EditCut { .. },
                 ) => {
-                    if let Some(clips) = Copied::read(r.result.as_json(), "clips") {
-                        let shown = self.copied(&clips);
-                        let compounds =
-                            serde_json::from_value(r.result.as_json()["compounds"].clone());
-                        self.clipboard.held = Held::Clips {
-                            clips,
-                            compounds: compounds.unwrap_or_default(),
-                            shown,
-                        };
-                    } else if let Some(cues) = Copied::read(r.result.as_json(), "cues") {
-                        self.clipboard.held = Held::Cues(cues);
+                    match &r.result {
+                        vidcut_commands::Answer::Edit(vidcut_commands::EditAnswer::EditCopy(a)) => {
+                            match a.as_ref() {
+                                vidcut_commands::CopiedAnswer::Clips(c) => {
+                                    let clips = Copied::new(c.clips.clone(), c.fps);
+                                    let shown = self.copied(&clips);
+                                    self.clipboard.held = Held::Clips {
+                                        clips,
+                                        compounds: c.compounds.clone(),
+                                        shown,
+                                    };
+                                }
+                                vidcut_commands::CopiedAnswer::Cues(c) => {
+                                    self.clipboard.held =
+                                        Held::Cues(Copied::new(c.cues.clone(), c.fps));
+                                }
+                            }
+                        }
+                        vidcut_commands::Answer::Edit(
+                            vidcut_commands::EditAnswer::EditCopyRanges(c),
+                        ) => {
+                            let clips = Copied::new(c.clips.clone(), c.fps);
+                            let shown = self.copied(&clips);
+                            self.clipboard.held = Held::Clips {
+                                clips,
+                                compounds: c.compounds.clone(),
+                                shown,
+                            };
+                        }
+                        vidcut_commands::Answer::Edit(vidcut_commands::EditAnswer::EditCut(a)) => {
+                            match a.as_ref() {
+                                vidcut_commands::CutAnswer::Clips(c) => {
+                                    let clips = Copied::new(c.clips.clone(), c.fps);
+                                    let shown = self.copied(&clips);
+                                    self.clipboard.held = Held::Clips {
+                                        clips,
+                                        compounds: c.compounds.clone(),
+                                        shown,
+                                    };
+                                }
+                                vidcut_commands::CutAnswer::Cues(c) => {
+                                    self.clipboard.held =
+                                        Held::Cues(Copied::new(c.cues.clone(), c.fps));
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                     if matches!(
                         request,
@@ -3151,11 +3187,13 @@ impl Live {
                 })) if !r.dry_run => {
                     self.selection.ranges.clear();
                     if cues.is_none()
-                        && let Ok(clips) = serde_json::from_value::<Vec<ClipId>>(
-                            r.result.as_json()["clips"].clone(),
-                        )
+                        && let vidcut_commands::Answer::Edit(
+                            vidcut_commands::EditAnswer::EditPaste(
+                                vidcut_commands::PasteAnswer::Clips { clips },
+                            ),
+                        ) = &r.result
                     {
-                        self.selection.clips = clips.into();
+                        self.selection.clips = clips.clone().into();
                     }
                 }
                 Request::Edit(EditCommand::EditDeleteRanges { .. }) if !r.dry_run => {
