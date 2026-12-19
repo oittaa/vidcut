@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use crate::history::{self, HistoryDb, compress_bytes, decompress_bytes};
 use vidcut_base::error::{Error, Result};
 use vidcut_base::lru::Lru;
-use vidcut_commands::history::{Added, HistoryMeta, HistoryStore, Moved};
+use vidcut_commands::history::{Added, HistoryMeta, HistoryStore, Moved, WriteSlice};
+use vidcut_commands::project_diff::ProjectDiff;
 use vidcut_project::change::Change;
 #[cfg(test)]
 use vidcut_project::model::MediaId;
@@ -172,15 +173,7 @@ pub struct Loaded {
 }
 
 pub struct Commit {
-    pub project: Project,
-    pub moves: Vec<Moved>,
-    pub generation: u64,
-}
-
-pub(crate) struct Unsaved<'a> {
-    pub project: &'a Project,
-    pub moves: &'a [Moved],
-    pub generation: u64,
+    pub slices: Vec<WriteSlice>,
 }
 
 #[cfg(unix)]
@@ -866,19 +859,29 @@ impl Store {
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(&self.path, e))?;
             let loaded = self.load_in(&tx)?;
-            let in_file = (!loaded.meta.external_dirty).then(|| loaded.project.clone());
+            let mut needs_full_sync = loaded.meta.external_dirty;
             let (out, commit) = f(loaded)?;
             let Some(commit) = commit else {
                 return Ok(out);
             };
-            let unsaved = Unsaved {
-                project: &commit.project,
-                moves: &commit.moves,
-                generation: commit.generation,
-            };
-            let (meta, _) = self.write(&tx, in_file.as_ref(), &unsaved)?;
+            if commit.slices.is_empty() {
+                return Ok(out);
+            }
+            let mut last_meta = None;
+            for slice in &commit.slices {
+                let diff = if needs_full_sync {
+                    None
+                } else {
+                    slice.diff.as_ref()
+                };
+                let (meta, _) =
+                    self.write(&tx, diff, &slice.project, &slice.moves, slice.generation)?;
+                needs_full_sync = false;
+                last_meta = Some(meta);
+            }
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
             settle(conn);
+            let meta = last_meta.expect("non-empty slices");
             (out, history::due(&meta))
         };
         if compact {
@@ -888,42 +891,48 @@ impl Store {
     }
 
     #[cfg(test)]
-    pub(crate) fn save(&self, was: &Project, commit: &Commit) -> Result<(HistoryMeta, Vec<Added>)> {
+    pub(crate) fn save(&self, commit: &Commit) -> Result<(HistoryMeta, Vec<Added>)> {
         self.with_conn(|conn| {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(&self.path, e))?;
-            let unsaved = Unsaved {
-                project: &commit.project,
-                moves: &commit.moves,
-                generation: commit.generation,
-            };
-            let (meta, added) = self.write(&tx, Some(was), &unsaved)?;
+            if commit.slices.is_empty() {
+                let meta = HistoryDb::read_meta_in(&tx)?;
+                return Ok((meta, Vec::new()));
+            }
+            let mut last_meta = None;
+            let mut all_added = Vec::new();
+            for slice in &commit.slices {
+                let (meta, added) = self.write(
+                    &tx,
+                    slice.diff.as_ref(),
+                    &slice.project,
+                    &slice.moves,
+                    slice.generation,
+                )?;
+                all_added.extend(added);
+                last_meta = Some(meta);
+            }
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
             settle(conn);
-            Ok((meta, added))
+            Ok((last_meta.expect("non-empty slices"), all_added))
         })
     }
 
     pub(crate) fn write(
         &self,
         conn: &Connection,
-        was: Option<&Project>,
-        unsaved: &Unsaved<'_>,
+        diff: Option<&ProjectDiff>,
+        project: &Project,
+        moves: &[Moved],
+        generation: u64,
     ) -> Result<(HistoryMeta, Vec<Added>)> {
-        let diff = was.map(|old| vidcut_commands::project_diff::compare(old, unsaved.project));
-        sync_project(
-            conn,
-            self.dir(),
-            diff.as_ref(),
-            unsaved.project,
-            Some(&self.blob_hashes),
-        )?;
+        sync_project(conn, self.dir(), diff, project, Some(&self.blob_hashes))?;
         let meta = HistoryDb::read_meta_in(conn)?;
-        if unsaved.generation != meta.generation {
+        if generation != meta.generation {
             let mut u = meta.undo;
             let mut r = meta.redo;
-            for m in unsaved.moves {
+            for m in moves {
                 match m {
                     Moved::Step(_) => {
                         u += 1;
@@ -945,9 +954,9 @@ impl Store {
                 }
             }
         }
-        let written = match unsaved.moves.is_empty() {
+        let written = match moves.is_empty() {
             true => (meta, Vec::new()),
-            false => HistoryDb::append_in(conn, self.dir(), &meta, unsaved.moves)?,
+            false => HistoryDb::append_in(conn, self.dir(), &meta, moves)?,
         };
         clear_dirty(conn, &self.path)?;
         Ok(written)
@@ -2632,22 +2641,17 @@ mod tests {
                 return Ok((out, None));
             }
             let commit = Commit {
-                project: ed.project().clone(),
-                moves: ed.moved().to_vec(),
-                generation: ed.db_generation(),
+                slices: ed.take_writes(),
             };
             Ok((out, Some(commit)))
         })
     }
 
-    pub(crate) fn save_editor(store: &Store, ed: &mut Editor, was: &Project) -> Result<()> {
-        let commit = Commit {
-            project: ed.project().clone(),
-            moves: ed.moved().to_vec(),
-            generation: ed.db_generation(),
-        };
-        let (meta, added) = store.save(was, &commit)?;
-        ed.saved(commit.moves.len(), &meta, added);
+    pub(crate) fn save_editor(store: &Store, ed: &mut Editor) -> Result<()> {
+        let slices = ed.take_writes();
+        let moves: usize = slices.iter().map(|s| s.moves.len()).sum();
+        let (meta, added) = store.save(&Commit { slices })?;
+        ed.saved(moves, &meta, added);
         Ok(())
     }
 
@@ -2827,7 +2831,7 @@ mod tests {
         let path = dir.join("p.vidcut");
         let store = Store::create(&path, &project).unwrap();
         let mut editor = load_editor(&store).unwrap();
-        save_editor(&store, &mut editor, &project).unwrap();
+        save_editor(&store, &mut editor).unwrap();
         assert_eq!(editor.project().media(m1).unwrap().path, dir.join("1.mp4"));
     }
 
@@ -2953,10 +2957,9 @@ mod tests {
             json!({"method": "clip.set", "params": {"clips": "c1", "color": "teal"}}),
         )
         .unwrap();
-        let was = ed.project().clone();
         ed.apply(req, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
-        save_editor(&store, &mut ed, &was).unwrap();
+        save_editor(&store, &mut ed).unwrap();
         let written: Vec<i64> = store
             .with_conn(|c| {
                 let mut stmt = c
@@ -3079,10 +3082,9 @@ mod tests {
             json!({"method": "clip.set", "params": {"clips": ["c1"], "name": "renamed"}}),
         )
         .unwrap();
-        let was = ed.project().clone();
         ed.apply(rename, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
-        save_editor(&store, &mut ed, &was).unwrap();
+        save_editor(&store, &mut ed).unwrap();
         let blobs: i64 = store
             .with_conn(|c| {
                 c.query_row("SELECT COUNT(*) FROM blobs", [], |r| r.get(0))
@@ -3126,10 +3128,9 @@ mod tests {
             .unwrap();
         let add_c =
             Envelope::from_json(json!({"method": "bins.add", "params": {"path": "c"}})).unwrap();
-        let was = ed.project().clone();
         ed.apply(add_c, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
-        save_editor(&store, &mut ed, &was).unwrap();
+        save_editor(&store, &mut ed).unwrap();
         let loaded = load_editor(&store).unwrap();
         assert_eq!(
             (loaded.history_counts(), loaded.project().bins.clone()),

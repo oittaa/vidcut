@@ -46,9 +46,7 @@ pub fn transact<T>(store: &Store, f: impl FnOnce(&mut Editor) -> Result<T>) -> R
             return Ok((out, None));
         }
         let commit = Commit {
-            project: editor.project().clone(),
-            moves: editor.moved().to_vec(),
-            generation: editor.db_generation(),
+            slices: editor.take_writes(),
         };
         Ok((out, Some(commit)))
     })

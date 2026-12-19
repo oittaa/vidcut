@@ -9,7 +9,9 @@ use vidcut_project::change::Change;
 use vidcut_project::model::PowerGradesDelta;
 use vidcut_project::shared::Shared;
 
+use crate::project_diff::ProjectDiff;
 use crate::steps::{Branch, Mark, Node, Step, Steps, Tree};
+use vidcut_project::model::Project;
 
 pub use delta::Delta;
 pub use diff::{
@@ -124,6 +126,14 @@ impl Moved {
             Self::Unmark(id) => tree.unmark(*id),
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct WriteSlice {
+    pub project: Project,
+    pub diff: Option<ProjectDiff>,
+    pub moves: Vec<Moved>,
+    pub generation: u64,
 }
 
 pub const HISTORY_CAP: usize = 1 << 17;

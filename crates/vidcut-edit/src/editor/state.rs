@@ -2,6 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use vidcut_base::error::{Error, ErrorCode, Result};
 use vidcut_base::lru::ByBytes;
+use vidcut_commands::history::WriteSlice;
+use vidcut_commands::project_diff::ProjectDiff;
 use vidcut_commands::steps::{Mark, Step, Steps};
 use vidcut_commands::{
     Answer, Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request,
@@ -34,6 +36,8 @@ pub struct Editor {
     project: Project,
     history: History,
     moved: Vec<Moved>,
+    handed_moves: usize,
+    pending_writes: Vec<WriteSlice>,
     db: Option<Arc<dyn HistoryStore>>,
     base_counts: (usize, usize),
     db_generation: u64,
@@ -55,6 +59,8 @@ impl Editor {
             project,
             history,
             moved: Vec::new(),
+            handed_moves: 0,
+            pending_writes: Vec::new(),
             db: None,
             base_counts: (0, 0),
             db_generation: 0,
@@ -97,8 +103,32 @@ impl Editor {
         &self.moved
     }
 
+    pub fn take_writes(&mut self) -> Vec<WriteSlice> {
+        let slices = std::mem::take(&mut self.pending_writes);
+        for s in &slices {
+            self.handed_moves += s.moves.len();
+        }
+        slices
+    }
+
+    fn record_write(&mut self, mut diff: ProjectDiff, rev_changed: bool, from_moved: usize) {
+        if self.db.is_none() {
+            return;
+        }
+        if rev_changed {
+            diff.rev_changed = true;
+        }
+        self.pending_writes.push(WriteSlice {
+            project: self.project.clone(),
+            diff: Some(diff),
+            moves: self.moved[from_moved..].to_vec(),
+            generation: self.db_generation,
+        });
+    }
+
     pub fn saved(&mut self, moves: usize, meta: &HistoryMeta, added: Vec<Added>) {
         self.moved.drain(..moves);
+        self.handed_moves = self.handed_moves.saturating_sub(moves);
         self.base_counts = (meta.undo, meta.redo);
         self.db_generation = meta.generation;
         let mut cache = self.entry_cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -704,12 +734,14 @@ impl Editor {
         }
         after_pg(output.effects.pg.as_ref())?;
         let powergrades = output.effects.pg.map(Box::new);
+        let from_moved = self.moved.len();
         self.project = output.project;
         self.push(Entry {
             step: step.into(),
             change,
             powergrades,
         });
+        self.record_write(output.diff, true, from_moved);
         Ok(output.response)
     }
 
@@ -837,7 +869,9 @@ impl Editor {
                     self.history.marks.push(m.clone());
                 }
             }
+            let from_moved = self.moved.len();
             self.go(moved);
+            self.record_write(ProjectDiff::default(), false, from_moved);
         }
         let answer = vidcut_commands::HistoryMarkAnswer {
             step: at,
@@ -899,12 +933,12 @@ impl Editor {
             .iter()
             .flat_map(|(_, entries)| entries.iter().map(|e| e.step.label.as_str()))
             .collect();
-        let changes = vidcut_commands::project_diff::compare_on(
+        let diff = vidcut_commands::project_diff::compare_on(
             &self.project,
             &project.open_sheet(),
             &project,
-        )
-        .changes;
+        );
+        let changes = diff.changes.clone();
         let result = Answer::Project(vidcut_commands::ProjectAnswer::HistoryRestore(
             vidcut_commands::HistoryRestoreAnswer {
                 restored: labels.iter().map(|s| (*s).to_string()).collect(),
@@ -926,6 +960,7 @@ impl Editor {
         powergrades_moved(&pg_ops, apply_pg)?;
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms);
+        let from_moved = self.moved.len();
         self.project = project;
         for mut m in moved {
             if let Moved::Step(e) = &mut m {
@@ -933,6 +968,7 @@ impl Editor {
             }
             self.go(m);
         }
+        self.record_write(diff, true, from_moved);
         Ok(Response {
             rev: self.project.rev,
             changes,
@@ -956,8 +992,8 @@ impl Editor {
     pub fn record_external(&mut self, project: Project, now_ms: u64) {
         let sheet_id = &project.open_sheet();
         let mut project = project;
-        let (clips, spans) =
-            vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &project).places;
+        let diff = vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &project);
+        let (clips, spans) = diff.places.clone();
         let kind = Some("file".to_string());
         let change = changed(&mut self.project, &mut project)
             .unwrap_or_else(|| Change::Fields(Default::default()));
@@ -965,6 +1001,7 @@ impl Editor {
         if project.edited == self.project.edited {
             project.edited = Some(now_ms);
         }
+        let from_moved = self.moved.len();
         self.project = project;
         self.push(Entry {
             step: Step {
@@ -981,6 +1018,7 @@ impl Editor {
             change: change.into(),
             powergrades: None,
         });
+        self.record_write(diff, true, from_moved);
     }
 
     pub(super) fn go_to(
@@ -1076,11 +1114,13 @@ impl Editor {
         };
         let result =
             super::export::render_ended(&mut working, *job, status.clone(), rendered_clips)?;
-        let changes =
-            vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &working).changes;
+        let diff = vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &working);
+        let changes = diff.changes.clone();
         if !dry_run {
+            let from_moved = self.moved.len();
             working.rev = self.project.rev + 1;
             self.project = working;
+            self.record_write(diff, true, from_moved);
         }
         Ok(Response {
             rev: self.project.rev,
@@ -1103,12 +1143,12 @@ impl Editor {
         apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
     ) -> Result<Response> {
         let (mut project, history, moved, pg_ops) = self.stepped(steps, undo)?;
-        let changes = vidcut_commands::project_diff::compare_on(
+        let diff = vidcut_commands::project_diff::compare_on(
             &self.project,
             &project.open_sheet(),
             &project,
-        )
-        .changes;
+        );
+        let changes = diff.changes.clone();
         let (u, _) = self.history_counts();
         let at = if undo {
             u - steps as usize
@@ -1161,6 +1201,7 @@ impl Editor {
         powergrades_moved(&pg_ops, apply_pg)?;
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms);
+        let from_moved = self.moved.len();
         self.project = project;
         if self.db.is_none() {
             self.history = history;
@@ -1170,6 +1211,7 @@ impl Editor {
         } else {
             Moved::Redo(steps)
         });
+        self.record_write(diff, true, from_moved);
         Ok(Response {
             rev: self.project.rev,
             changes,
