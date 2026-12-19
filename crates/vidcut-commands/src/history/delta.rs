@@ -13,7 +13,7 @@ pub enum Delta {
 }
 
 impl Delta {
-    pub(crate) fn between(before: &Project, after: &Project) -> Self {
+    pub fn between(before: &Project, after: &Project) -> Self {
         Self::Ends(Box::new([before.clone(), after.clone()]))
     }
 
@@ -42,7 +42,7 @@ impl Delta {
         }
     }
 
-    pub(super) fn step(&self, p: &mut Project, forward: bool) -> Result<(), String> {
+    pub fn step(&self, p: &mut Project, forward: bool) -> Result<(), String> {
         if let Self::Ends(ends) = self {
             let [from, to] = match forward {
                 true => [&ends[0], &ends[1]],

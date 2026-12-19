@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use crate::history::{self, HistoryDb, compress_bytes, decompress_bytes};
 use vidcut_base::error::{Error, Result};
 use vidcut_base::lru::Lru;
-use vidcut_edit::editor::{Added, HistoryMeta};
-use vidcut_edit::editor::{Editor, Moved};
+use vidcut_commands::history::{Added, HistoryMeta, Moved};
+use vidcut_edit::editor::Editor;
 use vidcut_project::change::Change;
 #[cfg(test)]
 use vidcut_project::model::MediaId;
@@ -967,10 +967,10 @@ impl Store {
         self.history_db().compact()
     }
 
-    pub fn registers(&self) -> Result<vidcut_edit::registers::Slots> {
+    pub fn registers(&self) -> Result<vidcut_commands::registers::Slots> {
         self.with_conn(|conn| {
             read_tx(conn, &self.path, |tx| {
-                let mut slots = vidcut_edit::registers::empty_slots();
+                let mut slots = vidcut_commands::registers::empty_slots();
                 let mut stmt = tx
                     .prepare_cached("SELECT slot, data FROM registers ORDER BY slot ASC")
                     .map_err(|e| sqlite_err(&self.path, e))?;
@@ -980,9 +980,9 @@ impl Store {
                 for row in rows {
                     let (slot, data) = row.map_err(|e| sqlite_err(&self.path, e))?;
                     if let Ok(slot_u8) = u8::try_from(slot)
-                        && let Ok(idx) = vidcut_edit::registers::check_slot(slot_u8)
+                        && let Ok(idx) = vidcut_commands::registers::check_slot(slot_u8)
                     {
-                        slots[idx] = vidcut_edit::registers::Slot::parse(&data);
+                        slots[idx] = vidcut_commands::registers::Slot::parse(&data);
                     }
                 }
                 Ok(slots)
@@ -993,9 +993,9 @@ impl Store {
     pub fn set_register(
         &self,
         slot: u8,
-        reg: Option<&vidcut_edit::registers::Register>,
-    ) -> Result<vidcut_edit::registers::Slots> {
-        vidcut_edit::registers::check_slot(slot)?;
+        reg: Option<&vidcut_commands::registers::Register>,
+    ) -> Result<vidcut_commands::registers::Slots> {
+        vidcut_commands::registers::check_slot(slot)?;
         self.with_conn(|conn| {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -2803,7 +2803,7 @@ mod tests {
         add_bin(&store, "a");
         external_flip_ripple(store.path());
         let newest = store.load().unwrap().history_view(1).unwrap().0;
-        assert_eq!(newest[0].step.label, vidcut_edit::editor::EXTERNAL);
+        assert_eq!(newest[0].step.label, vidcut_commands::history::EXTERNAL);
     }
 
     #[test]
@@ -3339,7 +3339,7 @@ mod tests {
         let path = dir.path().join("p.vidcut");
         let project = Project::new(Settings::default());
         let store = Store::create(&path, &project).unwrap();
-        let reg = vidcut_edit::registers::Register {
+        let reg = vidcut_commands::registers::Register {
             name: "Color Pass".into(),
             clips: Vec::new(),
             fps: Settings::default().fps,
@@ -3369,17 +3369,17 @@ mod tests {
         let replaced = Store::replace(&path, &project).unwrap();
         assert_eq!(
             replaced.registers().unwrap(),
-            vidcut_edit::registers::empty_slots()
+            vidcut_commands::registers::empty_slots()
         );
     }
 
     #[test]
     fn unreadable_project_register_does_not_hide_others_and_can_be_cleared() {
-        use vidcut_edit::registers::Slot;
+        use vidcut_commands::registers::Slot;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &Project::new(Settings::default())).unwrap();
-        let reg = vidcut_edit::registers::Register {
+        let reg = vidcut_commands::registers::Register {
             name: "Look".into(),
             clips: Vec::new(),
             fps: Settings::default().fps,

@@ -31,7 +31,7 @@ use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_project::voices::{KnownVoice, Library as VoiceLibrary, Signature, VoiceSample};
 
-use super::delta::Delta;
+use super::Delta;
 use super::masks::TrackNeed;
 
 #[derive(Debug, Clone, Default, PartialEq)]

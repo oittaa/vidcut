@@ -10,11 +10,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
-use vidcut_edit::editor::{
+use vidcut_commands::history::{
     Added, Chain, Entries, Entry, EntryCache, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History,
     HistoryMeta, HistoryStore, Moved,
 };
+use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
 use vidcut_project::model::Project;
 use vidcut_project::shared::Shared;
 

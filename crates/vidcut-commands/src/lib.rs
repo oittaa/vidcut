@@ -1,8 +1,10 @@
 mod answer;
 mod area;
 mod defaults;
+pub mod history;
 pub mod project_diff;
 mod protocol;
+pub mod registers;
 pub mod steps;
 mod types;
 
