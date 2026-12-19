@@ -37,9 +37,11 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
         keep.push(app_db.clone());
         skip.push(app_db.clone());
     }
+    let cache_db = vidcut_storage::cache_db::path_in(&dirs.cache);
     if keep_downloads {
         keep.push(vidcut_system::dirs::models());
-        keep.push(vidcut_ai::speech_api::replies_folder());
+        keep.push(cache_db.clone());
+        skip.push(cache_db.clone());
     }
     if let Ok(p) = crate::preferences::load() {
         let f = p.playback_files;
@@ -64,10 +66,18 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
     } else {
         Vec::new()
     };
+    let cache_db_rows = if keep_downloads {
+        vidcut_storage::cache_db::CacheDb::reset_report(&dirs.cache)?
+    } else {
+        Vec::new()
+    };
     if !dry_run {
         vidcut_log::new_file();
         if !saved {
             vidcut_storage::app_db::AppDb::reset_keep_user_data(&dirs.config)?;
+        }
+        if keep_downloads {
+            vidcut_storage::cache_db::CacheDb::reset_keep_downloads(&dirs.cache)?;
         }
         for path in &removed {
             remove(path)?;
@@ -77,6 +87,13 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
     let db_path = vidcut_storage::app_db::path_in(&dirs.config);
     for section in app_db_rows {
         removed.push(PathBuf::from(format!("{}#{section}", db_path.display())));
+    }
+    let cache_db_path = vidcut_storage::cache_db::path_in(&dirs.cache);
+    for section in cache_db_rows {
+        removed.push(PathBuf::from(format!(
+            "{}#{section}",
+            cache_db_path.display()
+        )));
     }
     Ok(ResetAnswer { removed, kept })
 }

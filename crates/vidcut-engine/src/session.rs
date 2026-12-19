@@ -319,6 +319,7 @@ pub(crate) fn run_with(
             ))
         }
         Request::Picture(PictureCommand::PluginsList { format, all }) => {
+            crate::cache_store::ready();
             let prefs = crate::preferences::load()?;
             let cat = vidcut_play::plugins::catalog();
             picture_answer(vidcut_commands::PictureAnswer::PluginsList(Box::new(
@@ -326,6 +327,7 @@ pub(crate) fn run_with(
             )))
         }
         Request::Picture(PictureCommand::PluginsParams { plugin, format }) => {
+            crate::cache_store::ready();
             let prefs = crate::preferences::load()?;
             let cat = vidcut_play::plugins::catalog();
             let Some(info) = cat.find_by_query(plugin, *format) else {
@@ -350,6 +352,7 @@ pub(crate) fn run_with(
             )))
         }
         Request::Picture(PictureCommand::PluginsRescan { clear_failed }) => {
+            crate::cache_store::ready();
             let prefs = crate::preferences::load()?;
             let cfg = crate::preferences::audio_plugin_scan_config(&prefs);
             let cat = vidcut_play::plugins::refresh_catalog(&cfg, *clear_failed);

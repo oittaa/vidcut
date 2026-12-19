@@ -179,6 +179,10 @@ fn run_ui_worker(
 }
 
 impl Plugins for Answers {
+    fn plugin_catalog(&self) -> PluginCatalog {
+        vidcut_storage::cache_db::CacheDb::load_plugins().unwrap_or_default()
+    }
+
     fn scan_plugins(
         &self,
         prefs: &AudioPluginPrefs,

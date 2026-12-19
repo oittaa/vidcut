@@ -98,27 +98,6 @@ pub struct PluginCatalog {
 }
 
 impl PluginCatalog {
-    fn cache_path() -> PathBuf {
-        vidcut_system::dirs::cache().join("audio-plugins.json")
-    }
-
-    pub fn load() -> Self {
-        let path = Self::cache_path();
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return Self::default();
-        };
-        serde_json::from_str(&text).unwrap_or_default()
-    }
-
-    pub fn save(&self) -> std::io::Result<()> {
-        let path = Self::cache_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        vidcut_system::temp::write(&path, text.as_bytes())
-    }
-
     pub fn find(&self, format: PluginFormat, id: &str) -> Option<&PluginInfo> {
         self.plugins
             .iter()

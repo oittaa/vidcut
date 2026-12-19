@@ -843,7 +843,14 @@ fn cache_usage(p: &Preferences) -> vidcut_commands::CacheUsageInfo {
         mb: mb(usage.bytes),
         keep_free_percent: disk_cache::KEEP_FREE_PERCENT,
         models: folder_usage(&dirs::models()),
-        replies: folder_usage(&vidcut_ai::speech_api::replies_folder()),
+        replies: {
+            let (files, bytes) = vidcut_storage::cache_db::CacheDb::speech_replies_usage();
+            vidcut_commands::FolderUsageInfo {
+                path: vidcut_storage::cache_db::path(),
+                files,
+                mb: mb(bytes),
+            }
+        },
         chosen_mb: usage.chosen.map(|b| b >> 20),
         limit_mb: usage.limit.map(|b| b >> 20),
         disk_mb: usage.disk.map(|d| d.size >> 20),

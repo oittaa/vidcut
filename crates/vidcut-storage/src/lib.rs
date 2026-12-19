@@ -1,4 +1,5 @@
 pub mod app_db;
+pub mod cache_db;
 mod history;
 pub mod live_file;
 mod lock;

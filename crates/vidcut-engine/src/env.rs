@@ -192,6 +192,7 @@ impl AvEnv {
         let local_stamp = vidcut_project::when::local_time(vidcut_system::time::now_ms())
             .map_or_else(String::new, |t| t.full().replacen(' ', "-", 1));
         let audio_plugins = if load_plugins {
+            crate::cache_store::ready();
             vidcut_play::plugins::catalog()
         } else {
             vidcut_project::plugins::PluginCatalog::default()
@@ -3678,6 +3679,7 @@ fn start_timecode(
 }
 
 fn speech_options(asked: &Asked) -> Result<vidcut_ai::transcribe::Options<'static>> {
+    crate::cache_store::ready();
     static MODELS: LazyLock<PathBuf> = LazyLock::new(dirs::models);
     let key = match asked.model.paid() && asked.model_file.is_none() {
         true => crate::services::key(asked.model)?,
