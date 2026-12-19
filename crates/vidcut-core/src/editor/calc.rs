@@ -861,12 +861,13 @@ type KnownPickedColors = (usize, PlanSpec, Vec<[f64; 2]>, Result<Vec<[f64; 3]>>)
 type KnownLensDistortion = (usize, Vec<PresentKey>, PlanSpec, i64, Result<f64>);
 type KnownSubjectTracks = (usize, TrackNeed, Result<Vec<String>>);
 type KnownGeneratedProxy = (
-    usize,
-    MediaId,
-    u32,
-    Option<String>,
-    PathBuf,
-    bool,
+    (
+        usize,
+        MediaId,
+        PresentKey,
+        vidcut_project::model::ColorSpace,
+    ),
+    (u32, Option<String>, PathBuf, bool),
     Result<GeneratedProxy>,
 );
 
@@ -2175,13 +2176,13 @@ impl CalcCtx<'_> {
         dir: &Path,
         dry_run: bool,
     ) -> Ask<Result<GeneratedProxy>> {
-        if let Some((_, _, _, _, _, _, r)) =
+        let key = (self.step, media.id, present_key(media), media.color_space);
+        if let Some((_, _, r)) =
             self.known
                 .generated_proxies
                 .iter()
-                .find(|(st, id, l, c, d, dr, _)| {
-                    *st == self.step
-                        && *id == media.id
+                .find(|(k, (l, c, d, dr), _)| {
+                    *k == key
                         && *l == longest
                         && c.as_deref() == codec
                         && d == dir

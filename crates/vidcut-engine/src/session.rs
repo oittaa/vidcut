@@ -878,14 +878,22 @@ pub(crate) fn run_with(
         _ => {
             let store = open()?;
             let env = AvEnv::for_project(store.path());
-            if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
+            let unpacked = if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
                 let copy = store.load_project()?;
                 let mut check = envelope.clone();
                 check.request.check_and_normalize()?;
                 check.check_rev(copy.project().rev)?;
-                crate::env::unpack_otioz(&env, &check.request)?;
+                Some(crate::env::unpack_otioz_tracked(&env, &check.request)?)
+            } else {
+                None
+            };
+            let resp = run_calc(&store, envelope, &env, hooks)?;
+            if let Some(u) = unpacked
+                && !resp.dry_run
+            {
+                u.commit();
             }
-            run_calc(&store, envelope, &env, hooks)?
+            resp
         }
     };
     response.rev = response.rev.max(rev.get());
@@ -1152,8 +1160,15 @@ fn run_calc(
                             remove_files: effects.remove_files,
                             save_voices: effects.save_voices,
                         };
+                        let expected_pg = known.powergrades.as_ref().and_then(|r| r.as_ref().ok());
                         fresh.commit_with(*out, |pg| {
-                            crate::env::commit_effects(env, pg, &file_effects, envelope.dry_run)
+                            crate::env::commit_effects(
+                                env,
+                                pg,
+                                expected_pg,
+                                &file_effects,
+                                envelope.dry_run,
+                            )
                         })
                     } else {
                         loop {
@@ -1198,10 +1213,13 @@ fn run_calc(
                                         }
                                         break Ok(again.response);
                                     }
+                                    let expected_pg =
+                                        known.powergrades.as_ref().and_then(|r| r.as_ref().ok());
                                     break fresh.commit_with(*again, |pg| {
                                         crate::env::commit_effects(
                                             env,
                                             pg,
+                                            expected_pg,
                                             &file_effects,
                                             envelope.dry_run,
                                         )

@@ -43,10 +43,12 @@ pub fn models_after(
     sheet_id: &SheetId,
     request: &Request,
     settings: &EditSettings,
+    pg: &vidcut_project::model::PowerGrades,
+    now_ms: u64,
     playhead: Option<i64>,
 ) -> Result<Models> {
     let mut working = p.clone();
-    let mut pg = vidcut_project::model::PowerGrades::default();
+    let mut pg = pg.clone();
     let known = KnownValues::default();
     let mut used = Vec::new();
     let mut file_writes = Vec::new();
@@ -73,7 +75,7 @@ pub fn models_after(
         mask_puts: &mut mask_puts,
         remove_files: &mut remove_files,
         save_voices: &mut save_voices,
-        now_ms: 0,
+        now_ms,
         step: 0,
     };
     match run(
@@ -86,8 +88,8 @@ pub fn models_after(
         None,
     ) {
         Ok(_) => {}
-        Err(Missing::Need(_)) => {
-            return Err(Error::usage("speech is transcribed by the vidcut program"));
+        Err(Missing::Need(need)) => {
+            return Err(Error::usage(need.conflict_message()));
         }
         Err(Missing::Err(e)) => return Err(e),
     }

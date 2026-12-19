@@ -928,9 +928,16 @@ impl FakeEnv {
                 dry_run,
             } => {
                 let res = self.generate_proxy(&media, longest, codec.as_deref(), &dir, dry_run);
-                known
-                    .generated_proxies
-                    .push((step, media.id, longest, codec, dir, dry_run, res));
+                known.generated_proxies.push((
+                    (
+                        step,
+                        media.id,
+                        crate::editor::present_key(&media),
+                        media.color_space,
+                    ),
+                    (longest, codec, dir, dry_run),
+                    res,
+                ));
             }
             Need::Transcribe { .. }
             | Need::TranscribeFiles { .. }

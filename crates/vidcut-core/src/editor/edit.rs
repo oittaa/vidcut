@@ -194,7 +194,7 @@ fn batch_run(
 
 pub fn preview(p: &mut Project, requests: &[Request], settings: &EditSettings) -> Result<()> {
     let known = KnownValues::default();
-    match preview_step(p, requests, settings, &known)? {
+    match preview_step(p, requests, settings, &known, 0)? {
         Ok(()) => Ok(()),
         Err(need) => Err(Error::usage(match need {
             Need::Transcribe { .. } | Need::TranscribeFiles { .. } => {
@@ -210,6 +210,7 @@ pub fn preview_step(
     requests: &[Request],
     settings: &EditSettings,
     known: &KnownValues,
+    now_ms: u64,
 ) -> Result<std::result::Result<(), Need>> {
     let mut used = Vec::new();
     let mut file_writes = Vec::new();
@@ -236,14 +237,14 @@ pub fn preview_step(
         mask_puts: &mut mask_puts,
         remove_files: &mut remove_files,
         save_voices: &mut save_voices,
-        now_ms: 0,
+        now_ms,
         step: 0,
     };
     for request in requests {
         let mut normalized = request.clone();
         normalized.check_and_normalize()?;
         if let Request::Project(ProjectCommand::Apply { commands, .. }) = &normalized {
-            if let Err(need) = preview_step(p, commands, settings, known)? {
+            if let Err(need) = preview_step(p, commands, settings, known, now_ms)? {
                 return Ok(Err(need));
             }
             continue;
@@ -270,7 +271,7 @@ pub fn preview_step(
 
 pub fn outcome(p: &Project, request: &Request, settings: &EditSettings) -> Result<Project> {
     let known = KnownValues::default();
-    match outcome_step(p, request, settings, &known)? {
+    match outcome_step(p, request, settings, &known, 0)? {
         Ok(q) => Ok(q),
         Err(need) => Err(Error::usage(match need {
             Need::Transcribe { .. } | Need::TranscribeFiles { .. } => {
@@ -286,6 +287,7 @@ pub fn outcome_step(
     request: &Request,
     settings: &EditSettings,
     known: &KnownValues,
+    now_ms: u64,
 ) -> Result<std::result::Result<Project, Need>> {
     let mut normalized = request.clone();
     normalized.check_and_normalize()?;
@@ -315,7 +317,7 @@ pub fn outcome_step(
         mask_puts: &mut mask_puts,
         remove_files: &mut remove_files,
         save_voices: &mut save_voices,
-        now_ms: 0,
+        now_ms,
         step: 0,
     };
     let commands = match &normalized {

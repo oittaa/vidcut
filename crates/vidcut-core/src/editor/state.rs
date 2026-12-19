@@ -447,9 +447,7 @@ impl Editor {
                 Some(delta) => apply_pg(&[(delta.clone(), true)]),
                 None => Ok(()),
             }),
-            EditOutcome::Need(_) => {
-                Err(Error::usage("speech is transcribed by the vidcut program"))
-            }
+            EditOutcome::Need(need) => Err(Error::usage(need.conflict_message())),
         }
     }
 
