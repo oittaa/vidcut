@@ -1097,8 +1097,16 @@ pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>)
         Answer::Export(ExportAnswer::Start(a)) => match a.as_mut() {
             vidcut_commands::ExportStartAnswer::Media(m) => m.notes.insert(0, note),
             vidcut_commands::ExportStartAnswer::Timeline(t) => t.notes.insert(0, note),
-            vidcut_commands::ExportStartAnswer::Job(_)
-            | vidcut_commands::ExportStartAnswer::Queued { .. } => {}
+            vidcut_commands::ExportStartAnswer::Job(j) => {
+                if !j.notes.contains(&note) {
+                    j.notes.insert(0, note);
+                }
+            }
+            vidcut_commands::ExportStartAnswer::Queued { notes, .. } => {
+                if !notes.contains(&note) {
+                    notes.insert(0, note);
+                }
+            }
         },
         Answer::Export(ExportAnswer::RenderStart(
             RenderStartAnswer::Rendered { notes, .. } | RenderStartAnswer::Started { notes, .. },
