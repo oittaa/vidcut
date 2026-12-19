@@ -30,7 +30,7 @@ use vidcut_project::shared::SharedVec;
 use vidcut_system::dirs::windows_absolute;
 
 const APP_ID: i32 = 0x5643_5554;
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 const BLOB_MIN_SAMPLES: usize = 16;
 const BLOB_HASHES_KEPT: usize = 512;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -45,7 +45,7 @@ type BlobHashCache = Mutex<Lru<usize, (BlobWeak, String), BLOB_HASHES_KEPT>>;
 const SCHEMA: &str = "\
 PRAGMA page_size = 4096;
 PRAGMA application_id = 1447253332;
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     rev INTEGER NOT NULL,
@@ -128,7 +128,7 @@ CREATE TABLE history_meta (
 );
 CREATE TABLE history_base (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    base_json BLOB
+    base BLOB
 );
 CREATE TABLE history_events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -136,7 +136,7 @@ CREATE TABLE history_events (
     at_pos INTEGER,
     step_id INTEGER,
     label TEXT,
-    step_meta TEXT,
+    step_meta BLOB,
     change_delta BLOB
 );
 CREATE INDEX idx_history_events_kind_at ON history_events (kind, at_pos, seq DESC);
