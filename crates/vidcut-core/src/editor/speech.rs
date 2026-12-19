@@ -929,6 +929,8 @@ pub(super) fn time_from_kept(
     let known = KnownValues::default();
     let mut used = Vec::new();
     let mut file_writes = Vec::new();
+    let mut render_stills = Vec::new();
+    let mut import_stills = Vec::new();
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
@@ -940,6 +942,8 @@ pub(super) fn time_from_kept(
         known: &known,
         used: &mut used,
         file_writes: &mut file_writes,
+        render_stills: &mut render_stills,
+        import_stills: &mut import_stills,
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,

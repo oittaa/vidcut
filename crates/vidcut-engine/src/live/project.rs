@@ -93,19 +93,19 @@ impl OpenProject {
         }
     }
 
-    pub(crate) fn commit(
+    pub(crate) fn commit_with(
         &mut self,
         output: vidcut_core::editor::EditOutput,
         mutation: bool,
         env: &dyn Env,
+        after_pg: impl FnOnce() -> Result<()>,
     ) -> (Result<Response>, bool) {
         if !mutation || !output.commits() {
             return (Ok(output.response), false);
         }
-        match self
-            .file
-            .edit(&mut self.editor, |editor| editor.commit(output, env))
-        {
+        match self.file.edit(&mut self.editor, |editor| {
+            editor.commit_with(output, env, after_pg)
+        }) {
             Ok(edited) => (edited.result, edited.changed || edited.refreshed),
             Err(e) => (Err(e), false),
         }

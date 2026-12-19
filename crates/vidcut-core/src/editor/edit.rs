@@ -55,7 +55,7 @@ pub(super) fn run(
                 )
             })
         }
-        _ => mutate(p, pg, request, env, calc, playhead, pass == Pass::DryRun),
+        _ => mutate(p, pg, request, env, calc, playhead, pass != Pass::Edit),
     }
 }
 
@@ -70,6 +70,59 @@ fn is_transcript_cmd(cmd: &Request) -> bool {
             vidcut_commands::MediaCommand::AnalyzeWords { .. }
                 | vidcut_commands::MediaCommand::MediaTranscribe { .. },
         )
+    )
+}
+
+fn is_heavy_sibling(cmd: &Request) -> bool {
+    use vidcut_commands::{
+        ColorCommand, MediaCommand, PictureCommand, SoundCommand, TimelineCommand,
+    };
+    use vidcut_project::model::AngleSync;
+    matches!(
+        cmd,
+        Request::Media(MediaCommand::ProxyGenerate { .. } | MediaCommand::VoicesSave(_))
+            | Request::Sound(SoundCommand::SpeakersMatch(_))
+            | Request::Edit(
+                EditCommand::ClipNormalize(_)
+                    | EditCommand::EditDetectSceneCuts(_)
+                    | EditCommand::EditCloseUp { .. }
+                    | EditCommand::EditRippleDeleteSilence(_)
+                    | EditCommand::EditRippleDeleteWords { quiet: true, .. }
+            )
+            | Request::Color(
+                ColorCommand::GradeAutoColor { .. }
+                    | ColorCommand::GradeQualifierPick(_)
+                    | ColorCommand::GalleryGrab { .. }
+                    | ColorCommand::GradeMaskClick(_)
+                    | ColorCommand::GradeMaskSet { .. }
+                    | ColorCommand::GradeMaskClear(_)
+                    | ColorCommand::GradeMaskTrack { .. }
+                    | ColorCommand::GradeMaskRetrack { .. }
+                    | ColorCommand::GradeWindowTrackRun(_)
+            )
+            | Request::Picture(
+                PictureCommand::MotionFind(_)
+                    | PictureCommand::MotionTrack(_)
+                    | PictureCommand::PictureStabilize { .. }
+                    | PictureCommand::PictureAnalyzeLens { .. }
+                    | PictureCommand::PictureReframe(_)
+            )
+            | Request::Timeline(
+                TimelineCommand::MulticamSmartSwitch(_)
+                    | TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
+                        sync: AngleSync::Sound,
+                        rows: None,
+                        ..
+                    })
+                    | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
+                        sync: AngleSync::Sound,
+                        ..
+                    })
+                    | TimelineCommand::MulticamLayout {
+                        sync: AngleSync::Sound,
+                        ..
+                    }
+            )
     )
 }
 
@@ -89,6 +142,8 @@ pub(super) fn batch(
         let mut trial_pg = pg.clone();
         let mut trial_used = Vec::new();
         let mut file_writes = Vec::new();
+        let mut render_stills = Vec::new();
+        let mut import_stills = Vec::new();
         let mut copy_stills = Vec::new();
         let mut export_stills = Vec::new();
         let mut write_sidecars = Vec::new();
@@ -99,6 +154,8 @@ pub(super) fn batch(
             known: calc.known,
             used: &mut trial_used,
             file_writes: &mut file_writes,
+            render_stills: &mut render_stills,
+            import_stills: &mut import_stills,
             copy_stills: &mut copy_stills,
             export_stills: &mut export_stills,
             write_sidecars: &mut write_sidecars,
@@ -115,9 +172,10 @@ pub(super) fn batch(
             playhead,
             Pass::DryRun,
             None,
+            true,
         )?;
     }
-    batch_run(p, pg, commands, env, calc, playhead, pass, labels)
+    batch_run(p, pg, commands, env, calc, playhead, pass, labels, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -130,10 +188,14 @@ fn batch_run(
     playhead: Option<i64>,
     pass: Pass,
     mut labels: Option<&mut Vec<String>>,
+    skip_heavy: bool,
 ) -> Ask<ApplyAnswer> {
     let mut results = Vec::new();
     for (i, cmd) in commands.iter().enumerate() {
         calc.step = i;
+        if skip_heavy && is_heavy_sibling(cmd) {
+            continue;
+        }
         if matches!(
             cmd,
             Request::Project(
@@ -163,7 +225,7 @@ fn batch_run(
             }
             let was = vidcut_project::nesting::lengths(p);
             let r =
-                mutate(p, pg, cmd, env, calc, playhead, pass == Pass::DryRun).and_then(|(a, n)| {
+                mutate(p, pg, cmd, env, calc, playhead, pass != Pass::Edit).and_then(|(a, n)| {
                     need_timeline(p, &p.open_sheet())
                         .map(|_| (a, n))
                         .map_err(Missing::from)
@@ -176,6 +238,7 @@ fn batch_run(
         };
         let (result, track_names) = match r {
             Ok(v) => v,
+            Err(Missing::Need(_)) if pass == Pass::Prepare => continue,
             Err(Missing::Need(n)) => return Err(Missing::Need(n)),
             Err(Missing::Err(e)) => {
                 return Err(Error::new(
@@ -221,6 +284,8 @@ pub fn preview_step(
 ) -> Result<std::result::Result<(), Need>> {
     let mut used = Vec::new();
     let mut file_writes = Vec::new();
+    let mut render_stills = Vec::new();
+    let mut import_stills = Vec::new();
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
@@ -231,6 +296,8 @@ pub fn preview_step(
         known,
         used: &mut used,
         file_writes: &mut file_writes,
+        render_stills: &mut render_stills,
+        import_stills: &mut import_stills,
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,
@@ -298,6 +365,8 @@ pub fn outcome_step(
     let mut q = p.clone();
     let mut used = Vec::new();
     let mut file_writes = Vec::new();
+    let mut render_stills = Vec::new();
+    let mut import_stills = Vec::new();
     let mut copy_stills = Vec::new();
     let mut export_stills = Vec::new();
     let mut write_sidecars = Vec::new();
@@ -308,6 +377,8 @@ pub fn outcome_step(
         known,
         used: &mut used,
         file_writes: &mut file_writes,
+        render_stills: &mut render_stills,
+        import_stills: &mut import_stills,
         copy_stills: &mut copy_stills,
         export_stills: &mut export_stills,
         write_sidecars: &mut write_sidecars,

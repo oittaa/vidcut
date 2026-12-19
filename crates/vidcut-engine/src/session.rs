@@ -884,6 +884,18 @@ pub(crate) fn run_with(
         _ => {
             let store = open()?;
             let env = AvEnv::for_project(store.path());
+            if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
+                crate::env::unpack_otioz(&env, &envelope.request)?;
+            }
+            if !envelope.dry_run
+                && matches!(
+                    &envelope.request,
+                    Request::Project(ProjectCommand::Apply { commands, .. })
+                        if commands.iter().any(|c| crate::live::runs_long(c) && !uses_transcript_loop(c))
+                )
+            {
+                work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
+            }
             if uses_transcript_loop(&envelope.request) {
                 run_calc(&store, envelope, &env, hooks)?
             } else {
@@ -1240,16 +1252,21 @@ fn run_calc(
                             used_transcripts: Vec::new(),
                             pg: None,
                             file_writes: effects.file_writes,
+                            render_stills: effects.render_stills,
+                            import_stills: effects.import_stills,
                             copy_stills: effects.copy_stills,
                             export_stills: effects.export_stills,
                             write_sidecars: effects.write_sidecars,
                             remove_transcripts: effects.remove_transcripts,
                             mask_puts: effects.mask_puts,
                         };
-                        if !envelope.dry_run {
-                            crate::env::apply_file_effects(env, &file_effects)?;
-                        }
-                        fresh.commit(*out, env)
+                        fresh.commit_with(*out, env, || {
+                            if !envelope.dry_run {
+                                crate::env::apply_file_effects(env, &file_effects)
+                            } else {
+                                Ok(())
+                            }
+                        })
                     } else {
                         loop {
                             match fresh.calculate(
@@ -1278,16 +1295,27 @@ fn run_calc(
                                         used_transcripts: Vec::new(),
                                         pg: None,
                                         file_writes: effects.file_writes,
+                                        render_stills: effects.render_stills,
+                                        import_stills: effects.import_stills,
                                         copy_stills: effects.copy_stills,
                                         export_stills: effects.export_stills,
                                         write_sidecars: effects.write_sidecars,
                                         remove_transcripts: effects.remove_transcripts,
                                         mask_puts: effects.mask_puts,
                                     };
-                                    if !envelope.dry_run {
-                                        crate::env::apply_file_effects(env, &file_effects)?;
+                                    if !again.commits() {
+                                        if !envelope.dry_run {
+                                            crate::env::apply_file_effects(env, &file_effects)?;
+                                        }
+                                        break Ok(again.response);
                                     }
-                                    break fresh.commit(*again, env);
+                                    break fresh.commit_with(*again, env, || {
+                                        if !envelope.dry_run {
+                                            crate::env::apply_file_effects(env, &file_effects)
+                                        } else {
+                                            Ok(())
+                                        }
+                                    });
                                 }
                             }
                         }

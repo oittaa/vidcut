@@ -61,6 +61,19 @@ pub struct RemoveTranscript {
     pub key: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct RenderStillEffect {
+    pub project: Box<Project>,
+    pub spec: Box<PlanSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportStillEffect {
+    pub image: Option<PathBuf>,
+    pub lut: Option<PathBuf>,
+    pub dest_dir: PathBuf,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NeedKey {
     Transcribe(usize),
@@ -863,6 +876,8 @@ pub struct EditEffects {
     pub used_transcripts: Vec<UsedTranscript>,
     pub pg: Option<PgPending>,
     pub file_writes: Vec<FileWrite>,
+    pub render_stills: Vec<RenderStillEffect>,
+    pub import_stills: Vec<ImportStillEffect>,
     pub copy_stills: Vec<CopyStill>,
     pub export_stills: Vec<ExportStillImage>,
     pub write_sidecars: Vec<WriteStillSidecar>,
@@ -873,6 +888,8 @@ pub struct EditEffects {
 impl EditEffects {
     pub fn has_file_effects(&self) -> bool {
         !self.file_writes.is_empty()
+            || !self.render_stills.is_empty()
+            || !self.import_stills.is_empty()
             || !self.copy_stills.is_empty()
             || !self.export_stills.is_empty()
             || !self.write_sidecars.is_empty()
@@ -930,6 +947,8 @@ pub(crate) struct CalcCtx<'a> {
     pub known: &'a KnownValues,
     pub used: &'a mut Vec<UsedTranscript>,
     pub file_writes: &'a mut Vec<FileWrite>,
+    pub render_stills: &'a mut Vec<RenderStillEffect>,
+    pub import_stills: &'a mut Vec<ImportStillEffect>,
     pub copy_stills: &'a mut Vec<CopyStill>,
     pub export_stills: &'a mut Vec<ExportStillImage>,
     pub write_sidecars: &'a mut Vec<WriteStillSidecar>,

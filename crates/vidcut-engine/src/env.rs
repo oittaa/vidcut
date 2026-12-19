@@ -347,6 +347,7 @@ impl AvEnv {
         src_image: Option<&Path>,
         output_lut: Option<&Path>,
         dest_dir: &Path,
+        write: bool,
     ) -> Result<String> {
         let lut = match output_lut {
             Some(path) => {
@@ -356,7 +357,7 @@ impl AvEnv {
             }
             None => None,
         };
-        vidcut_play::export::still::import_still_image(src_image, lut.as_ref(), dest_dir)
+        vidcut_play::export::still::import_still_image_if(src_image, lut.as_ref(), dest_dir, write)
             .map_err(av_error)
     }
 
@@ -2853,7 +2854,7 @@ pub(crate) fn fetch_sync_need(
             unpack,
             write,
         } => {
-            let res = env.open_timeline(&path, unpack.as_deref(), write);
+            let res = env.open_timeline(&path, unpack.as_deref(), false);
             known.timelines.push((step, path, unpack, write, res));
         }
         Need::ParseOtio {
@@ -2960,7 +2961,7 @@ pub(crate) fn fetch_sync_need(
             spec,
             dry_run,
         } => {
-            let res = env.still(&project, &spec, dry_run);
+            let res = env.still(&project, &spec, true);
             known.rendered_stills.push((step, *spec, dry_run, res));
         }
         Need::ImportStillImage {
@@ -2969,7 +2970,7 @@ pub(crate) fn fetch_sync_need(
             lut,
             dest_dir,
         } => {
-            let res = env.import_still_image(image.as_deref(), lut.as_deref(), &dest_dir);
+            let res = env.import_still_image(image.as_deref(), lut.as_deref(), &dest_dir, false);
             known
                 .imported_stills
                 .push((step, image, lut, dest_dir, res));
@@ -2994,10 +2995,50 @@ pub(crate) fn fetch_sync_need(
     Ok(())
 }
 
+pub(crate) fn has_otioz_import(request: &vidcut_commands::Request) -> bool {
+    use vidcut_commands::{ProjectCommand, Request, TimelineCommand};
+    match request {
+        Request::Timeline(TimelineCommand::TimelineImport(vidcut_commands::TimelineImport {
+            path: Some(path),
+            ..
+        })) => vidcut_project::lookup::timelines::is_otioz(path),
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            commands.iter().any(has_otioz_import)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn unpack_otioz(env: &AvEnv, request: &vidcut_commands::Request) -> Result<()> {
+    use vidcut_commands::{ProjectCommand, Request, TimelineCommand};
+    match request {
+        Request::Timeline(TimelineCommand::TimelineImport(vidcut_commands::TimelineImport {
+            path: Some(path),
+            unpack,
+            ..
+        })) if vidcut_project::lookup::timelines::is_otioz(path) => {
+            env.open_timeline(path, unpack.as_deref(), true).map(drop)
+        }
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            for cmd in commands {
+                unpack_otioz(env, cmd)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn apply_file_effects(
     env: &AvEnv,
     effects: &vidcut_core::editor::EditEffects,
 ) -> Result<()> {
+    for r in &effects.render_stills {
+        env.still(&r.project, &r.spec, false)?;
+    }
+    for i in &effects.import_stills {
+        env.import_still_image(i.image.as_deref(), i.lut.as_deref(), &i.dest_dir, true)?;
+    }
     for c in &effects.copy_stills {
         env.copy_still(&c.from_dir, &c.to_dir, &c.name)?;
     }
@@ -3059,16 +3100,27 @@ pub(crate) fn apply_sync(
                     used_transcripts: Vec::new(),
                     pg: None,
                     file_writes: effects.file_writes,
+                    render_stills: effects.render_stills,
+                    import_stills: effects.import_stills,
                     copy_stills: effects.copy_stills,
                     export_stills: effects.export_stills,
                     write_sidecars: effects.write_sidecars,
                     remove_transcripts: effects.remove_transcripts,
                     mask_puts: effects.mask_puts,
                 };
-                if !dry_run {
-                    apply_file_effects(env, &file_effects)?;
+                if !out.commits() {
+                    if !dry_run {
+                        apply_file_effects(env, &file_effects)?;
+                    }
+                    return Ok(out.response);
                 }
-                return editor.commit(*out, env);
+                return editor.commit_with(*out, env, || {
+                    if !dry_run {
+                        apply_file_effects(env, &file_effects)
+                    } else {
+                        Ok(())
+                    }
+                });
             }
         }
     }
@@ -3138,6 +3190,9 @@ pub(crate) fn project_from_otio_sync(
     env: &AvEnv,
     settings: &vidcut_edit::EditSettings,
 ) -> Result<(Project, Vec<String>)> {
+    if write && vidcut_project::lookup::timelines::is_otioz(path) {
+        env.open_timeline(path, None, true)?;
+    }
     let mut known = vidcut_core::editor::KnownValues::default();
     loop {
         match vidcut_core::editor::project_from_otio_step(
