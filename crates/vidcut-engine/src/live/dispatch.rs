@@ -6,8 +6,8 @@ use vidcut_base::{Error, Result};
 use vidcut_commands::{
     Answer, ClipRef, ColorAnswer, ColorCommand, EditCommand, Envelope, ExportCommand,
     GradeCopyAnswer, GuiPanel, MediaCommand, OneOrMany, PictureCommand, PoolMode, ProjectCommand,
-    RegisterScope, Request, Response, ScreenshotTarget, SoundCommand,
-    TimelineCommand, ViewerMode, WindowCommand,
+    RegisterScope, Request, Response, ScreenshotTarget, SoundCommand, TimelineCommand, ViewerMode,
+    WindowCommand,
 };
 use vidcut_core::editor::{
     compound_context, media_context, moved_to, resolve_bus_or_track, resolve_track,
@@ -2330,8 +2330,13 @@ impl Live {
                 let measure = move || {
                     let env = AvEnv::for_project(&path);
                     let settings = env.settings_for(&copy.request);
-                    vidcut_core::Editor::new(project, Default::default())
-                        .prepare(copy, &settings, &env, playhead)
+                    crate::env::prepare_sync(
+                        &vidcut_core::Editor::new(project, Default::default()),
+                        &copy,
+                        &settings,
+                        &env,
+                        playhead,
+                    )
                 };
                 Step::Measure(plain(measure), Box::new(envelope), playhead)
             }
@@ -2354,8 +2359,13 @@ impl Live {
                 let encode = move || {
                     let env = AvEnv::for_project(&path);
                     let settings = env.settings_for(&copy.request);
-                    vidcut_core::Editor::new(project, Default::default())
-                        .prepare(copy, &settings, &env, None)
+                    crate::env::prepare_sync(
+                        &vidcut_core::Editor::new(project, Default::default()),
+                        &copy,
+                        &settings,
+                        &env,
+                        None,
+                    )
                 };
                 Step::Encode(plain(encode), Box::new(envelope), title, "proxy")
             }
@@ -2906,7 +2916,6 @@ impl Live {
                     }
                     let effects = std::mem::take(&mut out.effects);
                     out.effects.pg = effects.pg;
-                    let used_transcripts = effects.used_transcripts;
                     let file_effects = vidcut_core::editor::EditEffects {
                         used_transcripts: Vec::new(),
                         pg: None,
@@ -2917,32 +2926,12 @@ impl Live {
                         remove_transcripts: effects.remove_transcripts,
                         mask_puts: effects.mask_puts,
                     };
-                    let committed = mutation && out.commits();
-                    let (mut result, changed) = open.commit(*out, mutation, &env);
                     if !inflight.envelope.dry_run
-                        && let Ok(ref mut resp) = result
+                        && let Err(e) = crate::env::apply_file_effects(&env, &file_effects)
                     {
-                        if let Err(e) =
-                            env.persist_file_transcripts(&used_transcripts, &inflight.known)
-                        {
-                            if committed {
-                                resp.warnings
-                                    .push(format!("transcript cache not saved: {}", e.message));
-                            } else {
-                                result = Err(e);
-                            }
-                        }
-                        if let Ok(ref mut resp) = result
-                            && let Err(e) = crate::env::apply_file_effects(&env, &file_effects)
-                        {
-                            if committed {
-                                resp.warnings
-                                    .push(format!("file output not saved: {}", e.message));
-                            } else {
-                                result = Err(e);
-                            }
-                        }
+                        return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
                     }
+                    let (result, changed) = open.commit(*out, mutation, &env);
                     let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
                     self.after_edit(&request, origin, &result, changed || refreshed);
                     return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));

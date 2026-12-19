@@ -9,10 +9,13 @@ pub use vidcut_project::duck::{GRAPH_POINTS_PER_SECOND, Graph};
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{Duck, DuckDetect, Media, Project, TrackId};
 
+type LevelsFn<'a> = &'a dyn Fn(&Media, u32) -> Result<Arc<AudioLevels>>;
+type VoiceActivityFn<'a> = &'a dyn Fn(&Media, u32, bool) -> Result<Arc<VoiceActivity>>;
+
 pub struct AudioSources<'a> {
-    pub audio_levels: &'a dyn Fn(&Media, u32) -> Result<Arc<AudioLevels>>,
-    pub fine_audio_levels: &'a dyn Fn(&Media, u32) -> Result<Arc<AudioLevels>>,
-    pub voice_activity: &'a dyn Fn(&Media, u32, bool) -> Result<Arc<VoiceActivity>>,
+    pub audio_levels: LevelsFn<'a>,
+    pub fine_audio_levels: LevelsFn<'a>,
+    pub voice_activity: VoiceActivityFn<'a>,
 }
 
 use super::audio::{AudioPiece, BusMix, Ducking, SoundMix, Strip, levelled_tracks};

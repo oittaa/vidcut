@@ -1162,7 +1162,7 @@ pub(super) fn signatures_of_speech(
         return Ok(speech.signatures.clone());
     }
     let plan = media_sound_plan(p, m, stream, 1)?;
-    Ok(calc.voice_signatures(p, m, stream, &plan, speech, download)?)
+    Ok(calc.voice_signatures(p, m, stream, &plan, speech, download)??)
 }
 
 pub(super) fn match_project_voices(
@@ -1202,7 +1202,7 @@ pub(super) fn match_project_voices(
                 speech.signatures.clone()
             } else if need_compute {
                 let plan = media_sound_plan(p, m, a.index, 1)?;
-                calc.voice_signatures(p, m, a.index, &plan, &speech, opts.download)?
+                calc.voice_signatures(p, m, a.index, &plan, &speech, opts.download)??
             } else {
                 continue;
             };

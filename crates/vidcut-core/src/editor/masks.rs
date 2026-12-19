@@ -999,11 +999,7 @@ pub fn prepared_for_plan<'a>(
     }
 }
 
-pub(crate) fn mask_tracked_calc(
-    p: &Project,
-    calc: &mut CalcCtx<'_>,
-    need: &TrackNeed,
-) -> Ask<()> {
+pub(crate) fn mask_tracked_calc(p: &Project, calc: &mut CalcCtx<'_>, need: &TrackNeed) -> Ask<()> {
     if need
         .names
         .iter()

@@ -1235,13 +1235,12 @@ fn run_calc(
                 crate::env::verify_transcripts(&out.effects.used_transcripts)?;
                 if !envelope.request.is_mutation() || !out.commits() {
                     if !envelope.dry_run {
-                        env.persist_file_transcripts(&out.effects.used_transcripts, &known)?;
                         crate::env::apply_file_effects(env, &out.effects)?;
                     }
                     return Ok(out.response);
                 }
                 return store.transact(|fresh| {
-                    let (mut resp, used, file_effects) = if fresh.project().rev == base_rev {
+                    if fresh.project().rev == base_rev {
                         let effects = std::mem::take(&mut out.effects);
                         out.effects.pg = effects.pg;
                         let file_effects = vidcut_core::editor::EditEffects {
@@ -1254,11 +1253,10 @@ fn run_calc(
                             remove_transcripts: effects.remove_transcripts,
                             mask_puts: effects.mask_puts,
                         };
-                        (
-                            fresh.commit(*out, env)?,
-                            effects.used_transcripts,
-                            file_effects,
-                        )
+                        if !envelope.dry_run {
+                            crate::env::apply_file_effects(env, &file_effects)?;
+                        }
+                        fresh.commit(*out, env)
                     } else {
                         loop {
                             match fresh.calculate(
@@ -1293,26 +1291,14 @@ fn run_calc(
                                         remove_transcripts: effects.remove_transcripts,
                                         mask_puts: effects.mask_puts,
                                     };
-                                    break (
-                                        fresh.commit(*again, env)?,
-                                        effects.used_transcripts,
-                                        file_effects,
-                                    );
+                                    if !envelope.dry_run {
+                                        crate::env::apply_file_effects(env, &file_effects)?;
+                                    }
+                                    break fresh.commit(*again, env);
                                 }
                             }
                         }
-                    };
-                    if !envelope.dry_run {
-                        if let Err(e) = env.persist_file_transcripts(&used, &known) {
-                            resp.warnings
-                                .push(format!("transcript cache not saved: {}", e.message));
-                        }
-                        if let Err(e) = crate::env::apply_file_effects(env, &file_effects) {
-                            resp.warnings
-                                .push(format!("file output not saved: {}", e.message));
-                        }
                     }
-                    Ok(resp)
                 });
             }
         }
@@ -1336,7 +1322,7 @@ fn work_first(
             let _report = vidcut_media::progress::Guard::set(Box::new(move |out: &Path, p| {
                 let _ = tx.send((out.to_path_buf(), p));
             }));
-            copy.prepare(envelope.clone(), &settings, env, None)
+            crate::env::prepare_sync(&copy, envelope, &settings, env, None)
         })
         .map_err(|e| Error::internal(format!("starting {thread}: {e}")))?;
         for (out, p) in rx {
@@ -1756,10 +1742,14 @@ impl Ready {
             env.with_audio_sources(|sources| -> Result<()> {
                 let mut measure = vidcut_plan::render::ducking::measuring(sources, params.download);
                 for o in &mut prepared.outputs {
-                    vidcut_plan::render::ducking::hear(&mut o.plan, &p, &mut |m, stream, detect| {
-                        go_on()?;
-                        measure(m, stream, detect)
-                    })?;
+                    vidcut_plan::render::ducking::hear(
+                        &mut o.plan,
+                        &p,
+                        &mut |m, stream, detect| {
+                            go_on()?;
+                            measure(m, stream, detect)
+                        },
+                    )?;
                 }
                 Ok(())
             })?;

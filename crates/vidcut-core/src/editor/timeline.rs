@@ -537,12 +537,11 @@ fn multicam_create(
             .unwrap_or_else(|| format!("Media Sync {}", settings.local_stamp)),
         bin: bin.as_deref().unwrap_or_default(),
     };
-    let mut sound_match = |a: &vidcut_project::model::Media,
-                           b: &vidcut_project::model::Media,
-                           listen: analysis::Listen|
-     -> Ask<Option<analysis::SoundMatch>> {
-        Ok(calc.sound_match(a, b, listen)??)
-    };
+    let mut sound_match =
+        |a: &vidcut_project::model::Media,
+         b: &vidcut_project::model::Media,
+         listen: analysis::Listen|
+         -> Ask<Option<analysis::SoundMatch>> { Ok(calc.sound_match(a, b, listen)??) };
     let made = vidcut_edit::multicam::create(p, &mut sound_match, &media.to_vec(), new)?;
     let g = p.group(made.id).expect("just made");
     Ok(TimelineAnswer::MulticamCreate(Box::new(sync_group_answer(
@@ -572,12 +571,11 @@ fn multicam_clip(
         bin: bin.as_deref().unwrap_or_default(),
         audio: *audio,
     };
-    let mut sound_match = |a: &vidcut_project::model::Media,
-                           b: &vidcut_project::model::Media,
-                           listen: analysis::Listen|
-     -> Ask<Option<analysis::SoundMatch>> {
-        Ok(calc.sound_match(a, b, listen)??)
-    };
+    let mut sound_match =
+        |a: &vidcut_project::model::Media,
+         b: &vidcut_project::model::Media,
+         listen: analysis::Listen|
+         -> Ask<Option<analysis::SoundMatch>> { Ok(calc.sound_match(a, b, listen)??) };
     let made = vidcut_edit::multicam::new_clip(p, &mut sound_match, &media.to_vec(), new)?;
     Ok(TimelineAnswer::MulticamClip(MulticamClipAnswer {
         compound: made.id,
@@ -1309,12 +1307,11 @@ fn multicam_layout(
     full_extents: bool,
     group: bool,
 ) -> Ask<TimelineAnswer> {
-    let mut sound_match = |a: &vidcut_project::model::Media,
-                           b: &vidcut_project::model::Media,
-                           listen: analysis::Listen|
-     -> Ask<Option<analysis::SoundMatch>> {
-        Ok(calc.sound_match(a, b, listen)??)
-    };
+    let mut sound_match =
+        |a: &vidcut_project::model::Media,
+         b: &vidcut_project::model::Media,
+         listen: analysis::Listen|
+         -> Ask<Option<analysis::SoundMatch>> { Ok(calc.sound_match(a, b, listen)??) };
     let out = vidcut_edit::multicam::layout(
         p,
         &mut sound_match,

@@ -42,8 +42,12 @@ pub(super) fn need_job(
     playhead: Option<i64>,
 ) -> (String, &'static str) {
     match request {
-        Request::Media(MediaCommand::AnalyzeWords { .. }) => ("Words in the speech".into(), "words"),
-        Request::Media(MediaCommand::MediaTranscribe { .. }) => ("Transcribe Audio".into(), "transcript"),
+        Request::Media(MediaCommand::AnalyzeWords { .. }) => {
+            ("Words in the speech".into(), "words")
+        }
+        Request::Media(MediaCommand::MediaTranscribe { .. }) => {
+            ("Transcribe Audio".into(), "transcript")
+        }
         Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(
             vidcut_commands::SubtitlesTimeWords { cues: Some(_), .. },
         )) => ("Update Word Timings".into(), "word_times"),
@@ -69,11 +73,15 @@ pub(super) fn need_job(
         Request::Color(ColorCommand::GradeWindowTrackRun { .. }) => {
             ("Track Window".into(), "window_track")
         }
-        Request::Picture(PictureCommand::PictureStabilize { .. }) => ("Stabilize".into(), "stabilize"),
+        Request::Picture(PictureCommand::PictureStabilize { .. }) => {
+            ("Stabilize".into(), "stabilize")
+        }
         Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) => {
             ("Lens Correction".into(), "lens")
         }
-        Request::Picture(PictureCommand::PictureReframe { .. }) => ("Smart Reframe".into(), "reframe"),
+        Request::Picture(PictureCommand::PictureReframe { .. }) => {
+            ("Smart Reframe".into(), "reframe")
+        }
         Request::Sound(SoundCommand::SpeakersMatch(_)) => ("Match Speakers".into(), "voices"),
         Request::Media(MediaCommand::VoicesSave { .. }) => ("Save Voice".into(), "voices"),
         Request::Timeline(TimelineCommand::MulticamSmartSwitch(_)) => {
@@ -82,7 +90,9 @@ pub(super) fn need_job(
         Request::Timeline(
             TimelineCommand::MulticamCreate { .. } | TimelineCommand::MulticamClip { .. },
         ) => ("Sync by Sound".into(), "sync"),
-        Request::Timeline(TimelineCommand::MulticamLayout { .. }) => ("Sync by Sound".into(), "measure"),
+        Request::Timeline(TimelineCommand::MulticamLayout { .. }) => {
+            ("Sync by Sound".into(), "measure")
+        }
         Request::Media(
             MediaCommand::AnalyzeSilence { .. }
             | MediaCommand::AnalyzeScenes { .. }

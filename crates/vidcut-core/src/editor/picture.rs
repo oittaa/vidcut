@@ -150,26 +150,46 @@ pub(super) fn try_edit(
     let ok = |r: Result<(PictureAnswer, TrackNames)>| r.map_err(Missing::from);
     let out: Ask<(PictureAnswer, TrackNames)> = match cmd {
         PictureCommand::KeyframesAdd(params) => ok(keyframes_add(p, sheet_id, params, playhead)),
-        PictureCommand::KeyframesAddAudio { clips, at } => {
-            ok(keyframes_add_audio(p, sheet_id, clips, at.as_ref(), playhead))
-        }
+        PictureCommand::KeyframesAddAudio { clips, at } => ok(keyframes_add_audio(
+            p,
+            sheet_id,
+            clips,
+            at.as_ref(),
+            playhead,
+        )),
         PictureCommand::KeyframesSet(params) => ok(keyframes_set(p, sheet_id, params, playhead)),
-        PictureCommand::KeyframesMove { target, by, to } => {
-            ok(keyframes_move(p, sheet_id, target, *by, to.as_ref(), playhead))
-        }
+        PictureCommand::KeyframesMove { target, by, to } => ok(keyframes_move(
+            p,
+            sheet_id,
+            target,
+            *by,
+            to.as_ref(),
+            playhead,
+        )),
         PictureCommand::KeyframesRemove { target } => {
             ok(keyframes_remove(p, sheet_id, target, playhead))
         }
         PictureCommand::KeyframesCut { clip, keys } => {
             ok(keyframes_cut(p, sheet_id, clip, keys.as_deref(), playhead))
         }
-        PictureCommand::KeyframesReverse { clip, keys } => {
-            ok(keyframes_reverse(p, sheet_id, clip, keys.as_deref(), playhead))
+        PictureCommand::KeyframesReverse { clip, keys } => ok(keyframes_reverse(
+            p,
+            sheet_id,
+            clip,
+            keys.as_deref(),
+            playhead,
+        )),
+        PictureCommand::KeyframesScale(params) => {
+            ok(keyframes_scale(p, sheet_id, params, playhead))
         }
-        PictureCommand::KeyframesScale(params) => ok(keyframes_scale(p, sheet_id, params, playhead)),
-        PictureCommand::KeyframesStep { clip, keys, step } => {
-            ok(keyframes_step(p, sheet_id, clip, keys.as_deref(), *step, playhead))
-        }
+        PictureCommand::KeyframesStep { clip, keys, step } => ok(keyframes_step(
+            p,
+            sheet_id,
+            clip,
+            keys.as_deref(),
+            *step,
+            playhead,
+        )),
         PictureCommand::KeyframesLoop {
             clip,
             keys,
@@ -209,12 +229,22 @@ pub(super) fn try_edit(
             playhead,
         )),
         PictureCommand::GeneratorsAdd(params) => ok(generators_add(p, sheet_id, params, playhead)),
-        PictureCommand::GeneratorsSet { clip, settings, at } => {
-            ok(generators_set(p, sheet_id, clip, settings, at.as_ref(), playhead))
-        }
-        PictureCommand::PictureSet { clips, at, change } => {
-            ok(picture_set(p, sheet_id, clips, at.as_ref(), change, playhead))
-        }
+        PictureCommand::GeneratorsSet { clip, settings, at } => ok(generators_set(
+            p,
+            sheet_id,
+            clip,
+            settings,
+            at.as_ref(),
+            playhead,
+        )),
+        PictureCommand::PictureSet { clips, at, change } => ok(picture_set(
+            p,
+            sheet_id,
+            clips,
+            at.as_ref(),
+            change,
+            playhead,
+        )),
         PictureCommand::PictureClear { clips, tool } => {
             ok(picture_clear(p, sheet_id, clips, *tool, playhead))
         }
@@ -276,9 +306,14 @@ pub(super) fn try_edit(
         PictureCommand::PluginsMove { clip, plugin, to } => {
             ok(plugins_move(p, sheet_id, clip, *plugin, *to, playhead))
         }
-        PictureCommand::CompAdd { clip, tool, after } => {
-            ok(comp_add(p, sheet_id, clip, *tool, after.as_deref(), playhead))
-        }
+        PictureCommand::CompAdd { clip, tool, after } => ok(comp_add(
+            p,
+            sheet_id,
+            clip,
+            *tool,
+            after.as_deref(),
+            playhead,
+        )),
         PictureCommand::CompSet {
             clip,
             node,
@@ -320,13 +355,28 @@ pub(super) fn try_edit(
             node,
             name,
             samples,
-        } => ok(motion_add(p, sheet_id, clip, node, name.as_deref(), samples, playhead)),
+        } => ok(motion_add(
+            p,
+            sheet_id,
+            clip,
+            node,
+            name.as_deref(),
+            samples,
+            playhead,
+        )),
         PictureCommand::MotionSet(params) => ok(motion_set(p, sheet_id, params, playhead)),
         PictureCommand::MotionRemove {
             clip,
             node,
             patterns,
-        } => ok(motion_remove(p, sheet_id, clip, node, patterns.as_ref(), playhead)),
+        } => ok(motion_remove(
+            p,
+            sheet_id,
+            clip,
+            node,
+            patterns.as_ref(),
+            playhead,
+        )),
         PictureCommand::MotionFind(params) => {
             motion_find(p, sheet_id, request, params, calc, playhead)
         }

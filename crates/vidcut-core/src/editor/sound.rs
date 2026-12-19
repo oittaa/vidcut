@@ -80,7 +80,13 @@ pub(super) fn try_edit(
             stream,
             speaker,
             person,
-        } => plain(speakers_link(p, *media, *stream, *speaker, person.as_deref())),
+        } => plain(speakers_link(
+            p,
+            *media,
+            *stream,
+            *speaker,
+            person.as_deref(),
+        )),
         SoundCommand::SpeakersAssign(params) => plain(speakers_assign(p, params)),
         SoundCommand::SpeakersMatch(params) => speakers_match(p, sheet_id, params, calc),
         SoundCommand::SpeakersReset {} => plain(speakers_reset(p)),
@@ -158,9 +164,14 @@ pub(super) fn try_edit(
             settings,
             playhead,
         )),
-        SoundCommand::AutomationClear { track, mode, at } => {
-            plain(automation_clear(p, sheet_id, track, *mode, at.as_ref(), playhead))
-        }
+        SoundCommand::AutomationClear { track, mode, at } => plain(automation_clear(
+            p,
+            sheet_id,
+            track,
+            *mode,
+            at.as_ref(),
+            playhead,
+        )),
         SoundCommand::VcaAssign { strip, vca } => plain(vca_assign(p, sheet_id, strip, *vca)),
         SoundCommand::VcaSet(params) => plain(vca_set(p, params)),
         SoundCommand::SpeakersList {}

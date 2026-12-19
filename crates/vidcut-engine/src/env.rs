@@ -173,39 +173,6 @@ impl AvEnv {
         }
     }
 
-    pub(crate) fn persist_file_transcripts(
-        &self,
-        used: &[vidcut_core::editor::UsedTranscript],
-        known: &vidcut_core::editor::KnownValues,
-    ) -> Result<()> {
-        for u in used {
-            let vidcut_core::editor::UsedTranscript::Files {
-                step,
-                project,
-                files,
-                asked,
-                sound_key,
-            } = u
-            else {
-                continue;
-            };
-            let Some(found) = known.file_transcripts.iter().find(|k| {
-                k.step == *step
-                    && k.files == *files
-                    && k.asked == *asked
-                    && k.sound_key == *sound_key
-            }) else {
-                continue;
-            };
-            for ((id, stream, _), speech) in files.iter().zip(&found.speeches) {
-                if let Some(m) = project.media(*id) {
-                    keep_transcript(&self.memos, m, *stream, speech.clone())?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn plan_digest(plan: &RenderPlan) -> Result<String> {
         let luts = vidcut_media::files::lut_stamps(plan.lut_files());
         plan.digest(&luts)
@@ -944,7 +911,12 @@ impl AvEnv {
         )
     }
 
-    pub(crate) fn sound_match(&self, a: &Media, b: &Media, listen: Listen) -> Result<Option<SoundMatch>> {
+    pub(crate) fn sound_match(
+        &self,
+        a: &Media,
+        b: &Media,
+        listen: Listen,
+    ) -> Result<Option<SoundMatch>> {
         if a.info.audio.is_empty() || b.info.audio.is_empty() {
             return Ok(None);
         }
@@ -1095,18 +1067,6 @@ impl AvEnv {
         Ok(result)
     }
 
-    pub(crate) fn picked_color(
-        &self,
-        p: &Project,
-        spec: &vidcut_project::measure::PlanSpec,
-        place: [f64; 2],
-    ) -> Result<[f64; 3]> {
-        self.picked_colors(p, spec, &[place])?
-            .into_iter()
-            .next()
-            .ok_or_else(|| Error::invalid("the picture has no pixels"))
-    }
-
     pub(crate) fn picked_colors(
         &self,
         p: &Project,
@@ -1171,15 +1131,28 @@ impl AvEnv {
         vidcut_ai::isolate::get_ready(&dirs::models(), download).map_err(av_error)
     }
 
-    pub(crate) fn ai_upscaler(&self, upscaler: vidcut_project::model::Upscaler, download: bool) -> Result<()> {
+    pub(crate) fn ai_upscaler(
+        &self,
+        upscaler: vidcut_project::model::Upscaler,
+        download: bool,
+    ) -> Result<()> {
         vidcut_ai::upscale::get_ready(&dirs::models(), upscaler, download).map_err(av_error)
     }
 
-    pub(crate) fn interpolator(&self, retime: vidcut_project::model::Retime, download: bool) -> Result<()> {
+    pub(crate) fn interpolator(
+        &self,
+        retime: vidcut_project::model::Retime,
+        download: bool,
+    ) -> Result<()> {
         vidcut_ai::interpolate::get_ready(&dirs::models(), retime, download).map_err(av_error)
     }
 
-    pub(crate) fn salience(&self, media: &Media, look: Look, download: bool) -> Result<Arc<Detections>> {
+    pub(crate) fn salience(
+        &self,
+        media: &Media,
+        look: Look,
+        download: bool,
+    ) -> Result<Arc<Detections>> {
         let dir = dirs::models();
         vidcut_ai::salience::get_ready(&dir, download).map_err(av_error)?;
         measured(
@@ -1388,9 +1361,14 @@ impl AvEnv {
         }
     }
 
-    pub(crate) fn loudness(&self, p: &Project, spec: &vidcut_project::measure::PlanSpec) -> Result<Loudness> {
-        let plan = &self
-            .with_audio_sources(|sources| vidcut_plan::render::spec::build_heard(p, spec, sources))?;
+    pub(crate) fn loudness(
+        &self,
+        p: &Project,
+        spec: &vidcut_project::measure::PlanSpec,
+    ) -> Result<Loudness> {
+        let plan = &self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::build_heard(p, spec, sources)
+        })?;
         let lock = || LOUD.lock().unwrap_or_else(PoisonError::into_inner);
         let key = loud_key(plan);
         if self.heard_only
@@ -1633,7 +1611,6 @@ impl AvEnv {
         )
         .map_err(av_error)
     }
-
 }
 
 pub(crate) fn mask_made(
@@ -1818,6 +1795,8 @@ fn uses_audio_plugins(request: &vidcut_commands::Request) -> bool {
     }
 }
 
+type SubjectTrackFrames = Vec<(i64, Vec<Arc<[f32]>>)>;
+
 pub(crate) enum NeedValue {
     Transcript {
         step: usize,
@@ -1846,7 +1825,7 @@ pub(crate) enum NeedValue {
         stream: u32,
         spec: vidcut_project::measure::PlanSpec,
         download: bool,
-        signatures: std::collections::BTreeMap<u32, vidcut_project::voices::Signature>,
+        signatures: Result<std::collections::BTreeMap<u32, vidcut_project::voices::Signature>>,
     },
     SaveKnownVoice {
         step: usize,
@@ -1999,7 +1978,7 @@ pub(crate) enum NeedValue {
     SubjectTracks {
         step: usize,
         need: vidcut_core::editor::TrackNeed,
-        res: Result<Vec<(i64, Vec<Arc<[f32]>>)>>,
+        res: Result<SubjectTrackFrames>,
     },
 }
 
@@ -2248,9 +2227,7 @@ impl NeedValue {
                 frame,
                 res,
             } => {
-                known
-                    .lens_distortions
-                    .push((step, media, spec, frame, res));
+                known.lens_distortions.push((step, media, spec, frame, res));
             }
             Self::WindowFlow {
                 step,
@@ -2334,6 +2311,15 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
             files,
             asked,
         } => {
+            let env = AvEnv::new();
+            let before_stamps: Vec<Option<(u64, i64)>> = files
+                .iter()
+                .map(|(id, _, _)| {
+                    project
+                        .media(*id)
+                        .and_then(|m| vidcut_media::files::stamp(&m.path))
+                })
+                .collect();
             let plans: Vec<RenderPlan> = files
                 .iter()
                 .map(|(_, _, spec)| vidcut_plan::render::spec::build(&project, spec))
@@ -2342,9 +2328,17 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
             let speeches = if !asked.model.paid() || asked.model_file.is_some() {
                 plans
                     .iter()
-                    .map(|plan| {
+                    .enumerate()
+                    .map(|(i, plan)| {
                         let (_, s) = fetch_one_transcript(plan, &asked)?;
                         vidcut_project::transcript::spoken(&s).map_err(Error::invalid)?;
+                        let (id, stream, _) = &files[i];
+                        if let Some(m) = project.media(*id)
+                            && before_stamps[i].is_some()
+                            && vidcut_media::files::stamp(&m.path) == before_stamps[i]
+                        {
+                            keep_transcript(&env.memos, m, *stream, s.clone())?;
+                        }
                         Ok(s)
                     })
                     .collect::<Result<Vec<_>>>()?
@@ -2357,9 +2351,17 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 )
                 .map_err(av_error)?;
                 raw.into_iter()
-                    .map(|s| {
+                    .enumerate()
+                    .map(|(i, s)| {
                         let s = Arc::new(s);
                         vidcut_project::transcript::spoken(&s).map_err(Error::invalid)?;
+                        let (id, stream, _) = &files[i];
+                        if let Some(m) = project.media(*id)
+                            && before_stamps[i].is_some()
+                            && vidcut_media::files::stamp(&m.path) == before_stamps[i]
+                        {
+                            keep_transcript(&env.memos, m, *stream, s.clone())?;
+                        }
                         Ok(s)
                     })
                     .collect::<Result<Vec<_>>>()?
@@ -2400,7 +2402,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
         } => {
             let env = AvEnv::new();
             let signatures =
-                env.voice_signatures(&project, &media, stream, &spec, &speech, download)?;
+                env.voice_signatures(&project, &media, stream, &spec, &speech, download);
             Ok(NeedValue::VoiceSignatures {
                 step,
                 media: media.id,
@@ -2804,7 +2806,16 @@ pub(crate) fn fetch_sync_need(
                 Some(r) => env.probe_sequence(&path, r),
                 None => env.probe(&path),
             };
-            known.probes.push((path, rate, res));
+            known.probes.insert((path, rate), res);
+        }
+        Need::ProbeMany { items } => {
+            for (path, rate) in items {
+                let res = match rate {
+                    Some(r) => env.probe_sequence(&path, r),
+                    None => env.probe(&path),
+                };
+                known.probes.insert((path, rate), res);
+            }
         }
         Need::FindFiles { dirs, names } => {
             let set: HashSet<OsString> = names.iter().cloned().collect();
@@ -2813,16 +2824,16 @@ pub(crate) fn fetch_sync_need(
         }
         Need::ReadFolder { path } => {
             let res = env.read_folder(&path);
-            known.folders.push((path, res));
+            known.folders.insert(path, res);
         }
         Need::MediaDetails { media } => {
             let key = vidcut_core::editor::present_key(&media);
             let res = env.media_details(&media);
-            known.media_details.push((key, res));
+            known.media_details.insert(key, res);
         }
         Need::ReadFile { path } => {
             let res = env.read_file(&path);
-            known.files.push((path, res));
+            known.files.insert(path, res);
         }
         Need::Exists { path } => {
             let ok = env.exists(&path);
@@ -3054,18 +3065,28 @@ pub(crate) fn apply_sync(
                     remove_transcripts: effects.remove_transcripts,
                     mask_puts: effects.mask_puts,
                 };
-                let commits = out.commits();
-                let mut resp = editor.commit(*out, env)?;
-                if !dry_run && let Err(e) = apply_file_effects(env, &file_effects) {
-                    if commits {
-                        resp.warnings
-                            .push(format!("file output not saved: {}", e.message));
-                    } else {
-                        return Err(e);
-                    }
+                if !dry_run {
+                    apply_file_effects(env, &file_effects)?;
                 }
-                return Ok(resp);
+                return editor.commit(*out, env);
             }
+        }
+    }
+}
+
+pub(crate) fn prepare_sync(
+    editor: &vidcut_core::Editor,
+    envelope: &vidcut_commands::Envelope,
+    settings: &vidcut_edit::EditSettings,
+    env: &AvEnv,
+    playhead: Option<i64>,
+) -> Result<()> {
+    let mut known = vidcut_core::editor::KnownValues::default();
+    loop {
+        match editor.prepare_step(envelope, settings, env, &known, playhead)? {
+            Ok(()) => return Ok(()),
+            Err(need) if !need.is_async() => fetch_sync_need(need, env, &mut known)?,
+            Err(need) => return Err(Error::usage(need.conflict_message())),
         }
     }
 }

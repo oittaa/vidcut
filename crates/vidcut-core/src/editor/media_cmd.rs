@@ -250,16 +250,24 @@ pub(super) fn try_query(
         } => media_transcripts_remove(p, *media, *stream, transcripts, calc, dry_run)
             .map(|a| (a, TrackNames::default())),
         MediaCommand::BinsList {} => Ok((bins_list(p), TrackNames::default())),
-        MediaCommand::AnalyzeSilence(params) => analyze_silence(p, sheet_id, params, calc, playhead),
+        MediaCommand::AnalyzeSilence(params) => {
+            analyze_silence(p, sheet_id, params, calc, playhead)
+        }
         MediaCommand::AnalyzeScenes(params) => analyze_scenes(p, sheet_id, params, calc, playhead),
         MediaCommand::AnalyzeBlack(params) => analyze_black(p, sheet_id, params, calc, playhead),
         MediaCommand::AnalyzeLoudness { range } => {
             analyze_loudness(p, sheet_id, range.as_ref(), calc, playhead)
                 .map(|a| (a, TrackNames::default()))
         }
-        MediaCommand::AnalyzeDucking { track, range, duck } => {
-            analyze_ducking(p, sheet_id, track, range.as_ref(), duck.as_ref(), calc, playhead)
-        }
+        MediaCommand::AnalyzeDucking { track, range, duck } => analyze_ducking(
+            p,
+            sheet_id,
+            track,
+            range.as_ref(),
+            duck.as_ref(),
+            calc,
+            playhead,
+        ),
         MediaCommand::AnalyzeWords(params) => {
             return Some(analyze_words(p, sheet_id, params, calc, playhead));
         }
@@ -779,10 +787,7 @@ fn voices_save(
             (sample, None, None)
         }
         _ => {
-            return Err(Error::usage(
-                "give either person (from speakers.list) or media",
-            )
-            .into());
+            return Err(Error::usage("give either person (from speakers.list) or media").into());
         }
     };
     let chosen_name = name
@@ -919,10 +924,7 @@ fn media_words_set(
         back,
     } = params;
     if !(start.is_finite() && end.is_finite() && end > start) {
-        return Err(Error::usage(
-            "end must be after start, in seconds of the sound",
-        )
-        .into());
+        return Err(Error::usage("end must be after start, in seconds of the sound").into());
     }
     let (start, end) = (*start, *end);
     let m = pool_item(p, *media)?;
@@ -945,10 +947,9 @@ fn media_words_set(
         }
         (None, Some(typed), false) => {
             if typed.trim().is_empty() {
-                return Err(Error::usage(
-                    "text is empty: to leave words out, use media.leave_out",
-                )
-                .into());
+                return Err(
+                    Error::usage("text is empty: to leave words out, use media.leave_out").into(),
+                );
             }
             let words = transcript::spoken(&chosen.speech).map_err(Error::invalid)?;
             let replaced: Vec<transcript::Word> = words

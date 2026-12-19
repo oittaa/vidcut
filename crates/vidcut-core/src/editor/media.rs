@@ -229,6 +229,21 @@ pub(super) fn add_folder(
                 .filter(move |f| f != file)
         })
         .collect();
+    let items: Vec<(PathBuf, Option<Rational>)> = folder
+        .files
+        .iter()
+        .filter(|file| {
+            !taken.contains(*file)
+                && (vidcut_project::folder::is_media(file)
+                    || vidcut_project::subtitles::is_file(file)
+                    || vidcut_project::folder::is_font(file))
+        })
+        .map(|file| {
+            let rate = runs.contains_key(file).then(|| out.fps.unwrap_or(p.fps()));
+            (file.clone(), rate)
+        })
+        .collect();
+    calc.probe_all(&items)?;
     for file in &folder.files {
         if taken.contains(file) {
             continue;

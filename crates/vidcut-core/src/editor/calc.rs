@@ -135,6 +135,9 @@ pub enum Need {
     ReadFolder {
         path: PathBuf,
     },
+    ProbeMany {
+        items: Vec<(PathBuf, Option<Rational>)>,
+    },
     MediaDetails {
         media: Box<Media>,
     },
@@ -377,7 +380,13 @@ impl Need {
                 stream,
                 span,
                 ..
-            } => NeedKey::VoiceSpanSignature(*step, media.id, *stream, span.0.to_bits(), span.1.to_bits()),
+            } => NeedKey::VoiceSpanSignature(
+                *step,
+                media.id,
+                *stream,
+                span.0.to_bits(),
+                span.1.to_bits(),
+            ),
             Self::Loudness { step, spec, .. } => NeedKey::Loudness(*step, format!("{spec:?}")),
             Self::DuckingGraph {
                 step,
@@ -466,10 +475,7 @@ impl Need {
                 format!("{spec:?}"),
             ),
             Self::LensDistortion {
-                step,
-                media,
-                frame,
-                ..
+                step, media, frame, ..
             } => NeedKey::LensDistortion(*step, media.iter().map(present_key).collect(), *frame),
             Self::WindowFlow {
                 step, media, spec, ..
@@ -567,9 +573,7 @@ impl Need {
             | Self::LensDistortion { .. }
             | Self::WindowFlow { .. }
             | Self::SubjectMasks { .. }
-            | Self::SubjectTracks { .. } => {
-                "the picture changed while analyzing it; run it again"
-            }
+            | Self::SubjectTracks { .. } => "the picture changed while analyzing it; run it again",
             Self::VoiceIsolation { .. } | Self::AiUpscaler { .. } | Self::Interpolator { .. } => {
                 "the project changed while preparing AI models; run it again"
             }
@@ -612,7 +616,7 @@ pub struct KnownVoiceSignatures {
     pub stream: u32,
     pub spec: PlanSpec,
     pub download: bool,
-    pub signatures: BTreeMap<u32, Signature>,
+    pub signatures: Result<BTreeMap<u32, Signature>>,
 }
 
 type KnownFoundFiles = (Vec<PathBuf>, Vec<OsString>, HashMap<OsString, Vec<PathBuf>>);
@@ -666,7 +670,13 @@ type KnownSilentParts = (
     bool,
     Result<Vec<(i64, i64)>>,
 );
-type KnownQuietEdges = (usize, SheetId, Vec<(i64, i64)>, f64, Result<Vec<(i64, i64)>>);
+type KnownQuietEdges = (
+    usize,
+    SheetId,
+    Vec<(i64, i64)>,
+    f64,
+    Result<Vec<(i64, i64)>>,
+);
 type KnownSoundMatch = (PresentKey, PresentKey, Listen, Result<Option<SoundMatch>>);
 type KnownEnvelope = (PresentKey, u32, bool, Result<Arc<SoundEnvelope>>);
 type KnownSubject = (PresentKey, Subject, Look, bool, Result<Arc<Detections>>);
@@ -695,7 +705,10 @@ type KnownSubjectMasks = (
     bool,
     Result<Vec<Arc<[f32]>>>,
 );
-type KnownSubjectTracks = (usize, TrackNeed, Result<Vec<(i64, Vec<Arc<[f32]>>)>>);
+type KnownPickedColors = (usize, PlanSpec, Vec<[f64; 2]>, Result<Vec<[f64; 3]>>);
+type KnownLensDistortion = (usize, Vec<PresentKey>, PlanSpec, i64, Result<f64>);
+type TrackedSubjectFrames = Vec<(i64, Vec<Arc<[f32]>>)>;
+type KnownSubjectTracks = (usize, TrackNeed, Result<TrackedSubjectFrames>);
 
 #[derive(Debug, Clone, Default)]
 pub struct KnownValues {
@@ -703,11 +716,11 @@ pub struct KnownValues {
     pub file_transcripts: Vec<KnownFileTranscripts>,
     pub heard_speech: Vec<KnownHeardSpeech>,
     pub voice_signatures: Vec<KnownVoiceSignatures>,
-    pub probes: Vec<(PathBuf, Option<Rational>, Result<ProbedMedia>)>,
+    pub probes: HashMap<(PathBuf, Option<Rational>), Result<ProbedMedia>>,
     pub found_files: Vec<KnownFoundFiles>,
-    pub folders: Vec<(PathBuf, Result<Folder>)>,
-    pub media_details: Vec<(PresentKey, Result<MediaDetails>)>,
-    pub files: Vec<(PathBuf, Result<Vec<u8>>)>,
+    pub folders: HashMap<PathBuf, Result<Folder>>,
+    pub media_details: HashMap<PresentKey, Result<MediaDetails>>,
+    pub files: HashMap<PathBuf, Result<Vec<u8>>>,
     pub exists: HashMap<PathBuf, bool>,
     pub present: HashMap<PresentKey, bool>,
     pub timelines: Vec<KnownTimeline>,
@@ -745,7 +758,7 @@ pub struct KnownValues {
     pub picture_stats: Vec<(PresentKey, Result<Arc<PictureStats>>)>,
     pub timeline_colors: Vec<(SheetId, TimelineSpace)>,
     pub auto_balances: Vec<(usize, PlanSpec, bool, Result<AutoResult>)>,
-    pub picked_colors: Vec<(usize, PlanSpec, Vec<[f64; 2]>, Result<Vec<[f64; 3]>>)>,
+    pub picked_colors: Vec<KnownPickedColors>,
     pub voice_isolation: Vec<(bool, Result<()>)>,
     pub ai_upscalers: Vec<(Upscaler, bool, Result<()>)>,
     pub interpolators: Vec<(Retime, bool, Result<()>)>,
@@ -753,7 +766,7 @@ pub struct KnownValues {
     pub salience: Vec<KnownSalience>,
     pub tracked: Vec<KnownTracked>,
     pub shakes: Vec<KnownShake>,
-    pub lens_distortions: Vec<(usize, Vec<PresentKey>, PlanSpec, i64, Result<f64>)>,
+    pub lens_distortions: Vec<KnownLensDistortion>,
     pub window_flows: Vec<KnownWindowFlow>,
     pub subject_masks: Vec<KnownSubjectMasks>,
     pub subject_tracks: Vec<KnownSubjectTracks>,
@@ -807,7 +820,7 @@ impl KnownValues {
         stream: u32,
         spec: &PlanSpec,
         download: bool,
-    ) -> Option<&BTreeMap<u32, Signature>> {
+    ) -> Option<&Result<BTreeMap<u32, Signature>>> {
         self.voice_signatures
             .iter()
             .find(|v| {
@@ -1002,7 +1015,7 @@ impl CalcCtx<'_> {
         spec: &PlanSpec,
         speech: &Arc<Speech>,
         download: bool,
-    ) -> Ask<BTreeMap<u32, Signature>> {
+    ) -> Ask<Result<BTreeMap<u32, Signature>>> {
         if let Some(found) = self
             .known
             .voice_signatures(self.step, media.id, stream, spec, download)
@@ -1021,18 +1034,23 @@ impl CalcCtx<'_> {
     }
 
     pub fn probe(&self, path: &Path, rate: Option<Rational>) -> Ask<Result<ProbedMedia>> {
-        if let Some((_, _, r)) = self
-            .known
-            .probes
-            .iter()
-            .find(|(p, rt, _)| p == path && *rt == rate)
-        {
+        let key = (path.to_path_buf(), rate);
+        if let Some(r) = self.known.probes.get(&key) {
             return Ok(r.clone());
         }
-        Err(Missing::Need(Box::new(Need::Probe {
-            path: path.to_path_buf(),
-            rate,
-        })))
+        Err(Missing::Need(Box::new(Need::Probe { path: key.0, rate })))
+    }
+
+    pub fn probe_all(&self, items: &[(PathBuf, Option<Rational>)]) -> Ask<()> {
+        let missing: Vec<(PathBuf, Option<Rational>)> = items
+            .iter()
+            .filter(|k| !self.known.probes.contains_key(*k))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(Missing::Need(Box::new(Need::ProbeMany { items: missing })))
     }
 
     pub fn find_files(
@@ -1065,7 +1083,7 @@ impl CalcCtx<'_> {
     }
 
     pub fn read_folder(&self, path: &Path) -> Ask<Result<Folder>> {
-        if let Some((_, r)) = self.known.folders.iter().find(|(p, _)| p == path) {
+        if let Some(r) = self.known.folders.get(path) {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::ReadFolder {
@@ -1075,7 +1093,7 @@ impl CalcCtx<'_> {
 
     pub fn media_details(&self, m: &Media) -> Ask<Result<MediaDetails>> {
         let key = present_key(m);
-        if let Some((_, r)) = self.known.media_details.iter().find(|(k, _)| *k == key) {
+        if let Some(r) = self.known.media_details.get(&key) {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::MediaDetails {
@@ -1084,7 +1102,7 @@ impl CalcCtx<'_> {
     }
 
     pub fn read_file(&self, path: &Path) -> Ask<Result<Vec<u8>>> {
-        if let Some((_, r)) = self.known.files.iter().find(|(p, _)| p == path) {
+        if let Some(r) = self.known.files.get(path) {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::ReadFile {
@@ -1346,7 +1364,11 @@ impl CalcCtx<'_> {
         });
     }
 
-    pub fn transcripts(&self, media: &Media, stream: u32) -> Ask<Result<Vec<crate::transcripts::Kept>>> {
+    pub fn transcripts(
+        &self,
+        media: &Media,
+        stream: u32,
+    ) -> Ask<Result<Vec<crate::transcripts::Kept>>> {
         let key = present_key(media);
         if let Some((_, _, r)) = self
             .known
@@ -1379,15 +1401,20 @@ impl CalcCtx<'_> {
         model: &str,
         dry_run: bool,
     ) -> Ask<Result<(KnownVoice, bool, PathBuf)>> {
-        if let Some((_, _, _, _, _, _, _, r)) = self.known.saved_voices.iter().find(|(st, v, n, c, s, m, d, _)| {
-            *st == self.step
-                && v.as_deref() == voice
-                && n.as_deref() == name
-                && *c == color
-                && *s == sample
-                && m == model
-                && *d == dry_run
-        }) {
+        if let Some((_, _, _, _, _, _, _, r)) =
+            self.known
+                .saved_voices
+                .iter()
+                .find(|(st, v, n, c, s, m, d, _)| {
+                    *st == self.step
+                        && v.as_deref() == voice
+                        && n.as_deref() == name
+                        && *c == color
+                        && *s == sample
+                        && m == model
+                        && *d == dry_run
+                })
+        {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::SaveKnownVoice {
@@ -1409,16 +1436,19 @@ impl CalcCtx<'_> {
         span: (f64, f64),
         download: bool,
     ) -> Ask<Result<Signature>> {
-        if let Some((_, _, _, _, _, _, r)) = self.known.voice_span_signatures.iter().find(
-            |(st, id, s, sp, se, dl, _)| {
-                *st == self.step
-                    && *id == media.id
-                    && *s == stream
-                    && sp == spec
-                    && *se == span
-                    && *dl == download
-            },
-        ) {
+        if let Some((_, _, _, _, _, _, r)) =
+            self.known
+                .voice_span_signatures
+                .iter()
+                .find(|(st, id, s, sp, se, dl, _)| {
+                    *st == self.step
+                        && *id == media.id
+                        && *s == stream
+                        && sp == spec
+                        && *se == span
+                        && *dl == download
+                })
+        {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::VoiceSpanSignature {
@@ -1456,11 +1486,14 @@ impl CalcCtx<'_> {
         d: &Duck,
         range: (i64, i64),
     ) -> Ask<Result<Graph>> {
-        if let Some((_, _, _, _, _, r)) = self.known.ducking_graphs.iter().find(
-            |(st, sh, t, dk, rg, _)| {
-                *st == self.step && sh == sheet_id && *t == target && dk == d && *rg == range
-            },
-        ) {
+        if let Some((_, _, _, _, _, r)) =
+            self.known
+                .ducking_graphs
+                .iter()
+                .find(|(st, sh, t, dk, rg, _)| {
+                    *st == self.step && sh == sheet_id && *t == target && dk == d && *rg == range
+                })
+        {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::DuckingGraph {
@@ -1481,11 +1514,14 @@ impl CalcCtx<'_> {
         d: &Duck,
         download: bool,
     ) -> Ask<Result<()>> {
-        if let Some((_, _, _, _, _, r)) = self.known.measured_ducking.iter().find(
-            |(st, sh, t, dk, dl, _)| {
-                *st == self.step && sh == sheet_id && *t == target && dk == d && *dl == download
-            },
-        ) {
+        if let Some((_, _, _, _, _, r)) =
+            self.known
+                .measured_ducking
+                .iter()
+                .find(|(st, sh, t, dk, dl, _)| {
+                    *st == self.step && sh == sheet_id && *t == target && dk == d && *dl == download
+                })
+        {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::MeasureDucking {
@@ -1508,16 +1544,19 @@ impl CalcCtx<'_> {
         speech: Option<&SpeechSettings>,
         download: bool,
     ) -> Ask<Result<Vec<(i64, i64)>>> {
-        if let Some((_, _, _, _, _, _, r)) = self.known.silent_parts.iter().find(
-            |(st, sh, tg, set, sp, dl, _)| {
-                *st == self.step
-                    && sh == sheet_id
-                    && *tg == target
-                    && set == settings
-                    && sp.as_ref() == speech
-                    && *dl == download
-            },
-        ) {
+        if let Some((_, _, _, _, _, _, r)) =
+            self.known
+                .silent_parts
+                .iter()
+                .find(|(st, sh, tg, set, sp, dl, _)| {
+                    *st == self.step
+                        && sh == sheet_id
+                        && *tg == target
+                        && set == settings
+                        && sp.as_ref() == speech
+                        && *dl == download
+                })
+        {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::SilentParts {
@@ -1538,11 +1577,9 @@ impl CalcCtx<'_> {
         spans: &[(i64, i64)],
         reach_secs: f64,
     ) -> Ask<Result<Vec<(i64, i64)>>> {
-        if let Some((_, _, _, _, r)) = self.known.quiet_edges.iter().find(
-            |(st, sh, sp, rc, _)| {
-                *st == self.step && sh == sheet_id && sp.as_slice() == spans && *rc == reach_secs
-            },
-        ) {
+        if let Some((_, _, _, _, r)) = self.known.quiet_edges.iter().find(|(st, sh, sp, rc, _)| {
+            *st == self.step && sh == sheet_id && sp.as_slice() == spans && *rc == reach_secs
+        }) {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::QuietEdges {
@@ -1717,11 +1754,10 @@ impl CalcCtx<'_> {
         download: bool,
     ) -> Ask<Result<Arc<Detections>>> {
         let key = present_key(media);
-        if let Some((_, _, _, _, r)) = self
-            .known
-            .subjects
-            .iter()
-            .find(|(k, s, l, dl, _)| *k == key && *s == subject && *l == look && *dl == download)
+        if let Some((_, _, _, _, r)) =
+            self.known.subjects.iter().find(|(k, s, l, dl, _)| {
+                *k == key && *s == subject && *l == look && *dl == download
+            })
         {
             return Ok(r.clone());
         }
@@ -1764,11 +1800,11 @@ impl CalcCtx<'_> {
         download: bool,
     ) -> Ask<Result<Arc<Tracked>>> {
         let key = present_key(media);
-        if let Some((_, _, _, _, _, r)) = self.known.tracked.iter().find(
-            |(st, k, sp, fl, dl, _)| {
+        if let Some((_, _, _, _, _, r)) =
+            self.known.tracked.iter().find(|(st, k, sp, fl, dl, _)| {
                 *st == self.step && *k == key && sp == spec && *fl == follow && *dl == download
-            },
-        ) {
+            })
+        {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::Tracked {
@@ -1789,9 +1825,11 @@ impl CalcCtx<'_> {
         look: Shaky,
     ) -> Ask<Result<Arc<Shake>>> {
         let keys: Vec<PresentKey> = media.iter().map(present_key).collect();
-        if let Some((_, _, _, _, r)) = self.known.shakes.iter().find(
-            |(st, k, sp, lk, _)| *st == self.step && *k == keys && sp == spec && *lk == look,
-        ) {
+        if let Some((_, _, _, _, r)) =
+            self.known.shakes.iter().find(|(st, k, sp, lk, _)| {
+                *st == self.step && *k == keys && sp == spec && *lk == look
+            })
+        {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::Shake {
@@ -1811,9 +1849,12 @@ impl CalcCtx<'_> {
         frame: i64,
     ) -> Ask<Result<f64>> {
         let keys: Vec<PresentKey> = media.iter().map(present_key).collect();
-        if let Some((_, _, _, _, r)) = self.known.lens_distortions.iter().find(
-            |(st, k, sp, fr, _)| *st == self.step && *k == keys && sp == spec && *fr == frame,
-        ) {
+        if let Some((_, _, _, _, r)) = self
+            .known
+            .lens_distortions
+            .iter()
+            .find(|(st, k, sp, fr, _)| *st == self.step && *k == keys && sp == spec && *fr == frame)
+        {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::LensDistortion {
@@ -1833,9 +1874,11 @@ impl CalcCtx<'_> {
         look: WindowLook,
     ) -> Ask<Result<Arc<WindowFlow>>> {
         let keys: Vec<PresentKey> = media.iter().map(present_key).collect();
-        if let Some((_, _, _, _, r)) = self.known.window_flows.iter().find(
-            |(st, k, sp, lk, _)| *st == self.step && *k == keys && sp == spec && *lk == look,
-        ) {
+        if let Some((_, _, _, _, r)) =
+            self.known.window_flows.iter().find(|(st, k, sp, lk, _)| {
+                *st == self.step && *k == keys && sp == spec && *lk == look
+            })
+        {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::WindowFlow {
@@ -1855,15 +1898,18 @@ impl CalcCtx<'_> {
         subjects: &[Vec<vidcut_project::masks::Point>],
         download: bool,
     ) -> Ask<Result<Vec<Arc<[f32]>>>> {
-        if let Some((_, _, _, _, _, r)) = self.known.subject_masks.iter().find(
-            |(st, sp, sz, sb, dl, _)| {
-                *st == self.step
-                    && sp == spec
-                    && *sz == size
-                    && sb.as_slice() == subjects
-                    && *dl == download
-            },
-        ) {
+        if let Some((_, _, _, _, _, r)) =
+            self.known
+                .subject_masks
+                .iter()
+                .find(|(st, sp, sz, sb, dl, _)| {
+                    *st == self.step
+                        && sp == spec
+                        && *sz == size
+                        && sb.as_slice() == subjects
+                        && *dl == download
+                })
+        {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::SubjectMasks {
@@ -1880,7 +1926,7 @@ impl CalcCtx<'_> {
         &self,
         p: &Project,
         need: &TrackNeed,
-    ) -> Ask<Result<Vec<(i64, Vec<Arc<[f32]>>)>>> {
+    ) -> Ask<Result<TrackedSubjectFrames>> {
         if let Some((_, _, r)) = self
             .known
             .subject_tracks

@@ -1341,7 +1341,13 @@ pub(super) fn import_timeline(
         }
     };
     let base = file.as_ref().map(|f| f.base.as_path());
-    let mut t = calc.parse_otio(&text, base, None)??;
+    let prefix_err = |e: Error| match path {
+        Some(p) if !e.message.starts_with(&p.display().to_string()) => {
+            Error::new(e.code, format!("{}: {}", p.display(), e.message))
+        }
+        _ => e,
+    };
+    let mut t = calc.parse_otio(&text, base, None)?.map_err(prefix_err)?;
     let stem = path
         .and_then(Path::file_stem)
         .map(|s| s.to_string_lossy().into_owned());
@@ -1363,7 +1369,9 @@ pub(super) fn import_timeline(
     let wanted = (source.as_ref()).map(|s| wanted_media(s, &t, mode == ImportMode::Media));
     if mode == ImportMode::Compound {
         let warnings = std::mem::take(&mut t.warnings);
-        t = calc.parse_otio(&text, base, Some(&name))??;
+        t = calc
+            .parse_otio(&text, base, Some(&name))?
+            .map_err(prefix_err)?;
         t.warnings = warnings;
     }
     let bundle = file.as_ref().and_then(|f| f.bundle.clone());

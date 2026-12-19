@@ -444,7 +444,16 @@ impl FakeEnv {
                     Some(r) => self.probe_sequence(&path, r),
                     None => self.probe(&path),
                 };
-                known.probes.push((path, rate, res));
+                known.probes.insert((path, rate), res);
+            }
+            Need::ProbeMany { items } => {
+                for (path, rate) in items {
+                    let res = match rate {
+                        Some(r) => self.probe_sequence(&path, r),
+                        None => self.probe(&path),
+                    };
+                    known.probes.insert((path, rate), res);
+                }
             }
             Need::FindFiles { dirs, names } => {
                 let set = names.iter().cloned().collect();
@@ -453,18 +462,18 @@ impl FakeEnv {
             }
             Need::ReadFolder { path } => {
                 let res = self.read_folder(&path);
-                known.folders.push((path, res));
+                known.folders.insert(path, res);
             }
             Need::MediaDetails { media } => {
                 let key = crate::editor::present_key(&media);
-                known.media_details.push((
+                known.media_details.insert(
                     key,
                     Err(Error::usage("files are read by the vidcut program")),
-                ));
+                );
             }
             Need::ReadFile { path } => {
                 let res = self.read_file(&path);
-                known.files.push((path, res));
+                known.files.insert(path, res);
             }
             Need::Exists { path } => {
                 let ok = self.exists(&path);
@@ -832,9 +841,7 @@ impl FakeEnv {
             } => {
                 let keys = media.iter().map(crate::editor::present_key).collect();
                 let res = self.lens_distortion(&project, &media, &spec, frame);
-                known
-                    .lens_distortions
-                    .push((step, keys, *spec, frame, res));
+                known.lens_distortions.push((step, keys, *spec, frame, res));
             }
             Need::WindowFlow {
                 step,
@@ -975,8 +982,9 @@ impl FakeEnv {
     ) -> T {
         let audio_levels = |m: &Media, s: u32| self.audio_levels(m, s);
         let fine_audio_levels = |m: &Media, s: u32| self.audio_levels(m, s);
-        let voice_activity =
-            |_: &Media, _: u32, _: bool| Err(Error::usage("speech is detected by the vidcut program"));
+        let voice_activity = |_: &Media, _: u32, _: bool| {
+            Err(Error::usage("speech is detected by the vidcut program"))
+        };
         let sources = vidcut_plan::render::ducking::AudioSources {
             audio_levels: &audio_levels,
             fine_audio_levels: &fine_audio_levels,
@@ -1202,8 +1210,9 @@ impl FakeEnv {
     }
 
     fn loudness(&self, p: &Project, spec: &vidcut_project::measure::PlanSpec) -> Result<Loudness> {
-        let plan = self
-            .with_audio_sources(|sources| vidcut_plan::render::spec::build_heard(p, spec, sources))?;
+        let plan = self.with_audio_sources(|sources| {
+            vidcut_plan::render::spec::build_heard(p, spec, sources)
+        })?;
         let gains: Vec<f64> = plan
             .audio
             .iter()
