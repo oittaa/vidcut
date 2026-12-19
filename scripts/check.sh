@@ -209,18 +209,19 @@ dep_err=$(
       may["vidcut-edit"] = "base|log|project|settings|commands"
       may["vidcut-interop"] = "base|log|system|project"
       may["vidcut-bridge"] = "base|log|project|settings|commands"
-      may["vidcut-core"] = "base|log|system|project|settings|plan|commands|edit" # crate goes in step 15
+      may["vidcut-storage"] = "base|log|system|project|settings|commands"
       may["vidcut-media"] = "base|log|system|project|plan" # plan: step 24
       may["vidcut-ai"] = "base|log|system|project|plan|media" # plan: step 25
       may["vidcut-draw"] = "base|log|system|project|plan|media"
       may["vidcut-play"] = "base|log|system|project|plan|media|ai|draw" # ai, draw: steps 24, 25
       may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: steps 18, 26
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|core|interop|media|ai|draw|play" # core: step 15
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|ai|draw|play"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
       no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal|toml"
       no["vidcut-window"] = "clap|ffmpeg-next|cpal|toml"
       no["vidcut-settings"] = "ffmpeg-next|wgpu|eframe|egui|cpal"
       no["vidcut-interop"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
+      no["vidcut-storage"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
     }
     FNR == 1 { split(FILENAME, path, "/"); part = path[2]; dev = 0 }
     /^\[/ { dev = ($0 ~ /dev-dependencies/) }
@@ -236,6 +237,19 @@ dep_err=$(
 if [[ -n "$dep_err" ]]; then
   echo "crate dependency boundary violation:" >&2
   printf '%s\n' "$dep_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "only vidcut-storage uses rusqlite"
+sqlite_err=$(
+  LC_ALL=C awk '
+    FILENAME == "crates/vidcut-storage/Cargo.toml" { next }
+    /^[ \t]*rusqlite[ \t.=]/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }
+  ' crates/*/Cargo.toml
+)
+if [[ -n "$sqlite_err" ]]; then
+  echo "rusqlite must only be used in vidcut-storage:" >&2
+  printf '%s\n' "$sqlite_err" | sed 's/^/  /' >&2
   exit 1
 fi
 
@@ -306,7 +320,7 @@ clip_id_err=$(
     t && /^\);/ { t = 0 }
     t && /^ *id / && !/^ *id INTEGER / { printf "%s:%d: the id column of clips is not INTEGER\n", FILENAME, FNR }
     END { if (!seen) printf "%s: no clips table\n", FILENAME }
-  ' crates/vidcut-core/src/store.rs
+  ' crates/vidcut-storage/src/store.rs
 )
 if [[ -n "$clip_id_err" ]]; then
   echo "clip ids that are not numbers:" >&2
@@ -358,7 +372,7 @@ timeline_id_err=$(
       if (!("timelines" in seen)) printf "%s: no timelines table\n", FILENAME
       if (!("compounds" in seen)) printf "%s: no compounds table\n", FILENAME
     }
-  ' crates/vidcut-core/src/store.rs
+  ' crates/vidcut-storage/src/store.rs
 )
 if [[ -n "$timeline_id_err" ]]; then
   echo "timeline ids that are not numbers:" >&2

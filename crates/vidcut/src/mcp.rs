@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Client, ClientKind, Envelope, Request};
-use vidcut_core::store::Store;
 use vidcut_project::Project;
 use vidcut_project::model::Settings;
+use vidcut_storage::store::Store;
 
 use vidcut_engine::ipc::{self, RouteOptions};
 

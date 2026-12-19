@@ -25,7 +25,7 @@ fn main() {
         .iter()
         .find(|a| *a != "gpu")
         .map_or(5, |s| s.parse().expect("SECONDS"));
-    let store = vidcut_core::store::Store::open(&path).expect("project");
+    let store = vidcut_storage::store::Store::open(&path).expect("project");
     let project = vidcut_engine::project_file::load_editor(&store)
         .expect("project")
         .project()

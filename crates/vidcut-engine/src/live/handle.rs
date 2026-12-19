@@ -367,8 +367,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
 }
 
 pub(super) struct Preview {
-    pub(super) store: vidcut_core::Store,
-    pub(super) saving: vidcut_core::live_file::Saving,
+    pub(super) store: vidcut_storage::Store,
+    pub(super) saving: vidcut_storage::live_file::Saving,
     pub(super) project: Project,
     pub(super) at: PreviewAt,
     pub(super) rev: u64,

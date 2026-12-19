@@ -15,7 +15,6 @@ use vidcut_commands::{
     RenderStartAnswer, RenderUpdateAnswer, RenderedJob, Request, Response, SoundAnswer,
     SoundCommand, TimelineCommand, WindowCommand,
 };
-use vidcut_core::store::Store;
 use vidcut_edit::Editor;
 use vidcut_media::control::RenderControl;
 use vidcut_play::export::Ran;
@@ -23,6 +22,7 @@ use vidcut_project::Project;
 use vidcut_project::export::notes::{Note, Progress};
 use vidcut_project::model::{ClipId, Format, RenderJobId};
 use vidcut_settings::looks;
+use vidcut_storage::store::Store;
 
 use crate::env::AvEnv;
 use vidcut_bridge::{JobDetails, JobOutput, JobPlan};

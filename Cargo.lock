@@ -5361,7 +5361,6 @@ dependencies = [
  "vidcut-base",
  "vidcut-bridge",
  "vidcut-commands",
- "vidcut-core",
  "vidcut-draw",
  "vidcut-edit",
  "vidcut-engine",
@@ -5371,6 +5370,7 @@ dependencies = [
  "vidcut-play",
  "vidcut-project",
  "vidcut-settings",
+ "vidcut-storage",
  "vidcut-system",
  "vidcut-window",
  "windows-sys 0.101.0",
@@ -5447,25 +5447,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vidcut-core"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "vidcut-base",
- "vidcut-commands",
- "vidcut-edit",
- "vidcut-interop",
- "vidcut-plan",
- "vidcut-project",
- "vidcut-settings",
- "vidcut-system",
-]
-
-[[package]]
 name = "vidcut-draw"
 version = "0.1.0"
 dependencies = [
@@ -5526,7 +5507,6 @@ dependencies = [
  "vidcut-base",
  "vidcut-bridge",
  "vidcut-commands",
- "vidcut-core",
  "vidcut-draw",
  "vidcut-edit",
  "vidcut-interop",
@@ -5536,6 +5516,7 @@ dependencies = [
  "vidcut-play",
  "vidcut-project",
  "vidcut-settings",
+ "vidcut-storage",
  "vidcut-system",
  "wgpu",
  "windows",
@@ -5680,6 +5661,25 @@ dependencies = [
  "toml",
  "vidcut-base",
  "vidcut-project",
+ "vidcut-system",
+]
+
+[[package]]
+name = "vidcut-storage"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vidcut-base",
+ "vidcut-commands",
+ "vidcut-edit",
+ "vidcut-interop",
+ "vidcut-plan",
+ "vidcut-project",
+ "vidcut-settings",
  "vidcut-system",
 ]
 

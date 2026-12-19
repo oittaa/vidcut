@@ -9,11 +9,11 @@ use eframe::egui::{self, Event, Modifiers, Vec2, vec2};
 use serde_json::{Value, json};
 use vidcut_bridge::{Bridge, Capture, Engine, Origin, Renderer, WindowChange};
 use vidcut_commands::{Envelope, LayoutPreset, Page};
-use vidcut_core::Store;
 use vidcut_engine::live;
 use vidcut_engine::system;
 use vidcut_project::model::{Clip, ClipAudio, MediaId, Project, Track, TrackKind};
 use vidcut_settings::layouts;
+use vidcut_storage::Store;
 
 #[path = "gui_speed/edits.rs"]
 mod edits;

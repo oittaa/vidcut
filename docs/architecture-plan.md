@@ -278,7 +278,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 13 | Each command has one home and a typed answer | yes | done |
 | 14 | An edit is only a calculation | no | done |
 | | **Saving** | | |
-| 15 | One interface for the project file | no | open |
+| 15 | One interface for the project file | no | done |
 | 16 | Undo without JSON | yes | open |
 | 17 | The project file without JSON | yes | open |
 | 18 | The app's own files in one place | no | open |
@@ -694,16 +694,16 @@ The rest test `vidcut-edit`, `vidcut-plan`, `vidcut-interop`, `vidcut-project` a
 `vidcut-core` is used by seven files in `vidcut-engine`: `queue.rs`, `registers.rs`, `session.rs`, `live/handle.rs`, `live/mod.rs`, `live/project.rs` and `live/tests.rs`.
 It is also used by `crates/vidcut/src/mcp.rs`, three examples (`gui_speed.rs`, `gui_speed/edits.rs`, `player_load.rs`) and three file paths plus crate rules in `scripts/check.sh`.
 
-- [ ] One interface saves and loads the project and its undo history.
-- [ ] It gives and takes a project and undo steps, not an editor.
-- [ ] It saves what the list of changes names. It does not compare projects itself.
-- [ ] The types of an undo step and of a register are in the commands part, because storage saves them and may not use the editor.
+- [x] One interface saves and loads the project and its undo history.
+- [x] It gives and takes a project and undo steps, not an editor.
+- [x] It saves what the list of changes names. It does not compare projects itself.
+- [x] Undo step and register types are in the commands part, because storage saves them and may not use the editor.
 - [x] The code that works out what changed is outside the editor too. `ProjectDiff` and `compare` are already in `vidcut-commands` (Step 14). `editor/diff.rs` and `editor/delta.rs` move there with `Entry` and `Delta` in PR 2 until Step 16 replaces JSON undo.
-- [ ] Checking a loaded project stays with the editor.
-- [ ] The save transaction is opened and finished inside the interface.
-- [ ] The interface is its own crate, and no SQLite type shows outside it.
-- [ ] What the file holds stays the same in this step.
-- [ ] `vidcut-core` is empty and goes.
+- [x] Checking a loaded project stays with the editor.
+- [x] The save transaction is opened and finished inside the interface.
+- [x] The interface is its own crate, and no SQLite type shows outside it.
+- [x] What the file holds stays the same in this step.
+- [x] `vidcut-core` is empty and goes.
 
 This step runs as 6 PRs:
 

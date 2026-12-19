@@ -6,11 +6,11 @@ use notify::Watcher;
 use vidcut_base::Result;
 use vidcut_commands::steps::Steps;
 use vidcut_commands::{Envelope, ProjectCommand, Request, Response};
-use vidcut_core::Store;
-use vidcut_core::live_file::{LiveFile, Saved, Saving, Written};
 use vidcut_edit::Editor;
 use vidcut_project::Project;
 use vidcut_project::model::Settings;
+use vidcut_storage::Store;
+use vidcut_storage::live_file::{LiveFile, Saved, Saving, Written};
 
 use super::Msg;
 
