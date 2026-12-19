@@ -157,21 +157,6 @@ pub(crate) fn mark_rendered(p: &mut Project, timeline: TimelineId, clips: &[Clip
     }
 }
 
-pub fn copy_rendered(from: &Project, to: &mut Project) {
-    let rendered: HashSet<ClipId> = (edited::tracks(from))
-        .flat_map(|(_, tracks)| tracks.every_clip())
-        .filter(|c| c.rendered)
-        .map(|c| c.id)
-        .collect();
-    let held: Vec<Held> = edited::tracks(to).map(|(held, _)| held).collect();
-    for held in held {
-        edited::tracks_mut(to, held).each_clip(
-            |c| c.rendered != rendered.contains(&c.id),
-            |c| c.rendered = !c.rendered,
-        );
-    }
-}
-
 fn own_grades(c: &Clip) -> (Option<&Grade>, Option<&Grade>) {
     let picture = c.picture.as_ref();
     let grade = picture.and_then(|x| x.grade.as_ref());

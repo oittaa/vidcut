@@ -1,11 +1,11 @@
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 use rusqlite::Connection;
 
 use crate::history;
-use crate::store::{FileId, Loaded, Store, open_conn, query_data_version, settle, sqlite_err};
+use crate::store::{Loaded, Store, settle, sqlite_err};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::history::{Added, HistoryMeta, WriteSlice};
 use vidcut_project::model::Project;
@@ -25,7 +25,6 @@ pub struct Saved {
 pub struct Edited<T> {
     pub result: Result<T>,
     pub changed: bool,
-    pub refreshed: bool,
 }
 
 #[derive(Default)]
@@ -34,13 +33,10 @@ struct Queue {
     saving: bool,
     committing: bool,
     failed: bool,
-    look_again: bool,
     closed: bool,
     asked: u64,
     edits: Option<(u64, Vec<WriteSlice>)>,
     left: Vec<WriteSlice>,
-    needs_full_sync: bool,
-    version: Option<i64>,
     written: Vec<Written>,
     saved: Vec<Saved>,
 }
@@ -72,19 +68,6 @@ impl Drop for Paused {
     }
 }
 
-struct Locked<'a> {
-    conn: MutexGuard<'a, Option<Connection>>,
-    keep: bool,
-}
-
-impl Drop for Locked<'_> {
-    fn drop(&mut self) {
-        if let Some(conn) = self.conn.as_ref().filter(|_| !self.keep) {
-            roll_back(conn);
-        }
-    }
-}
-
 fn roll_back(conn: &Connection) {
     if !conn.is_autocommit() {
         let _ = conn.execute_batch("ROLLBACK");
@@ -103,8 +86,6 @@ impl Saving {
 pub struct LiveFile {
     store: Arc<Store>,
     desk: Arc<Desk>,
-    id: Option<FileId>,
-    check: fn(&Path, &Project) -> Result<()>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -115,17 +96,14 @@ impl LiveFile {
         saved: impl Fn() + Send + 'static,
     ) -> Result<(Self, Loaded)> {
         let store = Arc::new(Store::open_owned(path)?);
+        let loaded = store.load()?;
+        check(store.path(), &loaded.project)?;
         let desk = Arc::new(Desk::default());
         let mut file = Self {
             store: store.clone(),
             desk: desk.clone(),
-            id: None,
-            check,
             thread: None,
         };
-        let loaded = file
-            .newer(&mut store.conn())?
-            .ok_or_else(|| Error::internal("the project was already read"))?;
         let thread = spawn("vidcut-save", Work::Interactive, move || {
             while save(&store, &desk, &saved) {}
         });
@@ -175,100 +153,21 @@ impl LiveFile {
         f(written)
     }
 
-    pub fn refresh(&mut self) -> Result<(Vec<Written>, Option<Loaded>)> {
-        {
-            let mut q = self.desk.lock();
-            if q.saving {
-                return Ok((Vec::new(), None));
-            }
-            q.look_again = true;
-        }
-        let store = self.store.clone();
-        let mut conn = match store.try_conn() {
-            Ok(conn) => conn,
-            Err(TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(TryLockError::WouldBlock) => return Ok((Vec::new(), None)),
-        };
-        self.desk.lock().look_again = false;
-        let newer = self.newer(&mut conn)?;
-        let written = self.take_written();
-        Ok((written, newer))
-    }
-
-    fn connect<'a>(&mut self, conn: &'a mut Option<Connection>) -> Result<&'a Connection> {
-        let id = self.store.file_id();
-        if self.id != id {
-            *conn = None;
-            self.id = id;
-        }
-        if conn.is_none() {
-            *conn = Some(open_conn(self.store.path())?);
-            self.desk.lock().version = None;
-        }
-        Ok(conn.as_ref().expect("connection opened"))
-    }
-
-    fn newer(&mut self, conn: &mut Option<Connection>) -> Result<Option<Loaded>> {
-        let store = self.store.clone();
-        let conn = self.connect(conn)?;
-        store.read_in(conn, |conn| self.load_newer(conn))
-    }
-
-    fn load_newer(&mut self, conn: &Connection) -> Result<Option<Loaded>> {
-        let version = query_data_version(conn, self.store.path())?;
-        if self.desk.lock().version == Some(version) {
-            return Ok(None);
-        }
-        let loaded = self.store.load_in(conn)?;
-        (self.check)(self.store.path(), &loaded.project)?;
-        let mut q = self.desk.lock();
-        q.version = Some(version);
-        q.needs_full_sync = loaded.meta.external_dirty;
-        q.left = Vec::new();
-        q.failed = false;
-        Ok(Some(loaded))
-    }
-
-    fn lock<'a>(&mut self, store: &'a Store) -> Result<(Locked<'a>, Option<Loaded>)> {
-        let mut locked = Locked {
-            conn: store.conn(),
-            keep: false,
-        };
-        let conn = self.connect(&mut locked.conn)?;
-        begin(conn, store.path())?;
-        let newer = self.load_newer(conn)?;
-        Ok((locked, newer))
-    }
-
     pub fn edit<T>(
         &mut self,
-        f: impl FnOnce(Vec<Written>, Option<Loaded>) -> (Result<T>, Vec<WriteSlice>),
+        f: impl FnOnce(Vec<Written>) -> (Result<T>, Vec<WriteSlice>),
     ) -> Result<Edited<T>> {
         let _paused = self.pause();
-        let store = self.store.clone();
-        let (mut locked, mut newer) = (None, None);
-        if !self.desk.lock().saving {
-            let (lock, loaded) = self.lock(&store)?;
-            (locked, newer) = (Some(lock), loaded);
-        }
-        let refreshed = newer.is_some();
         let written = self.take_written();
-        let (result, slices) = f(written, newer);
+        let (result, slices) = f(written);
         let changed = !slices.is_empty();
         if changed {
-            self.give(slices, locked.take());
+            self.give(slices);
         }
-        Ok(Edited {
-            result,
-            changed,
-            refreshed,
-        })
+        Ok(Edited { result, changed })
     }
 
-    fn give(&mut self, mut slices: Vec<WriteSlice>, locked: Option<Locked<'_>>) {
-        if let Some(mut locked) = locked {
-            locked.keep = true;
-        }
+    fn give(&mut self, mut slices: Vec<WriteSlice>) {
         let mut q = self.desk.lock();
         let mut queued = std::mem::take(&mut q.left);
         queued.extend(q.edits.take().into_iter().flat_map(|(_, s)| s));
@@ -282,13 +181,10 @@ impl LiveFile {
     pub fn close(&mut self) -> (Vec<Written>, Vec<Saved>) {
         self.until_saved().wait();
         let (mut written, mut saved) = self.saved();
-        let store = self.store.clone();
-        if self.failed()
-            && let Ok((locked, None)) = self.lock(&store)
-        {
+        if self.failed() {
             let left = std::mem::take(&mut self.desk.lock().left);
             if !left.is_empty() {
-                self.give(left, Some(locked));
+                self.give(left);
                 self.until_saved().wait();
                 let (w, s) = self.saved();
                 written.extend(w);
@@ -320,18 +216,16 @@ fn save(store: &Store, desk: &Desk, saved: &impl Fn()) -> bool {
     let Some(edits) = q.edits.take() else {
         return false;
     };
-    let (needs_full_sync, version) = (q.needs_full_sync, q.version);
     drop(q);
     let conn = store.conn();
     let mut batch = Batch {
         no: edits.0,
-        needs_full_sync,
         slices: Vec::new(),
         move_count: 0,
         added: Vec::new(),
     };
     let result = match conn.as_ref() {
-        Some(conn) => batch.write(store, desk, (conn, version), edits),
+        Some(conn) => batch.write(store, desk, conn, edits),
         None => Err(Error::internal("the project file is closed")),
     };
     if let Some(conn) = conn.as_ref().filter(|_| result.is_err()) {
@@ -343,7 +237,6 @@ fn save(store: &Store, desk: &Desk, saved: &impl Fn()) -> bool {
     let result = match result {
         Ok(meta) => {
             let compact = history::due(&meta);
-            q.needs_full_sync = batch.needs_full_sync;
             q.written.push(Written {
                 moves: batch.move_count,
                 meta,
@@ -371,16 +264,11 @@ fn save(store: &Store, desk: &Desk, saved: &impl Fn()) -> bool {
     if let Some(conn) = conn.as_ref().filter(|_| idle) {
         settle(conn);
     }
-    drop(conn);
-    if std::mem::take(&mut desk.lock().look_again) {
-        saved();
-    }
     true
 }
 
 struct Batch {
     no: u64,
-    needs_full_sync: bool,
     slices: Vec<WriteSlice>,
     move_count: usize,
     added: Vec<Added>,
@@ -391,7 +279,7 @@ impl Batch {
         &mut self,
         store: &Store,
         desk: &Desk,
-        (conn, version): (&Connection, Option<i64>),
+        conn: &Connection,
         mut edits: (u64, Vec<WriteSlice>),
     ) -> Result<HistoryMeta> {
         let path = store.path();
@@ -401,20 +289,16 @@ impl Batch {
             self.slices.append(&mut edits.1);
             if conn.is_autocommit() {
                 begin(conn, path)?;
-                if version != Some(query_data_version(conn, path)?) {
-                    return Err(Error::conflict("the project file changed meanwhile"));
-                }
             }
             let mut last_meta = None;
             for slice in &self.slices[from..] {
-                let diff = if self.needs_full_sync {
-                    None
-                } else {
-                    slice.diff.as_ref()
-                };
-                let (meta, added) =
-                    store.write(conn, diff, &slice.project, &slice.moves, slice.generation)?;
-                self.needs_full_sync = false;
+                let (meta, added) = store.write(
+                    conn,
+                    slice.diff.as_ref(),
+                    &slice.project,
+                    &slice.moves,
+                    slice.generation,
+                )?;
                 self.move_count += slice.moves.len();
                 self.added.extend(added);
                 last_meta = Some(meta);
@@ -459,11 +343,8 @@ mod tests {
     }
 
     fn add(file: &mut LiveFile, editor: &mut Editor, name: &str) {
-        let edited = file.edit(|written, newer| {
+        let edited = file.edit(|written| {
             apply_written(editor, written);
-            if let Some(loaded) = newer {
-                *editor = editor_from_loaded(loaded);
-            }
             let res = editor.apply(bin(name), &FakeEnv::default().settings(), None, 0, |_| {
                 Ok(())
             });

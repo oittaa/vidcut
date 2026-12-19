@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, TryLockResult, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, params};
@@ -31,7 +31,7 @@ use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_system::dirs::windows_absolute;
 
 const APP_ID: i32 = 0x5643_5554;
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 const BLOB_MIN_SAMPLES: usize = 16;
 const BLOB_HASHES_KEPT: usize = 512;
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -46,7 +46,7 @@ type BlobHashCache = Mutex<Lru<usize, (BlobWeak, String), BLOB_HASHES_KEPT>>;
 const SCHEMA: &str = "\
 PRAGMA page_size = 4096;
 PRAGMA application_id = 1447253332;
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     rev INTEGER NOT NULL,
@@ -153,8 +153,7 @@ CREATE TABLE history_meta (
     redo_count INTEGER NOT NULL,
     total_steps INTEGER NOT NULL,
     next_step_id INTEGER NOT NULL,
-    generation INTEGER NOT NULL,
-    external_dirty INTEGER NOT NULL DEFAULT 0
+    generation INTEGER NOT NULL
 );
 CREATE TABLE history_base (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -170,61 +169,16 @@ CREATE TABLE history_events (
     change_delta BLOB
 );
 CREATE INDEX idx_history_events_kind_at ON history_events (kind, at_pos, seq DESC);
-CREATE TRIGGER tr_meta_i AFTER INSERT ON meta BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_meta_u AFTER UPDATE ON meta BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_meta_d AFTER DELETE ON meta BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_media_i AFTER INSERT ON media BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_media_u AFTER UPDATE ON media BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_media_d AFTER DELETE ON media BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_timelines_i AFTER INSERT ON timelines BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_timelines_u AFTER UPDATE ON timelines BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_timelines_d AFTER DELETE ON timelines BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_tracks_i AFTER INSERT ON tracks BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_tracks_u AFTER UPDATE ON tracks BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_tracks_d AFTER DELETE ON tracks BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_clips_i AFTER INSERT ON clips BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_clips_u AFTER UPDATE ON clips BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_clips_d AFTER DELETE ON clips BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_subtitles_i AFTER INSERT ON subtitles BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_subtitles_u AFTER UPDATE ON subtitles BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_subtitles_d AFTER DELETE ON subtitles BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_cues_i AFTER INSERT ON cues BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_cues_u AFTER UPDATE ON cues BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_cues_d AFTER DELETE ON cues BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_compounds_i AFTER INSERT ON compounds BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_compounds_u AFTER UPDATE ON compounds BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
-CREATE TRIGGER tr_compounds_d AFTER DELETE ON compounds BEGIN UPDATE history_meta SET external_dirty = 1 WHERE id = 1 AND external_dirty = 0; END;
 ";
 
 pub struct Loaded {
     pub project: Project,
     pub meta: HistoryMeta,
     pub history: Arc<dyn HistoryStore>,
-    pub external_prev: Option<Project>,
 }
 
 pub struct Commit {
     pub slices: Vec<WriteSlice>,
-}
-
-#[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileId(u64, u64);
-
-#[cfg(not(unix))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FileId;
-
-#[cfg(unix)]
-fn file_id_of(path: &Path) -> Option<FileId> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = std::fs::metadata(path).ok()?;
-    Some(FileId(meta.dev(), meta.ino()))
-}
-
-#[cfg(not(unix))]
-fn file_id_of(path: &Path) -> Option<FileId> {
-    path.exists().then_some(FileId)
 }
 
 pub struct Store {
@@ -824,11 +778,6 @@ fn open_ro_or_rw(path: &Path) -> Result<Connection> {
     open_conn(path).or_else(|_| open_with(path, OpenFlags::SQLITE_OPEN_READ_ONLY, false))
 }
 
-pub(crate) fn query_data_version(conn: &Connection, path: &Path) -> Result<i64> {
-    conn.query_row("PRAGMA data_version", [], |r| r.get(0))
-        .map_err(|e| open_err(path, e))
-}
-
 fn read_tx<T>(
     conn: &mut Connection,
     path: &Path,
@@ -917,7 +866,6 @@ impl Store {
             let mut rel = project.clone();
             relativize_project(&mut rel, &dir);
             HistoryDb::init_meta_in(&tx, &rel)?;
-            clear_dirty(&tx, temp.path())?;
             tx.commit().map_err(|e| sqlite_err(temp.path(), e))?;
             if !vidcut_system::dirs::on_network(temp.path()) {
                 conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -998,45 +946,24 @@ impl Store {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(crate) fn try_conn(&self) -> TryLockResult<MutexGuard<'_, Option<Connection>>> {
-        self.conn.try_lock()
-    }
-
-    pub(crate) fn file_id(&self) -> Option<FileId> {
-        file_id_of(&self.path)
-    }
-
-    pub(crate) fn read_in<T>(
-        &self,
-        conn: &Connection,
-        f: impl FnOnce(&Connection) -> Result<T>,
-    ) -> Result<T> {
-        let tx = conn
-            .unchecked_transaction()
-            .map_err(|e| sqlite_err(&self.path, e))?;
-        let out = f(&tx)?;
-        tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
-        Ok(out)
-    }
-
     pub fn load(&self) -> Result<Loaded> {
         let _turn = self.acquire_turn(false)?;
-        self.with_conn(|conn| self.read_in(conn, |conn| self.load_in(conn)))
+        self.with_conn(|conn| {
+            let tx = conn.transaction().map_err(|e| sqlite_err(&self.path, e))?;
+            let out = self.load_in(&tx)?;
+            tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
+            Ok(out)
+        })
     }
 
     pub(crate) fn load_in(&self, conn: &Connection) -> Result<Loaded> {
         let project =
             load_project_from_conn(conn, &self.path, self.dir(), Some(&self.blob_hashes))?;
         let meta = HistoryDb::read_meta_in(conn)?;
-        let external_prev = meta
-            .external_dirty
-            .then(|| HistoryDb::last_saved_in(conn, self.dir()))
-            .flatten();
         Ok(Loaded {
             project,
             meta,
             history: Arc::new(self.history_db()),
-            external_prev,
         })
     }
 
@@ -1064,7 +991,6 @@ impl Store {
             project,
             meta,
             history: Arc::new(self.history_db()),
-            external_prev: None,
         })
     }
 
@@ -1087,7 +1013,6 @@ impl Store {
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(&self.path, e))?;
             let loaded = self.load_in(&tx)?;
-            let mut needs_full_sync = loaded.meta.external_dirty;
             let (out, commit) = f(loaded)?;
             let Some(commit) = commit else {
                 return Ok(out);
@@ -1097,14 +1022,13 @@ impl Store {
             }
             let mut last_meta = None;
             for slice in &commit.slices {
-                let diff = if needs_full_sync {
-                    None
-                } else {
-                    slice.diff.as_ref()
-                };
-                let (meta, _) =
-                    self.write(&tx, diff, &slice.project, &slice.moves, slice.generation)?;
-                needs_full_sync = false;
+                let (meta, _) = self.write(
+                    &tx,
+                    slice.diff.as_ref(),
+                    &slice.project,
+                    &slice.moves,
+                    slice.generation,
+                )?;
                 last_meta = Some(meta);
             }
             tx.commit().map_err(|e| sqlite_err(&self.path, e))?;
@@ -1187,7 +1111,6 @@ impl Store {
             true => (meta, Vec::new()),
             false => HistoryDb::append_in(conn, self.dir(), &meta, moves)?,
         };
-        clear_dirty(conn, &self.path)?;
         Ok(written)
     }
 
@@ -1408,15 +1331,6 @@ fn sql_id<T: Serialize>(id: T) -> u64 {
         }
     }
     id.serialize(Put).expect("numbered id")
-}
-
-fn clear_dirty(conn: &Connection, path: &Path) -> Result<()> {
-    conn.execute(
-        "UPDATE history_meta SET external_dirty = 0 WHERE id = 1 AND external_dirty != 0",
-        [],
-    )
-    .map_err(|e| sqlite_err(path, e))?;
-    Ok(())
 }
 
 fn load_project_from_conn(
@@ -2827,30 +2741,11 @@ mod tests {
     };
 
     pub(crate) fn editor_from_loaded(loaded: Loaded) -> Editor {
-        if loaded.meta.external_dirty
-            && let Some(mut last) = loaded.external_prev
-        {
-            for job in &mut last.queue {
-                if let Some(now) = loaded.project.queue.iter().find(|j| j.id == job.id) {
-                    job.status.clone_from(&now.status);
-                }
-            }
-            vidcut_edit::ops::clip_filter::copy_rendered(&loaded.project, &mut last);
-            let mut editor = Editor::on_db(last, loaded.history, &loaded.meta);
-            editor.record_external(loaded.project, vidcut_system::time::now_ms());
-            return editor;
-        }
         Editor::on_db(loaded.project, loaded.history, &loaded.meta)
     }
 
     pub(crate) fn load_editor(store: &Store) -> Result<Editor> {
         let loaded = store.load()?;
-        vidcut_edit::validate::check_loaded(store.path(), &loaded.project)?;
-        Ok(editor_from_loaded(loaded))
-    }
-
-    pub(crate) fn load_project_editor(store: &Store) -> Result<Editor> {
-        let loaded = store.load_project()?;
         vidcut_edit::validate::check_loaded(store.path(), &loaded.project)?;
         Ok(editor_from_loaded(loaded))
     }
@@ -2899,18 +2794,6 @@ mod tests {
             ed.apply(request, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
         })
         .unwrap();
-    }
-
-    fn external_flip_ripple(path: &Path) {
-        let conn = open_conn(path).unwrap();
-        let body: Vec<u8> = conn
-            .query_row("SELECT body FROM meta WHERE id = 1", [], |r| r.get(0))
-            .unwrap();
-        let mut row: MetaRow = mp_dec(path, &body).unwrap();
-        row.settings.to_mut().ripple_on = false;
-        let swapped = mp_enc(&row).unwrap();
-        conn.execute("UPDATE meta SET body = ?1 WHERE id = 1", params![swapped])
-            .unwrap();
     }
 
     fn motion_clip(
@@ -3069,42 +2952,6 @@ mod tests {
         add_bin(&store, "b");
         let after = store.history_db().meta().unwrap().steps;
         assert_eq!((before, after), (1, 2));
-    }
-
-    #[test]
-    fn an_outside_edit_is_one_undo_step() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = project_in(dir.path());
-        add_bin(&store, "a");
-        external_flip_ripple(store.path());
-        let newest = load_editor(&store).unwrap().history_view(1).unwrap().0;
-        assert_eq!(newest[0].step.label, vidcut_commands::history::EXTERNAL);
-    }
-
-    #[test]
-    fn a_dry_run_after_an_outside_change_leaves_the_project_file_as_it_is() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = project_in(dir.path());
-        add_bin(&store, "a");
-        external_flip_ripple(store.path());
-        let request = Envelope {
-            dry_run: true,
-            ..Envelope::new(Request::Media(MediaCommand::BinsAdd {
-                path: "b".to_string(),
-            }))
-        };
-        transact_editor(&store, |ed| {
-            ed.apply(request, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
-        })
-        .unwrap();
-        assert!(store.history_db().meta().unwrap().external_dirty);
-        assert!(
-            !load_project_editor(&store)
-                .unwrap()
-                .project()
-                .settings
-                .ripple_on
-        );
     }
 
     #[test]
@@ -3369,40 +3216,6 @@ mod tests {
     }
 
     #[test]
-    fn external_edit_after_moving_folder_has_no_spurious_path_diff() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = vidcut_system::dirs::canonical(dir.path()).unwrap();
-        let a = root.join("a");
-        let b = root.join("b");
-        std::fs::create_dir_all(&a).unwrap();
-        let fixture = crate::test_support::Fixture::new(&[(4.0, true)]);
-        let mut proj = fixture.editor.project().clone();
-        let m1 = proj.media.iter().next().unwrap().id;
-        proj.media.get_mut(m1).unwrap().path = a.join("clip.mp4");
-        let path_a = a.join("p.vidcut");
-        let store = Store::create(&path_a, &proj).unwrap();
-        store.close();
-        drop(store);
-        std::fs::rename(&a, &b).unwrap();
-        let path_b = b.join("p.vidcut");
-        external_flip_ripple(&path_b);
-        let mut moved = load_editor(&Store::open(&path_b).unwrap()).unwrap();
-        let undo = Envelope::new(Request::Project(ProjectCommand::HistoryUndo(HistoryUndo {
-            steps: 1,
-        })));
-        moved
-            .apply(undo, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
-            .unwrap();
-        assert_eq!(
-            (
-                moved.project().settings.ripple_on,
-                moved.project().media(m1).unwrap().path.clone()
-            ),
-            (true, b.join("clip.mp4"))
-        );
-    }
-
-    #[test]
     fn undoing_media_relink_after_moving_folder_uses_new_folder() {
         let dir = tempfile::tempdir().unwrap();
         let root = vidcut_system::dirs::canonical(dir.path()).unwrap();
@@ -3621,7 +3434,7 @@ mod tests {
     }
 
     #[test]
-    fn registers_persist_without_marking_external_dirty_and_reset_on_replace() {
+    fn registers_persist_and_reset_on_replace() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p.vidcut");
         let project = Project::new(Settings::default());
@@ -3641,17 +3454,6 @@ mod tests {
         store.close();
         let reopened = Store::open(&path).unwrap();
         assert_eq!(reopened.registers().unwrap()[2].register(), Some(&reg));
-        let dirty: i64 = reopened
-            .with_conn(|conn| {
-                conn.query_row(
-                    "SELECT external_dirty FROM history_meta WHERE id = 1",
-                    [],
-                    |r| r.get(0),
-                )
-                .map_err(|e| sqlite_err(&path, e))
-            })
-            .unwrap();
-        assert_eq!(dirty, 0);
         reopened.close();
         let replaced = Store::replace(&path, &project).unwrap();
         assert_eq!(

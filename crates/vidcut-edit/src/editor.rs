@@ -59,8 +59,8 @@ pub use state::Editor;
 #[doc(hidden)]
 pub use vidcut_commands::history::Labels;
 pub use vidcut_commands::history::{
-    Added, Chain, EXTERNAL, Entries, Entry, EntryCache, HISTORY_CAP, HISTORY_ENTRIES_BYTES,
-    History, HistoryMeta, HistoryStore, Moved, ProjectChange,
+    Added, Chain, Entries, Entry, EntryCache, HISTORY_CAP, HISTORY_ENTRIES_BYTES, History,
+    HistoryMeta, HistoryStore, Moved, ProjectChange,
 };
 pub(crate) use vidcut_commands::history::{climb, climb_with_pg, over, same_content, shift};
 

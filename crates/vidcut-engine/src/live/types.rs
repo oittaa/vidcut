@@ -122,7 +122,6 @@ pub(crate) enum Msg {
         failed: Option<String>,
         failed_ids: Vec<Unmeasured>,
     },
-    FileChanged,
     Saved,
     PreferencesChanged,
     LayoutUpdated {

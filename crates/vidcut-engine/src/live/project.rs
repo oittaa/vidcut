@@ -18,8 +18,6 @@ pub(crate) struct OpenProject {
     pub store: Arc<Store>,
     pub editor: Editor,
     file: LiveFile,
-    opened: u64,
-    _watcher: Option<notify::RecommendedWatcher>,
 }
 
 pub(crate) struct New {
@@ -45,13 +43,10 @@ impl OpenProject {
             })?;
         let editor = crate::project_file::editor_from_loaded(loaded, Some(opened));
         let store = file.store().clone();
-        let watcher = watch_project(store.path(), inbox, || Msg::FileChanged);
         Ok(Self {
             store,
             editor,
             file,
-            opened,
-            _watcher: watcher,
         })
     }
 
@@ -76,18 +71,6 @@ impl OpenProject {
         }
     }
 
-    pub(crate) fn refresh(&mut self) -> Result<bool> {
-        let (written, newer) = self.file.refresh()?;
-        self.apply_written(written);
-        Ok(match newer {
-            Some(loaded) => {
-                self.editor = crate::project_file::editor_from_loaded(loaded, Some(self.opened));
-                true
-            }
-            None => false,
-        })
-    }
-
     pub(crate) fn apply(
         &mut self,
         envelope: Envelope,
@@ -103,7 +86,6 @@ impl OpenProject {
         let apply =
             |editor: &mut Editor| crate::env::apply_sync(editor, envelope, settings, env, playhead);
         if !mutation {
-            let refreshed = self.refresh().unwrap_or(false);
             let result = match history {
                 true => {
                     let editor = &mut self.editor;
@@ -114,14 +96,11 @@ impl OpenProject {
                 }
                 false => apply(&mut self.editor),
             };
-            return (result, refreshed);
+            return (result, false);
         }
-        let (editor, opened) = (&mut self.editor, self.opened);
-        match self.file.edit(|written, newer| {
+        let editor = &mut self.editor;
+        match self.file.edit(|written| {
             apply_written(editor, written);
-            if let Some(loaded) = newer {
-                *editor = crate::project_file::editor_from_loaded(loaded, Some(opened));
-            }
             let was = editor.unsaved();
             let result = apply(editor);
             let slices = match editor.unsaved() != was {
@@ -130,7 +109,7 @@ impl OpenProject {
             };
             (result, slices)
         }) {
-            Ok(edited) => (edited.result, edited.changed || edited.refreshed),
+            Ok(edited) => (edited.result, edited.changed),
             Err(e) => (Err(e), false),
         }
     }
@@ -144,12 +123,9 @@ impl OpenProject {
         if !mutation || !output.commits() {
             return (Ok(output.response), false);
         }
-        let (editor, opened) = (&mut self.editor, self.opened);
-        match self.file.edit(|written, newer| {
+        let editor = &mut self.editor;
+        match self.file.edit(|written| {
             apply_written(editor, written);
-            if let Some(loaded) = newer {
-                *editor = crate::project_file::editor_from_loaded(loaded, Some(opened));
-            }
             let was = editor.unsaved();
             let result = editor.commit_with(output, after_pg);
             let slices = match editor.unsaved() != was {
@@ -158,7 +134,7 @@ impl OpenProject {
             };
             (result, slices)
         }) {
-            Ok(edited) => (edited.result, edited.changed || edited.refreshed),
+            Ok(edited) => (edited.result, edited.changed),
             Err(e) => (Err(e), false),
         }
     }
@@ -273,32 +249,6 @@ pub(super) fn watch(
     Some(watcher)
 }
 
-fn watch_project(
-    path: &Path,
-    inbox: Sender<Msg>,
-    changed: fn() -> Msg,
-) -> Option<notify::RecommendedWatcher> {
-    let dir = path.parent()?.to_path_buf();
-    let name = path.file_name()?.to_os_string();
-    let mut wal = name.clone();
-    wal.push("-wal");
-    let mut journal = name.clone();
-    journal.push("-journal");
-    let mut watcher = watcher(
-        move |p| {
-            p.file_name().is_some_and(|f| {
-                f == name.as_os_str() || f == wal.as_os_str() || f == journal.as_os_str()
-            })
-        },
-        inbox,
-        changed,
-    )?;
-    watcher
-        .watch(&dir, notify::RecursiveMode::NonRecursive)
-        .ok()?;
-    Some(watcher)
-}
-
 #[cfg(test)]
 mod tests {
     use vidcut_base::Error;
@@ -320,21 +270,6 @@ mod tests {
             replace: false,
         };
         OpenProject::open(&dir.join("p.vidcut"), Some(new), inbox).unwrap()
-    }
-
-    #[test]
-    fn reload_after_own_save_returns_false() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut open = opened(dir.path());
-        let env = crate::env::AvEnv::for_project(open.store.path());
-        let add =
-            Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "a"}}))
-                .unwrap();
-        let settings = env.settings_for(&add.request);
-        let (res, _) = open.apply(add, &settings, &env, None);
-        res.unwrap();
-        open.until_saved().wait();
-        assert!(!open.refresh().unwrap());
     }
 
     #[test]
