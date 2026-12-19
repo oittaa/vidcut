@@ -656,6 +656,10 @@ Checked by:
 
 - `serde_json` is banned in the storage crate.
 - `check.sh` fails if a table has a `data TEXT` column.
+- No program checks that only one vidcut at a time changes a project. The PR says what was tried by hand, and what happened:
+  - vidcut has the project open in its window. A command for the same project is run in a terminal.
+  - No window is open. Two commands for the same project are run at the same moment.
+  - vidcut is killed while it has the project open. Then the project is opened again.
 
 ## Step 18: The app's own files in one place
 
@@ -688,7 +692,7 @@ The rest:
 Checked by:
 
 - `check.sh` fails if code outside the storage crate and the start of the app calls `dirs::config()` or `dirs::state()`.
-- `check.sh` fails if the settings crate uses `std::fs` or `vidcut-system`.
+- `check.sh` fails if the settings crate uses `std::fs`, `std::thread`, the system clock or `vidcut-system`. It also fails if the crate asks whether a file or folder exists.
 
 ## Step 19: Cached files, proxies and AI models in one place
 
@@ -704,11 +708,16 @@ Playback writes proxies into a folder from the preferences, and the AI crate dow
 - [ ] Reset vidcut uses the same interface.
 - [ ] Files that a command makes for the user, such as subtitles, the Index or markers as PDF, are written by the interop edge. Today the engine writes them itself.
 - [ ] The Blackmagic RAW side file that a command saves is written by the media part. Today the engine writes it too.
+- [ ] The commands `frame.render`, `frame.scope`, `storyboard.render` and `gui.screenshot` each save a PNG file. The export writes that file. Today the engine writes it.
+- [ ] The drawing plan is told which font files exist. Today it asks the disk itself.
 
 Checked by:
 
 - `check.sh` fails if code outside the storage crate calls `dirs::cache()` or `dirs::models()`, or uses the cache helper.
-- `check.sh` fails if code outside storage, the export, the interop edge and the writer of Blackmagic RAW side files uses the safe writing of `vidcut-system`.
+- `check.sh` fails if code outside the parts below creates, writes, moves or deletes a file or folder. It looks for `std::fs` and for `vidcut-system`.
+- Those parts are storage, the export, the interop edge, the log, the Blackmagic RAW side file writer, `vidcut-system` and the link to a running vidcut. Tests and examples do not count.
+- `check.sh` fails if the helpers, the commands or the drawing plan use `std::fs`, `std::thread`, the system clock or `vidcut-system`. It also fails if one of them asks whether a file or folder exists.
+- The commands part still starts one thread, to build the schema. That thread stays until step 28, and `check.sh` lists it.
 
 ## Step 20: Each piece of the running app's state has an owner
 
