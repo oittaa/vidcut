@@ -1165,6 +1165,20 @@ impl<'a> TrackMut<'a> {
         *self.head = head.with_rows(clips, layers).0;
     }
 
+    pub fn set_meta(&mut self, mut head: Track<(), TrackId, BusOrTrack>) {
+        head.transitions = std::mem::take(&mut self.head.transitions);
+        let (clips, layers) = (self.head.clips.clone(), self.head.layers.clone());
+        *self.head = head.with_rows(clips, layers).0;
+    }
+
+    pub fn truncate_layers(&mut self, len: usize) {
+        if self.head.layers.len() > len {
+            for layer in self.head.layers.drain(len..) {
+                layer.dropped(self.table);
+            }
+        }
+    }
+
     pub fn put(&mut self, layer: usize, clip: Timed) {
         if layer > self.head.layers.len() {
             self.insert_layer(self.head.layers.len(), Vec::new());

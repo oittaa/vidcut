@@ -31,7 +31,7 @@ use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_project::voices::{KnownVoice, Library as VoiceLibrary, Signature, VoiceSample};
 
-use super::Delta;
+use super::ProjectChange;
 use super::masks::TrackNeed;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1067,7 +1067,7 @@ pub struct EditOutput {
     pub step: Option<Step>,
     pub effects: EditEffects,
     pub diff: vidcut_commands::project_diff::ProjectDiff,
-    pub(crate) change: Option<Delta>,
+    pub(crate) change: Option<ProjectChange>,
     pub dry_run: bool,
     pub(crate) no_op: bool,
 }

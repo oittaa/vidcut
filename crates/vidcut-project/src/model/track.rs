@@ -745,7 +745,7 @@ impl<C, R, S> Track<C, R, S> {
         !(muted || vca.muted) && (self.solo || vca.solo || self.solo_safe || !any_solo)
     }
 
-    pub(super) fn with_rows<D>(self, clips: D, layers: Vec<D>) -> (Track<D, R, S>, C, Vec<C>) {
+    pub fn with_rows<D>(self, clips: D, layers: Vec<D>) -> (Track<D, R, S>, C, Vec<C>) {
         let head = Track {
             clips,
             layers,
