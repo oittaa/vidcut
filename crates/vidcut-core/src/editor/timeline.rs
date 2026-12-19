@@ -24,7 +24,8 @@ use vidcut_project::model::{
     MarkerId, Marks, Media, MediaId, Project, RenderRange, SheetId, SubtitleTrack, SubtitleTrackId,
     SyncGroup, SyncGroupId, Timed, TrackId, TrackKind, TrackSlot,
 };
-use vidcut_project::time::{RangeSpec, Rational, TimeContext, TimeSpec, now_ms};
+use vidcut_project::time::{RangeSpec, Rational, TimeContext, TimeSpec};
+use vidcut_system::time::now_ms;
 
 use crate::describe::{Words, bin_name, edit_side, file_name, named, set};
 

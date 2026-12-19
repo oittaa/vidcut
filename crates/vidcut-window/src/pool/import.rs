@@ -69,7 +69,8 @@ struct PickedFolder {
 
 impl PickedFolder {
     fn read(path: PathBuf, bin: Option<String>) -> Self {
-        let runs = vidcut_project::folder::read(&path)
+        let runs = vidcut_bridge::ask()
+            .read_folder(&path)
             .map(|f| f.runs())
             .unwrap_or_default();
         Self { path, bin, runs }
@@ -112,7 +113,7 @@ fn runs(files: &[PathBuf]) -> (Vec<Run>, Vec<PathBuf>) {
             continue;
         }
         let run = is_image(f)
-            .then(|| vidcut_project::sequence::find(f).ok())
+            .then(|| vidcut_bridge::ask().find_sequence(f).ok())
             .flatten()
             .filter(|s| s.count >= 2);
         let Some(s) = run else {

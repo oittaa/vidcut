@@ -59,7 +59,7 @@ pub fn resolve(
             },
             Some(at),
         ) => {
-            let clips = strip(p, sheet_id, None);
+            let clips = strip(p, sheet_id, None, vidcut_system::time::now_ms());
             let current = top_at(&clips, at).map(|i| clips[i].1.clip);
             source_of(current).unwrap_or_else(|| f.clone())
         }
@@ -73,7 +73,7 @@ pub fn met(
     f: &ClipFilter,
     span: (i64, i64),
 ) -> Result<Vec<ClipId>> {
-    met_at(p, sheet_id, f, span, vidcut_project::time::now_ms())
+    met_at(p, sheet_id, f, span, vidcut_system::time::now_ms())
 }
 
 fn met_at(
@@ -95,7 +95,7 @@ fn met_at(
 }
 
 pub(crate) fn span(p: &Project, sheet_id: &SheetId, f: &ClipFilter) -> Result<(i64, i64)> {
-    span_at(p, sheet_id, f, vidcut_project::time::now_ms())
+    span_at(p, sheet_id, f, vidcut_system::time::now_ms())
 }
 
 fn span_at(p: &Project, sheet_id: &SheetId, f: &ClipFilter, now_ms: u64) -> Result<(i64, i64)> {
@@ -111,11 +111,16 @@ fn span_at(p: &Project, sheet_id: &SheetId, f: &ClipFilter, now_ms: u64) -> Resu
 }
 
 pub fn admits(p: &Project, c: Timed<&Clip>, f: &ClipFilter) -> bool {
-    admits_at(p, c, f, vidcut_project::time::now_ms())
+    admits_at(p, c, f, vidcut_system::time::now_ms())
 }
 
 pub fn prior(p: &Project, sheet_id: &SheetId, at: i64, back: u32) -> Result<(ClipId, ClipId)> {
-    let clips = strip(p, sheet_id, p.timeline().map(|t| &t.clip_filter));
+    let clips = strip(
+        p,
+        sheet_id,
+        p.timeline().map(|t| &t.clip_filter),
+        vidcut_system::time::now_ms(),
+    );
     let i = top_at(&clips, at)
         .ok_or_else(|| Error::not_found("no clip of the Thumbnail timeline is at the playhead"))?;
     let current = clips[i].1.id;

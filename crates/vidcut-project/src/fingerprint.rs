@@ -1,41 +1,8 @@
 use crate::model::{AlphaMode, ColorSpace, Media};
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
-
-const WHOLE: u64 = 10 * 1024 * 1024;
-
-const PIECE: u64 = 1024 * 1024;
-
-pub fn file(path: &Path) -> std::io::Result<String> {
-    let mut f = File::open(path)?;
-    let size = f.metadata()?.len();
-    let mut hash = Sha256::new();
-    if size <= WHOLE {
-        let mut buf = Vec::with_capacity(size as usize);
-        f.read_to_end(&mut buf)?;
-        hash.update(&buf);
-    } else {
-        let mut buf = vec![0; PIECE as usize];
-        for at in [0, size / 2 - PIECE / 2, size - PIECE] {
-            f.seek(SeekFrom::Start(at))?;
-            f.read_exact(&mut buf)?;
-            hash.update(&buf);
-        }
-    }
-    Ok(hex(&hash.finalize()))
-}
-
-pub fn pictures(first: &Path, middle: &Path, last: &Path) -> std::io::Result<String> {
-    let mut hash = Sha256::new();
-    for picture in [first, middle, last] {
-        hash.update(file(picture)?.as_bytes());
-    }
-    Ok(hex(&hash.finalize()))
-}
 
 pub fn digest(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
@@ -91,7 +58,7 @@ pub fn origin(path: &Path, size: u64, mtime_ns: i64) -> Origin {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -101,38 +68,11 @@ fn hex(bytes: &[u8]) -> String {
     s
 }
 
-pub(crate) fn stamp_of(path: &Path) -> Option<(u64, std::time::SystemTime)> {
-    let meta = std::fs::metadata(path).ok()?;
-    Some((meta.len(), meta.modified().ok()?))
-}
-
 pub fn media_origin(media: &Media) -> Origin {
     origin(&media.path, media.size, media.mtime_ns)
 }
 
-pub fn proxy_origin(media: &Media) -> Origin {
-    let content = media.fingerprint.clone().or_else(|| match &media.sequence {
-        Some(s) => {
-            let file = |k| media.sequence_file(k);
-            let last = s.count.saturating_sub(1);
-            pictures(&file(0)?, &file(s.count / 2)?, &file(last)?).ok()
-        }
-        None => file(&media.path).ok(),
-    });
-    let origin = match content {
-        Some(content) => content_origin(&content, media.size, media.mtime_ns),
-        None => media_origin(media),
-    };
-    match media.color_space {
-        ColorSpace::Tagged => origin,
-        s => Origin {
-            name: format!("{}-{}", origin.name, s.key()).into(),
-            text: format!("{} {}", origin.text, s.key()).into(),
-        },
-    }
-}
-
-fn content_origin(content: &str, size: u64, mtime_ns: i64) -> Origin {
+pub fn content_origin(content: &str, size: u64, mtime_ns: i64) -> Origin {
     Origin {
         name: format!("{}-{size}-{mtime_ns}", content.get(..32).unwrap_or(content)).into(),
         text: format!("{size} {mtime_ns} {content}").into(),
@@ -146,7 +86,7 @@ pub fn drawn_alpha(media: &Media) -> AlphaMode {
     }
 }
 
-pub fn picture_look(media: &Media, lut: Option<&Path>) -> String {
+pub fn picture_look(media: &Media, lut_stamp: Option<&str>) -> String {
     let space = match media.color_space {
         ColorSpace::Tagged => String::new(),
         s => format!("-{}", s.key()),
@@ -155,8 +95,7 @@ pub fn picture_look(media: &Media, lut: Option<&Path>) -> String {
         AlphaMode::Straight => String::new(),
         a => format!("-alpha-{}", a.title().to_lowercase()),
     };
-    let lut = lut.map_or(String::new(), |path| {
-        let stamp = crate::cube::stamp(path);
+    let lut = lut_stamp.map_or(String::new(), |stamp| {
         format!("-lut-{}", short_digest(stamp.as_bytes()))
     });
     format!("{space}{alpha}{lut}")

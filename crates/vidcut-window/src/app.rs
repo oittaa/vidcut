@@ -292,7 +292,11 @@ impl eframe::App for App {
             .then(|| self.viewer.engine.stats())
             .flatten()
             .map(|s| match timeline {
-                Some(p) => s.with_cache(p.settings.render_cache, &snap.render_cache),
+                Some(p) => s.with_cache(
+                    p.settings.render_cache,
+                    &snap.render_cache,
+                    vidcut_system::time::now_ms(),
+                ),
                 None => s,
             });
         if stats.is_some() {

@@ -7,6 +7,7 @@ mod system;
 mod titles;
 
 use std::path::Path;
+use vidcut_project::folder::Folder;
 use vidcut_project::generators::Pattern;
 
 use serde_json::Value;
@@ -22,8 +23,8 @@ use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
-    Clip, ClipId, Ease, Effect, GeneratorKind, Grade, Media, Played, Project, Timed, Title,
-    TrackClip, TrackId,
+    Clip, ClipId, Ease, Effect, GeneratorKind, Grade, ImageSequence, Media, Played, Project, Timed,
+    Title, TrackClip, TrackId,
 };
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_settings::layouts;
@@ -113,6 +114,18 @@ impl Edits for Answers {
         let bytes = std::fs::read(path).map_err(|e| Error::invalid(e.to_string()))?;
         let (read, ..) = vidcut_interop::subtitles::parse(&bytes, path)?;
         Ok(read)
+    }
+
+    fn read_folder(&self, dir: &Path) -> Result<Folder> {
+        vidcut_media::files::read_folder(dir)
+    }
+
+    fn find_sequence(&self, path: &Path) -> Result<ImageSequence> {
+        vidcut_media::files::find_sequence(path)
+    }
+
+    fn lut_stamp(&self, path: &Path) -> String {
+        vidcut_media::files::lut_stamp(path)
     }
 
     fn compound_kind(&self, k: Played<'_>) -> String {

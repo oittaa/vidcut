@@ -421,7 +421,8 @@ impl Live {
         for m in media {
             let version = media_version(&m);
             let lut = m.input_lut_in(&settings).map(Path::to_path_buf);
-            let look = vidcut_project::fingerprint::picture_look(&m, lut.as_deref());
+            let lut_stamp = lut.as_deref().map(vidcut_media::files::lut_stamp);
+            let look = vidcut_project::fingerprint::picture_look(&m, lut_stamp.as_deref());
             let pictures = format!("{version}|{look}");
             if self.thumbs_on
                 && m.info.video.is_some()

@@ -109,7 +109,7 @@ pub(crate) fn save(
         keyframes,
         ripple,
         scope,
-        Some(vidcut_project::when::now_ms() as i64),
+        Some(vidcut_system::time::now_ms() as i64),
     )?;
     let updated = if dry_run {
         None

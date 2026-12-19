@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::RenderPlan;
 
@@ -7,13 +7,13 @@ use super::RenderPlan;
 pub struct Shown(RenderPlan);
 
 impl Shown {
-    pub fn of(plan: &RenderPlan) -> Self {
+    pub fn of(plan: &RenderPlan, stamp: &dyn Fn(&Path) -> String) -> Self {
         let mut plan = plan.clone();
         let mut stamps: HashMap<PathBuf, PathBuf> = HashMap::new();
         let mut stamp = |path: &mut PathBuf| {
             let stamped = stamps
                 .entry(path.clone())
-                .or_insert_with_key(|p| vidcut_project::cube::stamp(p).into());
+                .or_insert_with_key(|p| stamp(p).into());
             path.clone_from(stamped);
         };
         for piece in &mut plan.video {
@@ -31,7 +31,9 @@ impl Shown {
         let (mut same, mut x, mut y) = (0, (0, 0), (0, 0));
         while let (Some(p), Some(q)) = (a.video.get(x.0), b.video.get(y.0)) {
             let n = (p.frames() - x.1).min(q.frames() - y.1);
-            if crate::render_cache::shown(p, x.1, n) != crate::render_cache::shown(q, y.1, n) {
+            if crate::render_cache::shown(p, x.1, n, &|_| String::new())
+                != crate::render_cache::shown(q, y.1, n, &|_| String::new())
+            {
                 break;
             }
             same += n;
@@ -93,7 +95,8 @@ mod tests {
         let same = |change: &dyn Fn(&mut RenderPlan)| {
             let mut changed = base.clone();
             change(&mut changed);
-            Shown::of(&base).same_frames(&Shown::of(&changed))
+            let stamp = |p: &Path| format!("{}|None|None", p.display());
+            Shown::of(&base, &stamp).same_frames(&Shown::of(&changed, &stamp))
         };
         assert_eq!(same(&|_| {}), 48);
         assert_eq!(same(&|p| p.range = (10, 58)), 0);

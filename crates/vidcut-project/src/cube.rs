@@ -315,11 +315,6 @@ pub fn read(path: &Path, bytes: &[u8]) -> Result<Cube, String> {
     cube.map_err(|why| format!("{}: {why}", path.display()))
 }
 
-pub fn stamp(path: &Path) -> String {
-    let (size, time) = crate::fingerprint::stamp_of(path).unzip();
-    format!("{}|{size:?}|{time:?}", path.display())
-}
-
 impl Cube {
     pub fn apply(&self, mut c: [f32; 3]) -> [f32; 3] {
         for step in &self.steps {

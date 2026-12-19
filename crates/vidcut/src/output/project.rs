@@ -71,7 +71,7 @@ pub(super) fn print(method: &str, r: &Response, answer: &ProjectAnswer) {
         ProjectAnswer::HistoryGet(HistoryGetAnswer::Full(a)) => {
             let total = a.undo_steps + a.redo_steps;
             println!("at step {} of {total}", a.at);
-            let now = vidcut_project::when::now_ms();
+            let now = vidcut_system::time::now_ms();
             for s in &a.steps {
                 let n = s.step_number;
                 let by = match s.step.by.as_ref() {

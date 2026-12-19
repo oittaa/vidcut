@@ -39,12 +39,6 @@ impl LocalTime {
     }
 }
 
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
 pub fn local_time(ms: u64) -> Option<LocalTime> {
     let secs = libc::time_t::try_from(ms / 1000).ok()?;
     // SAFETY: an all-zero `tm` is valid, and localtime_r (localtime_s) writes only the `tm` given.

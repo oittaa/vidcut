@@ -94,6 +94,11 @@ impl AvEnv {
         Self { handed, ..self }
     }
 
+    fn plan_digest(plan: &RenderPlan) -> Result<String> {
+        let luts = vidcut_media::files::lut_stamps(plan.lut_files());
+        plan.digest(&luts)
+    }
+
     pub(crate) fn window_flow(
         &self,
         media: &[Media],
@@ -111,7 +116,7 @@ impl AvEnv {
         let key = format!(
             "{}-{}-{}-{}-{}-{:?}-{finds}-{}",
             vidcut_play::stabilize::window::name(),
-            plan.digest()?,
+            Self::plan_digest(plan)?,
             look.at,
             look.frames.0,
             look.frames.1,
@@ -184,7 +189,7 @@ impl AvEnv {
         let key = format!(
             "{}-{}-{}-{}-{}-{}-{}-{}-{}-{}{}{from}",
             vidcut_play::tracking::name(follow.point.as_ref()),
-            plan.digest()?,
+            Self::plan_digest(plan)?,
             follow.at,
             follow.frames.0,
             follow.frames.1,
@@ -648,6 +653,10 @@ fn ungraded_picture(plan: &RenderPlan) -> Result<(u32, u32, Vec<[f32; 3]>)> {
 }
 
 impl Env for AvEnv {
+    fn read_folder(&self, dir: &Path) -> Result<vidcut_project::folder::Folder> {
+        vidcut_media::files::read_folder(dir)
+    }
+
     fn probe(&self, path: &Path) -> Result<ProbedMedia> {
         let canonical = vidcut_system::dirs::canonical(path)
             .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
@@ -673,7 +682,7 @@ impl Env for AvEnv {
                 .map(str::to_ascii_lowercase)
                 .unwrap_or_else(|| "font".into());
             return Ok(ProbedMedia {
-                fingerprint: vidcut_project::fingerprint::file(&canonical).ok(),
+                fingerprint: vidcut_media::files::fingerprint_file(&canonical).ok(),
                 path: canonical,
                 size: meta.len(),
                 mtime_ns,
@@ -696,7 +705,7 @@ impl Env for AvEnv {
                 .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
             let (info, file) = vidcut_interop::subtitles::pool_item(&bytes, &canonical)?;
             return Ok(ProbedMedia {
-                fingerprint: vidcut_project::fingerprint::file(&canonical).ok(),
+                fingerprint: vidcut_media::files::fingerprint_file(&canonical).ok(),
                 path: canonical,
                 size: meta.len(),
                 mtime_ns,
@@ -709,7 +718,7 @@ impl Env for AvEnv {
         let info = vidcut_media::probe::probe(&canonical, decoder.as_ref())
             .map_err(|e| Error::media(e.to_string()))?;
         Ok(ProbedMedia {
-            fingerprint: vidcut_project::fingerprint::file(&canonical).ok(),
+            fingerprint: vidcut_media::files::fingerprint_file(&canonical).ok(),
             path: canonical,
             size: meta.len(),
             mtime_ns,
@@ -722,7 +731,7 @@ impl Env for AvEnv {
     fn probe_sequence(&self, path: &Path, rate: Rational) -> Result<ProbedMedia> {
         let canonical = vidcut_system::dirs::canonical(path)
             .map_err(|e| Error::media(format!("{}: {e}", path.display())))?;
-        let sequence = vidcut_project::sequence::find(&canonical)?;
+        let sequence = vidcut_media::files::find_sequence(&canonical)?;
         let dir = canonical.parent().unwrap_or(Path::new("/"));
         let first = sequence.file(dir, 0);
         let mut probed = self.probe(&first)?;
@@ -748,7 +757,7 @@ impl Env for AvEnv {
                 (size + meta.len(), newest.max(mtime))
             });
         let picture = |k: u64| sequence.file(dir, k);
-        probed.fingerprint = vidcut_project::fingerprint::pictures(
+        probed.fingerprint = vidcut_media::files::fingerprint_pictures(
             &picture(0),
             &picture(sequence.count / 2),
             &picture(sequence.count.saturating_sub(1)),
@@ -782,7 +791,7 @@ impl Env for AvEnv {
 
     fn auto_balance(&self, plan: &RenderPlan, legacy: bool) -> Result<AutoResult> {
         let lock = || BALANCES.lock().unwrap_or_else(PoisonError::into_inner);
-        let key = (legacy, plan.digest()?);
+        let key = (legacy, Self::plan_digest(plan)?);
         if let Some(v) = lock().get(&key) {
             return Ok(*v);
         }
@@ -818,7 +827,7 @@ impl Env for AvEnv {
         }
         let lock = || PICKS.lock().unwrap_or_else(PoisonError::into_inner);
         let key: PickKey = (
-            plan.digest()?,
+            Self::plan_digest(plan)?,
             places.iter().map(|p| p.map(f64::to_bits)).collect(),
         );
         if let Some(v) = lock().get(&key) {
@@ -867,7 +876,7 @@ impl Env for AvEnv {
     }
 
     fn still(&self, plan: &RenderPlan, dry_run: bool) -> Result<String> {
-        let name = format!("{}.exr", plan.digest()?);
+        let name = format!("{}.exr", Self::plan_digest(plan)?);
         let dir = self.stills_dir();
         let path = dir.join(&name);
         if dry_run || path.is_file() {
@@ -936,7 +945,7 @@ impl Env for AvEnv {
         let key = format!(
             "{}-{}-{}-{}-{}",
             vidcut_play::stabilize::name(),
-            plan.digest()?,
+            Self::plan_digest(plan)?,
             look.mode.name(),
             look.frames.0,
             look.frames.1,
@@ -961,7 +970,11 @@ impl Env for AvEnv {
     }
 
     fn lens_distortion(&self, media: &[Media], plan: &RenderPlan, frame: i64) -> Result<f64> {
-        let key = format!("{}-{}-{frame}", vidcut_draw::lens::name(), plan.digest()?);
+        let key = format!(
+            "{}-{}-{frame}",
+            vidcut_draw::lens::name(),
+            Self::plan_digest(plan)?
+        );
         let source = media.first().map(|m| m.path.clone()).unwrap_or_default();
         let v = measured(
             &self.memos.lens,
@@ -1392,7 +1405,7 @@ impl Env for AvEnv {
     }
 
     fn local_stamp(&self) -> String {
-        vidcut_project::when::local_time(vidcut_project::when::now_ms())
+        vidcut_project::when::local_time(vidcut_system::time::now_ms())
             .map_or_else(String::new, |t| t.full().replacen(' ', "-", 1))
     }
 
@@ -1409,7 +1422,7 @@ impl Env for AvEnv {
         })?;
         let (w, h) = v.display_size();
         let (w, h) = proxy_size(w, h, longest);
-        let origin = fingerprint::proxy_origin(media);
+        let origin = vidcut_media::files::proxy_origin(media);
         let name = |codec: &str| dir.join(format!("{}-{w}x{h}-{codec}.mkv", origin.name));
         let prefs = crate::preferences::load().unwrap_or_default();
         let (gpu, decoding) = (

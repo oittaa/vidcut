@@ -89,7 +89,10 @@ impl Seen {
             alpha: vidcut_project::fingerprint::drawn_alpha(m),
             subclip: m.subclip,
             lut: lut.map(Path::to_path_buf),
-            look: vidcut_project::fingerprint::picture_look(m, lut),
+            look: vidcut_project::fingerprint::picture_look(
+                m,
+                lut.map(vidcut_media::files::lut_stamp).as_deref(),
+            ),
         }
     }
 
@@ -273,7 +276,10 @@ impl Strips {
             Some(seen) if seen.is(m, lut) => (seen.origin.clone(), seen.look.clone()),
             _ => (
                 fingerprint::media_origin(m),
-                vidcut_project::fingerprint::picture_look(m, lut),
+                vidcut_project::fingerprint::picture_look(
+                    m,
+                    lut.map(vidcut_media::files::lut_stamp).as_deref(),
+                ),
             ),
         }
     }
@@ -377,7 +383,11 @@ impl vidcut_bridge::Strips for Strips {
                 continue;
             };
             if !seen.is(m, Some(lut))
-                || seen.look == vidcut_project::fingerprint::picture_look(m, Some(lut))
+                || seen.look
+                    == vidcut_project::fingerprint::picture_look(
+                        m,
+                        Some(&vidcut_media::files::lut_stamp(lut)),
+                    )
             {
                 continue;
             }

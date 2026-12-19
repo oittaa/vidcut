@@ -20,7 +20,7 @@ fn req(f: &mut Fixture, method: &str, params: Value) -> Value {
 
 fn ids(f: &Fixture, filter: &ClipFilter) -> Vec<ClipId> {
     let p = f.editor.project();
-    lookup::clip_filter::strip(p, &p.open_sheet(), Some(filter))
+    lookup::clip_filter::strip(p, &p.open_sheet(), Some(filter), 0)
         .into_iter()
         .map(|(_, c)| c.id)
         .collect()
@@ -52,7 +52,7 @@ fn selected_clips_filter_snapshots_chosen_ids_and_remaps_on_duplicate() {
     req(&mut f, "timeline.open", json!({ "timeline": copy }));
     let p = f.editor.project();
     let copy_filter = p.timeline().unwrap().clip_filter.clone();
-    let shown: Vec<ClipId> = lookup::clip_filter::strip(p, &p.open_sheet(), Some(&copy_filter))
+    let shown: Vec<ClipId> = lookup::clip_filter::strip(p, &p.open_sheet(), Some(&copy_filter), 0)
         .into_iter()
         .map(|(_, c)| c.id)
         .collect();
@@ -189,7 +189,7 @@ fn tracked_filter_counts_stabilization_and_window_track_not_composition_tracker(
         },
     );
     let shown: Vec<ClipId> =
-        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::Tracked))
+        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::Tracked), 0)
             .into_iter()
             .map(|(_, c)| c.id)
             .collect();
@@ -531,7 +531,7 @@ fn magic_mask_filter_matches_clips_with_magic_mask_in_grade() {
         .into(),
     );
     let shown: Vec<ClipId> =
-        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MagicMask))
+        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MagicMask), 0)
             .into_iter()
             .map(|(_, c)| c.id)
             .collect();
@@ -605,7 +605,7 @@ fn matte_nodes_filter_matches_clips_with_matte_node_in_grade() {
         .into(),
     );
     let shown: Vec<ClipId> =
-        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MatteNodes))
+        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MatteNodes), 0)
             .into_iter()
             .map(|(_, c)| c.id)
             .collect();
@@ -624,7 +624,7 @@ fn mattes_available_filter_matches_only_clips_with_attached_clip_matte() {
     p.media.get_mut(m3).unwrap().matte = Some(Matte { of: Some(m1) });
     p.media.get_mut(m4).unwrap().matte = Some(Matte { of: None });
     let shown: Vec<ClipId> =
-        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MattesAvailable))
+        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&ClipFilter::MattesAvailable), 0)
             .into_iter()
             .map(|(_, c)| c.id)
             .collect();
@@ -721,7 +721,7 @@ fn pre_clip_grade_counts_for_tracked_magic_mask_and_matte_nodes() {
     ));
     set_pre(c3, matted);
     let pick = |flt| -> Vec<ClipId> {
-        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&flt))
+        lookup::clip_filter::strip(&p, &p.open_sheet(), Some(&flt), 0)
             .into_iter()
             .map(|(_, c)| c.id)
             .collect()

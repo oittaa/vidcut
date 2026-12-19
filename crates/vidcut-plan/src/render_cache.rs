@@ -53,6 +53,7 @@ pub struct Setup<'a> {
     pub project: &'a Project,
     pub slow: &'a dyn Fn(MediaId) -> bool,
     pub upscaled: &'a Upscaled,
+    pub lut_stamp: &'a dyn Fn(&Path) -> String,
     pub look: &'a Look,
 }
 
@@ -224,7 +225,12 @@ impl Setup<'_> {
     }
 
     fn piece_name(&self, piece: &VideoPiece, plan: &RenderPlan) -> Key {
-        let whole = plained(piece.clone(), &|m, p: &Path| self.name(m, p), false);
+        let whole = plained(
+            piece.clone(),
+            &|m, p: &Path| self.name(m, p),
+            self.lut_stamp,
+            false,
+        );
         digest(&[self.stem(plan).as_bytes(), &whole])
     }
 
@@ -426,18 +432,30 @@ fn layered(piece: &VideoPiece, slow: &dyn Fn(MediaId) -> bool, user: bool) -> Ve
     out
 }
 
-pub(crate) fn shown(piece: &VideoPiece, from: i64, frames: i64) -> Vec<u8> {
+pub(crate) fn shown(
+    piece: &VideoPiece,
+    from: i64,
+    frames: i64,
+    lut_stamp: &dyn Fn(&Path) -> String,
+) -> Vec<u8> {
     let part = piece.part(from, frames);
-    plained(part, &|_, path| path.to_string_lossy().into_owned(), false)
+    plained(
+        part,
+        &|_, path| path.to_string_lossy().into_owned(),
+        lut_stamp,
+        false,
+    )
 }
 
 fn plained(
     mut piece: VideoPiece,
     name: &dyn Fn(Option<MediaId>, &Path) -> String,
+    lut_stamp: &dyn Fn(&Path) -> String,
     one: bool,
 ) -> Vec<u8> {
     let mut how = Plain {
         name,
+        lut_stamp,
         file_names: Vec::new(),
         comp_names: Vec::new(),
     };
@@ -447,6 +465,7 @@ fn plained(
 
 struct Plain<'a> {
     name: &'a dyn Fn(Option<MediaId>, &Path) -> String,
+    lut_stamp: &'a dyn Fn(&Path) -> String,
     file_names: Vec<String>,
     comp_names: Vec<String>,
 }
@@ -470,7 +489,7 @@ fn plain(piece: &mut VideoPiece, how: &mut Plain, one: bool) {
             *excluded = false;
             placed.iter_mut().for_each(|p| plain_placed(p, how, one));
             if let Some(lut) = input_lut {
-                *lut = PathBuf::from(vidcut_project::cube::stamp(lut));
+                *lut = PathBuf::from((how.lut_stamp)(lut));
             }
         }
         VideoPiece::Black { .. } => {}
@@ -661,7 +680,7 @@ impl Cache {
         }
         let keys: Arc<[Key]> = (0..piece.frames())
             .map(|k| {
-                let json = plained(piece.part(k, 1), &name, true);
+                let json = plained(piece.part(k, 1), &name, setup.lut_stamp, true);
                 digest(&[stem.as_bytes(), &json])
             })
             .collect();
@@ -679,7 +698,7 @@ impl Cache {
         let stem = setup.clip_stem(plan, size);
         let name = |m: Option<MediaId>, p: &Path| setup.name(m, p);
         let alone = alone(layer);
-        let whole = plained(alone.clone(), &name, false);
+        let whole = plained(alone.clone(), &name, setup.lut_stamp, false);
         let memo = digest(&[stem.as_bytes(), &whole]);
         if let Some(keys) = self.keys.get(&memo) {
             return Some(keys);
@@ -716,7 +735,7 @@ impl Cache {
                 } else if let VideoPiece::Source { pace, .. } = &mut one {
                     *pace = Default::default();
                 }
-                let json = plained(one, &name, true);
+                let json = plained(one, &name, setup.lut_stamp, true);
                 let field = [u8::from(plan.fields && !backward && alone.late_half(k))];
                 let at = ((alone.exact(k) * 1e6).round() as i64).to_le_bytes();
                 match retimed {
@@ -1457,12 +1476,14 @@ mod tests {
         let look = Look::of(&project, (1920, ProxyCodec::Auto), CacheCodec::Auto);
         let slow = |_: MediaId| false;
         let up = |_: Shape, _: (u32, u32), _: &[Placed], _: Upscale| None;
+        let lut_stamp = |p: &std::path::Path| p.to_string_lossy().into_owned();
         let setup = Setup {
             mode: RenderCache::Smart,
             prefs: &prefs,
             project: &project,
             slow: &slow,
             upscaled: &up,
+            lut_stamp: &lut_stamp,
             look: &look,
         };
         let mut cache = Cache::default();
@@ -1512,12 +1533,14 @@ mod tests {
         let look = Look::of(&project, (1920, ProxyCodec::Auto), CacheCodec::Auto);
         let slow = |_: MediaId| false;
         let up = |_: Shape, _: (u32, u32), _: &[Placed], _: Upscale| None;
+        let lut_stamp = |p: &std::path::Path| p.to_string_lossy().into_owned();
         let setup = Setup {
             mode: RenderCache::Smart,
             prefs: &prefs,
             project: &project,
             slow: &slow,
             upscaled: &up,
+            lut_stamp: &lut_stamp,
             look: &look,
         };
         let sharper = RenderPlan {

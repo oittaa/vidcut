@@ -860,7 +860,7 @@ impl Player {
                 plan.sample_rate, plan.channels
             )));
         }
-        let luts = plan.lut_stamps();
+        let luts = vidcut_media::files::lut_stamps(plan.lut_files());
         let shown = self.shared.control().plan.clone();
         Ok((!shown.is(&played, &luts)).then(|| Plan::stamped(played, luts)))
     }

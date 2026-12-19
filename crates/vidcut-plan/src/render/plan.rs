@@ -217,23 +217,18 @@ impl RenderPlan {
                 })
     }
 
-    pub fn lut_stamps(&self) -> BTreeMap<PathBuf, String> {
-        let files: BTreeSet<&Path> = self
-            .video
+    pub fn lut_files(&self) -> BTreeSet<&Path> {
+        self.video
             .iter()
             .flat_map(VideoPiece::lut_files)
             .chain(self.output_lut.as_deref())
-            .collect();
-        files
-            .into_iter()
-            .map(|f| (f.to_path_buf(), vidcut_project::cube::stamp(f)))
             .collect()
     }
 
     /// The name of what the plan makes, for a cache. It changes with each
     /// setting and with each file that was saved again.
-    pub fn digest(&self) -> Result<String> {
-        let bytes = serde_json::to_vec(&(self, self.lut_stamps()))
+    pub fn digest(&self, lut_stamps: &BTreeMap<PathBuf, String>) -> Result<String> {
+        let bytes = serde_json::to_vec(&(self, lut_stamps))
             .map_err(|e| Error::internal(format!("the render plan: {e}")))?;
         Ok(vidcut_project::fingerprint::digest(&bytes))
     }

@@ -17,6 +17,7 @@ fn setup_stem_invalidates_when_project_fonts_change() {
     );
     let slow = |_: MediaId| false;
     let up = |_: Shape, _: (u32, u32), _: &[Placed], _: Upscale| None;
+    let lut_stamp = |p: &std::path::Path| p.to_string_lossy().into_owned();
     let plan = RenderPlan {
         fps: Rational::new(24, 1).unwrap(),
         width: 320,
@@ -47,6 +48,7 @@ fn setup_stem_invalidates_when_project_fonts_change() {
         project: f.editor.project(),
         slow: &slow,
         upscaled: &up,
+        lut_stamp: &lut_stamp,
         look: &look,
     };
     let s0 = setup_none.stem(&plan);
@@ -69,6 +71,7 @@ fn setup_stem_invalidates_when_project_fonts_change() {
         project: f.editor.project(),
         slow: &slow,
         upscaled: &up,
+        lut_stamp: &lut_stamp,
         look: &look,
     };
     assert_eq!(setup_offline.stem(&plan), s0);
@@ -80,6 +83,7 @@ fn setup_stem_invalidates_when_project_fonts_change() {
         project: f.editor.project(),
         slow: &slow,
         upscaled: &up,
+        lut_stamp: &lut_stamp,
         look: &look,
     };
     assert_ne!(setup_online.stem(&plan), s0);

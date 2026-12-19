@@ -3152,7 +3152,7 @@ impl VideoFrames {
     }
 
     fn input_lut(&mut self, path: &Path) -> Result<vidcut_draw::screen::Lut> {
-        let stamp = vidcut_project::cube::stamp(path);
+        let stamp = vidcut_media::files::lut_stamp(path);
         if let Some(lut) = self.input_luts.get(&stamp) {
             return Ok(lut.clone());
         }

@@ -12,6 +12,7 @@ use vidcut_commands::{
 };
 use vidcut_project::catalog::{File, Need};
 use vidcut_project::export::{ExportParams, ExportSettings, MoreRefused};
+use vidcut_project::folder::Folder;
 use vidcut_project::generators::Pattern;
 use vidcut_project::image::Image;
 use vidcut_project::letters::{Letters, Sprite};
@@ -20,9 +21,9 @@ use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
 use vidcut_project::lookup::transition::Shape;
 use vidcut_project::masks::Size;
 use vidcut_project::model::{
-    AudioPlugin, Clip, ClipId, Ease, Effect, FindModel, GeneratorKind, Grade, GradeWindow, Media,
-    Picture, Played, Project, ProjectFont, Retime, Subject, SubtitleStyle, TextPlus, Timed,
-    TimelineId, TimelineSpace, Title, TrackClip, TrackId, Upscaler,
+    AudioPlugin, Clip, ClipId, Ease, Effect, FindModel, GeneratorKind, Grade, GradeWindow,
+    ImageSequence, Media, Picture, Played, Project, ProjectFont, Retime, Subject, SubtitleStyle,
+    TextPlus, Timed, TimelineId, TimelineSpace, Title, TrackClip, TrackId, Upscaler,
 };
 use vidcut_project::place::{Level, OnFrame};
 use vidcut_project::playback::OutputDevice;
@@ -143,6 +144,9 @@ pub trait Edits {
     fn transcribed(&self, m: &Media, stream: u32, asked: &Asked) -> bool;
     fn otio_file(&self, path: &Path) -> Result<OtioFile>;
     fn subtitle_file(&self, path: &Path) -> Result<vidcut_project::subtitles::Read>;
+    fn read_folder(&self, dir: &Path) -> Result<Folder>;
+    fn find_sequence(&self, path: &Path) -> Result<ImageSequence>;
+    fn lut_stamp(&self, path: &Path) -> String;
     fn compound_kind(&self, k: Played<'_>) -> String;
     fn saved_layouts(&self) -> Vec<String>;
     fn layout(&self, name: &str) -> Result<LayoutPreset>;
