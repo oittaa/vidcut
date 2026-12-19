@@ -308,8 +308,7 @@ pub(super) fn request_opens_timeline(r: &Request) -> bool {
 }
 
 pub(super) fn source_needs_refresh(
-    prev: Option<&Project>,
-    now: &Project,
+    diff: Option<&vidcut_commands::project_diff::ProjectDiff>,
     proxy_dir_changed: bool,
     compound_open: bool,
     generator_open: bool,
@@ -318,13 +317,10 @@ pub(super) fn source_needs_refresh(
     if proxy_dir_changed || compound_open || (generator_open && colors_changed) {
         return true;
     }
-    let Some(prev) = prev else {
+    let Some(diff) = diff else {
         return true;
     };
-    prev.media != now.media
-        || prev.bins != now.bins
-        || prev.settings != now.settings
-        || prev.flat_settings() != now.flat_settings()
+    diff.media.changed || diff.bins_changed || diff.settings_changed || diff.flat_settings_changed
 }
 
 pub(super) fn shown_pieces(video: &mut [render::VideoPiece], upscale: bool) {

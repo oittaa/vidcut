@@ -298,40 +298,22 @@ fn source_refresh_skips_timeline_clip_picture_edit() {
         ..Default::default()
     };
     after.tracks_mut(&after.open_sheet()).clip_mut(0, 0).picture = Some(pic.into());
-    assert!(!source_needs_refresh(
-        Some(&before),
-        &after,
-        false,
-        false,
-        false,
-        false
-    ));
+    let d = vidcut_commands::project_diff::compare(&before, &after);
+    assert!(!source_needs_refresh(Some(&d), false, false, false, false));
 }
 
 #[test]
 fn source_refresh_triggers_when_proxy_dir_changes() {
     let p = preview_test_project();
-    assert!(source_needs_refresh(
-        Some(&p),
-        &p,
-        true,
-        false,
-        false,
-        false
-    ));
+    let d = vidcut_commands::project_diff::compare(&p, &p);
+    assert!(source_needs_refresh(Some(&d), true, false, false, false));
 }
 
 #[test]
 fn source_refresh_triggers_when_compound_was_open() {
     let p = preview_test_project();
-    assert!(source_needs_refresh(
-        Some(&p),
-        &p,
-        false,
-        true,
-        false,
-        false
-    ));
+    let d = vidcut_commands::project_diff::compare(&p, &p);
+    assert!(source_needs_refresh(Some(&d), false, true, false, false));
 }
 
 #[test]
@@ -339,33 +321,22 @@ fn source_refresh_triggers_when_bins_change() {
     let before = preview_test_project();
     let mut after = before.clone();
     after.bins.push("B-Roll".into());
-    assert!(source_needs_refresh(
-        Some(&before),
-        &after,
-        false,
-        false,
-        false,
-        false
-    ));
+    let d = vidcut_commands::project_diff::compare(&before, &after);
+    assert!(source_needs_refresh(Some(&d), false, false, false, false));
 }
 
 #[test]
 fn source_refresh_triggers_when_generator_colors_change() {
     let p = preview_test_project();
-    assert!(source_needs_refresh(Some(&p), &p, false, false, true, true));
+    let d = vidcut_commands::project_diff::compare(&p, &p);
+    assert!(source_needs_refresh(Some(&d), false, false, true, true));
 }
 
 #[test]
 fn source_refresh_skips_color_change_without_open_generator() {
     let p = preview_test_project();
-    assert!(!source_needs_refresh(
-        Some(&p),
-        &p,
-        false,
-        false,
-        false,
-        true
-    ));
+    let d = vidcut_commands::project_diff::compare(&p, &p);
+    assert!(!source_needs_refresh(Some(&d), false, false, false, true));
 }
 
 #[test]

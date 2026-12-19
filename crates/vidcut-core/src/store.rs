@@ -14,13 +14,15 @@ use crate::history::{self, Added, HistoryDb, HistoryMeta, compress_bytes, decomp
 use vidcut_base::error::{Error, Result};
 use vidcut_base::lru::Lru;
 use vidcut_project::change::Change;
+#[cfg(test)]
+use vidcut_project::model::MediaId;
 use vidcut_project::model::{
     Album, Bus, BusId, BusOrTrack, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue,
-    CueId, Draft, Duck, Grade, Kept, KeptCompound, Marker, Marks, Media, MediaId, MediaPool,
-    Memory, NextIds, OpenCompound, PathSample, Project, RenderJob, RenderRange, Settings,
-    SharedNode, Sheet, Speakers, Still, SubtitleStyle, SubtitleTrack, SubtitleTrackId, Subtitles,
-    SyncGroup, TapeMarks, Timed, Timeline, TimelineId, Tool, Track, TrackDynamics, TrackId,
-    TrackKind, TrackView, Tracks, Transition, VcaId, VoiceIsolation,
+    Draft, Duck, Grade, Kept, KeptCompound, Marker, Marks, Media, MediaPool, Memory, NextIds,
+    OpenCompound, PathSample, Project, RenderJob, RenderRange, Settings, SharedNode, Sheet,
+    Speakers, Still, SubtitleStyle, SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup,
+    TapeMarks, Timed, Timeline, TimelineId, Tool, Track, TrackDynamics, TrackId, TrackKind,
+    TrackView, Tracks, Transition, VcaId, VoiceIsolation,
 };
 use vidcut_project::shared::SharedVec;
 use vidcut_system::dirs::windows_absolute;
@@ -915,10 +917,11 @@ impl Store {
         was: Option<&Project>,
         unsaved: &Unsaved<'_>,
     ) -> Result<(HistoryMeta, Vec<Added>)> {
+        let diff = was.map(|old| vidcut_commands::project_diff::compare(old, unsaved.project));
         sync_project(
             conn,
             self.dir(),
-            was,
+            diff.as_ref(),
             unsaved.project,
             Some(&self.blob_hashes),
         )?;
@@ -1467,12 +1470,12 @@ fn load_project_from_conn(
 fn sync_project(
     tx: &Connection,
     dir: &Path,
-    old: Option<&Project>,
+    diff: Option<&vidcut_commands::project_diff::ProjectDiff>,
     new: &Project,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
-    let mut row = MetaRow::of(new);
-    if old.is_none_or(|old| MetaRow::of(old) != row) {
+    if diff.is_none_or(|d| d.meta_changed) {
+        let mut row = MetaRow::of(new);
         relativize_settings(row.settings.to_mut(), dir);
         let data = serde_json::to_string(&row).map_err(json_err)?;
         tx.execute(
@@ -1480,7 +1483,7 @@ fn sync_project(
             params![new.rev, new.edited, data],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
-    } else if old.is_some_and(|old| (old.rev, old.edited) != (new.rev, new.edited)) {
+    } else if diff.is_some_and(|d| d.rev_changed) {
         tx.execute(
             "UPDATE meta SET rev = ?1, edited = ?2 WHERE id = 1",
             params![new.rev, new.edited],
@@ -1488,8 +1491,8 @@ fn sync_project(
         .map_err(|e| Error::internal(e.to_string()))?;
     }
 
-    sync_media(tx, dir, old.map(|p| &p.media), &new.media)?;
-    if old.is_none() {
+    sync_media(tx, dir, diff.map(|d| &d.media), &new.media)?;
+    if diff.is_none() {
         for table in [
             "cues",
             "subtitles",
@@ -1502,31 +1505,32 @@ fn sync_project(
                 .map_err(|e| Error::internal(e.to_string()))?;
         }
     }
-    if let Some(old) = old {
-        delete_gone_sheets(tx, old, new)?;
+    if let Some(d) = diff {
+        delete_gone_sheets(tx, d)?;
     }
-    sync_timelines(tx, old, new, blob_hashes)?;
-    sync_compounds(tx, old, new, blob_hashes)?;
+    sync_timelines(tx, diff.map(|d| &d.timelines), new, blob_hashes)?;
+    sync_compounds(tx, diff.map(|d| &d.compounds), new, blob_hashes)?;
     Ok(())
 }
 
-fn delete_gone_sheets(tx: &Connection, old: &Project, new: &Project) -> Result<()> {
+fn delete_gone_sheets(
+    tx: &Connection,
+    diff: &vidcut_commands::project_diff::ProjectDiff,
+) -> Result<()> {
     let run = |sql: &str, id: u64| {
         tx.execute(sql, params![id])
             .map_err(|e| Error::internal(e.to_string()))
     };
-    let kept: HashSet<TimelineId> = new.timelines.iter().map(|t| t.id).collect();
-    for t in old.timelines.iter().filter(|t| !kept.contains(&t.id)) {
-        let id = sql_id(t.id);
+    for &tid in &diff.timelines.removed {
+        let id = sql_id(tid);
         run("DELETE FROM cues WHERE tl_id = ?1", id)?;
         run("DELETE FROM subtitles WHERE tl_id = ?1", id)?;
         run("DELETE FROM clips WHERE owner = ?1", id)?;
         run("DELETE FROM tracks WHERE owner = ?1", id)?;
         run("DELETE FROM timelines WHERE id = ?1", id)?;
     }
-    let kept: HashSet<TimelineId> = new.compounds.iter().map(|k| k.id).collect();
-    for k in old.compounds.iter().filter(|k| !kept.contains(&k.id)) {
-        let id = sql_id(k.id);
+    for &kid in &diff.compounds.removed {
+        let id = sql_id(kid);
         run("DELETE FROM clips WHERE owner = ?1", id)?;
         run("DELETE FROM tracks WHERE owner = ?1", id)?;
         run("DELETE FROM compounds WHERE id = ?1", id)?;
@@ -1534,36 +1538,38 @@ fn delete_gone_sheets(tx: &Connection, old: &Project, new: &Project) -> Result<(
     Ok(())
 }
 
-fn sync_media(tx: &Connection, dir: &Path, old: Option<&MediaPool>, new: &MediaPool) -> Result<()> {
-    if let Some(old) = old {
-        if old == new {
+fn sync_media(
+    tx: &Connection,
+    dir: &Path,
+    diff: Option<&vidcut_commands::project_diff::MediaDiff>,
+    new: &MediaPool,
+) -> Result<()> {
+    if let Some(diff) = diff {
+        if !diff.changed {
             return Ok(());
         }
-        let keep: HashSet<MediaId> = new.iter().map(|m| m.id).collect();
         let mut del = tx
             .prepare_cached("DELETE FROM media WHERE id = ?1")
             .map_err(|e| Error::internal(e.to_string()))?;
-        for m in old {
-            if !keep.contains(&m.id) {
-                del.execute(params![sql_id(m.id)])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-            }
+        for &id in &diff.removed {
+            del.execute(params![sql_id(id)])
+                .map_err(|e| Error::internal(e.to_string()))?;
         }
-        let old_map: HashMap<MediaId, (usize, &Media)> = old
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.id, (i, m)))
-            .collect();
         let mut ins = tx
             .prepare_cached(
                 "INSERT OR REPLACE INTO media (id, ord, path, name, bin, data) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )
             .map_err(|e| Error::internal(e.to_string()))?;
-        for (ord, m) in new.iter().enumerate() {
-            if old_map.get(&m.id) == Some(&(ord, m)) {
+        for &(id, ord) in diff
+            .added
+            .iter()
+            .chain(&diff.modified)
+            .chain(&diff.reordered)
+        {
+            let Some(m) = new.get(id) else {
                 continue;
-            }
+            };
             let mut rel = m.clone();
             relativize_media(&mut rel, dir);
             let data = serde_json::to_string(&rel).map_err(json_err)?;
@@ -1605,87 +1611,88 @@ fn sync_media(tx: &Connection, dir: &Path, old: Option<&MediaPool>, new: &MediaP
 
 fn sync_timelines(
     tx: &Connection,
-    old: Option<&Project>,
+    diff: Option<&vidcut_commands::project_diff::SheetListDiff<TimelineId>>,
     new: &Project,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
-    let old_map: HashMap<TimelineId, (usize, &Timeline)> = old
-        .map(|p| {
-            p.timelines
-                .iter()
-                .enumerate()
-                .map(|(i, t)| (t.id, (i, t)))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    for (ord, new_t) in new.timelines.iter().enumerate() {
+    let write_row = |ord: usize, new_t: &Timeline| -> Result<()> {
         let row = TimelineRow::of(new_t);
-        let old_entry = (old_map.get(&new_t.id).copied())
-            .map(|(old_ord, old_t)| (old_ord, TimelineRow::of(old_t), old_t));
-        if old_entry
-            .as_ref()
-            .is_none_or(|(old_ord, old_row, _)| *old_ord != ord || *old_row != row)
-        {
-            let data = serde_json::to_string(&row).map_err(json_err)?;
-            tx.execute(
-                "INSERT OR REPLACE INTO timelines (id, ord, name, bin, data) \
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![sql_id(new_t.id), ord as i64, new_t.name, new_t.bin, data],
-            )
-            .map_err(|e| Error::internal(e.to_string()))?;
+        let data = serde_json::to_string(&row).map_err(json_err)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO timelines (id, ord, name, bin, data) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![sql_id(new_t.id), ord as i64, new_t.name, new_t.bin, data],
+        )
+        .map_err(|e| Error::internal(e.to_string()))?;
+        Ok(())
+    };
+    let Some(diff) = diff else {
+        for (ord, new_t) in new.timelines.iter().enumerate() {
+            write_row(ord, new_t)?;
+            sync_tracks(tx, new_t.id, None, &new_t.sheet.tracks, blob_hashes)?;
+            sync_subtitles(tx, new_t.id, None, &new_t.subtitles)?;
         }
-        let old_t = old_entry.map(|(_, _, t)| t);
-        sync_tracks(
-            tx,
-            new_t.id,
-            old_t.map(|t| &t.sheet.tracks),
-            &new_t.sheet.tracks,
-            blob_hashes,
-        )?;
-        sync_subtitles(tx, new_t.id, old_t.map(|t| &t.subtitles), &new_t.subtitles)?;
+        return Ok(());
+    };
+    for &(id, ord) in &diff.added {
+        let new_t = &new.timelines[ord];
+        debug_assert_eq!(new_t.id, id);
+        write_row(ord, new_t)?;
+        sync_tracks(tx, new_t.id, None, &new_t.sheet.tracks, blob_hashes)?;
+        sync_subtitles(tx, new_t.id, None, &new_t.subtitles)?;
+    }
+    for entry in &diff.modified {
+        let new_t = &new.timelines[entry.ord];
+        debug_assert_eq!(new_t.id, entry.id);
+        if entry.ord_changed || entry.meta_changed {
+            write_row(entry.ord, new_t)?;
+        }
+        if let Some(sheet) = &entry.sheet {
+            sync_tracks(tx, new_t.id, Some(sheet), &new_t.sheet.tracks, blob_hashes)?;
+            sync_subtitles(tx, new_t.id, Some(sheet), &new_t.subtitles)?;
+        }
     }
     Ok(())
 }
 
 fn sync_compounds(
     tx: &Connection,
-    old: Option<&Project>,
+    diff: Option<&vidcut_commands::project_diff::SheetListDiff<TimelineId>>,
     new: &Project,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
-    let old_map: HashMap<TimelineId, (usize, &Compound)> = old
-        .map(|p| {
-            p.compounds
-                .iter()
-                .enumerate()
-                .map(|(i, k)| (k.id, (i, k)))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    for (ord, new_k) in new.compounds.iter().enumerate() {
+    let write_row = |ord: usize, new_k: &Compound| -> Result<()> {
         let row = CompoundRow::of(new_k);
-        let old_entry = (old_map.get(&new_k.id).copied())
-            .map(|(old_ord, old_k)| (old_ord, CompoundRow::of(old_k), &old_k.sheet.tracks));
-        if old_entry
-            .as_ref()
-            .is_none_or(|(old_ord, old_row, _)| *old_ord != ord || *old_row != row)
-        {
-            let data = serde_json::to_string(&row).map_err(json_err)?;
-            tx.execute(
-                "INSERT OR REPLACE INTO compounds (id, ord, name, data) VALUES (?1, ?2, ?3, ?4)",
-                params![sql_id(new_k.id), ord as i64, new_k.name, data],
-            )
-            .map_err(|e| Error::internal(e.to_string()))?;
+        let data = serde_json::to_string(&row).map_err(json_err)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO compounds (id, ord, name, data) VALUES (?1, ?2, ?3, ?4)",
+            params![sql_id(new_k.id), ord as i64, new_k.name, data],
+        )
+        .map_err(|e| Error::internal(e.to_string()))?;
+        Ok(())
+    };
+    let Some(diff) = diff else {
+        for (ord, new_k) in new.compounds.iter().enumerate() {
+            write_row(ord, new_k)?;
+            sync_tracks(tx, new_k.id, None, &new_k.sheet.tracks, blob_hashes)?;
         }
-        sync_tracks(
-            tx,
-            new_k.id,
-            old_entry.map(|(_, _, t)| t),
-            &new_k.sheet.tracks,
-            blob_hashes,
-        )?;
+        return Ok(());
+    };
+    for &(id, ord) in &diff.added {
+        let new_k = &new.compounds[ord];
+        debug_assert_eq!(new_k.id, id);
+        write_row(ord, new_k)?;
+        sync_tracks(tx, new_k.id, None, &new_k.sheet.tracks, blob_hashes)?;
+    }
+    for entry in &diff.modified {
+        let new_k = &new.compounds[entry.ord];
+        debug_assert_eq!(new_k.id, entry.id);
+        if entry.ord_changed || entry.meta_changed {
+            write_row(entry.ord, new_k)?;
+        }
+        if let Some(sheet) = &entry.sheet {
+            sync_tracks(tx, new_k.id, Some(sheet), &new_k.sheet.tracks, blob_hashes)?;
+        }
     }
     Ok(())
 }
@@ -1715,11 +1722,11 @@ fn upsert_track(tx: &Connection, owner: TimelineId, ord: usize, tr: TrackView<'_
 fn sync_tracks(
     tx: &Connection,
     owner: TimelineId,
-    old: Option<&Tracks>,
+    diff: Option<&vidcut_commands::project_diff::SheetDiff>,
     new: &Tracks,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
-    let Some(old) = old else {
+    let Some(diff) = diff else {
         for (ord, t) in new.iter().enumerate() {
             upsert_track(tx, owner, ord, t)?;
             for (layer, row) in (0..).map_while(|k| Some((k, t.row(k)?))) {
@@ -1730,52 +1737,54 @@ fn sync_tracks(
         }
         return Ok(());
     };
-    if old.same(new) {
+    if !diff.tracks_changed {
         return Ok(());
     }
-    for t in old.iter().filter(|t| new.index_of(t.id).is_none()) {
+    for &id in &diff.tracks_removed {
         tx.execute(
             "DELETE FROM tracks WHERE owner = ?1 AND id = ?2",
-            params![sql_id(owner), sql_id(t.id)],
+            params![sql_id(owner), sql_id(id)],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
     }
-    for (ord, t) in new.iter().enumerate() {
-        let was = old.index_of(t.id);
-        if was.is_none_or(|old_ord| {
-            old_ord != ord || TrackRow::of(old.at(old_ord)) != TrackRow::of(t)
-        }) {
-            upsert_track(tx, owner, ord, t)?;
-        }
+    for &(id, ord) in diff
+        .tracks_added
+        .iter()
+        .chain(&diff.tracks_meta_changed)
+        .chain(&diff.tracks_reordered)
+    {
+        let t = new.at(ord);
+        debug_assert_eq!(t.id, id);
+        upsert_track(tx, owner, ord, t)?;
     }
-    for e in new.edited(old) {
-        match (e.was, e.now) {
-            (Some(was), Some(now)) if was.clip.same_clip(now.clip) => {
-                tx.prepare_cached(
-                    "UPDATE clips SET track_id = ?1, layer = ?2, start = ?3 \
-                     WHERE owner = ?4 AND id = ?5",
-                )
-                .map_err(|e| Error::internal(e.to_string()))?
-                .execute(params![
-                    sql_id(now.track),
-                    now.layer,
-                    now.clip.start,
-                    sql_id(owner),
-                    sql_id(now.clip.id)
-                ])
-                .map_err(|e| Error::internal(e.to_string()))?;
-            }
-            (_, Some(now)) => {
-                put_clip(tx, owner, (now.track, now.layer), now.clip, blob_hashes)?;
-            }
-            (Some(was), None) => {
-                tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
-                    .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![sql_id(owner), sql_id(was.clip.id)])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-            }
-            (None, None) => {}
-        }
+    for &(clip_id, track_id, layer, start) in &diff.clips_moved {
+        tx.prepare_cached(
+            "UPDATE clips SET track_id = ?1, layer = ?2, start = ?3 \
+             WHERE owner = ?4 AND id = ?5",
+        )
+        .map_err(|e| Error::internal(e.to_string()))?
+        .execute(params![
+            sql_id(track_id),
+            layer,
+            start,
+            sql_id(owner),
+            sql_id(clip_id)
+        ])
+        .map_err(|e| Error::internal(e.to_string()))?;
+    }
+    for &(clip_id, track_id, layer) in diff.clips_added.iter().chain(&diff.clips_modified) {
+        let clip = new.clip(clip_id).ok_or_else(|| {
+            Error::internal(format!(
+                "diff named clip {clip_id} on {track_id} layer {layer}, but it is missing"
+            ))
+        })?;
+        put_clip(tx, owner, (track_id, layer), clip, blob_hashes)?;
+    }
+    for &clip_id in &diff.clips_removed {
+        tx.prepare_cached("DELETE FROM clips WHERE owner = ?1 AND id = ?2")
+            .map_err(|e| Error::internal(e.to_string()))?
+            .execute(params![sql_id(owner), sql_id(clip_id)])
+            .map_err(|e| Error::internal(e.to_string()))?;
     }
     Ok(())
 }
@@ -1828,45 +1837,83 @@ fn upsert_subtitle_track(
 fn sync_subtitles(
     tx: &Connection,
     tl_id: TimelineId,
-    old: Option<&Subtitles>,
+    diff: Option<&vidcut_commands::project_diff::SheetDiff>,
     new: &Subtitles,
 ) -> Result<()> {
-    if let Some(old) = old {
-        if old.same(new) {
-            return Ok(());
-        }
-        for s in old.iter().filter(|s| new.index_of(s.id).is_none()) {
-            tx.execute(
-                "DELETE FROM cues WHERE tl_id = ?1 AND sub_id = ?2",
-                params![sql_id(tl_id), sql_id(s.id)],
-            )
-            .map_err(|e| Error::internal(e.to_string()))?;
-            tx.execute(
-                "DELETE FROM subtitles WHERE tl_id = ?1 AND id = ?2",
-                params![sql_id(tl_id), sql_id(s.id)],
-            )
-            .map_err(|e| Error::internal(e.to_string()))?;
-        }
+    let Some(diff) = diff else {
         for (ord, new_s) in new.iter().enumerate() {
-            let old_entry = old.index_of(new_s.id).map(|i| (i, &old[i]));
-            if old_entry.is_none_or(|(old_ord, old_s)| {
-                old_ord != ord || SubtitleTrackRow::of(old_s) != SubtitleTrackRow::of(new_s)
-            }) {
-                upsert_subtitle_track(tx, tl_id, ord, new_s)?;
-            }
-            sync_cues(
-                tx,
-                tl_id,
-                new_s.id,
-                old_entry.map(|(_, s)| &s.cues),
-                &new_s.cues,
-            )?;
+            upsert_subtitle_track(tx, tl_id, ord, new_s)?;
+            sync_cues(tx, tl_id, new_s.id, &new_s.cues)?;
         }
         return Ok(());
+    };
+    if !diff.subtitles_changed {
+        return Ok(());
     }
-    for (ord, new_s) in new.iter().enumerate() {
+    for &sub_id in &diff.subtitles_removed {
+        tx.execute(
+            "DELETE FROM cues WHERE tl_id = ?1 AND sub_id = ?2",
+            params![sql_id(tl_id), sql_id(sub_id)],
+        )
+        .map_err(|e| Error::internal(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM subtitles WHERE tl_id = ?1 AND id = ?2",
+            params![sql_id(tl_id), sql_id(sub_id)],
+        )
+        .map_err(|e| Error::internal(e.to_string()))?;
+    }
+    for &(sub_id, ord) in diff
+        .subtitles_added
+        .iter()
+        .chain(&diff.subtitles_meta_changed)
+        .chain(&diff.subtitles_reordered)
+    {
+        let new_s = &new[ord];
+        debug_assert_eq!(new_s.id, sub_id);
         upsert_subtitle_track(tx, tl_id, ord, new_s)?;
-        sync_cues(tx, tl_id, new_s.id, None, &new_s.cues)?;
+    }
+    {
+        let mut del = tx
+            .prepare_cached("DELETE FROM cues WHERE tl_id = ?1 AND sub_id = ?2 AND id = ?3")
+            .map_err(|e| Error::internal(e.to_string()))?;
+        for &(sub_id, cue_id) in &diff.cues_removed {
+            del.execute(params![sql_id(tl_id), sql_id(sub_id), sql_id(cue_id)])
+                .map_err(|e| Error::internal(e.to_string()))?;
+        }
+    }
+    for &(sub_id, cue_id, ord) in &diff.cues_reordered {
+        tx.prepare_cached("UPDATE cues SET ord = ?1 WHERE tl_id = ?2 AND sub_id = ?3 AND id = ?4")
+            .map_err(|e| Error::internal(e.to_string()))?
+            .execute(params![
+                ord as i64,
+                sql_id(tl_id),
+                sql_id(sub_id),
+                sql_id(cue_id)
+            ])
+            .map_err(|e| Error::internal(e.to_string()))?;
+    }
+    for &(sub_id, cue_id, ord) in diff.cues_added.iter().chain(&diff.cues_modified) {
+        if let Some(s) = new.index_of(sub_id).map(|i| &new[i]) {
+            let new_c = &s.cues[ord];
+            debug_assert_eq!(new_c.id, cue_id);
+            let data = serde_json::to_string(new_c).map_err(json_err)?;
+            tx.prepare_cached(
+                "INSERT OR REPLACE INTO cues \
+                 (tl_id, sub_id, id, ord, start, duration, data) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )
+            .map_err(|e| Error::internal(e.to_string()))?
+            .execute(params![
+                sql_id(tl_id),
+                sql_id(sub_id),
+                sql_id(new_c.id),
+                ord as i64,
+                new_c.start,
+                new_c.duration,
+                data,
+            ])
+            .map_err(|e| Error::internal(e.to_string()))?;
+        }
     }
     Ok(())
 }
@@ -1875,69 +1922,8 @@ fn sync_cues(
     tx: &Connection,
     tl_id: TimelineId,
     sub_id: SubtitleTrackId,
-    old: Option<&SharedVec<Cue>>,
     new: &SharedVec<Cue>,
 ) -> Result<()> {
-    if let Some(old) = old {
-        if SharedVec::ptr_eq(old, new) {
-            return Ok(());
-        }
-        let keep: HashSet<CueId> = new.iter().map(|c| c.id).collect();
-        {
-            let mut del = tx
-                .prepare_cached("DELETE FROM cues WHERE tl_id = ?1 AND sub_id = ?2 AND id = ?3")
-                .map_err(|e| Error::internal(e.to_string()))?;
-            for c in old {
-                if !keep.contains(&c.id) {
-                    del.execute(params![sql_id(tl_id), sql_id(sub_id), sql_id(c.id)])
-                        .map_err(|e| Error::internal(e.to_string()))?;
-                }
-            }
-        }
-        let old_map: HashMap<CueId, (usize, &Cue)> = old
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (c.id, (i, c)))
-            .collect();
-        for (ord, new_c) in new.iter().enumerate() {
-            match old_map.get(&new_c.id).copied() {
-                Some((old_ord, old_c)) if old_ord == ord && old_c == new_c => {}
-                Some((_, old_c)) if old_c == new_c => {
-                    tx.prepare_cached(
-                        "UPDATE cues SET ord = ?1 WHERE tl_id = ?2 AND sub_id = ?3 AND id = ?4",
-                    )
-                    .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![
-                        ord as i64,
-                        sql_id(tl_id),
-                        sql_id(sub_id),
-                        sql_id(new_c.id)
-                    ])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                }
-                _ => {
-                    let data = serde_json::to_string(new_c).map_err(json_err)?;
-                    tx.prepare_cached(
-                        "INSERT OR REPLACE INTO cues \
-                         (tl_id, sub_id, id, ord, start, duration, data) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    )
-                    .map_err(|e| Error::internal(e.to_string()))?
-                    .execute(params![
-                        sql_id(tl_id),
-                        sql_id(sub_id),
-                        sql_id(new_c.id),
-                        ord as i64,
-                        new_c.start,
-                        new_c.duration,
-                        data,
-                    ])
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                }
-            }
-        }
-        return Ok(());
-    }
     let mut ins = tx
         .prepare_cached(
             "INSERT INTO cues (tl_id, sub_id, id, ord, start, duration, data) \

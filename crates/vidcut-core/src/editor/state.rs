@@ -16,7 +16,7 @@ use vidcut_project::shared::Shared;
 use vidcut_system::time::now_ms;
 
 use super::delta::Delta;
-use super::diff::{changed, climb_with_pg, diff, label_of, shift};
+use super::diff::{changed, climb_with_pg, label_of, shift};
 use super::edit::{Pass, run};
 use super::query::query;
 use super::resolve::{drop_unused_removed, need_timeline, uses_powergrades};
@@ -551,6 +551,7 @@ impl Editor {
                     remove_files,
                     save_voices,
                 },
+                diff: Default::default(),
                 change: None,
                 dry_run,
                 no_op: true,
@@ -621,7 +622,8 @@ impl Editor {
             ..Step::default()
         };
         let mut warnings = Vec::new();
-        let dropped = match validate::same_ground(&self.project, sheet_id, &working) {
+        let pre_diff = vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &working);
+        let dropped = match !pre_diff.ground_changed {
             true => {
                 vidcut_project::transitions::prune_touched(&mut working, sheet_id, &self.project)
             }
@@ -644,20 +646,18 @@ impl Editor {
         );
         ops::layers::settle(&mut working, sheet_id);
         drop_unused_removed(&mut working);
-        let problems = validate::after_edit(&self.project, sheet_id, &working);
-        if !problems.is_empty() {
-            return Err(Error::internal(format!(
-                "{} would break project invariants (a vidcut bug): {}",
-                request.method(),
-                problems.join("; ")
-            )));
-        }
         let pg_pending = (use_pg && !dry_run)
             .then(|| PowerGradesDelta::between(&pg_before, &working_pg))
             .flatten();
-        let sheet_id = &working.open_sheet();
-        ops::position_lock::check(&self.project, sheet_id, &working)?;
-        let changes = diff(&self.project, sheet_id, &working);
+        let p_diff = vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &working);
+        validate::check_after_edit(
+            &self.project,
+            &working,
+            sheet_id,
+            &p_diff,
+            &request.method(),
+        )?;
+        let changes = p_diff.changes.clone();
         if dry_run {
             let response = Response {
                 rev: self.project.rev,
@@ -688,12 +688,13 @@ impl Editor {
                     remove_files: Vec::new(),
                     save_voices: Vec::new(),
                 },
+                diff: p_diff,
                 change: None,
                 dry_run: true,
                 no_op: true,
             })));
         }
-        let same = changes == Changes::default() && working == self.project;
+        let same = p_diff.is_empty;
         debug_assert_eq!(
             same,
             changed(&mut self.project.clone(), &mut working.clone()).is_none()
@@ -725,12 +726,13 @@ impl Editor {
                     remove_files,
                     save_voices,
                 },
+                diff: p_diff,
                 change: None,
                 dry_run: false,
                 no_op: true,
             })));
         }
-        let (clips, spans) = vidcut_commands::steps::places(&self.project, sheet_id, &working);
+        let (clips, spans) = p_diff.places.clone();
         let change = Delta::between(&self.project, &working);
         let next_project = Project {
             rev: self.project.rev + 1,
@@ -773,6 +775,7 @@ impl Editor {
                 remove_files,
                 save_voices,
             },
+            diff: p_diff,
             change: Some(change),
             dry_run: false,
             no_op: false,
@@ -996,7 +999,12 @@ impl Editor {
             .iter()
             .flat_map(|(_, entries)| entries.iter().map(|e| e.step.label.as_str()))
             .collect();
-        let changes = diff(&self.project, &project.open_sheet(), &project);
+        let changes = vidcut_commands::project_diff::compare_on(
+            &self.project,
+            &project.open_sheet(),
+            &project,
+        )
+        .changes;
         let result = Answer::Project(vidcut_commands::ProjectAnswer::HistoryRestore(
             vidcut_commands::HistoryRestoreAnswer {
                 restored: labels.iter().map(|s| (*s).to_string()).collect(),
@@ -1049,7 +1057,8 @@ impl Editor {
     pub(crate) fn record_external(&mut self, project: Project) {
         let sheet_id = &project.open_sheet();
         let mut project = project;
-        let (clips, spans) = vidcut_commands::steps::places(&self.project, sheet_id, &project);
+        let (clips, spans) =
+            vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &project).places;
         let kind = Some("file".to_string());
         let change = changed(&mut self.project, &mut project)
             .unwrap_or_else(|| Change::Fields(Default::default()));
@@ -1168,7 +1177,8 @@ impl Editor {
         };
         let result =
             super::export::render_ended(&mut working, *job, status.clone(), rendered_clips)?;
-        let changes = diff(&self.project, sheet_id, &working);
+        let changes =
+            vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &working).changes;
         if !dry_run {
             working.rev = self.project.rev + 1;
             self.project = working;
@@ -1193,7 +1203,12 @@ impl Editor {
         apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
     ) -> Result<Response> {
         let (mut project, history, moved, pg_ops) = self.stepped(steps, undo)?;
-        let changes = diff(&self.project, &project.open_sheet(), &project);
+        let changes = vidcut_commands::project_diff::compare_on(
+            &self.project,
+            &project.open_sheet(),
+            &project,
+        )
+        .changes;
         let (u, _) = self.history_counts();
         let at = if undo {
             u - steps as usize
