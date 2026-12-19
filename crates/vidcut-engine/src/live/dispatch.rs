@@ -3137,24 +3137,11 @@ impl Live {
                 }
                 CalcStep::Need(Box::new(need), Box::new(inflight))
             }
-            Ok(vidcut_core::editor::EditOutcome::Done(mut out)) => {
+            Ok(vidcut_core::editor::EditOutcome::Done(out)) => {
                 if let Err(e) = crate::env::verify_transcripts(&out.effects.used_transcripts) {
                     return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
                 }
-                let used_transcripts = std::mem::take(&mut out.effects.used_transcripts);
-                let committed = mutation && out.commits();
-                let (mut result, changed) = open.commit(*out, mutation, &env);
-                if !inflight.envelope.dry_run
-                    && let Ok(ref mut resp) = result
-                    && let Err(e) = env.persist_file_transcripts(&used_transcripts, &inflight.known)
-                {
-                    if committed {
-                        resp.warnings
-                            .push(format!("transcript cache not saved: {}", e.message));
-                    } else {
-                        result = Err(e);
-                    }
-                }
+                let (result, changed) = open.commit(*out, mutation, &env);
                 let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
                 self.after_edit(&request, origin, &result, changed || refreshed);
                 CalcStep::Done(inflight.job.map(Box::new), Box::new(result))

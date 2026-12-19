@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use vidcut_base::error::Error;
+use vidcut_base::error::{Error, Result};
 use vidcut_commands::Response;
 use vidcut_commands::steps::Step;
 pub use vidcut_edit::EditSettings;
@@ -131,7 +131,7 @@ pub struct KnownVoiceSignatures {
     pub stream: u32,
     pub spec: PlanSpec,
     pub download: bool,
-    pub signatures: BTreeMap<u32, Signature>,
+    pub signatures: Result<BTreeMap<u32, Signature>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -190,7 +190,7 @@ impl KnownValues {
         stream: u32,
         spec: &PlanSpec,
         download: bool,
-    ) -> Option<&BTreeMap<u32, Signature>> {
+    ) -> Option<&Result<BTreeMap<u32, Signature>>> {
         self.voice_signatures
             .iter()
             .find(|v| {
@@ -356,7 +356,7 @@ impl CalcCtx<'_> {
         spec: &PlanSpec,
         speech: &Arc<Speech>,
         download: bool,
-    ) -> Ask<BTreeMap<u32, Signature>> {
+    ) -> Ask<Result<BTreeMap<u32, Signature>>> {
         if let Some(found) = self
             .known
             .voice_signatures(self.step, media.id, stream, spec, download)

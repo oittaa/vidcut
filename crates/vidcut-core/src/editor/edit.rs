@@ -73,70 +73,6 @@ fn is_transcript_cmd(cmd: &Request) -> bool {
     )
 }
 
-fn blocks_transcript_batch(cmd: &Request) -> bool {
-    use vidcut_commands::{
-        ColorCommand, MediaCommand, PictureCommand, SidecarAction, SoundCommand, TimelineCommand,
-    };
-    use vidcut_project::model::AngleSync;
-    matches!(
-        cmd,
-        Request::Timeline(
-            TimelineCommand::TimelineIndex(vidcut_commands::TimelineIndex { out: Some(_), .. })
-                | TimelineCommand::MarkersExport(_)
-                | TimelineCommand::TimelineImport(_)
-                | TimelineCommand::MulticamSmartSwitch(_)
-                | TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
-                    sync: AngleSync::Sound,
-                    ..
-                })
-                | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
-                    sync: AngleSync::Sound,
-                    ..
-                })
-        ) | Request::Subtitles(vidcut_commands::SubtitlesCommand::SubtitlesExport(_))
-            | Request::Sound(
-                SoundCommand::SpeakersMatch(_) | SoundCommand::DynamicsPresetsSave { .. }
-            )
-            | Request::Media(
-                MediaCommand::MediaTranscriptsRemove { .. }
-                    | MediaCommand::VoicesSave(_)
-                    | MediaCommand::ProxyGenerate { .. }
-                    | MediaCommand::ProxyRemove { .. }
-                    | MediaCommand::MediaRelink { .. }
-                    | MediaCommand::RawSidecar {
-                        action: SidecarAction::Save,
-                        ..
-                    }
-            )
-            | Request::Color(
-                ColorCommand::GalleryExport(_)
-                    | ColorCommand::GalleryGrab { .. }
-                    | ColorCommand::GalleryMove { .. }
-                    | ColorCommand::GalleryImport { .. }
-                    | ColorCommand::GradeAutoColor { .. }
-                    | ColorCommand::GradeQualifierPick(_)
-                    | ColorCommand::GradeMaskClick(_)
-                    | ColorCommand::GradeMaskSet { .. }
-                    | ColorCommand::GradeMaskClear(_)
-                    | ColorCommand::GradeMaskTrack { .. }
-                    | ColorCommand::GradeMaskRetrack { .. }
-                    | ColorCommand::GradeWindowTrackRun(_)
-            )
-            | Request::Edit(
-                EditCommand::ClipNormalize(_)
-                    | EditCommand::EditDetectSceneCuts(_)
-                    | EditCommand::EditRippleDeleteWords { quiet: true, .. }
-            )
-            | Request::Picture(
-                PictureCommand::MotionFind(_)
-                    | PictureCommand::MotionTrack(_)
-                    | PictureCommand::PictureStabilize { .. }
-                    | PictureCommand::PictureAnalyzeLens { .. }
-                    | PictureCommand::PictureReframe(_)
-            )
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn batch(
     p: &mut Project,
@@ -146,21 +82,43 @@ pub(super) fn batch(
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     pass: Pass,
+    labels: Option<&mut Vec<String>>,
+) -> Ask<ApplyAnswer> {
+    if pass == Pass::Edit && commands.iter().any(is_transcript_cmd) {
+        let mut trial_p = p.clone();
+        let mut trial_pg = pg.clone();
+        let mut trial_used = Vec::new();
+        let mut trial_calc = CalcCtx {
+            settings: calc.settings,
+            known: calc.known,
+            used: &mut trial_used,
+            step: 0,
+        };
+        batch_run(
+            &mut trial_p,
+            &mut trial_pg,
+            commands,
+            env,
+            &mut trial_calc,
+            playhead,
+            Pass::DryRun,
+            None,
+        )?;
+    }
+    batch_run(p, pg, commands, env, calc, playhead, pass, labels)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn batch_run(
+    p: &mut Project,
+    pg: &mut PowerGrades,
+    commands: &[Request],
+    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
+    playhead: Option<i64>,
+    pass: Pass,
     mut labels: Option<&mut Vec<String>>,
 ) -> Ask<ApplyAnswer> {
-    if commands.iter().any(is_transcript_cmd)
-        && let Some((i, cmd)) = commands
-            .iter()
-            .enumerate()
-            .find(|(_, cmd)| blocks_transcript_batch(cmd))
-    {
-        return Err(Error::usage(format!(
-            "entry {}: {} cannot be batched with a transcription command",
-            i + 1,
-            cmd.method()
-        ))
-        .into());
-    }
     let mut results = Vec::new();
     for (i, cmd) in commands.iter().enumerate() {
         calc.step = i;

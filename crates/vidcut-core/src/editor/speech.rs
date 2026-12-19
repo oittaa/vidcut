@@ -1187,7 +1187,7 @@ pub(super) fn match_project_voices(
                 let plan = media_sound_plan(p, m, a.index, 1)?;
                 match calc {
                     Some(calc) => {
-                        calc.voice_signatures(p, m, a.index, &plan, &speech, opts.download)?
+                        calc.voice_signatures(p, m, a.index, &plan, &speech, opts.download)??
                     }
                     None => env.voice_signatures(p, m, a.index, &plan, &speech, opts.download)?,
                 }

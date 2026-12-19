@@ -1190,18 +1190,14 @@ fn run_calc(
                 let value = fetch_on_thread(need, hooks)?;
                 value.insert_into(&mut known);
             }
-            vidcut_core::editor::EditOutcome::Done(mut out) => {
+            vidcut_core::editor::EditOutcome::Done(out) => {
                 crate::env::verify_transcripts(&out.effects.used_transcripts)?;
                 if !envelope.request.is_mutation() || !out.commits() {
-                    if !envelope.dry_run {
-                        env.persist_file_transcripts(&out.effects.used_transcripts, &known)?;
-                    }
                     return Ok(out.response);
                 }
                 return store.transact(|fresh| {
-                    let (mut resp, used) = if fresh.project().rev == base_rev {
-                        let used = std::mem::take(&mut out.effects.used_transcripts);
-                        (fresh.commit(*out, env)?, used)
+                    if fresh.project().rev == base_rev {
+                        fresh.commit(*out, env)
                     } else {
                         match fresh.calculate(
                             envelope.clone(),
@@ -1212,22 +1208,14 @@ fn run_calc(
                             None,
                         )? {
                             vidcut_core::editor::EditOutcome::Need(need) => {
-                                return Err(Error::conflict(need.conflict_message()));
+                                Err(Error::conflict(need.conflict_message()))
                             }
-                            vidcut_core::editor::EditOutcome::Done(mut again) => {
+                            vidcut_core::editor::EditOutcome::Done(again) => {
                                 crate::env::verify_transcripts(&again.effects.used_transcripts)?;
-                                let used = std::mem::take(&mut again.effects.used_transcripts);
-                                (fresh.commit(*again, env)?, used)
+                                fresh.commit(*again, env)
                             }
                         }
-                    };
-                    if !envelope.dry_run
-                        && let Err(e) = env.persist_file_transcripts(&used, &known)
-                    {
-                        resp.warnings
-                            .push(format!("transcript cache not saved: {}", e.message));
                     }
-                    Ok(resp)
                 });
             }
         }
