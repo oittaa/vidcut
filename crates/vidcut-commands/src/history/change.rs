@@ -3,14 +3,14 @@ use std::hash::Hash;
 
 use serde::{Deserialize, Serialize};
 
-use crate::project_diff::{ClipEdit, MediaDiff, ProjectDiff, SheetDiff, SheetEntryDiff};
+use crate::project_diff::{ClipEdit, ListDiff, MediaDiff, ProjectDiff, SheetDiff, SheetListDiff};
 use vidcut_project::model::{
     Album, AlbumId, Bus, BusOrTrack, Canvas, Clip, ClipFilter, ClipId, Clips, ColorGroup,
     ColorGroupId, Compound, Cue, CueId, Draft, Grade, KeptCompound, Marker, MarkerId, Marks, Media,
     MediaId, MediaPool, Memory, MulticamAudio, NextIds, OfflineRef, OpenCompound, Project,
-    RenderJob, RenderJobId, RenderRange, Settings, SharedNode, Sheet, Speakers, Still, StillId,
-    SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup, SyncGroupId, TapeMarks, Timed, Timeline,
-    TimelineId, Track, TrackId, TrackView, Tracks, Transition, TransitionId, Vca,
+    RenderJob, RenderJobId, RenderRange, RenderStatus, Settings, SharedNode, Sheet, Speakers,
+    Still, StillId, SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup, SyncGroupId, TapeMarks,
+    Timed, Timeline, TimelineId, Track, TrackId, TrackView, Tracks, Transition, TransitionId, Vca,
 };
 use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_project::time::Rational;
@@ -108,6 +108,16 @@ pub struct ClipChange {
     pub body: Option<Swap<Clip>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Swap<Option<Shared<vidcut_project::model::Picture>>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered: Option<Swap<bool>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RenderJobChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<Box<Swap<RenderJob>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<Swap<Option<RenderStatus>>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -263,7 +273,7 @@ pub struct ProjectChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speakers: Option<Swap<Speakers>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queue: Option<ListChange<RenderJobId, RenderJob, Swap<RenderJob>>>,
+    pub queue: Option<ListChange<RenderJobId, RenderJob, RenderJobChange>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stills: Option<ListChange<StillId, Still, Swap<Still>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -421,7 +431,7 @@ impl ProjectChange {
                 .as_ref()
                 .and_then(|d| diff_draft(b_draft, a_draft, d)),
             compounds: (!diff.compounds.is_empty())
-                .then(|| diff_compounds(b_compounds, a_compounds, &diff.compounds.modified))
+                .then(|| diff_compounds(b_compounds, a_compounds, &diff.compounds))
                 .flatten(),
             compound_path: diff
                 .compound_path_changed
@@ -432,7 +442,7 @@ impl ProjectChange {
                 .then(|| Swap::between(b_tape_marks, a_tape_marks))
                 .flatten(),
             timelines: (!diff.timelines.is_empty())
-                .then(|| diff_timelines(b_timelines, a_timelines, &diff.timelines.modified))
+                .then(|| diff_timelines(b_timelines, a_timelines, &diff.timelines))
                 .flatten(),
             recent: diff
                 .recent_changed
@@ -446,38 +456,19 @@ impl ProjectChange {
                 .bins_changed
                 .then(|| Swap::between(b_bins, a_bins))
                 .flatten(),
-            groups: diff
-                .groups_changed
-                .then(|| diff_plain_list(b_groups, a_groups, |g| g.id))
-                .flatten(),
+            groups: from_plain_diff(b_groups, a_groups, &diff.groups),
             speakers: diff
                 .speakers_changed
                 .then(|| Swap::between(b_speakers, a_speakers))
                 .flatten(),
-            queue: diff
-                .queue_changed
-                .then(|| diff_plain_list(b_queue, a_queue, |j| j.id))
-                .flatten(),
-            stills: diff
-                .stills_changed
-                .then(|| diff_plain_list(b_stills, a_stills, |s| s.id))
-                .flatten(),
-            shared_nodes: diff
-                .shared_nodes_changed
-                .then(|| diff_plain_list(b_shared_nodes, a_shared_nodes, |n| n.number))
-                .flatten(),
-            albums: diff
-                .albums_changed
-                .then(|| diff_plain_list(b_albums, a_albums, |a| a.id))
-                .flatten(),
-            color_groups: diff
-                .color_groups_changed
-                .then(|| diff_plain_list(b_color_groups, a_color_groups, |g| g.id))
-                .flatten(),
-            memories: diff
-                .memories_changed
-                .then(|| diff_plain_list(b_memories, a_memories, |m| m.slot))
-                .flatten(),
+            queue: from_list_diff(b_queue, a_queue, &diff.queue, |old, new| {
+                Some((render_job_change(old, new), None))
+            }),
+            stills: from_plain_diff(b_stills, a_stills, &diff.stills),
+            shared_nodes: from_plain_diff(b_shared_nodes, a_shared_nodes, &diff.shared_nodes),
+            albums: from_plain_diff(b_albums, a_albums, &diff.albums),
+            color_groups: from_plain_diff(b_color_groups, a_color_groups, &diff.color_groups),
+            memories: from_plain_diff(b_memories, a_memories, &diff.memories),
         };
         let out = (!change.is_empty()).then_some(change);
         #[cfg(debug_assertions)]
@@ -565,7 +556,7 @@ impl ProjectChange {
         }
         apply_swap_opt(speakers, d_speakers, forward);
         if let Some(c) = d_queue {
-            apply_shared_vec_change(queue, c, forward, |j| j.id, apply_swap)?;
+            apply_shared_vec_change(queue, c, forward, |j| j.id, apply_render_job_change)?;
         }
         if let Some(c) = d_stills {
             apply_shared_vec_change(stills, c, forward, |s| s.id, apply_swap)?;
@@ -584,6 +575,155 @@ impl ProjectChange {
         }
         Ok(())
     }
+
+    #[cfg(debug_assertions)]
+    pub fn clear_recreated_render_state(&self, a: &mut Project, b: &mut Project) {
+        if let Some(q) = &self.queue {
+            let ids: HashSet<RenderJobId> = q
+                .removed
+                .iter()
+                .chain(&q.added)
+                .map(|(_, j)| j.id)
+                .collect();
+            if !ids.is_empty() {
+                for p in [&mut *a, &mut *b] {
+                    let mut jobs = p.queue.to_vec();
+                    let mut hit = false;
+                    for j in &mut jobs {
+                        if ids.contains(&j.id) && j.status.is_some() {
+                            j.status = None;
+                            hit = true;
+                        }
+                    }
+                    if hit {
+                        p.queue = jobs.into();
+                    }
+                }
+            }
+        }
+        if let Some(d) = &self.draft
+            && let Some(tc) = &d.tracks
+        {
+            clear_recreated_clips_in(tc, &mut a.draft.tracks, &mut b.draft.tracks);
+        }
+        if let Some(tls) = &self.timelines {
+            let recreated_tl: HashSet<TimelineId> = tls
+                .removed
+                .iter()
+                .chain(&tls.added)
+                .map(|(_, t)| t.id)
+                .collect();
+            if !recreated_tl.is_empty() {
+                for p in [&mut *a, &mut *b] {
+                    let mut list = p.timelines.to_vec();
+                    let mut hit = false;
+                    for t in &mut list {
+                        if recreated_tl.contains(&t.id) {
+                            let ids = clip_ids_in_tracks(&t.sheet.tracks);
+                            if !ids.is_empty() {
+                                clear_clips_in_tracks(&mut t.sheet.tracks, &ids);
+                                hit = true;
+                            }
+                        }
+                    }
+                    if hit {
+                        p.timelines = list.into();
+                    }
+                }
+            }
+            for (id, tc) in &tls.modified {
+                if let Some(tracks_c) = &tc.tracks
+                    && let Some(at) = a.timelines.iter().position(|t| t.id == *id)
+                    && let Some(bt) = b.timelines.iter().position(|t| t.id == *id)
+                {
+                    let mut a_list = a.timelines.to_vec();
+                    let mut b_list = b.timelines.to_vec();
+                    clear_recreated_clips_in(
+                        tracks_c,
+                        &mut a_list[at].sheet.tracks,
+                        &mut b_list[bt].sheet.tracks,
+                    );
+                    a.timelines = a_list.into();
+                    b.timelines = b_list.into();
+                }
+            }
+        }
+        if let Some(cps) = &self.compounds {
+            for (id, cc) in &cps.modified {
+                if let Some(tracks_c) = &cc.tracks
+                    && let Some(at) = a.compounds.iter().position(|k| k.id == *id)
+                    && let Some(bt) = b.compounds.iter().position(|k| k.id == *id)
+                {
+                    let mut a_list = a.compounds.to_vec();
+                    let mut b_list = b.compounds.to_vec();
+                    clear_recreated_clips_in(
+                        tracks_c,
+                        &mut a_list[at].sheet.tracks,
+                        &mut b_list[bt].sheet.tracks,
+                    );
+                    a.compounds = a_list.into();
+                    b.compounds = b_list.into();
+                }
+            }
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+fn clip_ids_in_tracks(tracks: &Tracks) -> HashSet<ClipId> {
+    let mut ids = HashSet::new();
+    for t in tracks.iter() {
+        ids.extend(t.clips.iter().map(|c| c.id));
+        for k in 0..t.layers.len() {
+            if let Some(row) = t.row(k + 1) {
+                ids.extend(row.iter().map(|c| c.id));
+            }
+        }
+    }
+    ids
+}
+
+#[cfg(debug_assertions)]
+fn clear_recreated_clips_in(tc: &TracksChange, a: &mut Tracks, b: &mut Tracks) {
+    let mut ids = HashSet::new();
+    for (_, t) in tc.removed.iter().chain(&tc.added) {
+        ids.extend(t.clips.iter().map(|c| c.id));
+        for l in &t.layers {
+            ids.extend(l.iter().map(|c| c.id));
+        }
+    }
+    for (_, mod_t) in &tc.modified {
+        if let Some(c) = &mod_t.clips {
+            ids.extend(c.removed.iter().chain(&c.added).map(|(_, x)| x.id));
+        }
+        if let Some(l) = &mod_t.layers {
+            for (_, lc) in &l.kept {
+                ids.extend(lc.removed.iter().chain(&lc.added).map(|(_, x)| x.id));
+            }
+            for (_, row) in l.removed.iter().chain(&l.added) {
+                ids.extend(row.iter().map(|x| x.id));
+            }
+        }
+    }
+    if !ids.is_empty() {
+        clear_clips_in_tracks(a, &ids);
+        clear_clips_in_tracks(b, &ids);
+    }
+}
+
+#[cfg(debug_assertions)]
+fn clear_clips_in_tracks(tracks: &mut Tracks, ids: &HashSet<ClipId>) {
+    for ti in 0..tracks.len() {
+        let layers = tracks.at(ti).layers.len();
+        for layer in 0..=layers {
+            let mut row = tracks.row_mut(ti, layer);
+            for i in 0..row.view().len() {
+                if ids.contains(&row.view().at(i).id) && row.view().at(i).rendered {
+                    row.edit(i).rendered = false;
+                }
+            }
+        }
+    }
 }
 
 fn apply_swap_opt<T: Clone>(dst: &mut T, swap: &Option<Swap<T>>, forward: bool) {
@@ -597,13 +737,51 @@ fn apply_swap<T: Clone>(dst: &mut T, swap: &Swap<T>, forward: bool) -> Result<()
     Ok(())
 }
 
+fn apply_render_job_change(
+    dst: &mut RenderJob,
+    change: &RenderJobChange,
+    forward: bool,
+) -> Result<(), String> {
+    if let Some(b) = &change.body {
+        let status = if change.status.is_none() {
+            dst.status.take()
+        } else {
+            None
+        };
+        *dst = b.pick(forward).clone();
+        if change.status.is_none() {
+            dst.status = status;
+        }
+    }
+    if let Some(s) = &change.status {
+        dst.status = s.pick(forward).clone();
+    }
+    Ok(())
+}
+
+fn render_job_change(old: &RenderJob, new: &RenderJob) -> RenderJobChange {
+    let status = Swap::between(&old.status, &new.status);
+    let mut b_body = old.clone();
+    let mut a_body = new.clone();
+    b_body.status = None;
+    a_body.status = None;
+    let body = (b_body != a_body).then(|| {
+        Box::new(Swap {
+            before: b_body,
+            after: a_body,
+        })
+    });
+    RenderJobChange { body, status }
+}
+
 fn fold_runs<Id: Clone, Item, Edit>(
     mut change: ListChange<Id, Item, Edit>,
     entries: impl IntoIterator<Item = (usize, Id, Edit, Option<i64>)>,
 ) -> ListChange<Id, Item, Edit> {
     let mut run: Option<(ShiftRun<Id>, Edit, usize, usize)> = None;
     for (at, id, edit, shift) in entries {
-        if let (Some(by), Some((r, _, n, last))) = (shift.filter(|&b| b != 0), run.as_mut())
+        let usable = shift.filter(|&b| b != 0 && b != i64::MIN);
+        if let (Some(by), Some((r, _, n, last))) = (usable, run.as_mut())
             && *last + 1 == at
             && r.by == by
         {
@@ -613,7 +791,7 @@ fn fold_runs<Id: Clone, Item, Edit>(
             continue;
         }
         close_run(&mut change, run.take());
-        match shift.filter(|&b| b != 0) {
+        match usable {
             Some(by) => {
                 let first = ShiftRun {
                     first: id.clone(),
@@ -640,71 +818,47 @@ fn close_run<Id, Item, Edit>(
     }
 }
 
-fn diff_plain_list<Id, Item>(
+fn from_plain_diff<Id: Copy, Item: Clone>(
     before: &[Item],
     after: &[Item],
-    id_of: impl Fn(&Item) -> Id,
-) -> Option<ListChange<Id, Item, Swap<Item>>>
-where
-    Id: Copy + Eq + Hash,
-    Item: Clone + PartialEq,
-{
-    diff_list_with(before, after, id_of, |a, b| {
-        (a != b).then(|| {
-            (
-                Swap {
-                    before: a.clone(),
-                    after: b.clone(),
-                },
-                None,
-            )
-        })
+    diff: &ListDiff<Id>,
+) -> Option<ListChange<Id, Item, Swap<Item>>> {
+    from_list_diff(before, after, diff, |old, new| {
+        Some((
+            Swap {
+                before: old.clone(),
+                after: new.clone(),
+            },
+            None,
+        ))
     })
 }
 
-fn diff_list_with<Id, Item, Edit>(
+fn from_list_diff<Id: Copy, Item: Clone, Edit>(
     before: &[Item],
     after: &[Item],
-    id_of: impl Fn(&Item) -> Id,
+    diff: &ListDiff<Id>,
     mut edit_of: impl FnMut(&Item, &Item) -> Option<(Edit, Option<i64>)>,
-) -> Option<ListChange<Id, Item, Edit>>
-where
-    Id: Copy + Eq + Hash,
-    Item: Clone,
-{
-    let b_ids: HashMap<Id, (usize, &Item)> = before
+) -> Option<ListChange<Id, Item, Edit>> {
+    if diff.is_empty() {
+        return None;
+    }
+    let removed = diff
+        .removed
         .iter()
-        .enumerate()
-        .map(|(i, x)| (id_of(x), (i, x)))
+        .map(|&(_, i)| (i, before[i].clone()))
         .collect();
-    let a_ids: HashSet<Id> = after.iter().map(&id_of).collect();
-    let mut removed = Vec::new();
-    let mut kept_before = Vec::new();
-    for (i, item) in before.iter().enumerate() {
-        let id = id_of(item);
-        if a_ids.contains(&id) {
-            kept_before.push(id);
-        } else {
-            removed.push((i, item.clone()));
-        }
-    }
-    let mut added = Vec::new();
-    let mut kept_after = Vec::new();
-    let mut entries = Vec::new();
-    for (j, item) in after.iter().enumerate() {
-        let id = id_of(item);
-        match b_ids.get(&id) {
-            None => added.push((j, item.clone())),
-            Some((_, old_item)) => {
-                let kept_idx = kept_after.len();
-                kept_after.push(id);
-                if let Some((edit, shift)) = edit_of(old_item, item) {
-                    entries.push((kept_idx, id, edit, shift));
-                }
-            }
-        }
-    }
-    let order = (kept_before != kept_after).then_some((kept_before, kept_after));
+    let added = diff
+        .added
+        .iter()
+        .map(|&(_, j)| (j, after[j].clone()))
+        .collect();
+    let order = diff.order.clone();
+    let entries = diff.modified.iter().filter_map(|&(id, i, j)| {
+        let (edit, shift) = edit_of(&before[i], &after[j])?;
+        let kept_at = j - diff.added.partition_point(|x| x.1 < j);
+        Some((kept_at, id, edit, shift))
+    });
     let out = fold_runs(
         ListChange {
             removed,
@@ -723,105 +877,109 @@ fn diff_media(
     after: &MediaPool,
     diff: &MediaDiff,
 ) -> Option<ListChange<MediaId, Media, Swap<Media>>> {
-    let mod_ids: HashSet<MediaId> = diff.modified.iter().map(|(id, _)| *id).collect();
-    let b_list: Vec<Media> = before.to_vec();
-    let a_list: Vec<Media> = after.to_vec();
-    diff_list_with(
-        &b_list,
-        &a_list,
-        |m| m.id,
-        |old, new| {
-            mod_ids.contains(&new.id).then(|| {
-                (
-                    Swap {
-                        before: old.clone(),
-                        after: new.clone(),
-                    },
-                    None,
-                )
-            })
-        },
-    )
+    if !diff.changed {
+        return None;
+    }
+    let removed = diff
+        .removed_at
+        .iter()
+        .filter_map(|&(id, i)| Some((i, before.get(id)?.clone())))
+        .collect();
+    let added = diff
+        .added
+        .iter()
+        .filter_map(|&(id, j)| Some((j, after.get(id)?.clone())))
+        .collect();
+    let modified = diff
+        .modified_at
+        .iter()
+        .filter_map(|&(id, _, _)| {
+            Some((
+                id,
+                Swap {
+                    before: before.get(id)?.clone(),
+                    after: after.get(id)?.clone(),
+                },
+            ))
+        })
+        .collect();
+    let out = ListChange {
+        removed,
+        added,
+        order: diff.order.clone(),
+        runs: Vec::new(),
+        modified,
+    };
+    (!out.is_empty()).then_some(out)
 }
 
 fn diff_markers(
     before: &[Marker],
     after: &[Marker],
+    diff: &ListDiff<MarkerId>,
 ) -> Option<ListChange<MarkerId, Marker, MarkerEdit>> {
-    diff_list_with(
-        before,
-        after,
-        |m| m.id,
-        |old, new| {
-            if old == new {
-                return None;
-            }
-            let same_rest = old.id == new.id
-                && old.duration == new.duration
-                && old.name == new.name
-                && old.color == new.color
-                && old.note == new.note
-                && old.keywords == new.keywords;
-            if same_rest && old.at != new.at {
-                let by = new.at.checked_sub(old.at);
-                Some((
-                    MarkerEdit::At(Swap {
-                        before: old.at,
-                        after: new.at,
-                    }),
-                    by,
-                ))
-            } else {
-                Some((
-                    MarkerEdit::Full(Box::new(Swap {
-                        before: old.clone(),
-                        after: new.clone(),
-                    })),
-                    None,
-                ))
-            }
-        },
-    )
+    from_list_diff(before, after, diff, |old, new| {
+        let same_rest = old.id == new.id
+            && old.duration == new.duration
+            && old.name == new.name
+            && old.color == new.color
+            && old.note == new.note
+            && old.keywords == new.keywords;
+        if same_rest && old.at != new.at {
+            let by = new.at.checked_sub(old.at);
+            Some((
+                MarkerEdit::At(Swap {
+                    before: old.at,
+                    after: new.at,
+                }),
+                by,
+            ))
+        } else {
+            Some((
+                MarkerEdit::Full(Box::new(Swap {
+                    before: old.clone(),
+                    after: new.clone(),
+                })),
+                None,
+            ))
+        }
+    })
 }
 
-fn diff_cues(before: &[Cue], after: &[Cue]) -> Option<ListChange<CueId, Cue, CueEdit>> {
-    diff_list_with(
-        before,
-        after,
-        |c| c.id,
-        |old, new| {
-            if old == new {
-                return None;
-            }
-            let same_rest = old.id == new.id
-                && old.duration == new.duration
-                && old.text == new.text
-                && old.place == new.place
-                && old.words == new.words
-                && old.speaker == new.speaker
-                && old.color == new.color
-                && old.style == new.style
-                && old.picture == new.picture;
-            if same_rest && old.start != new.start {
-                let by = new.start.checked_sub(old.start);
-                Some((
-                    CueEdit::Start(Swap {
-                        before: old.start,
-                        after: new.start,
-                    }),
-                    by,
-                ))
-            } else {
-                Some((
-                    CueEdit::Full(Box::new(Swap {
-                        before: old.clone(),
-                        after: new.clone(),
-                    })),
-                    None,
-                ))
-            }
-        },
-    )
+fn diff_cues(
+    before: &[Cue],
+    after: &[Cue],
+    diff: &ListDiff<CueId>,
+) -> Option<ListChange<CueId, Cue, CueEdit>> {
+    from_list_diff(before, after, diff, |old, new| {
+        let same_rest = old.id == new.id
+            && old.duration == new.duration
+            && old.text == new.text
+            && old.place == new.place
+            && old.words == new.words
+            && old.speaker == new.speaker
+            && old.color == new.color
+            && old.style == new.style
+            && old.picture == new.picture;
+        if same_rest && old.start != new.start {
+            let by = new.start.checked_sub(old.start);
+            Some((
+                CueEdit::Start(Swap {
+                    before: old.start,
+                    after: new.start,
+                }),
+                by,
+            ))
+        } else {
+            Some((
+                CueEdit::Full(Box::new(Swap {
+                    before: old.clone(),
+                    after: new.clone(),
+                })),
+                None,
+            ))
+        }
+    })
 }
 
 fn subtitle_meta(s: &SubtitleTrack) -> SubtitleTrackMeta {
@@ -845,33 +1003,22 @@ fn diff_subtitles(
         .iter()
         .map(|(id, _)| *id)
         .collect();
-    let cues_touched: HashSet<SubtitleTrackId> = sheet
-        .cues_added
-        .iter()
-        .map(|(t, _, _)| *t)
-        .chain(sheet.cues_modified.iter().map(|(t, _, _)| *t))
-        .chain(sheet.cues_reordered.iter().map(|(t, _, _)| *t))
-        .chain(sheet.cues_removed.iter().map(|(t, _)| *t))
-        .collect();
-    diff_list_with(
-        before,
-        after,
-        |s| s.id,
-        |old, new| {
-            let meta = meta_changed
-                .contains(&new.id)
-                .then(|| Swap::between(&subtitle_meta(old), &subtitle_meta(new)))
-                .flatten();
-            let cues = (cues_touched.contains(&new.id) && !SharedVec::ptr_eq(&old.cues, &new.cues))
-                .then(|| diff_cues(&old.cues, &new.cues))
-                .flatten();
-            if meta.is_none() && cues.is_none() {
-                None
-            } else {
-                Some((SubtitleTrackChange { meta, cues }, None))
-            }
-        },
-    )
+    from_list_diff(before, after, &sheet.subtitles_diff, |old, new| {
+        let meta = meta_changed
+            .contains(&new.id)
+            .then(|| Swap::between(&subtitle_meta(old), &subtitle_meta(new)))
+            .flatten();
+        let cues = sheet
+            .cues
+            .iter()
+            .find(|(id, _)| *id == new.id)
+            .and_then(|(_, cd)| diff_cues(&old.cues, &new.cues, cd));
+        if meta.is_none() && cues.is_none() {
+            None
+        } else {
+            Some((SubtitleTrackChange { meta, cues }, None))
+        }
+    })
 }
 
 fn timeline_meta_and_grade(t: &Timeline) -> (TimelineMeta, &Option<Grade>) {
@@ -925,16 +1072,24 @@ fn timeline_meta_and_grade(t: &Timeline) -> (TimelineMeta, &Option<Grade>) {
 fn diff_timelines(
     before: &[Timeline],
     after: &[Timeline],
-    modified: &[SheetEntryDiff<TimelineId>],
+    diff: &SheetListDiff<TimelineId>,
 ) -> Option<ListChange<TimelineId, Timeline, TimelineChange>> {
-    let by_id: HashMap<TimelineId, &SheetEntryDiff<TimelineId>> =
-        modified.iter().map(|e| (e.id, e)).collect();
-    diff_list_with(
-        before,
-        after,
-        |t| t.id,
-        |old, new| {
-            let entry = by_id.get(&new.id)?;
+    let removed = diff
+        .removed_at
+        .iter()
+        .map(|&(_, i)| (i, before[i].clone()))
+        .collect();
+    let added = diff
+        .added
+        .iter()
+        .map(|&(_, j)| (j, after[j].clone()))
+        .collect();
+    let modified = diff
+        .modified
+        .iter()
+        .filter_map(|entry| {
+            let old = &before[entry.old_ord];
+            let new = &after[entry.ord];
             let (meta, grade) = if entry.meta_changed {
                 let (bm, bg) = timeline_meta_and_grade(old);
                 let (am, ag) = timeline_meta_and_grade(new);
@@ -948,7 +1103,7 @@ fn diff_timelines(
                         .then(|| diff_tracks(&old.sheet.tracks, &new.sheet.tracks, s))
                         .flatten(),
                     s.markers_changed
-                        .then(|| diff_markers(&old.sheet.markers, &new.sheet.markers))
+                        .then(|| diff_markers(&old.sheet.markers, &new.sheet.markers, &s.markers))
                         .flatten(),
                     s.subtitles_changed
                         .then(|| diff_subtitles(&old.subtitles, &new.subtitles, s))
@@ -965,6 +1120,7 @@ fn diff_timelines(
                 None
             } else {
                 Some((
+                    entry.id,
                     TimelineChange {
                         meta,
                         grade,
@@ -972,11 +1128,18 @@ fn diff_timelines(
                         markers,
                         subtitles,
                     },
-                    None,
                 ))
             }
-        },
-    )
+        })
+        .collect();
+    let out = ListChange {
+        removed,
+        added,
+        order: diff.order.clone(),
+        runs: Vec::new(),
+        modified,
+    };
+    (!out.is_empty()).then_some(out)
 }
 
 fn compound_meta(k: &Compound) -> CompoundMeta {
@@ -1021,16 +1184,24 @@ fn compound_meta(k: &Compound) -> CompoundMeta {
 fn diff_compounds(
     before: &[Compound],
     after: &[Compound],
-    modified: &[SheetEntryDiff<TimelineId>],
+    diff: &SheetListDiff<TimelineId>,
 ) -> Option<ListChange<TimelineId, Compound, CompoundChange>> {
-    let by_id: HashMap<TimelineId, &SheetEntryDiff<TimelineId>> =
-        modified.iter().map(|e| (e.id, e)).collect();
-    diff_list_with(
-        before,
-        after,
-        |k| k.id,
-        |old, new| {
-            let entry = by_id.get(&new.id)?;
+    let removed = diff
+        .removed_at
+        .iter()
+        .map(|&(_, i)| (i, before[i].clone()))
+        .collect();
+    let added = diff
+        .added
+        .iter()
+        .map(|&(_, j)| (j, after[j].clone()))
+        .collect();
+    let modified = diff
+        .modified
+        .iter()
+        .filter_map(|entry| {
+            let old = &before[entry.old_ord];
+            let new = &after[entry.ord];
             let meta = entry
                 .meta_changed
                 .then(|| Swap::between(&compound_meta(old), &compound_meta(new)))
@@ -1041,7 +1212,7 @@ fn diff_compounds(
                         .then(|| diff_tracks(&old.sheet.tracks, &new.sheet.tracks, s))
                         .flatten(),
                     s.markers_changed
-                        .then(|| diff_markers(&old.sheet.markers, &new.sheet.markers))
+                        .then(|| diff_markers(&old.sheet.markers, &new.sheet.markers, &s.markers))
                         .flatten(),
                 ),
                 None => (None, None),
@@ -1050,16 +1221,24 @@ fn diff_compounds(
                 None
             } else {
                 Some((
+                    entry.id,
                     CompoundChange {
                         meta,
                         tracks,
                         markers,
                     },
-                    None,
                 ))
             }
-        },
-    )
+        })
+        .collect();
+    let out = ListChange {
+        removed,
+        added,
+        order: diff.order.clone(),
+        runs: Vec::new(),
+        modified,
+    };
+    (!out.is_empty()).then_some(out)
 }
 
 fn diff_draft(before: &Draft, after: &Draft, sheet: &SheetDiff) -> Option<DraftChange> {
@@ -1073,7 +1252,7 @@ fn diff_draft(before: &Draft, after: &Draft, sheet: &SheetDiff) -> Option<DraftC
         .flatten();
     let markers = sheet
         .markers_changed
-        .then(|| diff_markers(&before.markers, &after.markers))
+        .then(|| diff_markers(&before.markers, &after.markers, &sheet.markers))
         .flatten();
     let subtitles = sheet
         .subtitles_changed
@@ -1122,6 +1301,7 @@ fn clip_change(
                     }),
                     body: None,
                     picture: None,
+                    rendered: None,
                 },
                 after.start.checked_sub(before.start),
             )
@@ -1137,19 +1317,22 @@ fn clip_change(
         before: before.picture.clone(),
         after: after.picture.clone(),
     });
+    let rendered = Swap::between(&before.rendered, &after.rendered);
     let mut b_body = before.clip.clone();
     let mut a_body = after.clip.clone();
     b_body.picture = None;
     a_body.picture = None;
+    b_body.rendered = false;
+    a_body.rendered = false;
     let body = (b_body != a_body).then_some(Swap {
         before: b_body,
         after: a_body,
     });
-    if start.is_none() && body.is_none() && picture.is_none() {
+    if start.is_none() && body.is_none() && picture.is_none() && rendered.is_none() {
         return None;
     }
-    let shift = match (&start, &body, &picture) {
-        (Some(s), None, None) => s.after.checked_sub(s.before),
+    let shift = match (&start, &body, &picture, &rendered) {
+        (Some(s), None, None, None) => s.after.checked_sub(s.before),
         _ => None,
     };
     Some((
@@ -1157,6 +1340,7 @@ fn clip_change(
             start,
             body,
             picture,
+            rendered,
         },
         shift,
     ))
@@ -1272,13 +1456,11 @@ fn diff_tracks(before: &Tracks, after: &Tracks, sheet: &SheetDiff) -> Option<Tra
             .contains(&at.id)
             .then(|| Swap::between(&track_head(bt), &track_head(at)))
             .flatten();
-        let transitions = (sheet.transitions_changed && bt.transitions != at.transitions)
-            .then(|| {
-                let b_tr = bt.transitions.to_vec();
-                let a_tr = at.transitions.to_vec();
-                diff_plain_list(&b_tr, &a_tr, |x| x.id)
-            })
-            .flatten();
+        let transitions = sheet
+            .tracks_transitions
+            .iter()
+            .find(|(id, _)| *id == at.id)
+            .and_then(|(_, tr_diff)| from_plain_diff(&bt.transitions, &at.transitions, tr_diff));
         let clips = row_edits
             .get(&(at.id, 0))
             .and_then(|edits| diff_row(at.id, 0, bt, at, bt.clips, at.clips, edits));
@@ -1750,13 +1932,20 @@ fn apply_row_phase2(
                 } else {
                     None
                 };
+                let ren = c.rendered;
                 *c = b.pick(forward).clone();
                 if cc.picture.is_none() {
                     c.picture = pic;
                 }
+                if cc.rendered.is_none() {
+                    c.rendered = ren;
+                }
             }
             if let Some(p) = &cc.picture {
                 c.picture = p.pick(forward).clone();
+            }
+            if let Some(r) = &cc.rendered {
+                c.rendered = *r.pick(forward);
             }
         }
     }
@@ -1885,6 +2074,9 @@ impl TracksChange {
                     &layers.removed
                 };
                 for (k, clips) in come_layers {
+                    if *k >= tracks.at(ti).layers.len() {
+                        return Err(format!("no layer {} on track {track_id}", k + 1));
+                    }
                     let mut row = tracks.row_mut(ti, k + 1);
                     for (i, clip) in clips.iter().enumerate() {
                         row.insert(i, clip.clone());
