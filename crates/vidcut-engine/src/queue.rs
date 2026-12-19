@@ -231,7 +231,7 @@ fn all_project_queues(
         let Ok(store) = vidcut_core::Store::open(path) else {
             continue;
         };
-        let Ok(editor) = store.load_project() else {
+        let Ok(editor) = crate::project_file::load_project_editor(&store) else {
             continue;
         };
         let proj = editor.project();

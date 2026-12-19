@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::store::Store;
+use crate::store::{Store, transact_editor};
 use crate::test_support::{FakeEnv, Fixture};
 use vidcut_commands::Envelope;
 use vidcut_project::model::{Project, Settings};
@@ -18,9 +18,10 @@ fn store(dir: &Path) -> Store {
 
 fn run(store: &Store, method: &str, params: Value) -> Value {
     let e = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
-    let r = store
-        .transact(|ed| ed.apply(e, &FakeEnv::default().settings(), None, 0, |_| Ok(())))
-        .unwrap_or_else(|e| panic!("{method}: {e}"));
+    let r = transact_editor(store, |ed| {
+        ed.apply(e, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
+    })
+    .unwrap_or_else(|e| panic!("{method}: {e}"));
     r.result_public_json()
 }
 
@@ -65,7 +66,7 @@ fn restoring_a_branch_brings_its_steps_back() {
     bins(&s, &["d"]);
     let id = history(&s)["branches"][0]["id"].clone();
     run(&s, "history.restore", json!({ "branch": id }));
-    assert_eq!(s.load().unwrap().project().bins, ["a", "b", "c"]);
+    assert_eq!(s.load().unwrap().project.bins, ["a", "b", "c"]);
 }
 
 #[test]
@@ -106,9 +107,9 @@ fn a_name_is_not_a_project_change() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(dir.path());
     bins(&s, &["a"]);
-    let rev = s.load().unwrap().project().rev;
+    let rev = s.load().unwrap().project.rev;
     run(&s, "history.mark", json!({ "name": "First" }));
-    assert_eq!(s.load().unwrap().project().rev, rev);
+    assert_eq!(s.load().unwrap().project.rev, rev);
 }
 
 #[test]
@@ -131,7 +132,7 @@ fn restoring_a_version_inside_another_brings_both_back() {
     run(&s, "history.undo", json!({ "steps": 2 }));
     bins(&s, &["e"]);
     run(&s, "history.restore", json!({ "branch": 3 }));
-    assert_eq!(s.load().unwrap().project().bins, ["a", "b", "c"]);
+    assert_eq!(s.load().unwrap().project.bins, ["a", "b", "c"]);
 }
 
 #[test]

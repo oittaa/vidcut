@@ -8,6 +8,7 @@ pub mod live;
 pub(crate) mod look;
 pub(crate) mod looks;
 pub mod preferences;
+pub mod project_file;
 pub(crate) mod queue;
 pub(crate) mod registers;
 pub(crate) mod render_caches;

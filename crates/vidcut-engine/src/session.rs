@@ -164,7 +164,7 @@ pub(crate) fn run_with(
     };
     let read = || -> Result<(Store, Editor)> {
         let store = open()?;
-        let editor = store.load_project()?;
+        let editor = crate::project_file::load_project_editor(&store)?;
         envelope.check_rev(editor.project().rev)?;
         Ok((store, editor))
     };
@@ -560,8 +560,9 @@ pub(crate) fn run_with(
                 *ripple,
             )?;
             let settings = env.settings_for(&next.request);
-            let mut resp = store
-                .transact(|editor| crate::env::apply_sync(editor, next, &settings, &env, None))?;
+            let mut resp = crate::project_file::transact(&store, |editor| {
+                crate::env::apply_sync(editor, next, &settings, &env, None)
+            })?;
             resp.result = vidcut_commands::Answer::Project(
                 vidcut_commands::ProjectAnswer::RegistersPaste(meta),
             );
@@ -799,7 +800,7 @@ pub(crate) fn run_with(
             let tracked = first.is_some();
             let note = tracked_first(&store, first, hooks)?;
             let editor = match tracked {
-                true => store.load_project()?,
+                true => crate::project_file::load_project_editor(&store)?,
                 false => editor,
             };
             let mut r = render(
@@ -861,7 +862,7 @@ pub(crate) fn run_with(
             } else {
                 crate::queue::refuse_existing(&files)?;
                 let settings = env.settings_for(&envelope.request);
-                store.transact(|editor| {
+                crate::project_file::transact(&store, |editor| {
                     crate::env::apply_sync(editor, envelope, &settings, &env, None)
                 })?
             }
@@ -879,7 +880,7 @@ pub(crate) fn run_with(
             let store = open()?;
             let env = AvEnv::for_project(store.path());
             let unpacked = if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
-                let copy = store.load_project()?;
+                let copy = crate::project_file::load_project_editor(&store)?;
                 let mut check = envelope.clone();
                 check.request.check_and_normalize()?;
                 check.check_rev(copy.project().rev)?;
@@ -929,7 +930,7 @@ fn render_queue(
     let tracked = first.is_some();
     let note = tracked_first(&store, first, hooks)?;
     if tracked {
-        editor = store.load_project()?;
+        editor = crate::project_file::load_project_editor(&store)?;
         plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
     }
     let mut rendered = Vec::new();
@@ -956,12 +957,11 @@ fn render_queue(
             status: status.clone(),
             rendered_clips,
         }));
-        rev = store
-            .transact(|editor| {
-                let settings = env.settings_for(&ended.request);
-                crate::env::apply_sync(editor, ended, &settings, &env, None)
-            })?
-            .rev;
+        rev = crate::project_file::transact(&store, |editor| {
+            let settings = env.settings_for(&ended.request);
+            crate::env::apply_sync(editor, ended, &settings, &env, None)
+        })?
+        .rev;
         rendered.push(RenderedJob {
             job: picked.job,
             status,
@@ -1110,14 +1110,15 @@ fn run_calc(
         ) | Request::Export(ExportCommand::RenderEnded { .. })
     ) {
         let settings = env.settings_for(&envelope.request);
-        return store
-            .transact(|editor| crate::env::apply_sync(editor, envelope, &settings, env, None));
+        return crate::project_file::transact(store, |editor| {
+            crate::env::apply_sync(editor, envelope, &settings, env, None)
+        });
     }
     let now_ms = vidcut_system::time::now_ms();
     let settings = env.settings_for(&envelope.request);
     let mut known = vidcut_edit::editor::KnownValues::default();
     let mut fetched_steps = std::collections::HashSet::new();
-    let editor = store.load_project()?;
+    let editor = crate::project_file::load_project_editor(store)?;
     let base_rev = editor.project().rev;
     loop {
         match editor.calculate(envelope.clone(), now_ms, &settings, &known, None)? {
@@ -1142,7 +1143,7 @@ fn run_calc(
                     }
                     return Ok(out.response);
                 }
-                return store.transact(|fresh| {
+                return crate::project_file::transact(store, |fresh| {
                     if fresh.project().rev == base_rev {
                         let effects = std::mem::take(&mut out.effects);
                         out.effects.pg = effects.pg;

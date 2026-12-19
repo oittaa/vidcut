@@ -5,24 +5,29 @@ use std::thread::JoinHandle;
 use rusqlite::Connection;
 
 use crate::history;
-use crate::store::{FileId, Store, Unsaved, open_conn, query_data_version, settle, sqlite_err};
+use crate::store::{
+    FileId, Loaded, Store, Unsaved, open_conn, query_data_version, settle, sqlite_err,
+};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::history::{Added, HistoryMeta, Moved};
-use vidcut_edit::editor::Editor;
 use vidcut_project::model::Project;
 use vidcut_system::threads::{Work, spawn};
 
-struct Edits {
-    no: u64,
-    project: Project,
-    moves: Vec<Moved>,
-    generation: u64,
+pub struct PendingSave {
+    pub project: Project,
+    pub moves: Vec<Moved>,
+    pub generation: u64,
 }
 
-struct Written {
-    moves: usize,
-    meta: HistoryMeta,
-    added: Vec<Added>,
+struct Edits {
+    no: u64,
+    pending: PendingSave,
+}
+
+pub struct Written {
+    pub moves: usize,
+    pub meta: HistoryMeta,
+    pub added: Vec<Added>,
 }
 
 pub struct Saved {
@@ -112,35 +117,33 @@ pub struct LiveFile {
     store: Arc<Store>,
     desk: Arc<Desk>,
     id: Option<FileId>,
-    opened: u64,
-    given: usize,
+    check: fn(&Path, &Project) -> Result<()>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl LiveFile {
     pub fn open(
         path: &Path,
-        opened: u64,
+        check: fn(&Path, &Project) -> Result<()>,
         saved: impl Fn() + Send + 'static,
-    ) -> Result<(Self, Editor)> {
+    ) -> Result<(Self, Loaded)> {
         let store = Arc::new(Store::open(path)?);
         let desk = Arc::new(Desk::default());
         let mut file = Self {
             store: store.clone(),
             desk: desk.clone(),
             id: None,
-            opened,
-            given: 0,
+            check,
             thread: None,
         };
-        let editor = file
+        let loaded = file
             .newer(&mut store.conn())?
             .ok_or_else(|| Error::internal("the project was already read"))?;
         let thread = spawn("vidcut-save", Work::Interactive, move || {
             while save(&store, &desk, &saved) {}
         });
         file.thread = Some(thread.map_err(|e| Error::internal(e.to_string()))?);
-        Ok((file, editor))
+        Ok((file, loaded))
     }
 
     pub fn store(&self) -> &Arc<Store> {
@@ -165,34 +168,31 @@ impl LiveFile {
         Saving(self.desk.clone())
     }
 
-    pub fn saved(&mut self, editor: &mut Editor) -> Vec<Saved> {
-        self.forget_written(editor);
-        std::mem::take(&mut self.desk.lock().saved)
+    pub fn saved(&mut self) -> (Vec<Written>, Vec<Saved>) {
+        let mut q = self.desk.lock();
+        (std::mem::take(&mut q.written), std::mem::take(&mut q.saved))
     }
 
-    fn forget_written(&mut self, editor: &mut Editor) {
-        for w in std::mem::take(&mut self.desk.lock().written) {
-            editor.saved(w.moves, &w.meta, w.added);
-            self.given -= w.moves;
-        }
+    fn take_written(&self) -> Vec<Written> {
+        std::mem::take(&mut self.desk.lock().written)
     }
 
-    fn pause(&mut self, editor: &mut Editor) -> Paused {
+    fn pause(&mut self) -> (Paused, Vec<Written>) {
         self.desk.wait(|q| q.committing).editing = true;
-        self.forget_written(editor);
-        Paused(self.desk.clone())
+        let written = self.take_written();
+        (Paused(self.desk.clone()), written)
     }
 
-    pub fn read<T>(&mut self, editor: &mut Editor, f: impl FnOnce(&mut Editor) -> T) -> T {
-        let _paused = self.pause(editor);
-        f(editor)
+    pub fn read<T>(&mut self, f: impl FnOnce(Vec<Written>) -> T) -> T {
+        let (_paused, written) = self.pause();
+        f(written)
     }
 
-    pub fn refresh(&mut self, editor: &mut Editor) -> Result<bool> {
+    pub fn refresh(&mut self) -> Result<(Vec<Written>, Option<Loaded>)> {
         {
             let mut q = self.desk.lock();
             if q.saving {
-                return Ok(false);
+                return Ok((Vec::new(), None));
             }
             q.look_again = true;
         }
@@ -200,17 +200,12 @@ impl LiveFile {
         let mut conn = match store.try_conn() {
             Ok(conn) => conn,
             Err(TryLockError::Poisoned(e)) => e.into_inner(),
-            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::WouldBlock) => return Ok((Vec::new(), None)),
         };
         self.desk.lock().look_again = false;
-        self.forget_written(editor);
-        Ok(match self.newer(&mut conn)? {
-            Some(newer) => {
-                *editor = newer;
-                true
-            }
-            None => false,
-        })
+        let written = self.take_written();
+        let newer = self.newer(&mut conn)?;
+        Ok((written, newer))
     }
 
     fn connect<'a>(&mut self, conn: &'a mut Option<Connection>) -> Result<&'a Connection> {
@@ -226,29 +221,29 @@ impl LiveFile {
         Ok(conn.as_ref().expect("connection opened"))
     }
 
-    fn newer(&mut self, conn: &mut Option<Connection>) -> Result<Option<Editor>> {
+    fn newer(&mut self, conn: &mut Option<Connection>) -> Result<Option<Loaded>> {
         let store = self.store.clone();
         let conn = self.connect(conn)?;
         store.read_in(conn, |conn| self.load_newer(conn))
     }
 
-    fn load_newer(&mut self, conn: &Connection) -> Result<Option<Editor>> {
+    fn load_newer(&mut self, conn: &Connection) -> Result<Option<Loaded>> {
         let version = query_data_version(conn, self.store.path())?;
         if self.desk.lock().version == Some(version) {
             return Ok(None);
         }
-        let (mut editor, in_file) = self.store.load_in(conn)?;
-        editor.opened_at(self.opened);
-        self.given = 0;
+        let loaded = self.store.load_in(conn)?;
+        (self.check)(self.store.path(), &loaded.project)?;
+        let in_file = (!loaded.meta.external_dirty).then(|| loaded.project.clone());
         let mut q = self.desk.lock();
         q.version = Some(version);
         q.in_file = in_file;
         q.left = Vec::new();
         q.failed = false;
-        Ok(Some(editor))
+        Ok(Some(loaded))
     }
 
-    fn lock<'a>(&mut self, store: &'a Store, editor: &mut Editor) -> Result<(Locked<'a>, bool)> {
+    fn lock<'a>(&mut self, store: &'a Store) -> Result<(Locked<'a>, Option<Loaded>)> {
         let mut locked = Locked {
             conn: store.conn(),
             keep: false,
@@ -256,30 +251,25 @@ impl LiveFile {
         let conn = self.connect(&mut locked.conn)?;
         begin(conn, store.path())?;
         let newer = self.load_newer(conn)?;
-        let refreshed = newer.is_some();
-        if let Some(newer) = newer {
-            *editor = newer;
-        }
-        Ok((locked, refreshed))
+        Ok((locked, newer))
     }
 
     pub fn edit<T>(
         &mut self,
-        editor: &mut Editor,
-        f: impl FnOnce(&mut Editor) -> Result<T>,
+        f: impl FnOnce(Vec<Written>, Option<Loaded>) -> (Result<T>, Option<PendingSave>),
     ) -> Result<Edited<T>> {
-        let _paused = self.pause(editor);
+        let (_paused, written) = self.pause();
         let store = self.store.clone();
-        let (mut locked, mut refreshed) = (None, false);
+        let (mut locked, mut newer) = (None, None);
         if !self.desk.lock().saving {
-            let (lock, newer) = self.lock(&store, editor)?;
-            (locked, refreshed) = (Some(lock), newer);
+            let (lock, loaded) = self.lock(&store)?;
+            (locked, newer) = (Some(lock), loaded);
         }
-        let was = editor.unsaved();
-        let result = f(editor);
-        let changed = editor.unsaved() != was;
-        if changed {
-            self.give(editor, locked.take());
+        let refreshed = newer.is_some();
+        let (result, pending) = f(written, newer);
+        let changed = pending.is_some();
+        if let Some(pending) = pending {
+            self.give(pending, locked.take());
         }
         Ok(Edited {
             result,
@@ -288,41 +278,39 @@ impl LiveFile {
         })
     }
 
-    fn give(&mut self, editor: &Editor, locked: Option<Locked<'_>>) {
+    fn give(&mut self, mut pending: PendingSave, locked: Option<Locked<'_>>) {
         if let Some(mut locked) = locked {
             locked.keep = true;
         }
-        let new = &editor.moved()[self.given..];
-        self.given = editor.moved().len();
         let mut q = self.desk.lock();
         let mut moves = std::mem::take(&mut q.left);
-        moves.extend(q.edits.take().into_iter().flat_map(|e| e.moves));
-        moves.extend_from_slice(new);
+        moves.extend(q.edits.take().into_iter().flat_map(|e| e.pending.moves));
+        moves.append(&mut pending.moves);
+        pending.moves = moves;
         q.asked += 1;
         q.saving = true;
         q.edits = Some(Edits {
             no: q.asked,
-            project: editor.project().clone(),
-            moves,
-            generation: editor.db_generation(),
+            pending,
         });
         self.desk.turn.notify_all();
     }
 
-    pub fn close(&mut self, editor: &mut Editor) -> Vec<Saved> {
+    pub fn close(&mut self, retry: impl FnOnce() -> PendingSave) -> (Vec<Written>, Vec<Saved>) {
         self.until_saved().wait();
-        let mut saved = self.saved(editor);
+        let (mut written, mut saved) = self.saved();
         let store = self.store.clone();
         if self.failed()
-            && let Ok((locked, false)) = self.lock(&store, editor)
+            && let Ok((locked, None)) = self.lock(&store)
         {
-            self.give(editor, Some(locked));
+            self.give(retry(), Some(locked));
             self.until_saved().wait();
-            saved.extend(self.saved(editor));
+            let (w, s) = self.saved();
+            written.extend(w);
+            saved.extend(s);
         }
-        editor.close_db();
         self.store.close();
-        saved
+        (written, saved)
     }
 }
 
@@ -379,7 +367,7 @@ fn save(store: &Store, desk: &Desk, saved: &impl Fn()) -> bool {
         Err(e) => {
             q.left = batch.moves;
             if let Some(next) = q.edits.take() {
-                q.left.extend(next.moves);
+                q.left.extend(next.pending.moves);
                 batch.no = next.no;
             }
             Err(e)
@@ -422,7 +410,7 @@ impl Batch {
         loop {
             self.no = edits.no;
             let from = self.moves.len();
-            self.moves.append(&mut edits.moves);
+            self.moves.append(&mut edits.pending.moves);
             if conn.is_autocommit() {
                 begin(conn, path)?;
                 if version != Some(query_data_version(conn, path)?) {
@@ -430,13 +418,13 @@ impl Batch {
                 }
             }
             let unsaved = Unsaved {
-                project: &edits.project,
+                project: &edits.pending.project,
                 moves: &self.moves[from..],
-                generation: edits.generation,
+                generation: edits.pending.generation,
             };
             let (meta, added) = store.write(conn, self.in_file.as_ref(), &unsaved)?;
             self.added.extend(added);
-            self.in_file = Some(edits.project);
+            self.in_file = Some(edits.pending.project);
             let mut q = desk.wait(|q| q.editing && q.edits.is_none());
             match q.edits.take() {
                 Some(next) => edits = next,
@@ -457,45 +445,75 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::store::{editor_from_loaded, load_editor, transact_editor};
     use crate::test_support::FakeEnv;
     use vidcut_commands::Envelope;
+    use vidcut_edit::editor::Editor;
     use vidcut_project::model::Settings;
 
     fn bin(name: &str) -> Envelope {
         Envelope::from_json(json!({"method": "bins.add", "params": {"path": name}})).unwrap()
     }
 
-    fn add(file: &mut LiveFile, editor: &mut Editor, name: &str) {
-        let edited = file.edit(editor, |e| {
-            e.apply(bin(name), &FakeEnv::default().settings(), None, 0, |_| {
+    fn apply_written(editor: &mut Editor, given: &mut usize, written: Vec<Written>) {
+        for w in written {
+            editor.saved(w.moves, &w.meta, w.added);
+            *given -= w.moves;
+        }
+    }
+
+    fn add(file: &mut LiveFile, editor: &mut Editor, given: &mut usize, name: &str) {
+        let edited = file.edit(|written, newer| {
+            apply_written(editor, given, written);
+            if let Some(loaded) = newer {
+                *editor = editor_from_loaded(loaded);
+                *given = 0;
+            }
+            let was = editor.unsaved();
+            let res = editor.apply(bin(name), &FakeEnv::default().settings(), None, 0, |_| {
                 Ok(())
-            })
+            });
+            let pending = (editor.unsaved() != was).then(|| {
+                let moves = editor.moved()[*given..].to_vec();
+                *given = editor.moved().len();
+                PendingSave {
+                    project: editor.project().clone(),
+                    moves,
+                    generation: editor.db_generation(),
+                }
+            });
+            (res, pending)
         });
         edited.unwrap().result.unwrap();
         file.until_saved().wait();
     }
 
-    fn with_an_edit_the_disk_refused(dir: &Path) -> (LiveFile, Editor) {
+    fn with_an_edit_the_disk_refused(dir: &Path) -> (LiveFile, Editor, usize) {
         let path = dir.join("p.vidcut");
         Store::create(&path, &Project::new(Settings::default())).unwrap();
-        let (mut file, mut editor) = LiveFile::open(&path, 1, || ()).unwrap();
+        let (mut file, loaded) =
+            LiveFile::open(&path, vidcut_edit::validate::check_loaded, || ()).unwrap();
+        let mut editor = editor_from_loaded(loaded);
+        let mut given = 0;
         let full = "CREATE TEMP TRIGGER full BEFORE INSERT ON meta \
                     BEGIN SELECT RAISE(ABORT, 'disk full'); END;";
         let run = |sql| file.store.conn().as_ref().unwrap().execute_batch(sql);
         run(full).unwrap();
-        add(&mut file, &mut editor, "a");
+        add(&mut file, &mut editor, &mut given, "a");
         let run = |sql| file.store.conn().as_ref().unwrap().execute_batch(sql);
         run("DROP TRIGGER full").unwrap();
-        assert!(file.saved(&mut editor)[0].result.is_err());
-        (file, editor)
+        let (written, saved) = file.saved();
+        apply_written(&mut editor, &mut given, written);
+        assert!(saved[0].result.is_err());
+        (file, editor, given)
     }
 
     #[test]
     fn the_next_edit_saves_an_edit_the_disk_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut file, mut editor) = with_an_edit_the_disk_refused(dir.path());
-        add(&mut file, &mut editor, "b");
-        let loaded = file.store.load().unwrap();
+        let (mut file, mut editor, mut given) = with_an_edit_the_disk_refused(dir.path());
+        add(&mut file, &mut editor, &mut given, "b");
+        let loaded = load_editor(&file.store).unwrap();
         assert_eq!(
             (loaded.project().bins.clone(), loaded.history_counts()),
             (vec!["a".to_string(), "b".into()], (2, 0))
@@ -505,9 +523,9 @@ mod tests {
     #[test]
     fn closing_keeps_what_another_program_saved_after_a_failed_save() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut file, mut editor) = with_an_edit_the_disk_refused(dir.path());
+        let (mut file, mut editor, mut given) = with_an_edit_the_disk_refused(dir.path());
         let other = Store::open(file.store.path()).unwrap();
-        (other.transact(|ed| {
+        transact_editor(&other, |ed| {
             ed.apply(
                 bin("b"),
                 &FakeEnv::default().settings(),
@@ -515,9 +533,19 @@ mod tests {
                 0,
                 |_| Ok(()),
             )
-        }))
+        })
         .unwrap();
-        file.close(&mut editor);
-        assert_eq!(other.load().unwrap().project().bins, ["b"]);
+        let (written, _) = file.close(|| {
+            let moves = editor.moved()[given..].to_vec();
+            given = editor.moved().len();
+            PendingSave {
+                project: editor.project().clone(),
+                moves,
+                generation: editor.db_generation(),
+            }
+        });
+        apply_written(&mut editor, &mut given, written);
+        editor.close_db();
+        assert_eq!(load_editor(&other).unwrap().project().bins, ["b"]);
     }
 }

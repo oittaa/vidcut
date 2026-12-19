@@ -163,6 +163,18 @@ impl<'k> Names<'k> {
     }
 }
 
+pub fn check_loaded(path: &Path, project: &Project) -> vidcut_base::error::Result<()> {
+    let problems = violations(project, &project.open_sheet());
+    if !problems.is_empty() {
+        return Err(vidcut_base::error::Error::invalid(format!(
+            "{} is inconsistent: {}",
+            path.display(),
+            problems.join("; ")
+        )));
+    }
+    Ok(())
+}
+
 pub fn violations(p: &Project, sheet_id: &SheetId) -> Vec<String> {
     let mut v = Vec::new();
     let known = whole(p, &mut v);
