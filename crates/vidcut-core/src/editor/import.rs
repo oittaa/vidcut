@@ -5,7 +5,7 @@ use vidcut_project::model::{
     ColorGroupId, MarkerId, MediaId, SheetId, Timed, TimelineId, TransitionId,
 };
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ImportMode, OneOrMany};
@@ -1261,7 +1261,7 @@ pub(super) fn import_timeline(
     sheet_id: &SheetId,
     import: &Import,
     env: &dyn Env,
-) -> Result<Value> {
+) -> Result<vidcut_commands::TimelineImportAnswer> {
     let Import {
         path,
         doc,
@@ -1345,16 +1345,21 @@ pub(super) fn import_timeline(
             b.files,
             b.folder.display()
         ));
-        return Ok(json!({
-            "name": name,
-            "fps": t.fps,
-            "clips": [],
-            "media": [],
-            "markers": [],
-            "clips_in_file": t.clips.len(),
-            "bundle": b,
-            "warnings": warnings,
-        }));
+        return Ok(vidcut_commands::TimelineImportAnswer {
+            name,
+            fps: t.fps,
+            clips: Vec::new(),
+            media: Vec::new(),
+            markers: Vec::new(),
+            clips_in_file: Some(t.clips.len()),
+            warnings,
+            bundle: bundle.map(|b| vidcut_commands::UnpackedBundleAnswer {
+                folder: b.folder,
+                files: b.files,
+                bytes: b.bytes,
+                unpacked: b.unpacked,
+            }),
+        });
     }
 
     let mut dirs = search.to_vec();
@@ -1396,14 +1401,16 @@ pub(super) fn import_timeline(
     warnings.extend(not_found(p, &media, env));
     if mode == ImportMode::Media {
         compound_media(p, sheet_id, &t, env, at, &mut media)?;
-        return Ok(json!({
-            "name": name,
-            "fps": p.fps(),
-            "clips": [],
-            "media": media,
-            "markers": [],
-            "warnings": warnings,
-        }));
+        return Ok(vidcut_commands::TimelineImportAnswer {
+            name,
+            fps: p.fps(),
+            clips: Vec::new(),
+            media,
+            markers: Vec::new(),
+            clips_in_file: None,
+            warnings,
+            bundle: None,
+        });
     }
 
     let kept = p.timelines.is_empty() && p.compound_path.is_empty() && mode != ImportMode::New;
@@ -1523,18 +1530,21 @@ pub(super) fn import_timeline(
     let adopted = ops::nested::adopted(p, timeline_bin);
     joined.nested(p, &adopted);
     warnings.extend(joined.notes());
-    let mut result = json!({
-        "name": name,
-        "fps": p.fps(),
-        "clips": clips,
-        "media": media,
-        "markers": markers,
-        "warnings": warnings,
-    });
-    if let Some(b) = bundle {
-        result["bundle"] = json!(b);
-    }
-    Ok(result)
+    Ok(vidcut_commands::TimelineImportAnswer {
+        name,
+        fps: p.fps(),
+        clips,
+        media,
+        markers,
+        clips_in_file: None,
+        warnings,
+        bundle: bundle.map(|b| vidcut_commands::UnpackedBundleAnswer {
+            folder: b.folder,
+            files: b.files,
+            bytes: b.bytes,
+            unpacked: b.unpacked,
+        }),
+    })
 }
 
 pub(super) fn compounds_among(p: &Project, sheet_id: &SheetId, ids: &[ClipId]) -> Vec<ClipId> {
@@ -1823,8 +1833,7 @@ pub fn project_from_otio(
     if let Some(d) = format.drop_frame {
         set_drop_frame(&mut p, d)?;
     }
-    let mut warnings: Vec<String> =
-        serde_json::from_value(result["warnings"].clone()).unwrap_or_default();
+    let mut warnings = result.warnings;
     let opened = p.open_sheet();
     let dropped = vidcut_project::transitions::prune(&mut p, &opened);
     if dropped > 0 {

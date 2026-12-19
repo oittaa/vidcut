@@ -3,7 +3,7 @@ use vidcut_project::model::SheetId;
 use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{EditCommand, ProjectCommand, Request, TimelineCommand};
+use vidcut_commands::{EditCommand, ProjectCommand, Request};
 use vidcut_edit::ops::{self};
 use vidcut_project::model::Project;
 
@@ -57,34 +57,6 @@ pub(super) fn try_edit(
                     "frames": removed.iter().map(|(s, e)| e - s).sum::<i64>(),
                 })
             }
-            Request::Timeline(TimelineCommand::TimelineImport(
-                vidcut_commands::TimelineImport {
-                    path,
-                    otio,
-                    mode,
-                    bin,
-                    name,
-                    search,
-                    unpack,
-                    flatten,
-                },
-            )) => import_timeline(
-                p,
-                sheet_id,
-                &Import {
-                    path: path.as_deref(),
-                    doc: otio.as_ref(),
-                    mode: *mode,
-                    bin: bin.as_deref().unwrap_or_default(),
-                    name: name.as_deref(),
-                    search,
-                    unpack: unpack.as_deref(),
-                    write: !dry_run,
-                    flatten: *flatten,
-                    adopt_rate: true,
-                },
-                env,
-            )?,
             Request::Edit(EditCommand::EditCompound(vidcut_commands::EditCompound {
                 clips,
                 name,

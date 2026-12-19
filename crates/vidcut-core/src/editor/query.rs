@@ -1,21 +1,18 @@
 use std::borrow::Cow;
-use vidcut_project::model::{SheetId, Timed};
+use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    Answer, ColorCommand, EditCommand, PictureCommand, ProjectCommand, Request, TimelineCommand,
-    TrackNames, WindowCommand,
+    Answer, ColorCommand, EditCommand, PictureCommand, ProjectCommand, Request, TrackNames,
+    WindowCommand,
 };
 use vidcut_edit::ops::{self};
-use vidcut_interop::otio;
-use vidcut_project::analysis;
-use vidcut_project::model::{Clip, Clips, Marks, Media, Project, SubtitleTrack, TrackKind};
-use vidcut_project::time::{RangeSpec, now_ms};
+use vidcut_project::model::{Clip, Project, SubtitleTrack, TrackKind};
+use vidcut_project::time::RangeSpec;
 
 use super::resolve::*;
-use super::speech::*;
 use super::*;
 use vidcut_project::lookup;
 
@@ -101,6 +98,9 @@ pub(crate) fn query(
     if let Some(res) = super::media_cmd::try_query(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Media(a), n));
     }
+    if let Some(res) = super::timeline::try_query(p, sheet_id, request, env, playhead, dry_run) {
+        return res.map(|(a, n)| (Answer::Timeline(a), n));
+    }
     let tc = |f: i64| p.timecode(f);
     let value = (|| -> Result<Value> {
         Ok(match request {
@@ -125,73 +125,9 @@ pub(crate) fn query(
                 "groups": p.groups.len(),
                 "tape_marks": p.tape_marks,
             }),
-            Request::Timeline(TimelineCommand::MulticamLayout {
-                media,
-                sync,
-                full_extents,
-                group,
-            }) => {
-                json!(vidcut_edit::multicam::layout(
-                    p,
-                    env,
-                    &media.to_vec(),
-                    *sync,
-                    *full_extents,
-                    match group {
-                        true => vidcut_project::analysis::Listen::EveryChannel,
-                        false => vidcut_project::analysis::Listen::FirstChannel,
-                    }
-                )?)
-            }
-            Request::Timeline(TimelineCommand::MulticamList {}) => {
-                json!(
-                    p.groups
-                        .iter()
-                        .map(|g| vidcut_edit::multicam::group_json(p, g))
-                        .collect::<Vec<_>>()
-                )
-            }
-            Request::Timeline(TimelineCommand::MulticamRows { bin, at }) => {
-                let at = match at {
-                    Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
-                    None => playhead,
-                };
-                json!(vidcut_edit::multicam::sync_rows(
-                    p,
-                    sheet_id,
-                    bin.as_deref().unwrap_or_default(),
-                    need(at, "at")?
-                )?)
-            }
             Request::Project(ProjectCommand::Probe { path }) => {
                 let probed = env.probe(path)?;
                 json!({ "path": probed.path, "size": probed.size, "info": probed.info })
-            }
-            Request::Timeline(TimelineCommand::TimelineGet { range }) => {
-                let (a, b) = match range {
-                    Some(r) => ctx(p, sheet_id, playhead).range(r)?,
-                    None => (0, p.end(sheet_id)),
-                };
-                timeline_json(p, sheet_id, a, b)
-            }
-            Request::Timeline(TimelineCommand::TimelineAt { at }) => {
-                let at = resolve(p, sheet_id, at, playhead)?;
-                let items: Vec<Value> = p
-                    .tracks(sheet_id)
-                    .iter()
-                    .flat_map(|t| t.rows().map(move |row| (t, row)))
-                    .filter_map(|(t, row)| Some((t, row.under(at)?)))
-                    .map(|(t, c)| {
-                        let mut v = clip_json(p, sheet_id, c, p.clip_media(&c), &t.place());
-                        v["source_frame"] = json!(c.source_at(at));
-                        if lookup::motion::takes(&c) {
-                            let clock = vidcut_project::pace::FileClock::of(p, &c);
-                            v["file_frame"] = json!(clock.frame(c.content_at(at)));
-                        }
-                        v
-                    })
-                    .collect();
-                json!({ "at": at, "at_tc": tc(at), "clips": items })
             }
             Request::Picture(PictureCommand::KeyframesList { clips }) => {
                 let ids = clips
@@ -207,80 +143,6 @@ pub(crate) fn query(
                 out["clip"] = json!(id);
                 out
             }
-            Request::Timeline(TimelineCommand::TimelineEditPoints {}) => {
-                let points = p
-                    .tracks(sheet_id)
-                    .by_slot(vidcut_project::model::TrackSlot::MAIN)
-                    .map(|t| t.edit_points())
-                    .unwrap_or_default();
-                json!(
-                    points
-                        .iter()
-                        .map(|&f| json!({ "frame": f, "tc": tc(f) }))
-                        .collect::<Vec<_>>()
-                )
-            }
-            Request::Timeline(TimelineCommand::TrackList {}) => json!(
-            p.tracks(sheet_id)
-                .iter()
-                .map(|t| {
-                    let mut v = json!({
-                        "id": t.place(), "kind": t.kind, "clips": t.clip_count(),
-                        "locked": t.locked, "muted": t.muted, "solo": t.solo,
-                        "volume_db": t.volume_db, "sync_lock": t.sync_lock,
-                        "auto_select": t.auto_select,
-                    });
-                    if let Some(c) = &t.color {
-                        v["color"] = json!(c);
-                    }
-                    if t.position_lock {
-                        v["position_lock"] = json!(true);
-                    }
-                    if t.kind == vidcut_project::model::TrackKind::Video {
-                        v["video_enabled"] = json!(t.video_enabled);
-                        v["render_cache"] = json!(t.render_cache);
-                    } else {
-                        v["solo_safe"] = json!(t.solo_safe);
-                        v["format"] = json!(t.format);
-                        v["pan"] = json!(t.pan);
-                        v["pan_on"] = json!(t.pan_on);
-                        v["inserts"] = json!(t.inserts);
-                        v["effects_in"] = json!(t.effects_in);
-                        v["effects_order"] = json!(t.effects_order);
-                        v["trim_db"] = json!(t.trim_db);
-                        v["polarity"] = json!(t.polarity);
-                        v["automation_armed"] = json!(t.automation_armed);
-                        v["monitor"] = json!(t.monitor);
-                        v["adc"] = json!(t.adc);
-                        v["adc_latency"] = json!(lookup::tracks::track_latency_samples(
-                            t.head,
-                            p.flat_settings().sample_rate
-                        ));
-                        if p.compound_path.is_empty() {
-                            v["outputs"] = json!(t.outputs);
-                            v["sends"] = json!(t.sends);
-                            v["vca"] = json!(t.vca);
-                            v["heard_db"] = json!(p.fader_db(t));
-                        }
-                    }
-                    if let Some(n) = &t.name {
-                        v["name"] = json!(n);
-                    }
-                    if let Some(d) = &t.duck {
-                        v["duck"] = d.shown(p.tracks(sheet_id));
-                    }
-                    v
-                })
-                .chain(p.subtitles(sheet_id).iter().enumerate().map(|(at, t)| {
-                    json!({
-                        "id": SubtitleTrack::place(at), "kind": "subtitle", "cues": t.cues.len(),
-                        "locked": t.locked, "shown": t.shown, "name": t.display_name(at),
-                        "language": t.language,
-                    })
-                }))
-                .collect::<Vec<_>>()
-        ),
-            Request::Timeline(TimelineCommand::TimelineList {}) => ops::timelines::list(p),
             Request::Color(ColorCommand::GradeCopy { target, node }) => match node {
                 Some(n) => {
                     let of = target_of(p, sheet_id, target, playhead)?;
@@ -384,217 +246,6 @@ pub(crate) fn query(
                 };
                 own_pictures(p, sheet_id, track.as_ref(), range.as_ref(), playhead, made)?
             }
-            Request::Timeline(TimelineCommand::TimelineIndex(vidcut_commands::TimelineIndex {
-                filter,
-                tracks,
-                out,
-                columns,
-                layout,
-                overwrite,
-            })) => {
-                let track_ids: Vec<vidcut_project::model::TrackId> = tracks
-                    .iter()
-                    .map(|t| resolve_track(p, sheet_id, t))
-                    .collect::<Result<_>>()?;
-                ops::index::check(p, sheet_id, filter, &track_ids)?;
-                if layout.is_some() && !columns.is_empty() {
-                    return Err(Error::usage("give columns or layout, not both"));
-                }
-                let layout_cols = match layout {
-                    Some(name) => Some(
-                        env.index_layout(name)
-                            .ok_or_else(|| Error::not_found(format!("no column layout {name:?}")))?
-                            .columns,
-                    ),
-                    None => None,
-                };
-                let rows = ops::index::rows(p, sheet_id, filter, &track_ids, &|m| env.present(m));
-                if let Some(out) = out {
-                    let sep = ops::index::separator(out)?;
-                    if !overwrite && env.exists(out) {
-                        return Err(Error::invalid(format!(
-                            "{} exists; pass overwrite to replace it",
-                            out.display()
-                        )));
-                    }
-                    let columns = match (layout_cols, columns.is_empty()) {
-                        (Some(cols), _) => cols,
-                        (None, true) => vidcut_settings::preferences::IndexColumn::ALL.to_vec(),
-                        (None, false) => columns.clone(),
-                    };
-                    if !dry_run {
-                        env.write_file(out, ops::index::text(&rows, &columns, sep).as_bytes())?;
-                    }
-                }
-                json!({ "rows": rows })
-            }
-            Request::Timeline(TimelineCommand::MarkersList {
-                media: Some(_),
-                clip: Some(_),
-                ..
-            }) => return Err(Error::usage("give media or clip, not both")),
-            Request::Timeline(TimelineCommand::MarkersList {
-                media: None,
-                clip: None,
-                all: true,
-                color,
-            }) => {
-                if let Some(c) = color {
-                    lookup::check_marker_color(c)?;
-                }
-                json!(lookup::index::marker_rows(
-                    p,
-                    sheet_id,
-                    color.as_deref(),
-                    true
-                ))
-            }
-            Request::Timeline(TimelineCommand::MarkersList {
-                media: None,
-                clip: Some(clip_id),
-                color,
-                ..
-            }) => {
-                if let Some(c) = color {
-                    lookup::check_marker_color(c)?;
-                }
-                let c = p
-                    .tracks(sheet_id)
-                    .iter()
-                    .flat_map(|t| t.every_clip())
-                    .find(|c| c.id == *clip_id)
-                    .ok_or_else(|| Error::not_found(format!("no clip {clip_id}")))?;
-                let rows: Vec<Value> = lookup::clip_markers::placed(p, c)
-                    .filter(|(k, _)| color.as_deref().is_none_or(|want| k.color == want))
-                    .map(|(k, on)| {
-                        let mut v = serde_json::to_value(k).unwrap_or_default();
-                        v["at_tc"] = json!(tc(on.start));
-                        v["timeline_at"] = json!(on.start);
-                        v["timeline_duration"] = json!(on.end - on.start);
-                        v
-                    })
-                    .collect();
-                json!(rows)
-            }
-            Request::Timeline(TimelineCommand::MarkersList {
-                media: None,
-                clip: None,
-                all: false,
-                color,
-            }) => {
-                if let Some(c) = color {
-                    lookup::check_marker_color(c)?;
-                }
-                json!(
-                    p.markers(sheet_id)
-                        .iter()
-                        .filter(|k| color.as_deref().is_none_or(|want| k.color == want))
-                        .map(|k| {
-                            let mut v = serde_json::to_value(k).unwrap_or_default();
-                            v["at_tc"] = json!(tc(k.at));
-                            v
-                        })
-                        .collect::<Vec<_>>()
-                )
-            }
-            Request::Timeline(TimelineCommand::MarkersList {
-                media: Some(media),
-                clip: None,
-                color,
-                ..
-            }) => {
-                if let Some(c) = color {
-                    lookup::check_marker_color(c)?;
-                }
-                let m = pool_item(p, *media)?;
-                json!(
-                    m.markers
-                        .iter()
-                        .filter(|k| color.as_deref().is_none_or(|want| k.color == want))
-                        .map(|k| {
-                            let mut v = serde_json::to_value(k).unwrap_or_default();
-                            v["at_tc"] = json!(p.clip_timecode(m, k.at));
-                            v
-                        })
-                        .collect::<Vec<_>>()
-                )
-            }
-            Request::Timeline(TimelineCommand::MarkersExport(vidcut_commands::MarkersExport {
-                out,
-                color,
-                clips,
-                overwrite,
-            })) => {
-                let ext = out
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(str::to_ascii_lowercase);
-                if ext.as_deref() != Some("pdf") {
-                    return Err(Error::usage(format!(
-                        "{}: the Markers Report goes to a .pdf file",
-                        out.display()
-                    )));
-                }
-                if let Some(c) = color {
-                    lookup::check_marker_color(c)?;
-                }
-                if !overwrite && env.exists(out) {
-                    return Err(Error::invalid(format!(
-                        "{} exists; pass overwrite to replace it",
-                        out.display()
-                    )));
-                }
-                let rows = lookup::index::marker_rows(p, sheet_id, color.as_deref(), *clips);
-                if !dry_run {
-                    let thumbs = env.marker_thumbs(p, sheet_id, &rows);
-                    let project_name = env.project_title().unwrap_or_else(|| "Untitled".into());
-                    let pdf = ops::markers_pdf::render(
-                        p,
-                        sheet_id,
-                        &project_name,
-                        &rows,
-                        &thumbs,
-                        now_ms(),
-                    );
-                    env.write_file(out, &pdf)?;
-                }
-                json!({ "out": out, "markers": rows.len() })
-            }
-            Request::Timeline(TimelineCommand::MarksGet { media }) => {
-                let mark = |f: Option<i64>| f.map(|f| json!({ "frame": f, "tc": tc(f) }));
-                let pairs = |marks: &Marks, at: &dyn Fn(Option<i64>) -> Option<Value>| {
-                    let mut v = json!({ "in": at(marks.mark_in), "out": at(marks.mark_out) });
-                    if let Some(a) = marks.audio {
-                        v["audio"] = json!({ "in": at(a.mark_in), "out": at(a.mark_out) });
-                    }
-                    v
-                };
-                let mut out = pairs(p.marks(sheet_id), &mark);
-                if let Some(media) = media {
-                    let m = pool_item(p, *media)?;
-                    let clip = |f: Option<i64>| {
-                        f.map(|f| json!({ "frame": f, "tc": p.clip_timecode(m, f) }))
-                    };
-                    out["source"] = pairs(&m.marks, &clip);
-                    out["preview"] = match lookup::implied::implied(p, sheet_id, m, &m.marks) {
-                        Some(i) => {
-                            let (name, at) = match i {
-                                lookup::implied::Implied::TimelineIn(f) => ("timeline_in", tc(f)),
-                                lookup::implied::Implied::TimelineOut(f) => ("timeline_out", tc(f)),
-                                lookup::implied::Implied::SourceIn(f) => {
-                                    ("source_in", p.clip_timecode(m, f))
-                                }
-                                lookup::implied::Implied::SourceOut(f) => {
-                                    ("source_out", p.clip_timecode(m, f))
-                                }
-                            };
-                            json!({ "mark": name, "frame": i.frame(), "tc": at })
-                        }
-                        None => Value::Null,
-                    };
-                }
-                out
-            }
             Request::Project(ProjectCommand::HistoryGet { .. }) => json!({
                 "undo": history.undo.iter().rev().collect::<Vec<_>>(),
                 "redo": history.redo.iter().rev().collect::<Vec<_>>(),
@@ -653,26 +304,6 @@ pub(crate) fn query(
                  (the CLI forwards to it automatically)",
                     live.method()
                 )));
-            }
-            Request::Timeline(TimelineCommand::TimelineBoring(
-                vidcut_commands::TimelineBoring { boring, jump },
-            )) => {
-                let (long, short) = analysis::boring(
-                    p,
-                    sheet_id,
-                    length(p, sheet_id, boring)?,
-                    length(p, sheet_id, jump)?,
-                );
-                let item = |c: Timed<&Clip>| {
-                    json!({
-                        "clip": c.id, "start": c.start, "duration": c.duration,
-                        "start_tc": tc(c.start), "duration_tc": p.length_timecode(c.duration),
-                    })
-                };
-                json!({
-                    "boring": long.into_iter().map(item).collect::<Vec<_>>(),
-                    "jump": short.into_iter().map(item).collect::<Vec<_>>(),
-                })
             }
             Request::Project(ProjectCommand::Schema { .. } | ProjectCommand::Doctor {})
             | Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
@@ -733,200 +364,4 @@ pub(super) fn measured_range(
         return Err(Error::invalid("nothing to measure: the range is empty"));
     }
     Ok((a, b))
-}
-
-pub(crate) fn clip_json(
-    p: &Project,
-    sheet_id: &SheetId,
-    c: Timed<&Clip>,
-    media: Option<&Media>,
-    track: &str,
-) -> Value {
-    let mut v = json!({
-        "type": "clip",
-        "id": c.id,
-        "track": track,
-        "media": c.media().map(|m| m.to_string()).unwrap_or_default(),
-        "name": p.clip_name(&c),
-        "start": c.start,
-        "end": c.end(),
-        "duration": c.duration,
-        "start_tc": p.timecode(c.start),
-        "end_tc": p.timecode(c.end()),
-        "source_in": c.source_in,
-        "source_out": vidcut_project::pace::split_source_pos(c.sound_at(c.end() as f64)).0,
-        "source_in_tc": p.length_timecode(c.source_in),
-        "enabled": c.enabled,
-    });
-    if let Some(link) = c.link {
-        v["link"] = json!(link);
-    }
-    if let Some(sync) = lookup::linked::offset(p, sheet_id, c) {
-        v["sync"] = json!(sync);
-    }
-    if let Some(color) = c.shown_color(media) {
-        v["color"] = json!(color);
-    }
-    if let Some(g) = c.generator() {
-        v["generator"] = vidcut_project::generators::shown(g);
-    }
-    if c.is_adjustment() {
-        v["adjustment"] = json!(true);
-    }
-    if let Some(t) = c.title() {
-        v["title"] = json!(t);
-    }
-    if let Some(k) = p.clip_played(&c) {
-        v["compound"] = json!(otio::compound_kind(k));
-    }
-    if let Some(n) = c.angle() {
-        v["angle"] = json!(n);
-    }
-    if let Some(speed) = &c.speed {
-        v["speed"] = speed
-            .scalar()
-            .map_or_else(|| json!(speed.label()), |x| json!(x));
-    }
-    if let Some(e) = &c.effects {
-        v["effects"] = json!(e.names());
-    }
-    if let Some(a) = &c.audio {
-        v["audio"] = json!({ "stream": a.stream, "gain_db": a.gain_db, "muted": a.muted });
-        if !a.channels.is_empty() {
-            v["audio"]["channels"] = json!(a.channels);
-        }
-        if let Some(e) = &a.effects {
-            v["audio"]["effects"] = json!(e.names());
-        }
-    }
-    let mut keyed: Vec<&str> = Vec::new();
-    if c.audio.as_ref().is_some_and(|a| a.is_keyed()) {
-        keyed.push("volume");
-    }
-    if c.audio.as_ref().is_some_and(|a| a.is_pan_keyed()) {
-        keyed.push("pan");
-    }
-    if let Some(picture) = &c.picture {
-        keyed.extend(picture.keyed_names());
-    }
-    if let Some(t) = c.title() {
-        keyed.extend(t.as_picture().keyed_names());
-        for name in t.upper_view().as_picture().keyed_names() {
-            if !keyed.contains(&name) {
-                keyed.push(name);
-            }
-        }
-    }
-    if !keyed.is_empty() {
-        v["keyframes"] = json!(keyed);
-    }
-    v
-}
-
-pub(super) fn timeline_json(p: &Project, sheet_id: &SheetId, a: i64, b: i64) -> Value {
-    let fps = p.fps();
-    let tracks: Vec<Value> = p
-        .tracks(sheet_id)
-        .iter()
-        .map(|t| {
-            let mut items = Vec::new();
-            let mut at = 0;
-            for c in &t.clips {
-                if c.start > at && c.start > a && at < b {
-                    let (gs, ge) = (at.max(a), c.start.min(b));
-                    items.push(json!({ "type": "gap", "start": gs, "end": ge, "duration": ge - gs,
-                        "start_tc": p.timecode(gs), "end_tc": p.timecode(ge) }));
-                }
-                if c.end() > a && c.start < b {
-                    items.push(clip_json(p, sheet_id, c, p.clip_media(&c), &t.place()));
-                }
-                at = c.end();
-            }
-            let mut v = json!({ "id": t.place(), "kind": t.kind, "locked": t.locked, "muted": t.muted });
-            v["items"] = Value::Array(items);
-            if !t.layers.is_empty() {
-                let shown = |c: &Timed<&Clip>| c.end() > a && c.start < b;
-                let layer = |row: Clips<'_>| -> Vec<Value> {
-                    (row.iter().filter(shown))
-                        .map(|c| clip_json(p, sheet_id, c, p.clip_media(&c), &t.place()))
-                        .collect()
-                };
-                v["layers"] = json!(t.over().map(layer).collect::<Vec<_>>());
-            }
-            if t.solo {
-                v["solo"] = json!(true);
-            }
-            if t.solo_safe {
-                v["solo_safe"] = json!(true);
-            }
-            if t.kind == vidcut_project::model::TrackKind::Audio && !t.format.is_stereo() {
-                v["format"] = json!(t.format);
-            }
-            if t.volume_db != 0.0 {
-                v["volume_db"] = json!(t.volume_db);
-            }
-            if t.pan != 0.0 {
-                v["pan"] = json!(t.pan);
-            }
-            if !t.pan_on {
-                v["pan_on"] = json!(false);
-            }
-            if !t.inserts.is_empty() {
-                v["inserts"] = json!(t.inserts);
-            }
-            if !t.effects_in {
-                v["effects_in"] = json!(false);
-            }
-            if t.kind == vidcut_project::model::TrackKind::Audio && !t.effects_order.is_default() {
-                v["effects_order"] = json!(t.effects_order);
-            }
-            if t.kind == vidcut_project::model::TrackKind::Audio && t.trim_db != 0.0 {
-                v["trim_db"] = json!(t.trim_db);
-            }
-            if t.kind == vidcut_project::model::TrackKind::Audio && t.polarity {
-                v["polarity"] = json!(true);
-            }
-            if t.automation_armed {
-                v["automation_armed"] = json!(true);
-            }
-            if t.kind == vidcut_project::model::TrackKind::Video && !t.video_enabled {
-                v["video_enabled"] = json!(false);
-            }
-            if let Some(n) = &t.name {
-                v["name"] = json!(n);
-            }
-            let transitions: Vec<Value> = t
-                .transitions
-                .iter()
-                .filter_map(|x| {
-                    let at = vidcut_project::transitions::place(p, t, x)?;
-                    (at >= a && at <= b).then(|| {
-                        json!({ "id": x.id, "name": vidcut_project::transitions::name(x), "at": at, "before": x.before,
-                            "after": x.after, "from": x.from, "to": x.to })
-                    })
-                })
-                .collect();
-            if !transitions.is_empty() {
-                v["transitions"] = Value::Array(transitions);
-            }
-            v
-        })
-        .collect();
-    let mut v = json!({
-        "fps": fps.to_string(),
-        "start": a,
-        "end": b,
-        "duration": p.end(sheet_id),
-        "duration_tc": p.timecode(p.end(sheet_id)),
-        "marks": p.marks(sheet_id),
-        "markers": p.markers(sheet_id),
-    });
-    v["tracks"] = Value::Array(tracks);
-    if !p.compound_path.is_empty() {
-        v["compound_path"] = json!(ops::compound::breadcrumbs(p));
-    }
-    if let Some(r) = p.offline_ref() {
-        v["offline_ref"] = json!(r);
-    }
-    v
 }

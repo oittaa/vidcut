@@ -2,8 +2,6 @@ use crate::bridge::{SyncSound, ask};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Key, Rect, RichText, Sense, Stroke, pos2, vec2,
 };
-use serde::Deserialize;
-use serde_json::Value;
 use vidcut_commands::{MulticamCreate, OneOrMany, Request, TimelineCommand, WindowCommand};
 use vidcut_project::model::{AngleSync, GroupClip, GroupRow, MediaId, Project, SyncGroupId};
 use vidcut_project::tape::visible;
@@ -127,16 +125,15 @@ impl SyncClips {
         self.at = self.at.min(self.frames(p));
     }
 
-    fn take_layout(&mut self, p: &Project, layout: &Value, lock: bool) -> Result<(), String> {
-        self.rows = serde_json::from_value(layout["rows"].clone()).map_err(|e| e.to_string())?;
+    fn take_layout(
+        &mut self,
+        p: &Project,
+        layout: &vidcut_commands::MulticamLayoutAnswer,
+        lock: bool,
+    ) {
+        self.rows = layout.rows.clone();
         if lock {
-            let unmatched: Vec<MediaId> = layout["unmatched"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|m| MediaId::deserialize(m).ok())
-                .collect();
-            lock_lined_up(&mut self.rows, &unmatched);
+            lock_lined_up(&mut self.rows, &layout.unmatched);
         }
         settle(p, &mut self.rows);
         let last = self.rows.len().saturating_sub(1);
@@ -146,7 +143,6 @@ impl SyncClips {
         self.clip = None;
         self.heard = None;
         self.at = self.at.min(self.frames(p));
-        Ok(())
     }
 
     fn pick_row(&mut self, i: usize) {
@@ -411,22 +407,20 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let lock = what == Waiting::AutoSync;
-        if let Err(message) = self
-            .pool
-            .sync_clips
-            .take_layout(&p, answer.result.as_json(), lock)
-        {
-            self.say(message);
+        let vidcut_commands::Answer::Timeline(vidcut_commands::TimelineAnswer::MulticamLayout(
+            layout,
+        )) = &answer.result
+        else {
+            self.say("unexpected layout answer");
             return;
-        }
+        };
+        let lock = what == Waiting::AutoSync;
+        self.pool.sync_clips.take_layout(&p, layout, lock);
         if lock {
-            self.pool.sync_clips.failed = answer.result.as_json()["unmatched"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|m| MediaId::deserialize(m).ok())
-                .map(|m| self.media_name(m))
+            self.pool.sync_clips.failed = layout
+                .unmatched
+                .iter()
+                .map(|&m| self.media_name(m))
                 .collect();
         }
     }

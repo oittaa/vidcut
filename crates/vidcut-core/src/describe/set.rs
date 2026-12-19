@@ -1137,42 +1137,42 @@ pub(super) fn picture_set(
     s.f.text()
 }
 
-pub(super) struct TrackSet<'a> {
-    pub(super) track: &'a AnyTrackRef,
-    pub(super) locked: Option<bool>,
-    pub(super) position_lock: Option<bool>,
-    pub(super) sync_lock: Option<bool>,
-    pub(super) auto_select: Option<bool>,
-    pub(super) color: Option<&'a str>,
-    pub(super) muted: Option<bool>,
-    pub(super) solo: Option<bool>,
-    pub(super) solo_safe: Option<bool>,
-    pub(super) volume_db: Option<f64>,
-    pub(super) voice_isolation: Option<f64>,
-    pub(super) voice_isolation_on: Option<bool>,
-    pub(super) video_enabled: Option<bool>,
-    pub(super) dialogue_leveler: &'a Option<Option<vidcut_project::sound_sets::DialogueLevelerSet>>,
-    pub(super) dynamics: &'a Option<Option<Box<TrackDynamicsSet>>>,
-    pub(super) equalizer: &'a Option<Option<vidcut_project::sound_sets::TrackEqualizerSet>>,
-    pub(super) pan: Option<f64>,
-    pub(super) pan_on: Option<bool>,
-    pub(super) format: Option<TrackFormat>,
-    pub(super) outputs: Option<&'a [BusId]>,
-    pub(super) effects_in: Option<bool>,
-    pub(super) effects_order: Option<EffectsOrder>,
-    pub(super) trim_db: Option<f64>,
-    pub(super) polarity: Option<bool>,
-    pub(super) inserts: Option<&'a [Insert]>,
-    pub(super) automation_armed: Option<bool>,
-    pub(super) monitor: Option<bool>,
-    pub(super) adc: Option<bool>,
-    pub(super) shown: Option<bool>,
-    pub(super) destination: Option<bool>,
-    pub(super) duck: &'a Option<Option<DuckSet>>,
-    pub(super) name: Option<&'a str>,
-    pub(super) language: Option<&'a str>,
-    pub(super) style: Option<&'a SubtitleStyle>,
-    pub(super) look: Option<&'a str>,
+pub(crate) struct TrackSet<'a> {
+    pub(crate) track: &'a AnyTrackRef,
+    pub(crate) locked: Option<bool>,
+    pub(crate) position_lock: Option<bool>,
+    pub(crate) sync_lock: Option<bool>,
+    pub(crate) auto_select: Option<bool>,
+    pub(crate) color: Option<&'a str>,
+    pub(crate) muted: Option<bool>,
+    pub(crate) solo: Option<bool>,
+    pub(crate) solo_safe: Option<bool>,
+    pub(crate) volume_db: Option<f64>,
+    pub(crate) voice_isolation: Option<f64>,
+    pub(crate) voice_isolation_on: Option<bool>,
+    pub(crate) video_enabled: Option<bool>,
+    pub(crate) dialogue_leveler: &'a Option<Option<vidcut_project::sound_sets::DialogueLevelerSet>>,
+    pub(crate) dynamics: &'a Option<Option<Box<TrackDynamicsSet>>>,
+    pub(crate) equalizer: &'a Option<Option<vidcut_project::sound_sets::TrackEqualizerSet>>,
+    pub(crate) pan: Option<f64>,
+    pub(crate) pan_on: Option<bool>,
+    pub(crate) format: Option<TrackFormat>,
+    pub(crate) outputs: Option<&'a [BusId]>,
+    pub(crate) effects_in: Option<bool>,
+    pub(crate) effects_order: Option<EffectsOrder>,
+    pub(crate) trim_db: Option<f64>,
+    pub(crate) polarity: Option<bool>,
+    pub(crate) inserts: Option<&'a [Insert]>,
+    pub(crate) automation_armed: Option<bool>,
+    pub(crate) monitor: Option<bool>,
+    pub(crate) adc: Option<bool>,
+    pub(crate) shown: Option<bool>,
+    pub(crate) destination: Option<bool>,
+    pub(crate) duck: &'a Option<Option<DuckSet>>,
+    pub(crate) name: Option<&'a str>,
+    pub(crate) language: Option<&'a str>,
+    pub(crate) style: Option<&'a SubtitleStyle>,
+    pub(crate) look: Option<&'a str>,
 }
 
 enum OldTrack<'a> {
@@ -1196,7 +1196,7 @@ impl<'a> OldTrack<'a> {
     }
 }
 
-pub(super) fn track_set(w: &Words<'_>, sheet_id: &SheetId, p: TrackSet<'_>) -> String {
+pub(crate) fn track_set(w: &Words<'_>, sheet_id: &SheetId, p: TrackSet<'_>) -> String {
     let old = w.project.and_then(|pr| match p.track {
         AnyTrackRef::Id(vidcut_project::model::AnyTrackId::Track(id)) => pr
             .tracks(sheet_id)
@@ -1725,16 +1725,16 @@ pub(crate) fn speaker_set(
     s.f.text()
 }
 
-pub(super) struct MarkerSet<'a> {
-    pub(super) marker: MarkerId,
-    pub(super) name: Option<&'a str>,
-    pub(super) color: Option<&'a str>,
-    pub(super) note: Option<&'a str>,
-    pub(super) keywords: Option<&'a [String]>,
-    pub(super) duration: Option<&'a TimeSpec>,
+pub(crate) struct MarkerSet<'a> {
+    pub(crate) marker: MarkerId,
+    pub(crate) name: Option<&'a str>,
+    pub(crate) color: Option<&'a str>,
+    pub(crate) note: Option<&'a str>,
+    pub(crate) keywords: Option<&'a [String]>,
+    pub(crate) duration: Option<&'a TimeSpec>,
 }
 
-pub(super) fn marker_set(w: &Words<'_>, sheet_id: &SheetId, p: MarkerSet<'_>) -> String {
+pub(crate) fn marker_set(w: &Words<'_>, sheet_id: &SheetId, p: MarkerSet<'_>) -> String {
     let found = w.project.and_then(|pr| {
         pr.markers(sheet_id)
             .iter()

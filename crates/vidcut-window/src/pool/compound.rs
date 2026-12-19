@@ -225,9 +225,12 @@ impl Workspace {
         self.pool.multicam_ask = None;
         match result {
             Ok(answer) => {
-                let any = answer.result.as_json()["unmatched"]
-                    .as_array()
-                    .is_some_and(|list| list.iter().any(|v| v.as_str().is_some()));
+                let any = matches!(
+                    &answer.result,
+                    vidcut_commands::Answer::Timeline(
+                        vidcut_commands::TimelineAnswer::MulticamClip(clip)
+                    ) if !clip.unmatched.is_empty()
+                );
                 if any {
                     self.pool.multicam_sync_failed = true;
                 }

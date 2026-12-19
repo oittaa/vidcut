@@ -120,7 +120,7 @@ fn record_start(p: &Project, m: &Media, sync: AngleSync, part: &Range<i64>) -> i
     part.start - mark
 }
 
-fn start_timecode(p: &Project, start: i64) -> String {
+pub fn start_timecode(p: &Project, start: i64) -> String {
     let (fps, drop) = (p.settings.fps, p.settings.counts_drop_frame());
     format_timecode(start, fps, 0, drop)
 }

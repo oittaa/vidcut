@@ -9,11 +9,13 @@ pub mod export;
 pub mod media;
 pub mod sound;
 pub mod subtitles;
+pub mod timeline;
 
 pub use export::*;
 pub use media::*;
 pub use sound::*;
 pub use subtitles::*;
+pub use timeline::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackNames {
@@ -53,6 +55,7 @@ pub enum Answer {
     Media(MediaAnswer),
     Sound(SoundAnswer),
     Subtitles(SubtitlesAnswer),
+    Timeline(TimelineAnswer),
     Json(Value),
 }
 
@@ -69,6 +72,7 @@ impl Answer {
             || matches!(self, Self::Media(m) if m.is_null())
             || matches!(self, Self::Sound(s) if s.is_null())
             || matches!(self, Self::Subtitles(s) if s.is_null())
+            || matches!(self, Self::Timeline(t) if t.is_null())
     }
 
     pub fn as_json(&self) -> &Value {
@@ -99,6 +103,7 @@ impl Answer {
             Self::Media(m) => m.to_public_json(names),
             Self::Sound(s) => s.to_public_json(names),
             Self::Subtitles(s) => s.to_public_json(names),
+            Self::Timeline(t) => t.to_public_json(names),
             Self::Json(v) => v.clone(),
         }
     }
@@ -109,6 +114,7 @@ impl Answer {
             Self::Media(m) => m.to_ipc_json(),
             Self::Sound(s) => s.to_ipc_json(),
             Self::Subtitles(s) => s.to_ipc_json(),
+            Self::Timeline(t) => t.to_ipc_json(),
             Self::Json(v) => v.clone(),
         }
     }
@@ -186,6 +192,17 @@ impl Answer {
         if let Some(res) = MediaAnswer::from_ipc_json(method, value.clone()) {
             return res.map(Self::Media);
         }
+        if method.starts_with("multicam.")
+            || method.starts_with("tape.marks.")
+            || method.starts_with("timeline.")
+            || method.starts_with("track.")
+            || method.starts_with("marks.")
+            || method.starts_with("index.layouts.")
+            || method.starts_with("markers.")
+            || method.starts_with("selection.")
+        {
+            return TimelineAnswer::from_ipc_json(method, value).map(Self::Timeline);
+        }
         Ok(Self::Json(value))
     }
 
@@ -193,6 +210,7 @@ impl Answer {
         match self {
             Self::Media(m) => m.warning_messages(),
             Self::Subtitles(s) => s.warning_messages(),
+            Self::Timeline(t) => t.warning_messages(),
             Self::Export(_) | Self::Sound(_) | Self::Json(_) => &[],
         }
     }

@@ -1656,14 +1656,24 @@ impl Live {
             }
             Request::Project(ProjectCommand::ProjectSet(_))
             | Request::Timeline(TimelineCommand::TimelineSet(_)) => {
-                let removed = |key: &str, one: &str| match v[key].as_u64().unwrap_or(0) {
+                let (dropped_clips, dropped_transitions) = match &r.result {
+                    vidcut_commands::Answer::Timeline(vidcut_commands::TimelineAnswer::Set(
+                        Some(retimed),
+                    )) => (retimed.dropped_clips, retimed.dropped_transitions),
+                    vidcut_commands::Answer::Timeline(_) => return,
+                    _ => (
+                        v["dropped_clips"].as_u64().unwrap_or(0) as usize,
+                        v["dropped_transitions"].as_u64().unwrap_or(0) as usize,
+                    ),
+                };
+                let removed = |n: usize, one: &str| match n {
                     0 => None,
                     1 => Some(format!("1 {one}")),
                     n => Some(format!("{n} {one}s")),
                 };
                 let gone: Vec<String> = [
-                    removed("dropped_clips", "clip"),
-                    removed("dropped_transitions", "transition"),
+                    removed(dropped_clips, "clip"),
+                    removed(dropped_transitions, "transition"),
                 ]
                 .into_iter()
                 .flatten()

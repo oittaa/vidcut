@@ -24,6 +24,30 @@ pub enum AnyTrackId {
     Subtitle(SubtitleTrackId),
 }
 
+impl Serialize for AnyTrackId {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Track(id) => id.serialize(s),
+            Self::Subtitle(id) => id.serialize(s),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AnyTrackId {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = Cow::<'de, str>::deserialize(d)?;
+        if let Some(id) = TrackId::parse_ref(&text) {
+            return Ok(Self::Track(id));
+        }
+        if let Some(id) = SubtitleTrackId::parse_ref(&text) {
+            return Ok(Self::Subtitle(id));
+        }
+        Err(serde::de::Error::custom(format!(
+            "invalid track id {text:?}"
+        )))
+    }
+}
+
 impl fmt::Display for AnyTrackId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

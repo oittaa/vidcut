@@ -1,5 +1,5 @@
 use crate::env::Handed;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -115,11 +115,58 @@ pub(super) fn to_make(
     }))
 }
 
-pub(super) fn selection_json(selection: &Selection, gui: Option<&GuiState>) -> Value {
-    let mut v = json!(selection);
-    v["edit"] = json!(gui.and_then(|s| s.edit.as_ref()));
-    v["edits"] = json!(gui.map_or(&[][..], |s| &s.edits));
-    v
+pub(super) fn track_places(
+    project: Option<&OpenProject>,
+    sheet_id: &SheetId,
+) -> Vec<(vidcut_project::model::TrackId, String)> {
+    let Some(open) = project else {
+        return Vec::new();
+    };
+    open.project()
+        .tracks(sheet_id)
+        .iter()
+        .map(|t| (t.id, t.place()))
+        .collect()
+}
+
+pub(super) fn selection_answer(
+    selection: &Selection,
+    gui: Option<&GuiState>,
+    tracks: &[(vidcut_project::model::TrackId, String)],
+) -> (
+    vidcut_commands::SelectionAnswer,
+    vidcut_commands::TrackNames,
+) {
+    let mut names = vidcut_commands::TrackNames::default();
+    let mut convert = |e: &vidcut_bridge::EditPoint| {
+        let &(id, ref place) = tracks.iter().find(|(_, p)| p == &e.track)?;
+        names.tracks.insert(id, place.clone());
+        Some(vidcut_commands::SelectedEdit {
+            at: e.at,
+            track: id,
+            side: e.side,
+        })
+    };
+    let edit = gui.and_then(|s| s.edit.as_ref()).and_then(&mut convert);
+    let edits = gui
+        .map_or(&[][..], |s| s.edits.as_slice())
+        .iter()
+        .filter_map(&mut convert)
+        .collect();
+    (
+        vidcut_commands::SelectionAnswer {
+            clips: selection.clips.iter().copied().collect(),
+            cues: selection.cues.iter().copied().collect(),
+            media: selection.media.clone(),
+            thumbnails: selection.thumbnails.clone(),
+            stills: selection.stills.clone(),
+            ranges: selection.ranges.clone(),
+            first: selection.first,
+            edit,
+            edits,
+        },
+        names,
+    )
 }
 
 pub(super) fn job_notes(tx: &Sender<Msg>, id: &str) -> vidcut_media::progress::Noting {
