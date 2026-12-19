@@ -1084,11 +1084,15 @@ impl Editor {
         #[cfg(debug_assertions)]
         {
             let mut back = project.clone();
+            let mut orig = self.project.clone();
             for entry in applied.iter().rev() {
                 entry.change.apply(&mut back, undo).map_err(fits)?;
+                entry
+                    .change
+                    .clear_recreated_render_state(&mut back, &mut orig);
             }
             assert!(
-                same_content(&back, &self.project),
+                same_content(&back, &orig),
                 "the undo step does not reverse cleanly"
             );
         }

@@ -4,9 +4,9 @@ use crate::Changes;
 use crate::steps::{Span, clip_on, cues, cut, merged, transitions_on};
 use vidcut_project::edited::{self, Of};
 use vidcut_project::model::{
-    AnyTrackId, Canvas, ChangedId, ClipId, Compound, Contents, Cue, CueId, MarkerId, Media,
-    MediaId, Project, SheetId, SubtitleTrack, SubtitleTrackId, Timeline, TimelineId, TrackId,
-    Tracks, Transition, TransitionId,
+    AlbumId, AnyTrackId, Canvas, ChangedId, ClipId, ColorGroupId, Compound, Contents, Cue, CueId,
+    MarkerId, Media, MediaId, Project, RenderJobId, SheetId, StillId, SubtitleTrack,
+    SubtitleTrackId, SyncGroupId, Timeline, TimelineId, TrackId, Tracks, Transition, TransitionId,
 };
 use vidcut_project::nesting;
 use vidcut_project::shared::SharedVec;
@@ -36,6 +36,13 @@ pub struct ProjectDiff {
     pub memories_changed: bool,
     pub ground_changed: bool,
     pub media: MediaDiff,
+    pub groups: ListDiff<SyncGroupId>,
+    pub queue: ListDiff<RenderJobId>,
+    pub stills: ListDiff<StillId>,
+    pub albums: ListDiff<AlbumId>,
+    pub shared_nodes: ListDiff<u64>,
+    pub color_groups: ListDiff<ColorGroupId>,
+    pub memories: ListDiff<char>,
     pub timelines: SheetListDiff<TimelineId>,
     pub compounds: SheetListDiff<TimelineId>,
     pub draft: Option<SheetDiff>,
@@ -44,19 +51,52 @@ pub struct ProjectDiff {
     pub retimed: Vec<(TimelineId, Rational, Rational)>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ListDiff<Id> {
+    pub added: Vec<(Id, usize)>,
+    pub removed: Vec<(Id, usize)>,
+    pub modified: Vec<(Id, usize, usize)>,
+    pub order: Option<(Vec<Id>, Vec<Id>)>,
+}
+
+impl<Id> Default for ListDiff<Id> {
+    fn default() -> Self {
+        Self {
+            added: Vec::new(),
+            removed: Vec::new(),
+            modified: Vec::new(),
+            order: None,
+        }
+    }
+}
+
+impl<Id> ListDiff<Id> {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty()
+            && self.removed.is_empty()
+            && self.modified.is_empty()
+            && self.order.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct MediaDiff {
     pub changed: bool,
     pub added: Vec<(MediaId, usize)>,
     pub modified: Vec<(MediaId, usize)>,
+    pub modified_at: Vec<(MediaId, usize, usize)>,
     pub reordered: Vec<(MediaId, usize)>,
     pub removed: Vec<MediaId>,
+    pub removed_at: Vec<(MediaId, usize)>,
+    pub order: Option<(Vec<MediaId>, Vec<MediaId>)>,
 }
 
 #[derive(Debug, Clone)]
 pub struct SheetListDiff<Id> {
     pub added: Vec<(Id, usize)>,
     pub removed: Vec<Id>,
+    pub removed_at: Vec<(Id, usize)>,
+    pub order: Option<(Vec<Id>, Vec<Id>)>,
     pub modified: Vec<SheetEntryDiff<Id>>,
 }
 
@@ -65,6 +105,8 @@ impl<Id> Default for SheetListDiff<Id> {
         Self {
             added: Vec::new(),
             removed: Vec::new(),
+            removed_at: Vec::new(),
+            order: None,
             modified: Vec::new(),
         }
     }
@@ -72,13 +114,17 @@ impl<Id> Default for SheetListDiff<Id> {
 
 impl<Id> SheetListDiff<Id> {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.removed.is_empty() && self.modified.is_empty()
+        self.added.is_empty()
+            && self.removed.is_empty()
+            && self.order.is_none()
+            && self.modified.is_empty()
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct SheetEntryDiff<Id> {
     pub id: Id,
+    pub old_ord: usize,
     pub ord: usize,
     pub meta_changed: bool,
     pub ord_changed: bool,
@@ -107,16 +153,20 @@ pub struct SheetDiff {
     pub clips_moved: Vec<(ClipId, TrackId, usize, i64)>,
     pub clips_removed: Vec<ClipId>,
     pub transitions_changed: bool,
+    pub tracks_transitions: Vec<(TrackId, ListDiff<TransitionId>)>,
     pub subtitles_changed: bool,
+    pub subtitles_diff: ListDiff<SubtitleTrackId>,
     pub subtitles_added: Vec<(SubtitleTrackId, usize)>,
     pub subtitles_removed: Vec<SubtitleTrackId>,
     pub subtitles_meta_changed: Vec<(SubtitleTrackId, usize)>,
     pub subtitles_reordered: Vec<(SubtitleTrackId, usize)>,
+    pub cues: Vec<(SubtitleTrackId, ListDiff<CueId>)>,
     pub cues_added: Vec<(SubtitleTrackId, CueId, usize)>,
     pub cues_modified: Vec<(SubtitleTrackId, CueId, usize)>,
     pub cues_reordered: Vec<(SubtitleTrackId, CueId, usize)>,
     pub cues_removed: Vec<(SubtitleTrackId, CueId)>,
     pub markers_changed: bool,
+    pub markers: ListDiff<MarkerId>,
     pub marks_changed: bool,
     pub fps_changed: Option<(Rational, Rational)>,
     pub drop_frame_changed: bool,
@@ -153,18 +203,25 @@ pub fn compare_on(before: &Project, sheet_id: &SheetId, after: &Project) -> Proj
     let settings_changed = before.settings != after.settings;
     let flat_settings_changed = before.flat_settings() != after.flat_settings();
     let bins_changed = before.bins != after.bins;
-    let color_groups_changed = before.color_groups != after.color_groups;
-    let shared_nodes_changed = before.shared_nodes != after.shared_nodes;
-    let groups_changed = before.groups != after.groups;
-    let stills_changed = before.stills != after.stills;
-    let albums_changed = before.albums != after.albums;
+    let color_groups = diff_list(&before.color_groups, &after.color_groups, |g| g.id);
+    let color_groups_changed = !color_groups.is_empty();
+    let shared_nodes = diff_list(&before.shared_nodes, &after.shared_nodes, |n| n.number);
+    let shared_nodes_changed = !shared_nodes.is_empty();
+    let groups = diff_list(&before.groups, &after.groups, |g| g.id);
+    let groups_changed = !groups.is_empty();
+    let stills = diff_list(&before.stills, &after.stills, |s| s.id);
+    let stills_changed = !stills.is_empty();
+    let albums = diff_list(&before.albums, &after.albums, |a| a.id);
+    let albums_changed = !albums.is_empty();
     let recent_changed = before.recent != after.recent;
     let compound_path_changed = before.compound_path != after.compound_path;
     let tape_marks_changed = before.tape_marks != after.tape_marks;
     let next_id_changed = before.next_id != after.next_id;
     let speakers_changed = before.speakers != after.speakers;
-    let queue_changed = before.queue != after.queue;
-    let memories_changed = before.memories != after.memories;
+    let queue = diff_list(&before.queue, &after.queue, |j| j.id);
+    let queue_changed = !queue.is_empty();
+    let memories = diff_list(&before.memories, &after.memories, |m| m.slot);
+    let memories_changed = !memories.is_empty();
     let meta_changed = settings_changed
         || bins_changed
         || color_groups_changed
@@ -236,6 +293,13 @@ pub fn compare_on(before: &Project, sheet_id: &SheetId, after: &Project) -> Proj
         memories_changed,
         ground_changed,
         media,
+        groups,
+        queue,
+        stills,
+        albums,
+        shared_nodes,
+        color_groups,
+        memories,
         timelines,
         compounds,
         draft,
@@ -243,6 +307,47 @@ pub fn compare_on(before: &Project, sheet_id: &SheetId, after: &Project) -> Proj
         places,
         retimed,
     }
+}
+
+fn diff_list<Id, Item>(before: &[Item], after: &[Item], id_of: impl Fn(&Item) -> Id) -> ListDiff<Id>
+where
+    Id: Copy + Eq + std::hash::Hash,
+    Item: PartialEq,
+{
+    if kept_slice(before, after) {
+        return ListDiff::default();
+    }
+    let old_map: HashMap<Id, (usize, &Item)> = before
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (id_of(x), (i, x)))
+        .collect();
+    let keep: HashSet<Id> = after.iter().map(&id_of).collect();
+    let mut out = ListDiff::default();
+    let mut kept_before = Vec::new();
+    for (i, item) in before.iter().enumerate() {
+        let id = id_of(item);
+        if keep.contains(&id) {
+            kept_before.push(id);
+        } else {
+            out.removed.push((id, i));
+        }
+    }
+    let mut kept_after = Vec::new();
+    for (j, item) in after.iter().enumerate() {
+        let id = id_of(item);
+        match old_map.get(&id).copied() {
+            None => out.added.push((id, j)),
+            Some((i, old_item)) => {
+                kept_after.push(id);
+                if old_item != item {
+                    out.modified.push((id, i, j));
+                }
+            }
+        }
+    }
+    out.order = (kept_before != kept_after).then_some((kept_before, kept_after));
+    out
 }
 
 fn diff_media(before: &Project, after: &Project) -> MediaDiff {
@@ -257,27 +362,36 @@ fn diff_media(before: &Project, after: &Project) -> MediaDiff {
         .map(|(i, m)| (m.id, (i, m)))
         .collect();
     let keep: HashSet<MediaId> = after.media.iter().map(|m| m.id).collect();
-    for m in &before.media {
-        if !keep.contains(&m.id) {
+    let mut kept_before = Vec::new();
+    for (i, m) in before.media.iter().enumerate() {
+        if keep.contains(&m.id) {
+            kept_before.push(m.id);
+        } else {
             out.removed.push(m.id);
+            out.removed_at.push((m.id, i));
         }
     }
+    let mut kept_after = Vec::new();
     for (ord, m) in after.media.iter().enumerate() {
         match old_map.get(&m.id) {
             None => out.added.push((m.id, ord)),
-            Some((old_ord, old_m)) => {
-                if *old_m != m {
+            Some(&(old_ord, old_m)) => {
+                kept_after.push(m.id);
+                if old_m != m {
                     out.modified.push((m.id, ord));
-                } else if *old_ord != ord {
+                    out.modified_at.push((m.id, old_ord, ord));
+                } else if old_ord != ord {
                     out.reordered.push((m.id, ord));
                 }
             }
         }
     }
+    out.order = (kept_before != kept_after).then_some((kept_before, kept_after));
     out.changed = !out.added.is_empty()
         || !out.modified.is_empty()
         || !out.reordered.is_empty()
-        || !out.removed.is_empty();
+        || !out.removed.is_empty()
+        || out.order.is_some();
     out
 }
 
@@ -339,16 +453,22 @@ fn diff_timelines(
         .map(|(i, t)| (t.id, (i, t)))
         .collect();
     let keep: HashSet<TimelineId> = after.timelines.iter().map(|t| t.id).collect();
-    for t in &before.timelines {
-        if !keep.contains(&t.id) {
+    let mut kept_before = Vec::new();
+    for (i, t) in before.timelines.iter().enumerate() {
+        if keep.contains(&t.id) {
+            kept_before.push(t.id);
+        } else {
             out.removed.push(t.id);
+            out.removed_at.push((t.id, i));
         }
     }
+    let mut kept_after = Vec::new();
     for (ord, new_t) in after.timelines.iter().enumerate() {
         let Some((old_ord, old_t)) = old_map.get(&new_t.id).copied() else {
             out.added.push((new_t.id, ord));
             continue;
         };
+        kept_after.push(new_t.id);
         let ord_changed = old_ord != ord;
         let meta_changed = !timeline_meta_same(old_t, new_t);
         let fps_changed =
@@ -358,7 +478,8 @@ fn diff_timelines(
         }
         let mut sheet = diff_tracks(&old_t.sheet.tracks, &new_t.sheet.tracks);
         diff_subtitles(&mut sheet, &old_t.subtitles, &new_t.subtitles);
-        sheet.markers_changed = !kept_slice(&old_t.sheet.markers, &new_t.sheet.markers);
+        sheet.markers = diff_list(&old_t.sheet.markers, &new_t.sheet.markers, |m| m.id);
+        sheet.markers_changed = !sheet.markers.is_empty();
         sheet.marks_changed = old_t.sheet.marks != new_t.sheet.marks;
         sheet.fps_changed = fps_changed;
         sheet.drop_frame_changed = old_t.sheet.drop_frame != new_t.sheet.drop_frame;
@@ -369,6 +490,7 @@ fn diff_timelines(
         if ord_changed || meta_changed || sheet.is_some() {
             out.modified.push(SheetEntryDiff {
                 id: new_t.id,
+                old_ord,
                 ord,
                 meta_changed,
                 ord_changed,
@@ -376,6 +498,7 @@ fn diff_timelines(
             });
         }
     }
+    out.order = (kept_before != kept_after).then_some((kept_before, kept_after));
     (out, retimed)
 }
 
@@ -391,20 +514,27 @@ fn diff_compounds(before: &Project, after: &Project) -> SheetListDiff<TimelineId
         .map(|(i, k)| (k.id, (i, k)))
         .collect();
     let keep: HashSet<TimelineId> = after.compounds.iter().map(|k| k.id).collect();
-    for k in &before.compounds {
-        if !keep.contains(&k.id) {
+    let mut kept_before = Vec::new();
+    for (i, k) in before.compounds.iter().enumerate() {
+        if keep.contains(&k.id) {
+            kept_before.push(k.id);
+        } else {
             out.removed.push(k.id);
+            out.removed_at.push((k.id, i));
         }
     }
+    let mut kept_after = Vec::new();
     for (ord, new_k) in after.compounds.iter().enumerate() {
         let Some((old_ord, old_k)) = old_map.get(&new_k.id).copied() else {
             out.added.push((new_k.id, ord));
             continue;
         };
+        kept_after.push(new_k.id);
         let ord_changed = old_ord != ord;
         let meta_changed = !compound_meta_same(old_k, new_k);
         let mut sheet = diff_tracks(&old_k.sheet.tracks, &new_k.sheet.tracks);
-        sheet.markers_changed = !kept_slice(&old_k.sheet.markers, &new_k.sheet.markers);
+        sheet.markers = diff_list(&old_k.sheet.markers, &new_k.sheet.markers, |m| m.id);
+        sheet.markers_changed = !sheet.markers.is_empty();
         sheet.marks_changed = old_k.sheet.marks != new_k.sheet.marks;
         sheet.fps_changed =
             (old_k.sheet.fps != new_k.sheet.fps).then_some((old_k.sheet.fps, new_k.sheet.fps));
@@ -415,6 +545,7 @@ fn diff_compounds(before: &Project, after: &Project) -> SheetListDiff<TimelineId
         if ord_changed || meta_changed || sheet.is_some() {
             out.modified.push(SheetEntryDiff {
                 id: new_k.id,
+                old_ord,
                 ord,
                 meta_changed,
                 ord_changed,
@@ -422,6 +553,7 @@ fn diff_compounds(before: &Project, after: &Project) -> SheetListDiff<TimelineId
             });
         }
     }
+    out.order = (kept_before != kept_after).then_some((kept_before, kept_after));
     out
 }
 
@@ -432,7 +564,8 @@ fn diff_draft(before: &Project, after: &Project) -> Option<SheetDiff> {
     let (old_s, new_s) = (&before.draft, &after.draft);
     let mut sheet = diff_tracks(&old_s.tracks, &new_s.tracks);
     diff_subtitles(&mut sheet, &old_s.subtitles, &new_s.subtitles);
-    sheet.markers_changed = !kept_slice(&old_s.markers, &new_s.markers);
+    sheet.markers = diff_list(&old_s.markers, &new_s.markers, |m| m.id);
+    sheet.markers_changed = !sheet.markers.is_empty();
     sheet.marks_changed = old_s.marks != new_s.marks;
     (!sheet.is_empty()).then_some(sheet)
 }
@@ -490,6 +623,10 @@ fn diff_tracks(old: &Tracks, new: &Tracks) -> SheetDiff {
                 let old_t = old.at(old_ord);
                 if old_t.head.transitions != t.head.transitions {
                     d.transitions_changed = true;
+                    d.tracks_transitions.push((
+                        t.id,
+                        diff_list(&old_t.head.transitions, &t.head.transitions, |x| x.id),
+                    ));
                 }
                 if old_t.head.layers.len() != t.head.layers.len() {
                     d.layers_resized.push(t.id);
@@ -560,49 +697,83 @@ fn diff_subtitles(
     if old.same(new) {
         return;
     }
-    for s in old.iter().filter(|s| new.index_of(s.id).is_none()) {
-        d.subtitles_removed.push(s.id);
+    let mut kept_before = Vec::new();
+    for (i, s) in old.iter().enumerate() {
+        if new.index_of(s.id).is_some() {
+            kept_before.push(s.id);
+        } else {
+            d.subtitles_removed.push(s.id);
+            d.subtitles_diff.removed.push((s.id, i));
+        }
     }
+    let mut kept_after = Vec::new();
     for (ord, new_s) in new.iter().enumerate() {
         let Some(old_ord) = old.index_of(new_s.id) else {
             d.subtitles_added.push((new_s.id, ord));
+            d.subtitles_diff.added.push((new_s.id, ord));
             for (c_ord, c) in new_s.cues.iter().enumerate() {
                 d.cues_added.push((new_s.id, c.id, c_ord));
             }
             continue;
         };
+        kept_after.push(new_s.id);
         let old_s = &old[old_ord];
-        if !subtitle_meta_same(old_s, new_s) {
+        let meta_changed = !subtitle_meta_same(old_s, new_s);
+        if meta_changed {
             d.subtitles_meta_changed.push((new_s.id, ord));
         } else if old_ord != ord {
             d.subtitles_reordered.push((new_s.id, ord));
         }
-        if SharedVec::ptr_eq(&old_s.cues, &new_s.cues) {
-            continue;
-        }
-        let keep: HashSet<CueId> = new_s.cues.iter().map(|c| c.id).collect();
-        for c in &old_s.cues {
-            if !keep.contains(&c.id) {
-                d.cues_removed.push((new_s.id, c.id));
-            }
-        }
-        let old_map: HashMap<CueId, (usize, &Cue)> = old_s
-            .cues
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (c.id, (i, c)))
-            .collect();
-        for (c_ord, new_c) in new_s.cues.iter().enumerate() {
-            match old_map.get(&new_c.id).copied() {
-                None => d.cues_added.push((new_s.id, new_c.id, c_ord)),
-                Some((old_c_ord, old_c)) if old_c_ord == c_ord && old_c == new_c => {}
-                Some((_, old_c)) if old_c == new_c => {
-                    d.cues_reordered.push((new_s.id, new_c.id, c_ord));
+        let mut cues_touched = false;
+        if !SharedVec::ptr_eq(&old_s.cues, &new_s.cues) {
+            let mut cues_diff = ListDiff::default();
+            let keep: HashSet<CueId> = new_s.cues.iter().map(|c| c.id).collect();
+            let mut cues_before = Vec::new();
+            for (i, c) in old_s.cues.iter().enumerate() {
+                if keep.contains(&c.id) {
+                    cues_before.push(c.id);
+                } else {
+                    d.cues_removed.push((new_s.id, c.id));
+                    cues_diff.removed.push((c.id, i));
                 }
-                Some(_) => d.cues_modified.push((new_s.id, new_c.id, c_ord)),
             }
+            let old_map: HashMap<CueId, (usize, &Cue)> = old_s
+                .cues
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (c.id, (i, c)))
+                .collect();
+            let mut cues_after = Vec::new();
+            for (c_ord, new_c) in new_s.cues.iter().enumerate() {
+                match old_map.get(&new_c.id).copied() {
+                    None => {
+                        d.cues_added.push((new_s.id, new_c.id, c_ord));
+                        cues_diff.added.push((new_c.id, c_ord));
+                    }
+                    Some((old_c_ord, old_c)) => {
+                        cues_after.push(new_c.id);
+                        if old_c == new_c {
+                            if old_c_ord != c_ord {
+                                d.cues_reordered.push((new_s.id, new_c.id, c_ord));
+                            }
+                        } else {
+                            d.cues_modified.push((new_s.id, new_c.id, c_ord));
+                            cues_diff.modified.push((new_c.id, old_c_ord, c_ord));
+                        }
+                    }
+                }
+            }
+            cues_diff.order = (cues_before != cues_after).then_some((cues_before, cues_after));
+            if !cues_diff.is_empty() {
+                cues_touched = true;
+                d.cues.push((new_s.id, cues_diff));
+            }
+        }
+        if meta_changed || cues_touched {
+            d.subtitles_diff.modified.push((new_s.id, old_ord, ord));
         }
     }
+    d.subtitles_diff.order = (kept_before != kept_after).then_some((kept_before, kept_after));
     d.subtitles_changed = !d.subtitles_added.is_empty()
         || !d.subtitles_removed.is_empty()
         || !d.subtitles_meta_changed.is_empty()
