@@ -31,29 +31,31 @@ pub(super) fn try_query(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<ColorAnswer>> {
+) -> Option<Ask<ColorAnswer>> {
+    let settings = calc.settings;
     let Request::Color(cmd) = request else {
         return None;
     };
     Some(match cmd {
         ColorCommand::GradeCopy { target, node } => {
-            grade_copy(p, sheet_id, target, *node, playhead)
+            grade_copy(p, sheet_id, target, *node, playhead).map_err(Missing::from)
         }
         ColorCommand::GradeWindowCopy {
             target,
             node,
             window,
             at,
-        } => grade_window_copy(p, sheet_id, target, (*node, *window), at.as_ref(), playhead),
+        } => grade_window_copy(p, sheet_id, target, (*node, *window), at.as_ref(), playhead)
+            .map_err(Missing::from),
         ColorCommand::GradeGet { target, at } => {
-            grade_get(p, sheet_id, target, at.as_ref(), playhead)
+            grade_get(p, sheet_id, target, at.as_ref(), playhead).map_err(Missing::from)
         }
-        ColorCommand::GalleryGet {} => gallery_get(p, env, settings),
-        ColorCommand::GalleryExport(params) => gallery_export(p, env, settings, params, dry_run),
-        ColorCommand::GalleryAlbumList {} => gallery_album_list(p, env),
+        ColorCommand::GalleryGet {} => gallery_get(p, env, settings).map_err(Missing::from),
+        ColorCommand::GalleryExport(params) => gallery_export(p, env, calc, params, dry_run),
+        ColorCommand::GalleryAlbumList {} => gallery_album_list(p, env).map_err(Missing::from),
         ColorCommand::ColorGroupGet {} => Ok(color_group_get(p, sheet_id)),
         ColorCommand::GalleryMemoryList {} => Ok(gallery_memory_list(p, settings)),
         _ => return None,
@@ -67,127 +69,181 @@ pub(super) fn try_edit(
     pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<ColorAnswer>> {
+) -> Option<Ask<ColorAnswer>> {
+    let settings = calc.settings;
     let Request::Color(cmd) = request else {
         return None;
     };
-    Some(match cmd {
-        ColorCommand::GradeSet(params) => grade_set(p, sheet_id, params, playhead),
-        ColorCommand::GradeClear(params) => grade_clear(p, sheet_id, params, playhead),
+    match cmd {
+        ColorCommand::GradeSet(params) => {
+            return Some(grade_set(p, sheet_id, params, playhead).map_err(Missing::from));
+        }
+        ColorCommand::GradeClear(params) => {
+            return Some(grade_clear(p, sheet_id, params, playhead).map_err(Missing::from));
+        }
         ColorCommand::GradePrinter(params) => {
-            grade_printer(p, sheet_id, params, settings, playhead)
+            return Some(
+                grade_printer(p, sheet_id, params, settings, playhead).map_err(Missing::from),
+            );
         }
         ColorCommand::GradeAutoColor {
             target,
             node,
             at,
             tool,
-        } => grade_auto_color(
-            p,
-            sheet_id,
-            request,
-            target,
-            (*node, at.as_ref(), *tool),
-            env,
-            settings,
-            playhead,
-        ),
-        ColorCommand::GradeQualifierPick(params) => {
-            grade_qualifier_pick(p, sheet_id, request, params, env, playhead)
+        } => {
+            return Some(
+                grade_auto_color(
+                    p,
+                    sheet_id,
+                    request,
+                    target,
+                    (*node, at.as_ref(), *tool),
+                    env,
+                    settings,
+                    playhead,
+                )
+                .map_err(Missing::from),
+            );
         }
-        ColorCommand::GradeAdd(params) => grade_add(p, sheet_id, params, playhead),
+        ColorCommand::GradeQualifierPick(params) => {
+            return Some(
+                grade_qualifier_pick(p, sheet_id, request, params, env, playhead)
+                    .map_err(Missing::from),
+            );
+        }
+        ColorCommand::GradeAdd(params) => {
+            return Some(grade_add(p, sheet_id, params, playhead).map_err(Missing::from));
+        }
         ColorCommand::GradeEffectAdd { target, node, kind } => {
-            grade_effect_add(p, sheet_id, target, *node, *kind, playhead)
+            return Some(
+                grade_effect_add(p, sheet_id, target, *node, *kind, playhead)
+                    .map_err(Missing::from),
+            );
         }
         ColorCommand::GradeEffectSet {
             target,
             node,
             at,
             change,
-        } => grade_effect_set(
-            p,
-            sheet_id,
-            target,
-            *node,
-            (at.as_ref(), playhead),
-            change,
-            env,
-        ),
+        } => {
+            return Some(
+                grade_effect_set(
+                    p,
+                    sheet_id,
+                    target,
+                    *node,
+                    (at.as_ref(), playhead),
+                    change,
+                    env,
+                )
+                .map_err(Missing::from),
+            );
+        }
         ColorCommand::GradeEffectKey {
             target,
             node,
             at,
             ease,
-        } => grade_effect_key(p, sheet_id, target, *node, at, *ease, playhead),
+        } => {
+            return Some(
+                grade_effect_key(p, sheet_id, target, *node, at, *ease, playhead)
+                    .map_err(Missing::from),
+            );
+        }
         ColorCommand::GradeEffectReset { target, node } => {
-            grade_effect_reset(p, sheet_id, target, *node, playhead)
+            return Some(
+                grade_effect_reset(p, sheet_id, target, *node, playhead).map_err(Missing::from),
+            );
         }
         ColorCommand::GradeEffectRemove { target, node } => {
-            grade_effect_remove(p, sheet_id, target, *node, playhead)
+            return Some(
+                grade_effect_remove(p, sheet_id, target, *node, playhead).map_err(Missing::from),
+            );
         }
         ColorCommand::GalleryGrab {
             at,
             album,
             memory,
             grade,
-        } => gallery_grab(
-            p,
-            sheet_id,
-            pg,
-            request,
-            (at.as_ref(), *album, *memory, *grade),
-            env,
-            settings,
-            playhead,
-            dry_run,
-        ),
-        ColorCommand::GalleryLabel { still, label } => gallery_label(p, pg, *still, label),
+        } => {
+            return Some(gallery_grab(
+                p,
+                sheet_id,
+                pg,
+                request,
+                (at.as_ref(), *album, *memory, *grade),
+                calc,
+                playhead,
+                dry_run,
+            ));
+        }
+        ColorCommand::GalleryLabel { still, label } => {
+            return Some(gallery_label(p, pg, *still, label).map_err(Missing::from));
+        }
         ColorCommand::GalleryMemoryCopy { still, memory } => {
-            gallery_memory_copy(p, pg, *still, *memory, env, settings, dry_run)
+            return Some(gallery_memory_copy(p, pg, *still, *memory, calc, dry_run));
         }
         ColorCommand::GalleryMemoryToStill { memory, album } => {
-            gallery_memory_to_still(p, sheet_id, pg, *memory, *album, env, settings, dry_run)
+            return Some(gallery_memory_to_still(
+                p, sheet_id, pg, *memory, *album, calc, dry_run,
+            ));
         }
-        ColorCommand::GalleryMemoryClear { memory } => gallery_memory_clear(p, *memory),
+        ColorCommand::GalleryMemoryClear { memory } => {
+            return Some(gallery_memory_clear(p, *memory).map_err(Missing::from));
+        }
         ColorCommand::GalleryMemoryLoad {
             memory,
             clips,
             layer,
             grade,
-        } => gallery_memory_load(
-            p,
-            sheet_id,
-            *memory,
-            clips.as_ref(),
-            (*layer, *grade),
-            playhead,
-        ),
-        ColorCommand::GalleryMemoryApply(params) => {
-            gallery_memory_apply(p, sheet_id, params, playhead)
+        } => {
+            return Some(
+                gallery_memory_load(
+                    p,
+                    sheet_id,
+                    *memory,
+                    clips.as_ref(),
+                    (*layer, *grade),
+                    playhead,
+                )
+                .map_err(Missing::from),
+            );
         }
-        ColorCommand::GalleryRemove { stills } => gallery_remove(p, pg, stills),
+        ColorCommand::GalleryMemoryApply(params) => {
+            return Some(
+                gallery_memory_apply(p, sheet_id, params, playhead).map_err(Missing::from),
+            );
+        }
+        ColorCommand::GalleryRemove { stills } => {
+            return Some(gallery_remove(p, pg, stills).map_err(Missing::from));
+        }
         ColorCommand::GalleryMove { stills, album } => {
-            gallery_move(p, pg, stills, *album, env, settings, dry_run)
+            return Some(gallery_move(p, pg, stills, *album, calc, dry_run));
         }
         ColorCommand::GalleryImport {
             paths,
             album,
             with_output_lut,
             output_lut,
-        } => gallery_import(
-            p,
-            pg,
-            paths,
-            *album,
-            *with_output_lut,
-            output_lut.as_deref(),
-            env,
-            settings,
-            dry_run,
-        ),
+        } => {
+            return Some(gallery_import(
+                p,
+                pg,
+                paths,
+                *album,
+                *with_output_lut,
+                output_lut.as_deref(),
+                calc,
+                dry_run,
+            ));
+        }
+        _ => {}
+    }
+    let tail: Result<ColorAnswer> = match cmd {
         ColorCommand::GalleryAlbumAdd { name, kind } => {
             gallery_album_add(p, pg, name.as_deref(), *kind)
         }
@@ -403,7 +459,9 @@ pub(super) fn try_edit(
         | ColorCommand::GalleryAlbumList {}
         | ColorCommand::ColorGroupGet {}
         | ColorCommand::GalleryMemoryList {} => return None,
-    })
+        _ => return None,
+    };
+    Some(tail.map_err(Missing::from))
 }
 
 fn grade_copy(
@@ -492,34 +550,37 @@ fn gallery_get(p: &Project, env: &dyn Env, settings: &EditSettings) -> Result<Co
 fn gallery_export(
     p: &Project,
     env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     params: &GalleryExport,
     dry_run: bool,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
+    let settings = calc.settings;
     let pg = env.load_powergrades()?;
     let ids = params
         .stills
         .as_ref()
         .map(|s| s.to_vec())
         .unwrap_or_default();
+    let out = ops::gallery::export_stills(
+        p,
+        &pg,
+        ops::gallery::StillExportParams {
+            stills: &ids,
+            album: params.album,
+            path: &params.path,
+            format: params.format,
+            prefix: params.prefix.as_deref(),
+            use_labels: params.use_labels,
+            with_display_lut: params.with_display_lut,
+            stills_dir: &settings.stills_dir,
+            powergrades_dir: &settings.powergrades_dir,
+        },
+        dry_run,
+    )?;
+    calc.export_stills.extend(out.images);
+    calc.write_sidecars.extend(out.sidecars);
     Ok(ColorAnswer::GalleryExport {
-        exported: ops::gallery::export_stills(
-            p,
-            &pg,
-            env,
-            ops::gallery::StillExportParams {
-                stills: &ids,
-                album: params.album,
-                path: &params.path,
-                format: params.format,
-                prefix: params.prefix.as_deref(),
-                use_labels: params.use_labels,
-                with_display_lut: params.with_display_lut,
-                stills_dir: &settings.stills_dir,
-                powergrades_dir: &settings.powergrades_dir,
-            },
-            dry_run,
-        )?,
+        exported: out.answers,
     })
 }
 
@@ -805,12 +866,12 @@ fn gallery_grab(
     pg: &mut PowerGrades,
     request: &Request,
     opts: (Option<&TimeSpec>, Option<AlbumId>, Option<char>, GradeLevel),
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
     use ops::gallery::Holder;
+    let settings = calc.settings;
     let (at, album, memory, grade) = opts;
     let _ = request;
     let t = time_or_playhead(p, sheet_id, at, playhead)?
@@ -819,7 +880,7 @@ fn gallery_grab(
     ops::gallery::open_timeline(p)?;
     let (to, to_pg) = match (album, memory) {
         (Some(_), Some(_)) => {
-            return Err(Error::usage("give `album` or `memory`, not both"));
+            return Err(Error::usage("give `album` or `memory`, not both").into());
         }
         (_, Some(m)) => (Holder::Memory(ops::gallery::memory_slot(m)?), false),
         (a, None) => {
@@ -832,9 +893,15 @@ fn gallery_grab(
         lookup::color_groups::of_clip(p, sheet_id, clip)?;
     }
     let plan = still_plan(p, sheet_id, t)?;
-    let picture = env.still(p, &plan, dry_run)?;
+    let picture = calc.still(p, &plan, true)??;
+    if !dry_run {
+        calc.render_stills.push(RenderStillEffect {
+            project: Box::new(p.clone()),
+            spec: Box::new(plan),
+        });
+    }
     if to_pg && !dry_run {
-        env.copy_still(&settings.stills_dir, &settings.powergrades_dir, &picture)?;
+        calc.copy_still(&settings.stills_dir, &settings.powergrades_dir, &picture);
     }
     Ok(ColorAnswer::GalleryGrab(ops::gallery::grab(
         p,
@@ -860,14 +927,14 @@ fn gallery_memory_copy(
     pg: &mut PowerGrades,
     still: StillId,
     memory: char,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
+    let settings = calc.settings;
     if let Some(pic) = ops::gallery::copy_to_memory(p, pg, still, memory)?
         && !dry_run
     {
-        env.copy_still(&settings.powergrades_dir, &settings.stills_dir, &pic)?;
+        calc.copy_still(&settings.powergrades_dir, &settings.stills_dir, &pic);
     }
     Ok(ColorAnswer::GalleryMemoryCopy)
 }
@@ -879,15 +946,15 @@ fn gallery_memory_to_still(
     pg: &mut PowerGrades,
     memory: char,
     album: Option<AlbumId>,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
+    let settings = calc.settings;
     let (still, copy_pic) = ops::gallery::copy_from_memory(p, sheet_id, pg, memory, album)?;
     if let Some(pic) = copy_pic
         && !dry_run
     {
-        env.copy_still(&settings.stills_dir, &settings.powergrades_dir, &pic)?;
+        calc.copy_still(&settings.stills_dir, &settings.powergrades_dir, &pic);
     }
     Ok(ColorAnswer::GalleryMemoryToStill { still })
 }
@@ -951,17 +1018,17 @@ fn gallery_move(
     pg: &mut PowerGrades,
     stills: &OneOrMany<StillId>,
     album: AlbumId,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
+    let settings = calc.settings;
     let (copied, moved) = ops::gallery::move_stills(p, pg, &stills.to_vec(), album)?;
     if !dry_run {
         let (sd, pd) = (&settings.stills_dir, &settings.powergrades_dir);
         for (to_pg, pic) in copied {
             match to_pg {
-                true => env.copy_still(sd, pd, &pic)?,
-                false => env.copy_still(pd, sd, &pic)?,
+                true => calc.copy_still(sd, pd, &pic),
+                false => calc.copy_still(pd, sd, &pic),
             }
         }
     }
@@ -976,31 +1043,87 @@ fn gallery_import(
     album: Option<AlbumId>,
     with_output_lut: bool,
     output_lut: Option<&std::path::Path>,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
-) -> Result<ColorAnswer> {
+) -> Ask<ColorAnswer> {
+    let settings = calc.settings;
     let paths = paths.to_vec();
-    let (_, is_pg) = ops::gallery::album_of(p, pg, album)?;
+    let (album_id, is_pg, groups) = ops::gallery::plan_import_stills(p, pg, &paths, album)?;
+    if let Some(lut) = output_lut
+        && !calc.exists(lut)?
+    {
+        return Err(Error::not_found(format!("output LUT not found: {}", lut.display())).into());
+    }
+    for path in &paths {
+        if !calc.exists(path)? {
+            return Err(Error::not_found(format!("{}: not found", path.display())).into());
+        }
+    }
     let dest_dir = match is_pg {
         true => &settings.powergrades_dir,
         false => &settings.stills_dir,
     };
-    Ok(ColorAnswer::GalleryImport {
-        stills: ops::gallery::import_stills(
-            p,
-            pg,
-            env,
-            ops::gallery::StillImportParams {
-                paths: &paths,
-                album,
-                with_output_lut,
-                output_lut,
-                dest_dir,
-            },
-            dry_run,
-        )?,
-    })
+    let mut prepared = Vec::with_capacity(groups.len());
+    for g in groups {
+        let drx = match g.drx {
+            Some(path) => Some(path),
+            None => {
+                let sib = g.dir.join(format!("{}.drx", g.stem));
+                calc.exists(&sib)?.then_some(sib)
+            }
+        };
+        let image = match g.image {
+            Some(path) => Some(path),
+            None => {
+                let mut found = None;
+                for cand in ops::gallery::sibling_image_candidates(&g.dir, &g.stem) {
+                    if calc.exists(&cand)? {
+                        found = Some(cand);
+                        break;
+                    }
+                }
+                found
+            }
+        };
+        let sidecar = match &drx {
+            Some(path) => {
+                let mut sc = calc.read_still_sidecar(path, p.fps())??;
+                ops::gallery::validate_sidecar(&mut sc, path)?;
+                Some(sc)
+            }
+            None => None,
+        };
+        let lut = match output_lut {
+            Some(path) => Some(path.to_path_buf()),
+            None if with_output_lut => {
+                let mut found = None;
+                for cand in ops::gallery::sibling_lut_candidates(&g.dir, &g.stem) {
+                    if calc.exists(&cand)? {
+                        found = Some(cand);
+                        break;
+                    }
+                }
+                found
+            }
+            None => None,
+        };
+        let picture = match dry_run {
+            true => "dry-run.exr".to_string(),
+            false => {
+                let name =
+                    calc.import_still_image(image.as_deref(), lut.as_deref(), dest_dir)??;
+                calc.import_stills.push(ImportStillEffect {
+                    image,
+                    lut,
+                    dest_dir: dest_dir.to_path_buf(),
+                });
+                name
+            }
+        };
+        prepared.push((g.stem, picture, sidecar));
+    }
+    let stills = ops::gallery::finish_import_stills(p, pg, album_id, is_pg, prepared);
+    Ok(ColorAnswer::GalleryImport { stills })
 }
 
 fn gallery_album_add(

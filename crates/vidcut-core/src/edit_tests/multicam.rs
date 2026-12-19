@@ -20,7 +20,7 @@ use vidcut_project::time::Rational;
 
 fn ok(ed: &mut Editor, env: &FakeEnv, method: &str, params: Value) -> Value {
     let req = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
-    ed.apply(req, &env.settings(), env, None)
+    env.apply_with_env(ed, req, None)
         .unwrap()
         .result_public_json()
 }

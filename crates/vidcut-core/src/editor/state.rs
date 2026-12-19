@@ -466,10 +466,22 @@ impl Editor {
             ..
         } = envelope;
         let mut used = Vec::new();
+        let mut file_writes = Vec::new();
+        let mut render_stills = Vec::new();
+        let mut import_stills = Vec::new();
+        let mut copy_stills = Vec::new();
+        let mut export_stills = Vec::new();
+        let mut write_sidecars = Vec::new();
         let mut calc = CalcCtx {
             settings,
             known,
             used: &mut used,
+            file_writes: &mut file_writes,
+            render_stills: &mut render_stills,
+            import_stills: &mut import_stills,
+            copy_stills: &mut copy_stills,
+            export_stills: &mut export_stills,
+            write_sidecars: &mut write_sidecars,
             step: 0,
         };
         if matches!(request, Request::Project(ProjectCommand::HistoryGet { .. })) {
@@ -518,6 +530,12 @@ impl Editor {
                 effects: EditEffects {
                     used_transcripts: used,
                     pg: None,
+                    file_writes,
+                    render_stills,
+                    import_stills,
+                    copy_stills,
+                    export_stills,
+                    write_sidecars,
                 },
                 change: None,
                 dry_run,
@@ -641,6 +659,12 @@ impl Editor {
                 effects: EditEffects {
                     used_transcripts: used,
                     pg: None,
+                    file_writes: Vec::new(),
+                    render_stills: Vec::new(),
+                    import_stills: Vec::new(),
+                    copy_stills: Vec::new(),
+                    export_stills: Vec::new(),
+                    write_sidecars: Vec::new(),
                 },
                 change: None,
                 dry_run: true,
@@ -668,6 +692,12 @@ impl Editor {
                 effects: EditEffects {
                     used_transcripts: used,
                     pg: None,
+                    file_writes,
+                    render_stills,
+                    import_stills,
+                    copy_stills,
+                    export_stills,
+                    write_sidecars,
                 },
                 change: None,
                 dry_run: false,
@@ -706,6 +736,12 @@ impl Editor {
             effects: EditEffects {
                 used_transcripts: used,
                 pg: pg_pending,
+                file_writes,
+                render_stills,
+                import_stills,
+                copy_stills,
+                export_stills,
+                write_sidecars,
             },
             change: Some(change),
             dry_run: false,
@@ -714,6 +750,15 @@ impl Editor {
     }
 
     pub fn commit(&mut self, output: EditOutput, env: &dyn Env) -> Result<Response> {
+        self.commit_with(output, env, || Ok(()))
+    }
+
+    pub fn commit_with(
+        &mut self,
+        output: EditOutput,
+        env: &dyn Env,
+        after_pg: impl FnOnce() -> Result<()>,
+    ) -> Result<Response> {
         if output.dry_run || output.no_op {
             return Ok(output.response);
         }
@@ -730,12 +775,21 @@ impl Editor {
         }
         let powergrades = match output.effects.pg {
             Some(mut pg) => {
+                let orig = pg.now.clone();
                 pg.delta.apply(&mut pg.now, true);
                 env.save_powergrades(&pg.now)?;
+                if let Err(e) = after_pg() {
+                    let _ = env.save_powergrades(&orig);
+                    drop(pg.lock);
+                    return Err(e);
+                }
                 drop(pg.lock);
                 Some(Box::new(pg.delta))
             }
-            None => None,
+            None => {
+                after_pg()?;
+                None
+            }
         };
         self.project = output.project;
         self.push(Entry {
@@ -746,24 +800,37 @@ impl Editor {
         Ok(output.response)
     }
 
-    pub fn prepare(
+    pub fn prepare_step(
         &self,
-        mut envelope: Envelope,
+        envelope: &Envelope,
         settings: &EditSettings,
         env: &dyn Env,
+        known: &KnownValues,
         playhead: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<std::result::Result<(), Need>> {
+        let mut envelope = envelope.clone();
         envelope.request.check_and_normalize()?;
         envelope.check_rev(self.project.rev)?;
         let Envelope {
             request, dry_run, ..
         } = envelope;
-        let known = KnownValues::default();
         let mut used = Vec::new();
+        let mut file_writes = Vec::new();
+        let mut render_stills = Vec::new();
+        let mut import_stills = Vec::new();
+        let mut copy_stills = Vec::new();
+        let mut export_stills = Vec::new();
+        let mut write_sidecars = Vec::new();
         let mut calc = CalcCtx {
             settings,
-            known: &known,
+            known,
             used: &mut used,
+            file_writes: &mut file_writes,
+            render_stills: &mut render_stills,
+            import_stills: &mut import_stills,
+            copy_stills: &mut copy_stills,
+            export_stills: &mut export_stills,
+            write_sidecars: &mut write_sidecars,
             step: 0,
         };
         if !request.is_mutation() {
@@ -777,10 +844,8 @@ impl Editor {
                 playhead,
                 true,
             ) {
-                Ok(_) => Ok(()),
-                Err(Missing::Need(_)) => {
-                    Err(Error::usage("speech is transcribed by the vidcut program"))
-                }
+                Ok(_) => Ok(Ok(())),
+                Err(Missing::Need(need)) => Ok(Err(*need)),
                 Err(Missing::Err(e)) => Err(e),
             };
         }
@@ -793,10 +858,8 @@ impl Editor {
         match run(
             &mut copy, &mut pg, &request, env, &mut calc, playhead, pass, None,
         ) {
-            Ok(_) => Ok(()),
-            Err(Missing::Need(_)) => {
-                Err(Error::usage("speech is transcribed by the vidcut program"))
-            }
+            Ok(_) => Ok(Ok(())),
+            Err(Missing::Need(need)) => Ok(Err(*need)),
             Err(Missing::Err(e)) => Err(e),
         }
     }

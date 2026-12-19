@@ -205,13 +205,13 @@ impl FolderImport {
 pub(super) fn add_folder(
     p: &mut Project,
     sheet_id: &SheetId,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &CalcCtx<'_>,
     files: &mut PoolFiles,
     folder: &Folder,
     bin: &str,
     out: &mut FolderImport,
-) -> Result<()> {
+) -> Ask<()> {
+    let settings = calc.settings;
     if let Some(e) = &folder.error {
         out.skip(&folder.path, e);
         return Ok(());
@@ -229,21 +229,34 @@ pub(super) fn add_folder(
                 .filter(move |f| f != file)
         })
         .collect();
+    let items: Vec<(PathBuf, Option<Rational>)> = folder
+        .files
+        .iter()
+        .filter(|file| {
+            !taken.contains(*file)
+                && (vidcut_project::folder::is_media(file)
+                    || vidcut_project::subtitles::is_file(file)
+                    || vidcut_project::folder::is_font(file))
+        })
+        .map(|file| {
+            let rate = runs.contains_key(file).then(|| out.fps.unwrap_or(p.fps()));
+            (file.clone(), rate)
+        })
+        .collect();
+    calc.probe_all(&items)?;
     for file in &folder.files {
         if taken.contains(file) {
             continue;
         }
         if !vidcut_project::folder::is_media(file)
-            && !vidcut_interop::subtitles::is_file(file)
+            && !vidcut_project::subtitles::is_file(file)
             && !vidcut_project::folder::is_font(file)
         {
             out.skip(file, vidcut_project::folder::NOT_MEDIA);
             continue;
         }
-        let probed = match runs.contains_key(file) {
-            true => env.probe_sequence(file, out.fps.unwrap_or(p.fps())),
-            false => env.probe(file),
-        };
+        let rate = runs.contains_key(file).then(|| out.fps.unwrap_or(p.fps()));
+        let probed = calc.probe(file, rate)?;
         let probed = match probed {
             Ok(probed) => probed,
             Err(_) if vidcut_project::folder::extension(file) == "xml" => {
@@ -275,7 +288,7 @@ pub(super) fn add_folder(
             continue;
         }
         let inner = format!("{bin}/{}", name.trim());
-        add_folder(p, sheet_id, env, settings, files, sub, &inner, out)?;
+        add_folder(p, sheet_id, calc, files, sub, &inner, out)?;
     }
     Ok(())
 }
@@ -305,19 +318,25 @@ pub(super) fn relink(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
-    settings: &EditSettings,
+    calc: &CalcCtx<'_>,
     media: Option<&OneOrMany<MediaId>>,
     path: Option<&Path>,
     search: &[PathBuf],
     dry_run: bool,
-) -> Result<MediaRelinkAnswer> {
+) -> Ask<MediaRelinkAnswer> {
+    let settings = calc.settings;
     let ids = match media {
         Some(m) => m.to_vec(),
-        None => p
-            .pool_media()
-            .filter(|m| !env.present(m))
-            .map(|m| m.id)
-            .collect(),
+        None => {
+            calc.present_all(p.pool_media())?;
+            let mut missing = Vec::new();
+            for m in p.pool_media() {
+                if !calc.is_present(m)? {
+                    missing.push(m.id);
+                }
+            }
+            missing
+        }
     };
     let targets: Vec<Media> = ids
         .iter()
@@ -331,11 +350,9 @@ pub(super) fn relink(
     match (path, search.is_empty()) {
         (Some(path), true) => {
             let [m] = targets.as_slice() else {
-                return Err(Error::usage(
-                    "media.relink with a `path` takes one media id",
-                ));
+                return Err(Error::usage("media.relink with a `path` takes one media id").into());
             };
-            let probed = probed_as(env, m, path)?;
+            let probed = probed_as(calc, m, path)??;
             let why = differs(m, &probed);
             let same = why.is_none();
             relinked.push(RelinkedItem {
@@ -349,10 +366,13 @@ pub(super) fn relink(
         (None, false) => {
             let name = |m: &Media| m.path.file_name().map(OsStr::to_os_string);
             let names: HashSet<OsString> = targets.iter().filter_map(name).collect();
-            let found = env.find_files(search, &names);
+            let found = calc.find_files(search, &names)?;
             for m in &targets {
-                let named = name(m).and_then(|n| found.get(&n));
-                match named.and_then(|paths| best_match(env, m, paths)) {
+                let matched = match name(m).and_then(|n| found.get(&n)) {
+                    Some(paths) => best_match(calc, m, paths)?,
+                    None => None,
+                };
+                match matched {
                     Some((probed, None)) => {
                         relinked.push(RelinkedItem {
                             media: m.id,
@@ -379,7 +399,8 @@ pub(super) fn relink(
         _ => {
             return Err(Error::usage(
                 "media.relink takes either a `path` for one item or `search` folders",
-            ));
+            )
+            .into());
         }
     }
     Ok(MediaRelinkAnswer {
@@ -389,31 +410,32 @@ pub(super) fn relink(
     })
 }
 
-fn probed_as(env: &dyn Env, m: &Media, path: &Path) -> Result<ProbedMedia> {
-    match (&m.sequence, &m.info.video) {
-        (Some(_), Some(v)) => env.probe_sequence(path, v.fps),
-        _ => env.probe(path),
-    }
+fn probed_as(calc: &CalcCtx<'_>, m: &Media, path: &Path) -> Ask<Result<ProbedMedia>> {
+    let rate = match (&m.sequence, &m.info.video) {
+        (Some(_), Some(v)) => Some(v.fps),
+        _ => None,
+    };
+    calc.probe(path, rate)
 }
 
 pub(super) fn best_match(
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     m: &Media,
     paths: &[PathBuf],
-) -> Option<(ProbedMedia, Option<String>)> {
+) -> Ask<Option<(ProbedMedia, Option<String>)>> {
     let mut paths: Vec<&PathBuf> = paths.iter().filter(|c| **c != m.path).collect();
     paths.sort_by_key(|c| std::cmp::Reverse(common_tail(&m.path, c)));
     let mut other = None;
     for path in paths {
-        let Ok(probed) = probed_as(env, m, path) else {
+        let Ok(probed) = probed_as(calc, m, path)? else {
             continue;
         };
         match differs(m, &probed) {
-            None => return Some((probed, None)),
+            None => return Ok(Some((probed, None))),
             why => other = other.or(Some((probed, why))),
         }
     }
-    other
+    Ok(other)
 }
 
 pub(super) fn differs(m: &Media, probed: &ProbedMedia) -> Option<String> {
@@ -564,28 +586,26 @@ pub(super) fn ready_smooth(
     Ok(())
 }
 
-pub(super) fn checked_lut(env: &dyn Env, path: &Path) -> Result<Option<PathBuf>> {
+pub(super) fn checked_lut(calc: &CalcCtx<'_>, path: &Path) -> Ask<Option<PathBuf>> {
     if path.as_os_str().is_empty() {
         return Ok(None);
     }
-    let bytes = env.read_file(path)?;
+    let bytes = calc.read_file(path)??;
     vidcut_project::cube::read(path, &bytes).map_err(Error::invalid)?;
     Ok(Some(path.to_path_buf()))
 }
 
 pub(super) fn monitor_lut(
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     (path, follows): (Option<&Path>, bool),
     (lut_key, follow_key): (&str, &str),
-) -> Result<Option<vidcut_project::model::MonitorLut>> {
+) -> Ask<Option<vidcut_project::model::MonitorLut>> {
     use vidcut_project::model::MonitorLut;
     Ok(match (path, follows) {
         (Some(_), true) => {
-            return Err(Error::usage(format!(
-                "give {lut_key} or {follow_key}, not both"
-            )));
+            return Err(Error::usage(format!("give {lut_key} or {follow_key}, not both")).into());
         }
-        (Some(path), false) => Some(match checked_lut(env, path)? {
+        (Some(path), false) => Some(match checked_lut(calc, path)? {
             Some(path) => MonitorLut::File(path),
             None => MonitorLut::None,
         }),
@@ -608,8 +628,8 @@ pub(super) fn set_drop_frame(p: &mut Project, on: bool) -> Result<()> {
 pub(super) fn project_set(
     p: &mut Project,
     set: &ProjectSet,
-    env: &dyn Env,
-) -> Result<Option<Retimed>> {
+    calc: &CalcCtx<'_>,
+) -> Ask<Option<Retimed>> {
     macro_rules! set_opt {
         ($($field:ident),+ $(,)?) => {
             $(if let Some(v) = set.$field { p.settings.$field = v; })+
@@ -628,14 +648,14 @@ pub(super) fn project_set(
     }
     if let Some(sr) = set.sample_rate {
         if !(8_000..=192_000).contains(&sr) {
-            return Err(Error::invalid("sample rate must be 8000..192000"));
+            return Err(Error::invalid("sample rate must be 8000..192000").into());
         }
         p.settings.sample_rate = sr;
     }
     if let Some(ch) = set.channels {
         let most = vidcut_project::model::Settings::MOST_CHANNELS;
         if !(1..=most).contains(&ch) {
-            return Err(Error::invalid(format!("channels must be 1..{most}")));
+            return Err(Error::invalid(format!("channels must be 1..{most}")).into());
         }
         p.settings.channels = ch;
     }
@@ -671,15 +691,15 @@ pub(super) fn project_set(
         (&set.video_monitor_lut, &mut p.settings.video_monitor_lut),
     ] {
         if let Some(path) = src {
-            *dst = checked_lut(env, path)?;
+            *dst = checked_lut(calc, path)?;
         }
     }
     let viewer = (set.color_viewer_lut.as_deref(), set.color_viewer_follows);
-    if let Some(lut) = monitor_lut(env, viewer, ("color_viewer_lut", "color_viewer_follows"))? {
+    if let Some(lut) = monitor_lut(calc, viewer, ("color_viewer_lut", "color_viewer_follows"))? {
         p.settings.color_viewer_lut = lut;
     }
     let scopes = (set.scopes_lut.as_deref(), set.scopes_follow);
-    if let Some(lut) = monitor_lut(env, scopes, ("scopes_lut", "scopes_follow"))? {
+    if let Some(lut) = monitor_lut(calc, scopes, ("scopes_lut", "scopes_follow"))? {
         p.settings.scopes_lut = lut;
     }
     if let Some(profile) = set.dynamics_profile {
@@ -687,7 +707,8 @@ pub(super) fn project_set(
         if profile.start > last || profile.end > last {
             return Err(Error::invalid(format!(
                 "the dynamics profile's start and end must be from 0 to {last}"
-            )));
+            ))
+            .into());
         }
         p.settings.dynamics_profile = profile;
     }
@@ -695,16 +716,15 @@ pub(super) fn project_set(
         if keys == vidcut_project::model::ApplyKeys::CurrentFrame {
             return Err(Error::invalid(
                 "apply_keys is `none`, `source_timecode` or `start_frames`",
-            ));
+            )
+            .into());
         }
         p.settings.apply_keys = keys;
     }
     if let Some(n) = set.preserve_nodes {
         let most = lookup::grade::PRESERVED_NODES;
         if n > most {
-            return Err(Error::invalid(format!(
-                "preserve_nodes is from 0 to {most}"
-            )));
+            return Err(Error::invalid(format!("preserve_nodes is from 0 to {most}")).into());
         }
         p.settings.preserve_nodes = n;
     }
@@ -718,19 +738,17 @@ pub(super) fn project_set(
             .collect();
         let most = lookup::grade_versions::VERSION_NAMES;
         if names.len() > most {
-            return Err(Error::invalid(format!("give {most} version names at most")));
+            return Err(Error::invalid(format!("give {most} version names at most")).into());
         }
         p.settings.version_names = names;
     }
     if let Some(names) = &set.node_stack_layers {
         let most = lookup::grade::NODE_STACK_LAYERS;
         if names.is_empty() || names.len() > most {
-            return Err(Error::invalid(format!(
-                "give 1 to {most} node stack layer names"
-            )));
+            return Err(Error::invalid(format!("give 1 to {most} node stack layer names")).into());
         }
         if names.iter().any(|n| n.trim().is_empty()) {
-            return Err(Error::invalid("a node stack layer needs a name"));
+            return Err(Error::invalid("a node stack layer needs a name").into());
         }
         let count = names.len();
         if count != p.settings.node_stack_layers.len() {
@@ -745,7 +763,8 @@ pub(super) fn project_set(
                 "target_loudness {target} LUFS is outside {}..{}",
                 range.start(),
                 range.end()
-            )));
+            ))
+            .into());
         }
         p.settings.target_loudness = target;
     }
@@ -863,15 +882,13 @@ pub(super) fn raw_sidecar(
     sheet_id: &SheetId,
     id: ClipId,
     action: vidcut_commands::SidecarAction,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
-) -> Result<RawSidecarAnswer> {
+) -> Ask<RawSidecarAnswer> {
     let (media_id, media_path, resolved_braw, base_braw) = {
         let (clip, media, info) = clip_raw_media(p, sheet_id, id)?;
         if info.format != vidcut_project::camera_raw::RawFormat::BlackmagicRaw {
-            return Err(Error::invalid(
-                "sidecar files apply only to Blackmagic RAW clips",
-            ));
+            return Err(Error::invalid("sidecar files apply only to Blackmagic RAW clips").into());
         }
         let resolved = vidcut_project::camera_raw::ResolvedCameraRaw::resolve(
             &p.settings.camera_raw,
@@ -881,9 +898,7 @@ pub(super) fn raw_sidecar(
         );
         let vidcut_project::camera_raw::ResolvedRawParams::BlackmagicRaw(braw) = resolved.params
         else {
-            return Err(Error::invalid(
-                "sidecar files apply only to Blackmagic RAW clips",
-            ));
+            return Err(Error::invalid("sidecar files apply only to Blackmagic RAW clips").into());
         };
         (media.id, media.path.clone(), braw, info.default_braw())
     };
@@ -892,7 +907,7 @@ pub(super) fn raw_sidecar(
         vidcut_commands::SidecarAction::Save => {
             let bytes = vidcut_project::camera_raw::format_braw_sidecar(&resolved_braw)?;
             if !dry_run {
-                env.write_file(&path, &bytes)?;
+                calc.write_file(path.clone(), bytes);
             }
             if let Some(m) = p.media.get_mut(media_id)
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())
@@ -913,7 +928,7 @@ pub(super) fn raw_sidecar(
             })
         }
         vidcut_commands::SidecarAction::Reload => {
-            let bytes = env.read_file(&path)?;
+            let bytes = calc.read_file(&path)??;
             let parsed = vidcut_project::camera_raw::parse_braw_sidecar(&bytes, &base_braw)?;
             if let Some(m) = p.media.get_mut(media_id)
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())

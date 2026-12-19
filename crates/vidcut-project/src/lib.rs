@@ -27,6 +27,7 @@ pub mod generators;
 pub mod grade;
 pub mod grade_keys;
 pub mod image;
+pub mod imported;
 pub mod insert_memory;
 pub mod keyframes;
 pub mod layers;

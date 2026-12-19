@@ -239,7 +239,6 @@ impl Live {
             let path = self.project.as_ref()?.store.path().to_path_buf();
             let project = p.clone();
             return Some(plain(move || {
-                use vidcut_core::Env;
                 let env = AvEnv::for_project(&path);
                 for plan in &looks {
                     env.still(&project, plan, false)?;

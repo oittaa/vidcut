@@ -132,8 +132,9 @@ pub fn ducking_graph_with(
     d: &Duck,
     range: (i64, i64),
     env: &dyn Sources,
+    present: &dyn Fn(&Media) -> bool,
 ) -> Result<vidcut_project::duck::Graph> {
-    graph(p, sheet_id, target, d, range, env)
+    graph(p, sheet_id, target, d, range, env, present)
 }
 
 pub fn measure_ducking_with(
@@ -142,9 +143,10 @@ pub fn measure_ducking_with(
     target: TrackId,
     d: &Duck,
     env: &dyn Sources,
+    present: &dyn Fn(&Media) -> bool,
     download: bool,
 ) -> Result<()> {
-    measure(p, sheet_id, target, d, env, download)
+    measure(p, sheet_id, target, d, env, present, download)
 }
 
 pub fn heard_speech_with(

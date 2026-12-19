@@ -38,7 +38,7 @@ pub(super) fn try_edit(
     };
     Some(match cmd {
         ProjectCommand::ProjectSet(params) => {
-            set(p, sheet_id, params, env, playhead, dry_run).map_err(super::calc::Missing::from)
+            set(p, sheet_id, params, env, calc, playhead, dry_run)
         }
         ProjectCommand::Apply { commands, .. } => batch(
             p,
@@ -60,16 +60,20 @@ pub(super) fn try_query(
     sheet_id: &SheetId,
     history: &Labels,
     request: &Request,
-    env: &dyn Env,
-) -> Option<Result<(ProjectAnswer, TrackNames)>> {
+    calc: &CalcCtx<'_>,
+) -> Option<Ask<(ProjectAnswer, TrackNames)>> {
     let Request::Project(cmd) = request else {
         return None;
     };
     Some(match cmd {
-        ProjectCommand::ProjectGet {} => get(p),
-        ProjectCommand::ProjectSummary {} => summary(p, sheet_id),
-        ProjectCommand::Probe { path } => probe(env, path),
-        ProjectCommand::HistoryGet { .. } => history_get_labels(history),
+        ProjectCommand::ProjectGet {} => get(p).map_err(super::calc::Missing::from),
+        ProjectCommand::ProjectSummary {} => {
+            summary(p, sheet_id).map_err(super::calc::Missing::from)
+        }
+        ProjectCommand::Probe { path } => probe(calc, path),
+        ProjectCommand::HistoryGet { .. } => {
+            history_get_labels(history).map_err(super::calc::Missing::from)
+        }
         ProjectCommand::Schema { .. }
         | ProjectCommand::Doctor {}
         | ProjectCommand::PresetsList {}
@@ -83,7 +87,8 @@ pub(super) fn try_query(
         | ProjectCommand::DecodersList {} => Err(Error::internal(format!(
             "{} is answered by the session, not the editor",
             request.method()
-        ))),
+        ))
+        .into()),
         _ => return None,
     })
 }
@@ -138,8 +143,8 @@ fn summary(p: &Project, sheet_id: &SheetId) -> Result<(ProjectAnswer, TrackNames
     ))
 }
 
-fn probe(env: &dyn Env, path: &Path) -> Result<(ProjectAnswer, TrackNames)> {
-    let probed = env.probe(path)?;
+fn probe(calc: &CalcCtx<'_>, path: &Path) -> Ask<(ProjectAnswer, TrackNames)> {
+    let probed = calc.probe(path, None)??;
     Ok((
         ProjectAnswer::Probe(Box::new(ProbeAnswer {
             path: probed.path,
@@ -160,16 +165,18 @@ fn history_get_labels(history: &Labels) -> Result<(ProjectAnswer, TrackNames)> {
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn set(
     p: &mut Project,
     sheet_id: &SheetId,
     set: &ProjectSet,
     env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<(ProjectAnswer, TrackNames)> {
+) -> Ask<(ProjectAnswer, TrackNames)> {
     let open = (p.open_sheet(), p.fps());
-    let retimed = apply_project_set(p, set, env)?;
+    let retimed = apply_project_set(p, set, calc)?;
     if set.download && !dry_run {
         let ids: Vec<ClipId> = p.tracks(sheet_id).every_clip().map(|c| c.id).collect();
         ready_retimes(env, p, sheet_id, &ids)?;

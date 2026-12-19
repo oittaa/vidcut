@@ -99,23 +99,25 @@ pub(super) fn try_edit(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<(EditAnswer, TrackNames)>> {
+) -> Option<Ask<(EditAnswer, TrackNames)>> {
+    let settings = calc.settings;
     let Request::Edit(cmd) = request else {
         return None;
     };
-    Some(match cmd {
-        EditCommand::CompoundOpen { clip, compound } => compound_open(
-            p,
-            sheet_id,
-            clip.as_ref(),
-            compound.as_ref(),
-            env,
-            settings,
-            playhead,
-        ),
+    let out: Result<(EditAnswer, TrackNames)> = match cmd {
+        EditCommand::CompoundOpen { clip, compound } => {
+            return Some(compound_open(
+                p,
+                sheet_id,
+                clip.as_ref(),
+                compound.as_ref(),
+                calc,
+                playhead,
+            ));
+        }
         EditCommand::CompoundClose { to } => compound_close(p, *to),
         EditCommand::CompoundSet {
             clip,
@@ -252,7 +254,7 @@ pub(super) fn try_edit(
             playhead,
         ),
         EditCommand::EditDecompose { clips } => {
-            edit_decompose(p, sheet_id, clips, env, settings, playhead)
+            return Some(edit_decompose(p, sheet_id, clips, calc, playhead));
         }
         EditCommand::EditSlide {
             clips,
@@ -379,7 +381,8 @@ pub(super) fn try_edit(
             *gap,
             playhead,
         ),
-    })
+    };
+    Some(out.map_err(Missing::from))
 }
 
 pub(super) fn try_query(
@@ -422,10 +425,9 @@ fn compound_open(
     sheet_id: &SheetId,
     clip: Option<&ClipRef>,
     compound: Option<&TimelineRef>,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let v = match (clip, compound) {
         (Some(clip), None) => {
             let id = resolve_any_clip(p, sheet_id, clip, playhead)?;
@@ -435,23 +437,19 @@ fn compound_open(
             {
                 let at = Lookup::default();
                 let mut joined = Joined::kept(p);
-                let _ = unpack_compound(
-                    p,
-                    sheet_id,
-                    cid,
-                    env,
-                    settings,
-                    at,
-                    8,
-                    &mut joined,
-                    &mut Vec::new(),
-                );
+                if let Err(Missing::Need(n)) =
+                    unpack_compound(p, sheet_id, cid, calc, at, 8, &mut joined, &mut Vec::new())
+                {
+                    return Err(Missing::Need(n));
+                }
             }
             ops::compound::open_clip(p, sheet_id, id)?
         }
         (None, Some(compound)) => ops::compound::open_pooled(p, compound)?,
-        (None, None) => return Err(Error::usage("give `clip` or `compound`")),
-        (Some(_), Some(_)) => return Err(Error::usage("give `clip` or `compound`, not both")),
+        (None, None) => return Err(Error::usage("give `clip` or `compound`").into()),
+        (Some(_), Some(_)) => {
+            return Err(Error::usage("give `clip` or `compound`, not both").into());
+        }
     };
     let ans: CompoundPathAnswer =
         serde_json::from_value(v).map_err(|e| Error::internal(e.to_string()))?;
@@ -1595,10 +1593,9 @@ fn edit_decompose(
     p: &mut Project,
     sheet_id: &SheetId,
     clips: &vidcut_commands::OneOrMany<ClipRef>,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(EditAnswer, TrackNames)> {
+) -> Ask<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
     let ids = ops::compound::leads(p, sheet_id, &ids);
     let (mut made, mut warnings, mut played) = (Vec::new(), Vec::new(), Vec::new());
@@ -1611,8 +1608,7 @@ fn edit_decompose(
             p,
             sheet_id,
             id,
-            env,
-            settings,
+            calc,
             (Lookup::default(), false),
             &mut joined,
             &mut warnings,
@@ -1622,16 +1618,7 @@ fn edit_decompose(
         played: &played,
         ..Lookup::default()
     };
-    fill_contents(
-        p,
-        sheet_id,
-        &made,
-        env,
-        settings,
-        at,
-        &mut joined,
-        &mut warnings,
-    );
+    fill_contents(p, sheet_id, &made, calc, at, &mut joined, &mut warnings)?;
     Ok(plain(EditAnswer::EditDecompose(ClipsWarningsAnswer {
         clips: made,
         warnings,

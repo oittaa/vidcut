@@ -28,27 +28,21 @@ pub(crate) fn query(
             .map(|(a, n)| (Answer::Sound(a), n))
             .map_err(Missing::from);
     }
-    if let Some(res) = super::subtitles::try_query(p, sheet_id, request, env, playhead, dry_run) {
-        return res
-            .map(|(a, n)| (Answer::Subtitles(a), n))
-            .map_err(Missing::from);
+    if let Some(res) = super::subtitles::try_query(p, sheet_id, request, calc, playhead, dry_run) {
+        return res.map(|(a, n)| (Answer::Subtitles(a), n));
     }
     if let Some(res) =
         super::media_cmd::try_query(p, sheet_id, request, env, calc, playhead, dry_run)
     {
         return res.map(|(a, n)| (Answer::Media(a), n));
     }
-    if let Some(res) = super::project::try_query(p, sheet_id, history, request, env) {
-        return res
-            .map(|(a, n)| (Answer::Project(a), n))
-            .map_err(Missing::from);
+    if let Some(res) = super::project::try_query(p, sheet_id, history, request, calc) {
+        return res.map(|(a, n)| (Answer::Project(a), n));
     }
     if let Some(res) =
-        super::timeline::try_query(p, sheet_id, request, env, calc.settings, playhead, dry_run)
+        super::timeline::try_query(p, sheet_id, request, env, calc, playhead, dry_run)
     {
-        return res
-            .map(|(a, n)| (Answer::Timeline(a), n))
-            .map_err(Missing::from);
+        return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
     if let Some(res) = super::edit_cmd::try_query(p, request, playhead) {
         return res
@@ -60,12 +54,8 @@ pub(crate) fn query(
             .map(|(a, n)| (Answer::Picture(a), n))
             .map_err(Missing::from);
     }
-    if let Some(res) =
-        super::color::try_query(p, sheet_id, request, env, calc.settings, playhead, dry_run)
-    {
-        return res
-            .map(|a| (Answer::Color(a), TrackNames::default()))
-            .map_err(Missing::from);
+    if let Some(res) = super::color::try_query(p, sheet_id, request, env, calc, playhead, dry_run) {
+        return res.map(|a| (Answer::Color(a), TrackNames::default()));
     }
     if let Some(res) = super::window::try_query(request) {
         return res

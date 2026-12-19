@@ -34,7 +34,7 @@ use super::media::{
 use super::query::measured_range;
 use super::resolve::*;
 use super::speech::*;
-use super::{Ask, CalcCtx, EditSettings, Env, Missing};
+use super::{Ask, CalcCtx, Env, Missing};
 
 pub(super) fn try_edit(
     p: &mut Project,
@@ -50,37 +50,51 @@ pub(super) fn try_edit(
         return None;
     };
     let res = match cmd {
-        MediaCommand::MediaAdd(params) => media_add(p, sheet_id, params, env, settings),
+        MediaCommand::MediaAdd(params) => {
+            return Some(
+                media_add(p, sheet_id, params, env, calc).map(|a| (a, TrackNames::default())),
+            );
+        }
         MediaCommand::MediaAddFolder {
             path,
             bin,
             sequence,
             fps,
-        } => media_add_folder(
-            p,
-            sheet_id,
-            path,
-            bin.as_deref(),
-            *sequence,
-            *fps,
-            env,
-            settings,
-        ),
+        } => {
+            return Some(
+                media_add_folder(
+                    p,
+                    sheet_id,
+                    path,
+                    bin.as_deref(),
+                    *sequence,
+                    *fps,
+                    env,
+                    calc,
+                )
+                .map(|a| (a, TrackNames::default())),
+            );
+        }
         MediaCommand::MediaRemove { media } => media_remove(p, media),
         MediaCommand::MediaRelink {
             media,
             path,
             search,
-        } => media_relink(
-            p,
-            sheet_id,
-            env,
-            settings,
-            media.as_ref(),
-            path.as_deref(),
-            search,
-            dry_run,
-        ),
+        } => {
+            return Some(
+                media_relink(
+                    p,
+                    sheet_id,
+                    env,
+                    calc,
+                    media.as_ref(),
+                    path.as_deref(),
+                    search,
+                    dry_run,
+                )
+                .map(|a| (a, TrackNames::default())),
+            );
+        }
         MediaCommand::MediaRename { media, name } => media_rename(p, *media, name),
         MediaCommand::MediaSubclip(params) => media_subclip(p, sheet_id, params),
         MediaCommand::MediaSubclipSet {
@@ -108,7 +122,11 @@ pub(super) fn try_edit(
             transcript,
         } => media_transcripts_main(p, *media, *stream, transcript.as_deref(), env),
         MediaCommand::MediaWordsSet(params) => media_words_set(p, params, env),
-        MediaCommand::MediaSet(params) => media_set(p, params, env, dry_run),
+        MediaCommand::MediaSet(params) => {
+            return Some(
+                media_set(p, params, env, calc, dry_run).map(|a| (a, TrackNames::default())),
+            );
+        }
         MediaCommand::MediaMarksSet(params) => media_marks_set(p, sheet_id, params),
         MediaCommand::MediaFlagsAdd {
             media,
@@ -169,7 +187,10 @@ pub(super) fn try_edit(
         MediaCommand::RawSet { clips, raw } => raw_set(p, sheet_id, clips.as_ref(), raw, playhead),
         MediaCommand::RawReset { clips } => raw_reset(p, sheet_id, clips.as_ref(), playhead),
         MediaCommand::RawSidecar { clip, action } => {
-            raw_sidecar_cmd(p, sheet_id, clip.as_ref(), *action, env, playhead, dry_run)
+            return Some(
+                raw_sidecar_cmd(p, sheet_id, clip.as_ref(), *action, calc, playhead, dry_run)
+                    .map(|a| (a, TrackNames::default())),
+            );
         }
         _ => return None,
     };
@@ -191,15 +212,19 @@ pub(super) fn try_query(
     let Request::Media(cmd) = request else {
         return None;
     };
-    let settings = calc.settings;
+    let _settings = calc.settings;
     let plain = |res: Result<MediaAnswer>| {
         res.map(|a| (a, TrackNames::default()))
             .map_err(Missing::from)
     };
     Some(match cmd {
-        MediaCommand::MediaList {} => Ok((media_list(p, env, settings), TrackNames::default())),
-        MediaCommand::MediaGet { media } => plain(media_get(p, sheet_id, *media, env, settings)),
-        MediaCommand::MediaDetails { media } => plain(media_details(p, *media, env)),
+        MediaCommand::MediaList {} => media_list(p, env, calc).map(|a| (a, TrackNames::default())),
+        MediaCommand::MediaGet { media } => {
+            media_get(p, sheet_id, *media, env, calc).map(|a| (a, TrackNames::default()))
+        }
+        MediaCommand::MediaDetails { media } => {
+            media_details(p, *media, calc).map(|a| (a, TrackNames::default()))
+        }
         MediaCommand::MediaTranscribe {
             media,
             stream,
@@ -267,7 +292,13 @@ fn finite(db: f64) -> Option<f64> {
     db.is_finite().then_some(db)
 }
 
-pub(super) fn media_item(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) -> MediaItemAnswer {
+pub(super) fn media_item(
+    p: &Project,
+    m: &Media,
+    env: &dyn Env,
+    calc: &CalcCtx<'_>,
+    proxies: &Path,
+) -> Ask<MediaItemAnswer> {
     let frames = p.clip_frames(m);
     let still = m.is_still();
     let video = m.info.video.as_ref().map(|v| {
@@ -312,7 +343,7 @@ pub(super) fn media_item(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) 
             kept_info(s, &kept, &main)
         })
         .collect();
-    MediaItemAnswer {
+    Ok(MediaItemAnswer {
         id: m.id,
         name: m.name.clone(),
         path: m.path.clone(),
@@ -322,7 +353,7 @@ pub(super) fn media_item(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) 
         audio_streams: m.info.audio.len(),
         subtitles: m.subtitles.clone(),
         font: m.font.clone(),
-        missing: !env.present(m),
+        missing: !calc.is_present(m)?,
         marks: m.marks.clone(),
         bin: m.bin.clone(),
         matte: m.matte.clone(),
@@ -349,16 +380,17 @@ pub(super) fn media_item(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) 
         transcripts,
         words: m.words.clone(),
         left_out: m.left_out.clone(),
-    }
+    })
 }
 
 fn media_add(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &MediaAdd,
-    env: &dyn Env,
-    settings: &EditSettings,
-) -> Result<MediaAnswer> {
+    _env: &dyn Env,
+    calc: &CalcCtx<'_>,
+) -> Ask<MediaAnswer> {
+    let settings = calc.settings;
     let MediaAdd {
         paths,
         bin,
@@ -369,21 +401,21 @@ fn media_add(
     if fps.is_some() && !sequence {
         return Err(Error::usage(
             "fps is the frame rate of image sequences: add them with sequence",
-        ));
+        )
+        .into());
     }
     matte_target(p, matte.as_ref(), bin.is_some())?;
     let (mut ids, mut named) = (Vec::new(), HashSet::new());
     let mut files = PoolFiles::of(p);
     for path in paths {
-        let probed = match sequence {
-            true => env.probe_sequence(path, fps.unwrap_or(p.fps()))?,
-            false => env.probe(path)?,
-        };
+        let rate = sequence.then(|| fps.unwrap_or(p.fps()));
+        let probed = calc.probe(path, rate)??;
         if matte.is_some() && probed.info.video.is_none() {
             return Err(Error::invalid(format!(
                 "{} has no pictures to be a matte",
                 path.display()
-            )));
+            ))
+            .into());
         }
         let still = still_secs(p, sheet_id, settings)?;
         let (id, subclips) = add_media(p, sheet_id, &mut files, (probed, matte.as_ref()), still);
@@ -407,27 +439,23 @@ fn media_add_folder(
     bin: Option<&str>,
     sequence: bool,
     fps: Option<Rational>,
-    env: &dyn Env,
-    settings: &EditSettings,
-) -> Result<MediaAnswer> {
+    _env: &dyn Env,
+    calc: &CalcCtx<'_>,
+) -> Ask<MediaAnswer> {
     if fps.is_some() && !sequence {
         return Err(Error::usage(
             "fps is the frame rate of image sequences: add them with sequence",
-        ));
+        )
+        .into());
     }
     let parent = bin.unwrap_or_default().to_string();
     if !ops::has_bin(p, &parent) {
-        return Err(Error::not_found(format!(
-            "no bin {parent:?}; add it with bins.add"
-        )));
+        return Err(Error::not_found(format!("no bin {parent:?}; add it with bins.add")).into());
     }
-    let folder = env.read_folder(path)?;
+    let folder = calc.read_folder(path)??;
     let name = folder.name().trim().to_string();
     if name.is_empty() {
-        return Err(Error::usage(format!(
-            "{} has no name to give its bin",
-            path.display()
-        )));
+        return Err(Error::usage(format!("{} has no name to give its bin", path.display())).into());
     }
     let top = match parent.is_empty() {
         true => name,
@@ -439,11 +467,9 @@ fn media_add_folder(
         ..FolderImport::default()
     };
     let mut files = PoolFiles::of(p);
-    add_folder(
-        p, sheet_id, env, settings, &mut files, &folder, &top, &mut out,
-    )?;
+    add_folder(p, sheet_id, calc, &mut files, &folder, &top, &mut out)?;
     if out.media.is_empty() {
-        return Err(Error::media(no_media(path, &out.skipped)));
+        return Err(Error::media(no_media(path, &out.skipped)).into());
     }
     Ok(MediaAnswer::MediaAddFolder(MediaAddFolderAnswer {
         bin: top,
@@ -452,13 +478,14 @@ fn media_add_folder(
     }))
 }
 
-fn media_list(p: &Project, env: &dyn Env, settings: &EditSettings) -> MediaAnswer {
-    let proxies = &settings.proxy_dir;
-    MediaAnswer::MediaList(
-        p.pool_media()
-            .map(|m| media_item(p, m, env, proxies))
-            .collect(),
-    )
+fn media_list(p: &Project, env: &dyn Env, calc: &CalcCtx<'_>) -> Ask<MediaAnswer> {
+    calc.present_all(p.pool_media())?;
+    let proxies = &calc.settings.proxy_dir;
+    let mut items = Vec::new();
+    for m in p.pool_media() {
+        items.push(media_item(p, m, env, calc, proxies)?);
+    }
+    Ok(MediaAnswer::MediaList(items))
 }
 
 fn media_get(
@@ -466,10 +493,10 @@ fn media_get(
     sheet_id: &SheetId,
     media: MediaId,
     env: &dyn Env,
-    settings: &EditSettings,
-) -> Result<MediaAnswer> {
+    calc: &CalcCtx<'_>,
+) -> Ask<MediaAnswer> {
     let m = pool_item(p, media)?;
-    let item = media_item(p, m, env, &settings.proxy_dir);
+    let item = media_item(p, m, env, calc, &calc.settings.proxy_dir)?;
     let pooled = p
         .pool_compounds()
         .filter(|k| p.compound_files(*k).contains(&media))
@@ -485,7 +512,7 @@ fn media_get(
     })))
 }
 
-fn media_details(p: &Project, media: MediaId, env: &dyn Env) -> Result<MediaAnswer> {
+fn media_details(p: &Project, media: MediaId, calc: &CalcCtx<'_>) -> Ask<MediaAnswer> {
     let m = p
         .pooled(media)
         .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
@@ -493,7 +520,7 @@ fn media_details(p: &Project, media: MediaId, env: &dyn Env) -> Result<MediaAnsw
         media: m.id,
         path: m.path.clone(),
         size: m.size,
-        details: env.media_details(m)?,
+        details: calc.media_details(m)??,
     })))
 }
 
@@ -512,13 +539,13 @@ fn media_relink(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
-    settings: &EditSettings,
+    calc: &CalcCtx<'_>,
     media: Option<&OneOrMany<MediaId>>,
     path: Option<&Path>,
     search: &[std::path::PathBuf],
     dry_run: bool,
-) -> Result<MediaAnswer> {
-    relink(p, sheet_id, env, settings, media, path, search, dry_run).map(MediaAnswer::MediaRelink)
+) -> Ask<MediaAnswer> {
+    relink(p, sheet_id, env, calc, media, path, search, dry_run).map(MediaAnswer::MediaRelink)
 }
 
 fn media_rename(p: &mut Project, media: MediaId, name: &str) -> Result<MediaAnswer> {
@@ -956,8 +983,9 @@ fn media_set(
     p: &mut Project,
     params: &MediaSet,
     env: &dyn Env,
+    calc: &CalcCtx<'_>,
     dry_run: bool,
-) -> Result<MediaAnswer> {
+) -> Ask<MediaAnswer> {
     let MediaSet {
         media,
         color,
@@ -996,10 +1024,11 @@ fn media_set(
             "give color, camera, reel, created, scene, shot, take, comment, \
              color_space, input_lut, alpha_mode, or an Upscale field: upscale, sharpness \
              or upscaler",
-        ));
+        )
+        .into());
     }
     if let Some(path) = input_lut {
-        let lut = checked_lut(env, path)?;
+        let lut = checked_lut(calc, path)?;
         ops::set_media_input_lut(p, &media.to_vec(), lut)?;
     }
     if let Some(color) = color {
@@ -1009,9 +1038,7 @@ fn media_set(
     if let Some(date) = created.as_deref().filter(|date| !date.is_empty())
         && !ops::is_date(date)
     {
-        return Err(Error::invalid(format!(
-            "{date} is not a date; give YYYY-MM-DD"
-        )));
+        return Err(Error::invalid(format!("{date} is not a date; give YYYY-MM-DD")).into());
     }
     let fields: [fn(&mut Media) -> &mut Option<String>; 7] = [
         |m| &mut m.camera,
@@ -1610,12 +1637,12 @@ fn raw_sidecar_cmd(
     sheet_id: &SheetId,
     clip: Option<&ClipRef>,
     action: SidecarAction,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<MediaAnswer> {
+) -> Ask<MediaAnswer> {
     let id = raw_target(p, sheet_id, clip, playhead)?;
-    raw_sidecar(p, sheet_id, id, action, env, dry_run).map(MediaAnswer::RawSidecar)
+    raw_sidecar(p, sheet_id, id, action, calc, dry_run).map(MediaAnswer::RawSidecar)
 }
 
 fn pool_sort_name(sort: PoolSort) -> &'static str {

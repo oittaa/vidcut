@@ -13,25 +13,8 @@ use vidcut_project::model::{
 use vidcut_project::speech::SubtitleFormat;
 use vidcut_project::subtitles::{Read, Timed};
 
-pub fn format_of(path: &Path) -> Option<SubtitleFormat> {
-    match read_format(path)? {
-        SubtitleFileFormat::Srt => Some(SubtitleFormat::Srt),
-        SubtitleFileFormat::Srtx => None,
-        SubtitleFileFormat::Vtt => Some(SubtitleFormat::Vtt),
-        SubtitleFileFormat::Ttml => Some(SubtitleFormat::Ttml),
-    }
-}
-
-fn read_format(path: &Path) -> Option<SubtitleFileFormat> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    match ext.as_str() {
-        "srt" => Some(SubtitleFileFormat::Srt),
-        "srtx" => Some(SubtitleFileFormat::Srtx),
-        "vtt" | "webvtt" => Some(SubtitleFileFormat::Vtt),
-        "ttml" | "dfxp" | "xml" => Some(SubtitleFileFormat::Ttml),
-        _ => None,
-    }
-}
+use vidcut_project::subtitles::read_format;
+pub use vidcut_project::subtitles::{collect, format_of, is_file};
 
 fn extension(format: SubtitleFormat) -> &'static str {
     read_extension(match format {
@@ -61,10 +44,6 @@ fn sniff(source: &str) -> Option<SubtitleFileFormat> {
     } else {
         None
     }
-}
-
-pub fn is_file(path: &Path) -> bool {
-    read_format(path).is_some()
 }
 
 pub fn pool_item(bytes: &[u8], path: &Path) -> Result<(MediaInfo, SubtitleFile)> {
@@ -140,37 +119,6 @@ pub fn write(cues: &[Timed], format: SubtitleFormat, how: &Writing) -> Written {
         ),
     };
     Written { text, warnings }
-}
-
-fn origin(p: &Project) -> f64 {
-    p.start_tc() as f64 / p.fps().as_f64()
-}
-
-pub fn collect(
-    p: &Project,
-    sheet_id: &SheetId,
-    ti: usize,
-    range: (i64, i64),
-    timecode: bool,
-) -> Vec<Timed> {
-    let fps = p.fps().as_f64();
-    let (a, b) = range;
-    let (zero, base) = if timecode { (0, origin(p)) } else { (a, 0.0) };
-    p.subtitles(sheet_id)[ti]
-        .cues
-        .iter()
-        .filter(|c| c.start < b && c.end() > a && !c.text.trim().is_empty())
-        .map(|c| Timed {
-            start: base + (c.start.max(a) - zero) as f64 / fps,
-            end: base + (c.end().min(b) - zero) as f64 / fps,
-            text: c.text.clone(),
-            place: c.place,
-            words: Vec::new(),
-            speaker: c.speaker.as_deref().map(|k| p.speakers.name(k)),
-            style: c.style.clone(),
-            word_styles: c.words.iter().map(|w| w.style.clone()).collect(),
-        })
-        .collect()
 }
 
 pub struct Beside {

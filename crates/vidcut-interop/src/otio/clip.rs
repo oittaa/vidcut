@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::{Value, json};
 
@@ -14,78 +14,6 @@ use vidcut_project::model::{
 };
 
 pub(super) const SAME: f64 = 1e-6;
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ImportedCompound {
-    pub own: Option<Compound>,
-    pub stack: Kept,
-    pub kept: KeptCompound,
-    pub stack_name: String,
-    pub fps: Rational,
-    pub frames: i64,
-    pub sequence_id: String,
-}
-
-impl ImportedCompound {
-    pub fn name<'a>(&'a self, c: &'a ImportedClip) -> &'a str {
-        [
-            c.label(),
-            self.own.as_ref().map_or("", |k| &k.name),
-            &self.stack_name,
-        ]
-        .into_iter()
-        .find(|n| !n.trim().is_empty())
-        .unwrap_or("Compound Clip")
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
-pub struct MediaRef {
-    pub url: String,
-    pub shown: String,
-    pub paths: Vec<PathBuf>,
-    pub file_name: String,
-    pub sequence: Option<Rational>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Counted {
-    InItem,
-    InFile { skipped: f64 },
-    ByTimecode,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ImportedClip {
-    pub key: usize,
-    pub track: String,
-    pub layer: usize,
-    pub clip: Timed,
-    pub own: bool,
-    pub named: bool,
-    pub color: Option<String>,
-    pub media: MediaRef,
-    pub counted: Counted,
-    pub sources: Vec<(u32, u32)>,
-    pub link: Option<i64>,
-    pub title_from: Option<Value>,
-    pub compound: Option<ImportedCompound>,
-    pub markers: Vec<NewMarker>,
-}
-
-impl ImportedClip {
-    pub fn label(&self) -> &str {
-        self.clip.name.as_deref().unwrap_or_default()
-    }
-
-    pub fn is_block(&self) -> bool {
-        self.clip.is_generator() || self.compound.is_some()
-    }
-
-    pub fn has_picture(&self) -> bool {
-        lookup::picture::has_picture(&self.clip)
-    }
-}
 
 pub(super) struct Items<'a> {
     pub project: &'a Project,
@@ -444,7 +372,7 @@ impl Reader<'_> {
                     .push(c.name.clone().unwrap_or_else(|| "title".into()));
                 unnamed(c, shown);
                 unnamed(c, &t.label());
-                out.title_from = Some(reference.clone());
+                out.title_from = Some(keep(reference));
                 c.source = ClipSource::Title(Box::new(t));
             } else if let Some(g) = generators::read(reference, origin) {
                 unnamed(c, shown);
