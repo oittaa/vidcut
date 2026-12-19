@@ -31,6 +31,7 @@ pub(super) fn try_query(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Option<Result<ColorAnswer>> {
@@ -50,21 +51,23 @@ pub(super) fn try_query(
         ColorCommand::GradeGet { target, at } => {
             grade_get(p, sheet_id, target, at.as_ref(), playhead)
         }
-        ColorCommand::GalleryGet {} => gallery_get(p, env),
-        ColorCommand::GalleryExport(params) => gallery_export(p, env, params, dry_run),
+        ColorCommand::GalleryGet {} => gallery_get(p, env, settings),
+        ColorCommand::GalleryExport(params) => gallery_export(p, env, settings, params, dry_run),
         ColorCommand::GalleryAlbumList {} => gallery_album_list(p, env),
         ColorCommand::ColorGroupGet {} => Ok(color_group_get(p, sheet_id)),
-        ColorCommand::GalleryMemoryList {} => Ok(gallery_memory_list(p, env)),
+        ColorCommand::GalleryMemoryList {} => Ok(gallery_memory_list(p, settings)),
         _ => return None,
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Option<Result<ColorAnswer>> {
@@ -74,7 +77,9 @@ pub(super) fn try_edit(
     Some(match cmd {
         ColorCommand::GradeSet(params) => grade_set(p, sheet_id, params, playhead),
         ColorCommand::GradeClear(params) => grade_clear(p, sheet_id, params, playhead),
-        ColorCommand::GradePrinter(params) => grade_printer(p, sheet_id, params, env, playhead),
+        ColorCommand::GradePrinter(params) => {
+            grade_printer(p, sheet_id, params, settings, playhead)
+        }
         ColorCommand::GradeAutoColor {
             target,
             node,
@@ -87,6 +92,7 @@ pub(super) fn try_edit(
             target,
             (*node, at.as_ref(), *tool),
             env,
+            settings,
             playhead,
         ),
         ColorCommand::GradeQualifierPick(params) => {
@@ -134,15 +140,16 @@ pub(super) fn try_edit(
             request,
             (at.as_ref(), *album, *memory, *grade),
             env,
+            settings,
             playhead,
             dry_run,
         ),
         ColorCommand::GalleryLabel { still, label } => gallery_label(p, pg, *still, label),
         ColorCommand::GalleryMemoryCopy { still, memory } => {
-            gallery_memory_copy(p, pg, *still, *memory, env, dry_run)
+            gallery_memory_copy(p, pg, *still, *memory, env, settings, dry_run)
         }
         ColorCommand::GalleryMemoryToStill { memory, album } => {
-            gallery_memory_to_still(p, sheet_id, pg, *memory, *album, env, dry_run)
+            gallery_memory_to_still(p, sheet_id, pg, *memory, *album, env, settings, dry_run)
         }
         ColorCommand::GalleryMemoryClear { memory } => gallery_memory_clear(p, *memory),
         ColorCommand::GalleryMemoryLoad {
@@ -163,7 +170,7 @@ pub(super) fn try_edit(
         }
         ColorCommand::GalleryRemove { stills } => gallery_remove(p, pg, stills),
         ColorCommand::GalleryMove { stills, album } => {
-            gallery_move(p, pg, stills, *album, env, dry_run)
+            gallery_move(p, pg, stills, *album, env, settings, dry_run)
         }
         ColorCommand::GalleryImport {
             paths,
@@ -178,6 +185,7 @@ pub(super) fn try_edit(
             *with_output_lut,
             output_lut.as_deref(),
             env,
+            settings,
             dry_run,
         ),
         ColorCommand::GalleryAlbumAdd { name, kind } => {
@@ -471,19 +479,20 @@ fn grade_get(
     )?)))
 }
 
-fn gallery_get(p: &Project, env: &dyn Env) -> Result<ColorAnswer> {
+fn gallery_get(p: &Project, env: &dyn Env, settings: &EditSettings) -> Result<ColorAnswer> {
     let pg = env.load_powergrades()?;
     Ok(ColorAnswer::GalleryGet(ops::gallery::get(
         p,
         &pg,
-        &env.stills_dir(),
-        &env.powergrades_dir(),
+        &settings.stills_dir,
+        &settings.powergrades_dir,
     )))
 }
 
 fn gallery_export(
     p: &Project,
     env: &dyn Env,
+    settings: &EditSettings,
     params: &GalleryExport,
     dry_run: bool,
 ) -> Result<ColorAnswer> {
@@ -506,6 +515,8 @@ fn gallery_export(
                 prefix: params.prefix.as_deref(),
                 use_labels: params.use_labels,
                 with_display_lut: params.with_display_lut,
+                stills_dir: &settings.stills_dir,
+                powergrades_dir: &settings.powergrades_dir,
             },
             dry_run,
         )?,
@@ -521,8 +532,8 @@ fn color_group_get(p: &Project, sheet_id: &SheetId) -> ColorAnswer {
     ColorAnswer::ColorGroupGet(ops::color_groups::get(p, sheet_id))
 }
 
-fn gallery_memory_list(p: &Project, env: &dyn Env) -> ColorAnswer {
-    ColorAnswer::GalleryMemoryList(ops::gallery::memories(p, &env.stills_dir()))
+fn gallery_memory_list(p: &Project, settings: &EditSettings) -> ColorAnswer {
+    ColorAnswer::GalleryMemoryList(ops::gallery::memories(p, &settings.stills_dir))
 }
 
 fn grade_set(
@@ -623,18 +634,19 @@ fn grade_printer(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &GradePrinter,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<ColorAnswer> {
     let (sheet, of) = targets_of(p, sheet_id, &params.target, playhead)?;
     let sheet_id = &sheet;
-    let lights = env.printer_lights();
+    let lights = &settings.printer_lights;
     let at = time_or_playhead(p, sheet_id, params.at.as_ref(), playhead)?;
     let n = (params.node.unwrap_or(1), at);
-    ops::grade::printer(p, sheet_id, &of, n, (params.color, params.points), &lights)?;
+    ops::grade::printer(p, sheet_id, &of, n, (params.color, params.points), lights)?;
     Ok(ColorAnswer::GradePrinter)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn grade_auto_color(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -642,13 +654,14 @@ fn grade_auto_color(
     target: &vidcut_commands::GradeGroupTarget,
     opts: (Option<u32>, Option<&TimeSpec>, bool),
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<ColorAnswer> {
     let (node, at, tool) = opts;
     let of = target_of(p, sheet_id, target, playhead)?;
     let n = node.unwrap_or(1);
     let at = time_or_playhead(p, sheet_id, at, playhead)?;
-    let legacy = !tool && env.printer_lights().use_legacy_auto_color;
+    let legacy = !tool && settings.printer_lights.use_legacy_auto_color;
     let plan = auto_color_plan(p, sheet_id, &of, (n, legacy), at)?;
     let _ = request;
     ops::grade::auto_color(
@@ -793,6 +806,7 @@ fn gallery_grab(
     request: &Request,
     opts: (Option<&TimeSpec>, Option<AlbumId>, Option<char>, GradeLevel),
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Result<ColorAnswer> {
@@ -820,7 +834,7 @@ fn gallery_grab(
     let plan = still_plan(p, sheet_id, t)?;
     let picture = env.still(p, &plan, dry_run)?;
     if to_pg && !dry_run {
-        env.copy_still(&env.stills_dir(), &env.powergrades_dir(), &picture)?;
+        env.copy_still(&settings.stills_dir, &settings.powergrades_dir, &picture)?;
     }
     Ok(ColorAnswer::GalleryGrab(ops::gallery::grab(
         p,
@@ -847,16 +861,18 @@ fn gallery_memory_copy(
     still: StillId,
     memory: char,
     env: &dyn Env,
+    settings: &EditSettings,
     dry_run: bool,
 ) -> Result<ColorAnswer> {
     if let Some(pic) = ops::gallery::copy_to_memory(p, pg, still, memory)?
         && !dry_run
     {
-        env.copy_still(&env.powergrades_dir(), &env.stills_dir(), &pic)?;
+        env.copy_still(&settings.powergrades_dir, &settings.stills_dir, &pic)?;
     }
     Ok(ColorAnswer::GalleryMemoryCopy)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn gallery_memory_to_still(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -864,13 +880,14 @@ fn gallery_memory_to_still(
     memory: char,
     album: Option<AlbumId>,
     env: &dyn Env,
+    settings: &EditSettings,
     dry_run: bool,
 ) -> Result<ColorAnswer> {
     let (still, copy_pic) = ops::gallery::copy_from_memory(p, sheet_id, pg, memory, album)?;
     if let Some(pic) = copy_pic
         && !dry_run
     {
-        env.copy_still(&env.stills_dir(), &env.powergrades_dir(), &pic)?;
+        env.copy_still(&settings.stills_dir, &settings.powergrades_dir, &pic)?;
     }
     Ok(ColorAnswer::GalleryMemoryToStill { still })
 }
@@ -935,15 +952,16 @@ fn gallery_move(
     stills: &OneOrMany<StillId>,
     album: AlbumId,
     env: &dyn Env,
+    settings: &EditSettings,
     dry_run: bool,
 ) -> Result<ColorAnswer> {
     let (copied, moved) = ops::gallery::move_stills(p, pg, &stills.to_vec(), album)?;
     if !dry_run {
-        let (sd, pd) = (env.stills_dir(), env.powergrades_dir());
+        let (sd, pd) = (&settings.stills_dir, &settings.powergrades_dir);
         for (to_pg, pic) in copied {
             match to_pg {
-                true => env.copy_still(&sd, &pd, &pic)?,
-                false => env.copy_still(&pd, &sd, &pic)?,
+                true => env.copy_still(sd, pd, &pic)?,
+                false => env.copy_still(pd, sd, &pic)?,
             }
         }
     }
@@ -959,9 +977,15 @@ fn gallery_import(
     with_output_lut: bool,
     output_lut: Option<&std::path::Path>,
     env: &dyn Env,
+    settings: &EditSettings,
     dry_run: bool,
 ) -> Result<ColorAnswer> {
     let paths = paths.to_vec();
+    let (_, is_pg) = ops::gallery::album_of(p, pg, album)?;
+    let dest_dir = match is_pg {
+        true => &settings.powergrades_dir,
+        false => &settings.stills_dir,
+    };
     Ok(ColorAnswer::GalleryImport {
         stills: ops::gallery::import_stills(
             p,
@@ -972,6 +996,7 @@ fn gallery_import(
                 album,
                 with_output_lut,
                 output_lut,
+                dest_dir,
             },
             dry_run,
         )?,

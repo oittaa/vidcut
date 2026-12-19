@@ -22,7 +22,6 @@ use vidcut_play::export::Ran;
 use vidcut_project::Project;
 use vidcut_project::export::notes::{Note, Progress};
 use vidcut_project::model::{ClipId, Format, RenderJobId};
-use vidcut_project::sources::Sources;
 use vidcut_settings::looks;
 
 use crate::env::AvEnv;
@@ -104,10 +103,9 @@ fn listed_look(look: &looks::Look) -> vidcut_commands::ListedLook {
 }
 
 fn list_looks(kind: Option<looks::LookKind>) -> vidcut_commands::LooksListAnswer {
-    use vidcut_core::Env;
     let (mut found, mut refused) = (Vec::new(), Vec::new());
     for k in kind.map_or(looks::LookKind::ALL.to_vec(), |k| vec![k]) {
-        let listing = vidcut_edit::ops::looks::all(AvEnv::new().looks(k), k);
+        let listing = vidcut_edit::ops::looks::all(AvEnv::new().looks_listing(k), k);
         found.extend(listing.looks.iter().map(listed_look));
         refused.extend(
             listing
@@ -567,7 +565,8 @@ pub(crate) fn run_with(
                 *keyframes,
                 *ripple,
             )?;
-            let mut resp = store.transact(|editor| editor.apply(next, &env, None))?;
+            let settings = env.settings_for(&next.request);
+            let mut resp = store.transact(|editor| editor.apply(next, &settings, &env, None))?;
             resp.result = vidcut_commands::Answer::Project(
                 vidcut_commands::ProjectAnswer::RegistersPaste(meta),
             );
@@ -873,7 +872,8 @@ pub(crate) fn run_with(
                 }
             } else {
                 crate::queue::refuse_existing(&files)?;
-                store.transact(|editor| editor.apply(envelope, &env, None))?
+                let settings = env.settings_for(&envelope.request);
+                store.transact(|editor| editor.apply(envelope, &settings, &env, None))?
             }
         }
         Request::Project(ProjectCommand::Probe { .. }) => {
@@ -881,76 +881,94 @@ pub(crate) fn run_with(
                 vidcut_project::Project::new(Default::default()),
                 Default::default(),
             );
-            editor.apply(envelope, &AvEnv::new(), None)?
+            let env = AvEnv::new();
+            let settings = env.settings_for(&envelope.request);
+            editor.apply(envelope, &settings, &env, None)?
         }
         _ => {
             let store = open()?;
             let env = AvEnv::for_project(store.path());
-            match envelope.request {
-                Request::Media(MediaCommand::ProxyGenerate { .. }) if !envelope.dry_run => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-proxies")?;
-                }
-                Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(_))
-                | Request::Media(
-                    MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
-                ) => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-transcribe")?;
-                }
-                Request::Sound(SoundCommand::SpeakersMatch(_)) => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-voices")?;
-                }
-                Request::Subtitles(SubtitlesCommand::SubtitlesRetime(_)) => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-retime")?;
-                }
-                Request::Picture(
-                    PictureCommand::MotionFind { .. } | PictureCommand::MotionTrack { .. },
+            let mut prepared = false;
+            if !envelope.dry_run
+                && matches!(
+                    &envelope.request,
+                    Request::Project(ProjectCommand::Apply { commands, .. })
+                        if commands.iter().any(|c| crate::live::runs_long(c) && !uses_transcript_loop(c))
                 )
-                | Request::Edit(EditCommand::EditCloseUp { .. }) => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-subjects")?;
-                }
-                Request::Picture(PictureCommand::PictureStabilize { .. }) if !envelope.dry_run => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-stabilize")?;
-                }
-                Request::Picture(PictureCommand::PictureAnalyzeLens { .. })
-                    if !envelope.dry_run =>
-                {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-lens")?;
-                }
-                Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-stills")?;
-                }
-                Request::Picture(PictureCommand::PictureReframe { .. }) if !envelope.dry_run => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-subjects")?;
-                }
-                Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(_)) => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-transcribe")?;
-                }
-                Request::Timeline(
-                    TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
-                        sync: vidcut_project::model::AngleSync::Sound,
-                        ..
-                    })
-                    | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
-                        sync: vidcut_project::model::AngleSync::Sound,
-                        ..
-                    }),
-                ) => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-sound-sync")?;
-                }
-                Request::Timeline(TimelineCommand::MulticamSmartSwitch(_)) if !envelope.dry_run => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-smart-switch")?;
-                }
-                Request::Project(ProjectCommand::Apply { ref commands, .. })
-                    if !envelope.dry_run && commands.iter().any(crate::live::runs_long) =>
-                {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
-                }
-                _ => {}
+            {
+                work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
+                prepared = true;
             }
-            if envelope.request.is_mutation() {
-                store.transact(|editor| editor.apply(envelope, &env, None))?
+            if uses_transcript_loop(&envelope.request) {
+                let env = match prepared {
+                    true => env.heard_only(),
+                    false => env,
+                };
+                run_calc(&store, envelope, &env, hooks)?
             } else {
-                store.load_project()?.apply(envelope, &env, None)?
+                match envelope.request {
+                    Request::Media(MediaCommand::ProxyGenerate { .. }) if !envelope.dry_run => {
+                        work_first(&store, &envelope, &env, hooks, "vidcut-proxies")?;
+                    }
+                    Request::Sound(SoundCommand::SpeakersMatch(_)) => {
+                        work_first(&store, &envelope, &env, hooks, "vidcut-voices")?;
+                    }
+                    Request::Picture(
+                        PictureCommand::MotionFind { .. } | PictureCommand::MotionTrack { .. },
+                    )
+                    | Request::Edit(EditCommand::EditCloseUp { .. }) => {
+                        work_first(&store, &envelope, &env, hooks, "vidcut-subjects")?;
+                    }
+                    Request::Picture(PictureCommand::PictureStabilize { .. })
+                        if !envelope.dry_run =>
+                    {
+                        work_first(&store, &envelope, &env, hooks, "vidcut-stabilize")?;
+                    }
+                    Request::Picture(PictureCommand::PictureAnalyzeLens { .. })
+                        if !envelope.dry_run =>
+                    {
+                        work_first(&store, &envelope, &env, hooks, "vidcut-lens")?;
+                    }
+                    Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
+                        work_first(&store, &envelope, &env, hooks, "vidcut-stills")?;
+                    }
+                    Request::Picture(PictureCommand::PictureReframe { .. })
+                        if !envelope.dry_run =>
+                    {
+                        work_first(&store, &envelope, &env, hooks, "vidcut-subjects")?;
+                    }
+                    Request::Timeline(
+                        TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
+                            sync: vidcut_project::model::AngleSync::Sound,
+                            ..
+                        })
+                        | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
+                            sync: vidcut_project::model::AngleSync::Sound,
+                            ..
+                        }),
+                    ) => {
+                        work_first(&store, &envelope, &env, hooks, "vidcut-sound-sync")?;
+                    }
+                    Request::Timeline(TimelineCommand::MulticamSmartSwitch(_))
+                        if !envelope.dry_run =>
+                    {
+                        work_first(&store, &envelope, &env, hooks, "vidcut-smart-switch")?;
+                    }
+                    Request::Project(ProjectCommand::Apply { ref commands, .. })
+                        if !envelope.dry_run && commands.iter().any(crate::live::runs_long) =>
+                    {
+                        work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
+                    }
+                    _ => {}
+                }
+                let settings = env.settings_for(&envelope.request);
+                if envelope.request.is_mutation() {
+                    store.transact(|editor| editor.apply(envelope, &settings, &env, None))?
+                } else {
+                    store
+                        .load_project()?
+                        .apply(envelope, &settings, &env, None)?
+                }
             }
         }
     };
@@ -1015,7 +1033,10 @@ fn render_queue(
             rendered_clips,
         }));
         rev = store
-            .transact(|editor| editor.apply(ended, &env, None))?
+            .transact(|editor| {
+                let settings = env.settings_for(&ended.request);
+                editor.apply(ended, &settings, &env, None)
+            })?
             .rev;
         rendered.push(RenderedJob {
             job: picked.job,
@@ -1076,7 +1097,8 @@ fn tracked_first(
         return Ok(None);
     };
     let env = AvEnv::for_project(store.path());
-    let r = store.transact(|editor| editor.apply(Envelope::new(first), &env, None))?;
+    let settings = env.settings_for(&first);
+    let r = store.transact(|editor| editor.apply(Envelope::new(first), &settings, &env, None))?;
     Ok(masks_note(&r.result))
 }
 
@@ -1117,6 +1139,107 @@ pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>)
     }
 }
 
+fn uses_transcript_loop(request: &Request) -> bool {
+    match request {
+        Request::Subtitles(
+            SubtitlesCommand::SubtitlesTranscribe(_)
+            | SubtitlesCommand::SubtitlesRetime(_)
+            | SubtitlesCommand::SubtitlesTimeWords(_),
+        )
+        | Request::Media(
+            MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
+        ) => true,
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            commands.iter().any(uses_transcript_loop)
+        }
+        _ => false,
+    }
+}
+
+fn fetch_on_thread(
+    need: vidcut_core::editor::Need,
+    hooks: &mut Hooks<'_>,
+) -> Result<crate::env::NeedValue> {
+    let (tx, rx) = std::sync::mpsc::channel::<(std::path::PathBuf, Progress)>();
+    let cancel = hooks.cancel.clone();
+    std::thread::scope(|scope| {
+        let work = vidcut_system::threads::scoped(
+            scope,
+            "vidcut-transcribe",
+            Work::current(),
+            move || {
+                let _cancel = vidcut_media::cancel::Guard::set(cancel);
+                let _report = vidcut_media::progress::Guard::set(Box::new(move |out: &Path, p| {
+                    let _ = tx.send((out.to_path_buf(), p));
+                }));
+                crate::env::fetch_need(need)
+            },
+        )
+        .map_err(|e| Error::internal(format!("starting vidcut-transcribe: {e}")))?;
+        for (out, p) in rx {
+            (hooks.progress)(0, 1, &out, p);
+        }
+        work.join()
+            .unwrap_or_else(|_| Err(Error::internal("vidcut-transcribe panicked")))
+    })
+}
+
+fn run_calc(
+    store: &Store,
+    envelope: Envelope,
+    env: &AvEnv,
+    hooks: &mut Hooks<'_>,
+) -> Result<Response> {
+    let now_ms = vidcut_system::time::now_ms();
+    let settings = env.settings_for(&envelope.request);
+    let mut known = vidcut_core::editor::KnownValues::default();
+    let mut fetched_steps = std::collections::HashSet::new();
+    let editor = store.load_project()?;
+    let base_rev = editor.project().rev;
+    loop {
+        match editor.calculate(envelope.clone(), now_ms, &settings, &known, env, None)? {
+            vidcut_core::editor::EditOutcome::Need(need) => {
+                if !fetched_steps.insert(need.key()) {
+                    return Err(Error::conflict(need.conflict_message()));
+                }
+                let value = fetch_on_thread(need, hooks)?;
+                if matches!(value, crate::env::NeedValue::FileTranscripts { .. }) {
+                    env.clear_transcript_cache();
+                }
+                value.insert_into(&mut known);
+            }
+            vidcut_core::editor::EditOutcome::Done(out) => {
+                crate::env::verify_transcripts(&out.effects.used_transcripts)?;
+                if !envelope.request.is_mutation() || !out.commits() {
+                    return Ok(out.response);
+                }
+                return store.transact(|fresh| {
+                    if fresh.project().rev == base_rev {
+                        fresh.commit(*out, env)
+                    } else {
+                        match fresh.calculate(
+                            envelope.clone(),
+                            now_ms,
+                            &settings,
+                            &known,
+                            env,
+                            None,
+                        )? {
+                            vidcut_core::editor::EditOutcome::Need(need) => {
+                                Err(Error::conflict(need.conflict_message()))
+                            }
+                            vidcut_core::editor::EditOutcome::Done(again) => {
+                                crate::env::verify_transcripts(&again.effects.used_transcripts)?;
+                                fresh.commit(*again, env)
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
 fn work_first(
     store: &Store,
     envelope: &Envelope,
@@ -1125,6 +1248,7 @@ fn work_first(
     thread: &str,
 ) -> Result<()> {
     let copy = store.load_project()?;
+    let settings = env.settings_for(&envelope.request);
     let (tx, rx) = std::sync::mpsc::channel::<(std::path::PathBuf, Progress)>();
     let cancel = hooks.cancel.clone();
     std::thread::scope(|scope| {
@@ -1133,7 +1257,7 @@ fn work_first(
             let _report = vidcut_media::progress::Guard::set(Box::new(move |out: &Path, p| {
                 let _ = tx.send((out.to_path_buf(), p));
             }));
-            copy.prepare(envelope.clone(), env, None)
+            copy.prepare(envelope.clone(), &settings, env, None)
         })
         .map_err(|e| Error::internal(format!("starting {thread}: {e}")))?;
         for (out, p) in rx {
@@ -1341,9 +1465,12 @@ pub(crate) fn render(
                     envelope.request.method()
                 )));
             }
+            let env = AvEnv::for_project(path);
+            let settings = env.settings_for(&envelope.request);
             Editor::new(project.clone(), Default::default()).apply(
                 envelope.clone(),
-                &AvEnv::for_project(path),
+                &settings,
+                &env,
                 None,
             )?
         }
@@ -1523,7 +1650,8 @@ impl Ready {
             std::iter::once((&p, params)),
         ) {
             let mut editor = Editor::new(p, Default::default());
-            editor.apply(Envelope::new(first), &env, None)?;
+            let settings = env.settings_for(&first);
+            editor.apply(Envelope::new(first), &settings, &env, None)?;
             p = editor.project().clone();
         }
         vidcut_core::editor::masks_refreshed(&mut p, sheet_id);
@@ -1664,7 +1792,13 @@ pub(crate) fn create_from_otio(
         return Err(Error::invalid(format!("{} already exists", path.display())));
     }
     let env = AvEnv::for_project(path);
-    let (project, warnings) = vidcut_core::editor::project_from_otio(from, format, !dry_run, &env)?;
+    let (project, warnings) = vidcut_core::editor::project_from_otio(
+        from,
+        format,
+        !dry_run,
+        &env,
+        &env.settings_for(&Request::Project(ProjectCommand::Doctor {})),
+    )?;
     let path = if dry_run {
         path.to_path_buf()
     } else {

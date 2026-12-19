@@ -112,7 +112,9 @@ fn a_split_at_a_timecode_names_the_clip_it_cuts() {
 fn a_split_at_the_playhead_names_the_clip_and_the_time() {
     let mut f = trimmed();
     let split = vidcut_commands::Envelope::from_json(req("edit.split", json!({"at": "playhead"})));
-    f.editor.apply(split.unwrap(), &f.env, Some(60)).unwrap();
+    f.editor
+        .apply(split.unwrap(), &f.env.settings(), &f.env, Some(60))
+        .unwrap();
     assert_eq!(
         steps(&mut f).undo().unwrap().label,
         "Split 1.mp4 at 00:00:02:10 on V1"

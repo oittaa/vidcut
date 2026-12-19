@@ -19,6 +19,7 @@ mod types;
 mod viewer;
 mod window;
 mod workers;
+use dispatch::CalcStep;
 use handle::{
     DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, MASKS_FIRST, NOTICE_CAP, POSITIONS_KEPT, Preview, Shown,
     SourceContent, Until, WAIT_LIMIT, Wait, chosen_name, chosen_theme, make_thumbs, media_version,
@@ -38,7 +39,6 @@ use vidcut_commands::{
     ViewerMode,
 };
 use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
-use vidcut_project::sources::Sources;
 use vidcut_system::threads::Work;
 pub use window::for_window;
 use workers::Workers;
@@ -213,6 +213,7 @@ struct Live {
     uncolored: Option<Arc<Project>>,
     playheads: vidcut_base::lru::Lru<SheetKey, i64, PLAYHEADS_KEPT>,
     open_timeline: Option<(PathBuf, SheetKey)>,
+    open_epoch: u64,
     heard: Option<Arc<timeline::Heard>>,
     source_cache: Option<SourceCache>,
     registers: Arc<RegistersSnapshot>,
@@ -301,6 +302,14 @@ impl Live {
                 }) => {
                     self.job_controls.remove(&id);
                     reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                }
+                Ok(Msg::NeedDone { inflight, .. }) => {
+                    if let Some(id) = inflight.encode_id {
+                        self.job_controls.remove(&id);
+                    }
+                    if let Some(job) = inflight.job {
+                        reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                    }
                 }
                 Ok(Msg::JobPlanned { id, plan }) => {
                     if let Some(j) = Arc::make_mut(&mut self.jobs)
@@ -423,7 +432,7 @@ impl Live {
                 playhead,
             } => {
                 let job = *job;
-                let open = self.open_path();
+                let open = self.open_tag();
                 let measured = result.and_then(|h| still_open(project, open).map(|()| h));
                 let (job, result) = match measured {
                     Err(e) => (job, Err(e)),
@@ -431,6 +440,39 @@ impl Live {
                         let rev = self.project.as_ref().map(|p| p.project().rev);
                         let job = Job { rev, ..job };
                         let at = playhead.unwrap_or_else(|| self.player.position(TIMELINE));
+                        if uses_transcript_loop(&envelope.request) {
+                            let inflight = InFlight {
+                                job: Some(job),
+                                envelope,
+                                now_ms: vidcut_system::time::now_ms(),
+                                project: self.open_tag(),
+                                playhead: Some(at),
+                                known: vidcut_core::editor::KnownValues::default(),
+                                fetched_steps: std::collections::HashSet::new(),
+                                encode_id: encode.clone(),
+                                handed: Some(handed),
+                                heard_only: true,
+                            };
+                            match self.calc_outcome(inflight) {
+                                CalcStep::Done(job, res) => {
+                                    if let Some(id) = &encode {
+                                        self.job_ended(id, &res, Vec::new());
+                                    }
+                                    if let Some(job) = job {
+                                        self.finish(*job, *res);
+                                    }
+                                }
+                                CalcStep::Need(need, mut next) => {
+                                    if let Some(id) = &encode {
+                                        self.job_ended(id, &Ok(Response::default()), Vec::new());
+                                    }
+                                    if let Some(job) = next.job.take() {
+                                        self.start_need(job, *need, *next);
+                                    }
+                                }
+                            }
+                            return true;
+                        }
                         let result = self.edit_at(envelope, job.origin, at, handed);
                         (job, result)
                     }
@@ -455,6 +497,50 @@ impl Live {
                             self.start_after(then, job);
                         }
                         Err(e) => self.finish(job, Err(e)),
+                    }
+                }
+            }
+            Msg::NeedDone { inflight, result } => {
+                let mut inflight = *inflight;
+                let encode_id = inflight.encode_id.take();
+                let open = self.open_tag();
+                let value =
+                    result.and_then(|v| still_open(inflight.project.clone(), open).map(|()| v));
+                match value {
+                    Err(e) => {
+                        let res = Err(e);
+                        if let Some(id) = &encode_id {
+                            self.job_ended(id, &res, Vec::new());
+                        }
+                        if let Some(job) = inflight.job {
+                            let rev = self.project.as_ref().map(|p| p.project().rev);
+                            self.finish(Job { rev, ..job }, res);
+                        }
+                        self.refresh_transcribed(encode_id.is_some());
+                    }
+                    Ok(v) => {
+                        v.insert_into(&mut inflight.known);
+                        match self.calc_outcome(inflight) {
+                            CalcStep::Done(job, res) => {
+                                if let Some(id) = &encode_id {
+                                    self.job_ended(id, &res, Vec::new());
+                                }
+                                if let Some(job) = job {
+                                    let rev = self.project.as_ref().map(|p| p.project().rev);
+                                    self.finish(Job { rev, ..*job }, *res);
+                                }
+                                self.refresh_transcribed(true);
+                            }
+                            CalcStep::Need(need, mut next) => {
+                                if let Some(id) = &encode_id {
+                                    self.job_ended(id, &Ok(Response::default()), Vec::new());
+                                }
+                                let job = next.job.take();
+                                if let Some(job) = job {
+                                    self.start_need(job, *need, *next);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1089,6 +1175,7 @@ impl Live {
 
     pub(super) fn close_project(&mut self) {
         let saved = self.project.as_mut().map(OpenProject::close);
+        self.open_epoch = self.open_epoch.wrapping_add(1);
         self.saved(saved.unwrap_or_default());
     }
 
@@ -1387,7 +1474,7 @@ impl Live {
             }
             Step::Measure(measure, then, playhead) => {
                 let tx = self.tx.clone();
-                let project = self.open_path();
+                let project = self.open_tag();
                 let cancel = job
                     .reply
                     .as_ref()
@@ -1408,6 +1495,9 @@ impl Live {
             }
             Step::Encode(encode, then, title, kind) => {
                 self.start_encode(job, encode, *then, title, kind);
+            }
+            Step::Need(need, inflight) => {
+                self.start_need(job, *need, *inflight);
             }
         }
     }

@@ -1,6 +1,6 @@
 use crate::model::{ClipId, Grade, MediaId, SheetId, TrackId};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum PlanSpec {
     Flatten {
         sheet: SheetId,

@@ -34,7 +34,12 @@ impl Mix {
     fn run(&mut self, method: &str, params: Value) -> Result<Value> {
         let request = serde_json::from_value(json!({ "method": method, "params": params }))?;
         self.editor
-            .apply(Envelope::new(request), &self.env, None)
+            .apply(
+                Envelope::new(request),
+                &vidcut_core::editor::EditSettings::default(),
+                &self.env,
+                None,
+            )
             .map(|done| done.result_public_json())
             .map_err(|e| anyhow!("{method}: {}", e.message))
     }

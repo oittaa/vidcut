@@ -13,7 +13,6 @@ use vidcut_commands::{
 };
 use vidcut_core::editor::Env;
 use vidcut_project::model::{Format, Marks, MediaId};
-use vidcut_project::sources::Sources;
 use vidcut_project::{Project, fingerprint};
 use vidcut_system::threads::Work;
 
@@ -339,6 +338,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         uncolored: None,
         playheads: vidcut_base::lru::Lru::new(),
         open_timeline: None,
+        open_epoch: 0,
         heard: None,
         source_cache: None,
     };

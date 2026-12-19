@@ -68,6 +68,7 @@ impl OpenProject {
     pub(crate) fn apply(
         &mut self,
         envelope: Envelope,
+        settings: &vidcut_edit::EditSettings,
         env: &dyn Env,
         playhead: Option<i64>,
     ) -> (Result<Response>, bool) {
@@ -76,7 +77,7 @@ impl OpenProject {
             envelope.request,
             Request::Project(ProjectCommand::HistoryGet { .. })
         );
-        let apply = |editor: &mut Editor| editor.apply(envelope, env, playhead);
+        let apply = |editor: &mut Editor| editor.apply(envelope, settings, env, playhead);
         if !mutation {
             let refreshed = self.refresh().unwrap_or(false);
             let result = match history {
@@ -86,6 +87,24 @@ impl OpenProject {
             return (result, refreshed);
         }
         match self.file.edit(&mut self.editor, apply) {
+            Ok(edited) => (edited.result, edited.changed || edited.refreshed),
+            Err(e) => (Err(e), false),
+        }
+    }
+
+    pub(crate) fn commit(
+        &mut self,
+        output: vidcut_core::editor::EditOutput,
+        mutation: bool,
+        env: &dyn Env,
+    ) -> (Result<Response>, bool) {
+        if !mutation || !output.commits() {
+            return (Ok(output.response), false);
+        }
+        match self
+            .file
+            .edit(&mut self.editor, |editor| editor.commit(output, env))
+        {
             Ok(edited) => (edited.result, edited.changed || edited.refreshed),
             Err(e) => (Err(e), false),
         }
@@ -243,7 +262,8 @@ mod tests {
         let add =
             Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "a"}}))
                 .unwrap();
-        let (res, _) = open.apply(add, &env, None);
+        let settings = env.settings_for(&add.request);
+        let (res, _) = open.apply(add, &settings, &env, None);
         res.unwrap();
         open.until_saved().wait();
         assert!(!open.refresh().unwrap());
@@ -258,7 +278,9 @@ mod tests {
         let add_b =
             Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "b"}}))
                 .unwrap();
-        ext.transact(|ed| ed.apply(add_b, &env, None)).unwrap();
+        let settings = env.settings_for(&add_b.request);
+        ext.transact(|ed| ed.apply(add_b, &settings, &env, None))
+            .unwrap();
         assert!(open.refresh().unwrap());
         assert_eq!(open.project().bins, vec!["b"]);
     }
@@ -271,7 +293,8 @@ mod tests {
         let add =
             Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "a"}}))
                 .unwrap();
-        open.apply(add, &env, None).0.unwrap();
+        let settings = env.settings_for(&add.request);
+        open.apply(add, &settings, &env, None).0.unwrap();
         let _ = open.steps().unwrap();
         let path = open.store.path().to_path_buf();
         open.close();

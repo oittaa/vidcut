@@ -882,6 +882,8 @@ pub struct StillExportParams<'a> {
     pub prefix: Option<&'a str>,
     pub use_labels: Option<bool>,
     pub with_display_lut: bool,
+    pub stills_dir: &'a Path,
+    pub powergrades_dir: &'a Path,
 }
 
 pub fn export_stills(
@@ -926,7 +928,7 @@ pub fn export_stills(
         .with_display_lut
         .then(|| p.settings.viewer_lut_file())
         .flatten();
-    let (still_dir, pg_dir) = (env.stills_dir(), env.powergrades_dir());
+    let (still_dir, pg_dir) = (params.stills_dir, params.powergrades_dir);
     let out_dir = match single_file {
         true => params
             .path
@@ -1068,6 +1070,7 @@ pub struct StillImportParams<'a> {
     pub album: Option<AlbumId>,
     pub with_output_lut: bool,
     pub output_lut: Option<&'a Path>,
+    pub dest_dir: &'a Path,
 }
 
 pub fn import_stills(
@@ -1082,6 +1085,7 @@ pub fn import_stills(
         album,
         with_output_lut,
         output_lut,
+        dest_dir,
     } = params;
     if paths.is_empty() {
         return Err(Error::usage("give at least one file to import"));
@@ -1137,10 +1141,6 @@ pub fn import_stills(
             groups[slot].image = Some(path.clone());
         }
     }
-    let dest_dir = match is_pg {
-        true => env.powergrades_dir(),
-        false => env.stills_dir(),
-    };
     let timeline = p.place_timeline();
     let mut prepared = Vec::with_capacity(groups.len());
     for g in groups {
@@ -1168,7 +1168,7 @@ pub fn import_stills(
     for (stem, image, lut, sidecar) in prepared {
         let picture = match dry_run {
             true => "dry-run.exr".to_string(),
-            false => env.import_still_image(image.as_deref(), lut.as_deref(), &dest_dir)?,
+            false => env.import_still_image(image.as_deref(), lut.as_deref(), dest_dir)?,
         };
         let id = match is_pg {
             true => pg.alloc_still_id(),

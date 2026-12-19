@@ -17,7 +17,7 @@ use vidcut_project::model::{
     TrackId,
 };
 use vidcut_project::time::Rational;
-use vidcut_project::transcript::{self, Speech};
+use vidcut_project::transcript::Speech;
 
 use vidcut_project::sources::Sources;
 
@@ -45,6 +45,14 @@ impl<'a> HeldPowerGrades<'a> {
             delta.apply(&mut self.now, *forward);
         }
         self.env.save_powergrades(&self.now)
+    }
+
+    pub(crate) fn into_pending(mut self, delta: PowerGradesDelta) -> PgPending {
+        PgPending {
+            lock: self._lock.take(),
+            now: self.now,
+            delta,
+        }
     }
 }
 
@@ -162,31 +170,16 @@ pub trait Env: Sources {
     }
 
     fn load_powergrades(&self) -> Result<PowerGrades> {
-        let path = self.powergrades_dir().join("library.json");
-        match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| Error::invalid(format!("{}: {e}", path.display()))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(PowerGrades::default()),
-            Err(e) => Err(Error::usage(format!("{}: {e}", path.display()))),
-        }
+        Err(Error::usage("PowerGrades are kept by the vidcut program"))
     }
 
     fn save_powergrades(&self, pg: &PowerGrades) -> Result<()> {
-        let dir = self.powergrades_dir();
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-        let path = dir.join("library.json");
-        let bytes = serde_json::to_vec_pretty(pg)
-            .map_err(|e| Error::internal(format!("saving PowerGrades: {e}")))?;
-        vidcut_system::temp::write(&path, &bytes)
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
+        let _ = pg;
+        Err(Error::usage("PowerGrades are kept by the vidcut program"))
     }
 
     fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
-        let path = self.powergrades_dir().join("library.json");
-        vidcut_system::temp::lock(&path)
-            .map(Some)
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
+        Err(Error::usage("PowerGrades are kept by the vidcut program"))
     }
 
     fn copy_still(&self, from_dir: &Path, to_dir: &Path, name: &str) -> Result<()> {
@@ -230,16 +223,6 @@ pub trait Env: Sources {
     }
 
     fn loudness(&self, p: &Project, spec: &PlanSpec) -> Result<Loudness>;
-
-    fn transcribe(
-        &self,
-        p: &Project,
-        spec: &PlanSpec,
-        asked: &transcript::Asked,
-    ) -> Result<Arc<Speech>> {
-        let _ = (p, spec, asked);
-        Err(Error::usage("speech is transcribed by the vidcut program"))
-    }
 
     fn ducking_graph(
         &self,
@@ -385,15 +368,6 @@ pub trait Env: Sources {
         Ok(Vec::new())
     }
 
-    fn audio_plugins(&self) -> vidcut_project::plugins::PluginCatalog {
-        vidcut_project::plugins::PluginCatalog::default()
-    }
-
-    fn index_layout(&self, name: &str) -> Option<vidcut_settings::preferences::IndexColumnLayout> {
-        let _ = name;
-        None
-    }
-
     fn marker_thumbs(
         &self,
         project: &Project,
@@ -404,37 +378,9 @@ pub trait Env: Sources {
         Vec::new()
     }
 
-    fn project_title(&self) -> Option<String> {
-        None
-    }
-
     fn remove_transcript(&self, media: &Media, stream: u32, key: &str) -> Result<()> {
         let _ = (media, stream, key);
         Err(Error::usage("transcripts are kept by the vidcut program"))
-    }
-
-    fn transcribe_media(
-        &self,
-        p: &Project,
-        media: &Media,
-        stream: u32,
-        spec: &PlanSpec,
-        asked: &transcript::Asked,
-    ) -> Result<Arc<Speech>> {
-        let _ = (p, media, stream, spec, asked);
-        Err(Error::usage("speech is transcribed by the vidcut program"))
-    }
-
-    fn transcribe_files(
-        &self,
-        p: &Project,
-        files: &[(&Media, u32, PlanSpec)],
-        asked: &transcript::Asked,
-    ) -> Result<Vec<Arc<Speech>>> {
-        files
-            .iter()
-            .map(|(m, s, spec)| self.transcribe_media(p, m, *s, spec, asked))
-            .collect()
     }
 
     fn known_voices(&self) -> Result<vidcut_project::voices::Library> {
@@ -481,8 +427,6 @@ pub trait Env: Sources {
         ))
     }
 
-    fn local_stamp(&self) -> String;
-
     fn generate_proxy(
         &self,
         media: &Media,
@@ -491,44 +435,6 @@ pub trait Env: Sources {
         dir: &Path,
         dry_run: bool,
     ) -> Result<GeneratedProxy>;
-
-    fn proxy_rules(&self) -> vidcut_settings::preferences::Proxies {
-        vidcut_settings::preferences::Proxies::default()
-    }
-
-    fn still_duration(&self) -> vidcut_project::time::TimeSpec {
-        vidcut_settings::preferences::Editing::default().still_duration
-    }
-
-    fn decompose_on_edit(&self) -> bool {
-        vidcut_settings::preferences::Editing::default().decompose_on_edit
-    }
-
-    fn create_tracks_on_edit(&self) -> bool {
-        vidcut_settings::preferences::Editing::default().create_tracks_on_edit
-    }
-
-    fn automation_glide_ms(&self) -> u32 {
-        vidcut_settings::preferences::Editing::default().automation_glide_ms
-    }
-
-    fn follows_edits(&self) -> bool {
-        false
-    }
-
-    fn printer_lights(&self) -> vidcut_settings::preferences::ColorPrefs {
-        vidcut_settings::preferences::ColorPrefs::default()
-    }
-
-    fn looks(&self, kind: vidcut_settings::looks::LookKind) -> vidcut_settings::looks::Listing {
-        let _ = kind;
-        vidcut_settings::looks::Listing::default()
-    }
-
-    fn fillers(&self, language: &str) -> Option<Vec<String>> {
-        let _ = language;
-        None
-    }
 
     fn remove_proxy_file(&self, path: &Path) -> Result<()> {
         match std::fs::remove_file(path) {

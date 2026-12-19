@@ -125,7 +125,13 @@ fn reopened(f: &Fixture) -> Project {
         Locations::Absolute,
     )
     .unwrap();
-    let opened = crate::editor::open_otio(&doc, None, &FakeEnv::default()).unwrap();
+    let opened = crate::editor::open_otio(
+        &doc,
+        None,
+        &FakeEnv::default(),
+        &FakeEnv::default().settings(),
+    )
+    .unwrap();
     opened.expect("vidcut's own file").0
 }
 
@@ -1150,7 +1156,7 @@ fn a_compound_clip_opened_from_a_bundle_plays_the_bundles_media() {
         "/away/media/1.mp4",
         media_info(4.0, Rational::new(25, 1).unwrap(), true),
     );
-    let (p, _) = crate::editor::open_otio(&doc, Some(Path::new("/away")), &env)
+    let (p, _) = crate::editor::open_otio(&doc, Some(Path::new("/away")), &env, &env.settings())
         .unwrap()
         .unwrap();
     let k = p
@@ -1174,10 +1180,14 @@ fn opened_bundle(f: &Fixture) -> Fixture {
         "/away/media/1.mp4",
         media_info(4.0, Rational::new(25, 1).unwrap(), true),
     );
-    let (p, _) =
-        crate::editor::open_otio(&bundled(f.editor.project()), Some(Path::new("/away")), &env)
-            .unwrap()
-            .unwrap();
+    let (p, _) = crate::editor::open_otio(
+        &bundled(f.editor.project()),
+        Some(Path::new("/away")),
+        &env,
+        &env.settings(),
+    )
+    .unwrap()
+    .unwrap();
     Fixture {
         editor: crate::editor::Editor::new(p, crate::editor::History::default()),
         env,

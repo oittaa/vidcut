@@ -24,9 +24,9 @@ use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
 
 use crate::describe::{Words, key_change, key_param, key_value, quoted, set};
 
-use super::Env;
 use super::looks::*;
 use super::resolve::*;
+use super::{EditSettings, Env};
 
 fn err_json(e: serde_json::Error) -> Error {
     Error::internal(e.to_string())
@@ -141,6 +141,7 @@ pub(super) fn try_edit(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Option<Result<(PictureAnswer, TrackNames)>> {
     let Request::Picture(cmd) = request else {
@@ -187,9 +188,9 @@ pub(super) fn try_edit(
             *fps,
             playhead,
         ),
-        PictureCommand::TitlesAdd(params) => titles_add(p, sheet_id, params, env, playhead),
+        PictureCommand::TitlesAdd(params) => titles_add(p, sheet_id, params, settings, playhead),
         PictureCommand::TitlesSet { clip, at, change } => {
-            titles_set(p, sheet_id, clip, at.as_ref(), change, env, playhead)
+            titles_set(p, sheet_id, clip, at.as_ref(), change, settings, playhead)
         }
         PictureCommand::GeneratorsAdd(params) => generators_add(p, sheet_id, params, playhead),
         PictureCommand::GeneratorsSet { clip, settings, at } => {
@@ -242,7 +243,7 @@ pub(super) fn try_edit(
         PictureCommand::EffectsMove { clip, effect, to } => {
             effects_move(p, sheet_id, clip, *effect, *to, playhead)
         }
-        PictureCommand::PluginsAdd(params) => plugins_add(p, sheet_id, params, env, playhead),
+        PictureCommand::PluginsAdd(params) => plugins_add(p, sheet_id, params, settings, playhead),
         PictureCommand::PluginsSet {
             clip,
             plugin,
@@ -712,7 +713,7 @@ fn titles_add(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &TitlesAdd,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let TitlesAdd {
@@ -741,7 +742,9 @@ fn titles_add(
     };
     let look = look
         .as_deref()
-        .map(|l| ops::looks::title_look(env.looks(vidcut_settings::looks::LookKind::Titles), l))
+        .map(|l| {
+            ops::looks::title_look(settings.looks(vidcut_settings::looks::LookKind::Titles), l)
+        })
         .transpose()?;
     let base = match &look {
         Some(l) => l.on(text),
@@ -782,7 +785,7 @@ fn titles_set(
     clip: &vidcut_commands::ClipRef,
     at: Option<&TimeSpec>,
     change: &TitlesChange,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
@@ -808,7 +811,9 @@ fn titles_set(
         look: change
             .look
             .as_deref()
-            .map(|l| ops::looks::title_look(env.looks(vidcut_settings::looks::LookKind::Titles), l))
+            .map(|l| {
+                ops::looks::title_look(settings.looks(vidcut_settings::looks::LookKind::Titles), l)
+            })
             .transpose()?,
         line: change.line,
     };
@@ -1128,7 +1133,7 @@ fn plugins_add(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &PluginsAdd,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let PluginsAdd {
@@ -1139,8 +1144,8 @@ fn plugins_add(
         at,
     } = params;
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
-    let catalog = env.audio_plugins();
-    let resolved = ops::plugins::resolve(&catalog, plugin, *format, name.as_deref())?;
+    let catalog = &settings.audio_plugins;
+    let resolved = ops::plugins::resolve(catalog, plugin, *format, name.as_deref())?;
     let v = ops::plugins::add(p, sheet_id, &ids, &resolved, *at)?;
     let ans: Vec<ClipPluginAnswer> = serde_json::from_value(v).map_err(err_json)?;
     Ok(plain(PictureAnswer::PluginsAdd(ans)))

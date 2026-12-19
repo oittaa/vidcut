@@ -821,6 +821,7 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
     let run = |ed: &mut crate::Editor, r: Value| {
         ed.apply(
             vidcut_commands::Envelope::from_json(r).unwrap(),
+            &f.env.settings(),
             &f.env,
             None,
         )

@@ -465,7 +465,14 @@ mod tests {
     }
 
     fn add(file: &mut LiveFile, editor: &mut Editor, name: &str) {
-        let edited = file.edit(editor, |e| e.apply(bin(name), &FakeEnv::default(), None));
+        let edited = file.edit(editor, |e| {
+            e.apply(
+                bin(name),
+                &FakeEnv::default().settings(),
+                &FakeEnv::default(),
+                None,
+            )
+        });
         edited.unwrap().result.unwrap();
         file.until_saved().wait();
     }
@@ -502,7 +509,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut file, mut editor) = with_an_edit_the_disk_refused(dir.path());
         let other = Store::open(file.store.path()).unwrap();
-        (other.transact(|ed| ed.apply(bin("b"), &FakeEnv::default(), None))).unwrap();
+        (other.transact(|ed| {
+            ed.apply(
+                bin("b"),
+                &FakeEnv::default().settings(),
+                &FakeEnv::default(),
+                None,
+            )
+        }))
+        .unwrap();
         file.close(&mut editor);
         assert_eq!(other.load().unwrap().project().bins, ["b"]);
     }

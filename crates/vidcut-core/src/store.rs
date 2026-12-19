@@ -2629,6 +2629,7 @@ mod tests {
             .transact(|ed| {
                 ed.apply(
                     Envelope::from_json(request).unwrap(),
+                    &FakeEnv::default().settings(),
                     &FakeEnv::default(),
                     None,
                 )
@@ -2825,6 +2826,7 @@ mod tests {
             .transact(|ed| {
                 ed.apply(
                     Envelope::from_json(request).unwrap(),
+                    &FakeEnv::default().settings(),
                     &FakeEnv::default(),
                     None,
                 )
@@ -2909,7 +2911,13 @@ mod tests {
         )
         .unwrap();
         let was = ed.project().clone();
-        ed.apply(req, &FakeEnv::default(), None).unwrap();
+        ed.apply(
+            req,
+            &FakeEnv::default().settings(),
+            &FakeEnv::default(),
+            None,
+        )
+        .unwrap();
         store.save(&mut ed, &was).unwrap();
         let written: Vec<i64> = store
             .with_conn(|c| {
@@ -2978,6 +2986,7 @@ mod tests {
                         json!({"method": "edit.delete", "params": {"clips": "c1"}}),
                     )
                     .unwrap(),
+                    &FakeEnv::default().settings(),
                     &FakeEnv::default(),
                     None,
                 )
@@ -3035,7 +3044,13 @@ mod tests {
         )
         .unwrap();
         let was = ed.project().clone();
-        ed.apply(rename, &FakeEnv::default(), None).unwrap();
+        ed.apply(
+            rename,
+            &FakeEnv::default().settings(),
+            &FakeEnv::default(),
+            None,
+        )
+        .unwrap();
         store.save(&mut ed, &was).unwrap();
         let blobs: i64 = store
             .with_conn(|c| {
@@ -3081,7 +3096,13 @@ mod tests {
         let add_c =
             Envelope::from_json(json!({"method": "bins.add", "params": {"path": "c"}})).unwrap();
         let was = ed.project().clone();
-        ed.apply(add_c, &FakeEnv::default(), None).unwrap();
+        ed.apply(
+            add_c,
+            &FakeEnv::default().settings(),
+            &FakeEnv::default(),
+            None,
+        )
+        .unwrap();
         store.save(&mut ed, &was).unwrap();
         let loaded = store.load().unwrap();
         assert_eq!(
@@ -3111,7 +3132,14 @@ mod tests {
         let mut moved = Store::open(&path_b).unwrap().load().unwrap();
         let undo =
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
-        moved.apply(undo, &FakeEnv::default(), None).unwrap();
+        moved
+            .apply(
+                undo,
+                &FakeEnv::default().settings(),
+                &FakeEnv::default(),
+                None,
+            )
+            .unwrap();
         assert_eq!(
             (
                 moved.project().settings.ripple_on,
@@ -3151,14 +3179,23 @@ mod tests {
             }
         }))
         .unwrap();
-        store.transact(|ed| ed.apply(relink, &env, None)).unwrap();
+        store
+            .transact(|ed| ed.apply(relink, &env.settings(), &env, None))
+            .unwrap();
         store.close();
         drop(store);
         std::fs::rename(&a, &b).unwrap();
         let mut moved = Store::open(&b.join("p.vidcut")).unwrap().load().unwrap();
         let undo =
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
-        moved.apply(undo, &FakeEnv::default(), None).unwrap();
+        moved
+            .apply(
+                undo,
+                &FakeEnv::default().settings(),
+                &FakeEnv::default(),
+                None,
+            )
+            .unwrap();
         assert_eq!(moved.project().media(m1).unwrap().path, b.join("clip.mp4"));
     }
 

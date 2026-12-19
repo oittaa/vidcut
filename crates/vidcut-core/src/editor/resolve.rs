@@ -788,15 +788,17 @@ pub(super) fn keys_sizing(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn hear_speech(
     p: &Project,
     sheet_id: &SheetId,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     span: (i64, i64),
     heard: &[TrackId],
     asked: &transcript::Asked,
     hear: Option<HearFrom>,
-) -> Result<(
+) -> Ask<(
     Arc<Speech>,
     Option<Vec<vidcut_commands::HeardMedia>>,
     HearFrom,
@@ -804,12 +806,21 @@ pub(super) fn hear_speech(
     let from = hearing(hear, asked)?;
     let (speech, media) = match from {
         HearFrom::Media | HearFrom::Transcript => {
-            let (s, media, _) =
-                clip_speech(p, sheet_id, env, span, heard, asked, reuse(from), None)?;
+            let (s, media, _) = clip_speech(
+                p,
+                sheet_id,
+                env,
+                calc,
+                span,
+                heard,
+                asked,
+                reuse(from),
+                None,
+            )?;
             (Arc::new(s), Some(media))
         }
         HearFrom::Mix => (
-            env.transcribe(p, &sound_plan(p, sheet_id, span.0, span.1, heard)?, asked)?,
+            calc.transcribe(p, &sound_plan(p, sheet_id, span.0, span.1, heard)?, asked)?,
             None,
         ),
     };
@@ -1146,7 +1157,7 @@ pub(super) fn resolve_sources(
     p: &Project,
     sheet_id: &SheetId,
     params: &SourceParams,
-    env: &dyn Env,
+    settings: &EditSettings,
 ) -> Result<Vec<Source>> {
     let sources = if params.tape {
         if params.media.is_some()
@@ -1191,9 +1202,9 @@ pub(super) fn resolve_sources(
             "every frame of the range is left out (media.leave_out)",
         ));
     }
-    let kept: Vec<Source> = kept.into_iter().map(|s| decomposing(s, env)).collect();
+    let kept: Vec<Source> = kept.into_iter().map(|s| decomposing(s, settings)).collect();
     routed(params, &kept)?;
-    let fixed = !env.create_tracks_on_edit();
+    let fixed = !settings.create_tracks_on_edit;
     kept.into_iter()
         .map(|s| source_rows(p, sheet_id, params, fixed, s))
         .collect()
@@ -1392,9 +1403,9 @@ pub(super) fn routed<'a>(
     }
 }
 
-pub(super) fn decomposing(s: Source, env: &dyn Env) -> Source {
+pub(super) fn decomposing(s: Source, settings: &EditSettings) -> Source {
     Source {
-        decompose: s.compound.is_some() && env.decompose_on_edit(),
+        decompose: s.compound.is_some() && settings.decompose_on_edit,
         ..s
     }
 }

@@ -52,6 +52,19 @@ pub(crate) struct Job {
     pub(super) notes: Vec<vidcut_commands::ExportNote>,
 }
 
+pub(crate) struct InFlight {
+    pub(super) job: Option<Job>,
+    pub(super) envelope: Envelope,
+    pub(super) now_ms: u64,
+    pub(super) project: Option<(PathBuf, u64)>,
+    pub(super) playhead: Option<i64>,
+    pub(super) known: vidcut_core::editor::KnownValues,
+    pub(super) fetched_steps: std::collections::HashSet<vidcut_core::editor::NeedKey>,
+    pub(super) encode_id: Option<String>,
+    pub(super) handed: Option<crate::env::Handed>,
+    pub(super) heard_only: bool,
+}
+
 pub(crate) enum Msg {
     Missing {
         media: HashSet<vidcut_project::model::MediaId>,
@@ -85,8 +98,12 @@ pub(crate) enum Msg {
         envelope: Envelope,
         result: Result<Handed>,
         encode: Option<String>,
-        project: Option<PathBuf>,
+        project: Option<(PathBuf, u64)>,
         playhead: Option<i64>,
+    },
+    NeedDone {
+        inflight: Box<InFlight>,
+        result: Result<crate::env::NeedValue>,
     },
     MasksMade {
         failed: Vec<String>,

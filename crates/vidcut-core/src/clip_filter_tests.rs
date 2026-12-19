@@ -76,7 +76,9 @@ fn common_source_filter_resolves_playhead_media_and_stays_fixed() {
         "params": { "clip_filter": { "kind": "common_source" } }
     }))
     .unwrap();
-    f.editor.apply(env, &f.env, Some(10)).unwrap();
+    f.editor
+        .apply(env, &f.env.settings(), &f.env, Some(10))
+        .unwrap();
     let active = f.editor.project().timeline().unwrap().clip_filter.clone();
     assert_eq!(
         active,
@@ -316,7 +318,9 @@ fn store_reload_after_render_ended_keeps_rendered_without_external_step() {
         }
     }))
     .unwrap();
-    store.transact(|ed| ed.apply(ended, &f.env, None)).unwrap();
+    store
+        .transact(|ed| ed.apply(ended, &f.env.settings(), &f.env, None))
+        .unwrap();
     let loaded = store.load().unwrap();
     assert_eq!(loaded.history_counts().0, before);
     assert!(
@@ -640,8 +644,16 @@ fn common_source_filter_rejects_missing_clip_at_playhead() {
         "params": { "clip_filter": { "kind": "common_source" } }
     }))
     .unwrap();
-    assert!(f.editor.apply(env.clone(), &f.env, None).is_err());
-    assert!(f.editor.apply(env, &f.env, Some(100)).is_err());
+    assert!(
+        f.editor
+            .apply(env.clone(), &f.env.settings(), &f.env, None)
+            .is_err()
+    );
+    assert!(
+        f.editor
+            .apply(env, &f.env.settings(), &f.env, Some(100))
+            .is_err()
+    );
     assert_eq!(lookup::clip_filter::source_of(None), None);
 }
 

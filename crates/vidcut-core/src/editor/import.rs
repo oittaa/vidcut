@@ -56,6 +56,7 @@ pub(super) fn find_media<'a>(
     sheet_id: &SheetId,
     clips: impl IntoIterator<Item = &'a otio::ImportedClip>,
     env: &dyn Env,
+    settings: &EditSettings,
     dirs: &[PathBuf],
     hint: bool,
 ) -> Result<(MediaIds, Vec<MediaId>)> {
@@ -88,7 +89,7 @@ pub(super) fn find_media<'a>(
             });
         match probed {
             Some(probed) => {
-                let still = still_secs(p, sheet_id, env)?;
+                let still = still_secs(p, sheet_id, settings)?;
                 let (id, _) = add_media(p, sheet_id, &mut files, (probed, None), still);
                 if found.insert(id) {
                     media.push(id);
@@ -377,7 +378,7 @@ impl<'a> Joined<'a> {
         from: &'a Project,
         wanted: &HashSet<MediaId>,
         bin: String,
-        (env, dirs): (&dyn Env, &[PathBuf]),
+        (env, settings, dirs): (&dyn Env, &EditSettings, &[PathBuf]),
     ) -> Result<Self> {
         let mut joined = Self {
             from: Some(from),
@@ -440,7 +441,16 @@ impl<'a> Joined<'a> {
                         ..m.clone()
                     });
                     if let Some((found, other)) = near {
-                        replace_file(p, sheet_id, env, id, found, other.is_none(), false)?;
+                        replace_file(
+                            p,
+                            sheet_id,
+                            env,
+                            settings,
+                            id,
+                            found,
+                            other.is_none(),
+                            false,
+                        )?;
                         joined.others.extend(other.map(|why| (m.name.clone(), why)));
                     }
                     files.note(p, no);
@@ -997,11 +1007,13 @@ pub(super) struct Lookup<'a> {
     pub(super) played: &'a [MediaId],
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn nested_media(
     p: &mut Project,
     sheet_id: &SheetId,
     clips: &[otio::ImportedClip],
     env: &dyn Env,
+    settings: &EditSettings,
     at: Lookup,
     joined: &Joined,
 ) -> Result<MediaIds> {
@@ -1016,7 +1028,7 @@ pub(super) fn nested_media(
         })
         .collect();
     let others = clips.iter().filter(|c| !ids.contains_key(&media_key(c)));
-    let (found, _) = find_media(p, sheet_id, others, env, at.dirs, false)?;
+    let (found, _) = find_media(p, sheet_id, others, env, settings, at.dirs, false)?;
     ids.extend(found);
     Ok(ids)
 }
@@ -1027,6 +1039,7 @@ pub(super) fn unpack_compound(
     sheet_id: &SheetId,
     cid: TimelineId,
     env: &dyn Env,
+    settings: &EditSettings,
     at: Lookup,
     depth: usize,
     joined: &mut Joined,
@@ -1045,7 +1058,7 @@ pub(super) fn unpack_compound(
     if t.clips.is_empty() {
         return Ok(());
     }
-    let ids = nested_media(p, sheet_id, &t.clips, env, at, joined)?;
+    let ids = nested_media(p, sheet_id, &t.clips, env, settings, at, joined)?;
     let mut inner = Project::new(vidcut_project::model::Settings {
         fps: k.sheet.fps,
         drop_frame: k.sheet.counts_drop_frame(),
@@ -1111,8 +1124,17 @@ pub(super) fn unpack_compound(
         let mut seen = HashSet::new();
         for child_id in children {
             if seen.insert(child_id)
-                && let Err(e) =
-                    unpack_compound(p, sheet_id, child_id, env, at, depth - 1, joined, warnings)
+                && let Err(e) = unpack_compound(
+                    p,
+                    sheet_id,
+                    child_id,
+                    env,
+                    settings,
+                    at,
+                    depth - 1,
+                    joined,
+                    warnings,
+                )
             {
                 let label = p
                     .played(child_id)
@@ -1129,11 +1151,13 @@ pub(super) fn unpack_compound(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn fill_contents(
     p: &mut Project,
     sheet_id: &SheetId,
     ids: &[ClipId],
     env: &dyn Env,
+    settings: &EditSettings,
     at: Lookup,
     joined: &mut Joined,
     warnings: &mut Vec<String>,
@@ -1152,7 +1176,7 @@ pub(super) fn fill_contents(
         })
         .collect();
     for (cid, label) in pending {
-        if let Err(e) = unpack_compound(p, sheet_id, cid, env, at, 8, joined, warnings) {
+        if let Err(e) = unpack_compound(p, sheet_id, cid, env, settings, at, 8, joined, warnings) {
             warnings.push(format!(
                 "{label}: its clips weren't found, so it plays as a gap: {}",
                 e.message
@@ -1200,11 +1224,13 @@ pub(super) fn marked_span(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn decompose(
     p: &mut Project,
     sheet_id: &SheetId,
     id: ClipId,
     env: &dyn Env,
+    settings: &EditSettings,
     (at, import): (Lookup, bool),
     joined: &mut Joined,
     warnings: &mut Vec<String>,
@@ -1236,7 +1262,7 @@ pub(super) fn decompose(
     if p.compound(cid)
         .is_some_and(|k| k.sheet.tracks.is_empty() && k.kept_otio.is_some())
     {
-        unpack_compound(p, sheet_id, cid, env, at, 8, joined, warnings)?;
+        unpack_compound(p, sheet_id, cid, env, settings, at, 8, joined, warnings)?;
     }
     let (block, made) =
         ops::compound::unnest(p, sheet_id, id, ops::compound::Lay::InPlace, warnings)?;
@@ -1261,6 +1287,7 @@ pub(super) fn import_timeline(
     sheet_id: &SheetId,
     import: &Import,
     env: &dyn Env,
+    settings: &EditSettings,
 ) -> Result<vidcut_commands::TimelineImportAnswer> {
     let Import {
         path,
@@ -1377,7 +1404,9 @@ pub(super) fn import_timeline(
         false => bin,
     };
     let mut joined = match (&source, &wanted) {
-        (Some(s), Some(wanted)) => Joined::pool(p, sheet_id, s, wanted, bin, (env, &dirs))?,
+        (Some(s), Some(wanted)) => {
+            Joined::pool(p, sheet_id, s, wanted, bin, (env, settings, &dirs))?
+        }
         _ => Joined::default(),
     };
     joined.strips = strips;
@@ -1388,7 +1417,8 @@ pub(super) fn import_timeline(
         }
     }
     let others = t.clips.iter().filter(|c| !ids.contains_key(&media_key(c)));
-    let (found, mut media) = find_media(p, sheet_id, others, env, &dirs, search.is_empty())?;
+    let (found, mut media) =
+        find_media(p, sheet_id, others, env, settings, &dirs, search.is_empty())?;
     ids.extend(found);
     let pooled = |id: &MediaId| p.media.iter().position(|m| m.id == *id);
     let mut moved: Vec<MediaId> = joined.media.values().copied().collect();
@@ -1400,7 +1430,7 @@ pub(super) fn import_timeline(
     }
     warnings.extend(not_found(p, &media, env));
     if mode == ImportMode::Media {
-        compound_media(p, sheet_id, &t, env, at, &mut media)?;
+        compound_media(p, sheet_id, &t, env, settings, at, &mut media)?;
         return Ok(vidcut_commands::TimelineImportAnswer {
             name,
             fps: p.fps(),
@@ -1515,7 +1545,16 @@ pub(super) fn import_timeline(
             }
             let mut gone = vec![id];
             gone.extend(p.tied(sheet_id, id));
-            let made = decompose(p, sheet_id, id, env, (at, true), &mut joined, &mut warnings)?;
+            let made = decompose(
+                p,
+                sheet_id,
+                id,
+                env,
+                settings,
+                (at, true),
+                &mut joined,
+                &mut warnings,
+            )?;
             clips.retain(|c| !gone.contains(c));
             next.extend(compounds_among(p, sheet_id, &made));
             clips.extend(made);
@@ -1526,7 +1565,16 @@ pub(super) fn import_timeline(
         warnings.retain(|w| !w.starts_with(otio::COMPOUNDS_KEPT));
     }
     ops::compound::check_clips_no_cycle(p, sheet_id, &clips)?;
-    fill_contents(p, sheet_id, &clips, env, at, &mut joined, &mut warnings);
+    fill_contents(
+        p,
+        sheet_id,
+        &clips,
+        env,
+        settings,
+        at,
+        &mut joined,
+        &mut warnings,
+    );
     let adopted = ops::nested::adopted(p, timeline_bin);
     joined.nested(p, &adopted);
     warnings.extend(joined.notes());
@@ -1616,19 +1664,20 @@ pub(super) fn compound_media(
     sheet_id: &SheetId,
     t: &otio::Imported,
     env: &dyn Env,
+    settings: &EditSettings,
     at: Lookup,
     media: &mut Vec<MediaId>,
 ) -> Result<()> {
     for c in &t.clips {
         let Some(k) = &c.compound else { continue };
         let inner = otio::stack_imported(&k.stack, Some(c.clip.video), at.base, k.fps)?;
-        let (_, found) = find_media(p, sheet_id, &inner.clips, env, at.dirs, false)?;
+        let (_, found) = find_media(p, sheet_id, &inner.clips, env, settings, at.dirs, false)?;
         for id in found {
             if !media.contains(&id) {
                 media.push(id);
             }
         }
-        compound_media(p, sheet_id, &inner, env, at, media)?;
+        compound_media(p, sheet_id, &inner, env, settings, at, media)?;
     }
     Ok(())
 }
@@ -1730,6 +1779,7 @@ pub(crate) fn open_otio(
     doc: &Value,
     base: Option<&Path>,
     env: &dyn Env,
+    settings: &EditSettings,
 ) -> Result<Option<(Project, Vec<String>)>> {
     let mut t = otio::import(doc, base)?;
     let Some(mut p) = t.project.take() else {
@@ -1753,7 +1803,7 @@ pub(crate) fn open_otio(
     }
     let others = t.clips.iter().filter(|c| !ids.contains_key(&media_key(c)));
     let sheet_id = &p.open_sheet();
-    let (found, _) = find_media(&mut p, sheet_id, others, env, &[], false)?;
+    let (found, _) = find_media(&mut p, sheet_id, others, env, settings, &[], false)?;
     ids.extend(found);
     if t.fps != p.fps() {
         warnings.push(kept_frames_note(t.fps, p.fps()));
@@ -1777,6 +1827,7 @@ pub(crate) fn open_otio(
         sheet_id,
         &clips,
         env,
+        settings,
         at,
         &mut joined,
         &mut warnings,
@@ -1799,6 +1850,7 @@ pub fn project_from_otio(
     format: &Format,
     write: bool,
     env: &dyn Env,
+    settings: &EditSettings,
 ) -> Result<(Project, Vec<String>)> {
     let file = env.open_timeline(path, None, write)?;
     let doc = serde_json::from_str::<Value>(&file.text)
@@ -1810,7 +1862,7 @@ pub fn project_from_otio(
                 path.display()
             )));
         }
-        if let Some(opened) = open_otio(&doc, Some(&file.base), env)? {
+        if let Some(opened) = open_otio(&doc, Some(&file.base), env, settings)? {
             return Ok(opened);
         }
     }
@@ -1829,7 +1881,7 @@ pub fn project_from_otio(
         ..Import::default()
     };
     let opened = p.open_sheet();
-    let result = import_timeline(&mut p, &opened, &import, env)?;
+    let result = import_timeline(&mut p, &opened, &import, env, settings)?;
     if let Some(d) = format.drop_frame {
         set_drop_frame(&mut p, d)?;
     }

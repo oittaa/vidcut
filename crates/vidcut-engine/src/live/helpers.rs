@@ -32,6 +32,44 @@ pub(super) enum Step {
     Make(Make),
     Measure(Measure, Box<Envelope>, Option<i64>),
     Encode(Measure, Box<Envelope>, String, &'static str),
+    Need(Box<vidcut_core::editor::Need>, Box<InFlight>),
+}
+
+pub(super) fn need_job(request: &Request) -> (&'static str, &'static str) {
+    match request {
+        Request::Media(MediaCommand::AnalyzeWords { .. }) => ("Words in the speech", "words"),
+        Request::Media(MediaCommand::MediaTranscribe { .. }) => ("Transcribe Audio", "transcript"),
+        Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(
+            vidcut_commands::SubtitlesTimeWords { cues: Some(_), .. },
+        )) => ("Update Word Timings", "word_times"),
+        Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(_)) => {
+            ("Synchronize Word Timings", "word_times")
+        }
+        Request::Subtitles(SubtitlesCommand::SubtitlesRetime(_)) => {
+            ("Re-time Subtitles to Speech", "retime")
+        }
+        Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(_)) => {
+            ("Create Subtitles from Audio", "subtitles")
+        }
+        _ => ("Transcribe Audio", "transcript"),
+    }
+}
+
+pub(super) fn uses_transcript_loop(request: &Request) -> bool {
+    match request {
+        Request::Subtitles(
+            SubtitlesCommand::SubtitlesTranscribe(_)
+            | SubtitlesCommand::SubtitlesRetime(_)
+            | SubtitlesCommand::SubtitlesTimeWords(_),
+        )
+        | Request::Media(
+            MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
+        ) => true,
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            commands.iter().any(uses_transcript_loop)
+        }
+        _ => false,
+    }
 }
 
 pub(super) type Measure = Box<dyn FnOnce() -> Result<Handed> + Send>;
@@ -286,7 +324,10 @@ pub(super) fn fetches(r: &Request) -> bool {
     }
 }
 
-pub(super) fn still_open(asked: Option<PathBuf>, open: Option<PathBuf>) -> Result<()> {
+pub(super) fn still_open(
+    asked: Option<(PathBuf, u64)>,
+    open: Option<(PathBuf, u64)>,
+) -> Result<()> {
     if asked == open {
         return Ok(());
     }

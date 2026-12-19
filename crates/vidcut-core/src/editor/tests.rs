@@ -199,7 +199,10 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
         "params": { "name": "Source" }
     }))
     .unwrap();
-    let _ = f.editor.apply(make, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(make, &f.env.settings(), &f.env, None)
+        .unwrap();
     let t2 = f.editor.project().open_id().unwrap();
     let c = f.append("m1", 0, 30);
     let back = Envelope::from_json(json!({
@@ -207,14 +210,20 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
         "params": { "timeline": t1 }
     }))
     .unwrap();
-    let _ = f.editor.apply(back, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(back, &f.env.settings(), &f.env, None)
+        .unwrap();
 
     let copy = Envelope::from_json(json!({
         "method": "edit.copy",
         "params": { "clips": [c], "timeline": t2 }
     }))
     .unwrap();
-    let copied = f.editor.apply(copy, &f.env, None).unwrap();
+    let copied = f
+        .editor
+        .apply(copy, &f.env.settings(), &f.env, None)
+        .unwrap();
     assert_eq!(
         copied.result_public_json()["clips"]
             .as_array()
@@ -238,7 +247,10 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
         "params": { "name": "Source" }
     }))
     .unwrap();
-    let _ = f.editor.apply(make, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(make, &f.env.settings(), &f.env, None)
+        .unwrap();
     let t2 = f.editor.project().open_id().unwrap();
     let _ = f.append("m1", 0, 60);
     let back = Envelope::from_json(json!({
@@ -246,26 +258,38 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
         "params": { "timeline": t1 }
     }))
     .unwrap();
-    let _ = f.editor.apply(back, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(back, &f.env.settings(), &f.env, None)
+        .unwrap();
 
     let set = Envelope::from_json(json!({
         "method": "media.marks.set",
         "params": { "timeline": t2, "in": "10f", "out": "40f" }
     }))
     .unwrap();
-    let _ = f.editor.apply(set, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(set, &f.env.settings(), &f.env, None)
+        .unwrap();
     let p = f.editor.project();
     let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (10, 40));
 
     let undo = Envelope::from_json(json!({ "method": "history.undo", "params": {} })).unwrap();
-    let _ = f.editor.apply(undo, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(undo, &f.env.settings(), &f.env, None)
+        .unwrap();
     let p = f.editor.project();
     let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (0, 60));
 
     let redo = Envelope::from_json(json!({ "method": "history.redo", "params": {} })).unwrap();
-    let _ = f.editor.apply(redo, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(redo, &f.env.settings(), &f.env, None)
+        .unwrap();
     let p = f.editor.project();
     let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (10, 40));
@@ -275,7 +299,10 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
         "params": { "timeline": t2 }
     }))
     .unwrap();
-    let _ = f.editor.apply(clear, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(clear, &f.env.settings(), &f.env, None)
+        .unwrap();
     let p = f.editor.project();
     let k = p.played(t2).unwrap();
     assert_eq!(lookup::nested::span(k), (0, 60));
@@ -294,13 +321,19 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
         "params": { "kind": "video" }
     }))
     .unwrap();
-    let _ = f.editor.apply(add, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(add, &f.env.settings(), &f.env, None)
+        .unwrap();
     let off = Envelope::from_json(json!({
         "method": "track.set",
         "params": { "track": "V2", "auto_select": false }
     }))
     .unwrap();
-    let _ = f.editor.apply(off, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(off, &f.env.settings(), &f.env, None)
+        .unwrap();
 
     let copy = Envelope::from_json(json!({
         "method": "edit.copy",
@@ -309,7 +342,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     .unwrap();
     let mut clips = f
         .editor
-        .apply(copy, &f.env, None)
+        .apply(copy, &f.env.settings(), &f.env, None)
         .unwrap()
         .result_public_json()["clips"]
         .clone();
@@ -324,7 +357,10 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
         }
     }))
     .unwrap();
-    let pasted = f.editor.apply(paste, &f.env, None).unwrap();
+    let pasted = f
+        .editor
+        .apply(paste, &f.env.settings(), &f.env, None)
+        .unwrap();
     let id = ClipId::deserialize(&pasted.result_public_json()["clips"][0]).unwrap();
     let (ti, _) = f.editor.project().find_clip(&f.sheet(), id).unwrap();
     assert_eq!(f.editor.project().tracks(&f.sheet()).at(ti).place(), "V2");
@@ -448,7 +484,10 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
         "params": { "range": "10f..30f", "auto_select": true, "across": true }
     }))
     .unwrap();
-    let cut = f.editor.apply(req, &f.env, Some(50)).unwrap();
+    let cut = f
+        .editor
+        .apply(req, &f.env.settings(), &f.env, Some(50))
+        .unwrap();
     assert!(cut.result_public_json().get("playhead").is_none());
     let v1: Vec<(i64, i64)> = crate::test_support::track(f.editor.project(), &f.sheet(), "V1")
         .unwrap()
@@ -470,7 +509,10 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
         }
     }))
     .unwrap();
-    let cut = f2.editor.apply(req, &f2.env, Some(50)).unwrap();
+    let cut = f2
+        .editor
+        .apply(req, &f2.env.settings(), &f2.env, Some(50))
+        .unwrap();
     assert!(cut.result_public_json().get("playhead").is_none());
     let v1: Vec<(i64, i64)> = crate::test_support::track(f2.editor.project(), &f2.sheet(), "V1")
         .unwrap()
@@ -496,7 +538,10 @@ fn project_and_timeline_resize_filter_round_trip() {
         "params": { "resize_filter": "lanczos" }
     }))
     .unwrap();
-    let _ = f.editor.apply(set_proj, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(set_proj, &f.env.settings(), &f.env, None)
+        .unwrap();
     assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Lanczos);
     let plan = vidcut_plan::render::flatten_video(f.editor.project(), &f.sheet(), 0, 1).unwrap();
     assert_eq!(plan.resize_filter, ResizeFilter::Lanczos);
@@ -505,7 +550,10 @@ fn project_and_timeline_resize_filter_round_trip() {
         "params": { "name": "BoxTL", "own": { "resize_filter": "box" } }
     }))
     .unwrap();
-    let _ = f.editor.apply(new_tl, &f.env, None).unwrap();
+    let _ = f
+        .editor
+        .apply(new_tl, &f.env.settings(), &f.env, None)
+        .unwrap();
     assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Box);
     let own_plan =
         vidcut_plan::render::flatten_video(f.editor.project(), &f.sheet(), 0, 1).unwrap();
@@ -522,7 +570,7 @@ fn offline_ref_link_offset_lock_undo_and_unlink() {
     let mut f = Fixture::new(&[(10.0, true)]);
     let send = |f: &mut Fixture, method: &str, params: serde_json::Value| {
         let req = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
-        f.editor.apply(req, &f.env, None)
+        f.editor.apply(req, &f.env.settings(), &f.env, None)
     };
     send(&mut f, "timeline.set", json!({ "offline_ref": "m1" })).unwrap();
     assert_eq!(
@@ -618,7 +666,9 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
         }
     }))
     .unwrap();
-    f.editor.apply(link, &f.env, None).unwrap();
+    f.editor
+        .apply(link, &f.env.settings(), &f.env, None)
+        .unwrap();
 
     let (m1, m2) = (
         f.editor.project().media.iter().next().unwrap().id,
@@ -733,7 +783,7 @@ fn send_req(
         "params": params
     }))
     .unwrap();
-    f.editor.apply(req, &f.env, None)
+    f.editor.apply(req, &f.env.settings(), &f.env, None)
 }
 
 #[test]

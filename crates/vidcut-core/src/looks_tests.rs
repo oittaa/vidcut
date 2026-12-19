@@ -1,7 +1,6 @@
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::editor::Env;
 use crate::test_support::{FakeEnv, Fixture};
 use vidcut_edit::ops::looks::{delete, find, read, save};
 use vidcut_project::model::{ClipId, SubtitleStyle, TitleKind, TitleStyle};

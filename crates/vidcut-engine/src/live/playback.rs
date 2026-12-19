@@ -11,7 +11,6 @@ use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::model::{Media, MediaId, TimelineSpace};
 use vidcut_project::model::{SheetId, SheetKey};
-use vidcut_project::sources::Sources;
 use vidcut_project::time::rescale;
 use vidcut_project::{Project, fingerprint};
 use vidcut_system::disk_cache::Kind;
@@ -31,6 +30,10 @@ impl Live {
         self.project.as_ref().map(|p| p.store.path().to_path_buf())
     }
 
+    pub(super) fn open_tag(&self) -> Option<(PathBuf, u64)> {
+        self.open_path().map(|p| (p, self.open_epoch))
+    }
+
     pub(super) fn open_project(&mut self, path: &Path, create: Option<project::New>) -> Result<()> {
         let again = vidcut_system::dirs::canonical(path).ok() == self.open_path();
         if again {
@@ -48,6 +51,7 @@ impl Live {
             }
         }
         self.project = Some(open);
+        self.open_epoch = self.open_epoch.wrapping_add(1);
         self.selection = Selection::default();
         self.source_media = None;
         self.source_generator = None;

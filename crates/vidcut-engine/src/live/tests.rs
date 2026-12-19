@@ -15,15 +15,15 @@ use super::helpers::*;
 
 #[test]
 fn a_measured_edit_goes_on_to_the_project_it_was_asked_of() {
-    let open = Some(PathBuf::from("a.vidcut"));
+    let open = Some((PathBuf::from("a.vidcut"), 1));
     assert!(still_open(open.clone(), open).is_ok());
 }
 
 #[test]
 fn a_measured_edit_stops_when_another_project_opened() {
     let got = still_open(
-        Some(PathBuf::from("a.vidcut")),
-        Some(PathBuf::from("b.vidcut")),
+        Some((PathBuf::from("a.vidcut"), 1)),
+        Some((PathBuf::from("b.vidcut"), 2)),
     );
     assert_eq!(got.unwrap_err().code, vidcut_base::ErrorCode::Conflict);
 }
