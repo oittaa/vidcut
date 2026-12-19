@@ -2280,8 +2280,20 @@ impl Live {
                 self.start_calc(envelope, job.origin)
             }
             _ if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run => {
-                let copy = envelope.request.clone();
-                let unpack_bundle = move || crate::env::unpack_otioz(&AvEnv::new(), &copy);
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let mut check = envelope.clone();
+                if let Err(e) = check
+                    .request
+                    .check_and_normalize()
+                    .and_then(|()| check.check_rev(open.project().rev))
+                {
+                    return Step::Now(Err(e));
+                }
+                let path = open.store.path().to_path_buf();
+                let unpack_bundle =
+                    move || crate::env::unpack_otioz(&AvEnv::for_project(&path), &check.request);
                 Step::Measure(plain(unpack_bundle), Box::new(envelope), None)
             }
             Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
@@ -2827,6 +2839,7 @@ impl Live {
         let mutation = request.is_mutation();
         let refreshed = open.refresh().unwrap_or(false);
         let settings = env.settings_for(&request);
+        let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
         loop {
             let calc = open.editor.calculate(
                 inflight.envelope.clone(),
@@ -2836,26 +2849,43 @@ impl Live {
                 inflight.playhead,
             );
             match calc {
-                Err(e) => return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e))),
+                Err(e) => {
+                    let result = Err(e);
+                    if refreshed {
+                        self.after_edit(&request, origin, &result, true);
+                    }
+                    return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
+                }
                 Ok(vidcut_core::editor::EditOutcome::Need(need)) if !need.is_async() => {
                     if let Err(e) = crate::env::fetch_sync_need(need, &env, &mut inflight.known) {
-                        return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
+                        let result = Err(e);
+                        if refreshed {
+                            self.after_edit(&request, origin, &result, true);
+                        }
+                        return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                     }
                 }
                 Ok(vidcut_core::editor::EditOutcome::Need(need)) => {
                     if inflight.fetched_steps.contains(&need.key()) {
-                        return CalcStep::Done(
-                            inflight.job.map(Box::new),
-                            Box::new(Err(Error::conflict(need.conflict_message()))),
-                        );
+                        let result = Err(Error::conflict(need.conflict_message()));
+                        if refreshed {
+                            self.after_edit(&request, origin, &result, true);
+                        }
+                        return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
+                    }
+                    if refreshed {
+                        self.project_changed(None);
                     }
                     return CalcStep::Need(Box::new(need), Box::new(inflight));
                 }
                 Ok(vidcut_core::editor::EditOutcome::Done(mut out)) => {
                     if let Err(e) = crate::env::verify_transcripts(&out.effects.used_transcripts) {
-                        return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
+                        let result = Err(e);
+                        if refreshed {
+                            self.after_edit(&request, origin, &result, true);
+                        }
+                        return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                     }
-                    let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
                     let effects = std::mem::take(&mut out.effects);
                     out.effects.pg = effects.pg;
                     let file_effects = vidcut_core::editor::EditEffects {
@@ -2870,6 +2900,7 @@ impl Live {
                         remove_transcripts: effects.remove_transcripts,
                         mask_puts: effects.mask_puts,
                         remove_files: effects.remove_files,
+                        save_voices: effects.save_voices,
                     };
                     let dry_run = inflight.envelope.dry_run;
                     if !mutation || !out.commits() {

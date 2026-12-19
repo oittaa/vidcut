@@ -889,7 +889,7 @@ impl Live {
         job: Job,
         need: vidcut_core::editor::Need,
         mut inflight: InFlight,
-    ) {
+    ) -> Option<String> {
         let is_speakers_match = matches!(
             &inflight.envelope.request,
             Request::Sound(SoundCommand::SpeakersMatch(_))
@@ -921,7 +921,7 @@ impl Live {
                     result,
                 });
             });
-            return;
+            return None;
         }
         let sheet_id = self.sheet();
         let (title, kind) = need_job(
@@ -955,6 +955,7 @@ impl Live {
         let tx = self.tx.clone();
         inflight.encode_id = Some(id.clone());
         inflight.fetched_steps.insert(need.key());
+        let out_id = id.clone();
         let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
             let _ = gate.recv();
             let stopped = cancel.load(Ordering::Relaxed);
@@ -1019,6 +1020,7 @@ impl Live {
                 result,
             });
         });
+        Some(out_id)
     }
 
     pub(super) fn take_turn(

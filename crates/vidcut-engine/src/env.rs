@@ -1848,6 +1848,7 @@ pub(crate) enum NeedValue {
         model: String,
         dry_run: bool,
         res: Result<(vidcut_project::voices::KnownVoice, bool, PathBuf)>,
+        updated_lib: Option<vidcut_project::voices::Library>,
     },
     VoiceSpanSignature {
         step: usize,
@@ -2085,7 +2086,11 @@ impl NeedValue {
                 model,
                 dry_run,
                 res,
+                updated_lib,
             } => {
+                if let Some(lib) = updated_lib {
+                    known.known_voices = Some(Ok(lib));
+                }
                 known
                     .saved_voices
                     .push((step, voice, name, color, sample, model, dry_run, res));
@@ -2455,15 +2460,20 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
             model,
             dry_run,
         } => {
-            let env = AvEnv::new();
-            let res = env.save_known_voice(
-                voice.as_deref(),
-                name.as_deref(),
-                color.clone(),
-                sample.clone(),
-                &model,
-                dry_run,
-            );
+            let path = vidcut_project::voices::path();
+            let (res, updated_lib) = match vidcut_project::voices::change(&path, true, |lib| {
+                let (saved, created) = lib.enroll(
+                    voice.as_deref(),
+                    name.as_deref(),
+                    color.clone(),
+                    sample.clone(),
+                    &model,
+                )?;
+                Ok((saved, created, lib.clone()))
+            }) {
+                Ok((saved, created, lib)) => (Ok((saved, created, path)), Some(lib)),
+                Err(e) => (Err(e), None),
+            };
             Ok(NeedValue::SaveKnownVoice {
                 step,
                 voice,
@@ -2473,6 +2483,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 model,
                 dry_run,
                 res,
+                updated_lib,
             })
         }
         vidcut_core::editor::Need::VoiceSpanSignature {
@@ -3071,12 +3082,14 @@ pub(crate) fn fetch_sync_need(
         }
         Need::TimelineColors { project, sheet_id } => {
             let colors = env.timeline_colors(&project, &sheet_id);
-            known.timeline_colors.push((
-                sheet_id,
-                project.timeline_colors(),
-                project.media.len(),
-                colors,
-            ));
+            let media = project
+                .media
+                .iter()
+                .map(|m| (m.id, m.color_space))
+                .collect();
+            known
+                .timeline_colors
+                .push((sheet_id, project.timeline_colors(), media, colors));
         }
         other if other.is_async() => {
             return Err(Error::internal("need is async"));
@@ -3145,13 +3158,21 @@ pub(crate) fn commit_effects(
         Some(_) => Some(env.lock_powergrades()?),
         None => None,
     };
-    if !dry_run {
-        apply_file_effects(env, file_effects)?;
-    }
-    if let Some(delta) = pg {
-        let mut now = env.load_powergrades()?;
-        delta.apply(&mut now, true);
-        env.save_powergrades(&now)?;
+    let saved = match pg {
+        Some(delta) => {
+            let orig = env.load_powergrades()?;
+            let mut now = orig.clone();
+            delta.apply(&mut now, true);
+            env.save_powergrades(&now)?;
+            Some(orig)
+        }
+        None => None,
+    };
+    if !dry_run && let Err(e) = apply_file_effects(env, file_effects) {
+        if let Some(orig) = saved {
+            let _ = env.save_powergrades(&orig);
+        }
+        return Err(e);
     }
     Ok(())
 }
@@ -3160,8 +3181,12 @@ pub(crate) fn apply_file_effects(
     env: &AvEnv,
     effects: &vidcut_core::editor::EditEffects,
 ) -> Result<()> {
+    let still_env = AvEnv {
+        heard_only: false,
+        ..env.clone()
+    };
     for r in &effects.render_stills {
-        env.still(&r.project, &r.spec, false)?;
+        still_env.still(&r.project, &r.spec, false)?;
     }
     for i in &effects.import_stills {
         env.import_still_image(i.image.as_deref(), i.lut.as_deref(), &i.dest_dir, true)?;
@@ -3186,6 +3211,16 @@ pub(crate) fn apply_file_effects(
     }
     for path in &effects.remove_files {
         env.remove_proxy_file(path)?;
+    }
+    for v in &effects.save_voices {
+        env.save_known_voice(
+            v.voice.as_deref(),
+            v.name.as_deref(),
+            v.color.clone(),
+            v.sample.clone(),
+            &v.model,
+            false,
+        )?;
     }
     Ok(())
 }
@@ -3240,6 +3275,7 @@ pub(crate) fn apply_sync(
                     remove_transcripts: effects.remove_transcripts,
                     mask_puts: effects.mask_puts,
                     remove_files: effects.remove_files,
+                    save_voices: effects.save_voices,
                 };
                 if !out.commits() {
                     if !dry_run {
@@ -3250,23 +3286,6 @@ pub(crate) fn apply_sync(
                 return editor
                     .commit_with(*out, |pg| commit_effects(env, pg, &file_effects, dry_run));
             }
-        }
-    }
-}
-
-pub(crate) fn prepare_sync(
-    editor: &vidcut_core::Editor,
-    envelope: &vidcut_commands::Envelope,
-    settings: &vidcut_edit::EditSettings,
-    env: &AvEnv,
-    playhead: Option<i64>,
-) -> Result<()> {
-    let mut known = vidcut_core::editor::KnownValues::default();
-    loop {
-        match editor.prepare_step(envelope, settings, &known, playhead)? {
-            Ok(()) => return Ok(()),
-            Err(need) if !need.is_async() => fetch_sync_need(need, env, &mut known)?,
-            Err(need) => return Err(Error::usage(need.conflict_message())),
         }
     }
 }

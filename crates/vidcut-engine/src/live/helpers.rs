@@ -107,10 +107,17 @@ pub(super) fn need_job(
             | MediaCommand::AnalyzeDucking { .. },
         ) => ("Analyze".into(), "analyze"),
         Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            if let Some(cmd) = commands.first() {
-                return need_job(cmd, project, sheet_id, playhead);
+            let mut first_other = None;
+            for cmd in commands {
+                let got = need_job(cmd, project, sheet_id, playhead);
+                if HEARS.contains(&got.1) {
+                    return got;
+                }
+                if first_other.is_none() && got.1 != "measure" {
+                    first_other = Some(got);
+                }
             }
-            ("Analyze".into(), "measure")
+            first_other.unwrap_or_else(|| ("Analyze".into(), "measure"))
         }
         _ => ("Analyze".into(), "measure"),
     }

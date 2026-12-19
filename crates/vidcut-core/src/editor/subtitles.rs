@@ -66,9 +66,7 @@ pub(super) fn try_edit(
         SubtitlesCommand::SubtitlesAdd(params) => {
             add(p, sheet_id, params, playhead).map_err(Missing::from)
         }
-        SubtitlesCommand::SubtitlesSet(params) => {
-            set(p, sheet_id, params, playhead).map_err(Missing::from)
-        }
+        SubtitlesCommand::SubtitlesSet(params) => set(p, sheet_id, params, calc, playhead),
         SubtitlesCommand::SubtitlesSetWord { cue, word, style } => {
             set_word(p, sheet_id, cue, *word, style, playhead).map_err(Missing::from)
         }
@@ -242,8 +240,9 @@ fn set(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &SubtitlesSet,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(SubtitlesAnswer, TrackNames)> {
+) -> Ask<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesSet {
         cue,
         text,
@@ -275,7 +274,7 @@ fn set(
         words.clone(),
     )?;
     if how == ops::subtitles::Words::Spread {
-        time_from_kept(p, sheet_id, id)?;
+        time_from_kept(p, sheet_id, calc, id)?;
     }
     ops::subtitles::set_who(p, sheet_id, id, speaker.as_deref(), color.as_deref())?;
     if let Some(style) = style {

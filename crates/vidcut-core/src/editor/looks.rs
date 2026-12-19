@@ -58,6 +58,7 @@ pub fn models_after(
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
     let mut remove_files = Vec::new();
+    let mut save_voices = Vec::new();
     let mut calc = CalcCtx {
         settings,
         known: &known,
@@ -71,6 +72,7 @@ pub fn models_after(
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
         remove_files: &mut remove_files,
+        save_voices: &mut save_voices,
         now_ms: 0,
         step: 0,
     };

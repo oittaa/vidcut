@@ -88,6 +88,7 @@ pub(super) fn batch(
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
         let mut remove_files = Vec::new();
+        let mut save_voices = Vec::new();
         let mut trial_calc = CalcCtx {
             settings: calc.settings,
             known: calc.known,
@@ -101,6 +102,7 @@ pub(super) fn batch(
             remove_transcripts: &mut remove_transcripts,
             mask_puts: &mut mask_puts,
             remove_files: &mut remove_files,
+            save_voices: &mut save_voices,
             now_ms: calc.now_ms,
             step: 0,
         };
@@ -219,6 +221,7 @@ pub fn preview_step(
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
     let mut remove_files = Vec::new();
+    let mut save_voices = Vec::new();
     let mut calc = CalcCtx {
         settings,
         known,
@@ -232,6 +235,7 @@ pub fn preview_step(
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
         remove_files: &mut remove_files,
+        save_voices: &mut save_voices,
         now_ms: 0,
         step: 0,
     };
@@ -296,6 +300,7 @@ pub fn outcome_step(
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
     let mut remove_files = Vec::new();
+    let mut save_voices = Vec::new();
     let mut calc = CalcCtx {
         settings,
         known,
@@ -309,6 +314,7 @@ pub fn outcome_step(
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
         remove_files: &mut remove_files,
+        save_voices: &mut save_voices,
         now_ms: 0,
         step: 0,
     };

@@ -797,7 +797,7 @@ pub(crate) fn run_with(
                 ),
             };
             let tracked = first.is_some();
-            let note = tracked_first(&store, first)?;
+            let note = tracked_first(&store, first, hooks)?;
             let editor = match tracked {
                 true => store.load_project()?,
                 false => editor,
@@ -879,7 +879,11 @@ pub(crate) fn run_with(
             let store = open()?;
             let env = AvEnv::for_project(store.path());
             if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
-                crate::env::unpack_otioz(&env, &envelope.request)?;
+                let copy = store.load_project()?;
+                let mut check = envelope.clone();
+                check.request.check_and_normalize()?;
+                check.check_rev(copy.project().rev)?;
+                crate::env::unpack_otioz(&env, &check.request)?;
             }
             run_calc(&store, envelope, &env, hooks)?
         }
@@ -915,7 +919,7 @@ fn render_queue(
         exports,
     );
     let tracked = first.is_some();
-    let note = tracked_first(&store, first)?;
+    let note = tracked_first(&store, first, hooks)?;
     if tracked {
         editor = store.load_project()?;
         plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
@@ -1004,15 +1008,13 @@ pub(crate) fn masks_first<'a>(
 fn tracked_first(
     store: &Store,
     first: Option<Request>,
+    hooks: &mut Hooks<'_>,
 ) -> Result<Option<vidcut_commands::ExportNote>> {
     let Some(first) = first else {
         return Ok(None);
     };
     let env = AvEnv::for_project(store.path());
-    let settings = env.settings_for(&first);
-    let r = store.transact(|editor| {
-        crate::env::apply_sync(editor, Envelope::new(first), &settings, &env, None)
-    })?;
+    let r = run_calc(store, Envelope::new(first), &env, hooks)?;
     Ok(masks_note(&r.result))
 }
 
@@ -1148,6 +1150,7 @@ fn run_calc(
                             remove_transcripts: effects.remove_transcripts,
                             mask_puts: effects.mask_puts,
                             remove_files: effects.remove_files,
+                            save_voices: effects.save_voices,
                         };
                         fresh.commit_with(*out, |pg| {
                             crate::env::commit_effects(env, pg, &file_effects, envelope.dry_run)
@@ -1187,6 +1190,7 @@ fn run_calc(
                                         remove_transcripts: effects.remove_transcripts,
                                         mask_puts: effects.mask_puts,
                                         remove_files: effects.remove_files,
+                                        save_voices: effects.save_voices,
                                     };
                                     if !again.commits() {
                                         if !envelope.dry_run {

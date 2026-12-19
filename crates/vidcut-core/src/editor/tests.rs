@@ -130,6 +130,7 @@ fn project_set_applies_plain_options() {
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
     let mut remove_files = Vec::new();
+    let mut save_voices = Vec::new();
     let calc = CalcCtx {
         settings: &settings,
         known: &known,
@@ -143,6 +144,7 @@ fn project_set_applies_plain_options() {
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
         remove_files: &mut remove_files,
+        save_voices: &mut save_voices,
         now_ms: 0,
         step: 0,
     };
@@ -213,6 +215,7 @@ fn project_set_changes_fps_of_a_timeline_that_uses_the_project_settings() {
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
     let mut remove_files = Vec::new();
+    let mut save_voices = Vec::new();
     let calc = CalcCtx {
         settings: &settings,
         known: &known,
@@ -226,6 +229,7 @@ fn project_set_changes_fps_of_a_timeline_that_uses_the_project_settings() {
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
         remove_files: &mut remove_files,
+        save_voices: &mut save_voices,
         now_ms: 0,
         step: 0,
     };
