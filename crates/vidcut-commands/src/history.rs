@@ -79,7 +79,6 @@ pub struct HistoryMeta {
     pub steps: usize,
     pub next: u64,
     pub generation: u64,
-    pub external_dirty: bool,
 }
 
 pub type EntryCache = Mutex<ByBytes<(u64, i64), Shared<Entry>>>;
@@ -192,8 +191,6 @@ pub struct WriteSlice {
 
 pub const HISTORY_CAP: usize = 1 << 17;
 pub const HISTORY_ENTRIES_BYTES: usize = 32 << 20;
-
-pub const EXTERNAL: &str = "Changed outside vidcut";
 
 pub fn over(len: usize) -> usize {
     if len > HISTORY_CAP {

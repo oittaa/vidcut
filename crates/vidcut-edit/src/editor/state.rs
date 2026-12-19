@@ -6,8 +6,8 @@ use vidcut_commands::history::WriteSlice;
 use vidcut_commands::project_diff::ProjectDiff;
 use vidcut_commands::steps::{Mark, Step, Steps};
 use vidcut_commands::{
-    Answer, Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request,
-    Response, SoundCommand, SubtitlesCommand, TimelineCommand, TrackNames,
+    Answer, Changes, Envelope, ExportCommand, ProjectCommand, Request, Response, SoundCommand,
+    SubtitlesCommand, TimelineCommand, TrackNames,
 };
 use vidcut_project::model::{PowerGradesDelta, Project};
 use vidcut_project::shared::Shared;
@@ -976,37 +976,6 @@ impl Editor {
             return Err(missing());
         };
         db.chain(id, &self.moved)?.ok_or_else(missing)
-    }
-
-    pub fn record_external(&mut self, project: Project, now_ms: u64) {
-        let sheet_id = &project.open_sheet();
-        let mut project = project;
-        let diff = vidcut_commands::project_diff::compare_on(&self.project, sheet_id, &project);
-        let (clips, spans) = diff.places.clone();
-        let kind = Some("file".to_string());
-        let change = ProjectChange::from_diff(&self.project, &project, &diff).unwrap_or_default();
-        project.rev = project.rev.max(self.project.rev + 1);
-        if project.edited == self.project.edited {
-            project.edited = Some(now_ms);
-        }
-        let from_moved = self.moved.len();
-        self.project = project;
-        self.push(Entry {
-            step: Step {
-                label: EXTERNAL.into(),
-                kind,
-                by: Some(Client::new(ClientKind::File, None)),
-                time: Some(now_ms),
-                opened: self.opened,
-                clips,
-                spans,
-                ..Step::default()
-            }
-            .into(),
-            change,
-            powergrades: None,
-        });
-        self.record_write(diff, true, from_moved);
     }
 
     pub(super) fn go_to(

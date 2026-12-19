@@ -282,7 +282,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | | **Storage** | | |
 | 15 | One interface for the project file | no | done |
 | 16 | Undo without JSON | yes | done |
-| 17 | The project file without JSON | yes | open |
+| 17 | The project file without JSON | yes | done |
 | 18 | The files of the app in one location | no | open |
 | 19 | Cached files, proxies and AI models in one location | no | open |
 | | **The engine** | | |
@@ -642,15 +642,15 @@ Checks:
 
 ## Step 17: The project file without JSON
 
-- [ ] Each table keeps its primary values in typed columns: numbers as numbers and ids as numbers.
-- [ ] vidcut stores each value one time, in a column or in the binary value of the row, and not in the two.
-- [ ] Nested settings, for example the grade of a clip, are one binary value in the row, in the format of step 16.
-- [ ] Other programs do not change the project file directly. Scripts use the command line.
-- [ ] A vidcut with a window is the owner of the project while the project is open. Other vidcut processes send their commands to it, or vidcut rejects their commands. This also applies to `--headless`.
-- [ ] Without a window, a command is the owner of the project only while it reads the project, or makes and saves an edit. Other commands wait for a maximum of 30 seconds. This step does not change that.
-- [ ] An export without a window reads the project one time and then releases it.
-- [ ] This step removes the code that finds changes that other programs made.
-- [ ] If the owner crashes, a user can open the project again immediately.
+- [x] Each table keeps its primary values in typed columns: numbers as numbers and ids as numbers.
+- [x] vidcut stores each value one time, in a column or in the binary value of the row, and not in the two.
+- [x] Nested settings, for example the grade of a clip, are one binary value in the row, in the format of step 16.
+- [x] Other programs do not change the project file directly. Scripts use the command line.
+- [x] A vidcut with a window is the owner of the project while the project is open. Other vidcut processes send their commands to it, or vidcut rejects their commands. This also applies to `--headless`.
+- [x] Without a window, a command is the owner of the project only while it reads the project, or makes and saves an edit. Other commands wait for a maximum of 30 seconds. This step does not change that.
+- [x] An export without a window reads the project one time and then releases it.
+- [x] This step removes the code that finds changes that other programs made.
+- [x] If the owner crashes, a user can open the project again immediately.
 
 Checks:
 

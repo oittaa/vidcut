@@ -163,9 +163,12 @@ pub(crate) fn run_with(
         Ok(store)
     };
     let read = || -> Result<(Store, Editor)> {
-        let store = open()?;
+        let path = project
+            .ok_or_else(|| Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT"))?;
+        let store = Store::open(path)?;
         let editor = crate::project_file::load_project_editor(&store)?;
-        envelope.check_rev(editor.project().rev)?;
+        rev.set(editor.project().rev);
+        envelope.check_rev(rev.get())?;
         Ok((store, editor))
     };
     if envelope.request.is_live() {
@@ -803,13 +806,12 @@ pub(crate) fn run_with(
                 true => crate::project_file::load_project_editor(&store)?,
                 false => editor,
             };
-            let mut r = render(
-                editor.project(),
-                &editor.project().open_sheet(),
-                store.path(),
-                &envelope,
-                hooks,
-            )?;
+            let project = editor.project().clone();
+            let sheet_id = project.open_sheet();
+            let path = store.path().to_path_buf();
+            drop(editor);
+            drop(store);
+            let mut r = render(&project, &sheet_id, &path, &envelope, hooks)?;
             noted(&mut r, note);
             r
         }
@@ -819,19 +821,22 @@ pub(crate) fn run_with(
         | Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
         | Request::Media(MediaCommand::StoryboardRender(_)) => {
             let (store, editor) = read()?;
-            render(
-                editor.project(),
-                &editor.project().open_sheet(),
-                store.path(),
-                &envelope,
-                hooks,
-            )?
+            let project = editor.project().clone();
+            let sheet_id = project.open_sheet();
+            let path = store.path().to_path_buf();
+            drop(editor);
+            drop(store);
+            render(&project, &sheet_id, &path, &envelope, hooks)?
         }
         Request::Project(ProjectCommand::CacheRender {}) => {
             let (store, editor) = read()?;
+            let project = editor.project().clone();
+            let path = store.path().to_path_buf();
+            drop(editor);
+            drop(store);
             project_answer(vidcut_commands::ProjectAnswer::CacheRender(Box::new(
                 crate::live::render_cache(
-                    (editor.project(), store.path()),
+                    (&project, &path),
                     hooks.cancel.clone(),
                     envelope.dry_run,
                 )?,
@@ -933,9 +938,12 @@ fn render_queue(
         editor = crate::project_file::load_project_editor(&store)?;
         plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
     }
+    let path = store.path().to_path_buf();
     let mut rendered = Vec::new();
     let mut failed = None;
     let mut rev = editor.project().rev;
+    drop(editor);
+    drop(store);
     for picked in &plan.render {
         if hooks.cancel.load(Ordering::Relaxed) {
             break;
@@ -945,7 +953,7 @@ fn render_queue(
         let result = export_media(
             &picked.project,
             &picked.project.open_sheet(),
-            store.path(),
+            &path,
             &picked.params,
             hooks,
             &mut rendered_clips,
@@ -957,7 +965,7 @@ fn render_queue(
             status: status.clone(),
             rendered_clips,
         }));
-        match save_render_ended(store.path(), &store, ended, &env) {
+        match save_render_ended(&path, ended, &env) {
             Ok(next) => rev = next,
             Err(e) if failed.is_none() => {
                 failed = Some(Error::new(e.code, format!("{}: {}", picked.job, e.message)));
@@ -1003,15 +1011,18 @@ fn send_render_ended(inst: &crate::ipc::Instance, path: &Path, ended: &Envelope)
     crate::ipc::client::call(&inst.socket, ended, Some(path), &mut |_| {}, None).map(|r| r.rev)
 }
 
-fn save_render_ended(path: &Path, store: &Store, ended: Envelope, env: &AvEnv) -> Result<u64> {
+fn save_render_ended(path: &Path, ended: Envelope, env: &AvEnv) -> Result<u64> {
     let want = vidcut_system::dirs::canonical(path).unwrap_or_else(|_| path.to_path_buf());
     if let Some(inst) = owner_of(&want) {
         return send_render_ended(&inst, &want, &ended);
     }
     let settings = env.settings_for(&ended.request);
-    match crate::project_file::transact(store, |editor| {
-        crate::env::apply_sync(editor, ended.clone(), &settings, env, None)
-    }) {
+    let saved = Store::open(&want).and_then(|store| {
+        crate::project_file::transact(&store, |editor| {
+            crate::env::apply_sync(editor, ended.clone(), &settings, env, None)
+        })
+    });
+    match saved {
         Ok(r) => Ok(r.rev),
         Err(e) if e.code == ErrorCode::Conflict => match owner_of(&want) {
             Some(inst) => send_render_ended(&inst, &want, &ended),

@@ -830,11 +830,9 @@ impl Live {
                 self.omarchy_due = Some(Instant::now() + OMARCHY_SETTLES);
             }
             Msg::Previewed { at, rev, result } => changed = self.previewed(at, rev, result),
-            Msg::FileChanged => changed = self.reload(),
             Msg::Saved => {
                 let saved = self.project.as_mut().map(OpenProject::saved);
-                let told = self.saved(saved.unwrap_or_default());
-                changed = self.reload() || told;
+                changed = self.saved(saved.unwrap_or_default());
             }
             Msg::Thumbs { media, wanted, .. }
                 if self.thumbs_wanted.get(&media) != Some(&wanted) =>
@@ -1227,22 +1225,6 @@ impl Live {
             flash: self.flash.clone(),
             registers: self.registers.clone(),
         }
-    }
-
-    fn reload(&mut self) -> bool {
-        let refreshed = match self.project.as_mut().map(OpenProject::refresh) {
-            Some(Ok(changed)) => changed,
-            Some(Err(e)) => {
-                self.notice(format!("reloading the project: {}", e.message), true);
-                false
-            }
-            None => false,
-        };
-        if refreshed {
-            self.refresh_registers();
-            self.project_changed(None);
-        }
-        refreshed
     }
 
     pub(super) fn close_project(&mut self) {

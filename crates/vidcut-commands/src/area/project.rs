@@ -351,15 +351,15 @@ pub enum ProjectCommand {
     #[serde(rename = "history.restore")]
     HistoryRestore { branch: u64 },
     /// The undo history. `steps` lists them oldest first, numbered from 1:
-    /// each with its `label`, who made it (`by`: `gui`, `cli`, `mcp`, `ipc`
-    /// or `file`, another program writing the project file, and a `name`
+    /// each with its `label`, who made it (`by`: `gui`, `cli`, `mcp` or `ipc`,
+    /// and a `name`
     /// the client gave), when (`time`, milliseconds since 1970 UTC), the
     /// clips and frames it changed (`clips`, `spans`), the frames of the
     /// playhead before and after it where it moved the playhead
     /// (`playhead`), the commands of an `apply` (`parts`), when the GUI
     /// that made it opened the project
     /// (`opened`), its `id`, the `request` that made it (its `method` and
-    /// `params`; none for a `file` step) and its `kind` (that method), and
+    /// `params`) and its `kind` (that method), and
     /// whether it is `done` (redo steps are not). `at` is the step the
     /// project is at. `groups` are runs of steps one client made in a row
     /// (an agent's edits). `branches` are steps a new change replaced after

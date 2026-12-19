@@ -152,8 +152,8 @@ impl HistoryDb {
         let blob = compress_bytes(&raw)?;
         tx.execute(
             "INSERT OR REPLACE INTO history_meta \
-             (id, undo_count, redo_count, total_steps, next_step_id, generation, external_dirty) \
-             VALUES (1, 0, 0, 0, 1, 1, 0)",
+             (id, undo_count, redo_count, total_steps, next_step_id, generation) \
+             VALUES (1, 0, 0, 0, 1, 1)",
             [],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
@@ -167,7 +167,7 @@ impl HistoryDb {
 
     pub(crate) fn read_meta_in(conn: &Connection) -> Result<HistoryMeta> {
         conn.query_row(
-            "SELECT undo_count, redo_count, total_steps, next_step_id, generation, external_dirty \
+            "SELECT undo_count, redo_count, total_steps, next_step_id, generation \
              FROM history_meta WHERE id = 1",
             [],
             |r| {
@@ -177,7 +177,6 @@ impl HistoryDb {
                     steps: r.get(2)?,
                     next: r.get(3)?,
                     generation: r.get(4)?,
-                    external_dirty: r.get::<_, i64>(5)? != 0,
                 })
             },
         )
@@ -362,12 +361,11 @@ impl HistoryDb {
             steps,
             next,
             generation,
-            external_dirty: false,
         };
         tx.execute(
             "INSERT OR REPLACE INTO history_meta \
-             (id, undo_count, redo_count, total_steps, next_step_id, generation, external_dirty) \
-             VALUES (1, ?1, ?2, ?3, ?4, ?5, 0)",
+             (id, undo_count, redo_count, total_steps, next_step_id, generation) \
+             VALUES (1, ?1, ?2, ?3, ?4, ?5)",
             params![
                 meta.undo as i64,
                 meta.redo as i64,
@@ -585,15 +583,6 @@ impl HistoryDb {
         Ok((base, tree, max_seq))
     }
 
-    pub(crate) fn last_saved_in(conn: &Connection, dir: &Path) -> Option<Project> {
-        let (mut project, h, _) = Self::read_all_in(conn).ok()?;
-        for e in &h.undo {
-            e.change.apply(&mut project, true).ok()?;
-        }
-        crate::store::resolve_paths(&mut project, dir);
-        Some(project)
-    }
-
     pub(crate) fn chain(&self, id: u64, unsaved: &[Moved]) -> Result<Option<Chain>> {
         let (_, mut tree, _) = self.read(Self::tree_in)?;
         for m in unsaved {
@@ -638,13 +627,13 @@ impl HistoryDb {
     fn compact_to(&self, limit: usize, hook: impl FnOnce() -> Result<()>) -> Result<()> {
         let (meta, mut base, mut h, snap_max_seq) = self.read(|conn| {
             let meta = Self::read_meta_in(conn)?;
-            if meta.external_dirty || meta.steps <= limit {
+            if meta.steps <= limit {
                 return Ok((meta, Project::default(), History::default(), 0));
             }
             let (base, h, max_seq) = Self::read_all_in(conn)?;
             Ok((meta, base, h, max_seq))
         })?;
-        if meta.external_dirty || meta.steps <= limit {
+        if meta.steps <= limit {
             return Ok(());
         }
         let keep = limit - limit / 10;
@@ -689,7 +678,7 @@ impl HistoryDb {
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| db_err(&self.path, e))?;
             let now_meta = Self::read_meta_in(&tx)?;
-            if now_meta.generation != meta.generation || now_meta.external_dirty {
+            if now_meta.generation != meta.generation {
                 return Ok(());
             }
             type RawEventRow = (
@@ -1256,27 +1245,6 @@ mod tests {
         save(&db, vec![Moved::Step(Shared::new(step(4)))]);
         let (undo, _) = db.top(1, 0, None).unwrap();
         assert_eq!(undo[0].step.id, Some(4));
-    }
-
-    #[test]
-    fn compaction_bails_when_external_dirty_is_set() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = history(dir.path(), 11);
-        db.read(|c| {
-            c.execute(
-                "UPDATE history_meta SET external_dirty = 1 WHERE id = 1",
-                [],
-            )
-            .unwrap();
-            Ok(())
-        })
-        .unwrap();
-        db.compact_to(10, || Ok(())).unwrap();
-        let meta = db.meta().unwrap();
-        assert_eq!(
-            (meta.generation, meta.steps, meta.external_dirty),
-            (1, 11, true)
-        );
     }
 
     #[test]

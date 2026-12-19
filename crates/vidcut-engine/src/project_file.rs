@@ -3,21 +3,7 @@ use vidcut_edit::Editor;
 use vidcut_storage::{Commit, Loaded, Store};
 
 pub fn editor_from_loaded(loaded: Loaded, opened: Option<u64>) -> Editor {
-    let mut editor = if loaded.meta.external_dirty
-        && let Some(mut last) = loaded.external_prev
-    {
-        for job in &mut last.queue {
-            if let Some(now) = loaded.project.queue.iter().find(|j| j.id == job.id) {
-                job.status.clone_from(&now.status);
-            }
-        }
-        vidcut_edit::ops::clip_filter::copy_rendered(&loaded.project, &mut last);
-        let mut editor = Editor::on_db(last, loaded.history, &loaded.meta);
-        editor.record_external(loaded.project, vidcut_system::time::now_ms());
-        editor
-    } else {
-        Editor::on_db(loaded.project, loaded.history, &loaded.meta)
-    };
+    let mut editor = Editor::on_db(loaded.project, loaded.history, &loaded.meta);
     if let Some(ms) = opened {
         editor.opened_at(ms);
     }
