@@ -49,6 +49,8 @@ pub struct JobInfo {
     pub range: Option<(i64, i64)>,
     #[serde(default)]
     pub rewindable: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<vidcut_commands::ExportNote>,
     #[serde(skip)]
     pub project_path: Option<PathBuf>,
     #[serde(skip)]
@@ -130,6 +132,7 @@ impl JobInfo {
             timeline: None,
             range: None,
             rewindable: false,
+            notes: Vec::new(),
             project_path: None,
             clock: Instant::now(),
             paused_since: None,
@@ -318,6 +321,7 @@ impl JobInfo {
             timeline: self.timeline,
             range: self.range,
             rewindable: self.rewindable,
+            notes: self.notes.clone(),
         }
     }
 

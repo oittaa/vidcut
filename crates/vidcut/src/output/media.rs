@@ -79,14 +79,17 @@ pub(super) fn print(method: &str, r: &Response, answer: &MediaAnswer) {
         | MediaAnswer::MediaCompound(_)
         | MediaAnswer::MediaCompoundRemove(_)
         | MediaAnswer::RawSet
-        | MediaAnswer::RawReset
-        | MediaAnswer::RawSidecar(_) => {
+        | MediaAnswer::RawReset => {
             mutation_header(method, r);
+        }
+        MediaAnswer::MediaTranscriptsRemove(a) => {
+            mutation_header(method, r);
+            println!("  removed  {}", a.removed.join(" "));
         }
         other @ (MediaAnswer::MediaGet(_)
         | MediaAnswer::MediaTranscriptsList(_)
-        | MediaAnswer::MediaTranscriptsRemove(_)
-        | MediaAnswer::RawGet(_)) => {
+        | MediaAnswer::RawGet(_)
+        | MediaAnswer::RawSidecar(_)) => {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&other.to_public_json(&r.track_names))
