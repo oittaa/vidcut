@@ -66,7 +66,16 @@ impl Edits for Answers {
     fn models_after(&self, p: &Project, sheet_id: &SheetId, command: &Request) -> Result<Models> {
         let env = AvEnv::new();
         let settings = env.settings_for(command);
-        editor::models_after(p, sheet_id, command, &settings, &env, None)
+        let pg = env.load_powergrades().unwrap_or_default();
+        editor::models_after(
+            p,
+            sheet_id,
+            command,
+            &settings,
+            &pg,
+            vidcut_system::time::now_ms(),
+            None,
+        )
     }
 
     fn mask_size(

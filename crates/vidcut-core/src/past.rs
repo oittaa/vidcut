@@ -92,7 +92,7 @@ mod tests {
     fn run(store: &Store, method: &str, params: serde_json::Value) {
         let e = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
         store
-            .transact(|ed| ed.apply(e, &FakeEnv::default().settings(), &FakeEnv::default(), None))
+            .transact(|ed| ed.apply(e, &FakeEnv::default().settings(), None, |_| Ok(())))
             .unwrap();
     }
 

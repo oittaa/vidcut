@@ -7,7 +7,7 @@ use vidcut_base::Result;
 use vidcut_commands::steps::Steps;
 use vidcut_commands::{Envelope, ProjectCommand, Request, Response};
 use vidcut_core::live_file::{LiveFile, Saved, Saving};
-use vidcut_core::{Editor, Env, Store};
+use vidcut_core::{Editor, Store};
 use vidcut_project::Project;
 use vidcut_project::model::Settings;
 
@@ -97,14 +97,13 @@ impl OpenProject {
         &mut self,
         output: vidcut_core::editor::EditOutput,
         mutation: bool,
-        env: &dyn Env,
-        after_pg: impl FnOnce() -> Result<()>,
+        after_pg: impl FnOnce(Option<&vidcut_project::model::PowerGradesDelta>) -> Result<()>,
     ) -> (Result<Response>, bool) {
         if !mutation || !output.commits() {
             return (Ok(output.response), false);
         }
         match self.file.edit(&mut self.editor, |editor| {
-            editor.commit_with(output, env, after_pg)
+            editor.commit_with(output, after_pg)
         }) {
             Ok(edited) => (edited.result, edited.changed || edited.refreshed),
             Err(e) => (Err(e), false),

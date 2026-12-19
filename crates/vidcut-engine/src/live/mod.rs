@@ -1565,9 +1565,6 @@ impl Live {
                     });
                 });
             }
-            Step::Encode(encode, then, title, kind) => {
-                self.start_encode(job, encode, *then, title, kind);
-            }
             Step::Need(need, inflight) => {
                 self.start_need(job, *need, *inflight);
             }

@@ -9,7 +9,7 @@ pub mod past;
 pub mod store;
 pub mod transcripts;
 
-pub use editor::{Editor, Env, History, ProbedMedia};
+pub use editor::{Editor, History, ProbedMedia};
 pub use store::Store;
 
 #[cfg(test)]

@@ -173,7 +173,6 @@ pub(super) struct Placed {
 pub(super) fn clip_speech(
     p: &Project,
     sheet_id: &SheetId,
-    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     (a, b): (i64, i64),
     heard: &[TrackId],
@@ -914,7 +913,6 @@ pub(super) fn time_words(
 pub(super) fn time_from_kept(
     p: &mut Project,
     sheet_id: &SheetId,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     id: CueId,
 ) -> Ask<()> {
@@ -927,17 +925,7 @@ pub(super) fn time_from_kept(
     };
     let heard = heard_tracks(p, sheet_id, None)?;
     let asked = parakeet_asked(None, false, None, None);
-    let speech = match clip_speech(
-        p,
-        sheet_id,
-        env,
-        calc,
-        (a, b),
-        &heard,
-        &asked,
-        Reuse::Made,
-        None,
-    ) {
+    let speech = match clip_speech(p, sheet_id, calc, (a, b), &heard, &asked, Reuse::Made, None) {
         Ok((speech, _, _)) => speech,
         Err(Missing::Need(n)) => return Err(Missing::Need(n)),
         Err(Missing::Err(_)) => return Ok(()),

@@ -4,7 +4,6 @@ use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 use vidcut_commands::Envelope;
 use vidcut_core::{Editor, History};
-use vidcut_engine::env::AvEnv;
 use vidcut_project::fingerprint;
 use vidcut_project::model::{ClipId, MediaId, Project, TrackKind};
 
@@ -26,7 +25,6 @@ struct Seen {
 
 struct Mix {
     editor: Editor,
-    env: AvEnv,
     dice: Dice,
 }
 
@@ -37,8 +35,8 @@ impl Mix {
             .apply(
                 Envelope::new(request),
                 &vidcut_core::editor::EditSettings::default(),
-                &self.env,
                 None,
+                |_| Ok(()),
             )
             .map(|done| done.result_public_json())
             .map_err(|e| anyhow!("{method}: {}", e.message))
@@ -304,10 +302,9 @@ impl Mix {
     }
 }
 
-pub fn dressed(p: Project, path: &Path) -> Result<Project> {
+pub fn dressed(p: Project, _path: &Path) -> Result<Project> {
     let mut mix = Mix {
         editor: Editor::new(p, History::default()),
-        env: AvEnv::for_project(path),
         dice: Dice(7),
     };
     mix.all()?;

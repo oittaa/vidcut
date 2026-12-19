@@ -129,6 +129,7 @@ fn project_set_applies_plain_options() {
     let mut write_sidecars = Vec::new();
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
+    let mut remove_files = Vec::new();
     let mut save_voices = Vec::new();
     let calc = CalcCtx {
         settings: &settings,
@@ -142,7 +143,9 @@ fn project_set_applies_plain_options() {
         write_sidecars: &mut write_sidecars,
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
+        remove_files: &mut remove_files,
         save_voices: &mut save_voices,
+        now_ms: 0,
         step: 0,
     };
     assert!(project_set(&mut p, &set, &calc).is_ok());
@@ -211,6 +214,7 @@ fn project_set_changes_fps_of_a_timeline_that_uses_the_project_settings() {
     let mut write_sidecars = Vec::new();
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
+    let mut remove_files = Vec::new();
     let mut save_voices = Vec::new();
     let calc = CalcCtx {
         settings: &settings,
@@ -224,7 +228,9 @@ fn project_set_changes_fps_of_a_timeline_that_uses_the_project_settings() {
         write_sidecars: &mut write_sidecars,
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
+        remove_files: &mut remove_files,
         save_voices: &mut save_voices,
+        now_ms: 0,
         step: 0,
     };
     assert!(
@@ -259,7 +265,7 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
     .unwrap();
     let _ = f
         .editor
-        .apply(make, &f.env.settings(), &f.env, None)
+        .apply(make, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     let t2 = f.editor.project().open_id().unwrap();
     let c = f.append("m1", 0, 30);
@@ -270,7 +276,7 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
     .unwrap();
     let _ = f
         .editor
-        .apply(back, &f.env.settings(), &f.env, None)
+        .apply(back, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
 
     let copy = Envelope::from_json(json!({
@@ -280,7 +286,7 @@ fn edit_copy_with_timeline_reads_inactive_timeline_without_switching() {
     .unwrap();
     let copied = f
         .editor
-        .apply(copy, &f.env.settings(), &f.env, None)
+        .apply(copy, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     assert_eq!(
         copied.result_public_json()["clips"]
@@ -307,7 +313,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     .unwrap();
     let _ = f
         .editor
-        .apply(make, &f.env.settings(), &f.env, None)
+        .apply(make, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     let t2 = f.editor.project().open_id().unwrap();
     let _ = f.append("m1", 0, 60);
@@ -318,7 +324,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     .unwrap();
     let _ = f
         .editor
-        .apply(back, &f.env.settings(), &f.env, None)
+        .apply(back, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
 
     let set = Envelope::from_json(json!({
@@ -328,7 +334,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     .unwrap();
     let _ = f
         .editor
-        .apply(set, &f.env.settings(), &f.env, None)
+        .apply(set, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     let p = f.editor.project();
     let k = p.played(t2).unwrap();
@@ -337,7 +343,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     let undo = Envelope::from_json(json!({ "method": "history.undo", "params": {} })).unwrap();
     let _ = f
         .editor
-        .apply(undo, &f.env.settings(), &f.env, None)
+        .apply(undo, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     let p = f.editor.project();
     let k = p.played(t2).unwrap();
@@ -346,7 +352,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     let redo = Envelope::from_json(json!({ "method": "history.redo", "params": {} })).unwrap();
     let _ = f
         .editor
-        .apply(redo, &f.env.settings(), &f.env, None)
+        .apply(redo, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     let p = f.editor.project();
     let k = p.played(t2).unwrap();
@@ -359,7 +365,7 @@ fn media_marks_on_timeline_undo_and_sync_nested() {
     .unwrap();
     let _ = f
         .editor
-        .apply(clear, &f.env.settings(), &f.env, None)
+        .apply(clear, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     let p = f.editor.project();
     let k = p.played(t2).unwrap();
@@ -381,7 +387,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     .unwrap();
     let _ = f
         .editor
-        .apply(add, &f.env.settings(), &f.env, None)
+        .apply(add, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     let off = Envelope::from_json(json!({
         "method": "track.set",
@@ -390,7 +396,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     .unwrap();
     let _ = f
         .editor
-        .apply(off, &f.env.settings(), &f.env, None)
+        .apply(off, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
 
     let copy = Envelope::from_json(json!({
@@ -400,7 +406,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     .unwrap();
     let mut clips = f
         .editor
-        .apply(copy, &f.env.settings(), &f.env, None)
+        .apply(copy, &f.env.settings(), None, |_| Ok(()))
         .unwrap()
         .result_public_json()["clips"]
         .clone();
@@ -417,7 +423,7 @@ fn edit_paste_exact_tracks_ignores_auto_select_off() {
     .unwrap();
     let pasted = f
         .editor
-        .apply(paste, &f.env.settings(), &f.env, None)
+        .apply(paste, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     let id = ClipId::deserialize(&pasted.result_public_json()["clips"][0]).unwrap();
     let (ti, _) = f.editor.project().find_clip(&f.sheet(), id).unwrap();
@@ -544,7 +550,7 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
     .unwrap();
     let cut = f
         .editor
-        .apply(req, &f.env.settings(), &f.env, Some(50))
+        .apply(req, &f.env.settings(), Some(50), |_| Ok(()))
         .unwrap();
     assert!(cut.result_public_json().get("playhead").is_none());
     let v1: Vec<(i64, i64)> = crate::test_support::track(f.editor.project(), &f.sheet(), "V1")
@@ -569,7 +575,7 @@ fn edit_cut_range_across_respects_position_lock_and_lift() {
     .unwrap();
     let cut = f2
         .editor
-        .apply(req, &f2.env.settings(), &f2.env, Some(50))
+        .apply(req, &f2.env.settings(), Some(50), |_| Ok(()))
         .unwrap();
     assert!(cut.result_public_json().get("playhead").is_none());
     let v1: Vec<(i64, i64)> = crate::test_support::track(f2.editor.project(), &f2.sheet(), "V1")
@@ -598,7 +604,7 @@ fn project_and_timeline_resize_filter_round_trip() {
     .unwrap();
     let _ = f
         .editor
-        .apply(set_proj, &f.env.settings(), &f.env, None)
+        .apply(set_proj, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Lanczos);
     let plan = vidcut_plan::render::flatten_video(f.editor.project(), &f.sheet(), 0, 1).unwrap();
@@ -610,7 +616,7 @@ fn project_and_timeline_resize_filter_round_trip() {
     .unwrap();
     let _ = f
         .editor
-        .apply(new_tl, &f.env.settings(), &f.env, None)
+        .apply(new_tl, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
     assert_eq!(f.editor.project().resize_filter(), ResizeFilter::Box);
     let own_plan =
@@ -725,7 +731,7 @@ fn offline_ref_round_trips_through_otio_and_sqlite_store() {
     }))
     .unwrap();
     f.editor
-        .apply(link, &f.env.settings(), &f.env, None)
+        .apply(link, &f.env.settings(), None, |_| Ok(()))
         .unwrap();
 
     let (m1, m2) = (

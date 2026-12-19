@@ -34,13 +34,12 @@ use super::media::{
 use super::query::measured_range;
 use super::resolve::*;
 use super::speech::*;
-use super::{Ask, CalcCtx, Env, Missing};
+use super::{Ask, CalcCtx, Missing};
 
 pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -51,9 +50,7 @@ pub(super) fn try_edit(
     };
     let res = match cmd {
         MediaCommand::MediaAdd(params) => {
-            return Some(
-                media_add(p, sheet_id, params, env, calc).map(|a| (a, TrackNames::default())),
-            );
+            return Some(media_add(p, sheet_id, params, calc).map(|a| (a, TrackNames::default())));
         }
         MediaCommand::MediaAddFolder {
             path,
@@ -62,17 +59,8 @@ pub(super) fn try_edit(
             fps,
         } => {
             return Some(
-                media_add_folder(
-                    p,
-                    sheet_id,
-                    path,
-                    bin.as_deref(),
-                    *sequence,
-                    *fps,
-                    env,
-                    calc,
-                )
-                .map(|a| (a, TrackNames::default())),
+                media_add_folder(p, sheet_id, path, bin.as_deref(), *sequence, *fps, calc)
+                    .map(|a| (a, TrackNames::default())),
             );
         }
         MediaCommand::MediaRemove { media } => media_remove(p, media),
@@ -85,7 +73,6 @@ pub(super) fn try_edit(
                 media_relink(
                     p,
                     sheet_id,
-                    env,
                     calc,
                     media.as_ref(),
                     path.as_deref(),
@@ -109,7 +96,7 @@ pub(super) fn try_edit(
             again,
         } => {
             return Some(
-                media_transcribe_edit(p, media, *stream, speech, *again, env, calc)
+                media_transcribe_edit(p, media, *stream, speech, *again, calc)
                     .map(|a| (a, TrackNames::default())),
             );
         }
@@ -165,11 +152,13 @@ pub(super) fn try_edit(
         ),
         MediaCommand::MediaMove { media, bin } => media_move(p, media, bin),
         MediaCommand::ProxyGenerate { media, width, auto } => {
-            proxy_generate(p, env, settings, media.as_ref(), *width, *auto, dry_run)
-                .map(MediaAnswer::ProxyGenerate)
+            return Some(
+                proxy_generate(p, calc, settings, media.as_ref(), *width, *auto, dry_run)
+                    .map(|a| (MediaAnswer::ProxyGenerate(a), TrackNames::default())),
+            );
         }
         MediaCommand::ProxyRemove { media } => {
-            proxy_remove(p, env, settings, media.as_ref(), dry_run).map(MediaAnswer::ProxyRemove)
+            proxy_remove(p, calc, settings, media.as_ref(), dry_run).map(MediaAnswer::ProxyRemove)
         }
         MediaCommand::BinsAdd { path } => bins_add(p, path),
         MediaCommand::BinsRemove { path } => bins_remove(p, path),
@@ -209,7 +198,6 @@ pub(super) fn try_query(
     p: &Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -223,9 +211,9 @@ pub(super) fn try_query(
             .map_err(Missing::from)
     };
     Some(match cmd {
-        MediaCommand::MediaList {} => media_list(p, env, calc).map(|a| (a, TrackNames::default())),
+        MediaCommand::MediaList {} => media_list(p, calc).map(|a| (a, TrackNames::default())),
         MediaCommand::MediaGet { media } => {
-            media_get(p, sheet_id, *media, env, calc).map(|a| (a, TrackNames::default()))
+            media_get(p, sheet_id, *media, calc).map(|a| (a, TrackNames::default()))
         }
         MediaCommand::MediaDetails { media } => {
             media_details(p, *media, calc).map(|a| (a, TrackNames::default()))
@@ -235,7 +223,7 @@ pub(super) fn try_query(
             stream,
             speech,
             again,
-        } => media_transcribe_query(p, media, *stream, speech, *again, env, calc)
+        } => media_transcribe_query(p, media, *stream, speech, *again, calc)
             .map(|a| (a, TrackNames::default())),
         MediaCommand::VoicesSave(params) => {
             voices_save(p, params, calc, dry_run).map(|a| (a, TrackNames::default()))
@@ -292,7 +280,6 @@ fn finite(db: f64) -> Option<f64> {
 pub(super) fn media_item(
     p: &Project,
     m: &Media,
-    env: &dyn Env,
     calc: &CalcCtx<'_>,
     proxies: &Path,
 ) -> Ask<MediaItemAnswer> {
@@ -310,19 +297,22 @@ pub(super) fn media_item(
             hdr: m.video_as_read().and_then(|r| r.hdr),
         }
     });
-    let proxy = m.proxy.as_ref().map(|px| {
-        let path = px.path_in(proxies);
-        let missing = !env.proxy_present(&path);
-        MediaProxySummary {
-            file: px.file.clone(),
-            path,
-            width: px.width,
-            height: px.height,
-            codec: px.codec.clone(),
-            stale: m.fresh_proxy().is_none(),
-            missing,
+    let proxy = match &m.proxy {
+        Some(px) => {
+            let path = px.path_in(proxies);
+            let missing = !calc.is_file(&path)?;
+            Some(MediaProxySummary {
+                file: px.file.clone(),
+                path,
+                width: px.width,
+                height: px.height,
+                codec: px.codec.clone(),
+                stale: m.fresh_proxy().is_none(),
+                missing,
+            })
         }
-    });
+        None => None,
+    };
     let timecode = m.info.timecode.map(|tc| {
         let fps = match &m.info.video {
             Some(v) if v.fps == tc.rate => v.fps,
@@ -383,7 +373,6 @@ fn media_add(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &MediaAdd,
-    _env: &dyn Env,
     calc: &CalcCtx<'_>,
 ) -> Ask<MediaAnswer> {
     let settings = calc.settings;
@@ -435,7 +424,6 @@ fn media_add_folder(
     bin: Option<&str>,
     sequence: bool,
     fps: Option<Rational>,
-    _env: &dyn Env,
     calc: &CalcCtx<'_>,
 ) -> Ask<MediaAnswer> {
     if fps.is_some() && !sequence {
@@ -474,12 +462,12 @@ fn media_add_folder(
     }))
 }
 
-fn media_list(p: &Project, env: &dyn Env, calc: &CalcCtx<'_>) -> Ask<MediaAnswer> {
+fn media_list(p: &Project, calc: &CalcCtx<'_>) -> Ask<MediaAnswer> {
     calc.present_all(p.pool_media())?;
     let proxies = &calc.settings.proxy_dir;
     let mut items = Vec::new();
     for m in p.pool_media() {
-        items.push(media_item(p, m, env, calc, proxies)?);
+        items.push(media_item(p, m, calc, proxies)?);
     }
     Ok(MediaAnswer::MediaList(items))
 }
@@ -488,11 +476,10 @@ fn media_get(
     p: &Project,
     sheet_id: &SheetId,
     media: MediaId,
-    env: &dyn Env,
     calc: &CalcCtx<'_>,
 ) -> Ask<MediaAnswer> {
     let m = pool_item(p, media)?;
-    let item = media_item(p, m, env, calc, &calc.settings.proxy_dir)?;
+    let item = media_item(p, m, calc, &calc.settings.proxy_dir)?;
     let pooled = p
         .pool_compounds()
         .filter(|k| p.compound_files(*k).contains(&media))
@@ -534,14 +521,13 @@ fn media_remove(p: &mut Project, media: &OneOrMany<MediaId>) -> Result<MediaAnsw
 fn media_relink(
     p: &mut Project,
     sheet_id: &SheetId,
-    env: &dyn Env,
-    calc: &CalcCtx<'_>,
+    calc: &mut CalcCtx<'_>,
     media: Option<&OneOrMany<MediaId>>,
     path: Option<&Path>,
     search: &[std::path::PathBuf],
     dry_run: bool,
 ) -> Ask<MediaAnswer> {
-    relink(p, sheet_id, env, calc, media, path, search, dry_run).map(MediaAnswer::MediaRelink)
+    relink(p, sheet_id, calc, media, path, search, dry_run).map(MediaAnswer::MediaRelink)
 }
 
 fn media_rename(p: &mut Project, media: MediaId, name: &str) -> Result<MediaAnswer> {
@@ -621,7 +607,6 @@ fn media_transcribe_edit(
     stream: u32,
     speech: &SpeechParams,
     again: bool,
-    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
 ) -> Ask<MediaAnswer> {
     let mut sp = p.speakers.clone();
@@ -642,7 +627,6 @@ fn media_transcribe_query(
     stream: u32,
     speech: &SpeechParams,
     again: bool,
-    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
 ) -> Ask<MediaAnswer> {
     let ask = MediaTranscribeParams {

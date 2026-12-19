@@ -7,9 +7,9 @@ use vidcut_project::model::{MediaId, Project, SheetId};
 
 use vidcut_base::lru::Lru;
 use vidcut_base::{Error, Result};
+use vidcut_core::ProbedMedia;
 use vidcut_core::editor::GeneratedProxy;
 use vidcut_core::transcripts::Kept;
-use vidcut_core::{Env, ProbedMedia};
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Measured;
 use vidcut_play::export::audio::mixed;
@@ -168,7 +168,7 @@ impl AvEnv {
         &self,
         kind: vidcut_settings::looks::LookKind,
     ) -> vidcut_settings::looks::Listing {
-        vidcut_edit::ops::looks::read(&vidcut_settings::looks::dir(), kind)
+        crate::looks::read(&vidcut_settings::looks::dir(), kind)
     }
 
     pub(crate) fn settings_for(
@@ -204,14 +204,11 @@ impl AvEnv {
             automation_glide_ms: prefs.editing.automation_glide_ms,
             follows_edits: self.follows,
             printer_lights: prefs.color,
-            subtitle_looks: vidcut_edit::ops::looks::read(
+            subtitle_looks: crate::looks::read(
                 &looks_dir,
                 vidcut_settings::looks::LookKind::Subtitles,
             ),
-            title_looks: vidcut_edit::ops::looks::read(
-                &looks_dir,
-                vidcut_settings::looks::LookKind::Titles,
-            ),
+            title_looks: crate::looks::read(&looks_dir, vidcut_settings::looks::LookKind::Titles),
             fillers: prefs.transcripts.fillers,
             index_layouts: prefs.index_layouts,
             project_title: self.project_name.clone(),
@@ -1702,8 +1699,8 @@ pub(crate) fn mask_tracked(
     })
 }
 
-impl Env for AvEnv {
-    fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
+impl AvEnv {
+    pub(crate) fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
         let path = self.powergrades_dir().join("library.json");
         match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
@@ -1713,7 +1710,7 @@ impl Env for AvEnv {
         }
     }
 
-    fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
+    pub(crate) fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
         let dir = self.powergrades_dir();
         std::fs::create_dir_all(&dir)
             .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
@@ -1724,14 +1721,22 @@ impl Env for AvEnv {
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
 
-    fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
+    pub(crate) fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
         let path = self.powergrades_dir().join("library.json");
         vidcut_system::temp::lock(&path)
             .map(Some)
             .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
 
-    fn generate_proxy(
+    pub(crate) fn remove_proxy_file(&self, path: &Path) -> Result<()> {
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(Error::media(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    pub(crate) fn generate_proxy(
         &self,
         media: &Media,
         longest: u32,
@@ -2030,6 +2035,17 @@ pub(crate) enum NeedValue {
         need: vidcut_core::editor::TrackNeed,
         res: Result<Vec<String>>,
     },
+    GeneratedProxy {
+        step: usize,
+        media: MediaId,
+        present: vidcut_core::editor::PresentKey,
+        color_space: vidcut_project::model::ColorSpace,
+        longest: u32,
+        codec: Option<String>,
+        dir: PathBuf,
+        dry_run: bool,
+        res: Result<GeneratedProxy>,
+    },
 }
 
 impl NeedValue {
@@ -2306,6 +2322,23 @@ impl NeedValue {
             }
             Self::SubjectTracks { step, need, res } => {
                 known.subject_tracks.push((step, need, res));
+            }
+            Self::GeneratedProxy {
+                step,
+                media,
+                present,
+                color_space,
+                longest,
+                codec,
+                dir,
+                dry_run,
+                res,
+            } => {
+                known.generated_proxies.push((
+                    (step, media, present, color_space),
+                    (longest, codec, dir, dry_run),
+                    res,
+                ));
             }
         }
     }
@@ -2853,6 +2886,30 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
+        vidcut_core::editor::Need::GenerateProxy {
+            step,
+            media,
+            longest,
+            codec,
+            dir,
+            dry_run,
+        } => {
+            let env = AvEnv::new();
+            let present = vidcut_core::editor::present_key(&media);
+            let color_space = media.color_space;
+            let res = env.generate_proxy(&media, longest, codec.as_deref(), &dir, dry_run);
+            Ok(NeedValue::GeneratedProxy {
+                step,
+                media: media.id,
+                present,
+                color_space,
+                longest,
+                codec,
+                dir,
+                dry_run,
+                res,
+            })
+        }
         other => Err(Error::internal(format!(
             "unexpected background need: {other:?}"
         ))),
@@ -2903,6 +2960,34 @@ pub(crate) fn fetch_sync_need(
         Need::Exists { path } => {
             let ok = env.exists(&path);
             known.exists.insert(path, ok);
+        }
+        Need::IsFile { path } => {
+            let ok = path.is_file();
+            known.is_file.insert(path, ok);
+        }
+        Need::IsDir { path } => {
+            let ok = path.is_dir();
+            known.is_dir.insert(path, ok);
+        }
+        Need::PowerGrades => {
+            known.powergrades = Some(env.load_powergrades());
+        }
+        Need::GenerateProxy {
+            step,
+            media,
+            longest,
+            codec,
+            dir,
+            dry_run: true,
+        } => {
+            let present = vidcut_core::editor::present_key(&media);
+            let color_space = media.color_space;
+            let res = env.generate_proxy(&media, longest, codec.as_deref(), &dir, true);
+            known.generated_proxies.push((
+                (step, media.id, present, color_space),
+                (longest, codec, dir, true),
+                res,
+            ));
         }
         Need::Present { media } => {
             for m in media {
@@ -3138,6 +3223,56 @@ fn unpack_otioz_into(
     }
 }
 
+pub(crate) fn apply_powergrades(
+    env: &AvEnv,
+    deltas: &[(vidcut_project::model::PowerGradesDelta, bool)],
+) -> Result<()> {
+    if deltas.is_empty() {
+        return Ok(());
+    }
+    let _lock = env.lock_powergrades()?;
+    let mut now = env.load_powergrades()?;
+    for (delta, forward) in deltas {
+        delta.apply(&mut now, *forward);
+    }
+    env.save_powergrades(&now)
+}
+
+pub(crate) fn commit_effects(
+    env: &AvEnv,
+    pg: Option<&vidcut_project::model::PowerGradesDelta>,
+    expected_pg: Option<&vidcut_project::model::PowerGrades>,
+    file_effects: &vidcut_core::editor::EditEffects,
+    dry_run: bool,
+) -> Result<()> {
+    let _lock = match pg {
+        Some(_) => Some(env.lock_powergrades()?),
+        None => None,
+    };
+    let saved = match pg {
+        Some(delta) => {
+            let orig = env.load_powergrades()?;
+            if expected_pg.is_some_and(|expected| orig != *expected) {
+                return Err(Error::conflict(
+                    "the PowerGrades changed while computing the edit; run it again",
+                ));
+            }
+            let mut now = orig.clone();
+            delta.apply(&mut now, true);
+            env.save_powergrades(&now)?;
+            Some(orig)
+        }
+        None => None,
+    };
+    if !dry_run && let Err(e) = apply_file_effects(env, file_effects) {
+        if let Some(orig) = saved {
+            let _ = env.save_powergrades(&orig);
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
 pub(crate) fn apply_file_effects(
     env: &AvEnv,
     effects: &vidcut_core::editor::EditEffects,
@@ -3169,6 +3304,9 @@ pub(crate) fn apply_file_effects(
     }
     for (name, map) in &effects.mask_puts {
         vidcut_project::masks::put(name, map.clone());
+    }
+    for path in &effects.remove_files {
+        env.remove_proxy_file(path)?;
     }
     for v in &effects.save_voices {
         env.save_known_voice(
@@ -3203,13 +3341,15 @@ pub(crate) fn apply_sync(
                 | ProjectCommand::HistoryGet { .. }
         ) | Request::Export(ExportCommand::RenderEnded { .. })
     ) {
-        return editor.apply(envelope, settings, env, playhead);
+        return editor.apply(envelope, settings, playhead, |deltas| {
+            apply_powergrades(env, deltas)
+        });
     }
     let now_ms = vidcut_system::time::now_ms();
     let dry_run = envelope.dry_run;
     let mut known = vidcut_core::editor::KnownValues::default();
     loop {
-        match editor.calculate(envelope.clone(), now_ms, settings, &known, env, playhead)? {
+        match editor.calculate(envelope.clone(), now_ms, settings, &known, playhead)? {
             vidcut_core::editor::EditOutcome::Need(need) if !need.is_async() => {
                 fetch_sync_need(need, env, &mut known)?;
             }
@@ -3230,6 +3370,7 @@ pub(crate) fn apply_sync(
                     write_sidecars: effects.write_sidecars,
                     remove_transcripts: effects.remove_transcripts,
                     mask_puts: effects.mask_puts,
+                    remove_files: effects.remove_files,
                     save_voices: effects.save_voices,
                 };
                 if !out.commits() {
@@ -3238,12 +3379,9 @@ pub(crate) fn apply_sync(
                     }
                     return Ok(out.response);
                 }
-                let res = editor.commit_with(*out, env, || {
-                    if !dry_run {
-                        apply_file_effects(env, &file_effects)
-                    } else {
-                        Ok(())
-                    }
+                let expected_pg = known.powergrades.as_ref().and_then(|r| r.as_ref().ok());
+                let res = editor.commit_with(*out, |pg| {
+                    commit_effects(env, pg, expected_pg, &file_effects, dry_run)
                 });
                 if res.is_ok() && !dry_run {
                     env.commit_unpacked();
@@ -3254,33 +3392,17 @@ pub(crate) fn apply_sync(
     }
 }
 
-pub(crate) fn prepare_sync(
-    editor: &vidcut_core::Editor,
-    envelope: &vidcut_commands::Envelope,
-    settings: &vidcut_edit::EditSettings,
-    env: &AvEnv,
-    playhead: Option<i64>,
-) -> Result<()> {
-    let mut known = vidcut_core::editor::KnownValues::default();
-    loop {
-        match editor.prepare_step(envelope, settings, env, &known, playhead)? {
-            Ok(()) => return Ok(()),
-            Err(need) if !need.is_async() => fetch_sync_need(need, env, &mut known)?,
-            Err(need) => return Err(Error::usage(need.conflict_message())),
-        }
-    }
-}
-
 pub(crate) fn preview_sync(
     p: &mut Project,
     commands: &[vidcut_commands::Request],
     settings: &vidcut_edit::EditSettings,
     env: &AvEnv,
 ) -> Result<()> {
+    let now_ms = vidcut_system::time::now_ms();
     let mut known = vidcut_core::editor::KnownValues::default();
     loop {
         let mut trial = p.clone();
-        match vidcut_core::editor::preview_step(&mut trial, commands, settings, env, &known)? {
+        match vidcut_core::editor::preview_step(&mut trial, commands, settings, &known, now_ms)? {
             Ok(()) => {
                 *p = trial;
                 return Ok(());
@@ -3299,9 +3421,10 @@ pub(crate) fn outcome_sync(
     settings: &vidcut_edit::EditSettings,
     env: &AvEnv,
 ) -> Result<Project> {
+    let now_ms = vidcut_system::time::now_ms();
     let mut known = vidcut_core::editor::KnownValues::default();
     loop {
-        match vidcut_core::editor::outcome_step(p, command, settings, env, &known)? {
+        match vidcut_core::editor::outcome_step(p, command, settings, &known, now_ms)? {
             Ok(out) => return Ok(out),
             Err(need) if !need.is_async() => {
                 fetch_sync_need(need, env, &mut known)?;
@@ -3323,9 +3446,7 @@ pub(crate) fn project_from_otio_sync(
     }
     let mut known = vidcut_core::editor::KnownValues::default();
     loop {
-        match vidcut_core::editor::project_from_otio_step(
-            path, format, write, env, settings, &known,
-        )? {
+        match vidcut_core::editor::project_from_otio_step(path, format, write, settings, &known)? {
             Ok(out) => return Ok(out),
             Err(need) if !need.is_async() => {
                 fetch_sync_need(need, env, &mut known)?;

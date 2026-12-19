@@ -100,7 +100,7 @@ fn admits(
 ) -> bool {
     let picture = c.clip.picture.as_ref();
     let media = p.clip_media(&c);
-    let filtered = |x: ClipFilter| super::clip_filter::admits(p, c, &x);
+    let filtered = |x: ClipFilter| super::clip_filter::admits(p, c, &x, 0);
     match f {
         IndexFilter::All => true,
         IndexFilter::Video => t.kind == TrackKind::Video,

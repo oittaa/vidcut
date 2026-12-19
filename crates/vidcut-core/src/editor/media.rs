@@ -317,8 +317,7 @@ pub(super) fn no_media(path: &Path, skipped: &[SkippedFile]) -> String {
 pub(super) fn relink(
     p: &mut Project,
     sheet_id: &SheetId,
-    env: &dyn Env,
-    calc: &CalcCtx<'_>,
+    calc: &mut CalcCtx<'_>,
     media: Option<&OneOrMany<MediaId>>,
     path: Option<&Path>,
     search: &[PathBuf],
@@ -361,7 +360,7 @@ pub(super) fn relink(
                 same,
                 why,
             });
-            replace_file(p, sheet_id, env, settings, m.id, probed, same, dry_run)?;
+            replace_file(p, sheet_id, calc, settings, m.id, probed, same, dry_run)?;
         }
         (None, false) => {
             let name = |m: &Media| m.path.file_name().map(OsStr::to_os_string);
@@ -380,7 +379,7 @@ pub(super) fn relink(
                             same: true,
                             why: None,
                         });
-                        replace_file(p, sheet_id, env, settings, m.id, probed, true, dry_run)?;
+                        replace_file(p, sheet_id, calc, settings, m.id, probed, true, dry_run)?;
                     }
                     Some((probed, Some(why))) => {
                         different.push(RelinkDifferent {
@@ -515,7 +514,7 @@ pub(super) fn common_tail(a: &Path, b: &Path) -> usize {
 pub(super) fn replace_file(
     p: &mut Project,
     sheet_id: &SheetId,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     settings: &EditSettings,
     id: MediaId,
     probed: ProbedMedia,
@@ -548,7 +547,7 @@ pub(super) fn replace_file(
             (proxy.source_size, proxy.source_mtime_ns) = (probed.size, probed.mtime_ns);
             p.media.get_mut(id).expect("found above").proxy = Some(proxy);
         }
-        Some(old) if !dry_run => env.remove_proxy_file(&old.path_in(&settings.proxy_dir))?,
+        Some(old) if !dry_run => calc.remove_file(&old.path_in(&settings.proxy_dir)),
         _ => {}
     }
     if p.media(id).map(|m| p.media_frames(m)) != Some(frames) {
@@ -1010,37 +1009,53 @@ pub(super) fn proxy_targets(
 
 pub(super) fn proxy_generate(
     p: &mut Project,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     settings: &EditSettings,
     media: Option<&OneOrMany<MediaId>>,
     width: Option<u32>,
     auto: bool,
     dry_run: bool,
-) -> Result<ProxyGenerateAnswer> {
+) -> Ask<ProxyGenerateAnswer> {
     let rules = &settings.proxy_rules;
     let longest = proxy_longest(width, rules.size)?;
     let mut ids = proxy_targets(p, media)?;
     let dir = &settings.proxy_dir;
-    let lost = |m: &Media| {
-        m.fresh_proxy()
-            .filter(|x| !env.proxy_present(&x.path_in(dir)))
-            .cloned()
-    };
     if auto {
-        ids.retain(|&id| {
-            p.media(id)
-                .is_some_and(|m| rules.wants(m) && (m.fresh_proxy().is_none() || lost(m).is_some()))
-        });
+        let mut keep = Vec::new();
+        for id in ids {
+            let Some(m) = p.media(id) else {
+                continue;
+            };
+            if !rules.wants(m) {
+                continue;
+            }
+            let fresh = m.fresh_proxy();
+            let lost = match fresh {
+                Some(x) => !calc.is_file(&x.path_in(dir))?,
+                None => false,
+            };
+            if fresh.is_none() || lost {
+                keep.push(id);
+            }
+        }
+        ids = keep;
     }
     let mut proxies = Vec::new();
     for id in ids {
         let item = p.media(id).expect("checked").clone();
-        let like = auto.then(|| lost(&item)).flatten();
+        let like = if auto {
+            match item.fresh_proxy() {
+                Some(x) if !calc.is_file(&x.path_in(dir))? => Some(x.clone()),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let (size, codec) = match &like {
             Some(x) => (x.width.max(x.height), Some(x.codec.as_str())),
             None => (longest, None),
         };
-        let made = env.generate_proxy(&item, size, codec, dir, dry_run)?;
+        let made = calc.generate_proxy(&item, size, codec, dir, dry_run)??;
         let file = made
             .path
             .file_name()
@@ -1060,7 +1075,7 @@ pub(super) fn proxy_generate(
             && old.file != entry.file
             && !dry_run
         {
-            env.remove_proxy_file(&old.path_in(dir))?;
+            calc.remove_file(&old.path_in(dir));
         }
         m.proxy = Some(entry);
         proxies.push(GeneratedProxyInfo {
@@ -1077,7 +1092,7 @@ pub(super) fn proxy_generate(
 
 pub(super) fn proxy_remove(
     p: &mut Project,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     settings: &EditSettings,
     media: Option<&OneOrMany<MediaId>>,
     dry_run: bool,
@@ -1111,7 +1126,7 @@ pub(super) fn proxy_remove(
             continue;
         };
         if !dry_run {
-            env.remove_proxy_file(&old.path_in(dir))?;
+            calc.remove_file(&old.path_in(dir));
         }
         cleared.push(id);
     }

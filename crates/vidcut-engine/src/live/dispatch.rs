@@ -2307,26 +2307,6 @@ impl Live {
                     None => Step::Now(self.edit(envelope, job.origin)),
                 }
             }
-            Request::Media(MediaCommand::ProxyGenerate { .. }) if !envelope.dry_run => {
-                let Some(open) = &self.project else {
-                    return Step::Now(Err(no_project()));
-                };
-                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
-                let title = proxies_title(&project, &envelope.request);
-                let copy = envelope.clone();
-                let encode = move || {
-                    let env = AvEnv::for_project(&path);
-                    let settings = env.settings_for(&copy.request);
-                    crate::env::prepare_sync(
-                        &vidcut_core::Editor::new(project, Default::default()),
-                        &copy,
-                        &settings,
-                        &env,
-                        None,
-                    )
-                };
-                Step::Encode(plain(encode), Box::new(envelope), title, "proxy")
-            }
             Request::Color(ColorCommand::GradeWindowTrackRun { .. }) if !envelope.dry_run => {
                 let envelope = self.tracker_bound(envelope);
                 let Some(tag) = self.open_tag() else {
@@ -2867,7 +2847,6 @@ impl Live {
                 inflight.now_ms,
                 &settings,
                 &inflight.known,
-                &env,
                 inflight.playhead,
             );
             match calc {
@@ -2921,6 +2900,7 @@ impl Live {
                         write_sidecars: effects.write_sidecars,
                         remove_transcripts: effects.remove_transcripts,
                         mask_puts: effects.mask_puts,
+                        remove_files: effects.remove_files,
                         save_voices: effects.save_voices,
                     };
                     let dry_run = inflight.envelope.dry_run;
@@ -2934,12 +2914,13 @@ impl Live {
                         self.after_edit(&request, origin, &result, refreshed);
                         return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                     }
-                    let (result, changed) = open.commit_with(*out, mutation, &env, || {
-                        if !dry_run {
-                            crate::env::apply_file_effects(&env, &file_effects)
-                        } else {
-                            Ok(())
-                        }
+                    let expected_pg = inflight
+                        .known
+                        .powergrades
+                        .as_ref()
+                        .and_then(|r| r.as_ref().ok());
+                    let (result, changed) = open.commit_with(*out, mutation, |pg| {
+                        crate::env::commit_effects(&env, pg, expected_pg, &file_effects, dry_run)
                     });
                     if result.is_ok() && !dry_run {
                         env.commit_unpacked();

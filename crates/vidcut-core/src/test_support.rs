@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::editor::GeneratedProxy;
-use crate::editor::{Editor, Env, History, ProbedMedia};
+use crate::editor::{Editor, History, ProbedMedia};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{Changes, Envelope, Response};
 use vidcut_plan::render::{AudioPiece, RenderPlan};
@@ -138,6 +138,29 @@ pub(crate) fn pictures(secs: f64, fps: f64, shots: &[f64], black: &[(f64, f64)])
     PictureStats { pts, score, black }
 }
 
+pub(crate) fn read_looks(
+    dir: &Path,
+    kind: vidcut_settings::looks::LookKind,
+) -> vidcut_settings::looks::Listing {
+    let Ok(entries) = std::fs::read_dir(dir.join(kind.folder())) else {
+        return vidcut_settings::looks::Listing::default();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+        .collect();
+    files.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+    let read = files
+        .into_iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string());
+            (path, text)
+        })
+        .collect();
+    vidcut_edit::ops::looks::listing_from(kind, read)
+}
+
 impl FakeEnv {
     pub fn settings(&self) -> crate::editor::EditSettings {
         crate::editor::EditSettings {
@@ -145,16 +168,12 @@ impl FakeEnv {
             subtitle_looks: self
                 .looks
                 .as_deref()
-                .map(|dir| {
-                    vidcut_edit::ops::looks::read(dir, vidcut_settings::looks::LookKind::Subtitles)
-                })
+                .map(|dir| read_looks(dir, vidcut_settings::looks::LookKind::Subtitles))
                 .unwrap_or_default(),
             title_looks: self
                 .looks
                 .as_deref()
-                .map(|dir| {
-                    vidcut_edit::ops::looks::read(dir, vidcut_settings::looks::LookKind::Titles)
-                })
+                .map(|dir| read_looks(dir, vidcut_settings::looks::LookKind::Titles))
                 .unwrap_or_default(),
             index_layouts: self
                 .index_layouts
@@ -172,7 +191,7 @@ impl FakeEnv {
     pub fn looks(&self, kind: vidcut_settings::looks::LookKind) -> vidcut_settings::looks::Listing {
         self.looks
             .as_deref()
-            .map(|dir| vidcut_edit::ops::looks::read(dir, kind))
+            .map(|dir| read_looks(dir, kind))
             .unwrap_or_default()
     }
 
@@ -889,6 +908,37 @@ impl FakeEnv {
                 ));
                 known.subject_tracks.push((step, *need, res));
             }
+            Need::IsFile { path } => {
+                known
+                    .is_file
+                    .insert(path.clone(), self.proxy_present(&path));
+            }
+            Need::IsDir { path } => {
+                known.is_dir.insert(path.clone(), path.is_dir());
+            }
+            Need::PowerGrades => {
+                known.powergrades = Some(self.load_powergrades());
+            }
+            Need::GenerateProxy {
+                step,
+                media,
+                longest,
+                codec,
+                dir,
+                dry_run,
+            } => {
+                let res = self.generate_proxy(&media, longest, codec.as_deref(), &dir, dry_run);
+                known.generated_proxies.push((
+                    (
+                        step,
+                        media.id,
+                        crate::editor::present_key(&media),
+                        media.color_space,
+                    ),
+                    (longest, codec, dir, dry_run),
+                    res,
+                ));
+            }
             Need::Transcribe { .. }
             | Need::TranscribeFiles { .. }
             | Need::HeardSpeech { .. }
@@ -897,6 +947,17 @@ impl FakeEnv {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn apply_powergrades(
+        &self,
+        deltas: &[(vidcut_project::model::PowerGradesDelta, bool)],
+    ) -> Result<()> {
+        let mut pg = self.load_powergrades()?;
+        for (delta, forward) in deltas {
+            delta.apply(&mut pg, *forward);
+        }
+        self.save_powergrades(&pg)
     }
 
     pub(crate) fn apply_file_effects(&self, effects: &crate::editor::EditEffects) -> Result<()> {
@@ -953,12 +1014,14 @@ impl FakeEnv {
                     | ProjectCommand::HistoryGet { .. }
             ) | Request::Export(vidcut_commands::ExportCommand::RenderEnded { .. })
         ) {
-            return ed.apply(envelope, &self.settings(), self, playhead);
+            return ed.apply(envelope, &self.settings(), playhead, |deltas| {
+                self.apply_powergrades(deltas)
+            });
         }
         let settings = self.settings();
         let mut known = crate::editor::KnownValues::default();
         loop {
-            match ed.calculate(envelope.clone(), 0, &settings, &known, self, playhead)? {
+            match ed.calculate(envelope.clone(), 0, &settings, &known, playhead)? {
                 crate::editor::EditOutcome::Need(need) => self.fulfill(need, &mut known)?,
                 crate::editor::EditOutcome::Done(mut out) => {
                     let dry_run = out.dry_run;
@@ -975,6 +1038,7 @@ impl FakeEnv {
                         write_sidecars: effects.write_sidecars,
                         remove_transcripts: effects.remove_transcripts,
                         mask_puts: effects.mask_puts,
+                        remove_files: effects.remove_files,
                         save_voices: effects.save_voices,
                     };
                     if !out.commits() {
@@ -983,7 +1047,10 @@ impl FakeEnv {
                         }
                         return Ok(out.response);
                     }
-                    return ed.commit_with(*out, self, || {
+                    return ed.commit_with(*out, |pg| {
+                        if let Some(delta) = pg {
+                            self.apply_powergrades(&[(delta.clone(), true)])?;
+                        }
                         if !dry_run {
                             self.apply_file_effects(&file_effects)
                         } else {
@@ -1012,6 +1079,7 @@ impl FakeEnv {
         let mut write_sidecars = Vec::new();
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
+        let mut remove_files = Vec::new();
         let mut save_voices = Vec::new();
         loop {
             let calc = crate::editor::CalcCtx {
@@ -1026,7 +1094,9 @@ impl FakeEnv {
                 write_sidecars: &mut write_sidecars,
                 remove_transcripts: &mut remove_transcripts,
                 mask_puts: &mut mask_puts,
+                remove_files: &mut remove_files,
                 save_voices: &mut save_voices,
+                now_ms: 0,
                 step: 0,
             };
             match crate::editor::open_otio_calc(&text, base, &calc) {
@@ -1298,8 +1368,8 @@ impl FakeEnv {
     }
 }
 
-impl Env for FakeEnv {
-    fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
+impl FakeEnv {
+    pub(crate) fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
         Ok(self
             .powergrades
             .lock()
@@ -1307,16 +1377,12 @@ impl Env for FakeEnv {
             .clone())
     }
 
-    fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
+    pub(crate) fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
         *self.powergrades.lock().unwrap_or_else(|e| e.into_inner()) = pg.clone();
         Ok(())
     }
 
-    fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
-        Ok(None)
-    }
-
-    fn generate_proxy(
+    pub(crate) fn generate_proxy(
         &self,
         media: &Media,
         longest: u32,
@@ -1341,7 +1407,7 @@ impl Env for FakeEnv {
         })
     }
 
-    fn proxy_present(&self, path: &Path) -> bool {
+    pub(crate) fn proxy_present(&self, path: &Path) -> bool {
         !self.lost_proxies.contains(path)
     }
 }

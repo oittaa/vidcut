@@ -18,7 +18,6 @@ use crate::describe::{Words, compact_request, fallback, file_name, serde_str, se
 
 use super::calc::{Ask, CalcCtx};
 use super::edit::{Pass, batch};
-use super::env::Env;
 use super::media::{project_set as apply_project_set, ready_retimes};
 use super::state::{Editor, Labels};
 
@@ -28,7 +27,6 @@ pub(super) fn try_edit(
     sheet_id: &SheetId,
     pg: &mut PowerGrades,
     request: &Request,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -37,20 +35,11 @@ pub(super) fn try_edit(
         return None;
     };
     Some(match cmd {
-        ProjectCommand::ProjectSet(params) => {
-            set(p, sheet_id, params, env, calc, playhead, dry_run)
+        ProjectCommand::ProjectSet(params) => set(p, sheet_id, params, calc, playhead, dry_run),
+        ProjectCommand::Apply { commands, .. } => {
+            batch(p, pg, commands, calc, playhead, Pass::edit(dry_run), None)
+                .map(|a| (ProjectAnswer::Apply(a), TrackNames::default()))
         }
-        ProjectCommand::Apply { commands, .. } => batch(
-            p,
-            pg,
-            commands,
-            env,
-            calc,
-            playhead,
-            Pass::edit(dry_run),
-            None,
-        )
-        .map(|a| (ProjectAnswer::Apply(a), TrackNames::default())),
         _ => return None,
     })
 }
@@ -170,7 +159,6 @@ fn set(
     p: &mut Project,
     sheet_id: &SheetId,
     set: &ProjectSet,
-    _env: &dyn Env,
     calc: &CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -351,27 +339,27 @@ pub(super) fn history_undo(
     editor: &mut Editor,
     params: HistoryUndo,
     dry_run: bool,
-    env: &dyn Env,
+    apply_pg: impl FnOnce(&[(vidcut_project::model::PowerGradesDelta, bool)]) -> Result<()>,
 ) -> Result<Response> {
-    editor.step_history(params.steps, true, dry_run, env)
+    editor.step_history(params.steps, true, dry_run, apply_pg)
 }
 
 pub(super) fn history_redo(
     editor: &mut Editor,
     params: HistoryRedo,
     dry_run: bool,
-    env: &dyn Env,
+    apply_pg: impl FnOnce(&[(vidcut_project::model::PowerGradesDelta, bool)]) -> Result<()>,
 ) -> Result<Response> {
-    editor.step_history(params.steps, false, dry_run, env)
+    editor.step_history(params.steps, false, dry_run, apply_pg)
 }
 
 pub(super) fn history_go(
     editor: &mut Editor,
     step: usize,
     dry_run: bool,
-    env: &dyn Env,
+    apply_pg: impl FnOnce(&[(vidcut_project::model::PowerGradesDelta, bool)]) -> Result<()>,
 ) -> Result<Response> {
-    editor.go_to(step, dry_run, env)
+    editor.go_to(step, dry_run, apply_pg)
 }
 
 pub(super) fn history_mark(
@@ -395,9 +383,9 @@ pub(super) fn history_restore(
     editor: &mut Editor,
     branch: u64,
     dry_run: bool,
-    env: &dyn Env,
+    apply_pg: impl FnOnce(&[(vidcut_project::model::PowerGradesDelta, bool)]) -> Result<()>,
 ) -> Result<Response> {
-    editor.restore(branch, dry_run, env)
+    editor.restore(branch, dry_run, apply_pg)
 }
 
 pub(crate) fn describe(

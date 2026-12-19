@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Response, ViewerMode};
-use vidcut_core::editor::Env;
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;

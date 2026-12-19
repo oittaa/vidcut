@@ -17,8 +17,7 @@ use vidcut_system::time::now_ms;
 
 use super::delta::Delta;
 use super::diff::{changed, climb_with_pg, diff, label_of, shift};
-use super::edit::{Pass, powergrades_for, run};
-use super::env::HeldPowerGrades;
+use super::edit::{Pass, run};
 use super::query::query;
 use super::resolve::{drop_unused_removed, need_timeline, uses_powergrades};
 use super::*;
@@ -32,10 +31,13 @@ pub struct Entry {
     pub powergrades: Option<Box<PowerGradesDelta>>,
 }
 
-fn powergrades_moved(env: &dyn Env, deltas: &[(PowerGradesDelta, bool)]) -> Result<()> {
+fn powergrades_moved(
+    deltas: &[(PowerGradesDelta, bool)],
+    apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
+) -> Result<()> {
     match deltas.is_empty() {
         true => Ok(()),
-        false => HeldPowerGrades::take(env)?.save(deltas),
+        false => apply_pg(deltas),
     }
 }
 
@@ -379,8 +381,8 @@ impl Editor {
         &mut self,
         envelope: Envelope,
         settings: &EditSettings,
-        env: &dyn Env,
         playhead: Option<i64>,
+        apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
     ) -> Result<Response> {
         let now = now_ms();
         let known = KnownValues::default();
@@ -389,19 +391,19 @@ impl Editor {
                 let mut e = envelope.clone();
                 e.request.check_and_normalize()?;
                 e.check_rev(self.project.rev)?;
-                return super::project::history_undo(self, p.clone(), e.dry_run, env);
+                return super::project::history_undo(self, p.clone(), e.dry_run, apply_pg);
             }
             Request::Project(ProjectCommand::HistoryRedo(p)) => {
                 let mut e = envelope.clone();
                 e.request.check_and_normalize()?;
                 e.check_rev(self.project.rev)?;
-                return super::project::history_redo(self, p.clone(), e.dry_run, env);
+                return super::project::history_redo(self, p.clone(), e.dry_run, apply_pg);
             }
             Request::Project(ProjectCommand::HistoryGo { step }) => {
                 let mut e = envelope.clone();
                 e.request.check_and_normalize()?;
                 e.check_rev(self.project.rev)?;
-                return super::project::history_go(self, *step, e.dry_run, env);
+                return super::project::history_go(self, *step, e.dry_run, apply_pg);
             }
             Request::Project(ProjectCommand::HistoryMark { step, name }) => {
                 let mut e = envelope.clone();
@@ -419,7 +421,7 @@ impl Editor {
                 let mut e = envelope.clone();
                 e.request.check_and_normalize()?;
                 e.check_rev(self.project.rev)?;
-                return super::project::history_restore(self, *branch, e.dry_run, env);
+                return super::project::history_restore(self, *branch, e.dry_run, apply_pg);
             }
             Request::Project(ProjectCommand::HistoryGet {
                 from,
@@ -440,11 +442,12 @@ impl Editor {
             }
             _ => {}
         }
-        match self.calculate(envelope, now, settings, &known, env, playhead)? {
-            EditOutcome::Done(out) => self.commit(*out, env),
-            EditOutcome::Need(_) => {
-                Err(Error::usage("speech is transcribed by the vidcut program"))
-            }
+        match self.calculate(envelope, now, settings, &known, playhead)? {
+            EditOutcome::Done(out) => self.commit_with(*out, |pg| match pg {
+                Some(delta) => apply_pg(&[(delta.clone(), true)]),
+                None => Ok(()),
+            }),
+            EditOutcome::Need(need) => Err(Error::usage(need.conflict_message())),
         }
     }
 
@@ -454,7 +457,6 @@ impl Editor {
         now_ms: u64,
         settings: &EditSettings,
         known: &KnownValues,
-        env: &dyn Env,
         playhead: Option<i64>,
     ) -> Result<EditOutcome> {
         envelope.request.check_and_normalize()?;
@@ -474,6 +476,7 @@ impl Editor {
         let mut write_sidecars = Vec::new();
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
+        let mut remove_files = Vec::new();
         let mut save_voices = Vec::new();
         let mut calc = CalcCtx {
             settings,
@@ -487,7 +490,9 @@ impl Editor {
             write_sidecars: &mut write_sidecars,
             remove_transcripts: &mut remove_transcripts,
             mask_puts: &mut mask_puts,
+            remove_files: &mut remove_files,
             save_voices: &mut save_voices,
+            now_ms,
             step: 0,
         };
         if matches!(request, Request::Project(ProjectCommand::HistoryGet { .. })) {
@@ -498,7 +503,6 @@ impl Editor {
                 &self.project,
                 &Labels::default(),
                 &request,
-                env,
                 &mut calc,
                 playhead,
                 dry_run,
@@ -544,6 +548,7 @@ impl Editor {
                     write_sidecars,
                     remove_transcripts,
                     mask_puts,
+                    remove_files,
                     save_voices,
                 },
                 change: None,
@@ -551,20 +556,24 @@ impl Editor {
                 no_op: true,
             })));
         }
-        let held = (uses_powergrades(&request) && !dry_run)
-            .then(|| HeldPowerGrades::take(env))
-            .transpose()?;
-        let mut working_pg = match &held {
-            Some(held) => held.now.clone(),
-            None => powergrades_for(&request, env)?,
+        let use_pg = uses_powergrades(&request);
+        let pg_before = if use_pg {
+            match calc.powergrades() {
+                Ok(Ok(pg)) => pg,
+                Ok(Err(e)) => return Err(e),
+                Err(Missing::Need(need)) => return Ok(EditOutcome::Need(*need)),
+                Err(Missing::Err(e)) => return Err(e),
+            }
+        } else {
+            vidcut_project::model::PowerGrades::default()
         };
+        let mut working_pg = pg_before.clone();
         let mut working = self.project.clone();
         let mut parts = Vec::new();
         let (result, track_names) = match run(
             &mut working,
             &mut working_pg,
             &request,
-            env,
             &mut calc,
             playhead,
             Pass::edit(dry_run),
@@ -643,9 +652,9 @@ impl Editor {
                 problems.join("; ")
             )));
         }
-        let pg_pending = held.and_then(|held| {
-            PowerGradesDelta::between(&held.now, &working_pg).map(|delta| held.into_pending(delta))
-        });
+        let pg_pending = (use_pg && !dry_run)
+            .then(|| PowerGradesDelta::between(&pg_before, &working_pg))
+            .flatten();
         let sheet_id = &working.open_sheet();
         ops::position_lock::check(&self.project, sheet_id, &working)?;
         let changes = diff(&self.project, sheet_id, &working);
@@ -676,6 +685,7 @@ impl Editor {
                     write_sidecars: Vec::new(),
                     remove_transcripts: Vec::new(),
                     mask_puts: Vec::new(),
+                    remove_files: Vec::new(),
                     save_voices: Vec::new(),
                 },
                 change: None,
@@ -712,6 +722,7 @@ impl Editor {
                     write_sidecars,
                     remove_transcripts,
                     mask_puts,
+                    remove_files,
                     save_voices,
                 },
                 change: None,
@@ -759,6 +770,7 @@ impl Editor {
                 write_sidecars,
                 remove_transcripts,
                 mask_puts,
+                remove_files,
                 save_voices,
             },
             change: Some(change),
@@ -767,15 +779,14 @@ impl Editor {
         })))
     }
 
-    pub fn commit(&mut self, output: EditOutput, env: &dyn Env) -> Result<Response> {
-        self.commit_with(output, env, || Ok(()))
+    pub fn commit(&mut self, output: EditOutput) -> Result<Response> {
+        self.commit_with(output, |_| Ok(()))
     }
 
     pub fn commit_with(
         &mut self,
         output: EditOutput,
-        env: &dyn Env,
-        after_pg: impl FnOnce() -> Result<()>,
+        after_pg: impl FnOnce(Option<&PowerGradesDelta>) -> Result<()>,
     ) -> Result<Response> {
         if output.dry_run || output.no_op {
             return Ok(output.response);
@@ -791,24 +802,8 @@ impl Editor {
                 "the project changed while computing the edit; run it again",
             ));
         }
-        let powergrades = match output.effects.pg {
-            Some(mut pg) => {
-                let orig = pg.now.clone();
-                pg.delta.apply(&mut pg.now, true);
-                env.save_powergrades(&pg.now)?;
-                if let Err(e) = after_pg() {
-                    let _ = env.save_powergrades(&orig);
-                    drop(pg.lock);
-                    return Err(e);
-                }
-                drop(pg.lock);
-                Some(Box::new(pg.delta))
-            }
-            None => {
-                after_pg()?;
-                None
-            }
-        };
+        after_pg(output.effects.pg.as_ref())?;
+        let powergrades = output.effects.pg.map(Box::new);
         self.project = output.project;
         self.push(Entry {
             step: step.into(),
@@ -822,7 +817,6 @@ impl Editor {
         &self,
         envelope: &Envelope,
         settings: &EditSettings,
-        env: &dyn Env,
         known: &KnownValues,
         playhead: Option<i64>,
     ) -> Result<std::result::Result<(), Need>> {
@@ -841,6 +835,7 @@ impl Editor {
         let mut write_sidecars = Vec::new();
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
+        let mut remove_files = Vec::new();
         let mut save_voices = Vec::new();
         let mut calc = CalcCtx {
             settings,
@@ -854,20 +849,14 @@ impl Editor {
             write_sidecars: &mut write_sidecars,
             remove_transcripts: &mut remove_transcripts,
             mask_puts: &mut mask_puts,
+            remove_files: &mut remove_files,
             save_voices: &mut save_voices,
+            now_ms: now_ms(),
             step: 0,
         };
         if !request.is_mutation() {
             let labels = Labels::default();
-            return match query(
-                &self.project,
-                &labels,
-                &request,
-                env,
-                &mut calc,
-                playhead,
-                true,
-            ) {
+            return match query(&self.project, &labels, &request, &mut calc, playhead, true) {
                 Ok(_) => Ok(Ok(())),
                 Err(Missing::Need(need)) => Ok(Err(*need)),
                 Err(Missing::Err(e)) => Err(e),
@@ -877,10 +866,19 @@ impl Editor {
             true => Pass::DryRun,
             false => Pass::Prepare,
         };
-        let mut pg = powergrades_for(&request, env)?;
+        let mut pg = if uses_powergrades(&request) {
+            match calc.powergrades() {
+                Ok(Ok(pg)) => pg,
+                Ok(Err(e)) => return Err(e),
+                Err(Missing::Need(need)) => return Ok(Err(*need)),
+                Err(Missing::Err(e)) => return Err(e),
+            }
+        } else {
+            vidcut_project::model::PowerGrades::default()
+        };
         let mut copy = self.project.clone();
         match run(
-            &mut copy, &mut pg, &request, env, &mut calc, playhead, pass, None,
+            &mut copy, &mut pg, &request, &mut calc, playhead, pass, None,
         ) {
             Ok(_) => Ok(Ok(())),
             Err(Missing::Need(need)) => Ok(Err(*need)),
@@ -956,7 +954,12 @@ impl Editor {
         })
     }
 
-    pub(super) fn restore(&mut self, id: u64, dry_run: bool, env: &dyn Env) -> Result<Response> {
+    pub(super) fn restore(
+        &mut self,
+        id: u64,
+        dry_run: bool,
+        apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
+    ) -> Result<Response> {
         if self.db.is_none() {
             return Err(Error::invalid(
                 "this project's undo history isn't saved yet, so it keeps no versions",
@@ -1012,7 +1015,7 @@ impl Editor {
                 saved: None,
             });
         }
-        powergrades_moved(env, &pg_ops)?;
+        powergrades_moved(&pg_ops, apply_pg)?;
         let now = now_ms();
         project.rev = self.project.rev + 1;
         project.edited = Some(now);
@@ -1073,7 +1076,12 @@ impl Editor {
         });
     }
 
-    pub(super) fn go_to(&mut self, step: usize, dry_run: bool, env: &dyn Env) -> Result<Response> {
+    pub(super) fn go_to(
+        &mut self,
+        step: usize,
+        dry_run: bool,
+        apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
+    ) -> Result<Response> {
         let (u, r) = self.history_counts();
         match step {
             s if s > u + r => Err(Error::invalid(format!(
@@ -1081,10 +1089,10 @@ impl Editor {
                 u + r
             ))),
             s if s < u => self
-                .step_history((u - s) as u32, true, dry_run, env)
+                .step_history((u - s) as u32, true, dry_run, apply_pg)
                 .map(wrap_go),
             s if s > u => self
-                .step_history((s - u) as u32, false, dry_run, env)
+                .step_history((s - u) as u32, false, dry_run, apply_pg)
                 .map(wrap_go),
             _ => Ok(Response {
                 rev: self.project.rev,
@@ -1182,7 +1190,7 @@ impl Editor {
         steps: u32,
         undo: bool,
         dry_run: bool,
-        env: &dyn Env,
+        apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
     ) -> Result<Response> {
         let (mut project, history, moved, pg_ops) = self.stepped(steps, undo)?;
         let changes = diff(&self.project, &project.open_sheet(), &project);
@@ -1235,7 +1243,7 @@ impl Editor {
                 saved: None,
             });
         }
-        powergrades_moved(env, &pg_ops)?;
+        powergrades_moved(&pg_ops, apply_pg)?;
         project.rev = self.project.rev + 1;
         project.edited = Some(now_ms());
         self.project = project;
