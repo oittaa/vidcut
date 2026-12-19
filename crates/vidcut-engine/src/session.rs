@@ -31,17 +31,22 @@ use vidcut_bridge::{JobDetails, JobOutput, JobPlan};
 use crate::export;
 use vidcut_project::lookup;
 
-fn models_list() -> Value {
+fn models_list() -> vidcut_commands::ModelsListAnswer {
     use vidcut_project::catalog;
     let dir = vidcut_system::dirs::models();
-    json!({
-        "folder": dir,
-        "models": catalog::ALL.iter().map(|m| m.json(&dir)).collect::<Vec<_>>(),
-        "runtime": catalog::runtime_json(&dir),
-    })
+    let models = catalog::ALL
+        .iter()
+        .filter_map(|m| serde_json::from_value(m.json(&dir)).ok())
+        .collect();
+    let runtime = serde_json::from_value(catalog::runtime_json(&dir)).ok();
+    vidcut_commands::ModelsListAnswer {
+        folder: dir,
+        models,
+        runtime,
+    }
 }
 
-fn models_check(id: &str, download: bool) -> Result<Value> {
+fn models_check(id: &str, download: bool) -> Result<vidcut_commands::ModelsCheckAnswer> {
     use vidcut_project::catalog;
     let model = catalog::find(id).ok_or_else(|| {
         Error::not_found(format!(
@@ -68,18 +73,18 @@ fn models_check(id: &str, download: bool) -> Result<Value> {
             differences.join("; ")
         )));
     }
-    Ok(json!({
-        "model": model.id,
-        "files": model.files.iter().map(|f| f.name).collect::<Vec<_>>(),
-        "sha256": "matches",
-        "loaded": inspected.loaded,
-        "reported": {
-            "languages": found.languages,
-            "times": found.times,
-            "audio_secs": found.audio_secs,
-            "speakers": found.speakers,
+    Ok(vidcut_commands::ModelsCheckAnswer {
+        model: model.id.to_string(),
+        files: model.files.iter().map(|f| f.name.to_string()).collect(),
+        sha256: "matches".to_string(),
+        loaded: inspected.loaded.map(str::to_string),
+        reported: vidcut_commands::ModelReportedInfo {
+            languages: found.languages.clone(),
+            times: found.times,
+            audio_secs: found.audio_secs,
+            speakers: found.speakers,
         },
-    }))
+    })
 }
 
 fn list_looks(kind: Option<looks::LookKind>) -> Value {
@@ -150,16 +155,20 @@ pub(crate) fn run_with(
     }
     let dry_run = envelope.dry_run;
     let mut response = match &envelope.request {
-        Request::Project(ProjectCommand::Schema { method }) => answer(schema(method.as_deref())?),
-        Request::Project(ProjectCommand::Doctor {}) => answer(doctor()),
+        Request::Project(ProjectCommand::Schema { method }) => project_answer(
+            vidcut_commands::ProjectAnswer::Schema(schema(method.as_deref())?),
+        ),
+        Request::Project(ProjectCommand::Doctor {}) => {
+            project_answer(vidcut_commands::ProjectAnswer::Doctor(Box::new(doctor())))
+        }
         Request::Project(ProjectCommand::Reset {
             saved,
             keep_downloads,
-        }) => answer(crate::reset::run(
+        }) => project_answer(vidcut_commands::ProjectAnswer::Reset(crate::reset::run(
             *saved,
             *keep_downloads,
             envelope.dry_run,
-        )?),
+        )?)),
         Request::Project(ProjectCommand::ProjectCreate(vidcut_commands::ProjectCreate {
             path,
             from,
@@ -180,11 +189,13 @@ pub(crate) fn run_with(
             if let Some(from) = from {
                 let (project, path, warnings) =
                     create_from_otio(path, from, &format, envelope.dry_run)?;
-                answer(json!({
-                    "project": path,
-                    "settings": project.settings,
-                    "warnings": warnings,
-                }))
+                project_answer(vidcut_commands::ProjectAnswer::Create(Box::new(
+                    vidcut_commands::ProjectCreateAnswer {
+                        project: path,
+                        settings: project.settings,
+                        warnings,
+                    },
+                )))
             } else {
                 let settings = format.settings()?;
                 let path = if envelope.dry_run {
@@ -194,7 +205,13 @@ pub(crate) fn run_with(
                         .path()
                         .to_path_buf()
                 };
-                answer(json!({ "project": path, "settings": settings }))
+                project_answer(vidcut_commands::ProjectAnswer::Create(Box::new(
+                    vidcut_commands::ProjectCreateAnswer {
+                        project: path,
+                        settings,
+                        warnings: Vec::new(),
+                    },
+                )))
             }
         }
         Request::Project(ProjectCommand::PresetsList {}) => {
@@ -202,30 +219,29 @@ pub(crate) fn run_with(
                 export::availability(false),
                 crate::preferences::gpu_acceleration(),
             );
-            answer(json!(
-                export::presets()?
-                    .iter()
-                    .map(|p| json!({
-                        "unavailable": export::unavailable(&p.settings, &available, gpu),
-                        "name": p.name,
-                        "title": p.title,
-                        "description": p.description,
-                        "quick_export": p.quick_export,
-                        "family": p.family,
-                        "turns": p.turns,
-                        "container": p.settings.container,
-                        "user": export::is_user_preset(&p.name),
-                        "settings": p.settings,
-                    }))
-                    .collect::<Vec<_>>()
-            ))
+            let presets = export::presets()?
+                .into_iter()
+                .map(|p| vidcut_commands::ListedPreset {
+                    unavailable: export::unavailable(&p.settings, &available, gpu),
+                    user: export::is_user_preset(&p.name),
+                    container: p.settings.container,
+                    name: p.name,
+                    title: p.title,
+                    description: p.description,
+                    quick_export: p.quick_export,
+                    family: p.family,
+                    turns: p.turns,
+                    settings: p.settings,
+                })
+                .collect();
+            project_answer(vidcut_commands::ProjectAnswer::PresetsList(presets))
         }
         Request::Project(ProjectCommand::PresetsGet { name }) => {
             let p = export::presets()?
                 .into_iter()
                 .find(|p| &p.name == name)
                 .ok_or_else(|| Error::not_found(format!("no preset {name:?}")))?;
-            answer(serde_json::to_value(p).map_err(|e| Error::internal(e.to_string()))?)
+            project_answer(vidcut_commands::ProjectAnswer::PresetsGet(Box::new(p)))
         }
         Request::Project(ProjectCommand::PresetsSave(vidcut_commands::PresetsSave {
             name,
@@ -236,44 +252,44 @@ pub(crate) fn run_with(
             from,
             set,
             overwrite,
-        })) => answer(export::save_preset(&export::PresetSave {
-            name,
-            title: title.as_deref(),
-            description: description.as_deref(),
-            quick_export: *quick_export,
-            settings: settings.as_ref(),
-            from: from.as_deref(),
-            set,
-            overwrite: *overwrite,
-            dry_run: envelope.dry_run,
-        })?),
+        })) => project_answer(vidcut_commands::ProjectAnswer::PresetsSave(Box::new(
+            export::save_preset(&export::PresetSave {
+                name,
+                title: title.as_deref(),
+                description: description.as_deref(),
+                quick_export: *quick_export,
+                settings: settings.as_ref(),
+                from: from.as_deref(),
+                set,
+                overwrite: *overwrite,
+                dry_run: envelope.dry_run,
+            })?,
+        ))),
         Request::Project(ProjectCommand::PresetsDelete { name }) => {
-            answer(export::delete_preset(name, envelope.dry_run)?)
+            project_answer(vidcut_commands::ProjectAnswer::PresetsDelete(
+                export::delete_preset(name, envelope.dry_run)?,
+            ))
         }
         Request::Project(ProjectCommand::PresetsExport {
             name,
             path,
             overwrite,
-        }) => answer(export::export_preset(
-            name,
-            path,
-            *overwrite,
-            envelope.dry_run,
-        )?),
+        }) => project_answer(vidcut_commands::ProjectAnswer::PresetsExport(Box::new(
+            export::export_preset(name, path, *overwrite, envelope.dry_run)?,
+        ))),
         Request::Project(ProjectCommand::PresetsImport {
             path,
             name,
             overwrite,
-        }) => answer(export::import_preset(
-            path,
-            name.as_deref(),
-            *overwrite,
-            envelope.dry_run,
-        )?),
+        }) => project_answer(vidcut_commands::ProjectAnswer::PresetsImport(Box::new(
+            export::import_preset(path, name.as_deref(), *overwrite, envelope.dry_run)?,
+        ))),
         Request::Picture(PictureCommand::LooksList { kind }) => answer(list_looks(*kind)),
         Request::Project(ProjectCommand::LutsList {}) => {
             let folders = crate::preferences::load()?.luts.folders;
-            answer(json!(vidcut_project::luts::LutList::read(&folders)))
+            project_answer(vidcut_commands::ProjectAnswer::LutsList(
+                vidcut_project::luts::LutList::read(&folders),
+            ))
         }
         Request::Picture(PictureCommand::PluginsList { format, all }) => {
             let prefs = crate::preferences::load()?;
@@ -444,11 +460,9 @@ pub(crate) fn run_with(
                 Some(RegisterScope::Project) => Some(open()?),
                 None => project.map(|_| open()).transpose()?,
             };
-            answer(crate::registers::list(
-                store.as_ref(),
-                *scope,
-                &vidcut_system::dirs::config(),
-            )?)
+            project_answer(vidcut_commands::ProjectAnswer::RegistersList(
+                crate::registers::list(store.as_ref(), *scope, &vidcut_system::dirs::config())?,
+            ))
         }
         Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
             slot,
@@ -483,7 +497,7 @@ pub(crate) fn run_with(
                 ripple.unwrap_or(false),
                 envelope.dry_run,
             )?;
-            let mut r = answer(reply);
+            let mut r = project_answer(vidcut_commands::ProjectAnswer::RegistersSave(reply));
             r.dry_run = envelope.dry_run;
             r
         }
@@ -509,7 +523,9 @@ pub(crate) fn run_with(
                 *ripple,
             )?;
             let mut resp = store.transact(|editor| editor.apply(next, &env, None))?;
-            resp.result = vidcut_commands::Answer::Json(meta);
+            resp.result = vidcut_commands::Answer::Project(
+                vidcut_commands::ProjectAnswer::RegistersPaste(meta),
+            );
             resp
         }
         Request::Project(ProjectCommand::RegistersClear { slot, scope }) => {
@@ -524,72 +540,104 @@ pub(crate) fn run_with(
                 *scope,
                 envelope.dry_run,
             )?;
-            let mut r = answer(reply);
+            let mut r = project_answer(vidcut_commands::ProjectAnswer::RegistersClear(reply));
             r.dry_run = envelope.dry_run;
             r
         }
         Request::Project(ProjectCommand::EncodersList { refresh }) => {
             let detected = export::detected(*refresh);
-            let mut answer_json = json!(detected);
-            let can = export::encodable(&detected.in_use(), crate::preferences::gpu_acceleration());
-            answer_json["video"] = can["video"].clone();
-            answer_json["audio"] = can["audio"].clone();
-            answer(answer_json)
+            let ans = export::encoders_list_answer(
+                &detected,
+                &detected.in_use(),
+                crate::preferences::gpu_acceleration(),
+            );
+            project_answer(vidcut_commands::ProjectAnswer::EncodersList(Box::new(ans)))
         }
         Request::Project(ProjectCommand::DecodersList {}) => {
             let clips = vidcut_system::disk_cache::Kind::DecoderTests.dir();
-            answer(json!({ "decoders": vidcut_media::hw::decoders(&clips) }))
+            let decoders = vidcut_media::hw::decoders(&clips)
+                .into_iter()
+                .map(|d| vidcut_commands::DecoderStatusInfo {
+                    decoder: d.decoder,
+                    kind: d.kind.to_string(),
+                    codec: d.codec.to_string(),
+                    ok: d.ok,
+                    error: d.error,
+                })
+                .collect();
+            project_answer(vidcut_commands::ProjectAnswer::DecodersList(
+                vidcut_commands::DecodersListAnswer { decoders },
+            ))
         }
-        Request::Project(ProjectCommand::ModelsList {}) => answer(models_list()),
-        Request::Project(ProjectCommand::ModelsCheck { model, download }) => {
-            answer(models_check(model, *download)?)
+        Request::Project(ProjectCommand::ModelsList {}) => {
+            project_answer(vidcut_commands::ProjectAnswer::ModelsList(models_list()))
         }
-        Request::Project(ProjectCommand::PreferencesGet {}) => answer(crate::preferences::get()?),
-        Request::Project(ProjectCommand::CacheList {}) => answer(crate::render_caches::list()?),
-        Request::Project(ProjectCommand::CacheClear { projects }) => answer(
-            crate::render_caches::clear(&projects.to_vec(), envelope.dry_run, |_| None)?,
+        Request::Project(ProjectCommand::ModelsCheck { model, download }) => project_answer(
+            vidcut_commands::ProjectAnswer::ModelsCheck(Box::new(models_check(model, *download)?)),
         ),
-        Request::Project(ProjectCommand::KeysList { key }) => {
-            answer(crate::preferences::keys_list(*key)?)
-        }
-        Request::Project(ProjectCommand::KeysSet { action, keys }) => answer(
-            crate::preferences::keys_set(*action, keys, envelope.dry_run)?,
+        Request::Project(ProjectCommand::PreferencesGet {}) => project_answer(
+            vidcut_commands::ProjectAnswer::PreferencesGet(Box::new(crate::preferences::get()?)),
         ),
+        Request::Project(ProjectCommand::CacheList {}) => project_answer(
+            vidcut_commands::ProjectAnswer::CacheList(crate::render_caches::list()?),
+        ),
+        Request::Project(ProjectCommand::CacheClear { projects }) => {
+            project_answer(vidcut_commands::ProjectAnswer::CacheClear(
+                crate::render_caches::clear(&projects.to_vec(), envelope.dry_run, |_| None)?,
+            ))
+        }
+        Request::Project(ProjectCommand::KeysList { key }) => project_answer(
+            vidcut_commands::ProjectAnswer::KeysList(crate::preferences::keys_list(*key)?),
+        ),
+        Request::Project(ProjectCommand::KeysSet { action, keys }) => {
+            project_answer(vidcut_commands::ProjectAnswer::KeysSet(Box::new(
+                crate::preferences::keys_set(*action, keys, envelope.dry_run)?,
+            )))
+        }
         Request::Project(ProjectCommand::KeysReset { action }) => {
-            answer(crate::preferences::keys_reset(*action, envelope.dry_run)?)
+            project_answer(vidcut_commands::ProjectAnswer::KeysReset(Box::new(
+                crate::preferences::keys_reset(*action, envelope.dry_run)?,
+            )))
         }
-        Request::Project(ProjectCommand::KeysSets {}) => answer(crate::preferences::keys_sets()?),
+        Request::Project(ProjectCommand::KeysSets {}) => project_answer(
+            vidcut_commands::ProjectAnswer::KeysSets(crate::preferences::keys_sets()?),
+        ),
         Request::Project(ProjectCommand::KeysUse { set }) => {
-            answer(crate::preferences::keys_use(set, envelope.dry_run)?)
+            project_answer(vidcut_commands::ProjectAnswer::KeysUse(Box::new(
+                crate::preferences::keys_use(set, envelope.dry_run)?,
+            )))
         }
         Request::Project(ProjectCommand::KeysSave {
             name,
             overwrite,
             keys,
             from,
-        }) => answer(crate::preferences::keys_save(
-            name,
-            *overwrite,
-            keys.as_ref(),
-            from.as_deref(),
-            envelope.dry_run,
-        )?),
+        }) => project_answer(vidcut_commands::ProjectAnswer::KeysSave(
+            crate::preferences::keys_save(
+                name,
+                *overwrite,
+                keys.as_ref(),
+                from.as_deref(),
+                envelope.dry_run,
+            )?,
+        )),
         Request::Project(ProjectCommand::KeysDelete { name }) => {
-            answer(crate::preferences::keys_delete(name, envelope.dry_run)?)
+            project_answer(vidcut_commands::ProjectAnswer::KeysDelete(
+                crate::preferences::keys_delete(name, envelope.dry_run)?,
+            ))
         }
-        Request::Project(ProjectCommand::KeysExport { set, path }) => answer(
-            crate::preferences::keys_export(set, path, envelope.dry_run)?,
-        ),
+        Request::Project(ProjectCommand::KeysExport { set, path }) => {
+            project_answer(vidcut_commands::ProjectAnswer::KeysExport(
+                crate::preferences::keys_export(set, path, envelope.dry_run)?,
+            ))
+        }
         Request::Project(ProjectCommand::KeysImport {
             path,
             name,
             overwrite,
-        }) => answer(crate::preferences::keys_import(
-            path,
-            name.as_deref(),
-            *overwrite,
-            envelope.dry_run,
-        )?),
+        }) => project_answer(vidcut_commands::ProjectAnswer::KeysImport(Box::new(
+            crate::preferences::keys_import(path, name.as_deref(), *overwrite, envelope.dry_run)?,
+        ))),
         Request::Timeline(TimelineCommand::IndexLayoutsList {}) => Response {
             result: vidcut_commands::Answer::Timeline(
                 vidcut_commands::TimelineAnswer::IndexLayoutsList(Box::new(
@@ -633,17 +681,25 @@ pub(crate) fn run_with(
             ),
             ..Response::default()
         },
-        Request::Project(ProjectCommand::ServicesSetKey { service, key }) => answer(
-            crate::services::set_key(*service, key.as_deref(), envelope.dry_run)?,
-        ),
+        Request::Project(ProjectCommand::ServicesSetKey { service, key }) => {
+            project_answer(vidcut_commands::ProjectAnswer::ServicesSetKey(
+                crate::services::set_key(*service, key.as_deref(), envelope.dry_run)?,
+            ))
+        }
         Request::Project(ProjectCommand::ServicesRemoveKey { service }) => {
-            answer(crate::services::remove_key(*service, envelope.dry_run)?)
+            project_answer(vidcut_commands::ProjectAnswer::ServicesRemoveKey(
+                crate::services::remove_key(*service, envelope.dry_run)?,
+            ))
         }
         Request::Project(ProjectCommand::PreferencesSet(patch)) => {
-            answer(crate::preferences::set(patch, envelope.dry_run)?)
+            project_answer(vidcut_commands::ProjectAnswer::PreferencesSet(Box::new(
+                crate::preferences::set(patch, envelope.dry_run)?,
+            )))
         }
         Request::Project(ProjectCommand::PreferencesReset {}) => {
-            answer(crate::preferences::reset(envelope.dry_run)?)
+            project_answer(vidcut_commands::ProjectAnswer::PreferencesReset(Box::new(
+                crate::preferences::reset(envelope.dry_run)?,
+            )))
         }
         Request::Picture(PictureCommand::EffectsFavorites {
             add,
@@ -728,11 +784,13 @@ pub(crate) fn run_with(
         }
         Request::Project(ProjectCommand::CacheRender {}) => {
             let (store, editor) = read()?;
-            answer(crate::live::render_cache(
-                (editor.project(), store.path()),
-                hooks.cancel.clone(),
-                envelope.dry_run,
-            )?)
+            project_answer(vidcut_commands::ProjectAnswer::CacheRender(Box::new(
+                crate::live::render_cache(
+                    (editor.project(), store.path()),
+                    hooks.cancel.clone(),
+                    envelope.dry_run,
+                )?,
+            )))
         }
         Request::Export(
             ExportCommand::RenderAdd(params) | ExportCommand::RenderUpdate { export: params, .. },
@@ -1566,6 +1624,13 @@ fn answer(result: Value) -> Response {
     Response::json_result(result)
 }
 
+fn project_answer(result: vidcut_commands::ProjectAnswer) -> Response {
+    Response {
+        result: vidcut_commands::Answer::Project(result),
+        ..Response::default()
+    }
+}
+
 fn describe_plugins(
     cat: &vidcut_project::plugins::PluginCatalog,
     prefs: &vidcut_settings::preferences::AudioPluginPrefs,
@@ -1665,31 +1730,56 @@ fn display_gpus() -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn doctor() -> Value {
-    let mut doctor = json!({
-        "vidcut": crate::system::build(),
-        "system": crate::system::version(),
-        "ffmpeg": vidcut_media::library_versions(),
-        "ffmpeg_missing": vidcut_media::parts::missing(),
-        "ffmpeg_stand_ins": vidcut_media::parts::stand_ins().iter().map(|(p, name)| json!({
-            "used_for": p.used_for, "name": name, "instead_of": p.names[0].name,
-        })).collect::<Vec<_>>(),
-        "audio_output": match vidcut_play::player::output_device() { Ok(d) => json!(d), Err(e) => json!(e.to_string()) },
-        "audio_outputs": match vidcut_play::player::output_devices() { Ok(d) => json!(d), Err(e) => json!(e.to_string()) },
-        "gpus": crate::system::gpus(),
-        "display_gpus": display_gpus(),
-        "state_dir": dirs::state(),
-        "test_data": vidcut_media::testdata::root(),
-    });
-    if cfg!(target_os = "macos") {
+pub(crate) fn doctor() -> vidcut_commands::DoctorAnswer {
+    let ffmpeg = vidcut_media::library_versions()
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    let ffmpeg_missing = vidcut_media::parts::missing()
+        .into_iter()
+        .map(|p| serde_json::to_value(p).unwrap_or_default())
+        .collect();
+    let ffmpeg_stand_ins = vidcut_media::parts::stand_ins()
+        .iter()
+        .map(|(p, name)| vidcut_commands::StandInInfo {
+            used_for: p.used_for.to_string(),
+            name: name.to_string(),
+            instead_of: p.names[0].name.to_string(),
+        })
+        .collect();
+    let audio_output = match vidcut_play::player::output_device() {
+        Ok(d) => vidcut_commands::DeviceValue::Device(d),
+        Err(e) => vidcut_commands::DeviceValue::Error(e.to_string()),
+    };
+    let audio_outputs = match vidcut_play::player::output_devices() {
+        Ok(d) => vidcut_commands::DevicesValue::Devices(d),
+        Err(e) => vidcut_commands::DevicesValue::Error(e.to_string()),
+    };
+    let gpus = crate::system::gpus();
+    let macos_frame_processors = if cfg!(target_os = "macos") {
         let formats = |list: vidcut_media::error::Result<Vec<String>>| match list {
-            Ok(list) => json!(list),
-            Err(e) => json!(e.to_string()),
+            Ok(list) => vidcut_commands::ResultValue::List(list),
+            Err(e) => vidcut_commands::ResultValue::Error(e.to_string()),
         };
-        doctor["macos_frame_processors"] = json!({
-            "frame_rate_conversion": formats(vidcut_ai::interpolate::macos_formats()),
-            "super_resolution": formats(vidcut_ai::upscale::macos::formats()),
-        });
+        Some(vidcut_commands::MacosFrameProcessors {
+            frame_rate_conversion: formats(vidcut_ai::interpolate::macos_formats()),
+            super_resolution: formats(vidcut_ai::upscale::macos::formats()),
+        })
+    } else {
+        None
+    };
+    vidcut_commands::DoctorAnswer {
+        vidcut: crate::system::build().to_string(),
+        system: crate::system::version(),
+        ffmpeg,
+        ffmpeg_missing,
+        ffmpeg_stand_ins,
+        audio_output,
+        audio_outputs,
+        gpus,
+        display_gpus: display_gpus(),
+        state_dir: dirs::state(),
+        test_data: vidcut_media::testdata::root(),
+        macos_frame_processors,
     }
-    doctor
 }

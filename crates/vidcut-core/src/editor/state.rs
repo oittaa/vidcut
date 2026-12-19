@@ -1,7 +1,5 @@
 use std::sync::{Arc, Mutex};
 
-use serde_json::json;
-
 use crate::history::{Added, EntryCache, HistoryDb, HistoryMeta};
 use vidcut_base::error::{Error, ErrorCode, Result};
 use vidcut_base::lru::ByBytes;
@@ -398,33 +396,7 @@ impl Editor {
             branch,
         }) = request
         {
-            let steps = self.history_steps()?;
-            let mut result = vidcut_commands::steps::listing(&steps, from, limit, &self.project);
-            match (since, branch) {
-                (Some(step), Some(id)) => {
-                    let k = step
-                        .checked_sub(1)
-                        .ok_or_else(|| Error::invalid("a version's steps count from 1"))?;
-                    let then = crate::past::Past::default().version_at(self, id, k)?;
-                    result["since"] =
-                        vidcut_commands::steps::since_version(&then, &self.project, id).json(step);
-                }
-                (Some(step), None) => {
-                    let then = self.project_at(step)?;
-                    result["since"] =
-                        vidcut_commands::steps::since_step(&then, &self.project, step, steps.done)
-                            .json(step);
-                }
-                (None, Some(_)) => {
-                    return Err(Error::usage("`branch` goes with `since`"));
-                }
-                (None, None) => {}
-            }
-            return Ok(Response {
-                rev: self.project.rev,
-                result: Answer::Json(result),
-                ..Response::default()
-            });
+            return super::project::history_get(self, from, limit, since, branch);
         }
         if !request.is_mutation() {
             let (result, track_names) = query(
@@ -459,22 +431,22 @@ impl Editor {
         }
         match request {
             Request::Project(ProjectCommand::HistoryUndo(p)) => {
-                return self.step_history(p.steps, true, dry_run, env);
+                return super::project::history_undo(self, p, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryRedo(p)) => {
-                return self.step_history(p.steps, false, dry_run, env);
+                return super::project::history_redo(self, p, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryGo { step }) => {
-                return self.go_to(step, dry_run, env);
+                return super::project::history_go(self, step, dry_run, env);
             }
             Request::Project(ProjectCommand::HistoryMark { step, name }) => {
-                return self.mark(step, Some(name), dry_run);
+                return super::project::history_mark(self, step, name, dry_run);
             }
             Request::Project(ProjectCommand::HistoryUnmark { step }) => {
-                return self.mark(step, None, dry_run);
+                return super::project::history_unmark(self, step, dry_run);
             }
             Request::Project(ProjectCommand::HistoryRestore { branch }) => {
-                return self.restore(branch, dry_run, env);
+                return super::project::history_restore(self, branch, dry_run, env);
             }
             Request::Export(ExportCommand::RenderEnded { .. }) => {
                 return self.recorded(&request, dry_run);
@@ -702,7 +674,7 @@ impl Editor {
         })
     }
 
-    fn mark(
+    pub(super) fn mark(
         &mut self,
         step: Option<usize>,
         name: Option<String>,
@@ -736,15 +708,24 @@ impl Editor {
             }
             self.go(moved);
         }
+        let answer = vidcut_commands::HistoryMarkAnswer {
+            step: at,
+            name: name.clone(),
+            was,
+        };
+        let result = match name {
+            Some(_) => vidcut_commands::ProjectAnswer::HistoryMark(answer),
+            None => vidcut_commands::ProjectAnswer::HistoryUnmark(answer),
+        };
         Ok(Response {
             rev: self.project.rev,
-            result: Answer::Json(json!({ "step": at, "name": name, "was": was })),
+            result: Answer::Project(result),
             dry_run,
             ..Response::default()
         })
     }
 
-    fn restore(&mut self, id: u64, dry_run: bool, env: &dyn Env) -> Result<Response> {
+    pub(super) fn restore(&mut self, id: u64, dry_run: bool, env: &dyn Env) -> Result<Response> {
         if self.db.is_none() {
             return Err(Error::invalid(
                 "this project's undo history isn't saved yet, so it keeps no versions",
@@ -782,7 +763,12 @@ impl Editor {
             .flat_map(|(_, entries)| entries.iter().map(|e| e.step.label.as_str()))
             .collect();
         let changes = diff(&self.project, &project.open_sheet(), &project);
-        let result = Answer::Json(json!({ "restored": labels, "at": at }));
+        let result = Answer::Project(vidcut_commands::ProjectAnswer::HistoryRestore(
+            vidcut_commands::HistoryRestoreAnswer {
+                restored: labels.iter().map(|s| (*s).to_string()).collect(),
+                at,
+            },
+        ));
         if dry_run {
             return Ok(Response {
                 rev: self.project.rev,
@@ -856,18 +842,24 @@ impl Editor {
         });
     }
 
-    fn go_to(&mut self, step: usize, dry_run: bool, env: &dyn Env) -> Result<Response> {
+    pub(super) fn go_to(&mut self, step: usize, dry_run: bool, env: &dyn Env) -> Result<Response> {
         let (u, r) = self.history_counts();
         match step {
             s if s > u + r => Err(Error::invalid(format!(
                 "no step {step}: the undo history has {}",
                 u + r
             ))),
-            s if s < u => self.step_history((u - s) as u32, true, dry_run, env),
-            s if s > u => self.step_history((s - u) as u32, false, dry_run, env),
+            s if s < u => self
+                .step_history((u - s) as u32, true, dry_run, env)
+                .map(wrap_go),
+            s if s > u => self
+                .step_history((s - u) as u32, false, dry_run, env)
+                .map(wrap_go),
             _ => Ok(Response {
                 rev: self.project.rev,
-                result: Answer::Json(json!({ "at": u })),
+                result: Answer::Project(vidcut_commands::ProjectAnswer::HistoryGo(Box::new(
+                    vidcut_commands::HistoryGoAnswer::At { at: u },
+                ))),
                 dry_run,
                 ..Response::default()
             }),
@@ -954,7 +946,7 @@ impl Editor {
         })
     }
 
-    fn step_history(
+    pub(super) fn step_history(
         &mut self,
         steps: u32,
         undo: bool,
@@ -969,24 +961,43 @@ impl Editor {
         } else {
             u + steps as usize
         };
-        let labels: Vec<&str> = moved.iter().map(|s| s.label.as_str()).collect();
+        let labels: Vec<String> = moved.iter().map(|s| s.label.clone()).collect();
         let (clips, spans) = vidcut_commands::steps::union(&moved);
-        let mut result = json!({
-            if undo { "undone" } else { "redone" }: labels,
-            "at": at,
-            "clips": clips,
-            "spans": spans,
+        let playhead = moved
+            .iter()
+            .rev()
+            .find_map(|s| s.playhead)
+            .map(|[before, after]| if undo { before } else { after });
+        let mut track_names = TrackNames::default();
+        vidcut_commands::steps::note_span_tracks(&project, &mut track_names, &spans);
+        vidcut_commands::steps::note_span_tracks(&self.project, &mut track_names, &spans);
+        let result = Answer::Project(if undo {
+            vidcut_commands::ProjectAnswer::HistoryUndo(Box::new(
+                vidcut_commands::HistoryUndoAnswer {
+                    undone: labels,
+                    at,
+                    clips,
+                    spans,
+                    playhead,
+                },
+            ))
+        } else {
+            vidcut_commands::ProjectAnswer::HistoryRedo(Box::new(
+                vidcut_commands::HistoryRedoAnswer {
+                    redone: labels,
+                    at,
+                    clips,
+                    spans,
+                    playhead,
+                },
+            ))
         });
-        if let Some([before, after]) = moved.iter().rev().find_map(|s| s.playhead) {
-            result["playhead"] = json!(if undo { before } else { after });
-        }
-        let result = Answer::Json(result);
         if dry_run {
             return Ok(Response {
                 rev: self.project.rev,
                 changes,
                 result,
-                track_names: TrackNames::default(),
+                track_names,
                 dry_run: true,
                 via: String::new(),
                 warnings: Vec::new(),
@@ -1009,7 +1020,25 @@ impl Editor {
             rev: self.project.rev,
             changes,
             result,
+            track_names,
             ..Response::default()
         })
     }
+}
+
+fn wrap_go(mut r: Response) -> Response {
+    r.result = match r.result {
+        Answer::Project(vidcut_commands::ProjectAnswer::HistoryUndo(a)) => {
+            Answer::Project(vidcut_commands::ProjectAnswer::HistoryGo(Box::new(
+                vidcut_commands::HistoryGoAnswer::Undone(*a),
+            )))
+        }
+        Answer::Project(vidcut_commands::ProjectAnswer::HistoryRedo(a)) => {
+            Answer::Project(vidcut_commands::ProjectAnswer::HistoryGo(Box::new(
+                vidcut_commands::HistoryGoAnswer::Redone(*a),
+            )))
+        }
+        other => other,
+    };
+    r
 }

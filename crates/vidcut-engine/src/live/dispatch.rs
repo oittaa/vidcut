@@ -160,7 +160,14 @@ impl Live {
             Request::Project(ProjectCommand::RegistersList { scope }) => {
                 self.refresh_registers();
                 let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
-                Step::Now(crate::registers::list(store, scope, &self.registers_dir).map(answer))
+                Step::Now(
+                    crate::registers::list(store, scope, &self.registers_dir).map(|a| Response {
+                        result: vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::RegistersList(a),
+                        ),
+                        ..Response::default()
+                    }),
+                )
             }
             Request::Project(ProjectCommand::RegistersClear { slot, scope }) => {
                 let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
@@ -182,9 +189,13 @@ impl Live {
                     }
                     self.dirty = true;
                 }
-                let mut r = answer(reply);
-                r.dry_run = envelope.dry_run;
-                Step::Now(Ok(r))
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Project(
+                        vidcut_commands::ProjectAnswer::RegistersClear(reply),
+                    ),
+                    dry_run: envelope.dry_run,
+                    ..Response::default()
+                }))
             }
             r if r.is_projectless() => Step::Task(
                 Work::Interactive,
@@ -219,11 +230,20 @@ impl Live {
                                 let (project, path, warnings) = crate::session::create_from_otio(
                                     &target, &path, &format, true,
                                 )?;
-                                Ok(answer(json!({
-                                    "project": path,
-                                    "settings": project.settings,
-                                    "warnings": warnings,
-                                })))
+                                Ok(Response {
+                                    result: vidcut_commands::Answer::Project(
+                                        vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
+                                            vidcut_commands::ProjectOpenAnswer::Created(Box::new(
+                                                vidcut_commands::ProjectCreateAnswer {
+                                                    project: path,
+                                                    settings: project.settings,
+                                                    warnings,
+                                                },
+                                            )),
+                                        )),
+                                    ),
+                                    ..Response::default()
+                                })
                             }),
                         );
                     }
@@ -241,7 +261,18 @@ impl Live {
                     format
                         .and_then(|format| to_make(&path, create, force, &format))
                         .and_then(|new| self.open_project(&path, new))
-                        .map(|()| self.state_response()),
+                        .map(|()| Response {
+                            rev: self.project.as_ref().map_or(0, |p| p.project().rev),
+                            result: vidcut_commands::Answer::Project(
+                                vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
+                                    vidcut_commands::ProjectOpenAnswer::State {
+                                        state: self.state_json(),
+                                        warnings: Vec::new(),
+                                    },
+                                )),
+                            ),
+                            ..Response::default()
+                        }),
                 )
             }
             Request::Window(WindowCommand::ViewerSet(vidcut_commands::ViewerSet {
@@ -633,28 +664,35 @@ impl Live {
             }
             Request::Project(ProjectCommand::CacheStatus {}) => match &self.project {
                 Some(open) => {
-                    let mut r = answer(self.render.status(
-                        open.project(),
-                        sheet_id,
-                        envelope.dry_run,
-                    ));
-                    r.dry_run = envelope.dry_run;
-                    Step::Now(Ok(r))
+                    let status = self
+                        .render
+                        .status(open.project(), sheet_id, envelope.dry_run);
+                    Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::CacheStatus(Box::new(status)),
+                        ),
+                        dry_run: envelope.dry_run,
+                        ..Response::default()
+                    }))
                 }
                 None => Step::Now(Err(no_project())),
             },
             Request::Project(ProjectCommand::CacheRender {}) => match &self.project {
                 Some(open) => {
-                    let value = match envelope.dry_run {
+                    let status = match envelope.dry_run {
                         true => self.render.status(open.project(), sheet_id, true),
                         false => {
                             let at = self.player.position(TIMELINE);
                             self.render.render_now(open.project(), sheet_id, at)
                         }
                     };
-                    let mut r = answer(value);
-                    r.dry_run = envelope.dry_run;
-                    Step::Now(Ok(r))
+                    Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::CacheRender(Box::new(status)),
+                        ),
+                        dry_run: envelope.dry_run,
+                        ..Response::default()
+                    }))
                 }
                 None => Step::Now(Err(no_project())),
             },
@@ -1799,9 +1837,13 @@ impl Live {
                     }
                     self.dirty = true;
                 }
-                let mut r = answer(reply);
-                r.dry_run = envelope.dry_run;
-                Step::Now(Ok(r))
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Project(
+                        vidcut_commands::ProjectAnswer::RegistersSave(reply),
+                    ),
+                    dry_run: envelope.dry_run,
+                    ..Response::default()
+                }))
             }
             Request::Project(ProjectCommand::RegistersPaste(vidcut_commands::RegistersPaste {
                 slot,
@@ -1827,7 +1869,9 @@ impl Live {
                     Err(e) => return Step::Now(Err(e)),
                 };
                 let res = self.edit(next, job.origin).map(|mut r| {
-                    r.result = vidcut_commands::Answer::Json(meta);
+                    r.result = vidcut_commands::Answer::Project(
+                        vidcut_commands::ProjectAnswer::RegistersPaste(meta),
+                    );
                     r
                 });
                 Step::Now(res)
@@ -2918,7 +2962,22 @@ impl Live {
                     ProjectCommand::HistoryUndo(_)
                     | ProjectCommand::HistoryRedo(_)
                     | ProjectCommand::HistoryGo { .. },
-                ) => r.result.as_json()["playhead"].as_i64(),
+                ) => match &r.result {
+                    vidcut_commands::Answer::Project(
+                        vidcut_commands::ProjectAnswer::HistoryUndo(a),
+                    ) => a.playhead,
+                    vidcut_commands::Answer::Project(
+                        vidcut_commands::ProjectAnswer::HistoryRedo(a),
+                    ) => a.playhead,
+                    vidcut_commands::Answer::Project(
+                        vidcut_commands::ProjectAnswer::HistoryGo(go),
+                    ) => match &**go {
+                        vidcut_commands::HistoryGoAnswer::Undone(a) => a.playhead,
+                        vidcut_commands::HistoryGoAnswer::Redone(a) => a.playhead,
+                        vidcut_commands::HistoryGoAnswer::At { .. } => None,
+                    },
+                    _ => None,
+                },
                 _ if origin == (Origin::Gui { drag: true }) => None,
                 _ => self.project.as_ref().and_then(|o| {
                     moved_to(

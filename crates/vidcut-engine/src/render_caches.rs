@@ -1,8 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
+use serde_json::json;
 use vidcut_base::{Error, Result};
+use vidcut_commands::{
+    CacheClearAnswer, CacheClearRow, CacheListAnswer, CacheListRow, CachedProjectInfo,
+};
 use vidcut_plan::render_cache::{is_cache_file, is_cache_video};
 use vidcut_settings::preferences::PlaybackFiles;
 
@@ -116,40 +119,38 @@ pub(crate) fn empty(dir: &Path) -> usize {
     n
 }
 
-fn project_json(path: &Path) -> Value {
+fn project_info(path: &Path) -> CachedProjectInfo {
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
     let location = match crate::system::network(path) {
         true => "network",
         false => "local",
     };
-    json!({
-        "path": path,
-        "name": name,
-        "library": path.parent(),
-        "location": location,
-    })
+    CachedProjectInfo {
+        path: path.to_path_buf(),
+        name,
+        library: path.parent().map(Path::to_path_buf),
+        location: location.to_string(),
+    }
 }
 
-pub(crate) fn list() -> Result<Value> {
-    let rows: Vec<Value> = folders(&known())?
+pub(crate) fn list() -> Result<CacheListAnswer> {
+    let rows = folders(&known())?
         .iter()
-        .map(|f| {
-            json!({
-                "folder": f.dir,
-                "projects": f.projects.iter().map(|p| project_json(p)).collect::<Vec<_>>(),
-                "files": f.files,
-                "bytes": f.bytes,
-            })
+        .map(|f| CacheListRow {
+            folder: f.dir.clone(),
+            projects: f.projects.iter().map(|p| project_info(p)).collect(),
+            files: f.files,
+            bytes: f.bytes,
         })
         .collect();
-    Ok(json!({ "rows": rows }))
+    Ok(CacheListAnswer { rows })
 }
 
 pub(crate) fn clear(
     projects: &[PathBuf],
     dry_run: bool,
     mut open: impl FnMut(&Path) -> Option<usize>,
-) -> Result<Value> {
+) -> Result<CacheClearAnswer> {
     if let Some(p) = projects.iter().find(|p| !p.is_file()) {
         return Err(Error::not_found(format!(
             "{}: no such project file",
@@ -157,22 +158,22 @@ pub(crate) fn clear(
         )));
     }
     let projects: Vec<PathBuf> = projects.iter().map(|p| canonical(p)).collect();
-    let cleared: Vec<Value> = folders(&projects)?
+    let cleared = folders(&projects)?
         .into_iter()
         .map(|f| {
             let files = match dry_run {
                 true => f.files,
                 false => open(&f.dir).unwrap_or_else(|| empty(&f.dir)),
             };
-            json!({
-                "folder": f.dir,
-                "projects": f.projects,
-                "files": files,
-                "bytes": f.bytes,
-            })
+            CacheClearRow {
+                folder: f.dir,
+                projects: f.projects,
+                files,
+                bytes: f.bytes,
+            }
         })
         .collect();
-    Ok(json!({ "cleared": cleared }))
+    Ok(CacheClearAnswer { cleared })
 }
 
 #[cfg(test)]

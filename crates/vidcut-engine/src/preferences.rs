@@ -220,18 +220,19 @@ pub(crate) fn player_budget() -> vidcut_play::player::Budget {
     }
 }
 
-pub(crate) fn get() -> Result<Value> {
+pub(crate) fn get() -> Result<vidcut_commands::PreferencesGetAnswer> {
     let (p, ignored) = read_noting()?;
     vidcut_media::gpus::choose(&p.gpu.device);
     vidcut_media::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
     vidcut_play::plugins::set_config(audio_plugin_scan_config(&p));
     vidcut_media::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
-    let mut v = describe(&p);
-    v["ignored"] = json!(ignored);
-    Ok(v)
+    Ok(vidcut_commands::PreferencesGetAnswer {
+        inner: describe(&p),
+        ignored,
+    })
 }
 
-pub(crate) fn reset(dry_run: bool) -> Result<Value> {
+pub(crate) fn reset(dry_run: bool) -> Result<vidcut_commands::PreferencesResetAnswer> {
     let mut held = setting(dry_run)?;
     let path = vidcut_settings::preferences::path();
     let backup = path.exists().then(|| free_backup(&path));
@@ -244,9 +245,10 @@ pub(crate) fn reset(dry_run: bool) -> Result<Value> {
         write(&p, &mut held.last)?;
         *held.last = None;
     }
-    let mut v = describe(&p);
-    v["backup"] = json!(backup);
-    Ok(v)
+    Ok(vidcut_commands::PreferencesResetAnswer {
+        inner: describe(&p),
+        backup,
+    })
 }
 
 fn free_backup(path: &std::path::Path) -> PathBuf {
@@ -257,7 +259,10 @@ fn free_backup(path: &std::path::Path) -> PathBuf {
         .unwrap_or(first)
 }
 
-pub(crate) fn set(patch: &PreferencesPatch, dry_run: bool) -> Result<Value> {
+pub(crate) fn set(
+    patch: &PreferencesPatch,
+    dry_run: bool,
+) -> Result<vidcut_commands::PreferencesAnswer> {
     let mut held = setting(dry_run)?;
     let mut patch = patch.clone();
     if let Some(theme) = patch.appearance.as_mut().and_then(|a| a.theme.as_mut()) {
@@ -371,7 +376,7 @@ fn bindings_of(p: &Preferences) -> Result<Bindings> {
     Bindings::in_set(p.key_set.clone(), &set, &p.keys)
 }
 
-fn key_row(b: &Bindings, s: &Shortcut) -> Value {
+fn key_row(b: &Bindings, s: &Shortcut) -> vidcut_commands::ShortcutRow {
     let shown = |parts: Vec<&str>| {
         parts
             .into_iter()
@@ -380,7 +385,9 @@ fn key_row(b: &Bindings, s: &Shortcut) -> Value {
             .join("+")
     };
     let level = match s.keys {
-        Keys::Own(a, _) | Keys::Same(a) => Some(s.group.level().unwrap_or(a.panel()).name()),
+        Keys::Own(a, _) | Keys::Same(a) => {
+            Some(s.group.level().unwrap_or(a.panel()).name().to_string())
+        }
         Keys::Hold(..) | Keys::Pointer(_) => None,
     };
     let (action, default_keys, custom, follows) = match s.keys {
@@ -395,35 +402,38 @@ fn key_row(b: &Bindings, s: &Shortcut) -> Value {
     let conflicts: Vec<String> = action
         .map(|a| b.conflicting(a).iter().map(Combo::shown).collect())
         .unwrap_or_default();
-    json!({
-        "group": s.group,
-        "group_title": s.group.title(),
-        "level": level,
-        "title": s.title,
-        "action": action,
-        "keys": b.row(s).into_iter().map(shown).collect::<Vec<_>>(),
-        "default_keys": default_keys,
-        "custom": custom,
-        "conflicts": conflicts,
-        "follows": follows,
-        "explanation": s.explanation.map(|e| b.explain(e)),
-    })
+    vidcut_commands::ShortcutRow {
+        group: s.group,
+        group_title: s.group.title().to_string(),
+        level,
+        title: s.title.to_string(),
+        action,
+        keys: b.row(s).into_iter().map(shown).collect(),
+        default_keys,
+        custom,
+        conflicts,
+        follows,
+        explanation: s.explanation.map(|e| b.explain(e)),
+    }
 }
 
-fn in_force(b: &Bindings) -> Value {
-    json!({ "set": b.set_name().unwrap_or(OWN), "changed": b.any_custom() })
+fn in_force(b: &Bindings) -> (String, bool) {
+    (b.set_name().unwrap_or(OWN).to_string(), b.any_custom())
 }
 
-pub(crate) fn keys_list(key: Option<Combo>) -> Result<Value> {
+pub(crate) fn keys_list(key: Option<Combo>) -> Result<vidcut_commands::KeysListAnswer> {
     let b = bindings_of(&read()?)?;
-    let rows: Vec<Value> = SHORTCUTS
+    let shortcuts = SHORTCUTS
         .iter()
         .filter(|s| key.is_none_or(|k| b.combos(s).contains(&k)))
         .map(|s| key_row(&b, s))
         .collect();
-    let mut out = in_force(&b);
-    out["shortcuts"] = json!(rows);
-    Ok(out)
+    let (set, changed) = in_force(&b);
+    Ok(vidcut_commands::KeysListAnswer {
+        set,
+        changed,
+        shortcuts,
+    })
 }
 
 fn keys_changed(
@@ -431,25 +441,32 @@ fn keys_changed(
     before: &Bindings,
     dry_run: bool,
     last: &mut Option<OwnLayoutWrite>,
-) -> Result<Value> {
+) -> Result<vidcut_commands::KeysChangedAnswer> {
     p.check()?;
     let after = bindings_of(p)?;
     if !dry_run {
         write(p, last)?;
     }
-    let changed: Vec<Value> = SHORTCUTS
+    let changed_keys = SHORTCUTS
         .iter()
         .filter(|s| matches!(s.keys, Keys::Own(a, _) if before.keys(a) != after.keys(a)))
         .map(|s| key_row(&after, s))
         .collect();
-    let rows: Vec<Value> = SHORTCUTS.iter().map(|s| key_row(&after, s)).collect();
-    let mut out = in_force(&after);
-    out["changed_keys"] = json!(changed);
-    out["shortcuts"] = json!(rows);
-    Ok(out)
+    let shortcuts = SHORTCUTS.iter().map(|s| key_row(&after, s)).collect();
+    let (set, changed) = in_force(&after);
+    Ok(vidcut_commands::KeysChangedAnswer {
+        set,
+        changed,
+        changed_keys,
+        shortcuts,
+    })
 }
 
-pub(crate) fn keys_set(action: Action, keys: &[Combo], dry_run: bool) -> Result<Value> {
+pub(crate) fn keys_set(
+    action: Action,
+    keys: &[Combo],
+    dry_run: bool,
+) -> Result<vidcut_commands::KeysChangedAnswer> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
@@ -457,7 +474,10 @@ pub(crate) fn keys_set(action: Action, keys: &[Combo], dry_run: bool) -> Result<
     keys_changed(&p, &before, dry_run, &mut held.last)
 }
 
-pub(crate) fn keys_reset(action: Option<Action>, dry_run: bool) -> Result<Value> {
+pub(crate) fn keys_reset(
+    action: Option<Action>,
+    dry_run: bool,
+) -> Result<vidcut_commands::KeysChangedAnswer> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
@@ -465,39 +485,51 @@ pub(crate) fn keys_reset(action: Option<Action>, dry_run: bool) -> Result<Value>
     keys_changed(&p, &before, dry_run, &mut held.last)
 }
 
-pub(crate) fn keys_sets() -> Result<Value> {
+pub(crate) fn keys_sets() -> Result<vidcut_commands::KeysSetsAnswer> {
     let b = bindings_of(&read()?)?;
     let dir = key_sets::dir();
     let listing = key_sets::all(&dir);
-    let sets: Vec<Value> = listing
+    let sets = listing
         .sets
         .iter()
         .map(|s| match s.built_in {
-            true => json!({ "name": s.name, "built_in": true }),
-            false => json!({
-                "name": s.name,
-                "built_in": false,
-                "base": s.base,
-                "path": dir.join(format!("{}.toml", s.name)),
-            }),
+            true => vidcut_commands::KeySetInfo {
+                name: s.name.clone(),
+                built_in: true,
+                base: None,
+                path: None,
+            },
+            false => vidcut_commands::KeySetInfo {
+                name: s.name.clone(),
+                built_in: false,
+                base: Some(s.base.clone()),
+                path: Some(dir.join(format!("{}.toml", s.name))),
+            },
         })
         .collect();
-    let refused: Vec<Value> = listing
+    let refused = listing
         .refused
         .iter()
-        .map(|r| json!({ "name": r.name, "path": r.path, "why": r.why }))
+        .map(|r| vidcut_commands::RefusedKeySet {
+            name: r.name.clone(),
+            path: r.path.clone(),
+            why: r.why.clone(),
+        })
         .collect();
-    let mut out = in_force(&b);
-    out["sets"] = json!(sets);
-    out["refused"] = json!(refused);
-    Ok(out)
+    let (set, changed) = in_force(&b);
+    Ok(vidcut_commands::KeysSetsAnswer {
+        set,
+        changed,
+        sets,
+        refused,
+    })
 }
 
 fn named_set(name: &str) -> Option<String> {
     (!key_sets::same(name, OWN)).then(|| name.to_string())
 }
 
-pub(crate) fn keys_use(set: &str, dry_run: bool) -> Result<Value> {
+pub(crate) fn keys_use(set: &str, dry_run: bool) -> Result<vidcut_commands::KeysChangedAnswer> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
@@ -513,7 +545,7 @@ pub(crate) fn keys_save(
     keys: Option<&Custom>,
     from: Option<&str>,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<vidcut_commands::KeysSavedAnswer> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let keys = match keys {
@@ -536,10 +568,13 @@ pub(crate) fn keys_save(
     if !dry_run {
         write(&p, &mut held.last)?;
     }
-    Ok(json!({ "saved": set.name, "path": path }))
+    Ok(vidcut_commands::KeysSavedAnswer {
+        saved: set.name,
+        path,
+    })
 }
 
-pub(crate) fn keys_delete(name: &str, dry_run: bool) -> Result<Value> {
+pub(crate) fn keys_delete(name: &str, dry_run: bool) -> Result<vidcut_commands::KeysDeletedAnswer> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let path = key_sets::delete(&key_sets::dir(), name, dry_run)?;
@@ -554,12 +589,23 @@ pub(crate) fn keys_delete(name: &str, dry_run: bool) -> Result<Value> {
             write(&p, &mut held.last)?;
         }
     }
-    Ok(json!({ "deleted": name.trim(), "path": path, "was_in_force": was_in_force }))
+    Ok(vidcut_commands::KeysDeletedAnswer {
+        deleted: name.trim().to_string(),
+        path,
+        was_in_force,
+    })
 }
 
-pub(crate) fn keys_export(set: &str, path: &std::path::Path, dry_run: bool) -> Result<Value> {
+pub(crate) fn keys_export(
+    set: &str,
+    path: &std::path::Path,
+    dry_run: bool,
+) -> Result<vidcut_commands::KeysExportedAnswer> {
     let found = key_sets::export(&key_sets::dir(), set, path, dry_run)?;
-    Ok(json!({ "exported": found.name, "path": path }))
+    Ok(vidcut_commands::KeysExportedAnswer {
+        exported: found.name,
+        path: path.to_path_buf(),
+    })
 }
 
 pub(crate) fn keys_import(
@@ -567,25 +613,31 @@ pub(crate) fn keys_import(
     name: Option<&str>,
     overwrite: bool,
     dry_run: bool,
-) -> Result<Value> {
+) -> Result<vidcut_commands::KeysImportedAnswer> {
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let before = bindings_of(&p)?;
     let (set, path, read) = key_sets::import(&key_sets::dir(), from, name, overwrite, dry_run)?;
     p.keys = set.keys;
     p.key_set = named_set(&set.name);
-    let mut out = keys_changed(&p, &before, dry_run, &mut held.last)?;
-    out["imported"] = json!(set.name);
-    out["path"] = json!(path);
-    out["unknown_commands"] = json!(read.unknown);
-    out["unusable_keys"] = json!(read.unusable);
-    let conflicts: Vec<Value> = read
+    let inner = keys_changed(&p, &before, dry_run, &mut held.last)?;
+    let conflicts = read
         .conflicts
         .iter()
-        .map(|c| json!({ "key": c.combo.shown(), "level": c.panel.name(), "actions": c.actions }))
+        .map(|c| vidcut_commands::KeyFileConflict {
+            key: c.combo.shown(),
+            level: c.panel.name().to_string(),
+            actions: c.actions.clone(),
+        })
         .collect();
-    out["conflicts"] = json!(conflicts);
-    Ok(out)
+    Ok(vidcut_commands::KeysImportedAnswer {
+        inner,
+        imported: set.name,
+        path,
+        unknown_commands: read.unknown,
+        unusable_keys: read.unusable,
+        conflicts,
+    })
 }
 
 pub(crate) fn index_layout(name: &str) -> Option<IndexColumnLayout> {
@@ -759,12 +811,12 @@ fn write(p: &Preferences, last: &mut Option<OwnLayoutWrite>) -> Result<()> {
     Ok(())
 }
 
-fn system_look() -> Value {
+fn system_look() -> vidcut_commands::SystemLookInfo {
     let look = crate::look::current();
-    json!({
-        "light": look.light,
-        "accent": look.accent.base.to_string(),
-    })
+    vidcut_commands::SystemLookInfo {
+        light: look.light,
+        accent: look.accent.base.to_string(),
+    }
 }
 
 fn memory_auto_mb() -> u64 {
@@ -791,33 +843,26 @@ fn mb(bytes: u64) -> f64 {
     (bytes as f64 / f64::from(1 << 20) * 10.0).round() / 10.0
 }
 
-fn cache_usage(p: &Preferences) -> Value {
+fn cache_usage(p: &Preferences) -> vidcut_commands::CacheUsageInfo {
     let usage = disk_cache::usage(
         &policy_of(p),
         vidcut_system::disk_cache::Disk::of(&dirs::cache()),
     );
-    let mut v = json!({
-        "path": dirs::cache(),
-        "files": usage.files,
-        "mb": mb(usage.bytes),
-        "keep_free_percent": disk_cache::KEEP_FREE_PERCENT,
-        "models": folder_usage(&dirs::models()),
-        "replies": folder_usage(&vidcut_ai::speech_api::replies_folder()),
-    });
-    for (key, bytes) in [
-        ("chosen_mb", usage.chosen),
-        ("limit_mb", usage.limit),
-        ("disk_mb", usage.disk.map(|d| d.size)),
-        ("free_mb", usage.disk.map(|d| d.free)),
-    ] {
-        if let Some(bytes) = bytes {
-            v[key] = json!(bytes >> 20);
-        }
+    vidcut_commands::CacheUsageInfo {
+        path: dirs::cache(),
+        files: usage.files as u64,
+        mb: mb(usage.bytes),
+        keep_free_percent: disk_cache::KEEP_FREE_PERCENT,
+        models: folder_usage(&dirs::models()),
+        replies: folder_usage(&vidcut_ai::speech_api::replies_folder()),
+        chosen_mb: usage.chosen.map(|b| b >> 20),
+        limit_mb: usage.limit.map(|b| b >> 20),
+        disk_mb: usage.disk.map(|d| d.size >> 20),
+        free_mb: usage.disk.map(|d| d.free >> 20),
     }
-    v
 }
 
-fn folder_usage(dir: &std::path::Path) -> Value {
+fn folder_usage(dir: &std::path::Path) -> vidcut_commands::FolderUsageInfo {
     let mut files = 0u64;
     let mut bytes = 0u64;
     let mut walk = vec![dir.to_path_buf()];
@@ -833,18 +878,27 @@ fn folder_usage(dir: &std::path::Path) -> Value {
             }
         }
     }
-    json!({
-        "path": dir,
-        "files": files,
-        "mb": mb(bytes),
-    })
+    vidcut_commands::FolderUsageInfo {
+        path: dir.to_path_buf(),
+        files,
+        mb: mb(bytes),
+    }
 }
 
-fn describe(p: &Preferences) -> Value {
+fn gpu_info(g: &vidcut_media::gpus::Gpu) -> vidcut_commands::GpuInfo {
+    vidcut_commands::GpuInfo {
+        id: g.id.clone(),
+        name: g.name.clone(),
+        vendor: g.vendor.clone(),
+        memory_mb: g.memory_mb,
+    }
+}
+
+fn describe(p: &Preferences) -> vidcut_commands::PreferencesAnswer {
     use vidcut_settings::preferences::{CacheCodec, ProxyCodec};
     let decoding = p.gpu.acceleration && p.gpu.decoding;
     let played = crate::export::plays(decoding);
-    let codecs: Vec<Value> = std::iter::once(ProxyCodec::Auto)
+    let proxy_codecs = std::iter::once(ProxyCodec::Auto)
         .chain(vidcut_play::proxy::AUTOMATIC)
         .map(|c| {
             let encoders = crate::env::proxy_encoders(c, p.gpu.acceleration, decoding);
@@ -856,49 +910,50 @@ fn describe(p: &Preferences) -> Value {
                     .find(|(codec, _)| codec == e.codec)
                     .map(|(_, decoder)| decoder.clone())
             });
-            json!({
-                "codec": c,
-                "encoder": first.map(|e| e.name.clone()),
-                "uses": first.map(|e| e.label()),
-                "plays_on": plays_on,
-            })
+            vidcut_commands::ProxyCodecInfo {
+                codec: c,
+                encoder: first.map(|e| e.name.clone()),
+                uses: first.map(|e| e.label()),
+                plays_on,
+            }
         })
         .collect();
     let chosen: Vec<_> = CacheCodec::ALL.iter().map(|&c| (c, None)).collect();
     let caches = crate::env::cache_encoders(&chosen, p.gpu.acceleration, decoding);
-    let cache_codecs: Vec<Value> = CacheCodec::ALL
+    let cache_codecs = CacheCodec::ALL
         .iter()
         .zip(caches)
         .map(|(c, encoders)| {
             let first = encoders.first();
-            json!({
-                "codec": c,
-                "name": c.name(),
-                "encoder": first.map(|(e, _)| e.name.clone()),
-                "uses": first.map(|(e, grade)| e.cache_label(*grade)),
-            })
+            vidcut_commands::CacheCodecInfo {
+                codec: *c,
+                name: c.name().to_string(),
+                encoder: first.map(|(e, _)| e.name.clone()),
+                uses: first.map(|(e, grade)| e.cache_label(*grade)),
+            }
         })
         .collect();
-    json!({
-        "path": vidcut_settings::preferences::path(),
-        "preferences": p,
-        "themes": themes::list(&crate::look::current()),
-        "themes_folder": themes::dir(),
-        "system_look": system_look(),
-        "proxy_codecs": codecs,
-        "cache_codecs": cache_codecs,
-        "services": crate::services::describe(),
-        "cache": cache_usage(p),
-        "gpus": vidcut_media::gpus::list(),
-        "gpu_chosen": vidcut_media::gpus::find(vidcut_media::gpus::list(), &p.gpu.device),
-        "gpu_automatic": vidcut_media::gpus::automatic(),
-        "player_memory_auto_mb": memory_auto_mb(),
-        "player_video_memory_auto_mb": video_memory_auto_mb(p),
-        "player_video_memory_shared": vidcut_play::player::SHARED_MEMORY,
-        "player_video_memory_lent_mb": vidcut_media::memory::video_cap().map(|b| b >> 20),
-        "player_memory_lent_mb": vidcut_play::player::memory_lent().map(|b| b >> 20),
-        "system_memory_mb": vidcut_media::memory::system_memory().map(|b| b >> 20),
-    })
+    let gpus_list = vidcut_media::gpus::list();
+    vidcut_commands::PreferencesAnswer {
+        path: vidcut_settings::preferences::path(),
+        preferences: p.clone(),
+        themes: themes::list(&crate::look::current()),
+        themes_folder: themes::dir(),
+        system_look: system_look(),
+        proxy_codecs,
+        cache_codecs,
+        services: crate::services::describe(),
+        cache: cache_usage(p),
+        gpus: gpus_list.iter().map(gpu_info).collect(),
+        gpu_chosen: vidcut_media::gpus::find(gpus_list, &p.gpu.device).map(gpu_info),
+        gpu_automatic: vidcut_media::gpus::automatic().map(|g| gpu_info(&g)),
+        player_memory_auto_mb: memory_auto_mb(),
+        player_video_memory_auto_mb: video_memory_auto_mb(p),
+        player_video_memory_shared: vidcut_play::player::SHARED_MEMORY,
+        player_video_memory_lent_mb: vidcut_media::memory::video_cap().map(|b| (b >> 20) as u64),
+        player_memory_lent_mb: vidcut_play::player::memory_lent().map(|b| (b >> 20) as u64),
+        system_memory_mb: vidcut_media::memory::system_memory().map(|b| (b >> 20) as u64),
+    }
 }
 
 #[cfg(test)]

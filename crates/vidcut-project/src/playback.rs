@@ -70,7 +70,7 @@ impl StripMeter {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OutputDevice {
     pub id: String,
     pub name: String,

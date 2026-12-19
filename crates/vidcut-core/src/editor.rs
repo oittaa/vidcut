@@ -15,6 +15,7 @@ mod looks;
 mod masks;
 mod media;
 pub(crate) mod media_cmd;
+pub(crate) mod project;
 mod query;
 mod resolve;
 pub(crate) mod sound;

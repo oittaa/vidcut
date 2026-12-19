@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use vidcut_project::model::{MediaId, SheetId};
 use vidcut_system::threads::Work;
 
-use serde_json::{Value, json};
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render_cache::{Cache, Index, Key, Look, Setup};
 use vidcut_project::model::{Project, RenderCache as Mode};
@@ -511,7 +510,12 @@ impl Background {
         }
     }
 
-    pub(super) fn render_now(&mut self, project: &Project, sheet_id: &SheetId, from: i64) -> Value {
+    pub(super) fn render_now(
+        &mut self,
+        project: &Project,
+        sheet_id: &SheetId,
+        from: i64,
+    ) -> vidcut_commands::CacheStatusAnswer {
         self.stopped();
         if project.settings.render_cache != Mode::Off
             && let Some(base) = self.whole(project, sheet_id)
@@ -521,7 +525,12 @@ impl Background {
         self.status(project, sheet_id, false)
     }
 
-    pub(super) fn status(&mut self, project: &Project, sheet_id: &SheetId, dry_run: bool) -> Value {
+    pub(super) fn status(
+        &mut self,
+        project: &Project,
+        sheet_id: &SheetId,
+        dry_run: bool,
+    ) -> vidcut_commands::CacheStatusAnswer {
         match dry_run {
             true => self.read_index(),
             false => self.indexed(),
@@ -533,33 +542,31 @@ impl Background {
             _ => self.whole(project, sheet_id),
         };
         let parts = base.map_or_else(Vec::new, |base| self.kept.parts(project, &base));
-        let parts: Vec<Value> = parts
+        let parts = parts
             .into_iter()
-            .map(|p| {
-                json!({
-                    "start": p.start,
-                    "frames": p.frames,
-                    "cached": p.cached_frames(),
-                    "cached_ranges": p.cached,
-                    "reasons": vidcut_bridge::reason_names(&p.reasons),
-                })
+            .map(|p| vidcut_commands::CachePartOwned {
+                start: p.start,
+                frames: p.frames,
+                cached: p.cached_frames(),
+                cached_ranges: p.cached,
+                reasons: vidcut_bridge::reason_names(&p.reasons),
             })
             .collect();
         let cache = self.kept.lock();
         let index = cache.index();
-        json!({
-            "mode": mode,
-            "background": self.kept.prefs.background,
-            "after_secs": self.kept.prefs.after_secs,
-            "rendering": self.running.is_some(),
-            "size": [look.width, look.height],
-            "folder": self.dir(),
-            "parts": parts,
-            "files": index.files().count(),
-            "frames": index.frames(),
-            "bytes": index.bytes(),
-            "error": self.error,
-        })
+        vidcut_commands::CacheStatusAnswer {
+            mode,
+            background: self.kept.prefs.background,
+            after_secs: self.kept.prefs.after_secs,
+            rendering: self.running.is_some(),
+            size: [look.width, look.height],
+            folder: self.dir(),
+            parts,
+            files: index.files().count(),
+            frames: index.frames() as i64,
+            bytes: index.bytes(),
+            error: self.error.clone(),
+        }
     }
 
     fn indexed(&mut self) {
@@ -661,7 +668,7 @@ pub(crate) fn render_all(
     show_upscale: bool,
     cancel: Arc<AtomicBool>,
     dry_run: bool,
-) -> vidcut_base::Result<Value> {
+) -> vidcut_base::Result<vidcut_commands::CacheStatusAnswer> {
     let prefs = crate::preferences::load().unwrap_or_default();
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut background = Background::new(tx, &prefs);

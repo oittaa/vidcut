@@ -1,15 +1,15 @@
 use std::path::Path;
 use vidcut_project::model::SheetId;
 
-use serde_json::{Value, json};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
-    ClipAttribute, ClipRef, EditCommand, Envelope, OneOrMany, PasteKeyTiming, RegisterScope,
-    RegisterSummary, Request,
+    ClipAttribute, ClipRef, EditCommand, Envelope, OneOrMany, PasteKeyTiming, RegisterEntry,
+    RegisterScope, RegisterSummary, RegistersClearAnswer, RegistersListAnswer,
+    RegistersPasteAnswer, RegistersSaveAnswer, Request,
 };
 use vidcut_core::Store;
 use vidcut_edit::registers::{
-    Slots, check_slot, list_json, load_global, save_global, summaries, unreadable_slots,
+    Slots, check_slot, load_global, save_global, summaries, unreadable_slots,
 };
 use vidcut_project::Project;
 use vidcut_project::model::ClipId;
@@ -38,31 +38,50 @@ pub(crate) fn load_summaries(
     )
 }
 
+fn register_entries(scope: RegisterScope, slots: &Slots) -> Vec<RegisterEntry> {
+    summaries(scope, slots)
+        .into_iter()
+        .zip(slots.iter())
+        .map(|(s, raw)| RegisterEntry {
+            slot: s.slot,
+            scope: s.scope,
+            filled: s.filled,
+            name: s.name,
+            attributes: s.attributes,
+            keyframes: s.keyframes,
+            ripple: s.ripple,
+            flags: raw.register().map(|r| r.flags.clone()).unwrap_or_default(),
+            saved_at: s.saved_at,
+            error: s.error,
+        })
+        .collect()
+}
+
 pub(crate) fn list(
     store: Option<&Store>,
     scope: Option<RegisterScope>,
     config_dir: &Path,
-) -> Result<Value> {
-    let mut out = serde_json::Map::new();
+) -> Result<RegistersListAnswer> {
+    let mut out = RegistersListAnswer::default();
     match scope {
         Some(RegisterScope::Project) => {
             let proj = load_slots(store, RegisterScope::Project, config_dir)?;
-            out.insert("project".into(), list_json(RegisterScope::Project, &proj));
+            out.project = Some(register_entries(RegisterScope::Project, &proj));
         }
         Some(RegisterScope::Global) => {
             let glob = load_slots(None, RegisterScope::Global, config_dir)?;
-            out.insert("global".into(), list_json(RegisterScope::Global, &glob));
+            out.global = Some(register_entries(RegisterScope::Global, &glob));
         }
         None => {
             if let Some(s) = store {
                 let proj = s.registers()?;
-                out.insert("project".into(), list_json(RegisterScope::Project, &proj));
+                out.project = Some(register_entries(RegisterScope::Project, &proj));
             }
             let glob = load_slots(None, RegisterScope::Global, config_dir)?;
-            out.insert("global".into(), list_json(RegisterScope::Global, &glob));
+            out.global = Some(register_entries(RegisterScope::Global, &glob));
         }
     }
-    Ok(Value::Object(out))
+    Ok(out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -79,7 +98,7 @@ pub(crate) fn save(
     keyframes: PasteKeyTiming,
     ripple: bool,
     dry_run: bool,
-) -> Result<(Value, Option<Vec<RegisterSummary>>)> {
+) -> Result<(RegistersSaveAnswer, Option<Vec<RegisterSummary>>)> {
     check_slot(slot)?;
     let reg = vidcut_edit::registers::capture(
         project,
@@ -105,15 +124,15 @@ pub(crate) fn save(
         };
         Some(summaries(scope, &slots))
     };
-    let reply = json!({
-        "slot": slot,
-        "scope": scope,
-        "name": reg.name,
-        "attributes": reg.attributes,
-        "keyframes": reg.keyframes,
-        "ripple": reg.ripple,
-        "saved": !dry_run,
-    });
+    let reply = RegistersSaveAnswer {
+        slot,
+        scope,
+        name: reg.name,
+        attributes: reg.attributes,
+        keyframes: reg.keyframes,
+        ripple: reg.ripple,
+        saved: !dry_run,
+    };
     Ok((reply, updated))
 }
 
@@ -123,7 +142,7 @@ pub(crate) fn clear(
     slot: u8,
     scope: RegisterScope,
     dry_run: bool,
-) -> Result<(Value, Option<Vec<RegisterSummary>>)> {
+) -> Result<(RegistersClearAnswer, Option<Vec<RegisterSummary>>)> {
     check_slot(slot)?;
     let updated = if dry_run {
         None
@@ -139,11 +158,11 @@ pub(crate) fn clear(
         Some(summaries(scope, &slots))
     };
     Ok((
-        json!({
-            "slot": slot,
-            "scope": scope,
-            "cleared": !dry_run,
-        }),
+        RegistersClearAnswer {
+            slot,
+            scope,
+            cleared: !dry_run,
+        },
         updated,
     ))
 }
@@ -159,7 +178,7 @@ pub(crate) fn paste_envelope(
     attributes: Option<&[ClipAttribute]>,
     keyframes: Option<PasteKeyTiming>,
     ripple: Option<bool>,
-) -> Result<(Envelope, Value)> {
+) -> Result<(Envelope, RegistersPasteAnswer)> {
     let idx = check_slot(slot)?;
     let slots = load_slots(store, scope, config_dir)?;
     let reg = slots[idx].need(slot)?;
@@ -188,13 +207,13 @@ pub(crate) fn paste_envelope(
         dry_run,
         client,
     };
-    let meta = json!({
-        "slot": slot,
-        "scope": scope,
-        "name": reg.name,
-        "attributes": attrs,
-        "keyframes": kf,
-        "ripple": rip,
-    });
+    let meta = RegistersPasteAnswer {
+        slot,
+        scope,
+        name: reg.name.clone(),
+        attributes: attrs,
+        keyframes: kf,
+        ripple: rip,
+    };
     Ok((next, meta))
 }

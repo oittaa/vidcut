@@ -1799,7 +1799,7 @@ pub(crate) fn marker_set(w: &Words<'_>, sheet_id: &SheetId, p: MarkerSet<'_>) ->
     s.f.text()
 }
 
-pub(super) fn project_set(w: &Words<'_>, p: &ProjectSet) -> String {
+pub(crate) fn project_set(w: &Words<'_>, p: &ProjectSet) -> String {
     let settings: Vec<_> = w.project.map(|pr| &pr.settings).into_iter().collect();
     let first = settings.first().copied();
     let mut s = Set::new(Fields::new("Project", "Project"), settings);

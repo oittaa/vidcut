@@ -743,7 +743,13 @@ impl Live {
         if !dry_run {
             self.schedule_timeline();
         }
-        let mut r = answer(json!({ "deleted": deleted }));
+        let mut r = Response {
+            result: vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::CacheDelete(
+                vidcut_commands::CacheDeleteAnswer { deleted },
+            )),
+            dry_run,
+            ..Response::default()
+        };
         r.dry_run = dry_run;
         Ok(r)
     }
@@ -757,9 +763,13 @@ impl Live {
         if open.is_some() && !dry_run {
             self.schedule_timeline();
         }
-        let mut r = answer(cleared);
-        r.dry_run = dry_run;
-        Ok(r)
+        Ok(Response {
+            result: vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::CacheClear(
+                cleared,
+            )),
+            dry_run,
+            ..Response::default()
+        })
     }
 
     pub(super) fn schedule_timeline(&mut self) {

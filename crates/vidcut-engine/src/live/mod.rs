@@ -46,7 +46,6 @@ use workers::Workers;
 use crate::env::AvEnv;
 use crate::ipc;
 use crate::ipc::Instance;
-use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -400,11 +399,18 @@ impl Live {
             Msg::Made { job, result } => {
                 let result = result.and_then(|(path, warnings)| {
                     self.open_project(&path, None)?;
-                    let mut r = self.state_response();
-                    if let Some(m) = r.result.as_json_mut() {
-                        m["warnings"] = json!(warnings);
-                    }
-                    Ok(r)
+                    Ok(Response {
+                        rev: self.open_rev(),
+                        result: vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
+                                vidcut_commands::ProjectOpenAnswer::State {
+                                    state: self.state_json(),
+                                    warnings,
+                                },
+                            )),
+                        ),
+                        ..Response::default()
+                    })
                 });
                 self.finish(job, result);
             }

@@ -1407,11 +1407,13 @@ pub(super) fn marks(
             let x = scale.xf(from)..=scale.xf(to).max(scale.xf(from) + 2.0);
             Rect::from_x_y_ranges(x, r.y_range())
         };
-        let place = row.track.place(p, sheet_id);
-        let own = place
-            .as_deref()
-            .into_iter()
-            .flat_map(|name| m.lit.on(name, a - 1, b + 1));
+        let track_id = match row.track {
+            crate::timeline::RowTrack::Track(id) => vidcut_project::model::AnyTrackId::Track(id),
+            crate::timeline::RowTrack::Subtitle(id) => {
+                vidcut_project::model::AnyTrackId::Subtitle(id)
+            }
+        };
+        let own = m.lit.on(track_id, a - 1, b + 1);
         for span in m.lit.everywhere(a - 1, b + 1).chain(own) {
             painter.rect_filled(band(span), CornerRadius::ZERO, fill);
         }
@@ -1432,10 +1434,8 @@ pub(super) fn marks(
                 StrokeKind::Inside,
             );
         }
-        if let Some(name) = place.as_deref() {
-            for span in m.lit.on(name, a - 1, b + 1) {
-                painter.rect_stroke(band(span), 0.0, edge, StrokeKind::Inside);
-            }
+        for span in m.lit.on(track_id, a - 1, b + 1) {
+            painter.rect_stroke(band(span), 0.0, edge, StrokeKind::Inside);
         }
     }
 }
