@@ -104,9 +104,10 @@ fn project_change_diffs_marker_and_still_and_round_trips() {
 
 #[test]
 fn project_set_applies_plain_options() {
+    use super::calc::{CalcCtx, KnownValues};
     use super::media::project_set;
-    use crate::test_support::FakeEnv;
     use vidcut_commands::ProjectSet;
+    use vidcut_edit::EditSettings;
     use vidcut_project::model::{LoudnessScale, Project, Scaling, Settings};
 
     let mut p = Project::new(Settings::default());
@@ -117,7 +118,24 @@ fn project_set_applies_plain_options() {
         loudness_scale: Some(LoudnessScale::Ebu18),
         ..Default::default()
     };
-    project_set(&mut p, &set, &FakeEnv::default()).unwrap();
+    let settings = EditSettings::default();
+    let known = KnownValues::default();
+    let mut used = Vec::new();
+    let mut file_writes = Vec::new();
+    let mut copy_stills = Vec::new();
+    let mut export_stills = Vec::new();
+    let mut write_sidecars = Vec::new();
+    let calc = CalcCtx {
+        settings: &settings,
+        known: &known,
+        used: &mut used,
+        file_writes: &mut file_writes,
+        copy_stills: &mut copy_stills,
+        export_stills: &mut export_stills,
+        write_sidecars: &mut write_sidecars,
+        step: 0,
+    };
+    assert!(project_set(&mut p, &set, &calc).is_ok());
     assert!(p.settings.ripple_on);
     assert!(p.settings.position_lock);
     assert_eq!(p.settings.scaling, Scaling::Fill);
@@ -162,24 +180,44 @@ fn grade_link_made_only_edit_produces_change_and_round_trips() {
 
 #[test]
 fn project_set_changes_fps_of_a_timeline_that_uses_the_project_settings() {
+    use super::calc::{CalcCtx, KnownValues};
     use super::media::project_set;
-    use crate::test_support::FakeEnv;
     use vidcut_commands::ProjectSet;
+    use vidcut_edit::EditSettings;
     use vidcut_project::model::{Project, Settings};
     use vidcut_project::time::Rational;
 
     let mut p = Project::new(Settings::default());
     let tl = p.new_timeline("T1".into(), String::new());
     p.add_timeline(tl);
-    project_set(
-        &mut p,
-        &ProjectSet {
-            fps: Some(Rational::new(24, 1).unwrap()),
-            ..Default::default()
-        },
-        &FakeEnv::default(),
-    )
-    .unwrap();
+    let settings = EditSettings::default();
+    let known = KnownValues::default();
+    let mut used = Vec::new();
+    let mut file_writes = Vec::new();
+    let mut copy_stills = Vec::new();
+    let mut export_stills = Vec::new();
+    let mut write_sidecars = Vec::new();
+    let calc = CalcCtx {
+        settings: &settings,
+        known: &known,
+        used: &mut used,
+        file_writes: &mut file_writes,
+        copy_stills: &mut copy_stills,
+        export_stills: &mut export_stills,
+        write_sidecars: &mut write_sidecars,
+        step: 0,
+    };
+    assert!(
+        project_set(
+            &mut p,
+            &ProjectSet {
+                fps: Some(Rational::new(24, 1).unwrap()),
+                ..Default::default()
+            },
+            &calc,
+        )
+        .is_ok()
+    );
     assert_eq!(
         p.timelines.iter().next().unwrap().sheet.fps,
         Rational::new(24, 1).unwrap()
@@ -570,7 +608,7 @@ fn offline_ref_link_offset_lock_undo_and_unlink() {
     let mut f = Fixture::new(&[(10.0, true)]);
     let send = |f: &mut Fixture, method: &str, params: serde_json::Value| {
         let req = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
-        f.editor.apply(req, &f.env.settings(), &f.env, None)
+        f.env.apply_with_env(&mut f.editor, req, None)
     };
     send(&mut f, "timeline.set", json!({ "offline_ref": "m1" })).unwrap();
     assert_eq!(
@@ -783,7 +821,7 @@ fn send_req(
         "params": params
     }))
     .unwrap();
-    f.editor.apply(req, &f.env.settings(), &f.env, None)
+    f.env.apply_with_env(&mut f.editor, req, None)
 }
 
 #[test]

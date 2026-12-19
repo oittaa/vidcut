@@ -10,20 +10,7 @@ use vidcut_project::Project;
 use vidcut_project::model::{ImageSequence, MediaId};
 use zip::write::SimpleFileOptions;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct TimelineFile {
-    pub text: String,
-    pub base: PathBuf,
-    pub bundle: Option<Unpacked>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct Unpacked {
-    pub folder: PathBuf,
-    pub files: usize,
-    pub bytes: u64,
-    pub unpacked: bool,
-}
+pub use vidcut_project::imported::{TimelineFile, Unpacked};
 
 pub fn read_timeline_file(path: &Path) -> Result<TimelineFile> {
     let (file, base) = if path.is_dir() {

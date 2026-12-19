@@ -24,17 +24,18 @@ pub(crate) mod window;
 
 pub(super) use calc::{Ask, CalcCtx, Missing};
 pub use calc::{
-    EditEffects, EditOutcome, EditOutput, EditSettings, KnownFileTranscripts, KnownHeardSpeech,
-    KnownTranscript, KnownValues, KnownVoiceSignatures, Need, NeedKey, PgPending, UsedTranscript,
+    CopyStill, EditEffects, EditOutcome, EditOutput, EditSettings, ExportStillImage, FileWrite,
+    KnownFileTranscripts, KnownHeardSpeech, KnownTranscript, KnownValues, KnownVoiceSignatures,
+    Need, NeedKey, PgPending, PresentKey, UsedTranscript, WriteStillSidecar, present_key,
 };
 
 pub(crate) use diff::climb;
 pub use diff::{Chain, moved_to};
-pub use edit::{outcome, preview};
+pub use edit::{outcome, outcome_step, preview, preview_step};
 pub use env::{Env, GeneratedProxy, ProbedMedia};
 #[cfg(test)]
-pub(crate) use import::open_otio;
-pub use import::project_from_otio;
+pub(crate) use import::open_otio_calc;
+pub use import::project_from_otio_step;
 pub(crate) use looks::TrackLook;
 pub use looks::{
     Models, ReframeLook, auto_color_looks, close_up_looks, find_subject, lens_looks, models_after,

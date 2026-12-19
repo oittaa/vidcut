@@ -3180,7 +3180,7 @@ mod tests {
         }))
         .unwrap();
         store
-            .transact(|ed| ed.apply(relink, &env.settings(), &env, None))
+            .transact(|ed| env.apply_with_env(ed, relink, None))
             .unwrap();
         store.close();
         drop(store);

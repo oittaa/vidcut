@@ -44,21 +44,15 @@ pub fn ready() {
 
 impl Edits for Answers {
     fn preview(&self, p: &mut Project, commands: &[Request]) -> Result<()> {
-        editor::preview(
-            p,
-            commands,
-            &AvEnv::new().settings_for_all(commands),
-            &AvEnv::new(),
-        )
+        let env = AvEnv::new();
+        let settings = env.settings_for_all(commands);
+        crate::env::preview_sync(p, commands, &settings, &env)
     }
 
     fn outcome(&self, p: &Project, command: &Request) -> Result<Project> {
-        editor::outcome(
-            p,
-            command,
-            &AvEnv::new().settings_for(command),
-            &AvEnv::new(),
-        )
+        let env = AvEnv::new();
+        let settings = env.settings_for(command);
+        crate::env::outcome_sync(p, command, &settings, &env)
     }
 
     fn label(&self, request: &Request, p: &Project, sheet_id: &SheetId) -> String {
@@ -111,7 +105,6 @@ impl Edits for Answers {
     }
 
     fn otio_file(&self, path: &Path) -> Result<OtioFile> {
-        use vidcut_core::Env;
         let file = AvEnv::new().open_timeline(path, None, false)?;
         let name = path.file_name().unwrap_or_default().display();
         let doc: Value = serde_json::from_str(&file.text)

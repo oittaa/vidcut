@@ -38,11 +38,12 @@ pub fn measure(
     target: TrackId,
     d: &Duck,
     env: &dyn Sources,
+    present: &dyn Fn(&Media) -> bool,
     download: bool,
 ) -> Result<()> {
     for (m, stream) in sounds(p, sheet_id, target, d)?
         .into_iter()
-        .filter(|(m, _)| env.present(m))
+        .filter(|(m, _)| present(m))
     {
         match d.detect() {
             DuckDetect::Speech => env.voice_activity(m, stream, download).map(drop)?,
@@ -302,6 +303,7 @@ pub fn graph(
     d: &Duck,
     (a, b): (i64, i64),
     env: &dyn Sources,
+    is_present: &dyn Fn(&Media) -> bool,
 ) -> Result<Graph> {
     let rate = p.settings.sample_rate;
     let mut ducking = with_prepared(p, sheet_id, |p| {
@@ -311,7 +313,7 @@ pub fn graph(
     let mut hearing = Hearing {
         p,
         rate,
-        measured: &mut |m, stream, detect| match env.present(m) {
+        measured: &mut |m, stream, detect| match is_present(m) {
             true => present(m, stream, detect),
             false => Ok(None),
         },
@@ -321,7 +323,7 @@ pub fn graph(
     ducking.dip.heard(active);
     let mut heard = Vec::new();
     for s in ducking.sources.parts().sounds(rate) {
-        if let Some(m) = sounding(p, s.file.media, s.file.stream).filter(|m| env.present(m)) {
+        if let Some(m) = sounding(p, s.file.media, s.file.stream).filter(|m| is_present(m)) {
             heard.push((env.audio_levels(m, s.file.stream)?, s));
         }
     }

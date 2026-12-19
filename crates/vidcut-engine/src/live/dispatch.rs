@@ -2620,8 +2620,13 @@ impl Live {
                     Box::new(move |_| {
                         let env = AvEnv::for_project(&path);
                         let settings = env.settings_for(&envelope.request);
-                        vidcut_core::Editor::new(project, Default::default())
-                            .apply(envelope, &settings, &env, None)
+                        crate::env::apply_sync(
+                            &mut vidcut_core::Editor::new(project, Default::default()),
+                            envelope,
+                            &settings,
+                            &env,
+                            None,
+                        )
                     }),
                 )
             }
@@ -2646,8 +2651,13 @@ impl Live {
                     Box::new(move |_| {
                         let env = AvEnv::for_project(&path);
                         let settings = env.settings_for(&envelope.request);
-                        vidcut_core::Editor::new(project, Default::default())
-                            .apply(envelope, &settings, &env, None)
+                        crate::env::apply_sync(
+                            &mut vidcut_core::Editor::new(project, Default::default()),
+                            envelope,
+                            &settings,
+                            &env,
+                            None,
+                        )
                     }),
                 )
             }
@@ -2729,7 +2739,6 @@ impl Live {
                 },
             )) if vidcut_project::lookup::timelines::is_otioz(&path) && !envelope.dry_run => {
                 let unpack_bundle = move || {
-                    use vidcut_core::Env;
                     AvEnv::new()
                         .open_timeline(&path, unpack.as_deref(), true)
                         .map(drop)
@@ -3104,7 +3113,7 @@ impl Live {
         result
     }
 
-    pub(super) fn calc_outcome(&mut self, inflight: InFlight) -> CalcStep {
+    pub(super) fn calc_outcome(&mut self, mut inflight: InFlight) -> CalcStep {
         let Some(open) = self.project.as_mut() else {
             return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(no_project())));
         };
@@ -3118,46 +3127,76 @@ impl Live {
         let mutation = request.is_mutation();
         let refreshed = open.refresh().unwrap_or(false);
         let settings = env.settings_for(&request);
-        let calc = open.editor.calculate(
-            inflight.envelope.clone(),
-            inflight.now_ms,
-            &settings,
-            &inflight.known,
-            &env,
-            inflight.playhead,
-        );
-        match calc {
-            Err(e) => CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e))),
-            Ok(vidcut_core::editor::EditOutcome::Need(need)) => {
-                if inflight.fetched_steps.contains(&need.key()) {
-                    return CalcStep::Done(
-                        inflight.job.map(Box::new),
-                        Box::new(Err(Error::conflict(need.conflict_message()))),
-                    );
-                }
-                CalcStep::Need(Box::new(need), Box::new(inflight))
-            }
-            Ok(vidcut_core::editor::EditOutcome::Done(mut out)) => {
-                if let Err(e) = crate::env::verify_transcripts(&out.effects.used_transcripts) {
-                    return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
-                }
-                let used_transcripts = std::mem::take(&mut out.effects.used_transcripts);
-                let committed = mutation && out.commits();
-                let (mut result, changed) = open.commit(*out, mutation, &env);
-                if !inflight.envelope.dry_run
-                    && let Ok(ref mut resp) = result
-                    && let Err(e) = env.persist_file_transcripts(&used_transcripts, &inflight.known)
-                {
-                    if committed {
-                        resp.warnings
-                            .push(format!("transcript cache not saved: {}", e.message));
-                    } else {
-                        result = Err(e);
+        loop {
+            let calc = open.editor.calculate(
+                inflight.envelope.clone(),
+                inflight.now_ms,
+                &settings,
+                &inflight.known,
+                &env,
+                inflight.playhead,
+            );
+            match calc {
+                Err(e) => return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e))),
+                Ok(vidcut_core::editor::EditOutcome::Need(need)) if !need.is_async() => {
+                    if let Err(e) = crate::env::fetch_sync_need(need, &env, &mut inflight.known) {
+                        return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
                     }
                 }
-                let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
-                self.after_edit(&request, origin, &result, changed || refreshed);
-                CalcStep::Done(inflight.job.map(Box::new), Box::new(result))
+                Ok(vidcut_core::editor::EditOutcome::Need(need)) => {
+                    if inflight.fetched_steps.contains(&need.key()) {
+                        return CalcStep::Done(
+                            inflight.job.map(Box::new),
+                            Box::new(Err(Error::conflict(need.conflict_message()))),
+                        );
+                    }
+                    return CalcStep::Need(Box::new(need), Box::new(inflight));
+                }
+                Ok(vidcut_core::editor::EditOutcome::Done(mut out)) => {
+                    if let Err(e) = crate::env::verify_transcripts(&out.effects.used_transcripts) {
+                        return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
+                    }
+                    let effects = std::mem::take(&mut out.effects);
+                    out.effects.pg = effects.pg;
+                    let used_transcripts = effects.used_transcripts;
+                    let file_effects = vidcut_core::editor::EditEffects {
+                        used_transcripts: Vec::new(),
+                        pg: None,
+                        file_writes: effects.file_writes,
+                        copy_stills: effects.copy_stills,
+                        export_stills: effects.export_stills,
+                        write_sidecars: effects.write_sidecars,
+                    };
+                    let committed = mutation && out.commits();
+                    let (mut result, changed) = open.commit(*out, mutation, &env);
+                    if !inflight.envelope.dry_run
+                        && let Ok(ref mut resp) = result
+                    {
+                        if let Err(e) =
+                            env.persist_file_transcripts(&used_transcripts, &inflight.known)
+                        {
+                            if committed {
+                                resp.warnings
+                                    .push(format!("transcript cache not saved: {}", e.message));
+                            } else {
+                                result = Err(e);
+                            }
+                        }
+                        if let Ok(ref mut resp) = result
+                            && let Err(e) = crate::env::apply_file_effects(&env, &file_effects)
+                        {
+                            if committed {
+                                resp.warnings
+                                    .push(format!("file output not saved: {}", e.message));
+                            } else {
+                                result = Err(e);
+                            }
+                        }
+                    }
+                    let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
+                    self.after_edit(&request, origin, &result, changed || refreshed);
+                    return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
+                }
             }
         }
     }

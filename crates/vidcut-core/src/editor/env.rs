@@ -1,28 +1,22 @@
-use std::collections::{HashMap, HashSet};
-use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use vidcut_project::model::SheetId;
 
 use vidcut_base::error::{Error, Result};
-use vidcut_edit::ops::{self};
 use vidcut_project::analysis::{
     Detections, Look, Loudness, PictureStats, SilenceSettings, SpeechSettings,
 };
 use vidcut_project::duck::Graph;
-use vidcut_project::folder::Folder;
 use vidcut_project::measure::{PlanSpec, SilentTarget};
 use vidcut_project::model::{
     Duck, ImageSequence, Media, MediaInfo, PowerGrades, PowerGradesDelta, Project, TimelineSpace,
     TrackId,
 };
-use vidcut_project::time::Rational;
 use vidcut_project::transcript::Speech;
 
 use vidcut_project::sources::Sources;
 
 use super::*;
-use vidcut_project::lookup;
 
 pub(super) struct HeldPowerGrades<'a> {
     env: &'a dyn Env,
@@ -80,48 +74,6 @@ pub struct GeneratedProxy {
 }
 
 pub trait Env: Sources {
-    fn probe(&self, path: &Path) -> Result<ProbedMedia>;
-
-    fn probe_sequence(&self, path: &Path, rate: Rational) -> Result<ProbedMedia>;
-
-    fn find_file(&self, dirs: &[PathBuf], name: &OsStr) -> Vec<PathBuf> {
-        let names = HashSet::from([name.to_os_string()]);
-        self.find_files(dirs, &names)
-            .remove(name)
-            .unwrap_or_default()
-    }
-
-    fn find_files(
-        &self,
-        dirs: &[PathBuf],
-        names: &HashSet<OsString>,
-    ) -> HashMap<OsString, Vec<PathBuf>> {
-        let mut found: HashMap<OsString, Vec<PathBuf>> = HashMap::new();
-        for dir in dirs {
-            let mut queue = std::collections::VecDeque::from([(dir.clone(), 0)]);
-            while let Some((d, depth)) = queue.pop_front() {
-                let Ok(entries) = std::fs::read_dir(&d) else {
-                    continue;
-                };
-                let mut subdirs = Vec::new();
-                for e in entries.flatten() {
-                    let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
-                    let name = e.file_name();
-                    if !is_dir && names.contains(&name) {
-                        found.entry(name).or_default().push(e.path());
-                    } else if is_dir && depth < 8 && !name.to_string_lossy().starts_with('.') {
-                        subdirs.push(e.path());
-                    }
-                }
-                subdirs.sort();
-                queue.extend(subdirs.into_iter().map(|p| (p, depth + 1)));
-            }
-        }
-        found
-    }
-
-    fn read_folder(&self, dir: &Path) -> Result<Folder>;
-
     fn proxy_present(&self, path: &Path) -> bool {
         path.is_file()
     }
@@ -164,11 +116,6 @@ pub trait Env: Sources {
             .collect()
     }
 
-    fn still(&self, p: &Project, spec: &PlanSpec, dry_run: bool) -> Result<String> {
-        let _ = (p, spec, dry_run);
-        Err(Error::usage("stills are drawn by the vidcut program"))
-    }
-
     fn load_powergrades(&self) -> Result<PowerGrades> {
         Err(Error::usage("PowerGrades are kept by the vidcut program"))
     }
@@ -180,20 +127,6 @@ pub trait Env: Sources {
 
     fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
         Err(Error::usage("PowerGrades are kept by the vidcut program"))
-    }
-
-    fn copy_still(&self, from_dir: &Path, to_dir: &Path, name: &str) -> Result<()> {
-        let src = from_dir.join(name);
-        let dst = to_dir.join(name);
-        if dst.is_file() || !src.is_file() {
-            return Ok(());
-        }
-        std::fs::create_dir_all(to_dir)
-            .map_err(|e| Error::usage(format!("{}: {e}", to_dir.display())))?;
-        let bytes =
-            std::fs::read(&src).map_err(|e| Error::usage(format!("{}: {e}", src.display())))?;
-        vidcut_system::temp::write(&dst, &bytes)
-            .map_err(|e| Error::usage(format!("{}: {e}", dst.display())))
     }
 
     fn subject_masks(
@@ -358,24 +291,9 @@ pub trait Env: Sources {
         ))
     }
 
-    fn media_details(&self, media: &Media) -> Result<vidcut_project::model::MediaDetails> {
-        let _ = media;
-        Err(Error::usage("files are read by the vidcut program"))
-    }
-
     fn transcripts(&self, media: &Media, stream: u32) -> Result<Vec<crate::transcripts::Kept>> {
         let _ = (media, stream);
         Ok(Vec::new())
-    }
-
-    fn marker_thumbs(
-        &self,
-        project: &Project,
-        sheet_id: &SheetId,
-        rows: &[lookup::index::MarkerRow],
-    ) -> Vec<Option<ops::markers_pdf::ThumbRgb>> {
-        let _ = (project, sheet_id, rows);
-        Vec::new()
     }
 
     fn remove_transcript(&self, media: &Media, stream: u32, key: &str) -> Result<()> {
@@ -442,21 +360,5 @@ pub trait Env: Sources {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(Error::media(format!("{}: {e}", path.display()))),
         }
-    }
-
-    fn open_timeline(
-        &self,
-        path: &Path,
-        unpack: Option<&Path>,
-        write: bool,
-    ) -> Result<vidcut_interop::TimelineFile> {
-        let _ = (unpack, write);
-        if lookup::timelines::is_otioz(path) {
-            return Err(Error::usage(format!(
-                "{}: .otioz bundles are read by the vidcut program",
-                path.display()
-            )));
-        }
-        vidcut_interop::read_timeline_file(path)
     }
 }

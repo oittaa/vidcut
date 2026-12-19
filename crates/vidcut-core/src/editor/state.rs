@@ -466,10 +466,18 @@ impl Editor {
             ..
         } = envelope;
         let mut used = Vec::new();
+        let mut file_writes = Vec::new();
+        let mut copy_stills = Vec::new();
+        let mut export_stills = Vec::new();
+        let mut write_sidecars = Vec::new();
         let mut calc = CalcCtx {
             settings,
             known,
             used: &mut used,
+            file_writes: &mut file_writes,
+            copy_stills: &mut copy_stills,
+            export_stills: &mut export_stills,
+            write_sidecars: &mut write_sidecars,
             step: 0,
         };
         if matches!(request, Request::Project(ProjectCommand::HistoryGet { .. })) {
@@ -518,6 +526,10 @@ impl Editor {
                 effects: EditEffects {
                     used_transcripts: used,
                     pg: None,
+                    file_writes,
+                    copy_stills,
+                    export_stills,
+                    write_sidecars,
                 },
                 change: None,
                 dry_run,
@@ -641,6 +653,10 @@ impl Editor {
                 effects: EditEffects {
                     used_transcripts: used,
                     pg: None,
+                    file_writes: Vec::new(),
+                    copy_stills: Vec::new(),
+                    export_stills: Vec::new(),
+                    write_sidecars: Vec::new(),
                 },
                 change: None,
                 dry_run: true,
@@ -668,6 +684,10 @@ impl Editor {
                 effects: EditEffects {
                     used_transcripts: used,
                     pg: None,
+                    file_writes,
+                    copy_stills,
+                    export_stills,
+                    write_sidecars,
                 },
                 change: None,
                 dry_run: false,
@@ -706,6 +726,10 @@ impl Editor {
             effects: EditEffects {
                 used_transcripts: used,
                 pg: pg_pending,
+                file_writes,
+                copy_stills,
+                export_stills,
+                write_sidecars,
             },
             change: Some(change),
             dry_run: false,
@@ -760,10 +784,18 @@ impl Editor {
         } = envelope;
         let known = KnownValues::default();
         let mut used = Vec::new();
+        let mut file_writes = Vec::new();
+        let mut copy_stills = Vec::new();
+        let mut export_stills = Vec::new();
+        let mut write_sidecars = Vec::new();
         let mut calc = CalcCtx {
             settings,
             known: &known,
             used: &mut used,
+            file_writes: &mut file_writes,
+            copy_stills: &mut copy_stills,
+            export_stills: &mut export_stills,
+            write_sidecars: &mut write_sidecars,
             step: 0,
         };
         if !request.is_mutation() {

@@ -231,18 +231,46 @@ pub fn preview(
     env: &dyn Env,
 ) -> Result<()> {
     let known = KnownValues::default();
+    match preview_step(p, requests, settings, env, &known)? {
+        Ok(()) => Ok(()),
+        Err(need) => Err(Error::usage(match need {
+            Need::Transcribe { .. } | Need::TranscribeFiles { .. } => {
+                "speech is transcribed by the vidcut program"
+            }
+            _ => "files are read by the vidcut program",
+        })),
+    }
+}
+
+pub fn preview_step(
+    p: &mut Project,
+    requests: &[Request],
+    settings: &EditSettings,
+    env: &dyn Env,
+    known: &KnownValues,
+) -> Result<std::result::Result<(), Need>> {
     let mut used = Vec::new();
+    let mut file_writes = Vec::new();
+    let mut copy_stills = Vec::new();
+    let mut export_stills = Vec::new();
+    let mut write_sidecars = Vec::new();
     let mut calc = CalcCtx {
         settings,
-        known: &known,
+        known,
         used: &mut used,
+        file_writes: &mut file_writes,
+        copy_stills: &mut copy_stills,
+        export_stills: &mut export_stills,
+        write_sidecars: &mut write_sidecars,
         step: 0,
     };
     for request in requests {
         let mut normalized = request.clone();
         normalized.check_and_normalize()?;
         if let Request::Project(ProjectCommand::Apply { commands, .. }) = &normalized {
-            preview(p, commands, settings, env)?;
+            if let Err(need) = preview_step(p, commands, settings, env, known)? {
+                return Ok(Err(need));
+            }
             continue;
         }
         vidcut_edit::values::requested(&normalized)?;
@@ -258,14 +286,12 @@ pub fn preview(
             true,
         ) {
             Ok(_) => {}
-            Err(Missing::Need(_)) => {
-                return Err(Error::usage("speech is transcribed by the vidcut program"));
-            }
+            Err(Missing::Need(need)) => return Ok(Err(*need)),
             Err(Missing::Err(e)) => return Err(e),
         }
         vidcut_edit::values::reached(p, &p.open_sheet())?;
     }
-    Ok(())
+    Ok(Ok(()))
 }
 
 pub fn outcome(
@@ -274,15 +300,41 @@ pub fn outcome(
     settings: &EditSettings,
     env: &dyn Env,
 ) -> Result<Project> {
+    let known = KnownValues::default();
+    match outcome_step(p, request, settings, env, &known)? {
+        Ok(q) => Ok(q),
+        Err(need) => Err(Error::usage(match need {
+            Need::Transcribe { .. } | Need::TranscribeFiles { .. } => {
+                "speech is transcribed by the vidcut program"
+            }
+            _ => "files are read by the vidcut program",
+        })),
+    }
+}
+
+pub fn outcome_step(
+    p: &Project,
+    request: &Request,
+    settings: &EditSettings,
+    env: &dyn Env,
+    known: &KnownValues,
+) -> Result<std::result::Result<Project, Need>> {
     let mut normalized = request.clone();
     normalized.check_and_normalize()?;
     let mut q = p.clone();
-    let known = KnownValues::default();
     let mut used = Vec::new();
+    let mut file_writes = Vec::new();
+    let mut copy_stills = Vec::new();
+    let mut export_stills = Vec::new();
+    let mut write_sidecars = Vec::new();
     let mut calc = CalcCtx {
         settings,
-        known: &known,
+        known,
         used: &mut used,
+        file_writes: &mut file_writes,
+        copy_stills: &mut copy_stills,
+        export_stills: &mut export_stills,
+        write_sidecars: &mut write_sidecars,
         step: 0,
     };
     let commands = match &normalized {
@@ -300,13 +352,11 @@ pub fn outcome(
             true,
         ) {
             Ok(_) => {}
-            Err(Missing::Need(_)) => {
-                return Err(Error::usage("speech is transcribed by the vidcut program"));
-            }
+            Err(Missing::Need(need)) => return Ok(Err(*need)),
             Err(Missing::Err(e)) => return Err(e),
         }
     }
-    Ok(q)
+    Ok(Ok(q))
 }
 
 pub(super) fn mutate(
@@ -389,33 +439,18 @@ pub(super) fn edited(
     {
         return res.map(|(a, n)| (Answer::Project(a), n));
     }
-    if let Some(res) =
-        super::timeline::try_edit(p, sheet_id, request, env, calc.settings, playhead, dry_run)
+    if let Some(res) = super::timeline::try_edit(p, sheet_id, request, env, calc, playhead, dry_run)
     {
-        return res
-            .map(|(a, n)| (Answer::Timeline(a), n))
-            .map_err(Missing::from);
-    }
-    if let Some(res) = super::color::try_edit(
-        p,
-        sheet_id,
-        pg,
-        request,
-        env,
-        calc.settings,
-        playhead,
-        dry_run,
-    ) {
-        return res
-            .map(|a| (Answer::Color(a), TrackNames::default()))
-            .map_err(Missing::from);
+        return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
     if let Some(res) =
-        super::edit_cmd::try_edit(p, sheet_id, request, env, calc.settings, playhead, dry_run)
+        super::color::try_edit(p, sheet_id, pg, request, env, calc, playhead, dry_run)
     {
-        return res
-            .map(|(a, n)| (Answer::Edit(a), n))
-            .map_err(Missing::from);
+        return res.map(|a| (Answer::Color(a), TrackNames::default()));
+    }
+    if let Some(res) = super::edit_cmd::try_edit(p, sheet_id, request, env, calc, playhead, dry_run)
+    {
+        return res.map(|(a, n)| (Answer::Edit(a), n));
     }
     if let Some(res) = super::picture::try_edit(p, sheet_id, request, env, calc.settings, playhead)
     {

@@ -107,13 +107,9 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
     let f = Fixture::new(&[(4.0, false)]);
     let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
     let run = |ed: &mut crate::Editor, req: serde_json::Value| {
-        ed.apply(
-            vidcut_commands::Envelope::from_json(req).unwrap(),
-            &f.env.settings(),
-            &f.env,
-            None,
-        )
-        .unwrap()
+        f.env
+            .apply_with_env(ed, vidcut_commands::Envelope::from_json(req).unwrap(), None)
+            .unwrap()
     };
     let mut ed = store.load().unwrap();
     let was = ed.project().clone();
@@ -160,13 +156,9 @@ fn disk_backed_history_restores_powergrade_branch() {
     let f = Fixture::new(&[(4.0, false)]);
     let store = crate::store::Store::create(&path, f.editor.project()).unwrap();
     let run = |ed: &mut crate::Editor, req: serde_json::Value| {
-        ed.apply(
-            vidcut_commands::Envelope::from_json(req).unwrap(),
-            &f.env.settings(),
-            &f.env,
-            None,
-        )
-        .unwrap()
+        f.env
+            .apply_with_env(ed, vidcut_commands::Envelope::from_json(req).unwrap(), None)
+            .unwrap()
     };
     let mut ed = store.load().unwrap();
     let was = ed.project().clone();

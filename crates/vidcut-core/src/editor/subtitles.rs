@@ -100,9 +100,7 @@ pub(super) fn try_edit(
         SubtitlesCommand::SubtitlesJoin { cues } => {
             join(p, sheet_id, &cues.to_vec(), playhead).map_err(Missing::from)
         }
-        SubtitlesCommand::SubtitlesImport(params) => {
-            import(p, sheet_id, params, env, playhead).map_err(Missing::from)
-        }
+        SubtitlesCommand::SubtitlesImport(params) => import(p, sheet_id, params, calc, playhead),
         SubtitlesCommand::SubtitlesTranscribe(params) => {
             transcribe(p, sheet_id, params, env, calc, playhead)
         }
@@ -120,19 +118,19 @@ pub(super) fn try_query(
     p: &Project,
     sheet_id: &SheetId,
     request: &vidcut_commands::Request,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<(SubtitlesAnswer, TrackNames)>> {
+) -> Option<Ask<(SubtitlesAnswer, TrackNames)>> {
     let vidcut_commands::Request::Subtitles(cmd) = request else {
         return None;
     };
     Some(match cmd {
         SubtitlesCommand::SubtitlesList { track, range } => {
-            list(p, sheet_id, track.as_ref(), range.as_ref(), playhead)
+            list(p, sheet_id, track.as_ref(), range.as_ref(), playhead).map_err(Missing::from)
         }
         SubtitlesCommand::SubtitlesExport(params) => {
-            export(p, sheet_id, params, env, playhead, dry_run)
+            export(p, sheet_id, params, calc, playhead, dry_run)
         }
         _ => return None,
     })
@@ -382,9 +380,9 @@ fn import(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &SubtitlesImport,
-    env: &dyn Env,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(SubtitlesAnswer, TrackNames)> {
+) -> Ask<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesImport {
         path,
         media,
@@ -398,14 +396,14 @@ fn import(
         (None, Some(id)) => {
             let m = pool_item(p, *id)?;
             if m.subtitles.is_none() {
-                return Err(Error::invalid(format!("{id} isn't a subtitle file")));
+                return Err(Error::invalid(format!("{id} isn't a subtitle file")).into());
             }
             m.path.clone()
         }
-        _ => return Err(Error::usage("name the subtitle file: path or media")),
+        _ => return Err(Error::usage("name the subtitle file: path or media").into()),
     };
-    let bytes = env.read_file(&path)?;
-    let (read, format, encoding) = vidcut_interop::subtitles::parse(&bytes, &path)?;
+    let bytes = calc.read_file(&path)??;
+    let (read, format, encoding) = calc.parse_subtitles(&bytes, &path)??;
     let at = at
         .as_ref()
         .map(|t| resolve(p, sheet_id, t, playhead))
@@ -453,10 +451,10 @@ fn export(
     p: &Project,
     sheet_id: &SheetId,
     params: &SubtitlesExport,
-    env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<(SubtitlesAnswer, TrackNames)> {
+) -> Ask<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesExport {
         out,
         track,
@@ -470,38 +468,36 @@ fn export(
         None => lookup::subtitles::shown(p, sheet_id)?,
     };
     let format = format
-        .or_else(|| vidcut_interop::subtitles::format_of(out))
+        .or_else(|| vidcut_project::subtitles::format_of(out))
         .ok_or_else(|| {
             Error::usage(format!(
                 "{}: name a format (srt, vtt, ttml) or use one of their extensions",
                 out.display()
             ))
         })?;
-    if !overwrite && env.exists(out) {
+    if !overwrite && calc.exists(out)? {
         return Err(Error::invalid(format!(
             "{} exists; pass overwrite to replace it",
             out.display()
-        )));
+        ))
+        .into());
     }
     let span = match range {
         Some(r) => ctx(p, sheet_id, playhead).range(r)?,
         None => (0, i64::MAX),
     };
-    let cues = vidcut_interop::subtitles::collect(p, sheet_id, ti, span, timecode.unwrap_or(true));
+    let cues = vidcut_project::subtitles::collect(p, sheet_id, ti, span, timecode.unwrap_or(true));
     let t = &p.subtitles(sheet_id)[ti];
-    let written = vidcut_interop::subtitles::write(
-        &cues,
-        format,
-        &vidcut_interop::subtitles::Writing {
-            language: t.language.as_deref(),
-            frame_rate: Some(p.fps().as_f64()),
-            positions: true,
-            style: &t.style,
-            timeline_height: p.height(),
-        },
-    );
+    let writing = vidcut_project::imported::SubtitleWriting {
+        language: t.language.clone(),
+        frame_rate: Some(p.fps().as_f64()),
+        positions: true,
+        style: t.style.clone(),
+        timeline_height: p.height(),
+    };
+    let written = calc.format_subtitles(&cues, format, &writing)?;
     if !dry_run {
-        env.write_file(out, written.text.as_bytes())?;
+        calc.write_file(out.clone(), written.text.into_bytes());
     }
     let mut names = TrackNames::default();
     let track = note_subtitle(&mut names, p, sheet_id, ti);

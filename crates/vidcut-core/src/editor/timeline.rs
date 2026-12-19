@@ -15,7 +15,6 @@ use vidcut_commands::{
     TimelineTransitionAnswer, TrackAdd, TrackNames, TrackOrBusRef, TrackSet,
 };
 use vidcut_edit::ops;
-use vidcut_interop::otio;
 use vidcut_project::analysis;
 use vidcut_project::conform::Retimed;
 use vidcut_project::lookup;
@@ -30,10 +29,10 @@ use vidcut_system::time::now_ms;
 use super::EditSettings;
 use crate::describe::{Words, bin_name, edit_side, file_name, named, set};
 
-use super::Env;
 use super::import::{Import, import_timeline};
 use super::resolve::*;
 use super::speech::pool_item;
+use super::{Ask, CalcCtx, Env, Missing};
 
 fn note_track(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: TrackId) {
     if let Some(t) = p.tracks(sheet_id).by_id(id) {
@@ -50,63 +49,90 @@ pub(super) fn try_edit(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<(TimelineAnswer, TrackNames)>> {
+) -> Option<Ask<(TimelineAnswer, TrackNames)>> {
+    let settings = calc.settings;
     let Request::Timeline(cmd) = request else {
         return None;
     };
     Some(match cmd {
-        TimelineCommand::TimelineNew(new) => timeline_new(p, new).map(plain),
-        TimelineCommand::TimelineOpen { timeline } => timeline_open(p, timeline).map(plain),
-        TimelineCommand::TimelineRename { timeline, name } => {
-            timeline_rename(p, timeline, name).map(plain)
+        TimelineCommand::TimelineNew(new) => timeline_new(p, new).map(plain).map_err(Missing::from),
+        TimelineCommand::TimelineOpen { timeline } => {
+            timeline_open(p, timeline).map(plain).map_err(Missing::from)
         }
-        TimelineCommand::TimelineDuplicate { timeline } => {
-            timeline_duplicate(p, timeline.as_ref()).map(plain)
-        }
-        TimelineCommand::TimelineDelete { timeline } => {
-            timeline_delete(p, &timeline.to_vec()).map(plain)
-        }
-        TimelineCommand::TimelineSet(set) => timeline_set(p, set, playhead).map(plain),
+        TimelineCommand::TimelineRename { timeline, name } => timeline_rename(p, timeline, name)
+            .map(plain)
+            .map_err(Missing::from),
+        TimelineCommand::TimelineDuplicate { timeline } => timeline_duplicate(p, timeline.as_ref())
+            .map(plain)
+            .map_err(Missing::from),
+        TimelineCommand::TimelineDelete { timeline } => timeline_delete(p, &timeline.to_vec())
+            .map(plain)
+            .map_err(Missing::from),
+        TimelineCommand::TimelineSet(set) => timeline_set(p, set, playhead)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::TimelineImport(params) => {
-            timeline_import(p, sheet_id, params, env, settings, dry_run).map(plain)
+            timeline_import(p, sheet_id, params, env, calc, dry_run).map(plain)
         }
-        TimelineCommand::MulticamCreate(params) => {
-            multicam_create(p, env, settings, params).map(plain)
-        }
-        TimelineCommand::MulticamClip(params) => multicam_clip(p, env, params).map(plain),
+        TimelineCommand::MulticamCreate(params) => multicam_create(p, env, settings, params)
+            .map(plain)
+            .map_err(Missing::from),
+        TimelineCommand::MulticamClip(params) => multicam_clip(p, env, params)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::MulticamCut { angle, at, tracks } => {
-            multicam_cut(p, sheet_id, *angle, at.as_ref(), *tracks, playhead).map(plain)
+            multicam_cut(p, sheet_id, *angle, at.as_ref(), *tracks, playhead)
+                .map(plain)
+                .map_err(Missing::from)
         }
         TimelineCommand::MulticamSwitch {
             angle,
             clips,
             at,
             tracks,
-        } => multicam_switch(p, sheet_id, *angle, clips, at.as_ref(), *tracks, playhead).map(plain),
+        } => multicam_switch(p, sheet_id, *angle, clips, at.as_ref(), *tracks, playhead)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::MulticamSmartSwitch(_) => {
-            multicam_smart_switch(p, sheet_id, request, env, playhead).map(plain)
+            multicam_smart_switch(p, sheet_id, request, env, playhead)
+                .map(plain)
+                .map_err(Missing::from)
         }
-        TimelineCommand::MulticamSet { group, rows } => multicam_set(p, *group, rows).map(plain),
+        TimelineCommand::MulticamSet { group, rows } => multicam_set(p, *group, rows)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::MulticamPlace { group, media, at } => {
-            multicam_place(p, *group, *media, *at).map(plain)
+            multicam_place(p, *group, *media, *at)
+                .map(plain)
+                .map_err(Missing::from)
         }
-        TimelineCommand::MulticamRemove { group } => multicam_remove(p, *group).map(plain),
-        TimelineCommand::MulticamRename { group, name } => {
-            multicam_rename(p, *group, name).map(plain)
+        TimelineCommand::MulticamRemove { group } => {
+            multicam_remove(p, *group).map(plain).map_err(Missing::from)
         }
-        TimelineCommand::MulticamMove { group, bin } => multicam_move(p, *group, bin).map(plain),
+        TimelineCommand::MulticamRename { group, name } => multicam_rename(p, *group, name)
+            .map(plain)
+            .map_err(Missing::from),
+        TimelineCommand::MulticamMove { group, bin } => multicam_move(p, *group, bin)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::MulticamPick { media, at } => {
-            multicam_pick(p, sheet_id, *media, at.as_ref(), playhead).map(plain)
+            multicam_pick(p, sheet_id, *media, at.as_ref(), playhead)
+                .map(plain)
+                .map_err(Missing::from)
         }
         TimelineCommand::TapeMarksSet {
             mark_in,
             out,
             order,
-        } => tape_marks_set(p, mark_in.as_ref(), out.as_ref(), order).map(plain),
-        TimelineCommand::TapeMarksClear { media } => tape_marks_clear(p, *media).map(plain),
+        } => tape_marks_set(p, mark_in.as_ref(), out.as_ref(), order)
+            .map(plain)
+            .map_err(Missing::from),
+        TimelineCommand::TapeMarksClear { media } => tape_marks_clear(p, *media)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::MarksSet {
             part,
             mark_in,
@@ -121,8 +147,11 @@ pub(super) fn try_edit(
             duration.as_ref(),
             playhead,
         )
-        .map(plain),
-        TimelineCommand::MarksClear { part } => marks_clear(p, sheet_id, *part).map(plain),
+        .map(plain)
+        .map_err(Missing::from),
+        TimelineCommand::MarksClear { part } => marks_clear(p, sheet_id, *part)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::MarksClip {
             at,
             auto_select,
@@ -135,25 +164,32 @@ pub(super) fn try_edit(
             timeline.as_ref(),
             playhead,
         )
-        .map(plain),
-        TimelineCommand::MarkersAdd(params) => {
-            markers_add(p, sheet_id, params, playhead).map(plain)
-        }
+        .map(plain)
+        .map_err(Missing::from),
+        TimelineCommand::MarkersAdd(params) => markers_add(p, sheet_id, params, playhead)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::MarkersMove { marker, to } => {
-            markers_move(p, sheet_id, *marker, to, playhead).map(plain)
+            markers_move(p, sheet_id, *marker, to, playhead)
+                .map(plain)
+                .map_err(Missing::from)
         }
-        TimelineCommand::MarkersSet(params) => markers_set(p, sheet_id, params).map(plain),
-        TimelineCommand::MarkersRemove { marker } => {
-            markers_remove(p, sheet_id, *marker).map(plain)
-        }
-        TimelineCommand::TrackAdd(params) => track_add(p, sheet_id, params),
-        TimelineCommand::TrackRemove { track, force } => {
-            track_remove(p, sheet_id, track, *force).map(plain)
-        }
-        TimelineCommand::TrackMove { track, to } => track_move(p, sheet_id, track, to).map(plain),
-        TimelineCommand::TrackSet(params) => {
-            track_set(p, sheet_id, params, env, settings, dry_run).map(plain)
-        }
+        TimelineCommand::MarkersSet(params) => markers_set(p, sheet_id, params)
+            .map(plain)
+            .map_err(Missing::from),
+        TimelineCommand::MarkersRemove { marker } => markers_remove(p, sheet_id, *marker)
+            .map(plain)
+            .map_err(Missing::from),
+        TimelineCommand::TrackAdd(params) => track_add(p, sheet_id, params).map_err(Missing::from),
+        TimelineCommand::TrackRemove { track, force } => track_remove(p, sheet_id, track, *force)
+            .map(plain)
+            .map_err(Missing::from),
+        TimelineCommand::TrackMove { track, to } => track_move(p, sheet_id, track, to)
+            .map(plain)
+            .map_err(Missing::from),
+        TimelineCommand::TrackSet(params) => track_set(p, sheet_id, params, env, settings, dry_run)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::MulticamLayout { .. }
         | TimelineCommand::MulticamList {}
         | TimelineCommand::MulticamRows { .. }
@@ -181,10 +217,10 @@ pub(super) fn try_query(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<(TimelineAnswer, TrackNames)>> {
+) -> Option<Ask<(TimelineAnswer, TrackNames)>> {
     let Request::Timeline(cmd) = request else {
         return None;
     };
@@ -194,31 +230,41 @@ pub(super) fn try_query(
             sync,
             full_extents,
             group,
-        } => multicam_layout(p, env, &media.to_vec(), *sync, *full_extents, *group).map(plain),
+        } => multicam_layout(p, env, &media.to_vec(), *sync, *full_extents, *group)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::MulticamList {} => Ok(plain(multicam_list(p))),
         TimelineCommand::MulticamRows { bin, at } => {
-            multicam_rows(p, sheet_id, bin.as_deref(), at.as_ref(), playhead).map(plain)
+            multicam_rows(p, sheet_id, bin.as_deref(), at.as_ref(), playhead)
+                .map(plain)
+                .map_err(Missing::from)
         }
         TimelineCommand::TimelineGet { range } => {
-            timeline_get(p, sheet_id, range.as_ref(), playhead)
+            timeline_get(p, sheet_id, range.as_ref(), calc, playhead)
         }
-        TimelineCommand::TimelineAt { at } => timeline_at(p, sheet_id, at, playhead),
+        TimelineCommand::TimelineAt { at } => timeline_at(p, sheet_id, at, calc, playhead),
         TimelineCommand::TimelineEditPoints {} => Ok(plain(timeline_edit_points(p, sheet_id))),
-        TimelineCommand::TimelineBoring(params) => timeline_boring(p, sheet_id, params).map(plain),
+        TimelineCommand::TimelineBoring(params) => timeline_boring(p, sheet_id, params)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::TimelineList {} => Ok(timeline_list(p)),
         TimelineCommand::TrackList {} => Ok(track_list(p, sheet_id)),
-        TimelineCommand::MarksGet { media } => marks_get(p, sheet_id, *media).map(plain),
+        TimelineCommand::MarksGet { media } => marks_get(p, sheet_id, *media)
+            .map(plain)
+            .map_err(Missing::from),
         TimelineCommand::TimelineIndex(params) => {
-            timeline_index(p, sheet_id, params, env, settings, dry_run)
+            timeline_index(p, sheet_id, params, calc, dry_run)
         }
         TimelineCommand::MarkersList {
             media,
             clip,
             all,
             color,
-        } => markers_list(p, sheet_id, *media, *clip, *all, color.as_deref()),
+        } => {
+            markers_list(p, sheet_id, *media, *clip, *all, color.as_deref()).map_err(Missing::from)
+        }
         TimelineCommand::MarkersExport(params) => {
-            markers_export(p, sheet_id, params, env, settings, dry_run).map(plain)
+            markers_export(p, sheet_id, params, calc, dry_run).map(plain)
         }
         _ => return None,
     })
@@ -295,7 +341,8 @@ fn placed_clip(
     c: Timed<&Clip>,
     media: Option<&Media>,
     track: TrackId,
-) -> PlacedClip {
+    calc: &CalcCtx<'_>,
+) -> Ask<PlacedClip> {
     let speed = c.speed.as_ref().map(|s| match s.scalar() {
         Some(x) => ClipSpeed::Scalar(x),
         None => ClipSpeed::Label(s.label()),
@@ -325,7 +372,18 @@ fn placed_clip(
             }
         }
     }
-    PlacedClip {
+    let compound = match p.clip_played(&c) {
+        None => None,
+        Some(vidcut_project::model::Played::Timeline(_)) => Some("Timeline Clip".to_string()),
+        Some(vidcut_project::model::Played::Compound(k)) if k.multicam => {
+            Some("Multicam Clip".to_string())
+        }
+        Some(vidcut_project::model::Played::Compound(k)) => match &k.kept_otio {
+            Some(kept) => Some(calc.compound_kind(kept)?),
+            None => Some("Compound Clip".to_string()),
+        },
+    };
+    Ok(PlacedClip {
         kind: PlacedClipKind::Clip,
         id: c.id,
         track,
@@ -346,15 +404,13 @@ fn placed_clip(
         generator: c.generator().map(vidcut_project::generators::shown),
         adjustment: c.is_adjustment(),
         title: c.title().cloned().map(Box::new),
-        compound: p
-            .clip_played(&c)
-            .map(|k| otio::compound_kind(k).to_string()),
+        compound,
         angle: c.angle(),
         speed,
         effects: c.effects.as_ref().map(|e| e.names()).unwrap_or_default(),
         audio,
         keyframes,
-    }
+    })
 }
 
 fn timeline_new(p: &mut Project, new: &TimelineNew) -> Result<TimelineAnswer> {
@@ -430,9 +486,9 @@ fn timeline_import(
     sheet_id: &SheetId,
     params: &TimelineImport,
     env: &dyn Env,
-    settings: &EditSettings,
+    calc: &CalcCtx<'_>,
     dry_run: bool,
-) -> Result<TimelineAnswer> {
+) -> Ask<TimelineAnswer> {
     let TimelineImport {
         path,
         otio,
@@ -459,7 +515,7 @@ fn timeline_import(
             adopt_rate: true,
         },
         env,
-        settings,
+        calc,
     )?;
     Ok(TimelineAnswer::Import(Box::new(out)))
 }
@@ -1279,97 +1335,97 @@ fn timeline_get(
     p: &Project,
     sheet_id: &SheetId,
     range: Option<&RangeSpec>,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(TimelineAnswer, TrackNames)> {
+) -> Ask<(TimelineAnswer, TrackNames)> {
     let (a, b) = match range {
         Some(r) => ctx(p, sheet_id, playhead).range(r)?,
         None => (0, p.end(sheet_id)),
     };
     let mut names = TrackNames::default();
-    let tracks = p
-        .tracks(sheet_id)
-        .iter()
-        .map(|t| {
-            names.tracks.insert(t.id, t.place());
-            let mut items = Vec::new();
-            let mut at = 0;
-            for c in &t.clips {
-                if c.start > at && c.start > a && at < b {
-                    let (gs, ge) = (at.max(a), c.start.min(b));
-                    items.push(TimelineTrackItem::Gap(vidcut_commands::TimelineGap {
-                        kind: GapKind::Gap,
-                        start: gs,
-                        end: ge,
-                        duration: ge - gs,
-                        start_tc: p.timecode(gs),
-                        end_tc: p.timecode(ge),
-                    }));
-                }
-                if c.end() > a && c.start < b {
-                    items.push(TimelineTrackItem::Clip(Box::new(placed_clip(
-                        p,
-                        sheet_id,
-                        c,
-                        p.clip_media(&c),
-                        t.id,
-                    ))));
-                }
-                at = c.end();
+    let mut tracks = Vec::with_capacity(p.tracks(sheet_id).len());
+    for t in p.tracks(sheet_id).iter() {
+        names.tracks.insert(t.id, t.place());
+        let mut items = Vec::new();
+        let mut at = 0;
+        for c in &t.clips {
+            if c.start > at && c.start > a && at < b {
+                let (gs, ge) = (at.max(a), c.start.min(b));
+                items.push(TimelineTrackItem::Gap(vidcut_commands::TimelineGap {
+                    kind: GapKind::Gap,
+                    start: gs,
+                    end: ge,
+                    duration: ge - gs,
+                    start_tc: p.timecode(gs),
+                    end_tc: p.timecode(ge),
+                }));
             }
-            let layers = if t.layers.is_empty() {
-                Vec::new()
-            } else {
-                t.over()
-                    .map(|row| {
-                        row.iter()
-                            .filter(|c| c.end() > a && c.start < b)
-                            .map(|c| placed_clip(p, sheet_id, c, p.clip_media(&c), t.id))
-                            .collect()
-                    })
-                    .collect()
-            };
-            let transitions = t
-                .transitions
-                .iter()
-                .filter_map(|x| {
-                    let at = vidcut_project::transitions::place(p, t, x)?;
-                    (at >= a && at <= b).then(|| TimelineTransitionAnswer {
-                        id: x.id,
-                        name: vidcut_project::transitions::name(x).to_string(),
-                        at,
-                        before: x.before,
-                        after: x.after,
-                        from: x.from,
-                        to: x.to,
-                    })
+            if c.end() > a && c.start < b {
+                items.push(TimelineTrackItem::Clip(Box::new(placed_clip(
+                    p,
+                    sheet_id,
+                    c,
+                    p.clip_media(&c),
+                    t.id,
+                    calc,
+                )?)));
+            }
+            at = c.end();
+        }
+        let layers = if t.layers.is_empty() {
+            Vec::new()
+        } else {
+            let mut out_layers = Vec::new();
+            for row in t.over() {
+                let mut clips = Vec::new();
+                for c in row.iter().filter(|c| c.end() > a && c.start < b) {
+                    clips.push(placed_clip(p, sheet_id, c, p.clip_media(&c), t.id, calc)?);
+                }
+                out_layers.push(clips);
+            }
+            out_layers
+        };
+        let transitions = t
+            .transitions
+            .iter()
+            .filter_map(|x| {
+                let at = vidcut_project::transitions::place(p, t, x)?;
+                (at >= a && at <= b).then(|| TimelineTransitionAnswer {
+                    id: x.id,
+                    name: vidcut_project::transitions::name(x).to_string(),
+                    at,
+                    before: x.before,
+                    after: x.after,
+                    from: x.from,
+                    to: x.to,
                 })
-                .collect();
-            let audio = t.kind == TrackKind::Audio;
-            TimelineGetTrack {
-                id: t.id,
-                kind: t.kind,
-                locked: t.locked,
-                muted: t.muted,
-                items,
-                layers,
-                solo: t.solo,
-                solo_safe: t.solo_safe,
-                format: (audio && !t.format.is_stereo()).then_some(t.format),
-                volume_db: t.volume_db,
-                pan: t.pan,
-                pan_on: t.pan_on,
-                inserts: t.inserts.clone(),
-                effects_in: t.effects_in,
-                effects_order: (audio && !t.effects_order.is_default()).then_some(t.effects_order),
-                trim_db: if audio { t.trim_db } else { 0.0 },
-                polarity: audio && t.polarity,
-                automation_armed: t.automation_armed,
-                video_enabled: t.kind != TrackKind::Video || t.video_enabled,
-                name: t.name.clone(),
-                transitions,
-            }
-        })
-        .collect();
+            })
+            .collect();
+        let audio = t.kind == TrackKind::Audio;
+        tracks.push(TimelineGetTrack {
+            id: t.id,
+            kind: t.kind,
+            locked: t.locked,
+            muted: t.muted,
+            items,
+            layers,
+            solo: t.solo,
+            solo_safe: t.solo_safe,
+            format: (audio && !t.format.is_stereo()).then_some(t.format),
+            volume_db: t.volume_db,
+            pan: t.pan,
+            pan_on: t.pan_on,
+            inserts: t.inserts.clone(),
+            effects_in: t.effects_in,
+            effects_order: (audio && !t.effects_order.is_default()).then_some(t.effects_order),
+            trim_db: if audio { t.trim_db } else { 0.0 },
+            polarity: audio && t.polarity,
+            automation_armed: t.automation_armed,
+            video_enabled: t.kind != TrackKind::Video || t.video_enabled,
+            name: t.name.clone(),
+            transitions,
+        });
+    }
     let compound_path = if p.compound_path.is_empty() {
         Vec::new()
     } else {
@@ -1396,28 +1452,29 @@ fn timeline_at(
     p: &Project,
     sheet_id: &SheetId,
     at: &TimeSpec,
+    calc: &CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(TimelineAnswer, TrackNames)> {
+) -> Ask<(TimelineAnswer, TrackNames)> {
     let at = resolve(p, sheet_id, at, playhead)?;
     let mut names = TrackNames::default();
-    let clips = p
-        .tracks(sheet_id)
-        .iter()
-        .flat_map(|t| t.rows().map(move |row| (t, row)))
-        .filter_map(|(t, row)| Some((t, row.under(at)?)))
-        .map(|(t, c)| {
+    let mut clips = Vec::new();
+    for t in p.tracks(sheet_id).iter() {
+        for row in t.rows() {
+            let Some(c) = row.under(at) else {
+                continue;
+            };
             names.tracks.insert(t.id, t.place());
             let file_frame = lookup::motion::takes(&c).then(|| {
                 let clock = vidcut_project::pace::FileClock::of(p, &c);
                 clock.frame(c.content_at(at))
             });
-            TimelineAtClip {
-                clip: placed_clip(p, sheet_id, c, p.clip_media(&c), t.id),
+            clips.push(TimelineAtClip {
+                clip: placed_clip(p, sheet_id, c, p.clip_media(&c), t.id, calc)?,
                 source_frame: c.source_at(at),
                 file_frame,
-            }
-        })
-        .collect();
+            });
+        }
+    }
     Ok((
         TimelineAnswer::At(Box::new(TimelineAtAnswer {
             at,
@@ -1680,10 +1737,10 @@ fn timeline_index(
     p: &Project,
     sheet_id: &SheetId,
     params: &TimelineIndex,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
-) -> Result<(TimelineAnswer, TrackNames)> {
+) -> Ask<(TimelineAnswer, TrackNames)> {
+    let settings = calc.settings;
     let TimelineIndex {
         filter,
         tracks,
@@ -1698,7 +1755,7 @@ fn timeline_index(
         .collect::<Result<_>>()?;
     ops::index::check(p, sheet_id, filter, &track_ids)?;
     if layout.is_some() && !columns.is_empty() {
-        return Err(Error::usage("give columns or layout, not both"));
+        return Err(Error::usage("give columns or layout, not both").into());
     }
     let layout_cols = match layout {
         Some(name) => Some(
@@ -1709,14 +1766,22 @@ fn timeline_index(
         ),
         None => None,
     };
-    let rows = ops::index::rows(p, sheet_id, filter, &track_ids, &|m| env.present(m));
+    calc.present_all(&p.media)?;
+    let rows = ops::index::rows(p, sheet_id, filter, &track_ids, &|m| {
+        calc.known
+            .present
+            .get(&super::calc::present_key(m))
+            .copied()
+            .unwrap_or(false)
+    });
     if let Some(out) = out {
         let sep = ops::index::separator(out)?;
-        if !overwrite && env.exists(out) {
+        if !overwrite && calc.exists(out)? {
             return Err(Error::invalid(format!(
                 "{} exists; pass overwrite to replace it",
                 out.display()
-            )));
+            ))
+            .into());
         }
         let columns = match (layout_cols, columns.is_empty()) {
             (Some(cols), _) => cols,
@@ -1724,7 +1789,10 @@ fn timeline_index(
             (None, false) => columns.clone(),
         };
         if !dry_run {
-            env.write_file(out, ops::index::text(&rows, &columns, sep).as_bytes())?;
+            calc.write_file(
+                out.clone(),
+                ops::index::text(&rows, &columns, sep).into_bytes(),
+            );
         }
     }
     let mut names = TrackNames::default();
@@ -1871,10 +1939,10 @@ fn markers_export(
     p: &Project,
     sheet_id: &SheetId,
     params: &MarkersExport,
-    env: &dyn Env,
-    settings: &EditSettings,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
-) -> Result<TimelineAnswer> {
+) -> Ask<TimelineAnswer> {
+    let settings = calc.settings;
     let MarkersExport {
         out,
         color,
@@ -1889,26 +1957,28 @@ fn markers_export(
         return Err(Error::usage(format!(
             "{}: the Markers Report goes to a .pdf file",
             out.display()
-        )));
+        ))
+        .into());
     }
     if let Some(c) = color {
         lookup::check_marker_color(c)?;
     }
-    if !overwrite && env.exists(out) {
+    if !overwrite && calc.exists(out)? {
         return Err(Error::invalid(format!(
             "{} exists; pass overwrite to replace it",
             out.display()
-        )));
+        ))
+        .into());
     }
     let rows = lookup::index::marker_rows(p, sheet_id, color.as_deref(), *clips);
     if !dry_run {
-        let thumbs = env.marker_thumbs(p, sheet_id, &rows);
+        let thumbs = calc.marker_thumbs(p, sheet_id, &rows)?;
         let project_name = settings
             .project_title
             .clone()
             .unwrap_or_else(|| "Untitled".into());
         let pdf = ops::markers_pdf::render(p, sheet_id, &project_name, &rows, &thumbs, now_ms());
-        env.write_file(out, &pdf)?;
+        calc.write_file(out.clone(), pdf);
     }
     Ok(TimelineAnswer::MarkersExport(MarkersExportAnswer {
         out: out.clone(),

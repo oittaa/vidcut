@@ -50,10 +50,18 @@ pub fn models_after(
     let mut pg = powergrades_for(request, env)?;
     let known = KnownValues::default();
     let mut used = Vec::new();
+    let mut file_writes = Vec::new();
+    let mut copy_stills = Vec::new();
+    let mut export_stills = Vec::new();
+    let mut write_sidecars = Vec::new();
     let mut calc = CalcCtx {
         settings,
         known: &known,
         used: &mut used,
+        file_writes: &mut file_writes,
+        copy_stills: &mut copy_stills,
+        export_stills: &mut export_stills,
+        write_sidecars: &mut write_sidecars,
         step: 0,
     };
     match run(

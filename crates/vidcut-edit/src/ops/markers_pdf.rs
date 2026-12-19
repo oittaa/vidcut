@@ -8,6 +8,7 @@ use flate2::write::ZlibEncoder;
 use vidcut_project::lookup::index::MarkerRow;
 use vidcut_project::model::Project;
 
+#[derive(Debug, Clone)]
 pub struct ThumbRgb {
     pub width: u32,
     pub height: u32,

@@ -9,6 +9,58 @@ pub use languages::three_letter;
 pub use spoken::{Piece, Shown, cased, cased_markup, marked, parts, pieces, shown};
 pub use vtt::settings as vtt_settings;
 
+pub fn read_format(path: &std::path::Path) -> Option<crate::model::SubtitleFileFormat> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "srt" => Some(crate::model::SubtitleFileFormat::Srt),
+        "srtx" => Some(crate::model::SubtitleFileFormat::Srtx),
+        "vtt" | "webvtt" => Some(crate::model::SubtitleFileFormat::Vtt),
+        "ttml" | "dfxp" | "xml" => Some(crate::model::SubtitleFileFormat::Ttml),
+        _ => None,
+    }
+}
+
+pub fn format_of(path: &std::path::Path) -> Option<crate::speech::SubtitleFormat> {
+    match read_format(path)? {
+        crate::model::SubtitleFileFormat::Srt => Some(crate::speech::SubtitleFormat::Srt),
+        crate::model::SubtitleFileFormat::Srtx => None,
+        crate::model::SubtitleFileFormat::Vtt => Some(crate::speech::SubtitleFormat::Vtt),
+        crate::model::SubtitleFileFormat::Ttml => Some(crate::speech::SubtitleFormat::Ttml),
+    }
+}
+
+pub fn is_file(path: &std::path::Path) -> bool {
+    read_format(path).is_some()
+}
+
+pub fn collect(
+    p: &crate::model::Project,
+    sheet_id: &crate::model::SheetId,
+    ti: usize,
+    range: (i64, i64),
+    timecode: bool,
+) -> Vec<Timed> {
+    let fps = p.fps().as_f64();
+    let (a, b) = range;
+    let origin = p.start_tc() as f64 / fps;
+    let (zero, base) = if timecode { (0, origin) } else { (a, 0.0) };
+    p.subtitles(sheet_id)[ti]
+        .cues
+        .iter()
+        .filter(|c| c.start < b && c.end() > a && !c.text.trim().is_empty())
+        .map(|c| Timed {
+            start: base + (c.start.max(a) - zero) as f64 / fps,
+            end: base + (c.end().min(b) - zero) as f64 / fps,
+            text: c.text.clone(),
+            place: c.place,
+            words: Vec::new(),
+            speaker: c.speaker.as_deref().map(|k| p.speakers.name(k)),
+            style: c.style.clone(),
+            word_styles: c.words.iter().map(|w| w.style.clone()).collect(),
+        })
+        .collect()
+}
+
 pub mod vtt {
     use crate::model::{Place, SubtitleStyle};
 

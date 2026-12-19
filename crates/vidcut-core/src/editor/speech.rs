@@ -927,11 +927,19 @@ pub(super) fn time_from_kept(
     let asked = parakeet_asked(None, false, None, None);
     let known = KnownValues::default();
     let mut used = Vec::new();
+    let mut file_writes = Vec::new();
+    let mut copy_stills = Vec::new();
+    let mut export_stills = Vec::new();
+    let mut write_sidecars = Vec::new();
     let settings = EditSettings::default();
     let mut calc = CalcCtx {
         settings: &settings,
         known: &known,
         used: &mut used,
+        file_writes: &mut file_writes,
+        copy_stills: &mut copy_stills,
+        export_stills: &mut export_stills,
+        write_sidecars: &mut write_sidecars,
         step: 0,
     };
     let Ok((speech, _, _)) = clip_speech(

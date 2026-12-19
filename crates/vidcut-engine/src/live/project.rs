@@ -69,7 +69,7 @@ impl OpenProject {
         &mut self,
         envelope: Envelope,
         settings: &vidcut_edit::EditSettings,
-        env: &dyn Env,
+        env: &crate::env::AvEnv,
         playhead: Option<i64>,
     ) -> (Result<Response>, bool) {
         let mutation = envelope.request.is_mutation();
@@ -77,7 +77,8 @@ impl OpenProject {
             envelope.request,
             Request::Project(ProjectCommand::HistoryGet { .. })
         );
-        let apply = |editor: &mut Editor| editor.apply(envelope, settings, env, playhead);
+        let apply =
+            |editor: &mut Editor| crate::env::apply_sync(editor, envelope, settings, env, playhead);
         if !mutation {
             let refreshed = self.refresh().unwrap_or(false);
             let result = match history {
@@ -279,7 +280,7 @@ mod tests {
             Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "b"}}))
                 .unwrap();
         let settings = env.settings_for(&add_b.request);
-        ext.transact(|ed| ed.apply(add_b, &settings, &env, None))
+        ext.transact(|ed| crate::env::apply_sync(ed, add_b, &settings, &env, None))
             .unwrap();
         assert!(open.refresh().unwrap());
         assert_eq!(open.project().bins, vec!["b"]);

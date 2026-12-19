@@ -30,11 +30,13 @@ mod picture;
 pub mod titles;
 mod transitions;
 
-pub use clip::{Counted, ImportedClip, ImportedCompound, MediaRef};
+pub use vidcut_project::imported::{
+    COMPOUNDS_KEPT, Counted, Imported, ImportedClip, ImportedCompound, ImportedTransition,
+    MediaRef, pool_of, same_media,
+};
+use vidcut_project::imported::{clips_for, files_of};
 use vidcut_project::lookup;
 
-pub const COMPOUNDS_KEPT: &str =
-    "compound clips and nested timelines kept as blocks, playing their clips";
 const EFFECTS_KEPT: &str = "clip effects kept on their clips but not shown or played";
 
 pub(crate) fn keep(v: &Value) -> Kept {
@@ -284,123 +286,6 @@ fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value
     picture::with_retime(out, c.retime)
 }
 
-fn collect_text_fonts(text: &str, out: &mut HashSet<String>) {
-    for span in vidcut_project::rich::spans(text) {
-        if let Some(face) = span
-            .look
-            .face
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            out.insert(face.to_lowercase());
-        }
-    }
-}
-
-fn collect_title_fonts(t: &vidcut_project::model::Title, out: &mut HashSet<String>) {
-    if let Some(font) = t
-        .style
-        .font
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        out.insert(font.to_lowercase());
-    }
-    collect_text_fonts(&t.text, out);
-}
-
-fn collect_subtitle_track_fonts(
-    st: &vidcut_project::model::SubtitleTrack,
-    span: Option<(i64, i64)>,
-    out: &mut HashSet<String>,
-) {
-    if let Some((a, b)) = span
-        && !st.cues.iter().any(|q| q.start.max(a) < q.end().min(b))
-    {
-        return;
-    }
-    let add = |s: &Option<String>, out: &mut HashSet<String>| {
-        if let Some(f) = s.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            out.insert(f.to_lowercase());
-        }
-    };
-    add(&st.style.font, out);
-    for q in &st.cues {
-        if let Some((a, b)) = span
-            && q.start.max(a) >= q.end().min(b)
-        {
-            continue;
-        }
-        if let Some(s) = &q.style {
-            add(&s.font, out);
-        }
-        for w in &q.words {
-            if let Some(s) = &w.style {
-                add(&s.font, out);
-            }
-        }
-        collect_text_fonts(&q.text, out);
-    }
-}
-
-fn collect_picture_fonts(pic: &vidcut_project::model::Picture, out: &mut HashSet<String>) {
-    if let Some(comp) = &pic.composition {
-        for n in &comp.nodes {
-            if let vidcut_project::model::Tool::TextPlus(t) = &n.tool {
-                let mut add = |s: Option<&str>| {
-                    if let Some(font) = s.map(str::trim).filter(|f| !f.is_empty()) {
-                        out.insert(font.to_lowercase());
-                    }
-                };
-                add(t.font.as_deref());
-                for m in &t.modifiers {
-                    if let vidcut_project::model::TextModifier::CharacterLevelStyling(cls) = m {
-                        for s in cls
-                            .styles
-                            .iter()
-                            .chain(cls.style_keys.iter().flat_map(|k| k.styles.iter()))
-                        {
-                            add(s.font.as_deref());
-                        }
-                    }
-                }
-                collect_text_fonts(&t.text, out);
-            }
-        }
-    }
-}
-
-fn collect_clip_fonts<'a>(
-    p: &'a Project,
-    c: &'a Clip,
-    files: Files,
-    out: &mut HashSet<String>,
-    seen: &mut HashSet<TimelineId>,
-) {
-    if let Some(t) = c.title() {
-        collect_title_fonts(t, out);
-    }
-    if let Some(pic) = &c.picture {
-        collect_picture_fonts(pic, out);
-    }
-    if let Some(k) = p.clip_played(c)
-        && seen.insert(k.id())
-    {
-        for child in clips_for(files, k.contents().tracks) {
-            collect_clip_fonts(p, child.clip, files, out, seen);
-        }
-    }
-}
-
-fn clips_for(files: Files, tracks: &Tracks) -> Vec<Timed<&Clip>> {
-    match files {
-        Files::Held => tracks.iter().flat_map(TrackView::every_clip).collect(),
-        Files::Played => tracks.iter().flat_map(TrackView::playing).collect(),
-    }
-}
-
 pub fn used_media(p: &Project, sheet_id: &SheetId, span: Option<(i64, i64)>) -> Vec<MediaId> {
     media_for(p, sheet_id, Files::Held, span)
 }
@@ -421,75 +306,6 @@ fn media_for(
         .map(|c| c.clip)
         .collect();
     files_of(p, sheet_id, files, &clips, span)
-}
-
-fn files_of<'a>(
-    p: &'a Project,
-    sheet_id: &SheetId,
-    files: Files,
-    clips: &[&'a Clip],
-    span: Option<(i64, i64)>,
-) -> Vec<MediaId> {
-    let mut families = HashSet::new();
-    let mut seen = HashSet::new();
-    for c in clips {
-        collect_clip_fonts(p, c, files, &mut families, &mut seen);
-    }
-    for st in p.subtitles(sheet_id).iter() {
-        collect_subtitle_track_fonts(st, span, &mut families);
-    }
-    let named = |m: &&Media| {
-        (m.font.as_ref()).is_some_and(|f| families.iter().any(|name| f.matches_family(name)))
-    };
-    let fonts = (p.media.iter().filter(|m| !m.removed))
-        .filter(named)
-        .map(|m| m.id);
-    let nested = p.compounds_held(clips.iter().copied());
-    let offline = (p.timelines.iter())
-        .filter(|t| nested.contains(&t.id))
-        .filter_map(|t| t.offline_ref.as_ref())
-        .chain(p.offline_ref())
-        .filter(|_| files == Files::Held)
-        .map(|r| r.media);
-    let mut listed = HashSet::new();
-    (p.files_for(files, clips.iter().copied()).into_iter())
-        .chain(fonts)
-        .chain(offline)
-        .filter(|id| listed.insert(*id))
-        .collect()
-}
-
-pub fn pool_of<'a>(
-    p: &'a Project,
-    sheet_id: &SheetId,
-    clips: &[&'a Clip],
-    span: Option<(i64, i64)>,
-) -> HashSet<MediaId> {
-    let mut pool: HashSet<MediaId> = files_of(p, sheet_id, Files::Held, clips, span)
-        .into_iter()
-        .collect();
-    let owners: Vec<MediaId> = (p.media.iter().filter(|m| pool.contains(&m.id)))
-        .filter_map(|m| m.matte.as_ref()?.of)
-        .collect();
-    pool.extend(owners);
-    pool
-}
-
-pub fn same_media<'a>(r: &MediaRef, among: &[&'a Media]) -> Option<&'a Media> {
-    let kind = || {
-        among
-            .iter()
-            .copied()
-            .filter(|m| m.subclip.is_none() && m.sequence.is_some() == r.sequence.is_some())
-    };
-    if let Some(m) = kind().find(|m| r.paths.contains(&m.path)) {
-        return Some(m);
-    }
-    let mut named = kind().filter(|m| m.path.file_name().is_some_and(|n| *n == *r.file_name));
-    match (named.next(), named.next()) {
-        (Some(m), None) => Some(m),
-        _ => None,
-    }
 }
 
 fn bundle_nested(
@@ -1441,19 +1257,6 @@ pub fn compound_kind(k: Played<'_>) -> String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ImportedTransition {
-    pub id: Option<TransitionId>,
-    pub sound: bool,
-    pub from: Option<usize>,
-    pub to: Option<usize>,
-    pub before: i64,
-    pub after: i64,
-    pub kind: TransitionKind,
-    pub name: String,
-    pub kept_otio: Option<Kept>,
-}
-
 fn track_head(otio: &Value, id: &str, kind: TrackKind, warnings: &mut Vec<String>) -> NamedTrack {
     let editor = &otio["metadata"][EDITOR];
     let enabled = otio["enabled"].as_bool().unwrap_or(true);
@@ -1498,22 +1301,6 @@ fn default_track_name(name: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.trim_start().bytes().all(|b| b.is_ascii_digit()))
     };
     name.is_empty() || ["Video", "Audio", "V", "A"].into_iter().any(numbered)
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Imported {
-    pub name: String,
-    pub fps: Rational,
-    pub start_tc: i64,
-    pub clips: Vec<ImportedClip>,
-    pub transitions: Vec<ImportedTransition>,
-    pub tracks: Vec<NamedTrack>,
-    pub markers: Vec<NewMarker>,
-    pub own: bool,
-    pub has_audio_tracks: bool,
-    pub project: Option<Project>,
-    pub strips: Strips<String>,
-    pub warnings: Vec<String>,
 }
 
 fn time(v: &Value) -> Option<(f64, f64)> {

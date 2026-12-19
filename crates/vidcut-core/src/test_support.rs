@@ -215,11 +215,487 @@ fn tree(dir: &Path, paths: &[PathBuf]) -> Folder {
     }
 }
 
-impl Sources for FakeEnv {
-    fn present(&self, m: &Media) -> bool {
+impl FakeEnv {
+    pub(crate) fn present(&self, m: &Media) -> bool {
         self.files.contains_key(&m.path) || self.sequences.contains_key(&m.path)
     }
 
+    pub(crate) fn read_file(&self, path: &Path) -> Result<Vec<u8>> {
+        std::fs::read(path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::not_found(format!("{}: {e}", path.display())),
+            _ => Error::usage(format!("{}: {e}", path.display())),
+        })
+    }
+
+    pub(crate) fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                Error::new(
+                    vidcut_base::error::ErrorCode::Export,
+                    format!("{}: {e}", parent.display()),
+                )
+            })?;
+        }
+        vidcut_system::temp::write(path, bytes).map_err(|e| {
+            Error::new(
+                vidcut_base::error::ErrorCode::Export,
+                format!("{}: {e}", path.display()),
+            )
+        })
+    }
+
+    pub(crate) fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    pub(crate) fn open_timeline(
+        &self,
+        path: &Path,
+        _unpack: Option<&Path>,
+        _write: bool,
+    ) -> Result<vidcut_project::imported::TimelineFile> {
+        if vidcut_project::lookup::timelines::is_otioz(path) {
+            return Err(Error::usage(format!(
+                "{}: .otioz bundles are read by the vidcut program",
+                path.display()
+            )));
+        }
+        vidcut_interop::read_timeline_file(path)
+    }
+
+    pub(crate) fn export_still_image(
+        &self,
+        _src_exr: &Path,
+        format: vidcut_project::model::StillFormat,
+        display_lut: Option<&Path>,
+        out: &Path,
+    ) -> Result<()> {
+        let tag = match display_lut {
+            Some(l) => format!("still:{}:lut={}", format.ext(), l.display()),
+            None => format!("still:{}", format.ext()),
+        };
+        self.write_file(out, tag.as_bytes())
+    }
+
+    pub(crate) fn import_still_image(
+        &self,
+        src_image: Option<&Path>,
+        output_lut: Option<&Path>,
+        _dest_dir: &Path,
+    ) -> Result<String> {
+        let mut seed = Vec::new();
+        if let Some(p) = src_image {
+            seed.extend_from_slice(&self.read_file(p)?);
+        } else {
+            seed.extend_from_slice(b"placeholder");
+        }
+        if let Some(l) = output_lut {
+            seed.extend_from_slice(l.to_string_lossy().as_bytes());
+        }
+        Ok(format!(
+            "{}.exr",
+            vidcut_project::fingerprint::digest(&seed)
+        ))
+    }
+
+    pub(crate) fn write_still_sidecar(
+        &self,
+        path: &Path,
+        sidecar: &vidcut_project::model::StillSidecar,
+    ) -> Result<()> {
+        vidcut_interop::still::write(path, sidecar)
+    }
+
+    pub(crate) fn read_still_sidecar(
+        &self,
+        path: &Path,
+        fps: vidcut_project::time::Rational,
+    ) -> Result<vidcut_project::model::StillSidecar> {
+        vidcut_interop::still::read(path, fps)
+    }
+
+    pub(crate) fn probe(&self, path: &Path) -> Result<ProbedMedia> {
+        if let Some(font) = self.fonts.get(path).cloned() {
+            return Ok(ProbedMedia {
+                path: path.to_path_buf(),
+                size: self.sizes.get(path).copied().unwrap_or(1024),
+                mtime_ns: 0,
+                info: MediaInfo {
+                    format: "ttf".into(),
+                    duration: 0.0,
+                    start_time: 0.0,
+                    video: None,
+                    audio: Vec::new(),
+                    timecode: None,
+                },
+                sequence: None,
+                fingerprint: self.fingerprints.get(path).cloned(),
+                subtitles: None,
+                font: Some(font),
+                tags: self.tags.get(path).cloned().unwrap_or_default(),
+            });
+        }
+        let info = self
+            .files
+            .get(path)
+            .cloned()
+            .ok_or_else(|| Error::media(format!("cannot open {}", path.display())))?;
+        Ok(ProbedMedia {
+            path: path.to_path_buf(),
+            size: self.sizes.get(path).copied().unwrap_or(1),
+            mtime_ns: 0,
+            info,
+            sequence: None,
+            fingerprint: self.fingerprints.get(path).cloned(),
+            subtitles: None,
+            font: None,
+            tags: self.tags.get(path).cloned().unwrap_or_default(),
+        })
+    }
+
+    pub(crate) fn probe_sequence(&self, path: &Path, rate: Rational) -> Result<ProbedMedia> {
+        let dir = path.parent().unwrap_or(Path::new(""));
+        let (first, (s, w, h)) = self
+            .sequences
+            .iter()
+            .find(|(_, (s, ..))| (0..s.count).any(|k| s.file(dir, k) == path))
+            .ok_or_else(|| Error::media(format!("{}: not a numbered image", path.display())))?;
+        let secs = rate.frames_to_secs(s.count as i64);
+        let mut info = media_info(secs, rate, false);
+        info.format = "image2".into();
+        let v = info.video.as_mut().expect("video");
+        (v.codec, v.width, v.height) = ("png".into(), *w, *h);
+        Ok(ProbedMedia {
+            path: first.clone(),
+            size: self.sizes.get(first).copied().unwrap_or(1),
+            mtime_ns: 0,
+            info,
+            sequence: Some(s.clone()),
+            fingerprint: self.fingerprints.get(first).cloned(),
+            subtitles: None,
+            font: None,
+            tags: self.tags.get(path).cloned().unwrap_or_default(),
+        })
+    }
+
+    pub(crate) fn still(
+        &self,
+        _p: &Project,
+        _spec: &vidcut_project::measure::PlanSpec,
+        _dry_run: bool,
+    ) -> Result<String> {
+        Ok("still.exr".into())
+    }
+
+    pub(crate) fn copy_still(&self, _from_dir: &Path, _to_dir: &Path, _name: &str) -> Result<()> {
+        Ok(())
+    }
+
+    pub(crate) fn find_files(
+        &self,
+        dirs: &[PathBuf],
+        names: &std::collections::HashSet<std::ffi::OsString>,
+    ) -> HashMap<std::ffi::OsString, Vec<PathBuf>> {
+        let mut found: HashMap<std::ffi::OsString, Vec<PathBuf>> = HashMap::new();
+        let mut paths: Vec<&PathBuf> = self.files.keys().chain(self.sequences.keys()).collect();
+        paths.sort();
+        for p in paths {
+            if let Some(name) = p.file_name().filter(|n| names.contains(*n))
+                && dirs.iter().any(|d| p.starts_with(d))
+            {
+                found
+                    .entry(name.to_os_string())
+                    .or_default()
+                    .push(p.clone());
+            }
+        }
+        found
+    }
+
+    pub(crate) fn read_folder(&self, dir: &Path) -> Result<Folder> {
+        let frames = self.sequences.iter().flat_map(|(first, (s, ..))| {
+            let at = first.parent().unwrap_or(Path::new("")).to_path_buf();
+            (0..s.count).map(move |k| s.file(&at, k))
+        });
+        let mut paths: Vec<PathBuf> = self
+            .files
+            .keys()
+            .cloned()
+            .chain(frames)
+            .chain(self.others.iter().cloned())
+            .filter(|p| p.starts_with(dir) && p != dir)
+            .collect();
+        paths.sort();
+        paths.dedup();
+        if paths.is_empty() {
+            return Err(Error::media(format!("{}: no such folder", dir.display())));
+        }
+        Ok(tree(dir, &paths))
+    }
+
+    pub(crate) fn fulfill(
+        &self,
+        need: crate::editor::Need,
+        known: &mut crate::editor::KnownValues,
+    ) -> Result<()> {
+        use crate::editor::Need;
+        match need {
+            Need::Probe { path, rate } => {
+                let res = match rate {
+                    Some(r) => self.probe_sequence(&path, r),
+                    None => self.probe(&path),
+                };
+                known.probes.push((path, rate, res));
+            }
+            Need::FindFiles { dirs, names } => {
+                let set = names.iter().cloned().collect();
+                let found = self.find_files(&dirs, &set);
+                known.found_files.push((dirs, names, found));
+            }
+            Need::ReadFolder { path } => {
+                let res = self.read_folder(&path);
+                known.folders.push((path, res));
+            }
+            Need::MediaDetails { media } => {
+                let key = crate::editor::present_key(&media);
+                known.media_details.push((
+                    key,
+                    Err(Error::usage("files are read by the vidcut program")),
+                ));
+            }
+            Need::ReadFile { path } => {
+                let res = self.read_file(&path);
+                known.files.push((path, res));
+            }
+            Need::Exists { path } => {
+                let ok = self.exists(&path);
+                known.exists.insert(path, ok);
+            }
+            Need::Present { media } => {
+                for m in media {
+                    let ok = self.present(&m);
+                    known.present.insert(crate::editor::present_key(&m), ok);
+                }
+            }
+            Need::OpenTimeline {
+                step,
+                path,
+                unpack,
+                write,
+            } => {
+                let res = self.open_timeline(&path, unpack.as_deref(), write);
+                known.timelines.push((step, path, unpack, write, res));
+            }
+            Need::ParseOtio {
+                text,
+                base,
+                as_compound_name,
+            } => {
+                let res = serde_json::from_str::<Value>(&text)
+                    .map_err(|e| Error::usage(format!("not an OTIO (JSON) file: {e}")))
+                    .and_then(|doc| {
+                        let doc = match &as_compound_name {
+                            Some(name) => vidcut_interop::otio::as_compound(&doc, name)?,
+                            None => doc,
+                        };
+                        vidcut_interop::otio::import(&doc, base.as_deref())
+                    });
+                known.parsed_otio.push((text, base, as_compound_name, res));
+            }
+            Need::ParseOtioHoldsProject { text } => {
+                let ok = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .is_some_and(|doc| vidcut_interop::otio::holds_project(&doc));
+                known.otio_holds_project.insert(text, ok);
+            }
+            Need::ParseCompoundStack {
+                kept,
+                video,
+                base,
+                fps,
+            } => {
+                let res = vidcut_interop::otio::stack_imported(&kept, video, base.as_deref(), fps);
+                known.compound_stacks.push((kept, video, base, fps, res));
+            }
+            Need::CompoundKind { kept } => {
+                let k = vidcut_project::model::Compound {
+                    id: serde_json::from_value(serde_json::json!("t1")).unwrap(),
+                    name: String::new(),
+                    bin: String::new(),
+                    removed: false,
+                    sequence_id: String::new(),
+                    frames: 0,
+                    sheet: vidcut_project::model::Sheet::new(
+                        Rational::new(25, 1).unwrap(),
+                        false,
+                        0,
+                        vidcut_project::model::Tracks::default(),
+                    ),
+                    kept_otio: Some(kept.clone()),
+                    kept: None,
+                    multicam: false,
+                    multicam_audio: vidcut_project::model::MulticamAudio::Source,
+                };
+                let s = vidcut_interop::otio::compound_kind(
+                    vidcut_project::model::Played::Compound(&k),
+                );
+                known.compound_kinds.insert(kept, s);
+            }
+            Need::ParseEditorTitle { kept, height } => {
+                let t = serde_json::from_str::<Value>(kept.as_str())
+                    .ok()
+                    .and_then(|v| vidcut_interop::otio::titles::from_editor(&v, height));
+                known.editor_titles.push((kept, height, t));
+            }
+            Need::ParseSubtitles { bytes, path } => {
+                let res = vidcut_interop::subtitles::parse(&bytes, &path);
+                known.parsed_subtitles.push((bytes, path, res));
+            }
+            Need::FormatSubtitles {
+                cues,
+                format,
+                writing,
+            } => {
+                let w = vidcut_interop::subtitles::write(
+                    &cues,
+                    format,
+                    &vidcut_interop::subtitles::Writing {
+                        language: writing.language.as_deref(),
+                        frame_rate: writing.frame_rate,
+                        positions: writing.positions,
+                        style: &writing.style,
+                        timeline_height: writing.timeline_height,
+                    },
+                );
+                let out = vidcut_project::imported::SubtitleWritten {
+                    text: w.text,
+                    warnings: w.warnings,
+                };
+                known.formatted_subtitles.push((cues, format, writing, out));
+            }
+            Need::ReadStillSidecar { path, fps } => {
+                let res = self.read_still_sidecar(&path, fps);
+                known.sidecars.push((path, fps, res));
+            }
+            Need::MarkerThumbs { sheet_id, rows, .. } => {
+                known.marker_thumbs.push((sheet_id, rows, Vec::new()));
+            }
+            Need::RenderStill {
+                step,
+                project,
+                spec,
+                dry_run,
+            } => {
+                let res = self.still(&project, &spec, dry_run);
+                known.rendered_stills.push((step, *spec, dry_run, res));
+            }
+            Need::ImportStillImage {
+                step,
+                image,
+                lut,
+                dest_dir,
+            } => {
+                let res = self.import_still_image(image.as_deref(), lut.as_deref(), &dest_dir);
+                known
+                    .imported_stills
+                    .push((step, image, lut, dest_dir, res));
+            }
+            Need::Transcribe { .. }
+            | Need::TranscribeFiles { .. }
+            | Need::HeardSpeech { .. }
+            | Need::VoiceSignatures { .. } => {
+                return Err(Error::usage("speech is transcribed by the vidcut program"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_file_effects(&self, effects: &crate::editor::EditEffects) -> Result<()> {
+        for c in &effects.copy_stills {
+            self.copy_still(&c.from_dir, &c.to_dir, &c.name)?;
+        }
+        for e in &effects.export_stills {
+            self.export_still_image(&e.src_exr, e.format, e.display_lut.as_deref(), &e.out)?;
+        }
+        for s in &effects.write_sidecars {
+            self.write_still_sidecar(&s.path, &s.sidecar)?;
+        }
+        for w in &effects.file_writes {
+            self.write_file(&w.path, &w.bytes)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_with_env(
+        &self,
+        ed: &mut Editor,
+        envelope: Envelope,
+        playhead: Option<i64>,
+    ) -> Result<Response> {
+        use vidcut_commands::{ProjectCommand, Request};
+        if matches!(
+            &envelope.request,
+            Request::Project(
+                ProjectCommand::HistoryUndo(_)
+                    | ProjectCommand::HistoryRedo(_)
+                    | ProjectCommand::HistoryGo { .. }
+                    | ProjectCommand::HistoryMark { .. }
+                    | ProjectCommand::HistoryUnmark { .. }
+                    | ProjectCommand::HistoryRestore { .. }
+                    | ProjectCommand::HistoryGet { .. }
+            ) | Request::Export(vidcut_commands::ExportCommand::RenderEnded { .. })
+        ) {
+            return ed.apply(envelope, &self.settings(), self, playhead);
+        }
+        let settings = self.settings();
+        let mut known = crate::editor::KnownValues::default();
+        loop {
+            match ed.calculate(envelope.clone(), 0, &settings, &known, self, playhead)? {
+                crate::editor::EditOutcome::Need(need) => self.fulfill(need, &mut known)?,
+                crate::editor::EditOutcome::Done(out) => {
+                    if !out.dry_run {
+                        self.apply_file_effects(&out.effects)?;
+                    }
+                    return ed.commit(*out, self);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn open_otio_env(
+        &self,
+        doc: &Value,
+        base: Option<&Path>,
+    ) -> Result<Option<(Project, Vec<String>)>> {
+        let text = serde_json::to_string(doc).map_err(|e| Error::usage(e.to_string()))?;
+        let settings = self.settings();
+        let mut known = crate::editor::KnownValues::default();
+        let mut used = Vec::new();
+        let mut file_writes = Vec::new();
+        let mut copy_stills = Vec::new();
+        let mut export_stills = Vec::new();
+        let mut write_sidecars = Vec::new();
+        loop {
+            let calc = crate::editor::CalcCtx {
+                settings: &settings,
+                known: &known,
+                used: &mut used,
+                file_writes: &mut file_writes,
+                copy_stills: &mut copy_stills,
+                export_stills: &mut export_stills,
+                write_sidecars: &mut write_sidecars,
+                step: 0,
+            };
+            match crate::editor::open_otio_calc(&text, base, &calc) {
+                Ok(v) => return Ok(v),
+                Err(crate::editor::Missing::Err(e)) => return Err(e),
+                Err(crate::editor::Missing::Need(need)) => self.fulfill(*need, &mut known)?,
+            }
+        }
+    }
+}
+
+impl Sources for FakeEnv {
     fn audio_levels(&self, media: &Media, _stream: u32) -> Result<Arc<AudioLevels>> {
         Ok(Arc::new(
             self.levels
@@ -246,57 +722,6 @@ impl Sources for FakeEnv {
         _download: bool,
     ) -> Result<Arc<vidcut_project::analysis::Detections>> {
         Ok(self.subjects.get(&media.path).cloned().unwrap_or_default())
-    }
-
-    fn export_still_image(
-        &self,
-        _src_exr: &Path,
-        format: vidcut_project::model::StillFormat,
-        display_lut: Option<&Path>,
-        out: &Path,
-    ) -> Result<()> {
-        let tag = match display_lut {
-            Some(l) => format!("still:{}:lut={}", format.ext(), l.display()),
-            None => format!("still:{}", format.ext()),
-        };
-        self.write_file(out, tag.as_bytes())
-    }
-
-    fn import_still_image(
-        &self,
-        src_image: Option<&Path>,
-        output_lut: Option<&Path>,
-        _dest_dir: &Path,
-    ) -> Result<String> {
-        let mut seed = Vec::new();
-        if let Some(p) = src_image {
-            seed.extend_from_slice(&self.read_file(p)?);
-        } else {
-            seed.extend_from_slice(b"placeholder");
-        }
-        if let Some(l) = output_lut {
-            seed.extend_from_slice(l.to_string_lossy().as_bytes());
-        }
-        Ok(format!(
-            "{}.exr",
-            vidcut_project::fingerprint::digest(&seed)
-        ))
-    }
-
-    fn write_still_sidecar(
-        &self,
-        path: &Path,
-        sidecar: &vidcut_project::model::StillSidecar,
-    ) -> Result<()> {
-        vidcut_interop::still::write(path, sidecar)
-    }
-
-    fn read_still_sidecar(
-        &self,
-        path: &Path,
-        fps: vidcut_project::time::Rational,
-    ) -> Result<vidcut_project::model::StillSidecar> {
-        vidcut_interop::still::read(path, fps)
     }
 }
 
@@ -340,70 +765,6 @@ impl Env for FakeEnv {
         Ok((saved, created, PathBuf::from("voices.json")))
     }
 
-    fn probe(&self, path: &Path) -> Result<ProbedMedia> {
-        if let Some(font) = self.fonts.get(path).cloned() {
-            return Ok(ProbedMedia {
-                path: path.to_path_buf(),
-                size: self.sizes.get(path).copied().unwrap_or(1024),
-                mtime_ns: 0,
-                info: MediaInfo {
-                    format: "ttf".into(),
-                    duration: 0.0,
-                    start_time: 0.0,
-                    video: None,
-                    audio: Vec::new(),
-                    timecode: None,
-                },
-                sequence: None,
-                fingerprint: self.fingerprints.get(path).cloned(),
-                subtitles: None,
-                font: Some(font),
-                tags: self.tags.get(path).cloned().unwrap_or_default(),
-            });
-        }
-        let info = self
-            .files
-            .get(path)
-            .cloned()
-            .ok_or_else(|| Error::media(format!("cannot open {}", path.display())))?;
-        Ok(ProbedMedia {
-            path: path.to_path_buf(),
-            size: self.sizes.get(path).copied().unwrap_or(1),
-            mtime_ns: 0,
-            info,
-            sequence: None,
-            fingerprint: self.fingerprints.get(path).cloned(),
-            subtitles: None,
-            font: None,
-            tags: self.tags.get(path).cloned().unwrap_or_default(),
-        })
-    }
-
-    fn probe_sequence(&self, path: &Path, rate: Rational) -> Result<ProbedMedia> {
-        let dir = path.parent().unwrap_or(Path::new(""));
-        let (first, (s, w, h)) = self
-            .sequences
-            .iter()
-            .find(|(_, (s, ..))| (0..s.count).any(|k| s.file(dir, k) == path))
-            .ok_or_else(|| Error::media(format!("{}: not a numbered image", path.display())))?;
-        let secs = rate.frames_to_secs(s.count as i64);
-        let mut info = media_info(secs, rate, false);
-        info.format = "image2".into();
-        let v = info.video.as_mut().expect("video");
-        (v.codec, v.width, v.height) = ("png".into(), *w, *h);
-        Ok(ProbedMedia {
-            path: first.clone(),
-            size: self.sizes.get(first).copied().unwrap_or(1),
-            mtime_ns: 0,
-            info,
-            sequence: Some(s.clone()),
-            fingerprint: self.fingerprints.get(first).cloned(),
-            subtitles: None,
-            font: None,
-            tags: self.tags.get(path).cloned().unwrap_or_default(),
-        })
-    }
-
     fn picture_stats(&self, media: &Media) -> Result<Arc<PictureStats>> {
         let fps = media.info.video.as_ref().map_or(25.0, |v| v.fps.as_f64());
         Ok(Arc::new(
@@ -435,15 +796,6 @@ impl Env for FakeEnv {
             .unwrap_or(0.0))
     }
 
-    fn still(
-        &self,
-        _p: &Project,
-        _spec: &vidcut_project::measure::PlanSpec,
-        _dry_run: bool,
-    ) -> Result<String> {
-        Ok("still.exr".into())
-    }
-
     fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
         Ok(self
             .powergrades
@@ -461,10 +813,6 @@ impl Env for FakeEnv {
         Ok(None)
     }
 
-    fn copy_still(&self, _from_dir: &Path, _to_dir: &Path, _name: &str) -> Result<()> {
-        Ok(())
-    }
-
     fn ducking_graph(
         &self,
         p: &Project,
@@ -473,7 +821,9 @@ impl Env for FakeEnv {
         d: &vidcut_project::model::Duck,
         range: (i64, i64),
     ) -> Result<vidcut_project::duck::Graph> {
-        vidcut_plan::render::spec::ducking_graph_with(p, sheet_id, target, d, range, self)
+        vidcut_plan::render::spec::ducking_graph_with(p, sheet_id, target, d, range, self, &|m| {
+            self.present(m)
+        })
     }
 
     fn measure_ducking(
@@ -484,7 +834,15 @@ impl Env for FakeEnv {
         d: &vidcut_project::model::Duck,
         download: bool,
     ) -> Result<()> {
-        vidcut_plan::render::spec::measure_ducking_with(p, sheet_id, target, d, self, download)
+        vidcut_plan::render::spec::measure_ducking_with(
+            p,
+            sheet_id,
+            target,
+            d,
+            self,
+            &|m| self.present(m),
+            download,
+        )
     }
 
     fn heard_speech(
@@ -589,48 +947,6 @@ impl Env for FakeEnv {
         })
     }
 
-    fn find_files(
-        &self,
-        dirs: &[PathBuf],
-        names: &std::collections::HashSet<std::ffi::OsString>,
-    ) -> HashMap<std::ffi::OsString, Vec<PathBuf>> {
-        let mut found: HashMap<std::ffi::OsString, Vec<PathBuf>> = HashMap::new();
-        let mut paths: Vec<&PathBuf> = self.files.keys().chain(self.sequences.keys()).collect();
-        paths.sort();
-        for p in paths {
-            if let Some(name) = p.file_name().filter(|n| names.contains(*n))
-                && dirs.iter().any(|d| p.starts_with(d))
-            {
-                found
-                    .entry(name.to_os_string())
-                    .or_default()
-                    .push(p.clone());
-            }
-        }
-        found
-    }
-
-    fn read_folder(&self, dir: &Path) -> Result<Folder> {
-        let frames = self.sequences.iter().flat_map(|(first, (s, ..))| {
-            let at = first.parent().unwrap_or(Path::new("")).to_path_buf();
-            (0..s.count).map(move |k| s.file(&at, k))
-        });
-        let mut paths: Vec<PathBuf> = self
-            .files
-            .keys()
-            .cloned()
-            .chain(frames)
-            .chain(self.others.iter().cloned())
-            .filter(|p| p.starts_with(dir) && p != dir)
-            .collect();
-        paths.sort();
-        paths.dedup();
-        if paths.is_empty() {
-            return Err(Error::media(format!("{}: no such folder", dir.display())));
-        }
-        Ok(tree(dir, &paths))
-    }
-
     fn proxy_present(&self, path: &Path) -> bool {
         !self.lost_proxies.contains(path)
     }
@@ -700,8 +1016,8 @@ impl Fixture {
 
     fn try_req(&mut self, req: Value) -> Result<TestResponse> {
         let env = Envelope::from_json(req)?;
-        self.editor
-            .apply(env, &self.env.settings(), &self.env, None)
+        self.env
+            .apply_with_env(&mut self.editor, env, None)
             .map(TestResponse::from)
     }
 

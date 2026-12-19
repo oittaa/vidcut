@@ -1364,27 +1364,7 @@ pub(super) fn read(reference: &Value, height: u32, origin: i64) -> Option<Title>
     lookup::titles::checked(&t).ok()
 }
 
-pub fn with_keys_of(mut t: Title, read: &Title) -> Title {
-    take_keys(&mut t, read);
-    t.keys.clone_from(&read.keys);
-    if read.upper.is_some() {
-        t.part_lines();
-        t.swap_lines();
-        take_keys(&mut t, &read.upper_view());
-        t.swap_lines();
-    }
-    t
-}
-
-fn take_keys(t: &mut Title, read: &Title) {
-    let dy = t.place()[1] - read.place()[1];
-    t.position_keys.clone_from(&read.position_keys);
-    t.position_y = read.position_y.iter().map(|y| down(y + dy)).collect();
-    t.position_handles.clone_from(&read.position_handles);
-    t.zoom_keys.clone_from(&read.zoom_keys);
-    t.zoom_y.clone_from(&read.zoom_y);
-    t.rotation_keys.clone_from(&read.rotation_keys);
-}
+pub use vidcut_project::imported::title_with_keys_of as with_keys_of;
 
 pub fn from_editor(reference: &Value, height: u32) -> Option<Title> {
     let (kind, align) = kind_named(reference["generator_kind"].as_str()?)?;

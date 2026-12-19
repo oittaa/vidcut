@@ -16,7 +16,6 @@ use vidcut_project::model::{
     StillSidecar, StillSource, TimelineId,
 };
 use vidcut_project::renumber::Moved;
-use vidcut_project::sources::Sources;
 
 use super::grade;
 use vidcut_project::lookup;
@@ -886,13 +885,33 @@ pub struct StillExportParams<'a> {
     pub powergrades_dir: &'a Path,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExportStillImage {
+    pub src_exr: PathBuf,
+    pub format: StillFormat,
+    pub display_lut: Option<PathBuf>,
+    pub out: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WriteStillSidecar {
+    pub path: PathBuf,
+    pub sidecar: StillSidecar,
+}
+
+#[derive(Debug, Default)]
+pub struct ExportedStills {
+    pub answers: Vec<GalleryExportedAnswer>,
+    pub images: Vec<ExportStillImage>,
+    pub sidecars: Vec<WriteStillSidecar>,
+}
+
 pub fn export_stills(
     p: &Project,
     pg: &PowerGrades,
-    env: &dyn Sources,
     params: StillExportParams<'_>,
     dry_run: bool,
-) -> Result<Vec<GalleryExportedAnswer>> {
+) -> Result<ExportedStills> {
     let targets: Vec<(&Still, bool, String)> = if !params.stills.is_empty() {
         let mut out = Vec::with_capacity(params.stills.len());
         for id in params.stills {
@@ -938,7 +957,10 @@ pub fn export_stills(
         false => params.path,
     };
     let mut used_stems: HashSet<String> = HashSet::new();
-    let mut exported = Vec::with_capacity(targets.len());
+    let mut out = ExportedStills {
+        answers: Vec::with_capacity(targets.len()),
+        ..ExportedStills::default()
+    };
     for (s, is_pg, number) in targets {
         let base_stem = if single_file {
             params
@@ -973,55 +995,53 @@ pub fn export_stills(
             if let Some(img) = &image_path {
                 let src_dir = if is_pg { &pg_dir } else { &still_dir };
                 let src_exr = src_dir.join(&s.picture);
-                env.export_still_image(&src_exr, format, display_lut, img)?;
+                out.images.push(ExportStillImage {
+                    src_exr,
+                    format,
+                    display_lut: display_lut.map(Path::to_path_buf),
+                    out: img.clone(),
+                });
             }
-            env.write_still_sidecar(&drx_path, &sidecar)?;
+            out.sidecars.push(WriteStillSidecar {
+                path: drx_path.clone(),
+                sidecar,
+            });
         }
-        exported.push(GalleryExportedAnswer {
+        out.answers.push(GalleryExportedAnswer {
             still: s.id,
             image: image_path,
             drx: drx_path,
         });
     }
-    Ok(exported)
+    Ok(out)
 }
 
-struct ImportGroup {
-    stem: String,
-    dir: PathBuf,
-    image: Option<PathBuf>,
-    drx: Option<PathBuf>,
+pub struct PlannedImportGroup {
+    pub stem: String,
+    pub dir: PathBuf,
+    pub image: Option<PathBuf>,
+    pub drx: Option<PathBuf>,
 }
 
-fn find_sibling_image(env: &dyn Sources, dir: &Path, stem: &str) -> Option<PathBuf> {
+pub fn sibling_image_candidates(dir: &Path, stem: &str) -> Vec<PathBuf> {
+    let mut out = Vec::with_capacity(StillFormat::IMAGE_EXTENSIONS.len() * 2);
     for ext in StillFormat::IMAGE_EXTENSIONS {
-        let cand = dir.join(format!("{stem}.{ext}"));
-        if env.exists(&cand) {
-            return Some(cand);
-        }
-        let upper = dir.join(format!("{stem}.{}", ext.to_ascii_uppercase()));
-        if env.exists(&upper) {
-            return Some(upper);
-        }
+        out.push(dir.join(format!("{stem}.{ext}")));
+        out.push(dir.join(format!("{stem}.{}", ext.to_ascii_uppercase())));
     }
-    None
+    out
 }
 
-fn find_sibling_lut(env: &dyn Sources, dir: &Path, stem: &str) -> Option<PathBuf> {
+pub fn sibling_lut_candidates(dir: &Path, stem: &str) -> Vec<PathBuf> {
+    let mut out = Vec::with_capacity(vidcut_project::cube::EXTENSIONS.len() * 2);
     for ext in vidcut_project::cube::EXTENSIONS {
-        let cand = dir.join(format!("{stem}.{ext}"));
-        if env.exists(&cand) {
-            return Some(cand);
-        }
-        let upper = dir.join(format!("{stem}.{}", ext.to_ascii_uppercase()));
-        if env.exists(&upper) {
-            return Some(upper);
-        }
+        out.push(dir.join(format!("{stem}.{ext}")));
+        out.push(dir.join(format!("{stem}.{}", ext.to_ascii_uppercase())));
     }
-    None
+    out
 }
 
-fn validate_sidecar(sc: &mut StillSidecar, path: &Path) -> Result<()> {
+pub fn validate_sidecar(sc: &mut StillSidecar, path: &Path) -> Result<()> {
     let g = sc.grab.raw_mut();
     g.unshare();
     if g.layers == 0 {
@@ -1065,41 +1085,17 @@ fn validate_sidecar(sc: &mut StillSidecar, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub struct StillImportParams<'a> {
-    pub paths: &'a [PathBuf],
-    pub album: Option<AlbumId>,
-    pub with_output_lut: bool,
-    pub output_lut: Option<&'a Path>,
-    pub dest_dir: &'a Path,
-}
-
-pub fn import_stills(
-    p: &mut Project,
-    pg: &mut PowerGrades,
-    env: &dyn Sources,
-    params: StillImportParams<'_>,
-    dry_run: bool,
-) -> Result<Vec<StillId>> {
-    let StillImportParams {
-        paths,
-        album,
-        with_output_lut,
-        output_lut,
-        dest_dir,
-    } = params;
+pub fn plan_import_stills(
+    p: &Project,
+    pg: &PowerGrades,
+    paths: &[PathBuf],
+    album: Option<AlbumId>,
+) -> Result<(AlbumId, bool, Vec<PlannedImportGroup>)> {
     if paths.is_empty() {
         return Err(Error::usage("give at least one file to import"));
     }
     let (album_id, is_pg) = album_of(p, pg, album)?;
-    if let Some(lut) = output_lut
-        && !env.exists(lut)
-    {
-        return Err(Error::not_found(format!(
-            "output LUT not found: {}",
-            lut.display()
-        )));
-    }
-    let mut groups: Vec<ImportGroup> = Vec::new();
+    let mut groups: Vec<PlannedImportGroup> = Vec::new();
     let mut index: HashMap<(PathBuf, String), usize> = HashMap::new();
     for path in paths {
         let Some(fmt) = StillFormat::from_path(path) else {
@@ -1108,9 +1104,6 @@ pub fn import_stills(
                 path.display()
             )));
         };
-        if !env.exists(path) {
-            return Err(Error::not_found(format!("{}: not found", path.display())));
-        }
         let dir = path
             .parent()
             .map(Path::to_path_buf)
@@ -1126,7 +1119,7 @@ pub fn import_stills(
             None => {
                 let i = groups.len();
                 index.insert(key, i);
-                groups.push(ImportGroup {
+                groups.push(PlannedImportGroup {
                     stem,
                     dir,
                     image: None,
@@ -1141,35 +1134,19 @@ pub fn import_stills(
             groups[slot].image = Some(path.clone());
         }
     }
+    Ok((album_id, is_pg, groups))
+}
+
+pub fn finish_import_stills(
+    p: &mut Project,
+    pg: &mut PowerGrades,
+    album_id: AlbumId,
+    is_pg: bool,
+    prepared: Vec<(String, String, Option<StillSidecar>)>,
+) -> Vec<StillId> {
     let timeline = p.place_timeline();
-    let mut prepared = Vec::with_capacity(groups.len());
-    for g in groups {
-        let drx = g.drx.or_else(|| {
-            let sib = g.dir.join(format!("{}.drx", g.stem));
-            env.exists(&sib).then_some(sib)
-        });
-        let image = g.image.or_else(|| find_sibling_image(env, &g.dir, &g.stem));
-        let sidecar = match &drx {
-            Some(path) => {
-                let mut sc = env.read_still_sidecar(path, p.fps())?;
-                validate_sidecar(&mut sc, path)?;
-                Some(sc)
-            }
-            None => None,
-        };
-        let lut = output_lut.map(Path::to_path_buf).or_else(|| {
-            with_output_lut
-                .then(|| find_sibling_lut(env, &g.dir, &g.stem))
-                .flatten()
-        });
-        prepared.push((g.stem, image, lut, sidecar));
-    }
     let mut ids = Vec::with_capacity(prepared.len());
-    for (stem, image, lut, sidecar) in prepared {
-        let picture = match dry_run {
-            true => "dry-run.exr".to_string(),
-            false => env.import_still_image(image.as_deref(), lut.as_deref(), dest_dir)?,
-        };
+    for (stem, picture, sidecar) in prepared {
         let id = match is_pg {
             true => pg.alloc_still_id(),
             false => p.alloc_still_id(),
@@ -1197,7 +1174,7 @@ pub fn import_stills(
         }
         ids.push(id);
     }
-    Ok(ids)
+    ids
 }
 
 #[cfg(test)]

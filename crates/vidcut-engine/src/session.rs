@@ -566,7 +566,8 @@ pub(crate) fn run_with(
                 *ripple,
             )?;
             let settings = env.settings_for(&next.request);
-            let mut resp = store.transact(|editor| editor.apply(next, &settings, &env, None))?;
+            let mut resp = store
+                .transact(|editor| crate::env::apply_sync(editor, next, &settings, &env, None))?;
             resp.result = vidcut_commands::Answer::Project(
                 vidcut_commands::ProjectAnswer::RegistersPaste(meta),
             );
@@ -873,7 +874,9 @@ pub(crate) fn run_with(
             } else {
                 crate::queue::refuse_existing(&files)?;
                 let settings = env.settings_for(&envelope.request);
-                store.transact(|editor| editor.apply(envelope, &settings, &env, None))?
+                store.transact(|editor| {
+                    crate::env::apply_sync(editor, envelope, &settings, &env, None)
+                })?
             }
         }
         Request::Project(ProjectCommand::Probe { .. }) => {
@@ -883,7 +886,7 @@ pub(crate) fn run_with(
             );
             let env = AvEnv::new();
             let settings = env.settings_for(&envelope.request);
-            editor.apply(envelope, &settings, &env, None)?
+            crate::env::apply_sync(&mut editor, envelope, &settings, &env, None)?
         }
         _ => {
             let store = open()?;
@@ -948,11 +951,17 @@ pub(crate) fn run_with(
                 }
                 let settings = env.settings_for(&envelope.request);
                 if envelope.request.is_mutation() {
-                    store.transact(|editor| editor.apply(envelope, &settings, &env, None))?
+                    store.transact(|editor| {
+                        crate::env::apply_sync(editor, envelope, &settings, &env, None)
+                    })?
                 } else {
-                    store
-                        .load_project()?
-                        .apply(envelope, &settings, &env, None)?
+                    crate::env::apply_sync(
+                        &mut store.load_project()?,
+                        envelope,
+                        &settings,
+                        &env,
+                        None,
+                    )?
                 }
             }
         }
@@ -1020,7 +1029,7 @@ fn render_queue(
         rev = store
             .transact(|editor| {
                 let settings = env.settings_for(&ended.request);
-                editor.apply(ended, &settings, &env, None)
+                crate::env::apply_sync(editor, ended, &settings, &env, None)
             })?
             .rev;
         rendered.push(RenderedJob {
@@ -1083,7 +1092,9 @@ fn tracked_first(
     };
     let env = AvEnv::for_project(store.path());
     let settings = env.settings_for(&first);
-    let r = store.transact(|editor| editor.apply(Envelope::new(first), &settings, &env, None))?;
+    let r = store.transact(|editor| {
+        crate::env::apply_sync(editor, Envelope::new(first), &settings, &env, None)
+    })?;
     Ok(masks_note(&r.result))
 }
 
@@ -1183,6 +1194,9 @@ fn run_calc(
     let base_rev = editor.project().rev;
     loop {
         match editor.calculate(envelope.clone(), now_ms, &settings, &known, env, None)? {
+            vidcut_core::editor::EditOutcome::Need(need) if !need.is_async() => {
+                crate::env::fetch_sync_need(need, env, &mut known)?;
+            }
             vidcut_core::editor::EditOutcome::Need(need) => {
                 if !fetched_steps.insert(need.key()) {
                     return Err(Error::conflict(need.conflict_message()));
@@ -1195,37 +1209,77 @@ fn run_calc(
                 if !envelope.request.is_mutation() || !out.commits() {
                     if !envelope.dry_run {
                         env.persist_file_transcripts(&out.effects.used_transcripts, &known)?;
+                        crate::env::apply_file_effects(env, &out.effects)?;
                     }
                     return Ok(out.response);
                 }
                 return store.transact(|fresh| {
-                    let (mut resp, used) = if fresh.project().rev == base_rev {
-                        let used = std::mem::take(&mut out.effects.used_transcripts);
-                        (fresh.commit(*out, env)?, used)
+                    let (mut resp, used, file_effects) = if fresh.project().rev == base_rev {
+                        let effects = std::mem::take(&mut out.effects);
+                        out.effects.pg = effects.pg;
+                        let file_effects = vidcut_core::editor::EditEffects {
+                            used_transcripts: Vec::new(),
+                            pg: None,
+                            file_writes: effects.file_writes,
+                            copy_stills: effects.copy_stills,
+                            export_stills: effects.export_stills,
+                            write_sidecars: effects.write_sidecars,
+                        };
+                        (
+                            fresh.commit(*out, env)?,
+                            effects.used_transcripts,
+                            file_effects,
+                        )
                     } else {
-                        match fresh.calculate(
-                            envelope.clone(),
-                            now_ms,
-                            &settings,
-                            &known,
-                            env,
-                            None,
-                        )? {
-                            vidcut_core::editor::EditOutcome::Need(need) => {
-                                return Err(Error::conflict(need.conflict_message()));
-                            }
-                            vidcut_core::editor::EditOutcome::Done(mut again) => {
-                                crate::env::verify_transcripts(&again.effects.used_transcripts)?;
-                                let used = std::mem::take(&mut again.effects.used_transcripts);
-                                (fresh.commit(*again, env)?, used)
+                        loop {
+                            match fresh.calculate(
+                                envelope.clone(),
+                                now_ms,
+                                &settings,
+                                &known,
+                                env,
+                                None,
+                            )? {
+                                vidcut_core::editor::EditOutcome::Need(need)
+                                    if !need.is_async() =>
+                                {
+                                    crate::env::fetch_sync_need(need, env, &mut known)?;
+                                }
+                                vidcut_core::editor::EditOutcome::Need(need) => {
+                                    return Err(Error::conflict(need.conflict_message()));
+                                }
+                                vidcut_core::editor::EditOutcome::Done(mut again) => {
+                                    crate::env::verify_transcripts(
+                                        &again.effects.used_transcripts,
+                                    )?;
+                                    let effects = std::mem::take(&mut again.effects);
+                                    again.effects.pg = effects.pg;
+                                    let file_effects = vidcut_core::editor::EditEffects {
+                                        used_transcripts: Vec::new(),
+                                        pg: None,
+                                        file_writes: effects.file_writes,
+                                        copy_stills: effects.copy_stills,
+                                        export_stills: effects.export_stills,
+                                        write_sidecars: effects.write_sidecars,
+                                    };
+                                    break (
+                                        fresh.commit(*again, env)?,
+                                        effects.used_transcripts,
+                                        file_effects,
+                                    );
+                                }
                             }
                         }
                     };
-                    if !envelope.dry_run
-                        && let Err(e) = env.persist_file_transcripts(&used, &known)
-                    {
-                        resp.warnings
-                            .push(format!("transcript cache not saved: {}", e.message));
+                    if !envelope.dry_run {
+                        if let Err(e) = env.persist_file_transcripts(&used, &known) {
+                            resp.warnings
+                                .push(format!("transcript cache not saved: {}", e.message));
+                        }
+                        if let Err(e) = crate::env::apply_file_effects(env, &file_effects) {
+                            resp.warnings
+                                .push(format!("file output not saved: {}", e.message));
+                        }
                     }
                     Ok(resp)
                 });
@@ -1461,7 +1515,8 @@ pub(crate) fn render(
             }
             let env = AvEnv::for_project(path);
             let settings = env.settings_for(&envelope.request);
-            Editor::new(project.clone(), Default::default()).apply(
+            crate::env::apply_sync(
+                &mut Editor::new(project.clone(), Default::default()),
                 envelope.clone(),
                 &settings,
                 &env,
@@ -1645,7 +1700,7 @@ impl Ready {
         ) {
             let mut editor = Editor::new(p, Default::default());
             let settings = env.settings_for(&first);
-            editor.apply(Envelope::new(first), &settings, &env, None)?;
+            crate::env::apply_sync(&mut editor, Envelope::new(first), &settings, &env, None)?;
             p = editor.project().clone();
         }
         vidcut_core::editor::masks_refreshed(&mut p, sheet_id);
@@ -1786,7 +1841,7 @@ pub(crate) fn create_from_otio(
         return Err(Error::invalid(format!("{} already exists", path.display())));
     }
     let env = AvEnv::for_project(path);
-    let (project, warnings) = vidcut_core::editor::project_from_otio(
+    let (project, warnings) = crate::env::project_from_otio_sync(
         from,
         format,
         !dry_run,
