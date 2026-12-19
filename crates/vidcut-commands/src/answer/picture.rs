@@ -245,9 +245,24 @@ pub struct PictureGetAnswer {
     pub scaling: Option<ClipScaling>,
     pub resize_filter: Option<ClipResizeFilter>,
     pub stabilization: StabilizationShown,
-    pub input_sizing: Value,
+    pub input_sizing: InputSizingShown,
     pub follow: Option<PathFollow>,
     pub effects: Vec<EffectShown>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InputSizingShown {
+    pub pan: f64,
+    pub tilt: f64,
+    pub zoom: f64,
+    pub rotate: f64,
+    pub width: f64,
+    pub height: f64,
+    pub pitch: f64,
+    pub yaw: f64,
+    pub flip_horizontal: bool,
+    pub flip_vertical: bool,
+    pub keys: Vec<vidcut_project::model::SizingKey>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

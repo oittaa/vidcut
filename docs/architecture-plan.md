@@ -275,7 +275,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 10 | The window sends commands without JSON | yes | done |
 | 11 | One interop edge | no | done |
 | 12 | Typed transitions, and closed data from other editors | yes | done |
-| 13 | Each command has one home and a typed answer | yes | open |
+| 13 | Each command has one home and a typed answer | yes | done |
 | 14 | An edit is only a calculation | no | open |
 | | **Saving** | | |
 | 15 | One interface for the project file | no | open |
@@ -569,20 +569,20 @@ Today one command is spread over several very long functions. One does the edit,
 
 There are 507 commands in ten areas. The large ones are color 93, edit 76, window 63, picture 58, project 51 and timeline 50. The small ones are media 46, sound 37, export 19 and subtitles 14.
 
-- [ ] The answer of each command is a type beside its command.
-- [ ] Commands answered by the engine itself get typed answers too. Their code stays in the engine.
-- [ ] Typed answers carry `TrackId` and `SubtitleTrackId` instead of `"V1"`, `"A2"` or `"S1"` text. This includes `Span.track` saved with undo history, so the project file changes.
-- [ ] `TrackNames` sits beside the answer. It maps those track ids to their current names.
-- [ ] JSON for `--json` and MCP writes track names like `"V1"` and `"S1"`. It matches the JSON output from before.
-- [ ] JSON over the link to a running vidcut keeps track ids and sends `TrackNames` beside the answer. The command line reads both back as typed data.
-- [ ] Command-line printing formats track ids with `TrackNames`.
-- [ ] Each command that edits or reads the project has one function of its own in the editor, in the file of its area.
-- [ ] The undo label is made from the command, not from its JSON, and is in the same file.
-- [ ] The function that picks a command does nothing else.
-- [ ] The text that the command line prints is made from the answer's type, with one file for each area.
-- [ ] These are plain data too: playhead, placed clips, bin, copied items, warnings, LUTs, presets, dynamics presets, queues and progress reports.
-- [ ] The clipboard holds the copied clips themselves.
-- [ ] Until the last of these PRs, an answer is either typed or still JSON. The last PR removes that.
+- [x] The answer of each command is a type beside its command.
+- [x] Commands answered by the engine itself get typed answers too. Their code stays in the engine.
+- [x] Typed answers carry `TrackId` and `SubtitleTrackId` instead of `"V1"`, `"A2"` or `"S1"` text. This includes `Span.track` saved with undo history, so the project file changes.
+- [x] `TrackNames` sits beside the answer. It maps those track ids to their current names.
+- [x] JSON for `--json` and MCP writes track names like `"V1"` and `"S1"`. It matches the JSON output from before.
+- [x] JSON over the link to a running vidcut keeps track ids and sends `TrackNames` beside the answer. The command line reads both back as typed data.
+- [x] Command-line printing formats track ids with `TrackNames`.
+- [x] Each command that edits or reads the project has one function of its own in the editor, in the file of its area.
+- [x] The undo label is made from the command, not from its JSON, and is in the same file.
+- [x] The function that picks a command does nothing else.
+- [x] The text that the command line prints is made from the answer's type, with one file for each area.
+- [x] These are plain data too: playhead, placed clips, bin, copied items, warnings, LUTs, presets, dynamics presets, queues and progress reports.
+- [x] The clipboard holds the copied clips themselves.
+- [x] Until the last of these PRs, an answer is either typed or still JSON. The last PR removes that.
 
 The step runs as eleven PRs in this order:
 
@@ -603,6 +603,14 @@ Checked by:
 - After the last of these PRs, `check.sh` fails if `Response.result` is a `serde_json::Value`.
 - `serde_json` is banned in the bridge crate.
 - That the functions are in the right file is checked by reading.
+
+A few answer fields still carry `serde_json::Value` for open-ended JSON shapes. Step 28 removes them when JSON leaves the core:
+
+- `PlannedOutput.plan`: the full render plan JSON for `export.plan`.
+- `JobReport.params` and `JobReport.result`: the job's command parameters and reply JSON.
+- `GeneratorListRow.generator` and `PlacedClip.generator`: generator parameter objects.
+- `EffectShown.values`: per-effect parameter maps.
+- `ProjectAnswer::Get` and `ProjectAnswer::Schema`: raw project and JSON Schema documents.
 
 ## Step 14: An edit is only a calculation
 

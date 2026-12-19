@@ -5,14 +5,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Serialize;
 use vidcut_base::{Error, ErrorCode, Result};
-use vidcut_commands::{Envelope, Response};
+use vidcut_commands::{Envelope, ProgressReport, Response};
 
 use super::transport::{Listener, Stream};
 
 type Handler = dyn Fn(
         Envelope,
         Option<PathBuf>,
-        &mut dyn FnMut(Option<serde_json::Value>) -> bool,
+        &mut dyn FnMut(Option<ProgressReport>) -> bool,
     ) -> Result<Response>
     + Send
     + Sync;
@@ -106,7 +106,7 @@ struct RpcError<'a> {
 struct ProgressMessage<'a> {
     jsonrpc: &'static str,
     method: &'static str,
-    params: &'a serde_json::Value,
+    params: &'a ProgressReport,
 }
 
 fn write_line(writer: &mut Stream, mut line: Vec<u8>) -> std::io::Result<()> {
@@ -140,7 +140,7 @@ fn write_result(writer: &mut Stream, id: &str, response: &Response) -> std::io::
     write_line(writer, line)
 }
 
-fn write_progress(writer: &mut Stream, params: &serde_json::Value) -> std::io::Result<()> {
+fn write_progress(writer: &mut Stream, params: &ProgressReport) -> std::io::Result<()> {
     let msg = ProgressMessage {
         jsonrpc: "2.0",
         method: "progress",
@@ -200,7 +200,7 @@ fn answer<'a>(
         Ok(e) => e,
         Err(e) => return (id, Err(e)),
     };
-    let mut progress = |params: Option<serde_json::Value>| {
+    let mut progress = |params: Option<ProgressReport>| {
         if writer.peer_gone() {
             return false;
         }

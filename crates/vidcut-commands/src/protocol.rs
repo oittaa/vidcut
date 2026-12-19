@@ -349,6 +349,13 @@ impl Request {
         self.area().method().to_string()
     }
 
+    pub fn params_json(&self) -> serde_json::Value {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|mut v| v.get_mut("params").map(serde_json::Value::take))
+            .unwrap_or(serde_json::Value::Null)
+    }
+
     pub fn from_parts(
         method: &str,
         params: Option<serde_json::Value>,
@@ -1388,13 +1395,6 @@ pub struct Response {
 }
 
 impl Response {
-    pub fn json_result(result: serde_json::Value) -> Self {
-        Self {
-            result: crate::Answer::Json(result),
-            ..Self::default()
-        }
-    }
-
     pub fn result_public_json(&self) -> serde_json::Value {
         self.result.to_public_json(&self.track_names)
     }

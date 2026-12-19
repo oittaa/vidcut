@@ -328,7 +328,7 @@ pub struct PlayerStateAnswer {
     pub timecode_display: TimecodeDisplay,
     pub timer1_origin: Timer1OriginState,
     pub timecode: String,
-    pub stats: Option<Box<Value>>,
+    pub stats: Option<Box<crate::PlayerStats>>,
     pub stats_shown: bool,
     pub guides: Guides,
     pub scopes: Scopes,

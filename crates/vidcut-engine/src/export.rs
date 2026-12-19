@@ -2954,7 +2954,7 @@ fn tested_with() -> String {
         "{:?}|{}|{}",
         vidcut_media::library_versions(),
         crate::system::version(),
-        Value::from(crate::system::gpus()),
+        serde_json::to_value(crate::system::gpus()).unwrap_or_default(),
     )
 }
 

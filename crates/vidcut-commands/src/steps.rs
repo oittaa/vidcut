@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
@@ -532,7 +532,7 @@ pub fn union(steps: &[Shared<Step>]) -> (Vec<ClipId>, Vec<Span>) {
     (clips, spans)
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Since {
     pub clips: Counts,
     pub subtitles: Counts,
@@ -584,13 +584,14 @@ impl SinceStep {
         format!("{lead}: {}", self.since.text())
     }
 
-    pub fn json(&self, step: usize) -> Value {
-        let mut v = self.since.json(step);
-        v["redo"] = json!(self.redo);
-        if let Some(id) = self.version {
-            v["branch"] = json!(id);
+    pub fn answer(&self, step: usize) -> crate::HistorySinceAnswer {
+        crate::HistorySinceAnswer {
+            since: self.since.clone(),
+            step,
+            text: self.since.text(),
+            redo: self.redo,
+            branch: self.version,
         }
-        v
     }
 }
 
@@ -606,7 +607,7 @@ pub fn every_step(steps: &Steps) -> Vec<&Step> {
     out
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Counts {
     pub added: usize,
     pub deleted: usize,
@@ -688,13 +689,6 @@ impl Since {
         } else {
             parts.join(", ")
         }
-    }
-
-    pub(crate) fn json(&self, step: usize) -> Value {
-        let mut v = serde_json::to_value(self).unwrap_or_default();
-        v["step"] = json!(step);
-        v["text"] = json!(self.text());
-        v
     }
 }
 
@@ -970,90 +964,6 @@ pub fn note_branch_tracks(
     for sub in &branch.branches {
         note_branch_tracks(p, names, sub);
     }
-}
-
-pub fn listing(steps: &Steps, from: Option<usize>, limit: Option<usize>, p: &Project) -> Value {
-    let n = steps.line.len();
-    let limit = limit.unwrap_or(100);
-    let first = from.unwrap_or(n.saturating_sub(limit) + 1).max(1);
-    let listed: Vec<Value> = steps
-        .line
-        .iter()
-        .enumerate()
-        .skip(first - 1)
-        .take(limit)
-        .map(|(i, s)| {
-            let mut v = serde_json::to_value(s).unwrap_or_default();
-            v["step"] = json!(i + 1);
-            v["done"] = json!(i < steps.done);
-            if let Some(spans) = v.get_mut("spans").and_then(Value::as_array_mut) {
-                for (span, raw) in spans.iter_mut().zip(&s.spans) {
-                    if let Some(track) = raw.track {
-                        span["track"] = json!(span_track_name(p, track));
-                    }
-                    for key in ["from", "to"] {
-                        if let Some(f) = span[key].as_i64() {
-                            span[format!("{key}_tc")] = json!(p.timecode(f));
-                        }
-                    }
-                }
-            }
-            v
-        })
-        .collect();
-    let label = |s: &Shared<Step>| s.label.clone();
-    json!({
-        "at": steps.done,
-        "undo_steps": steps.done,
-        "redo_steps": n - steps.done,
-        "undo": steps.line[..steps.done].iter().rev().take(100).map(label).collect::<Vec<_>>(),
-        "redo": steps.line[steps.done..].iter().take(100).map(label).collect::<Vec<_>>(),
-        "steps": listed,
-        "groups": groups(&steps.line)
-            .iter()
-            .map(|g| json!({ "from": g.from + 1, "to": g.to, "by": g.by }))
-            .collect::<Vec<_>>(),
-        "branches": steps.branches.iter().map(|b| branch_json(b, p)).collect::<Vec<_>>(),
-        "marks": steps
-            .marks
-            .iter()
-            .filter_map(|m| {
-                let at = steps.position(m.step);
-                (at.is_some() || steps.branches.iter().any(|b| holds(b, m.step))).then(|| {
-                    json!({ "step": at, "id": m.step, "name": m.name, "time": m.time })
-                })
-            })
-            .collect::<Vec<_>>(),
-    })
-}
-
-fn holds(b: &Branch<Shared<Step>>, id: u64) -> bool {
-    b.steps.iter().any(|s| s.id == Some(id)) || b.branches.iter().any(|x| holds(x, id))
-}
-
-fn branch_json(b: &Branch<Shared<Step>>, p: &Project) -> Value {
-    let steps: Vec<Value> = b
-        .steps
-        .iter()
-        .map(|s| {
-            let mut v = serde_json::to_value(s).unwrap_or_default();
-            if let Some(spans) = v.get_mut("spans").and_then(Value::as_array_mut) {
-                for (span, raw) in spans.iter_mut().zip(&s.spans) {
-                    if let Some(track) = raw.track {
-                        span["track"] = json!(span_track_name(p, track));
-                    }
-                }
-            }
-            v
-        })
-        .collect();
-    json!({
-        "id": b.id(),
-        "after": b.after,
-        "replaced": b.replaced,
-        "steps": steps,
-        "branches": b.branches.iter().map(|x| branch_json(x, p)).collect::<Vec<_>>(),
-    })
 }
 
 fn clip_on<'a>(x: Spot<'a>, track: TrackId) -> Option<Timed<&'a Clip>> {

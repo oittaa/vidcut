@@ -238,39 +238,8 @@ pub(super) fn edited(
     if let Some(res) = super::window::try_edit(request) {
         return res.map(|(a, n)| (Answer::Window(a), n));
     }
-    if let Some(res) = super::edit_media::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
-    {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
-    }
-    if let Some(res) =
-        super::edit_timeline::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
-    {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
-    }
-    if let Some(res) =
-        super::edit_tracks::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
-    {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
-    }
-    if let Some(res) = super::edit_grade::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
-    {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
-    }
-    if let Some(res) =
-        super::edit_subtitles::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
-    {
-        return res.map(|v| (Answer::Json(v), TrackNames::default()));
-    }
-    Ok(match request {
-        queued if queued.in_queue() => (
-            Answer::Json(ops::render::change(p, queued)?),
-            TrackNames::default(),
-        ),
-        other => {
-            return Err(Error::internal(format!(
-                "{} is not a mutation",
-                other.method()
-            )));
-        }
-    })
+    Err(Error::internal(format!(
+        "{} is not a mutation",
+        request.method()
+    )))
 }
