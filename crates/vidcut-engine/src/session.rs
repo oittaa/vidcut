@@ -314,7 +314,7 @@ pub(crate) fn run_with(
         Request::Project(ProjectCommand::LutsList {}) => {
             let folders = crate::preferences::load()?.luts.folders;
             project_answer(vidcut_commands::ProjectAnswer::LutsList(
-                vidcut_project::luts::LutList::read(&folders),
+                vidcut_media::files::read_luts(&folders),
             ))
         }
         Request::Picture(PictureCommand::PluginsList { format, all }) => {

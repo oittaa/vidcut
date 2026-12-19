@@ -138,7 +138,7 @@ impl Live {
         let shown = (self.project_snap.as_ref()).filter(|s| s.path == open.store.path());
         let same_media = shown.filter(|s| s.project.media.same(&p.media));
         let same_settings = shown.is_some_and(|s| s.project.settings == p.settings);
-        let fonts = same_media.map_or_else(|| p.fonts().into(), |s| s.fonts.clone());
+        let fonts = same_media.map_or_else(|| crate::present_fonts(p).into(), |s| s.fonts.clone());
         let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
         let proxy_dir_changed = *self.proxy_dir != *folder;
         let same_media = same_media.is_some();
@@ -421,7 +421,8 @@ impl Live {
         for m in media {
             let version = media_version(&m);
             let lut = m.input_lut_in(&settings).map(Path::to_path_buf);
-            let look = vidcut_project::fingerprint::picture_look(&m, lut.as_deref());
+            let lut_stamp = lut.as_deref().map(vidcut_media::files::lut_stamp);
+            let look = vidcut_project::fingerprint::picture_look(&m, lut_stamp.as_deref());
             let pictures = format!("{version}|{look}");
             if self.thumbs_on
                 && m.info.video.is_some()

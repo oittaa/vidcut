@@ -763,7 +763,7 @@ pub fn run_controlled(
         plan.to_mut().force_highest_raw_quality();
     }
     let frames = Frames {
-        shown: Shown::of(&plan),
+        shown: Shown::of(&plan, &vidcut_media::files::lut_stamp),
         video: settings.video.clone(),
         burned: burned(subtitles),
         hdr10plus_shots: hdr10plus_shots.map(<[ShotHdr10Plus]>::to_vec),

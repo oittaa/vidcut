@@ -499,7 +499,7 @@ pub(crate) fn timeline(
             notes,
         });
     };
-    let fonts = crate::font_set(&p.fonts());
+    let fonts = crate::font_set(&crate::present_fonts(p));
     let family = fonts.usual_family();
     let drawn = |t: &vidcut_project::model::Title| otio::titles::Drawn {
         family: family.clone(),
@@ -3377,7 +3377,7 @@ pub(crate) fn frame(
         lut: lut.as_deref(),
         grade: grade.as_ref(),
         filter,
-        fonts: crate::font_set(&p.fonts()),
+        fonts: crate::font_set(&crate::present_fonts(p)),
     };
     let sizes = Sizes {
         drawn: size,

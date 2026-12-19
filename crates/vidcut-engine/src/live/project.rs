@@ -35,7 +35,7 @@ impl OpenProject {
                 Store::create(path, &project)?;
             }
         }
-        let opened = vidcut_project::when::now_ms();
+        let opened = vidcut_system::time::now_ms();
         let saved = inbox.clone();
         let (file, editor) = LiveFile::open(path, opened, move || {
             let _ = saved.send(Msg::Saved);

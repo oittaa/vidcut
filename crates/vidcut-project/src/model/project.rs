@@ -2382,7 +2382,7 @@ impl Project {
     pub fn fonts(&self) -> Vec<ProjectFont> {
         let mut fonts: Vec<ProjectFont> = self
             .pool_media()
-            .filter(|m| m.is_font() && m.path.is_file())
+            .filter(|m| m.is_font())
             .map(|m| ProjectFont {
                 path: m.path.clone(),
                 size: m.size,

@@ -1999,9 +1999,11 @@ impl Live {
                     .as_ref()
                     .filter(|_| self.viewer == ViewerMode::Timeline)
                 {
-                    Some(open) => {
-                        s.with_cache(open.project().settings.render_cache, &self.render.line())
-                    }
+                    Some(open) => s.with_cache(
+                        open.project().settings.render_cache,
+                        &self.render.line(),
+                        vidcut_system::time::now_ms(),
+                    ),
                     None => s,
                 }
             })

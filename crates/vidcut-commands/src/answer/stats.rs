@@ -139,12 +139,12 @@ pub struct SoundStats {
 }
 
 impl PlayerStats {
-    pub fn with_cache(mut self, mode: RenderCache, line: &[Part]) -> Self {
+    pub fn with_cache(mut self, mode: RenderCache, line: &[Part], now_ms: u64) -> Self {
         let Some(frame) = self.picture.as_ref().map(|p| p.frame) else {
             return self;
         };
         let written = self.made.as_ref().and_then(|m| m.written);
-        self.render_cache = cache_row(mode, line, frame, written);
+        self.render_cache = cache_row(mode, line, frame, written, now_ms);
         let part = line.iter().find(|p| p.holds(frame));
         let shown = self.upscale.as_ref().and_then(|s| s.scale);
         let made = part.and_then(|p| match shown {
@@ -196,14 +196,20 @@ impl PlayerStats {
     }
 }
 
-fn cache_row(mode: RenderCache, line: &[Part], frame: i64, written: Option<u64>) -> Option<String> {
+fn cache_row(
+    mode: RenderCache,
+    line: &[Part],
+    frame: i64,
+    written: Option<u64>,
+    now_ms: u64,
+) -> Option<String> {
     if mode.is_off() {
         return None;
     }
     Some(match line.iter().find(|p| p.holds(frame)) {
         None => "Not needed".into(),
         Some(p) if p.has(frame) => match written {
-            Some(ms) => format!("Cached, written {}", when::ago(ms, when::now_ms())),
+            Some(ms) => format!("Cached, written {}", when::ago(ms, now_ms)),
             None => "Cached".into(),
         },
         Some(p) => {

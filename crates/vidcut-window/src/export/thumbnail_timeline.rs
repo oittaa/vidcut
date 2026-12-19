@@ -162,8 +162,10 @@ fn look(p: &Project, settings: &[u8], c: Timed<&Clip>, m: Option<&Media>) -> Str
     let group = c.color_group.and_then(|g| p.color_group(g));
     bytes.extend(serde_json::to_vec(&(c, m, group)).unwrap_or_default());
     if let Some(m) = m {
-        let lut = m.input_lut_in(&p.settings);
-        bytes.extend(vidcut_project::fingerprint::picture_look(m, lut).as_bytes());
+        let lut = m
+            .input_lut_in(&p.settings)
+            .map(|path| vidcut_bridge::ask().lut_stamp(path));
+        bytes.extend(vidcut_project::fingerprint::picture_look(m, lut.as_deref()).as_bytes());
     }
     vidcut_project::fingerprint::short_digest(&bytes)
 }
@@ -222,7 +224,7 @@ impl Workspace {
         };
         let export = self.desk.page == vidcut_commands::Page::Export;
         let filtered = !export || self.export.render.as_ref().is_some_and(|d| d.per_clip);
-        let now = vidcut_project::when::now_ms();
+        let now = vidcut_system::time::now_ms();
         let strip = match self.export.strip.take() {
             Some(s)
                 if Arc::ptr_eq(&s.project, &project)
@@ -494,7 +496,7 @@ impl Workspace {
 
     pub(crate) fn selected_strip_clips(&self, p: &Project, sheet_id: &SheetId) -> Vec<ClipId> {
         let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
-        let clips = clip_filter::strip(p, sheet_id, filter);
+        let clips = clip_filter::strip(p, sheet_id, filter, vidcut_system::time::now_ms());
         let current = clip_filter::top_at(&clips, self.snap.timeline.position);
         let selected = &self.snap.selection.thumbnails;
         (clips.iter().enumerate())
@@ -509,11 +511,11 @@ impl Workspace {
         sheet_id: &SheetId,
     ) -> Option<&'a Clip> {
         let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| !f.is_all());
-        let clips = clip_filter::strip(p, sheet_id, filter);
+        let clips = clip_filter::strip(p, sheet_id, filter, vidcut_system::time::now_ms());
         if let Some(i) = clip_filter::top_at(&clips, self.snap.timeline.position) {
             return Some(clips[i].1.clip);
         }
-        let all = clip_filter::strip(p, sheet_id, None);
+        let all = clip_filter::strip(p, sheet_id, None, vidcut_system::time::now_ms());
         clip_filter::top_at(&all, self.snap.timeline.position).map(|i| all[i].1.clip)
     }
 

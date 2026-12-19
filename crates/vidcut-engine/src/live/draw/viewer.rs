@@ -276,7 +276,7 @@ impl MonitorLuts {
         for ((path, shown), name) in asked.0.iter().zip(&mut self.shown).zip(names) {
             *shown = None;
             let Some(path) = path else { continue };
-            let stamp = vidcut_project::cube::stamp(path);
+            let stamp = vidcut_media::files::lut_stamp(path);
             if let Some(lut) = self.kept.get(&stamp) {
                 *shown = Some(lut.clone());
                 continue;

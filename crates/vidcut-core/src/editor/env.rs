@@ -108,9 +108,7 @@ pub trait Env: Sources {
         found
     }
 
-    fn read_folder(&self, dir: &Path) -> Result<Folder> {
-        vidcut_project::folder::read(dir)
-    }
+    fn read_folder(&self, dir: &Path) -> Result<Folder>;
 
     fn proxy_present(&self, path: &Path) -> bool {
         path.is_file()

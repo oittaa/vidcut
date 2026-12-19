@@ -72,6 +72,8 @@ impl Kept {
             project,
             slow: &slow,
             upscaled: &vidcut_ai::upscale::sizes::ai_size,
+            lut_stamp: &vidcut_media::files::lut_stamp,
+            font_present: &Path::is_file,
             look: &look,
         };
         f(&setup)
@@ -101,7 +103,7 @@ type Planned = (Arc<RenderPlan>, BTreeMap<PathBuf, String>);
 fn planned(project: &Project, sheet_id: &SheetId, upscale: bool) -> vidcut_base::Result<Planned> {
     let plan = vidcut_plan::render::flatten_video(project, sheet_id, 0, project.end(sheet_id))?;
     let plan = super::shown(plan, upscale);
-    let luts = plan.lut_stamps();
+    let luts = vidcut_media::files::lut_stamps(plan.lut_files());
     Ok((plan.into(), luts))
 }
 
@@ -805,6 +807,8 @@ impl Render {
             project,
             slow: &slow,
             upscaled: &vidcut_ai::upscale::sizes::ai_size,
+            lut_stamp: &vidcut_media::files::lut_stamp,
+            font_present: &Path::is_file,
             look: &self.look,
         };
         let most = (self.base.fps.as_f64() * SECONDS_EACH as f64)

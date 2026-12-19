@@ -377,7 +377,7 @@ fn plan(p: &Project, colors: TimelineSpace, piece: &VideoPiece) -> Option<(Rende
                 output_lut: None,
                 timeline_grade: None,
                 fields: false,
-                fonts: p.fonts(),
+                fonts: crate::present_fonts(p),
                 resize_filter: s.resize_filter,
                 fps: s.fps,
                 width: s.width,

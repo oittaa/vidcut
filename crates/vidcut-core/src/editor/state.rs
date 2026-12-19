@@ -13,7 +13,7 @@ use vidcut_edit::validate;
 use vidcut_project::change::Change;
 use vidcut_project::model::{PowerGradesDelta, Project};
 use vidcut_project::shared::Shared;
-use vidcut_project::time::now_ms;
+use vidcut_system::time::now_ms;
 
 use super::delta::Delta;
 use super::diff::{changed, climb_with_pg, diff, label_of, shift};

@@ -20,18 +20,7 @@ fn escape(s: &str) -> String {
     s.replace('%', "%%")
 }
 
-pub fn find(path: &Path) -> Result<ImageSequence> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let names: HashSet<String> = std::fs::read_dir(dir)
-        .map_err(|e| Error::media(format!("{}: {e}", dir.display())))?
-        .flatten()
-        .filter(|e| !crate::folder::hidden(e) && e.path().is_file())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
-    find_among(path, &names)
-}
-
-pub(crate) fn find_among(path: &Path, names: &HashSet<String>) -> Result<ImageSequence> {
+pub fn find_among(path: &Path, names: &HashSet<String>) -> Result<ImageSequence> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -102,26 +91,5 @@ mod tests {
     fn a_non_ascii_character_immediately_before_the_digits() {
         assert_eq!(split("写真0001.exr"), Some(("写真", "0001", ".exr")));
         assert_eq!(split("é0001.png"), Some(("é", "0001", ".png")));
-    }
-
-    fn folder(names: &[&str]) -> tempfile::TempDir {
-        let dir = tempfile::Builder::new()
-            .prefix("vidcut-seq-")
-            .tempdir()
-            .unwrap();
-        for n in names {
-            std::fs::write(dir.path().join(n), b"").unwrap();
-        }
-        dir
-    }
-
-    #[test]
-    fn padding_shows_in_the_neighbours() {
-        let dir = folder(&["c_099999.exr", "c_100000.exr", "c_100001.exr"]);
-        let s = find(&dir.path().join("c_100000.exr")).unwrap();
-        assert_eq!(
-            (s.pattern.as_str(), s.first, s.count),
-            ("c_%06d.exr", 99_999, 3)
-        );
     }
 }

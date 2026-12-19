@@ -250,7 +250,7 @@ impl Plan {
 
     pub(crate) fn new(played: impl Into<Played>) -> Self {
         let played = played.into();
-        let luts = played.plan.lut_stamps();
+        let luts = vidcut_media::files::lut_stamps(played.plan.lut_files());
         Self::stamped(played, luts)
     }
 
@@ -475,7 +475,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
                 .and_then(|r| serde_json::to_string(r).ok())
                 .map_or(String::new(), |s| format!("|raw:{s}"));
             let lut = input_lut.as_deref().map_or(String::new(), |lut| {
-                format!("|{}", vidcut_project::cube::stamp(lut))
+                format!("|{}", vidcut_media::files::lut_stamp(lut))
             });
             let mattes: Vec<_> = placed.iter().flat_map(|p| &p.mattes).collect();
             let lut = match mattes.is_empty() {
@@ -541,7 +541,7 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
             let luts: Vec<String> = piece
                 .lut_files()
                 .into_iter()
-                .map(vidcut_project::cube::stamp)
+                .map(vidcut_media::files::lut_stamp)
                 .collect();
             format!(
                 "flat|{}x{}|{:?}|{:?}|{:?}|{pieces:?}|{timeline_grade:?}|{grade_from}|{}|{grade_pace:?}|{luts:?}",

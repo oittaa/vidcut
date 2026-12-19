@@ -1293,7 +1293,7 @@ impl Media {
         }
     }
 
-    pub(crate) fn sequence_file(&self, k: u64) -> Option<PathBuf> {
+    pub fn sequence_file(&self, k: u64) -> Option<PathBuf> {
         let s = self.sequence.as_ref()?;
         Some(s.file(self.path.parent().unwrap_or(Path::new("")), k))
     }

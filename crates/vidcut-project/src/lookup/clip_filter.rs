@@ -24,8 +24,9 @@ pub fn strip<'a>(
     p: &'a Project,
     sheet_id: &SheetId,
     f: Option<&ClipFilter>,
+    now_ms: u64,
 ) -> Vec<(TrackView<'a>, Timed<&'a Clip>)> {
-    strip_at(p, sheet_id, f, crate::time::now_ms())
+    strip_at(p, sheet_id, f, now_ms)
 }
 
 pub fn strip_at<'a>(
