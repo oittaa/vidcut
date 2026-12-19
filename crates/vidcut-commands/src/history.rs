@@ -11,8 +11,8 @@ use crate::steps::{Branch, Mark, Node, Step, Steps, Tree};
 
 pub use change::{
     ClipChange, CompoundChange, CompoundMeta, CueEdit, DraftChange, LayersChange, ListChange,
-    MarkerEdit, ProjectChange, ShiftRun, SubtitleTrackChange, SubtitleTrackMeta, Swap,
-    TimelineChange, TimelineMeta, TrackChange, TrackHead, TracksChange, same_content,
+    MarkerEdit, ProjectChange, RenderJobChange, ShiftRun, SubtitleTrackChange, SubtitleTrackMeta,
+    Swap, TimelineChange, TimelineMeta, TrackChange, TrackHead, TracksChange, same_content,
 };
 
 pub type Chain = Vec<(usize, Vec<Shared<Entry>>)>;
