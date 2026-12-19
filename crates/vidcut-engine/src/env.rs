@@ -2217,8 +2217,12 @@ pub(crate) fn apply_file_effects(
     env: &AvEnv,
     effects: &vidcut_core::editor::EditEffects,
 ) -> Result<()> {
+    let still_env = AvEnv {
+        heard_only: false,
+        ..env.clone()
+    };
     for r in &effects.render_stills {
-        env.still(&r.project, &r.spec, false)?;
+        still_env.still(&r.project, &r.spec, false)?;
     }
     for i in &effects.import_stills {
         env.import_still_image(i.image.as_deref(), i.lut.as_deref(), &i.dest_dir, true)?;

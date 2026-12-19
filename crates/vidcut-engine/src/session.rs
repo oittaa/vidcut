@@ -892,7 +892,11 @@ pub(crate) fn run_with(
             let store = open()?;
             let env = AvEnv::for_project(store.path());
             if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
-                crate::env::unpack_otioz(&env, &envelope.request)?;
+                let copy = store.load_project()?;
+                let mut check = envelope.clone();
+                check.request.check_and_normalize()?;
+                check.check_rev(copy.project().rev)?;
+                crate::env::unpack_otioz(&env, &check.request)?;
             }
             let mut prepared = false;
             if !envelope.dry_run
