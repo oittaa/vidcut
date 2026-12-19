@@ -10,7 +10,6 @@ pub(crate) fn query(
     p: &Project,
     history: &Labels,
     request: &Request,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -29,17 +28,13 @@ pub(crate) fn query(
     if let Some(res) = super::subtitles::try_query(p, sheet_id, request, calc, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Subtitles(a), n));
     }
-    if let Some(res) =
-        super::media_cmd::try_query(p, sheet_id, request, env, calc, playhead, dry_run)
-    {
+    if let Some(res) = super::media_cmd::try_query(p, sheet_id, request, calc, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Media(a), n));
     }
     if let Some(res) = super::project::try_query(p, sheet_id, history, request, calc) {
         return res.map(|(a, n)| (Answer::Project(a), n));
     }
-    if let Some(res) =
-        super::timeline::try_query(p, sheet_id, request, env, calc, playhead, dry_run)
-    {
+    if let Some(res) = super::timeline::try_query(p, sheet_id, request, calc, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Timeline(a), n));
     }
     if let Some(res) = super::edit_cmd::try_query(p, request, playhead) {
@@ -52,7 +47,7 @@ pub(crate) fn query(
             .map(|(a, n)| (Answer::Picture(a), n))
             .map_err(Missing::from);
     }
-    if let Some(res) = super::color::try_query(p, sheet_id, request, env, calc, playhead, dry_run) {
+    if let Some(res) = super::color::try_query(p, sheet_id, request, calc, playhead, dry_run) {
         return res.map(|a| (Answer::Color(a), TrackNames::default()));
     }
     if let Some(res) = super::window::try_query(request) {

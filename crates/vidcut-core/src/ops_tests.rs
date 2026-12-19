@@ -1201,7 +1201,7 @@ fn edit_gap_delete_ripples_only_tracks_with_sync_lock_on() {
     .unwrap();
     let out = f
         .editor
-        .apply(env, &f.env.settings(), &f.env, Some(120))
+        .apply(env, &f.env.settings(), Some(120), |_| Ok(()))
         .unwrap();
     assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (50, 100)]);
     assert_eq!(spans_of(&f, "V2"), vec![(0, 150)]);

@@ -42,13 +42,23 @@ fn capture_bakes_media_color_and_flags_and_roundtrips_global() {
     assert_eq!(reg.flags, vec!["blue"]);
     assert_eq!(reg.keyframes, PasteKeyTiming::None);
 
-    let dir = tempfile::tempdir().unwrap();
-    let saved = save_global(dir.path(), 2, Some(&reg)).unwrap();
-    assert_eq!(saved[1].register().unwrap().name, "Grade Look");
-    let reloaded = load_global(dir.path()).unwrap();
+    let raw = [
+        serde_json::Value::Null,
+        serde_json::to_value(&reg).unwrap(),
+        serde_json::Value::Null,
+        serde_json::Value::Null,
+        serde_json::Value::Null,
+    ];
+    let text = String::from_utf8(encode_raw(&raw).unwrap()).unwrap();
+    let reloaded = slots_from_raw(parse_raw(&text).unwrap());
     assert_eq!(reloaded[1].register(), Some(&reg));
-    let cleared = save_global(dir.path(), 2, None).unwrap();
-    assert_eq!(cleared[1], Slot::Empty);
+    let mut cleared = raw;
+    cleared[1] = serde_json::Value::Null;
+    let cleared_text = String::from_utf8(encode_raw(&cleared).unwrap()).unwrap();
+    assert_eq!(
+        slots_from_raw(parse_raw(&cleared_text).unwrap())[1],
+        Slot::Empty
+    );
 }
 
 #[test]

@@ -377,7 +377,7 @@ impl<'a> Joined<'a> {
         from: &'a Project,
         wanted: &HashSet<MediaId>,
         bin: String,
-        (env, calc, dirs): (&dyn Env, &CalcCtx<'_>, &[PathBuf]),
+        (calc, dirs): (&mut CalcCtx<'_>, &[PathBuf]),
     ) -> Ask<Self> {
         let settings = calc.settings;
         let mut joined = Self {
@@ -453,7 +453,7 @@ impl<'a> Joined<'a> {
                         replace_file(
                             p,
                             sheet_id,
-                            env,
+                            calc,
                             settings,
                             id,
                             found,
@@ -1299,8 +1299,7 @@ pub(super) fn import_timeline(
     p: &mut Project,
     sheet_id: &SheetId,
     import: &Import,
-    env: &dyn Env,
-    calc: &CalcCtx<'_>,
+    calc: &mut CalcCtx<'_>,
 ) -> Ask<vidcut_commands::TimelineImportAnswer> {
     let Import {
         path,
@@ -1427,7 +1426,7 @@ pub(super) fn import_timeline(
         false => bin,
     };
     let mut joined = match (&source, &wanted) {
-        (Some(s), Some(wanted)) => Joined::pool(p, sheet_id, s, wanted, bin, (env, calc, &dirs))?,
+        (Some(s), Some(wanted)) => Joined::pool(p, sheet_id, s, wanted, bin, (calc, &dirs))?,
         _ => Joined::default(),
     };
     joined.strips = strips;
@@ -1883,7 +1882,6 @@ pub fn project_from_otio_step(
     path: &Path,
     format: &Format,
     write: bool,
-    env: &dyn Env,
     settings: &EditSettings,
     known: &KnownValues,
 ) -> Result<std::result::Result<(Project, Vec<String>), Need>> {
@@ -1896,7 +1894,8 @@ pub fn project_from_otio_step(
     let mut write_sidecars = Vec::new();
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
-    let calc = CalcCtx {
+    let mut remove_files = Vec::new();
+    let mut calc = CalcCtx {
         settings,
         known,
         used: &mut used,
@@ -1908,9 +1907,11 @@ pub fn project_from_otio_step(
         write_sidecars: &mut write_sidecars,
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
+        remove_files: &mut remove_files,
+        now_ms: 0,
         step: 0,
     };
-    match project_from_otio_ask(path, format, write, env, &calc) {
+    match project_from_otio_ask(path, format, write, &mut calc) {
         Ok(v) => Ok(Ok(v)),
         Err(Missing::Need(n)) => Ok(Err(*n)),
         Err(Missing::Err(e)) => Err(e),
@@ -1921,8 +1922,7 @@ fn project_from_otio_ask(
     path: &Path,
     format: &Format,
     write: bool,
-    env: &dyn Env,
-    calc: &CalcCtx<'_>,
+    calc: &mut CalcCtx<'_>,
 ) -> Ask<(Project, Vec<String>)> {
     let file = calc.open_timeline(path, None, write)??;
     if calc.parse_otio_holds_project(&file.text)? {
@@ -1962,7 +1962,7 @@ fn project_from_otio_ask(
         ..Import::default()
     };
     let opened = p.open_sheet();
-    let result = import_timeline(&mut p, &opened, &import, env, calc)?;
+    let result = import_timeline(&mut p, &opened, &import, calc)?;
     if let Some(d) = format.drop_frame {
         set_drop_frame(&mut p, d)?;
     }

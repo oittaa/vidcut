@@ -40,23 +40,16 @@ fn parse(text: &str, kind: LookKind) -> std::result::Result<Styled, String> {
     checked(&styled).map_err(|e| e.message)
 }
 
-pub fn read(dir: &Path, kind: LookKind) -> Listing {
+pub fn listing_from(
+    kind: LookKind,
+    entries: Vec<(PathBuf, std::result::Result<String, String>)>,
+) -> Listing {
     let mut listing = Listing::default();
-    let Ok(entries) = std::fs::read_dir(dir.join(kind.folder())) else {
-        return listing;
-    };
-    let mut files: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
-        .collect();
-    files.sort_by_key(|p| p.to_string_lossy().to_lowercase());
-    for path in files {
+    for (path, read) in entries {
         let name = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let read = std::fs::read_to_string(&path).map_err(|e| e.to_string());
         let found = read.and_then(|text| parse(&text, kind)).and_then(|styled| {
             if built_in(kind).iter().any(|b| same(&b.name, &name)) {
                 Err(format!("{name} is a built-in look's name"))
@@ -118,12 +111,11 @@ pub fn title_look(mine: Listing, name: &str) -> Result<TitleLook> {
     }
 }
 
-fn path_of(dir: &Path, kind: LookKind, name: &str) -> PathBuf {
+pub fn path_of(dir: &Path, kind: LookKind, name: &str) -> PathBuf {
     dir.join(kind.folder()).join(format!("{name}.toml"))
 }
 
-fn mine(dir: &Path, kind: LookKind, name: &str) -> Option<PathBuf> {
-    let listing = read(dir, kind);
+fn mine_path(listing: &Listing, dir: &Path, kind: LookKind, name: &str) -> Option<PathBuf> {
     listing
         .looks
         .iter()
@@ -138,13 +130,13 @@ fn mine(dir: &Path, kind: LookKind, name: &str) -> Option<PathBuf> {
         .map(|(_, p)| p)
 }
 
-pub fn save(
+pub fn plan_save(
+    mine: &Listing,
     dir: &Path,
     name: &str,
     styled: &Styled,
     overwrite: bool,
-    dry_run: bool,
-) -> Result<(Look, PathBuf)> {
+) -> Result<(Look, PathBuf, Option<PathBuf>, String)> {
     let name = checked_name("look", name)?;
     let kind = styled.kind();
     if built_in(kind).iter().any(|b| same(&b.name, &name)) {
@@ -153,7 +145,7 @@ pub fn save(
         )));
     }
     let styled = checked(styled)?;
-    let old = mine(dir, kind, &name);
+    let old = mine_path(mine, dir, kind, &name);
     if old.is_some() && !overwrite {
         return Err(Error::invalid(format!(
             "you have a look called {name}; pass overwrite to replace it"
@@ -166,38 +158,23 @@ pub fn save(
         built_in: false,
         styled,
     };
-    if dry_run {
-        return Ok((look, path));
-    }
     let text = format_toml(&look.styled)?;
-    let folder = path.parent().expect("has a parent");
-    let failed = |e: std::io::Error| Error::usage(format!("{}: {e}", path.display()));
-    std::fs::create_dir_all(folder).map_err(failed)?;
-    if let Some(old) = old.filter(|o| *o != path) {
-        std::fs::rename(&old, &path).map_err(failed)?;
-    }
-    vidcut_system::temp::write(&path, text.as_bytes()).map_err(failed)?;
-    Ok((look, path))
+    Ok((look, path, old, text))
 }
 
-pub fn delete(dir: &Path, kind: LookKind, name: &str, dry_run: bool) -> Result<PathBuf> {
+pub fn plan_delete(mine: &Listing, dir: &Path, kind: LookKind, name: &str) -> Result<PathBuf> {
     if built_in(kind).iter().any(|b| same(&b.name, name.trim())) {
         return Err(Error::invalid(format!(
             "{} is a built-in look and can't be deleted",
             name.trim()
         )));
     }
-    let Some(path) = mine(dir, kind, name.trim()) else {
-        return Err(Error::not_found(format!(
+    mine_path(mine, dir, kind, name.trim()).ok_or_else(|| {
+        Error::not_found(format!(
             "you have no {} look {name:?}",
             kind.folder().trim_end_matches('s')
-        )));
-    };
-    if !dry_run {
-        std::fs::remove_file(&path)
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-    }
-    Ok(path)
+        ))
+    })
 }
 
 fn same(a: &str, b: &str) -> bool {

@@ -30,7 +30,6 @@ pub(super) fn try_query(
     p: &Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -53,9 +52,9 @@ pub(super) fn try_query(
         ColorCommand::GradeGet { target, at } => {
             grade_get(p, sheet_id, target, at.as_ref(), playhead).map_err(Missing::from)
         }
-        ColorCommand::GalleryGet {} => gallery_get(p, env, settings).map_err(Missing::from),
-        ColorCommand::GalleryExport(params) => gallery_export(p, env, calc, params, dry_run),
-        ColorCommand::GalleryAlbumList {} => gallery_album_list(p, env).map_err(Missing::from),
+        ColorCommand::GalleryGet {} => gallery_get(p, calc, settings),
+        ColorCommand::GalleryExport(params) => gallery_export(p, calc, params, dry_run),
+        ColorCommand::GalleryAlbumList {} => gallery_album_list(p, calc),
         ColorCommand::ColorGroupGet {} => Ok(color_group_get(p, sheet_id)),
         ColorCommand::GalleryMemoryList {} => Ok(gallery_memory_list(p, settings)),
         _ => return None,
@@ -68,7 +67,6 @@ pub(super) fn try_edit(
     sheet_id: &SheetId,
     pg: &mut PowerGrades,
     request: &Request,
-    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -368,7 +366,7 @@ pub(super) fn try_edit(
             node,
             clips,
         } => grade_append_node(p, sheet_id, clip, *layer, *node, clips, playhead),
-        ColorCommand::GradeApply(params) => grade_apply(p, sheet_id, params, playhead),
+        ColorCommand::GradeApply(params) => grade_apply(p, sheet_id, params, playhead, calc.now_ms),
         ColorCommand::GradeCleanup { target, area } => {
             grade_cleanup(p, sheet_id, target, *area, playhead)
         }
@@ -542,8 +540,8 @@ fn grade_get(
     )?)))
 }
 
-fn gallery_get(p: &Project, env: &dyn Env, settings: &EditSettings) -> Result<ColorAnswer> {
-    let pg = env.load_powergrades()?;
+fn gallery_get(p: &Project, calc: &CalcCtx<'_>, settings: &EditSettings) -> Ask<ColorAnswer> {
+    let pg = calc.powergrades()??;
     Ok(ColorAnswer::GalleryGet(ops::gallery::get(
         p,
         &pg,
@@ -554,13 +552,13 @@ fn gallery_get(p: &Project, env: &dyn Env, settings: &EditSettings) -> Result<Co
 
 fn gallery_export(
     p: &Project,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     params: &GalleryExport,
     dry_run: bool,
 ) -> Ask<ColorAnswer> {
     let settings = calc.settings;
-    let pg = env.load_powergrades()?;
+    let pg = calc.powergrades()??;
+    let out_is_dir = calc.is_dir(&params.path)?;
     let ids = params
         .stills
         .as_ref()
@@ -579,6 +577,7 @@ fn gallery_export(
             with_display_lut: params.with_display_lut,
             stills_dir: &settings.stills_dir,
             powergrades_dir: &settings.powergrades_dir,
+            out_is_dir,
         },
         dry_run,
     )?;
@@ -589,8 +588,8 @@ fn gallery_export(
     })
 }
 
-fn gallery_album_list(p: &Project, env: &dyn Env) -> Result<ColorAnswer> {
-    let pg = env.load_powergrades()?;
+fn gallery_album_list(p: &Project, calc: &CalcCtx<'_>) -> Ask<ColorAnswer> {
+    let pg = calc.powergrades()??;
     Ok(ColorAnswer::GalleryAlbumList(ops::gallery::albums(p, &pg)))
 }
 
@@ -1640,6 +1639,7 @@ fn grade_apply(
     sheet_id: &SheetId,
     params: &GradeApply,
     playhead: Option<i64>,
+    now_ms: u64,
 ) -> Result<ColorAnswer> {
     let GradeApply {
         from,
@@ -1701,7 +1701,7 @@ fn grade_apply(
             return Err(Error::usage("give `prior` or `clips`, not both"));
         }
         (Some(back @ 1..=2), None) => {
-            let (from, to) = ops::clip_filter::prior(p, sheet_id, at()?, *back)?;
+            let (from, to) = ops::clip_filter::prior(p, sheet_id, at()?, *back, now_ms)?;
             (Some(ops::grade::copy_whole(p, sheet_id, from)?), vec![to])
         }
         (Some(_), None) => return Err(Error::usage("give `prior` 1 or 2")),

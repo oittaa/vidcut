@@ -173,7 +173,6 @@ pub(super) struct Placed {
 pub(super) fn clip_speech(
     p: &Project,
     sheet_id: &SheetId,
-    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     (a, b): (i64, i64),
     heard: &[TrackId],
@@ -911,12 +910,7 @@ pub(super) fn time_words(
     (total, matched, unmatched)
 }
 
-pub(super) fn time_from_kept(
-    p: &mut Project,
-    sheet_id: &SheetId,
-    env: &dyn Env,
-    id: CueId,
-) -> Result<()> {
+pub(super) fn time_from_kept(p: &mut Project, sheet_id: &SheetId, id: CueId) -> Result<()> {
     let Some((ti, ci)) = p.find_cue(sheet_id, id) else {
         return Ok(());
     };
@@ -936,6 +930,7 @@ pub(super) fn time_from_kept(
     let mut write_sidecars = Vec::new();
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
+    let mut remove_files = Vec::new();
     let settings = EditSettings::default();
     let mut calc = CalcCtx {
         settings: &settings,
@@ -949,12 +944,13 @@ pub(super) fn time_from_kept(
         write_sidecars: &mut write_sidecars,
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
+        remove_files: &mut remove_files,
+        now_ms: 0,
         step: 0,
     };
     let Ok((speech, _, _)) = clip_speech(
         p,
         sheet_id,
-        env,
         &mut calc,
         (a, b),
         &heard,

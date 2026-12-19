@@ -792,7 +792,6 @@ pub(super) fn keys_sizing(
 pub(super) fn hear_speech(
     p: &Project,
     sheet_id: &SheetId,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     span: (i64, i64),
     heard: &[TrackId],
@@ -806,17 +805,8 @@ pub(super) fn hear_speech(
     let from = hearing(hear, asked)?;
     let (speech, media) = match from {
         HearFrom::Media | HearFrom::Transcript => {
-            let (s, media, _) = clip_speech(
-                p,
-                sheet_id,
-                env,
-                calc,
-                span,
-                heard,
-                asked,
-                reuse(from),
-                None,
-            )?;
+            let (s, media, _) =
+                clip_speech(p, sheet_id, calc, span, heard, asked, reuse(from), None)?;
             (Arc::new(s), Some(media))
         }
         HearFrom::Mix => (

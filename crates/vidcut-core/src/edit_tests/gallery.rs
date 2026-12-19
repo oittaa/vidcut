@@ -71,12 +71,7 @@ fn memory_to_still_copies_into_powergrade_and_undoes() {
     let mems = f.ok(json!({ "method": "gallery.memory.list", "params": {} }));
     assert_eq!(mems.result[0]["slot"], "A");
     f.ok(json!({ "method": "history.undo", "params": { "steps": 1 } }));
-    assert!(
-        crate::Env::load_powergrades(&f.env)
-            .unwrap()
-            .stills
-            .is_empty()
-    );
+    assert!(f.env.load_powergrades().unwrap().stills.is_empty());
 }
 
 #[test]
@@ -127,20 +122,20 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
     );
     store.save(&mut ed, &was).unwrap();
 
-    let mut other = crate::Env::load_powergrades(&f.env).unwrap();
+    let mut other = f.env.load_powergrades().unwrap();
     let other_album = other.alloc_album_id();
     other.albums.push(Album {
         id: other_album,
         name: "Other Project".into(),
     });
-    crate::Env::save_powergrades(&f.env, &other).unwrap();
+    f.env.save_powergrades(&other).unwrap();
 
     let mut ed = crate::store::Store::open(&path).unwrap().load().unwrap();
     run(
         &mut ed,
         json!({ "method": "history.undo", "params": { "steps": 1 } }),
     );
-    let pg = crate::Env::load_powergrades(&f.env).unwrap();
+    let pg = f.env.load_powergrades().unwrap();
     assert!(pg.stills.is_empty());
     assert!(pg.album(other_album).is_some());
     assert_eq!(
@@ -195,10 +190,7 @@ fn disk_backed_history_restores_powergrade_branch() {
         run(&mut ed, json!({ "method": "gallery.get", "params": {} })).result_public_json()[0]["id"],
         "pg1"
     );
-    assert_eq!(
-        crate::Env::load_powergrades(&f.env).unwrap().stills.len(),
-        1
-    );
+    assert_eq!(f.env.load_powergrades().unwrap().stills.len(), 1);
 }
 
 #[test]
@@ -683,12 +675,14 @@ fn clip_filter_finds_matte_and_tracked_nodes_inside_compound() {
     assert!(vidcut_edit::ops::clip_filter::admits(
         p,
         clip_b,
-        &vidcut_project::model::ClipFilter::MatteNodes
+        &vidcut_project::model::ClipFilter::MatteNodes,
+        0,
     ));
     assert!(vidcut_edit::ops::clip_filter::admits(
         p,
         clip_b,
-        &vidcut_project::model::ClipFilter::Tracked
+        &vidcut_project::model::ClipFilter::Tracked,
+        0,
     ));
 }
 

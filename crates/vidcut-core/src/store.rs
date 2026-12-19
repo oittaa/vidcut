@@ -2630,8 +2630,8 @@ mod tests {
                 ed.apply(
                     Envelope::from_json(request).unwrap(),
                     &FakeEnv::default().settings(),
-                    &FakeEnv::default(),
                     None,
+                    |_| Ok(()),
                 )
             })
             .unwrap();
@@ -2827,8 +2827,8 @@ mod tests {
                 ed.apply(
                     Envelope::from_json(request).unwrap(),
                     &FakeEnv::default().settings(),
-                    &FakeEnv::default(),
                     None,
+                    |_| Ok(()),
                 )
             })
             .unwrap();
@@ -2911,13 +2911,8 @@ mod tests {
         )
         .unwrap();
         let was = ed.project().clone();
-        ed.apply(
-            req,
-            &FakeEnv::default().settings(),
-            &FakeEnv::default(),
-            None,
-        )
-        .unwrap();
+        ed.apply(req, &FakeEnv::default().settings(), None, |_| Ok(()))
+            .unwrap();
         store.save(&mut ed, &was).unwrap();
         let written: Vec<i64> = store
             .with_conn(|c| {
@@ -2987,8 +2982,8 @@ mod tests {
                     )
                     .unwrap(),
                     &FakeEnv::default().settings(),
-                    &FakeEnv::default(),
                     None,
+                    |_| Ok(()),
                 )
             })
             .unwrap();
@@ -3044,13 +3039,8 @@ mod tests {
         )
         .unwrap();
         let was = ed.project().clone();
-        ed.apply(
-            rename,
-            &FakeEnv::default().settings(),
-            &FakeEnv::default(),
-            None,
-        )
-        .unwrap();
+        ed.apply(rename, &FakeEnv::default().settings(), None, |_| Ok(()))
+            .unwrap();
         store.save(&mut ed, &was).unwrap();
         let blobs: i64 = store
             .with_conn(|c| {
@@ -3096,13 +3086,8 @@ mod tests {
         let add_c =
             Envelope::from_json(json!({"method": "bins.add", "params": {"path": "c"}})).unwrap();
         let was = ed.project().clone();
-        ed.apply(
-            add_c,
-            &FakeEnv::default().settings(),
-            &FakeEnv::default(),
-            None,
-        )
-        .unwrap();
+        ed.apply(add_c, &FakeEnv::default().settings(), None, |_| Ok(()))
+            .unwrap();
         store.save(&mut ed, &was).unwrap();
         let loaded = store.load().unwrap();
         assert_eq!(
@@ -3133,12 +3118,7 @@ mod tests {
         let undo =
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
         moved
-            .apply(
-                undo,
-                &FakeEnv::default().settings(),
-                &FakeEnv::default(),
-                None,
-            )
+            .apply(undo, &FakeEnv::default().settings(), None, |_| Ok(()))
             .unwrap();
         assert_eq!(
             (
@@ -3189,12 +3169,7 @@ mod tests {
         let undo =
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
         moved
-            .apply(
-                undo,
-                &FakeEnv::default().settings(),
-                &FakeEnv::default(),
-                None,
-            )
+            .apply(undo, &FakeEnv::default().settings(), None, |_| Ok(()))
             .unwrap();
         assert_eq!(moved.project().media(m1).unwrap().path, b.join("clip.mp4"));
     }

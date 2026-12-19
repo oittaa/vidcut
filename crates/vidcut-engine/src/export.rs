@@ -1568,7 +1568,14 @@ fn chosen_clips(
         return Err(Error::usage("give clips or clip_filter, not both"));
     }
     if let Some(f) = &params.clip_filter {
-        return vidcut_edit::ops::clip_filter::met(p, sheet_id, f, range).map(Some);
+        return vidcut_edit::ops::clip_filter::met(
+            p,
+            sheet_id,
+            f,
+            range,
+            vidcut_system::time::now_ms(),
+        )
+        .map(Some);
     }
     for &id in &params.clips {
         let c = p

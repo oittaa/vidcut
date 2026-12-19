@@ -23,7 +23,7 @@ use vidcut_project::transcript;
 
 use super::resolve::*;
 use super::speech::*;
-use super::{Ask, CalcCtx, Env, Missing};
+use super::{Ask, CalcCtx, Missing};
 
 fn note_subtitle(
     names: &mut TrackNames,
@@ -56,7 +56,6 @@ pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &vidcut_commands::Request,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
 ) -> Option<Ask<(SubtitlesAnswer, TrackNames)>> {
@@ -68,7 +67,7 @@ pub(super) fn try_edit(
             add(p, sheet_id, params, playhead).map_err(Missing::from)
         }
         SubtitlesCommand::SubtitlesSet(params) => {
-            set(p, sheet_id, params, env, playhead).map_err(Missing::from)
+            set(p, sheet_id, params, playhead).map_err(Missing::from)
         }
         SubtitlesCommand::SubtitlesSetWord { cue, word, style } => {
             set_word(p, sheet_id, cue, *word, style, playhead).map_err(Missing::from)
@@ -102,12 +101,12 @@ pub(super) fn try_edit(
         }
         SubtitlesCommand::SubtitlesImport(params) => import(p, sheet_id, params, calc, playhead),
         SubtitlesCommand::SubtitlesTranscribe(params) => {
-            transcribe(p, sheet_id, params, env, calc, playhead)
+            transcribe(p, sheet_id, params, calc, playhead)
         }
         SubtitlesCommand::SubtitlesTimeWords(params) => {
-            time_words_cmd(p, sheet_id, params, env, calc, playhead)
+            time_words_cmd(p, sheet_id, params, calc, playhead)
         }
-        SubtitlesCommand::SubtitlesRetime(params) => retime_cmd(p, sheet_id, params, env, calc),
+        SubtitlesCommand::SubtitlesRetime(params) => retime_cmd(p, sheet_id, params, calc),
         SubtitlesCommand::SubtitlesList { .. } | SubtitlesCommand::SubtitlesExport(_) => {
             return None;
         }
@@ -243,7 +242,6 @@ fn set(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &SubtitlesSet,
-    env: &dyn Env,
     playhead: Option<i64>,
 ) -> Result<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesSet {
@@ -277,7 +275,7 @@ fn set(
         words.clone(),
     )?;
     if how == ops::subtitles::Words::Spread {
-        time_from_kept(p, sheet_id, env, id)?;
+        time_from_kept(p, sheet_id, id)?;
     }
     ops::subtitles::set_who(p, sheet_id, id, speaker.as_deref(), color.as_deref())?;
     if let Some(style) = style {
@@ -521,7 +519,6 @@ fn transcribe(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &SubtitlesTranscribe,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
 ) -> Ask<(SubtitlesAnswer, TrackNames)> {
@@ -574,7 +571,6 @@ fn transcribe(
             let (s, media, people) = clip_speech(
                 p,
                 sheet_id,
-                env,
                 calc,
                 (a, b),
                 &heard,
@@ -739,7 +735,6 @@ fn time_words_cmd(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &SubtitlesTimeWords,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
 ) -> Ask<(SubtitlesAnswer, TrackNames)> {
@@ -818,7 +813,7 @@ fn time_words_cmd(
     });
     let heard = heard_tracks(p, sheet_id, tracks.as_deref())?;
     let asked = parakeet_asked(language.clone(), *download, *find, *sound_db);
-    let (speech, media, from) = hear_speech(p, sheet_id, env, calc, (a, b), &heard, &asked, *hear)?;
+    let (speech, media, from) = hear_speech(p, sheet_id, calc, (a, b), &heard, &asked, *hear)?;
     let (words, matched, unmatched) = time_words(p, sheet_id, ti, &which, &speech.said, a);
     let mut names = TrackNames::default();
     let track = note_subtitle(&mut names, p, sheet_id, ti);
@@ -923,7 +918,6 @@ fn retime_cmd(
     p: &mut Project,
     sheet_id: &SheetId,
     r: &SubtitlesRetime,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
 ) -> Ask<(SubtitlesAnswer, TrackNames)> {
     let ti = match &r.track {
@@ -960,7 +954,6 @@ fn retime_cmd(
         let (heard, media, _) = hear_speech(
             p,
             sheet_id,
-            env,
             calc,
             (0, p.end(sheet_id)),
             &heard,

@@ -31,7 +31,6 @@ pub(super) enum Step {
     Task(Work, Task),
     Make(Make),
     Measure(Measure, Box<Envelope>, Option<i64>),
-    Encode(Measure, Box<Envelope>, String, &'static str),
     Need(Box<vidcut_core::editor::Need>, Box<InFlight>),
 }
 
@@ -84,6 +83,13 @@ pub(super) fn need_job(
         }
         Request::Sound(SoundCommand::SpeakersMatch(_)) => ("Match Speakers".into(), "voices"),
         Request::Media(MediaCommand::VoicesSave { .. }) => ("Save Voice".into(), "voices"),
+        Request::Media(MediaCommand::ProxyGenerate { .. }) => (
+            proxies_title(
+                project.unwrap_or(&Project::new(Default::default())),
+                request,
+            ),
+            "proxy",
+        ),
         Request::Timeline(TimelineCommand::MulticamSmartSwitch(_)) => {
             ("Multicam SmartSwitch".into(), "smart_switch")
         }

@@ -883,6 +883,7 @@ pub struct StillExportParams<'a> {
     pub with_display_lut: bool,
     pub stills_dir: &'a Path,
     pub powergrades_dir: &'a Path,
+    pub out_is_dir: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -938,7 +939,7 @@ pub fn export_stills(
         return Err(Error::invalid("no stills to export"));
     }
     let path_fmt = StillFormat::from_path(params.path);
-    let single_file = targets.len() == 1 && path_fmt.is_some() && !params.path.is_dir();
+    let single_file = targets.len() == 1 && path_fmt.is_some() && !params.out_is_dir;
     let format = params.format.or(path_fmt).unwrap_or(StillFormat::Dpx);
     let use_labels = params
         .use_labels

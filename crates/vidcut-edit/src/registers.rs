@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use vidcut_commands::RegisterSummary;
 use vidcut_project::model::SheetId;
@@ -13,7 +12,7 @@ use vidcut_commands::{ClipAttribute, PasteKeyTiming, RegisterScope};
 use vidcut_project::model::{ClipId, Project, TrackClip, TrackSlot};
 use vidcut_project::time::Rational;
 
-const SLOTS: usize = 5;
+pub const SLOTS: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Register {
@@ -94,53 +93,29 @@ pub fn check_slot(slot: u8) -> Result<usize> {
     Ok(usize::from(slot - 1))
 }
 
-fn global_path(config_dir: &Path) -> PathBuf {
+pub fn global_path(config_dir: &Path) -> PathBuf {
     config_dir.join("registers.json")
 }
 
-fn read_raw(path: &Path) -> Result<std::result::Result<[Value; SLOTS], String>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Ok(Default::default())),
-        Err(e) => return Err(Error::internal(format!("{}: {e}", path.display()))),
-    };
-    let parsed: Value = match serde_json::from_str(&text) {
+pub fn parse_raw(text: &str) -> std::result::Result<[Value; SLOTS], String> {
+    let parsed: Value = match serde_json::from_str(text) {
         Ok(v) => v,
-        Err(e) => return Ok(Err(format!("invalid registers file ({e})"))),
+        Err(e) => return Err(format!("invalid registers file ({e})")),
     };
     let Some(list) = parsed.get("slots").and_then(Value::as_array) else {
-        return Ok(Err("invalid registers file (no `slots` list)".into()));
+        return Err("invalid registers file (no `slots` list)".into());
     };
-    Ok(Ok(std::array::from_fn(|i| {
+    Ok(std::array::from_fn(|i| {
         list.get(i).cloned().unwrap_or_default()
-    })))
+    }))
 }
 
-pub fn load_global(config_dir: &Path) -> Result<Slots> {
-    Ok(match read_raw(&global_path(config_dir))? {
-        Ok(raw) => raw.each_ref().map(Slot::from_value),
-        Err(why) => unreadable_slots(&why),
-    })
+pub fn slots_from_raw(raw: [Value; SLOTS]) -> Slots {
+    raw.each_ref().map(Slot::from_value)
 }
 
-pub fn save_global(config_dir: &Path, slot: u8, reg: Option<&Register>) -> Result<Slots> {
-    let idx = check_slot(slot)?;
-    let path = global_path(config_dir);
-    let failed = |e: &dyn std::fmt::Display| Error::internal(format!("{}: {e}", path.display()));
-    let _held = vidcut_system::temp::lock(&path).map_err(|e| failed(&e))?;
-    let mut raw = read_raw(&path)?.unwrap_or_default();
-    raw[idx] = match reg {
-        Some(r) => serde_json::to_value(r).map_err(|e| Error::internal(e.to_string()))?,
-        None => Value::Null,
-    };
-    let json = serde_json::to_vec_pretty(&json!({ "slots": raw }))
-        .map_err(|e| Error::internal(e.to_string()))?;
-    let (temp, mut file) = vidcut_system::temp::file(&path).map_err(|e| failed(&e))?;
-    file.write_all(&json).map_err(|e| failed(&e))?;
-    file.sync_all().map_err(|e| failed(&e))?;
-    drop(file);
-    temp.keep(&path).map_err(|e| failed(&e))?;
-    Ok(raw.each_ref().map(Slot::from_value))
+pub fn encode_raw(raw: &[Value; SLOTS]) -> Result<Vec<u8>> {
+    serde_json::to_vec_pretty(&json!({ "slots": raw })).map_err(|e| Error::internal(e.to_string()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -321,56 +296,6 @@ mod tests {
         assert!(check_slot(6).is_err());
         assert_eq!(check_slot(1).unwrap(), 0);
         assert_eq!(check_slot(5).unwrap(), 4);
-    }
-
-    fn plain(name: &str) -> Register {
-        Register {
-            name: name.into(),
-            clips: Vec::new(),
-            fps: vidcut_project::model::Settings::default().fps,
-            attributes: vec![ClipAttribute::Opacity],
-            keyframes: PasteKeyTiming::Maintain,
-            ripple: false,
-            flags: Vec::new(),
-            saved_at: None,
-        }
-    }
-
-    #[test]
-    fn unreadable_global_slot_stays_reported_until_replaced() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            global_path(dir.path()),
-            r#"{"slots": [null, {"name": 7}, null, null, null]}"#,
-        )
-        .unwrap();
-        assert!(matches!(
-            load_global(dir.path()).unwrap()[1],
-            Slot::Unreadable(_)
-        ));
-
-        let saved = save_global(dir.path(), 1, Some(&plain("A"))).unwrap();
-        assert_eq!(saved[0], Slot::Filled(plain("A")));
-        assert!(matches!(saved[1], Slot::Unreadable(_)));
-
-        let cleared = save_global(dir.path(), 2, None).unwrap();
-        assert_eq!(cleared[1], Slot::Empty);
-        assert_eq!(
-            load_global(dir.path()).unwrap()[0],
-            Slot::Filled(plain("A"))
-        );
-    }
-
-    #[test]
-    fn invalid_global_file_reads_unreadable_and_save_replaces_it() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(global_path(dir.path()), "not json").unwrap();
-        let loaded = load_global(dir.path()).unwrap();
-        assert!(loaded.iter().all(|s| matches!(s, Slot::Unreadable(_))));
-
-        let saved = save_global(dir.path(), 3, Some(&plain("B"))).unwrap();
-        assert_eq!(saved[0], Slot::Empty);
-        assert_eq!(saved[2], Slot::Filled(plain("B")));
     }
 
     #[test]

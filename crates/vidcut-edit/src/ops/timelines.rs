@@ -486,6 +486,7 @@ pub fn set(
     s: &TimelineSet,
     monitor: Option<BusOrTrack>,
     playhead: Option<i64>,
+    now_ms: u64,
 ) -> Result<Option<Retimed>> {
     let t = p
         .whole_timeline(id)
@@ -504,7 +505,7 @@ pub fn set(
         Some(f) => {
             let mut q = lookup::render::top(p);
             q.open_timeline(id)?;
-            let r = super::clip_filter::resolve(&q, &q.open_sheet(), f, playhead);
+            let r = super::clip_filter::resolve(&q, &q.open_sheet(), f, playhead, now_ms);
             super::clip_filter::check(&q, &r)?;
             Some(r)
         }
@@ -539,7 +540,12 @@ pub fn set(
             let filter = resolved.as_ref().unwrap_or(&t.clip_filter);
             let mut q = lookup::render::top(p);
             q.open_timeline(id)?;
-            Some(super::clip_filter::span(&q, &q.open_sheet(), filter)?)
+            Some(super::clip_filter::span(
+                &q,
+                &q.open_sheet(),
+                filter,
+                now_ms,
+            )?)
         }
         _ => None,
     };

@@ -7,7 +7,7 @@ use vidcut_project::lookup::render::top;
 use vidcut_project::model::{ClipId, Project, RenderJob, RenderJobId, RenderStatus, TimelineId};
 use vidcut_project::time::{RangeEnd, RangeSpec, TimeSpec};
 
-fn fixed(p: &Project, mut export: ExportParams) -> Result<(TimelineId, ExportParams)> {
+fn fixed(p: &Project, mut export: ExportParams, now_ms: u64) -> Result<(TimelineId, ExportParams)> {
     let timeline = p
         .open_id()
         .ok_or_else(|| Error::not_found("no timeline is open"))?;
@@ -34,14 +34,14 @@ fn fixed(p: &Project, mut export: ExportParams) -> Result<(TimelineId, ExportPar
     if export.per_clip
         && let Some(f) = export.clip_filter.take()
     {
-        export.clips = super::clip_filter::met(&top, &top.open_sheet(), &f, (a, b))?;
+        export.clips = super::clip_filter::met(&top, &top.open_sheet(), &f, (a, b), now_ms)?;
     }
     export.background = false;
     Ok((timeline, export))
 }
 
-pub fn add(p: &mut Project, export: ExportParams) -> Result<RenderJobId> {
-    let (timeline, export) = fixed(p, export)?;
+pub fn add(p: &mut Project, export: ExportParams, now_ms: u64) -> Result<RenderJobId> {
+    let (timeline, export) = fixed(p, export, now_ms)?;
     let id = RenderJob::next_id(&p.queue);
     p.queue.push(RenderJob {
         id,
@@ -53,9 +53,9 @@ pub fn add(p: &mut Project, export: ExportParams) -> Result<RenderJobId> {
     Ok(id)
 }
 
-pub fn update(p: &mut Project, job: RenderJobId, export: ExportParams) -> Result<()> {
+pub fn update(p: &mut Project, job: RenderJobId, export: ExportParams, now_ms: u64) -> Result<()> {
     let i = find(p, job)?;
-    let (timeline, export) = fixed(p, export)?;
+    let (timeline, export) = fixed(p, export, now_ms)?;
     let j = &mut p.queue[i];
     j.timeline = timeline;
     j.export = export;
@@ -141,13 +141,13 @@ pub fn ended(
     Ok(())
 }
 
-pub fn change(p: &mut Project, request: &Request) -> Result<Value> {
+pub fn change(p: &mut Project, request: &Request, now_ms: u64) -> Result<Value> {
     Ok(match request {
         Request::Export(ExportCommand::RenderAdd(export)) => {
-            json!({ "id": add(p, export.clone())? })
+            json!({ "id": add(p, export.clone(), now_ms)? })
         }
         Request::Export(ExportCommand::RenderUpdate { job, export }) => {
-            update(p, *job, export.clone())?;
+            update(p, *job, export.clone(), now_ms)?;
             Value::Null
         }
         Request::Export(ExportCommand::RenderRemove { jobs }) => {

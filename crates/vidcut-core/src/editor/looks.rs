@@ -9,7 +9,7 @@ use vidcut_project::measure::PlanSpec;
 use vidcut_project::model::{Clip, ClipId, Media, Project, Subject, Timed};
 use vidcut_project::time::TimeSpec;
 
-use super::edit::{Pass, powergrades_for, run};
+use super::edit::{Pass, run};
 use super::resolve::{
     comp_frame, grade_of, need, resolve, resolve_clip, resolve_clips, speed_at, target_of,
     time_or_playhead,
@@ -43,11 +43,10 @@ pub fn models_after(
     sheet_id: &SheetId,
     request: &Request,
     settings: &EditSettings,
-    env: &dyn Env,
     playhead: Option<i64>,
 ) -> Result<Models> {
     let mut working = p.clone();
-    let mut pg = powergrades_for(request, env)?;
+    let mut pg = vidcut_project::model::PowerGrades::default();
     let known = KnownValues::default();
     let mut used = Vec::new();
     let mut file_writes = Vec::new();
@@ -58,6 +57,7 @@ pub fn models_after(
     let mut write_sidecars = Vec::new();
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
+    let mut remove_files = Vec::new();
     let mut calc = CalcCtx {
         settings,
         known: &known,
@@ -70,13 +70,14 @@ pub fn models_after(
         write_sidecars: &mut write_sidecars,
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
+        remove_files: &mut remove_files,
+        now_ms: 0,
         step: 0,
     };
     match run(
         &mut working,
         &mut pg,
         request,
-        env,
         &mut calc,
         playhead,
         Pass::DryRun,

@@ -369,13 +369,8 @@ pub(crate) fn run_with(
                     ));
                 }
             };
-            let (look, path) = vidcut_edit::ops::looks::save(
-                &looks::dir(),
-                name,
-                &styled,
-                *overwrite,
-                envelope.dry_run,
-            )?;
+            let (look, path) =
+                crate::looks::save(&looks::dir(), name, &styled, *overwrite, envelope.dry_run)?;
             picture_answer(vidcut_commands::PictureAnswer::LooksSave(Box::new(
                 vidcut_commands::LooksSaveAnswer {
                     look: listed_look(&look),
@@ -384,8 +379,7 @@ pub(crate) fn run_with(
             )))
         }
         Request::Picture(PictureCommand::LooksDelete { kind, name }) => {
-            let path =
-                vidcut_edit::ops::looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
+            let path = crate::looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
             picture_answer(vidcut_commands::PictureAnswer::LooksDelete(
                 vidcut_commands::LooksDeleteAnswer {
                     deleted: name.trim().to_string(),
@@ -1116,7 +1110,7 @@ fn run_calc(
     let editor = store.load_project()?;
     let base_rev = editor.project().rev;
     loop {
-        match editor.calculate(envelope.clone(), now_ms, &settings, &known, env, None)? {
+        match editor.calculate(envelope.clone(), now_ms, &settings, &known, None)? {
             vidcut_core::editor::EditOutcome::Need(need) if !need.is_async() => {
                 crate::env::fetch_sync_need(need, env, &mut known)?;
             }
@@ -1153,13 +1147,10 @@ fn run_calc(
                             write_sidecars: effects.write_sidecars,
                             remove_transcripts: effects.remove_transcripts,
                             mask_puts: effects.mask_puts,
+                            remove_files: effects.remove_files,
                         };
-                        fresh.commit_with(*out, env, || {
-                            if !envelope.dry_run {
-                                crate::env::apply_file_effects(env, &file_effects)
-                            } else {
-                                Ok(())
-                            }
+                        fresh.commit_with(*out, |pg| {
+                            crate::env::commit_effects(env, pg, &file_effects, envelope.dry_run)
                         })
                     } else {
                         loop {
@@ -1168,7 +1159,6 @@ fn run_calc(
                                 now_ms,
                                 &settings,
                                 &known,
-                                env,
                                 None,
                             )? {
                                 vidcut_core::editor::EditOutcome::Need(need)
@@ -1196,6 +1186,7 @@ fn run_calc(
                                         write_sidecars: effects.write_sidecars,
                                         remove_transcripts: effects.remove_transcripts,
                                         mask_puts: effects.mask_puts,
+                                        remove_files: effects.remove_files,
                                     };
                                     if !again.commits() {
                                         if !envelope.dry_run {
@@ -1203,12 +1194,13 @@ fn run_calc(
                                         }
                                         break Ok(again.response);
                                     }
-                                    break fresh.commit_with(*again, env, || {
-                                        if !envelope.dry_run {
-                                            crate::env::apply_file_effects(env, &file_effects)
-                                        } else {
-                                            Ok(())
-                                        }
+                                    break fresh.commit_with(*again, |pg| {
+                                        crate::env::commit_effects(
+                                            env,
+                                            pg,
+                                            &file_effects,
+                                            envelope.dry_run,
+                                        )
                                     });
                                 }
                             }

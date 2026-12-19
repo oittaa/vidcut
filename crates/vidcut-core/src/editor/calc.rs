@@ -21,9 +21,9 @@ use vidcut_project::imported::{Imported, SubtitleWriting, SubtitleWritten, Timel
 use vidcut_project::lookup;
 use vidcut_project::measure::{PlanSpec, SilentTarget};
 use vidcut_project::model::{
-    Duck, ImageSequence, Kept, Media, MediaDetails, MediaId, PowerGrades, PowerGradesDelta,
-    Project, Retime, SheetId, StillSidecar, Subject, SubtitleFileFormat, TimelineSpace, Title,
-    TrackId, Upscaler,
+    Duck, ImageSequence, Kept, Media, MediaDetails, MediaId, MediaInfo, PowerGrades,
+    PowerGradesDelta, Project, Retime, SheetId, StillSidecar, Subject, SubtitleFileFormat,
+    TimelineSpace, Title, TrackId, Upscaler,
 };
 use vidcut_project::speech::SubtitleFormat;
 use vidcut_project::subtitles::{Read as SubtitlesRead, Timed as SubtitlesTimed};
@@ -32,8 +32,30 @@ use vidcut_project::transcript::{Asked, Speech};
 use vidcut_project::voices::{KnownVoice, Library as VoiceLibrary, Signature, VoiceSample};
 
 use super::delta::Delta;
-use super::env::ProbedMedia;
 use super::masks::TrackNeed;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProbedMedia {
+    pub path: PathBuf,
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub info: MediaInfo,
+    pub sequence: Option<ImageSequence>,
+    pub fingerprint: Option<String>,
+    pub subtitles: Option<vidcut_project::model::SubtitleFile>,
+    pub font: Option<vidcut_project::model::FontFile>,
+    pub tags: vidcut_project::model::MediaTags,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeneratedProxy {
+    pub path: PathBuf,
+    pub width: u32,
+    pub height: u32,
+    pub codec: String,
+    pub made_with: Option<String>,
+    pub copies: Option<vidcut_project::export::Copied>,
+}
 
 pub type PresentKey = (PathBuf, u64, i64, Option<ImageSequence>);
 
@@ -103,6 +125,7 @@ pub enum NeedKey {
     SubjectMasks(usize, String, bool),
     SubjectTracks(usize, String),
     SaveKnownVoice(usize),
+    GenerateProxy(usize, MediaId),
     Other,
 }
 
@@ -374,6 +397,21 @@ pub enum Need {
         project: Box<Project>,
         need: Box<TrackNeed>,
     },
+    IsFile {
+        path: PathBuf,
+    },
+    IsDir {
+        path: PathBuf,
+    },
+    PowerGrades,
+    GenerateProxy {
+        step: usize,
+        media: Box<Media>,
+        longest: u32,
+        codec: Option<String>,
+        dir: PathBuf,
+        dry_run: bool,
+    },
 }
 
 impl Need {
@@ -508,6 +546,7 @@ impl Need {
                 NeedKey::SubjectTracks(*step, format!("{:?}", need.plan))
             }
             Self::SaveKnownVoice { step, .. } => NeedKey::SaveKnownVoice(*step),
+            Self::GenerateProxy { step, media, .. } => NeedKey::GenerateProxy(*step, media.id),
             _ => NeedKey::Other,
         }
     }
@@ -542,6 +581,7 @@ impl Need {
                 | Self::WindowFlow { .. }
                 | Self::SubjectMasks { .. }
                 | Self::SubjectTracks { .. }
+                | Self::GenerateProxy { dry_run: false, .. }
         )
     }
 
@@ -555,7 +595,8 @@ impl Need {
             | Self::Shake { .. }
             | Self::LensDistortion { .. }
             | Self::WindowFlow { .. }
-            | Self::SubjectTracks { .. } => true,
+            | Self::SubjectTracks { .. }
+            | Self::GenerateProxy { dry_run: false, .. } => true,
             Self::VoiceSignatures { download, .. } => *download,
             _ => false,
         }
@@ -606,6 +647,9 @@ impl Need {
             | Self::SubjectTracks { .. } => "the picture changed while analyzing it; run it again",
             Self::VoiceIsolation { .. } | Self::AiUpscaler { .. } | Self::Interpolator { .. } => {
                 "the project changed while preparing AI models; run it again"
+            }
+            Self::GenerateProxy { .. } => {
+                "the project changed while generating proxies; run it again"
             }
             _ => "the project changed while reading files; run it again",
         }
@@ -738,6 +782,15 @@ type KnownSubjectMasks = (
 type KnownPickedColors = (usize, PlanSpec, Vec<[f64; 2]>, Result<Vec<[f64; 3]>>);
 type KnownLensDistortion = (usize, Vec<PresentKey>, PlanSpec, i64, Result<f64>);
 type KnownSubjectTracks = (usize, TrackNeed, Result<Vec<String>>);
+type KnownGeneratedProxy = (
+    usize,
+    MediaId,
+    u32,
+    Option<String>,
+    PathBuf,
+    bool,
+    Result<GeneratedProxy>,
+);
 
 #[derive(Debug, Clone, Default)]
 pub struct KnownValues {
@@ -809,6 +862,10 @@ pub struct KnownValues {
     pub window_flows: Vec<KnownWindowFlow>,
     pub subject_masks: Vec<KnownSubjectMasks>,
     pub subject_tracks: Vec<KnownSubjectTracks>,
+    pub is_file: HashMap<PathBuf, bool>,
+    pub is_dir: HashMap<PathBuf, bool>,
+    pub powergrades: Option<Result<PowerGrades>>,
+    pub generated_proxies: Vec<KnownGeneratedProxy>,
 }
 
 impl KnownValues {
@@ -890,17 +947,10 @@ pub enum UsedTranscript {
     },
 }
 
-#[derive(Debug)]
-pub struct PgPending {
-    pub(crate) lock: Option<std::fs::File>,
-    pub(crate) now: PowerGrades,
-    pub delta: PowerGradesDelta,
-}
-
 #[derive(Debug, Default)]
 pub struct EditEffects {
     pub used_transcripts: Vec<UsedTranscript>,
-    pub pg: Option<PgPending>,
+    pub pg: Option<PowerGradesDelta>,
     pub file_writes: Vec<FileWrite>,
     pub render_stills: Vec<RenderStillEffect>,
     pub import_stills: Vec<ImportStillEffect>,
@@ -909,6 +959,7 @@ pub struct EditEffects {
     pub write_sidecars: Vec<WriteStillSidecar>,
     pub remove_transcripts: Vec<RemoveTranscript>,
     pub mask_puts: Vec<(String, Arc<[f32]>)>,
+    pub remove_files: Vec<PathBuf>,
 }
 
 impl EditEffects {
@@ -921,6 +972,7 @@ impl EditEffects {
             || !self.write_sidecars.is_empty()
             || !self.remove_transcripts.is_empty()
             || !self.mask_puts.is_empty()
+            || !self.remove_files.is_empty()
     }
 }
 
@@ -980,6 +1032,8 @@ pub(crate) struct CalcCtx<'a> {
     pub write_sidecars: &'a mut Vec<WriteStillSidecar>,
     pub remove_transcripts: &'a mut Vec<RemoveTranscript>,
     pub mask_puts: &'a mut Vec<(String, Arc<[f32]>)>,
+    pub remove_files: &'a mut Vec<PathBuf>,
+    pub now_ms: u64,
     pub step: usize,
 }
 
@@ -1994,5 +2048,67 @@ impl CalcCtx<'_> {
             project: Box::new(p.clone()),
             need: Box::new(need.clone()),
         })))
+    }
+
+    pub fn is_file(&self, path: &Path) -> Ask<bool> {
+        if let Some(&ok) = self.known.is_file.get(path) {
+            return Ok(ok);
+        }
+        Err(Missing::Need(Box::new(Need::IsFile {
+            path: path.to_path_buf(),
+        })))
+    }
+
+    pub fn is_dir(&self, path: &Path) -> Ask<bool> {
+        if let Some(&ok) = self.known.is_dir.get(path) {
+            return Ok(ok);
+        }
+        Err(Missing::Need(Box::new(Need::IsDir {
+            path: path.to_path_buf(),
+        })))
+    }
+
+    pub fn powergrades(&self) -> Ask<Result<PowerGrades>> {
+        if let Some(r) = &self.known.powergrades {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::PowerGrades)))
+    }
+
+    pub fn generate_proxy(
+        &self,
+        media: &Media,
+        longest: u32,
+        codec: Option<&str>,
+        dir: &Path,
+        dry_run: bool,
+    ) -> Ask<Result<GeneratedProxy>> {
+        if let Some((_, _, _, _, _, _, r)) =
+            self.known
+                .generated_proxies
+                .iter()
+                .find(|(st, id, l, c, d, dr, _)| {
+                    *st == self.step
+                        && *id == media.id
+                        && *l == longest
+                        && c.as_deref() == codec
+                        && d == dir
+                        && *dr == dry_run
+                })
+        {
+            return Ok(r.clone());
+        }
+        Err(Missing::Need(Box::new(Need::GenerateProxy {
+            step: self.step,
+            media: Box::new(media.clone()),
+            longest,
+            codec: codec.map(str::to_string),
+            dir: dir.to_path_buf(),
+            dry_run,
+        })))
+    }
+
+    pub fn remove_file(&mut self, path: &Path) {
+        self.remove_files.push(path.to_path_buf());
     }
 }

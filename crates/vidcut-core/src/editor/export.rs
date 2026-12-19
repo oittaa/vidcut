@@ -11,14 +11,15 @@ use crate::describe::{Words, file_name};
 pub(super) fn try_edit(
     p: &mut Project,
     request: &Request,
+    now_ms: u64,
 ) -> Option<Result<(ExportAnswer, TrackNames)>> {
     let Request::Export(cmd) = request else {
         return None;
     };
     Some(
         match cmd {
-            ExportCommand::RenderAdd(export) => render_add(p, export),
-            ExportCommand::RenderUpdate { job, export } => render_update(p, *job, export),
+            ExportCommand::RenderAdd(export) => render_add(p, export, now_ms),
+            ExportCommand::RenderUpdate { job, export } => render_update(p, *job, export, now_ms),
             ExportCommand::RenderRemove { jobs } => render_remove(p, &jobs.to_vec()),
             ExportCommand::RenderMove { job, to } => render_move(p, *job, *to),
             ExportCommand::RenderRename { job, name } => render_rename(p, *job, name),
@@ -89,8 +90,9 @@ pub(super) fn try_query(
 fn render_add(
     p: &mut Project,
     export: &vidcut_project::export::ExportParams,
+    now_ms: u64,
 ) -> Result<ExportAnswer> {
-    let id = ops::render::add(p, export.clone())?;
+    let id = ops::render::add(p, export.clone(), now_ms)?;
     Ok(ExportAnswer::RenderAdd(RenderAddAnswer::Added { id }))
 }
 
@@ -98,8 +100,9 @@ fn render_update(
     p: &mut Project,
     job: RenderJobId,
     export: &vidcut_project::export::ExportParams,
+    now_ms: u64,
 ) -> Result<ExportAnswer> {
-    ops::render::update(p, job, export.clone())?;
+    ops::render::update(p, job, export.clone(), now_ms)?;
     Ok(ExportAnswer::RenderUpdate(RenderUpdateAnswer::Updated))
 }
 

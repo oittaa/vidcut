@@ -32,7 +32,7 @@ use crate::describe::{Words, bin_name, edit_side, file_name, named, set};
 use super::import::{Import, import_timeline};
 use super::resolve::*;
 use super::speech::pool_item;
-use super::{Ask, CalcCtx, Env, Missing};
+use super::{Ask, CalcCtx, Missing};
 
 fn note_track(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: TrackId) {
     if let Some(t) = p.tracks(sheet_id).by_id(id) {
@@ -48,7 +48,6 @@ pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
-    env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -71,11 +70,11 @@ pub(super) fn try_edit(
         TimelineCommand::TimelineDelete { timeline } => timeline_delete(p, &timeline.to_vec())
             .map(plain)
             .map_err(Missing::from),
-        TimelineCommand::TimelineSet(set) => timeline_set(p, set, playhead)
+        TimelineCommand::TimelineSet(set) => timeline_set(p, set, playhead, calc.now_ms)
             .map(plain)
             .map_err(Missing::from),
         TimelineCommand::TimelineImport(params) => {
-            timeline_import(p, sheet_id, params, env, calc, dry_run).map(plain)
+            timeline_import(p, sheet_id, params, calc, dry_run).map(plain)
         }
         TimelineCommand::MulticamCreate(params) => {
             return Some(multicam_create(p, calc, settings, params).map(plain));
@@ -214,7 +213,6 @@ pub(super) fn try_query(
     p: &Project,
     sheet_id: &SheetId,
     request: &Request,
-    _env: &dyn Env,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
@@ -444,6 +442,7 @@ fn timeline_set(
     p: &mut Project,
     set: &TimelineSet,
     playhead: Option<i64>,
+    now_ms: u64,
 ) -> Result<TimelineAnswer> {
     let open = (p.open_sheet(), p.fps());
     let id = ops::timelines::chosen(p, set.timeline.as_ref())?;
@@ -471,7 +470,7 @@ fn timeline_set(
             }
         })
         .transpose()?;
-    let retimed = ops::timelines::set(p, id, set, monitor, playhead)?;
+    let retimed = ops::timelines::set(p, id, set, monitor, playhead, now_ms)?;
     Ok(TimelineAnswer::Set(rate_change_answer(
         p, open, retimed, playhead,
     )))
@@ -481,8 +480,7 @@ fn timeline_import(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &TimelineImport,
-    env: &dyn Env,
-    calc: &CalcCtx<'_>,
+    calc: &mut CalcCtx<'_>,
     dry_run: bool,
 ) -> Ask<TimelineAnswer> {
     let TimelineImport {
@@ -510,7 +508,6 @@ fn timeline_import(
             flatten: *flatten,
             adopt_rate: true,
         },
-        env,
         calc,
     )?;
     Ok(TimelineAnswer::Import(Box::new(out)))

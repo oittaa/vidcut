@@ -11,7 +11,6 @@ use vidcut_base::{Error, Result};
 use vidcut_commands::{
     Envelope, ProgressReport, Response, TimecodeDisplay, ViewerFrame, ViewerMode,
 };
-use vidcut_core::editor::Env;
 use vidcut_project::model::{Format, Marks, MediaId};
 use vidcut_project::{Project, fingerprint};
 use vidcut_system::threads::Work;

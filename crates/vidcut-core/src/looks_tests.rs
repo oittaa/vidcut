@@ -1,10 +1,44 @@
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::test_support::{FakeEnv, Fixture};
-use vidcut_edit::ops::looks::{delete, find, read, save};
+use crate::test_support::{FakeEnv, Fixture, read_looks as read};
+use vidcut_edit::ops::looks::{find, plan_delete, plan_save};
 use vidcut_project::model::{ClipId, SubtitleStyle, TitleKind, TitleStyle};
-use vidcut_settings::looks::{LookKind, Styled, SubtitleLook, TitleLook, checked_name};
+use vidcut_settings::looks::{Look, LookKind, Styled, SubtitleLook, TitleLook, checked_name};
+
+fn save(
+    dir: &std::path::Path,
+    name: &str,
+    styled: &Styled,
+    overwrite: bool,
+    dry_run: bool,
+) -> vidcut_base::Result<(Look, std::path::PathBuf)> {
+    let mine = read(dir, styled.kind());
+    let (look, path, old, text) = plan_save(&mine, dir, name, styled, overwrite)?;
+    if !dry_run {
+        let folder = path.parent().expect("has a parent");
+        std::fs::create_dir_all(folder).unwrap();
+        if let Some(old) = old.filter(|o| *o != path) {
+            std::fs::rename(&old, &path).unwrap();
+        }
+        std::fs::write(&path, text.as_bytes()).unwrap();
+    }
+    Ok((look, path))
+}
+
+fn delete(
+    dir: &std::path::Path,
+    kind: LookKind,
+    name: &str,
+    dry_run: bool,
+) -> vidcut_base::Result<std::path::PathBuf> {
+    let mine = read(dir, kind);
+    let path = plan_delete(&mine, dir, kind, name)?;
+    if !dry_run {
+        std::fs::remove_file(&path).unwrap();
+    }
+    Ok(path)
+}
 
 fn yellow() -> Styled {
     Styled::Subtitles(SubtitleLook {

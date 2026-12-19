@@ -103,9 +103,14 @@ pub(crate) fn existing(
     crate::export::refuse_written_twice(params)?;
     let mut changed = p.clone();
     match job {
-        Some(job) => render::update(&mut changed, job, params.clone())?,
+        Some(job) => render::update(
+            &mut changed,
+            job,
+            params.clone(),
+            vidcut_system::time::now_ms(),
+        )?,
         None => {
-            render::add(&mut changed, params.clone())?;
+            render::add(&mut changed, params.clone(), vidcut_system::time::now_ms())?;
         }
     }
     let top = lookup::render::top(p);

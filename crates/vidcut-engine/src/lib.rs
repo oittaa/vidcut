@@ -6,6 +6,7 @@ pub(crate) mod export;
 pub mod ipc;
 pub mod live;
 pub(crate) mod look;
+pub(crate) mod looks;
 pub mod preferences;
 pub(crate) mod queue;
 pub(crate) mod registers;
