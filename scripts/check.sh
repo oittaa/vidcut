@@ -782,6 +782,17 @@ if [[ -n "$bridge_serde_json" ]]; then
   exit 1
 fi
 
+step "undo steps use no serde_json"
+undo_serde_json=$(
+  grep -E '^(crates/vidcut-commands/src/(history\.rs|history/.*\.rs|steps\.rs)|crates/vidcut-storage/src/history\.rs)$' "$tmp_check/rs_files" \
+    | LC_ALL=C xargs awk '/serde_json|json!/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }'
+)
+if [[ -n "$undo_serde_json" ]]; then
+  echo "undo steps must not use serde_json or json!:" >&2
+  printf '%s\n' "$undo_serde_json" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "window commands name existing tracks by id"
 track_names=$(
   grep -E '^crates/vidcut-window/src/.*\.rs$' "$tmp_check/rs_files" \

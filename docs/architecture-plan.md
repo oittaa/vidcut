@@ -281,7 +281,7 @@ An export does steps 1 and 2 the same way, and then writes the picture to a file
 | 14 | An edit is only a calculation | no | done |
 | | **Saving** | | |
 | 15 | One interface for the project file | no | done |
-| 16 | Undo without JSON | yes | open |
+| 16 | Undo without JSON | yes | done |
 | 17 | The project file without JSON | yes | open |
 | 18 | The app's own files in one place | no | open |
 | 19 | Cached files, proxies and AI models in one place | no | open |
@@ -625,15 +625,15 @@ Checked by:
 
 Today an undo step records each changed field, and a ripple is one entry that shifts many clips.
 
-- [ ] An undo step holds what changed as typed data: the values before and after.
-- [ ] An undo step is made from the list of what the edit changed. The two projects are not compared a second time.
-- [ ] Clips that moved by the same amount are one entry, as today. A ripple edit does not save each clip it moved.
-- [ ] Undo and redo apply the changes directly.
-- [ ] Saved steps are read only when needed, into the same limited cache as today.
-- [ ] Media paths in saved steps stay relative to the project, as today.
-- [ ] Debug builds still check that undo gives back the earlier project, by comparing typed data.
-- [ ] Values are stored as MessagePack with field names. Formats without field names cannot read the data model back, because it leaves out fields that have their usual value.
-- [ ] First, the whole data model is written and read once in this format, to see that nothing is lost.
+- [x] An undo step holds what changed as typed data: the values before and after.
+- [x] An undo step is made from the list of what the edit changed. The two projects are not compared a second time.
+- [x] Clips that moved by the same amount are one entry, as today. A ripple edit does not save each clip it moved.
+- [x] Undo and redo apply the changes directly.
+- [x] Saved steps are read only when needed, into the same limited cache as today.
+- [x] Media paths in saved steps stay relative to the project, as today.
+- [x] Debug builds still check that undo gives back the earlier project, by comparing typed data.
+- [x] Values are stored as MessagePack with field names. Formats without field names cannot read the data model back, because it leaves out fields that have their usual value.
+- [x] First, the whole data model is written and read once in this format, to see that nothing is lost.
 
 Checked by:
 

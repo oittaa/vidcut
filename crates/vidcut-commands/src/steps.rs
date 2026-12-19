@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use vidcut_project::model::SheetId;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::{Client, ClientKind};
 use vidcut_project::model::{
@@ -51,23 +50,6 @@ pub struct Step {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Call(pub crate::Request);
-
-impl Call {
-    pub fn to_json_parts(&self) -> (String, Value) {
-        let Ok(Value::Object(mut m)) = serde_json::to_value(&self.0) else {
-            return (self.0.method(), Value::Null);
-        };
-        let method = m
-            .remove("method")
-            .and_then(|v| match v {
-                Value::String(s) => Some(s),
-                _ => None,
-            })
-            .unwrap_or_else(|| self.0.method());
-        let params = m.remove("params").unwrap_or(Value::Null);
-        (method, params)
-    }
-}
 
 impl Step {
     pub fn labeled(label: impl Into<String>) -> Self {
