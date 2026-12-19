@@ -159,9 +159,14 @@ impl Live {
             .to_vec()
             .iter()
             .filter_map(|r| resolve_clip(p, sheet_id, r, playhead).ok())
-            .map(|id| vidcut_project::measure::PlanSpec::SoundAlone {
-                sheet: *sheet_id,
-                clip: id,
+            .filter_map(|id| {
+                let spec = vidcut_project::measure::PlanSpec::SoundAlone {
+                    sheet: *sheet_id,
+                    clip: id,
+                };
+                vidcut_plan::render::spec::build(p, &spec)
+                    .ok()
+                    .map(|_| spec)
             })
             .collect();
         if plans.is_empty() {
@@ -394,7 +399,14 @@ impl Live {
             }));
         }
         if let Request::Picture(PictureCommand::MotionTrack { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::track_looks(p, sheet_id, &envelope.request, playhead);
+            let looks: Vec<_> =
+                vidcut_core::editor::track_looks(p, sheet_id, &envelope.request, playhead)
+                    .into_iter()
+                    .filter(|(_, spec, _, _)| vidcut_plan::render::spec::build(p, spec).is_ok())
+                    .collect();
+            if looks.is_empty() {
+                return None;
+            }
             let project = p.clone();
             return Some(Box::new(move || {
                 let env = AvEnv::new();
