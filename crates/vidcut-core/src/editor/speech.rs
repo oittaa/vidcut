@@ -2,11 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use vidcut_project::model::{MediaId, SheetId, Timed, TrackId};
 
-use serde_json::{Value, json};
-
 use crate::transcripts;
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{ClipPart, ClipRef, OneOrMany};
+use vidcut_commands::{
+    AnalyzedRange, AnalyzedWord, ClipPart, ClipRef, KeptTranscriptInfo, MediaTranscribeAnswer,
+    OneOrMany, TrackNames, TranscribedMediaInfo, WordDifference, WordDifferenceOption,
+};
 use vidcut_edit::ops::{self};
 use vidcut_plan::render::ducking::Measured;
 use vidcut_plan::render::{
@@ -73,11 +74,11 @@ pub(super) fn heard_tracks(
         .collect())
 }
 
-pub(super) fn sounding(p: &Project, sheet_id: &SheetId, heard: &[TrackId]) -> Vec<String> {
+pub(super) fn sounding_ids(p: &Project, sheet_id: &SheetId, heard: &[TrackId]) -> Vec<TrackId> {
     p.tracks(sheet_id)
         .iter()
         .filter(|t| heard.contains(&t.id) && t.every_clip().any(|c| c.audio.is_some()))
-        .map(|t| t.place())
+        .map(|t| t.id)
         .collect()
 }
 
@@ -566,29 +567,6 @@ pub(super) fn filler_words(
     (transcript::built_in_fillers(language), "built_in")
 }
 
-pub(super) fn word_json(w: &transcript::Word, start: i64, end: i64, fillers: &[String]) -> Value {
-    let mut v = json!({ "text": w.text, "start": start, "end": end, "joined": w.joined });
-    if transcript::is_filler(&w.text, fillers) {
-        v["filler"] = json!(true);
-    }
-    v
-}
-
-pub(super) fn transcript_json(stream: u32, s: &Speech) -> Value {
-    let mut v = json!({
-        "stream": stream,
-        "model": s.model,
-        "language": s.language,
-        "timing": s.timing,
-        "find": s.found,
-        "words": s.said.iter().map(|x| transcript::words(x).len()).sum::<usize>(),
-    });
-    if let Some(by) = &s.speakers_by {
-        v["speakers_by"] = json!(by);
-    }
-    v
-}
-
 pub(super) fn pool_item(p: &Project, media: MediaId) -> Result<&Media> {
     vidcut_project::lookup::pooled_of(p, Some(media))
 }
@@ -612,24 +590,55 @@ pub(super) fn known_transcript<'a>(
     })
 }
 
-pub(super) fn kept_json(stream: u32, kept: &[transcripts::Kept], main: &str) -> Vec<Value> {
+pub(super) fn analyzed_word(
+    w: &transcript::Word,
+    start: i64,
+    end: i64,
+    fillers: &[String],
+) -> AnalyzedWord {
+    AnalyzedWord {
+        text: w.text.clone(),
+        start,
+        end,
+        joined: w.joined,
+        filler: transcript::is_filler(&w.text, fillers),
+        file_time: None,
+        speaker: None,
+        name: None,
+        person: None,
+    }
+}
+
+pub(super) fn kept_info(
+    stream: u32,
+    kept: &[transcripts::Kept],
+    main: &str,
+) -> Vec<KeptTranscriptInfo> {
     kept.iter()
         .map(|k| {
-            let mut v = transcript_json(stream, &k.speech);
-            v["key"] = json!(k.key);
-            v["label"] = json!(transcripts::label(&k.speech));
-            v["made"] = json!(k.made);
-            v["main"] = json!(k.key == main);
-            v
+            let s = &k.speech;
+            KeptTranscriptInfo {
+                stream,
+                model: s.model.clone(),
+                language: s.language.clone(),
+                timing: s.timing,
+                find: s.found,
+                words: s.said.iter().map(|x| transcript::words(x).len()).sum(),
+                speakers_by: s.speakers_by.clone(),
+                key: k.key.clone(),
+                label: transcripts::label(s),
+                made: k.made,
+                main: k.key == main,
+            }
         })
         .collect()
 }
 
-pub(super) fn differences_json(
+pub(super) fn word_differences(
     words: &[transcript::Word],
     kept: &[transcripts::Kept],
     placed: &[(usize, i64, i64)],
-) -> Vec<Value> {
+) -> Vec<WordDifference> {
     let at: HashMap<usize, usize> = placed
         .iter()
         .enumerate()
@@ -639,18 +648,21 @@ pub(super) fn differences_json(
     transcripts::differences(words, &others)
         .into_iter()
         .filter_map(|d| {
-            let (first, last) = (at.get(&d.first)?, at.get(&d.last)?);
-            let options: Vec<Value> = d
+            let (first, last) = (*at.get(&d.first)?, *at.get(&d.last)?);
+            let options = d
                 .options
-                .iter()
-                .map(|o| json!({ "transcripts": o.keys, "text": transcripts::text(&o.words) }))
+                .into_iter()
+                .map(|o| WordDifferenceOption {
+                    transcripts: o.keys,
+                    text: transcripts::text(&o.words),
+                })
                 .collect();
-            Some(json!({
-                "words": [first, last],
-                "start": d.start,
-                "end": d.end,
-                "options": options,
-            }))
+            Some(WordDifference {
+                words: [first, last],
+                start: d.start,
+                end: d.end,
+                options,
+            })
         })
         .collect()
 }
@@ -704,28 +716,39 @@ impl Target<'_> {
         }
     }
 
-    pub(super) fn ranges(&self, p: &Project, ranges: &[(i64, i64)]) -> Vec<Value> {
+    pub(super) fn analyzed_ranges(&self, p: &Project, ranges: &[(i64, i64)]) -> Vec<AnalyzedRange> {
         ranges
             .iter()
-            .map(|&(a, b)| {
-                json!({
-                    "start": a, "end": b, "start_tc": self.tc(p, a), "end_tc": self.tc(p, b),
-                    "duration_tc": self.length_tc(p, b - a),
-                })
+            .map(|&(a, b)| AnalyzedRange {
+                start: a,
+                end: b,
+                start_tc: self.tc(p, a),
+                end_tc: self.tc(p, b),
+                duration_tc: self.length_tc(p, b - a),
             })
             .collect()
     }
 
-    pub(super) fn json(&self, p: &Project, sheet_id: &SheetId, mut extra: Value) -> Value {
+    pub(super) fn placed_track(
+        &self,
+        p: &Project,
+        sheet_id: &SheetId,
+        names: &mut TrackNames,
+    ) -> (Option<MediaId>, Option<ClipId>, Option<TrackId>) {
         match self {
-            Target::Media(m) => extra["media"] = json!(m.id),
+            Target::Media(m) => (Some(m.id), None, None),
             Target::Clip(c) => {
-                extra["clip"] = json!(c.id);
-                let track = p.tracks(sheet_id).iter().find(|t| t.clip(c.id).is_some());
-                extra["track"] = json!(track.map(|t| t.place()));
+                let track = p
+                    .tracks(sheet_id)
+                    .iter()
+                    .find(|t| t.clip(c.id).is_some())
+                    .map(|t| {
+                        names.tracks.insert(t.id, t.place());
+                        t.id
+                    });
+                (None, Some(c.id), track)
             }
         }
-        extra
     }
 }
 
@@ -1080,7 +1103,7 @@ pub(super) fn run_media_transcribe(
     speakers_out: Option<&mut vidcut_project::model::Speakers>,
     env: &dyn Env,
     params: &MediaTranscribeParams<'_>,
-) -> Result<Value> {
+) -> Result<MediaTranscribeAnswer> {
     let asked = &params.asked;
     if asked.model_file.is_none() && !asked.model.times_words() {
         return Err(Error::invalid(format!(
@@ -1152,18 +1175,24 @@ pub(super) fn run_media_transcribe(
     }
     for (m, speech) in files.iter().zip(&heard) {
         let Some(speech) = speech else { continue };
-        let id = &m.id;
-        let mut v = transcript_json(params.stream, speech);
-        v["media"] = json!(id);
-        v["device"] = json!(speech.device);
-        v["warnings"] = json!(speech.warnings);
         warnings.extend(speech.warnings.iter().map(|w| format!("{}: {w}", m.name)));
         for n in &speech.notes {
             if !notes.contains(n) {
                 notes.push(n.clone());
             }
         }
-        out.push(v);
+        out.push(TranscribedMediaInfo {
+            media: m.id,
+            stream: params.stream,
+            model: speech.model.clone(),
+            device: speech.device.clone(),
+            language: speech.language.clone(),
+            timing: speech.timing,
+            find: speech.found,
+            words: speech.said.iter().map(|x| transcript::words(x).len()).sum(),
+            speakers_by: speech.speakers_by.clone(),
+            warnings: speech.warnings.clone(),
+        });
     }
     let mut matched_known = None;
     let mut matched_clips = None;
@@ -1187,14 +1216,13 @@ pub(super) fn run_media_transcribe(
             Err(e) => warnings.push(format!("voice matching skipped: {}", e.message)),
         }
     }
-    let mut answer = json!({ "media": out, "warnings": warnings, "notes": notes });
-    if let Some(known) = matched_known {
-        answer["matched_known"] = json!(known);
-    }
-    if let Some(clips) = matched_clips {
-        answer["matched_clips"] = json!(clips);
-    }
-    Ok(answer)
+    Ok(MediaTranscribeAnswer {
+        media: out,
+        warnings,
+        notes,
+        matched_known,
+        matched_clips,
+    })
 }
 
 pub(super) struct MatchOptions<'a> {
@@ -1310,15 +1338,4 @@ pub(super) fn relink_cues(
         }
     }
     cues
-}
-
-pub fn known_voice_json(v: &vidcut_project::voices::KnownVoice) -> Value {
-    json!({
-        "id": v.id,
-        "name": v.name,
-        "color": v.color,
-        "model": v.model,
-        "samples": v.samples.len(),
-        "secs": (v.total_secs() * 10.0).round() / 10.0,
-    })
 }

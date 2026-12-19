@@ -3,6 +3,7 @@ use serde_json::Value;
 use vidcut_commands::{Answer, Changes, Response};
 
 mod export;
+mod media;
 mod sound;
 mod subtitles;
 
@@ -25,6 +26,10 @@ pub fn print(method: &str, r: &Response, json: bool) {
     match &r.result {
         Answer::Export(e) => {
             export::print(method, r, e);
+            return;
+        }
+        Answer::Media(m) => {
+            media::print(method, r, m);
             return;
         }
         Answer::Sound(s) => {
@@ -282,11 +287,6 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 );
             }
         }
-        "bins.list" => {
-            for b in r.result.as_array().into_iter().flatten() {
-                println!("{}", b.as_str().unwrap_or_default());
-            }
-        }
         "markers.list" => {
             for k in r.result.as_array().into_iter().flatten() {
                 let tc = k["at_tc"]
@@ -436,79 +436,6 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
             }
             warnings(r.result);
         }
-        "analyze.silence" | "analyze.black" | "analyze.scenes" => {
-            for target in r.result.as_array().into_iter().flatten() {
-                let what = match target["clip"].as_str() {
-                    Some(c) => format!("{c} ({})", target["track"].as_str().unwrap_or("?")),
-                    None => target["media"].as_str().unwrap_or_default().to_string(),
-                };
-                println!("{what}");
-                let items = target
-                    .get("ranges")
-                    .or_else(|| target.get("cuts"))
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                if items.is_empty() {
-                    println!("  none");
-                }
-                for i in items {
-                    match i.get("score") {
-                        Some(score) => println!(
-                            "  {}  score {:.1}",
-                            i["tc"].as_str().unwrap_or_default(),
-                            score.as_f64().unwrap_or(0.0)
-                        ),
-                        None => println!(
-                            "  {} -> {}  ({})",
-                            i["start_tc"].as_str().unwrap_or_default(),
-                            i["end_tc"].as_str().unwrap_or_default(),
-                            i["duration_tc"].as_str().unwrap_or_default()
-                        ),
-                    }
-                }
-            }
-        }
-        "analyze.loudness" => {
-            let v = &r.result;
-            let db = |k: &str, unit: &str| match v[k].as_f64() {
-                Some(x) => format!("{x:.1} {unit}"),
-                None => "silent".into(),
-            };
-            println!(
-                "{} integrated, range {:.1} LU, momentary max {}, short max {}, true peak {}, sample peak {} ({} -> {})",
-                db("integrated", "LUFS"),
-                v["range"].as_f64().unwrap_or(0.0),
-                db("momentary_max", "LUFS"),
-                db("short_max", "LUFS"),
-                db("true_peak", "dBTP"),
-                db("sample_peak", "dBFS"),
-                v["from_tc"].as_str().unwrap_or_default(),
-                v["to_tc"].as_str().unwrap_or_default()
-            );
-        }
-        "analyze.ducking" => {
-            let v = &r.result;
-            let numbers = |k: &str| -> Vec<f64> {
-                v[k].as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_f64)
-                    .collect()
-            };
-            let (sound, dips) = (numbers("source_db"), numbers("duck_db"));
-            let every = v["per_second"].as_f64().unwrap_or(1.0);
-            let loudest = sound.iter().copied().reduce(f64::max);
-            let deepest = dips.iter().copied().fold(0.0, f64::min);
-            println!(
-                "{}: source peak {}, deepest dip {deepest:.2} dB, ducked {:.2} s ({} -> {})",
-                v["track"].as_str().unwrap_or_default(),
-                loudest.map_or("none".into(), |x| format!("{x:.1} dBFS")),
-                dips.iter().filter(|d| **d < 0.0).count() as f64 / every,
-                v["from_tc"].as_str().unwrap_or_default(),
-                v["to_tc"].as_str().unwrap_or_default()
-            );
-        }
         "timeline.boring" => {
             for (title, key) in [("boring", "boring"), ("jump cuts", "jump")] {
                 let clips = r.result[key].as_array().cloned().unwrap_or_default();
@@ -530,13 +457,6 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 }
             }
         }
-        "storyboard.render" => println!(
-            "wrote {} ({} pictures, {}x{})",
-            r.result["path"].as_str().unwrap_or_default(),
-            r.result["cells"].as_array().map_or(0, Vec::len),
-            r.result["width"],
-            r.result["height"]
-        ),
         "frame.render" => println!(
             "wrote {} (frame {}, {}x{})",
             r.result["path"].as_str().unwrap_or_default(),
@@ -956,147 +876,6 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 println!("{encoder:<w0$}  {pixel:<w1$}  {device:<w2$}  {ok}");
             }
         }
-        "proxy.generate" => {
-            let proxies = r.result["proxies"].as_array().cloned().unwrap_or_default();
-            let verb = if r.dry_run { "would write" } else { "proxy" };
-            if proxies.is_empty() {
-                println!("no video to proxy (rev {})", r.rev);
-            }
-            for p in proxies {
-                println!(
-                    "{verb} {}  {}  {}x{} (rev {})",
-                    p["media"].as_str().unwrap_or_default(),
-                    p["path"].as_str().unwrap_or_default(),
-                    p["width"],
-                    p["height"],
-                    r.rev
-                );
-                if let Some(how) = p["made_with"].as_str() {
-                    println!("  {how}");
-                }
-                print_copies(&p["copies"]);
-            }
-        }
-        "analyze.words" => {
-            let v = &r.result;
-            for w in v["warnings"].as_array().into_iter().flatten() {
-                eprintln!("vidcut: warning: {}", w.as_str().unwrap_or_default());
-            }
-            let print_words = |words: &Value| {
-                for w in words.as_array().into_iter().flatten() {
-                    println!(
-                        "  {}f–{}f  {}",
-                        w["start"],
-                        w["end"],
-                        w["text"].as_str().unwrap_or_default()
-                    );
-                }
-            };
-            match v.as_array() {
-                Some(each) => {
-                    for e in each {
-                        let of = match e["clip"].as_str() {
-                            Some(clip) => {
-                                format!("{clip} on {}", e["track"].as_str().unwrap_or(""))
-                            }
-                            None => e["media"].as_str().unwrap_or_default().to_string(),
-                        };
-                        println!(
-                            "{of}: {} word(s), {}, language {}",
-                            e["words"].as_array().map_or(0, Vec::len),
-                            e["model"].as_str().unwrap_or_default(),
-                            e["language"].as_str().unwrap_or("not told")
-                        );
-                        print_words(&e["words"]);
-                    }
-                }
-                None => {
-                    println!(
-                        "{} word(s), {} on {}, language {}",
-                        v["words"].as_array().map_or(0, Vec::len),
-                        v["model"].as_str().unwrap_or_default(),
-                        v["device"].as_str().unwrap_or_default(),
-                        v["language"].as_str().unwrap_or("not told")
-                    );
-                    print_words(&v["words"]);
-                }
-            }
-        }
-        "media.transcribe" => {
-            for m in r.result["media"].as_array().into_iter().flatten() {
-                for w in m["warnings"].as_array().into_iter().flatten() {
-                    eprintln!("vidcut: warning: {}", w.as_str().unwrap_or_default());
-                }
-                println!(
-                    "{}: {} word(s), {} on {}, language {}{}",
-                    m["media"].as_str().unwrap_or_default(),
-                    m["words"],
-                    m["model"].as_str().unwrap_or_default(),
-                    m["device"].as_str().unwrap_or_default(),
-                    m["language"].as_str().unwrap_or("not told"),
-                    speakers_by(m)
-                );
-            }
-            let known = r.result["matched_known"].as_array().map_or(0, Vec::len);
-            let clips = r.result["matched_clips"].as_array().map_or(0, Vec::len);
-            if known + clips > 0 {
-                println!("  matched {known} known voice(s), {clips} cross-clip speaker(s)");
-            }
-        }
-        "voices.list" => {
-            let voices = r.result["voices"].as_array();
-            if voices.is_none_or(Vec::is_empty) {
-                println!("no known voices");
-            } else {
-                for v in voices.into_iter().flatten() {
-                    println!(
-                        "  {:<5} {:<20} {} sample(s), {:.1} s{}",
-                        v["id"].as_str().unwrap_or_default(),
-                        v["name"].as_str().unwrap_or_default(),
-                        v["samples"],
-                        v["secs"].as_f64().unwrap_or_default(),
-                        v["color"]
-                            .as_str()
-                            .map(|c| format!("  {c}"))
-                            .unwrap_or_default()
-                    );
-                }
-            }
-        }
-        "voices.save" => {
-            let v = &r.result["voice"];
-            let verb = match (r.dry_run, r.result["created"].as_bool().unwrap_or(false)) {
-                (true, true) => "would save new known voice",
-                (true, false) => "would update known voice",
-                (false, true) => "saved known voice",
-                (false, false) => "updated known voice",
-            };
-            println!(
-                "{verb} {} ({}): {} sample(s), {:.1} s",
-                v["name"].as_str().unwrap_or_default(),
-                v["id"].as_str().unwrap_or_default(),
-                v["samples"],
-                v["secs"].as_f64().unwrap_or_default()
-            );
-        }
-        "voices.rename" => {
-            let v = &r.result["voice"];
-            let verb = if r.dry_run { "would update" } else { "updated" };
-            println!(
-                "{verb} known voice {} ({})",
-                v["name"].as_str().unwrap_or_default(),
-                v["id"].as_str().unwrap_or_default()
-            );
-        }
-        "voices.remove" => {
-            let v = &r.result["removed"];
-            let verb = if r.dry_run { "would remove" } else { "removed" };
-            println!(
-                "{verb} known voice {} ({})",
-                v["name"].as_str().unwrap_or_default(),
-                v["id"].as_str().unwrap_or_default()
-            );
-        }
         "edit.ripple_delete_words" => {
             let verb = if r.dry_run { "would cut" } else { "cut" };
             println!(
@@ -1109,24 +888,7 @@ fn print_legacy(method: &str, r: &Legacy<'_>) {
                 println!("  {}f–{}f", part["start"], part["end"]);
             }
         }
-        "proxy.remove" => {
-            let cleared = r.result["cleared"].as_array().cloned().unwrap_or_default();
-            let ids: Vec<&str> = cleared.iter().filter_map(|v| v.as_str()).collect();
-            let verb = if r.dry_run { "would remove" } else { "removed" };
-            println!(
-                "{verb} {} proxy file(s){} (rev {})",
-                ids.len(),
-                if ids.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {}", ids.join(" "))
-                },
-                r.rev
-            );
-        }
         "timeline.get" => timeline(r.result),
-        "media.list" => media_list(r.result),
-        "media.details" => media_details(r.result),
         "project.summary" => summary(r.result),
         "timeline.at" => {
             println!(
@@ -1865,21 +1627,6 @@ fn live(method: &str, r: &Legacy<'_>) -> Option<()> {
                 yes("layout_modified"),
             );
         }
-        "pool.set" => println!(
-            "pool: bin {:?}, sorted by {}{}, {} view{}",
-            v["bin"].as_str().unwrap_or_default(),
-            v["sort"].as_str().unwrap_or_default(),
-            if v["descending"] == true {
-                " (descending)"
-            } else {
-                ""
-            },
-            v["view"].as_str().unwrap_or_default(),
-            match v["search"].as_str() {
-                Some(s) if !s.is_empty() => format!(", search {s:?}"),
-                _ => String::new(),
-            },
-        ),
         _ => return None,
     }
     Some(())
@@ -1929,13 +1676,6 @@ fn edit_points(v: &Value) -> String {
         true => "-".into(),
         false => all.join(", "),
     }
-}
-
-fn speakers_by(v: &Value) -> String {
-    v["speakers_by"]
-        .as_str()
-        .map(|by| format!(", speakers by {by}"))
-        .unwrap_or_default()
 }
 
 fn clock(secs: f64) -> String {
@@ -2092,51 +1832,6 @@ fn timeline(t: &Value) {
     }
 }
 
-fn media_list(m: &Value) {
-    let items = m.as_array().cloned().unwrap_or_default();
-    if items.is_empty() {
-        println!("(no media)");
-    }
-    for i in items {
-        let video = match &i["video"] {
-            Value::Null => "audio only".to_string(),
-            v => format!(
-                "{}x{}{} {}",
-                v["width"],
-                v["height"],
-                match &v["fps"] {
-                    Value::Null => String::new(),
-                    fps => format!(" {} fps", rate(fps)),
-                },
-                v["codec"].as_str().unwrap_or_default()
-            ),
-        };
-        let bin = match i["bin"].as_str() {
-            Some(b) if !b.is_empty() => format!("  [{b}]"),
-            _ => String::new(),
-        };
-        let proxy = match i["proxy"]["stale"].as_bool() {
-            Some(false) => "  proxy",
-            Some(true) => "  proxy (stale)",
-            None => "",
-        };
-        let missing = if i["missing"] == true {
-            "  MISSING"
-        } else {
-            ""
-        };
-        println!(
-            "{:<5} {:<30} {} ({} frames)  {}, {} audio{bin}{proxy}{missing}",
-            i["id"].as_str().unwrap_or_default(),
-            i["name"].as_str().unwrap_or_default(),
-            i["duration_tc"].as_str().unwrap_or_default(),
-            i["frames"],
-            video,
-            i["audio_streams"]
-        );
-    }
-}
-
 fn summary(s: &Value) {
     let st = &s["settings"];
     println!(
@@ -2231,69 +1926,5 @@ fn size(bytes: u64) -> String {
         format!("{bytes} bytes")
     } else {
         format!("{v:.1} {}", UNITS[unit])
-    }
-}
-
-fn print_copies(c: &Value) {
-    let n = |key: &str| c[key].as_u64().unwrap_or(0);
-    let mb = |key: &str| n(key) as f64 / f64::from(1 << 20);
-    let down = format!("{} ({:.0} MB)", n("down"), mb("down_bytes"));
-    let up = format!("{} ({:.0} MB)", n("up"), mb("up_bytes"));
-    match (n("down") > 0, n("up") > 0) {
-        (true, true) => println!("  frames copied down from the GPU: {down}, up to it: {up}"),
-        (true, false) => println!("  frames copied down from the GPU: {down}"),
-        (false, true) => println!("  frames copied up to the GPU: {up}"),
-        (false, false) => {}
-    }
-}
-
-fn media_details(v: &Value) {
-    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
-    let rate = |v: &Value| {
-        v.as_u64()
-            .map_or(String::new(), |b| format!(", {:.1} Mb/s", b as f64 / 1e6))
-    };
-    println!("{} ({} bytes)", text(&v["path"]), v["size"]);
-    println!("  {}{}", text(&v["format"]), rate(&v["bit_rate"]));
-    for (k, t) in v["tags"].as_object().into_iter().flatten() {
-        println!("  {k}: {}", text(t));
-    }
-    for s in v["streams"].as_array().into_iter().flatten() {
-        let mut parts = vec![text(&s["codec"])];
-        for key in [
-            "profile",
-            "pix_fmt",
-            "chroma",
-            "layout",
-            "sample_format",
-            "language",
-        ] {
-            if let Some(x) = s[key].as_str() {
-                parts.push(x.to_string());
-            }
-        }
-        if let Some(b) = s["bits"].as_u64() {
-            parts.push(format!("{b} bits"));
-        }
-        if let Some(r) = s["sample_rate"].as_u64() {
-            parts.push(format!("{r} Hz"));
-        }
-        let color: Vec<String> = ["primaries", "transfer", "matrix", "range"]
-            .iter()
-            .filter_map(|k| s[*k].as_str().map(String::from))
-            .collect();
-        if !color.is_empty() {
-            parts.push(format!("color {}", color.join("/")));
-        }
-        println!(
-            "  #{} {}: {}{}",
-            s["index"],
-            text(&s["kind"]),
-            parts.join(", "),
-            rate(&s["bit_rate"])
-        );
-        for (k, t) in s["tags"].as_object().into_iter().flatten() {
-            println!("    {k}: {}", text(t));
-        }
     }
 }

@@ -207,6 +207,9 @@ pub(super) fn edited(
     if let Some(res) = super::subtitles::try_edit(p, sheet_id, request, env, playhead) {
         return res.map(|(a, n)| (Answer::Subtitles(a), n));
     }
+    if let Some(res) = super::media_cmd::try_edit(p, sheet_id, request, env, playhead, dry_run) {
+        return res.map(|(a, n)| (Answer::Media(a), n));
+    }
     if let Some(res) = super::edit_media::try_edit(p, sheet_id, pg, request, env, playhead, dry_run)
     {
         return res.map(|v| (Answer::Json(v), TrackNames::default()));

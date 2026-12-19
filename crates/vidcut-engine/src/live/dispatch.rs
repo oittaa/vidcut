@@ -704,7 +704,18 @@ impl Live {
                 if tape {
                     self.refresh_source();
                 }
-                Step::Now(Ok(answer(json!(self.pool))))
+                Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::PoolSet(
+                        vidcut_commands::PoolViewAnswer {
+                            bin: self.pool.bin.clone(),
+                            sort: self.pool.sort,
+                            descending: self.pool.descending,
+                            view: self.pool.view,
+                            search: self.pool.search.clone(),
+                        },
+                    )),
+                    ..Response::default()
+                }))
             }
             Request::Timeline(TimelineCommand::SelectionGet {}) => {
                 let state = self.renderer.gui_state();
@@ -2776,10 +2787,11 @@ impl Live {
         if let Request::Media(MediaCommand::MediaAddFolder { .. }) = &request
             && let Ok(r) = &result
             && !r.dry_run
-            && let Some(bin) = r.result.as_json()["bin"].as_str()
-            && self.pool.bin != bin
+            && let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaAddFolder(a)) =
+                &r.result
+            && self.pool.bin != a.bin
         {
-            self.pool.bin = bin.to_string();
+            self.pool.bin = a.bin.clone();
             if !changed {
                 self.refresh_source();
             }

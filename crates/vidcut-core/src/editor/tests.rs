@@ -740,7 +740,7 @@ fn removing_media_linked_only_as_offline_ref_keeps_it_valid_until_unlinked() {
     let open = f.editor.project().open_id().unwrap();
     send_req(&mut f, "timeline.set", json!({ "offline_ref": "m1" })).unwrap();
     let info = send_req(&mut f, "media.get", json!({ "media": "m1" })).unwrap();
-    assert_eq!(info.result.as_json()["used_by"], json!([open]));
+    assert_eq!(info.result_public_json()["used_by"], json!([open]));
 
     send_req(&mut f, "media.remove", json!({ "media": "m1" })).unwrap();
     assert!(f.editor.project().files_used().contains(&m1));

@@ -14,6 +14,7 @@ mod import;
 mod looks;
 mod masks;
 mod media;
+pub(crate) mod media_cmd;
 mod query;
 mod resolve;
 pub(crate) mod sound;
@@ -46,7 +47,6 @@ pub use resolve::{
     resolve_subtitle_track, resolve_track, resolve_track_or_vca, resolve_track_there,
     source_context, timeline_context,
 };
-pub use speech::known_voice_json;
 pub(crate) use speech::sound_plan;
 pub use state::{Editor, Entry, History, Moved};
 pub(crate) use state::{Entries, HISTORY_CAP, HISTORY_ENTRIES_BYTES, Labels};

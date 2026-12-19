@@ -3,7 +3,6 @@ use vidcut_project::model::SheetId;
 
 use crate::bridge::{self, FontNames, Fonts};
 use eframe::egui::{self, Key, RichText};
-use serde::Deserialize;
 use vidcut_commands::{
     AnyTrackRef, CueRef, MediaAdd, MediaCommand, OneOrMany, ProjectCommand, Request, SelectionSet,
     SoundCommand, SubtitleTrackRef, SubtitlesAdd, SubtitlesCommand, SubtitlesExport, SubtitlesSet,
@@ -2163,9 +2162,12 @@ impl Workspace {
                     let name = path
                         .file_name()
                         .map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                    MediaId::deserialize(&r.result.as_json()["media"][0])
-                        .ok()
-                        .map(|id| Files::Added(id, name))
+                    match r.result {
+                        vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaAdd(
+                            a,
+                        )) => a.media.first().copied().map(|id| Files::Added(id, name)),
+                        _ => None,
+                    }
                 }
                 Some(Err(e)) => {
                     self.say(format!("Import Subtitle: {}", e.message));

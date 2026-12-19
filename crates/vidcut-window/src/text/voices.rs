@@ -1,5 +1,4 @@
 use eframe::egui::{self, Color32, RichText, Vec2};
-use serde_json::Value;
 use vidcut_commands::{MediaCommand, Request, SoundCommand, SpeakersMatch, VoicesSave};
 use vidcut_project::catalog::WESPEAKER_ONNX;
 
@@ -81,19 +80,15 @@ impl VoicesUi {
     }
 }
 
-fn parse_voices(value: &Value) -> Vec<VoiceEntry> {
-    value["voices"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| {
-            Some(VoiceEntry {
-                id: v["id"].as_str()?.to_string(),
-                name: v["name"].as_str()?.to_string(),
-                color: v["color"].as_str().map(String::from),
-                samples: v["samples"].as_u64().unwrap_or(0),
-                secs: v["secs"].as_f64().unwrap_or(0.0),
-            })
+fn parse_voices(voices: &[vidcut_commands::KnownVoiceInfo]) -> Vec<VoiceEntry> {
+    voices
+        .iter()
+        .map(|v| VoiceEntry {
+            id: v.id.clone(),
+            name: v.name.clone(),
+            color: v.color.clone(),
+            samples: v.samples as u64,
+            secs: v.secs,
         })
         .collect()
 }
@@ -117,7 +112,12 @@ impl Workspace {
         {
             match answer {
                 Ok(r) => {
-                    self.text.voices.voices = parse_voices(r.result.as_json());
+                    if let vidcut_commands::Answer::Media(
+                        vidcut_commands::MediaAnswer::VoicesList(a),
+                    ) = &r.result
+                    {
+                        self.text.voices.voices = parse_voices(&a.voices);
+                    }
                     self.text.voices.error = None;
                 }
                 Err(e) => self.text.voices.error = Some(e.message),

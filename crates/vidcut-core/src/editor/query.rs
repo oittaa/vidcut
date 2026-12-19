@@ -1,24 +1,19 @@
 use std::borrow::Cow;
-use std::path::Path;
 use vidcut_project::model::{SheetId, Timed};
 
 use serde_json::{Value, json};
 
-use crate::transcripts;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
-    Answer, ColorCommand, EditCommand, MediaCommand, PictureCommand, ProjectCommand, Request,
-    TimelineCommand, TrackNames, WindowCommand,
+    Answer, ColorCommand, EditCommand, PictureCommand, ProjectCommand, Request, TimelineCommand,
+    TrackNames, WindowCommand,
 };
 use vidcut_edit::ops::{self};
 use vidcut_interop::otio;
-use vidcut_project::analysis::{self, SilenceSettings};
+use vidcut_project::analysis;
 use vidcut_project::model::{Clip, Clips, Marks, Media, Project, SubtitleTrack, TrackKind};
-use vidcut_project::speech::Detect;
-use vidcut_project::time::{RangeSpec, TimeSpec, format_timecode, now_ms};
-use vidcut_project::transcript::{self};
+use vidcut_project::time::{RangeSpec, now_ms};
 
-use super::media::{raw_get_clip, raw_target};
 use super::resolve::*;
 use super::speech::*;
 use super::*;
@@ -103,6 +98,9 @@ pub(crate) fn query(
     if let Some(res) = super::subtitles::try_query(p, sheet_id, request, env, playhead, dry_run) {
         return res.map(|(a, n)| (Answer::Subtitles(a), n));
     }
+    if let Some(res) = super::media_cmd::try_query(p, sheet_id, request, env, playhead, dry_run) {
+        return res.map(|(a, n)| (Answer::Media(a), n));
+    }
     let tc = |f: i64| p.timecode(f);
     let value = (|| -> Result<Value> {
         Ok(match request {
@@ -127,23 +125,6 @@ pub(crate) fn query(
                 "groups": p.groups.len(),
                 "tape_marks": p.tape_marks,
             }),
-            Request::Media(MediaCommand::MediaList {}) => {
-                json!(
-                    p.pool_media()
-                        .map(|m| media_json(p, m, env, &env.proxy_dir()))
-                        .collect::<Vec<_>>()
-                )
-            }
-            Request::Media(MediaCommand::MediaDetails { media }) => {
-                let m = p
-                    .pooled(*media)
-                    .ok_or_else(|| Error::not_found(format!("no media {media}")))?;
-                let mut v = serde_json::to_value(env.media_details(m)?).unwrap_or_default();
-                v["media"] = json!(m.id);
-                v["path"] = json!(m.path);
-                v["size"] = json!(m.size);
-                v
-            }
             Request::Timeline(TimelineCommand::MulticamLayout {
                 media,
                 sync,
@@ -181,23 +162,6 @@ pub(crate) fn query(
                     bin.as_deref().unwrap_or_default(),
                     need(at, "at")?
                 )?)
-            }
-            Request::Media(MediaCommand::MediaGet { media }) => {
-                let m = pool_item(p, *media)?;
-                let mut v = media_json(p, m, env, &env.proxy_dir());
-                v["info"] = serde_json::to_value(&m.info).unwrap_or_default();
-                let pooled = p
-                    .pool_compounds()
-                    .filter(|k| p.compound_files(*k).contains(media));
-                let users = p.clips_using(sheet_id, *media).map(|c| json!(c.id));
-                let timelines = p.timelines_using(*media).map(|t| json!(t.id));
-                v["used_by"] = json!(
-                    users
-                        .chain(pooled.map(|k| json!(k.id)))
-                        .chain(timelines)
-                        .collect::<Vec<_>>()
-                );
-                v
             }
             Request::Project(ProjectCommand::Probe { path }) => {
                 let probed = env.probe(path)?;
@@ -316,7 +280,6 @@ pub(crate) fn query(
                 }))
                 .collect::<Vec<_>>()
         ),
-            Request::Media(MediaCommand::BinsList {}) => json!(p.bins),
             Request::Timeline(TimelineCommand::TimelineList {}) => ops::timelines::list(p),
             Request::Color(ColorCommand::GradeCopy { target, node }) => match node {
                 Some(n) => {
@@ -347,10 +310,6 @@ pub(crate) fn query(
                 let of = target_of(p, sheet_id, target, playhead)?;
                 let at = time_or_playhead(p, sheet_id, at.as_ref(), playhead)?;
                 json!({ "settings": ops::grade_windows::copy(p, sheet_id, &of, (*node, *window), at)? })
-            }
-            Request::Media(MediaCommand::RawGet { clip }) => {
-                let id = raw_target(p, sheet_id, clip.as_ref(), playhead)?;
-                raw_get_clip(p, sheet_id, id)?
             }
             Request::Color(ColorCommand::GradeGet { target, at }) => {
                 let of = target_of(p, sheet_id, target, playhead)?;
@@ -424,150 +383,6 @@ pub(crate) fn query(
                     Some(("generator", json!(vidcut_project::generators::shown(g))))
                 };
                 own_pictures(p, sheet_id, track.as_ref(), range.as_ref(), playhead, made)?
-            }
-            Request::Media(MediaCommand::MediaTranscribe {
-                media,
-                stream,
-                speech,
-                again,
-            }) => {
-                let ask = MediaTranscribeParams {
-                    media,
-                    stream: *stream,
-                    again: *again,
-                    asked: speech.to_asked(),
-                };
-                run_media_transcribe(p, None, env, &ask)?
-            }
-            Request::Media(MediaCommand::AnalyzeWords(vidcut_commands::AnalyzeWords {
-                media,
-                stream,
-                clips,
-                range,
-                tracks,
-                speech,
-            })) => {
-                if media.is_some() || clips.is_some() {
-                    if range.is_some() || tracks.is_some() {
-                        return Err(Error::usage(
-                            "`media` and `clips` read transcripts, `range` and `tracks` hear the \
-                         timeline: give one or the other",
-                        ));
-                    }
-                    let mut out = Vec::new();
-                    for target in targets(p, sheet_id, *media, clips, playhead, Needs::Words)? {
-                        let m = target.media(p)?;
-                        let stream = match &target {
-                            Target::Media(m) => match stream {
-                                Some(s) => *s,
-                                None => (0..m.info.audio.len() as u32)
-                                    .find(|s| env.transcripts(m, *s).is_ok_and(|k| !k.is_empty()))
-                                    .unwrap_or(0),
-                            },
-                            Target::Clip(c) => {
-                                c.audio.as_ref().map(|a| a.stream).ok_or_else(|| {
-                                    Error::invalid(format!("{} has no sound", c.id))
-                                })?
-                            }
-                        };
-                        let kept = env.transcripts(m, stream)?;
-                        let chosen = transcripts::chosen(&kept, transcripts::choice(m, stream))
-                            .ok_or_else(|| {
-                                Error::invalid(format!(
-                                    "{} has no transcript: transcribe it first (media.transcribe)",
-                                    m.id
-                                ))
-                            })?;
-                        let speech_out = &chosen.speech;
-                        let timed = transcript::spoken(speech_out).map_err(Error::invalid)?;
-                        let tongue = filler_language(&speech.language, speech_out);
-                        let (fillers, fillers_from) = filler_words(p, env, tongue.as_deref());
-                        let placed: Vec<_> = (target.spans(p)?.iter())
-                            .flat_map(|span| analysis::words_in(span, &timed, m.skipped()))
-                            .collect();
-                        let words: Vec<Value> = placed
-                            .iter()
-                            .map(|&(i, a, b)| {
-                                let w = &timed[i];
-                                let mut v = word_json(w, a, b, &fillers);
-                                v["file_time"] = json!([w.start, w.end]);
-                                let run = speech_out.speakers.as_deref();
-                                if let Some(person) = p.speakers.word(m.id, stream, run, w) {
-                                    if let Some(n) = w.speaker {
-                                        v["speaker"] = json!(n);
-                                    }
-                                    v["name"] = json!(p.speakers.name(&person));
-                                    v["person"] = json!(person);
-                                }
-                                v
-                            })
-                            .collect();
-                        out.push(target.json(
-                            p,
-                            sheet_id,
-                            json!({
-                                "media": m.id,
-                                "stream": stream,
-                                "words": words,
-                                "model": speech_out.model,
-                                "language": speech_out.language,
-                                "filler_language": tongue,
-                                "filler_words": fillers,
-                                "fillers_from": fillers_from,
-                                "transcript": chosen.key,
-                                "transcripts": kept_json(stream, &kept, &chosen.key),
-                                "differences": differences_json(&timed, &kept, &placed),
-                            }),
-                        ));
-                    }
-                    return Ok(json!(out));
-                }
-                let (a, b) = transcribed_range(p, sheet_id, range.as_ref(), playhead)?;
-                let heard = heard_tracks(p, sheet_id, tracks.as_deref())?;
-                let asked = speech.to_asked();
-                upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
-                let speech = env.transcribe(&sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
-                let timed = transcript::spoken(&speech).map_err(Error::invalid)?;
-                let tongue = filler_language(&None, &speech);
-                let (fillers, fillers_from) = filler_words(p, env, tongue.as_deref());
-                let words: Vec<Value> = timed
-                    .iter()
-                    .flat_map(|w| {
-                        transcript::word_frames(std::slice::from_ref(w), p.fps(), a, b)
-                            .into_iter()
-                            .map(|(_, start, end)| {
-                                let mut v = word_json(w, start, end, &fillers);
-                                if let (Some(n), Some(run)) = (w.speaker, &speech.speakers) {
-                                    let person = vidcut_project::speakers::heard_person(run, n);
-                                    v["speaker"] = json!(n);
-                                    v["name"] = json!(p.speakers.name(&person));
-                                    v["person"] = json!(person);
-                                }
-                                v
-                            })
-                    })
-                    .collect();
-                let mut warnings = speech.warnings.clone();
-                if words.is_empty() {
-                    warnings.push("no speech found".into());
-                }
-                json!({
-                    "words": words,
-                    "from": a,
-                    "to": b,
-                    "heard": sounding(p, sheet_id, &heard),
-                    "model": speech.model,
-                    "device": speech.device,
-                    "language": speech.language,
-                    "filler_language": tongue,
-                    "filler_words": fillers,
-                    "fillers_from": fillers_from,
-                    "timing": speech.timing,
-                    "pieces": speech.pieces,
-                    "longest_piece": speech.longest_piece,
-                    "warnings": warnings,
-                    "notes": speech.notes,
-                })
             }
             Request::Timeline(TimelineCommand::TimelineIndex(vidcut_commands::TimelineIndex {
                 filter,
@@ -859,116 +674,8 @@ pub(crate) fn query(
                     "jump": short.into_iter().map(item).collect::<Vec<_>>(),
                 })
             }
-            Request::Media(MediaCommand::AnalyzeSilence(vidcut_commands::AnalyzeSilence {
-                media,
-                clips,
-                detect,
-                threshold_db,
-                speech_threshold,
-                min_speech,
-                min,
-                download,
-            })) => {
-                let least = match (min, *detect) {
-                    (Some(t), _) => length(p, sheet_id, t)?.max(1),
-                    (None, Detect::Level) => analysis::SILENCE_MIN,
-                    (None, Detect::Speech) => {
-                        length(p, sheet_id, &TimeSpec::Seconds(analysis::SPEECH_MIN))?.max(1)
-                    }
-                };
-                let settings = SilenceSettings {
-                    threshold_db: *threshold_db,
-                    pre_head: 0,
-                    post_tail: 0,
-                    min: least,
-                };
-                let speech = speech_settings(p, sheet_id, *detect, *speech_threshold, min_speech)?;
-                let mut out = Vec::new();
-                for target in targets(p, sheet_id, *media, clips, playhead, Needs::Sound)? {
-                    let ranges = silent_parts(
-                        p,
-                        sheet_id,
-                        env,
-                        &target,
-                        &settings,
-                        speech.as_ref(),
-                        *download,
-                    )?;
-                    out.push(target.json(
-                        p,
-                        sheet_id,
-                        json!({ "ranges": target.ranges(p, &ranges) }),
-                    ));
-                }
-                json!(out)
-            }
-            Request::Media(MediaCommand::AnalyzeScenes(vidcut_commands::AnalyzeScenes {
-                media,
-                clips,
-                threshold,
-            })) => {
-                let mut out = Vec::new();
-                for target in targets(p, sheet_id, *media, clips, playhead, Needs::Picture)? {
-                    let cuts: Vec<Value> = scene_cuts(p, env, &target, *threshold)?
-                    .into_iter()
-                    .map(|(f, score)| json!({ "frame": f, "tc": target.tc(p, f), "score": score }))
-                    .collect();
-                    out.push(target.json(p, sheet_id, json!({ "cuts": cuts })));
-                }
-                json!(out)
-            }
-            Request::Media(MediaCommand::AnalyzeBlack(vidcut_commands::AnalyzeBlack {
-                media,
-                clips,
-                share,
-                min,
-            })) => {
-                let min = length(p, sheet_id, min)?.max(1);
-                let mut out = Vec::new();
-                for target in targets(p, sheet_id, *media, clips, playhead, Needs::Picture)? {
-                    let m = target.media(p)?;
-                    let stats = env.picture_stats(m)?;
-                    let ranges = analysis::joined(&target.spans(p)?, |span| {
-                        analysis::black_parts(span, &stats, *share, min)
-                    });
-                    out.push(target.json(
-                        p,
-                        sheet_id,
-                        json!({ "ranges": target.ranges(p, &ranges) }),
-                    ));
-                }
-                json!(out)
-            }
-            Request::Media(MediaCommand::AnalyzeLoudness { range }) => {
-                let (a, b) = measured_range(p, sheet_id, playhead, range.as_ref())?;
-                let mut plan = vidcut_plan::render::flatten(p, sheet_id, a, b)?;
-                vidcut_plan::render::ducking::hear_with(&mut plan, p, env, false)?;
-                let l = env.loudness(&plan)?;
-                json!({
-                    "integrated": finite(l.integrated), "range": l.range,
-                    "momentary_max": finite(l.momentary_max), "short_max": finite(l.short_max),
-                    "true_peak": finite(l.true_peak), "sample_peak": finite(l.sample_peak),
-                    "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
-                })
-            }
-            Request::Media(MediaCommand::AnalyzeDucking { track, range, duck }) => {
-                let (a, b) = measured_range(p, sheet_id, playhead, range.as_ref())?;
-                let id = resolve_track(p, sheet_id, track)?;
-                let place = p
-                    .tracks(sheet_id)
-                    .place_of(id)
-                    .unwrap_or_else(|| id.to_string());
-                let d = patch_duck(p, sheet_id, id, &duck.clone().unwrap_or_default())?;
-                let g = vidcut_plan::render::ducking::graph(p, sheet_id, id, &d, (a, b), env)?;
-                json!({
-                    "track": place, "from": a, "to": b, "from_tc": tc(a), "to_tc": tc(b),
-                    "per_second": vidcut_plan::render::ducking::GRAPH_POINTS_PER_SECOND,
-                    "duck": d.shown(p.tracks(sheet_id)), "source_db": g.source_db, "duck_db": g.duck_db,
-                })
-            }
             Request::Project(ProjectCommand::Schema { .. } | ProjectCommand::Doctor {})
             | Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
-            | Request::Media(MediaCommand::StoryboardRender(_))
             | Request::Project(
                 ProjectCommand::PresetsList {}
                 | ProjectCommand::PresetsGet { .. }
@@ -992,210 +699,11 @@ pub(crate) fn query(
                 ProjectCommand::EncodersList { .. } | ProjectCommand::DecodersList {},
             )
             | Request::Window(WindowCommand::ViewerGuides(_) | WindowCommand::ViewerScopes(_))
-            | Request::Picture(PictureCommand::EffectsFavorites { .. })
-            | Request::Media(
-                MediaCommand::VoicesList {}
-                | MediaCommand::VoicesRename { .. }
-                | MediaCommand::VoicesRemove { .. },
-            ) => {
+            | Request::Picture(PictureCommand::EffectsFavorites { .. }) => {
                 return Err(Error::internal(format!(
                     "{} is answered by the session, not the editor",
                     request.method()
                 )));
-            }
-            Request::Media(MediaCommand::VoicesSave(vidcut_commands::VoicesSave {
-                person,
-                media,
-                stream,
-                speaker,
-                start,
-                end,
-                voice,
-                name,
-                color,
-                download,
-            })) => {
-                let color_checked = match color.as_deref().map(str::trim) {
-                    None => None,
-                    Some("") => Some(String::new()),
-                    Some(c) => Some(
-                        lookup::subtitles::checked_color(Some(c), "voice's")?.unwrap_or_default(),
-                    ),
-                };
-                let (sample, fallback_name, fallback_color) = match (person, media) {
-                    (Some(who), None) => {
-                        let key = p.speakers.key_for(who);
-                        if key.is_empty() {
-                            return Err(Error::usage("person: name a person from speakers.list"));
-                        }
-                        let mut sigs: Vec<(f64, Vec<f32>)> = Vec::new();
-                        let mut sources: Vec<String> = Vec::new();
-                        for m in &p.media {
-                            for a in &m.info.audio {
-                                let Some(chosen) = transcripts::read(env, m, a.index)? else {
-                                    continue;
-                                };
-                                let speech = &chosen.speech;
-                                let Some(run) = &speech.speakers else {
-                                    continue;
-                                };
-                                let mut matching = Vec::new();
-                                for n in 1..=transcript::speaker_count(&speech.said) {
-                                    let v = vidcut_project::speakers::voice(m.id, a.index, n);
-                                    let resolved =
-                                        p.speakers.links.get(&v).cloned().unwrap_or_else(|| {
-                                            vidcut_project::speakers::heard_person(run, n)
-                                        });
-                                    if resolved == key {
-                                        matching.push(n);
-                                    }
-                                }
-                                if matching.is_empty() {
-                                    continue;
-                                }
-                                let extracted =
-                                    signatures_of_speech(p, env, m, a.index, speech, *download)?;
-                                for n in matching {
-                                    if let Some(sig) = extracted.get(&n) {
-                                        sigs.push((sig.secs, sig.vector.clone()));
-                                        if !sources.contains(&m.name) {
-                                            sources.push(m.name.clone());
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        let items: Vec<(f64, &[f32])> =
-                            sigs.iter().map(|(s, v)| (*s, v.as_slice())).collect();
-                        let Some(vector) = vidcut_project::voices::centroid(&items) else {
-                            return Err(Error::invalid(format!(
-                                "no clean speech found for {} to make a voice signature",
-                                p.speakers.name(&key)
-                            )));
-                        };
-                        let secs: f64 = sigs.iter().map(|(s, _)| *s).sum();
-                        (
-                            vidcut_project::voices::VoiceSample {
-                                secs,
-                                vector,
-                                source: (!sources.is_empty()).then(|| sources.join(", ")),
-                            },
-                            p.speakers.names.get(&key).cloned(),
-                            p.speakers.colors.get(&key).cloned(),
-                        )
-                    }
-                    (None, Some(id)) => {
-                        let m = pool_item(p, *id)?;
-                        if *stream as usize >= m.info.audio.len() {
-                            return Err(Error::invalid(format!(
-                                "{id} has {} sound stream(s), counted from 0",
-                                m.info.audio.len()
-                            )));
-                        }
-                        let sample = match (speaker, start, end) {
-                            (Some(n), None, None) => {
-                                let chosen =
-                                    transcripts::read(env, m, *stream)?.ok_or_else(|| {
-                                        Error::invalid(format!(
-                                            "{id} has no transcript: transcribe it first"
-                                        ))
-                                    })?;
-                                let extracted = signatures_of_speech(
-                                    p,
-                                    env,
-                                    m,
-                                    *stream,
-                                    &chosen.speech,
-                                    *download,
-                                )?;
-                                let sig = extracted.get(n).ok_or_else(|| {
-                                    Error::invalid(format!(
-                                        "no clean speech found for speaker {n} in {id}"
-                                    ))
-                                })?;
-                                vidcut_project::voices::VoiceSample {
-                                    secs: sig.secs,
-                                    vector: sig.vector.clone(),
-                                    source: Some(m.name.clone()),
-                                }
-                            }
-                            (None, Some(a), Some(b)) => {
-                                let plan = media_sound_plan(p, m, *stream, 1)?;
-                                let sig =
-                                    env.voice_span_signature(m, *stream, &plan, *a, *b, *download)?;
-                                vidcut_project::voices::VoiceSample {
-                                    secs: sig.secs,
-                                    vector: sig.vector,
-                                    source: Some(m.name.clone()),
-                                }
-                            }
-                            _ => {
-                                return Err(Error::usage(
-                                    "with media, give either speaker or both start and end",
-                                ));
-                            }
-                        };
-                        (sample, None, None)
-                    }
-                    _ => {
-                        return Err(Error::usage(
-                            "give either person (from speakers.list) or media",
-                        ));
-                    }
-                };
-                let chosen_name = name
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(String::from)
-                    .or(fallback_name);
-                let chosen_color = color_checked.or(fallback_color);
-                let (saved, created, path) = env.save_known_voice(
-                    voice.as_deref(),
-                    chosen_name.as_deref(),
-                    chosen_color,
-                    sample,
-                    vidcut_project::voices::MODEL,
-                    dry_run,
-                )?;
-                json!({
-                    "voice": known_voice_json(&saved),
-                    "created": created,
-                    "path": path,
-                })
-            }
-            Request::Media(MediaCommand::MediaTranscriptsList { media, stream }) => {
-                let m = pool_item(p, *media)?;
-                let streams: Vec<u32> = match stream {
-                    Some(s) => vec![*s],
-                    None => (0..m.info.audio.len() as u32).collect(),
-                };
-                let mut list = Vec::new();
-                for s in streams {
-                    let kept = env.transcripts(m, s)?;
-                    let main = transcripts::main(&kept, transcripts::choice(m, s))
-                        .map(|k| k.key.clone())
-                        .unwrap_or_default();
-                    list.extend(kept_json(s, &kept, &main));
-                }
-                json!({ "media": media, "transcripts": list })
-            }
-            Request::Media(MediaCommand::MediaTranscriptsRemove {
-                media,
-                stream,
-                transcripts: keys,
-            }) => {
-                let m = pool_item(p, *media)?;
-                let kept = env.transcripts(m, *stream)?;
-                for key in keys {
-                    known_transcript(&kept, *media, key)?;
-                }
-                if !dry_run {
-                    for key in keys {
-                        env.remove_transcript(m, *stream, key)?;
-                    }
-                }
-                json!({ "media": media, "stream": stream, "removed": keys })
             }
             other => {
                 return Err(Error::internal(format!(
@@ -1225,142 +733,6 @@ pub(super) fn measured_range(
         return Err(Error::invalid("nothing to measure: the range is empty"));
     }
     Ok((a, b))
-}
-
-pub(super) fn finite(db: f64) -> Value {
-    if db.is_finite() {
-        json!(db)
-    } else {
-        Value::Null
-    }
-}
-
-pub(super) fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) -> Value {
-    let frames = p.clip_frames(m);
-    let mut v = json!({
-        "id": m.id,
-        "name": m.name,
-        "path": m.path,
-        "frames": frames,
-        "duration_tc": p.clip_timecode(m, frames),
-        "video": m.info.video.as_ref().map(|v| {
-            let (width, height) = v.display_size();
-            json!({ "width": width, "height": height, "fps": v.fps.to_string(), "codec": v.codec,
-                    "rotation": v.rotation, "fields": v.fields,
-                    "hdr": m.video_as_read().and_then(|r| r.hdr) })
-        }),
-        "audio_streams": m.info.audio.len(),
-    });
-    if let Some(s) = &m.subtitles {
-        v["subtitles"] = json!(s);
-    }
-    if let Some(f) = &m.font {
-        v["font"] = json!(f);
-    }
-    if !env.present(m) {
-        v["missing"] = json!(true);
-    }
-    if !m.marks.is_empty() {
-        v["marks"] = json!(m.marks);
-    }
-    if !m.bin.is_empty() {
-        v["bin"] = json!(m.bin);
-    }
-    if let Some(x) = &m.matte {
-        v["matte"] = json!(x);
-    }
-    if let Some(c) = &m.color {
-        v["color"] = json!(c);
-    }
-    if !m.flags.is_empty() {
-        v["flags"] = json!(m.flags);
-    }
-    if let Some(c) = &m.camera {
-        v["camera"] = json!(c);
-    }
-    for (key, value) in [
-        ("reel", &m.reel),
-        ("created", &m.created),
-        ("scene", &m.scene),
-        ("shot", &m.shot),
-        ("take", &m.take),
-        ("comment", &m.comment),
-    ] {
-        if let Some(value) = value {
-            v[key] = json!(value);
-        }
-    }
-    if let Some(g) = p.group_of(m.id) {
-        v["group"] = json!(g.id);
-    }
-    if !m.color_space.is_tagged() {
-        v["color_space"] = json!(m.color_space);
-    }
-    if let Some(l) = &m.input_lut {
-        v["input_lut"] = json!(l);
-    }
-    if !m.alpha_mode.is_straight() {
-        v["alpha_mode"] = json!(m.alpha_mode);
-    }
-    if !m.upscale.is_off() {
-        v["upscale"] = json!(m.upscale);
-    }
-    if m.is_still() {
-        v["still"] = json!(true);
-        v["video"]["fps"] = Value::Null;
-    }
-    if let Some(s) = &m.sequence {
-        v["sequence"] = json!({
-            "pattern": s.pattern, "first": s.first, "count": s.count,
-        });
-    }
-    if let Some(px) = &m.proxy {
-        let path = px.path_in(proxies);
-        v["proxy"] = json!({
-            "file": px.file,
-            "path": path,
-            "width": px.width,
-            "height": px.height,
-            "codec": px.codec,
-            "stale": m.fresh_proxy().is_none(),
-        });
-        if !env.proxy_present(&path) {
-            v["proxy"]["missing"] = json!(true);
-        }
-    }
-    if let Some(tc) = m.info.timecode {
-        let fps = match &m.info.video {
-            Some(v) if v.fps == tc.rate => v.fps,
-            _ => p.fps(),
-        };
-        let frames = m.timecode_at(fps).round() as i64;
-        v["timecode"] = json!(format_timecode(frames, fps, 0, tc.drop_frame));
-    }
-    if let Some(s) = m.subclip {
-        v["subclip"] = json!(s);
-    }
-    if !m.markers.is_empty() {
-        v["markers"] = json!(m.markers);
-    }
-    let kept: Vec<Value> = (0..m.info.audio.len() as u32)
-        .flat_map(|s| {
-            let kept = env.transcripts(m, s).unwrap_or_default();
-            let main = transcripts::main(&kept, transcripts::choice(m, s))
-                .map(|k| k.key.clone())
-                .unwrap_or_default();
-            kept_json(s, &kept, &main)
-        })
-        .collect();
-    if !kept.is_empty() {
-        v["transcripts"] = json!(kept);
-    }
-    if !m.words.is_empty() {
-        v["words"] = json!(m.words);
-    }
-    if !m.left_out.is_empty() {
-        v["left_out"] = json!(m.left_out);
-    }
-    v
 }
 
 pub(crate) fn clip_json(

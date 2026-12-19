@@ -420,17 +420,16 @@ pub(super) fn bind_cue(cue: &mut CueRef, context: &TimeContext) {
     }
 }
 
-pub(super) fn folder_notice(result: &Value) -> String {
-    let names = |files: &[&Value], why: bool| {
+pub(super) fn folder_notice(result: &vidcut_commands::MediaAddFolderAnswer) -> String {
+    let names = |files: &[&vidcut_commands::SkippedFile], why: bool| {
         let mut names: Vec<String> = files
             .iter()
             .take(5)
             .map(|s| {
-                let path = Path::new(s["path"].as_str().unwrap_or_default());
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                match (why, s["why"].as_str()) {
-                    (true, Some(why)) => format!("{name} ({why})"),
-                    _ => name.into_owned(),
+                let name = s.path.file_name().unwrap_or_default().to_string_lossy();
+                match why {
+                    true => format!("{name} ({})", s.why),
+                    false => name.into_owned(),
                 }
             })
             .collect();
@@ -439,16 +438,17 @@ pub(super) fn folder_notice(result: &Value) -> String {
         }
         names.join(", ")
     };
-    let clips = result["media"].as_array().map_or(0, Vec::len);
-    let bin = result["bin"].as_str().unwrap_or_default();
-    let mut text = match clips {
-        1 => format!("Import Media Folder: 1 clip in bin {bin}"),
-        n => format!("Import Media Folder: {n} clips in bin {bin}"),
+    let mut text = match result.media.len() {
+        1 => format!("Import Media Folder: 1 clip in bin {}", result.bin),
+        n => format!("Import Media Folder: {n} clips in bin {}", result.bin),
     };
-    let skipped: Vec<&Value> = result["skipped"].as_array().into_iter().flatten().collect();
-    let (others, unread): (Vec<&Value>, Vec<&Value>) = skipped
+    let (others, unread): (
+        Vec<&vidcut_commands::SkippedFile>,
+        Vec<&vidcut_commands::SkippedFile>,
+    ) = result
+        .skipped
         .iter()
-        .partition(|s| s["why"] == vidcut_project::folder::NOT_MEDIA);
+        .partition(|s| s.why == vidcut_project::folder::NOT_MEDIA);
     match others.len() {
         0 => {}
         1 => text.push_str(&format!(
@@ -463,13 +463,8 @@ pub(super) fn folder_notice(result: &Value) -> String {
     if !unread.is_empty() {
         text.push_str(&format!("; couldn't open {}", names(&unread, true)));
     }
-    for s in &skipped {
-        let path = s["path"].as_str().unwrap_or_default();
-        let why = s["why"].as_str().unwrap_or_default();
-        text.push_str(&format!(
-            "
-{path}: {why}"
-        ));
+    for s in &result.skipped {
+        text.push_str(&format!("\n{}: {}", s.path.display(), s.why));
     }
     text
 }

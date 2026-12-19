@@ -3,7 +3,7 @@ use vidcut_project::model::SheetId;
 use serde_json::{Value, json};
 
 use vidcut_base::error::{Error, Result};
-use vidcut_commands::{EditCommand, MediaCommand, ProjectCommand, Request, TimelineCommand};
+use vidcut_commands::{EditCommand, ProjectCommand, Request, TimelineCommand};
 use vidcut_edit::ops::{self};
 use vidcut_project::model::Project;
 
@@ -125,26 +125,6 @@ pub(super) fn try_edit(
                     ops::compound::nest_range(p, sheet_id, span, name.as_deref(), bin, start_tc)?;
                 json!({ "clips": nested.clips, "warnings": nested.warnings })
             }
-            Request::Media(MediaCommand::MediaCompound {
-                range,
-                name,
-                bin,
-                start_tc,
-            }) => {
-                let span = marked_span(p, sheet_id, playhead, range.as_ref())?;
-                let bin = bin.as_deref().unwrap_or("");
-                let start_tc = match start_tc {
-                    Some(tc) => p.flat_settings().start_frames(tc)?,
-                    None => 0,
-                };
-                let (id, warnings) =
-                    ops::compound::pool_range(p, sheet_id, span, name.as_deref(), bin, start_tc)?;
-                json!({ "compound": id, "warnings": warnings })
-            }
-            Request::Media(MediaCommand::MediaCompoundRemove { compound }) => {
-                ops::compound::remove_pooled(p, *compound)?;
-                json!({ "removed": compound })
-            }
             Request::Edit(EditCommand::EditDecompose { clips }) => {
                 let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
                 let ids = ops::compound::leads(p, sheet_id, &ids);
@@ -173,23 +153,6 @@ pub(super) fn try_edit(
             }
             Request::Project(ProjectCommand::Apply { commands, .. }) => {
                 batch(p, pg, commands, env, playhead, Pass::edit(dry_run), None)?
-            }
-            Request::Media(MediaCommand::MediaTranscribe {
-                media,
-                stream,
-                speech,
-                again,
-            }) => {
-                let mut sp = p.speakers.clone();
-                let ask = MediaTranscribeParams {
-                    media,
-                    stream: *stream,
-                    again: *again,
-                    asked: speech.to_asked(),
-                };
-                let out = run_media_transcribe(p, Some(&mut sp), env, &ask)?;
-                p.speakers = sp;
-                out
             }
             _ => {
                 matched = false;

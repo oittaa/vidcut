@@ -1,8 +1,6 @@
 use std::path::PathBuf;
 
 use eframe::egui;
-use serde::Deserialize;
-use serde_json::Value;
 use vidcut_commands::{MediaCommand, OneOrMany, Request};
 use vidcut_project::model::MediaId;
 
@@ -93,7 +91,12 @@ impl Workspace {
             Some(State::Searching(ask, folder)) => match ask.take() {
                 None => Some(State::Searching(ask, folder)),
                 Some(Ok(r)) if folder.as_os_str().is_empty() => {
-                    self.say(self.relinked_one(r.result.as_json()));
+                    if let vidcut_commands::Answer::Media(
+                        vidcut_commands::MediaAnswer::MediaRelink(a),
+                    ) = &r.result
+                    {
+                        self.say(self.relinked_one(a));
+                    }
                     None
                 }
                 Some(Err(e)) if folder.as_os_str().is_empty() => {
@@ -107,11 +110,12 @@ impl Workspace {
         };
     }
 
-    fn relinked_one(&self, result: &Value) -> String {
-        let r = &result["relinked"][0];
-        let name = MediaId::deserialize(&r["media"])
-            .map_or_else(|_| String::new(), |id| self.media_name(id));
-        match r["why"].as_str() {
+    fn relinked_one(&self, result: &vidcut_commands::MediaRelinkAnswer) -> String {
+        let Some(r) = result.relinked.first() else {
+            return String::new();
+        };
+        let name = self.media_name(r.media);
+        match &r.why {
             Some(why) => format!("Relinked {name} to a different file: {why}"),
             None => format!("Relinked {name}"),
         }
@@ -137,28 +141,18 @@ impl Workspace {
         };
         match result {
             Ok(r) => {
-                let list = |key: &str| {
-                    r.result.as_json()[key]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default()
-                };
-                report.relinked = list("relinked").len();
-                for d in list("different") {
-                    let Ok(id) = MediaId::deserialize(&d["media"]) else {
-                        continue;
-                    };
-                    report.different.push((
-                        id,
-                        self.media_name(id),
-                        PathBuf::from(d["path"].as_str().unwrap_or("")),
-                        d["why"].as_str().unwrap_or("").to_string(),
-                    ));
+                if let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaRelink(
+                    a,
+                )) = r.result
+                {
+                    report.relinked = a.relinked.len();
+                    report.different = a
+                        .different
+                        .into_iter()
+                        .map(|d| (d.media, self.media_name(d.media), d.path, d.why))
+                        .collect();
+                    report.not_found = a.not_found.into_iter().map(|n| n.name).collect();
                 }
-                report.not_found = list("not_found")
-                    .iter()
-                    .map(|n| n["name"].as_str().unwrap_or("").to_string())
-                    .collect();
             }
             Err(e) => report.error = Some(e.message),
         }
