@@ -164,14 +164,14 @@ impl LiveFile {
         std::mem::take(&mut self.desk.lock().written)
     }
 
-    fn pause(&mut self) -> (Paused, Vec<Written>) {
+    fn pause(&mut self) -> Paused {
         self.desk.wait(|q| q.committing).editing = true;
-        let written = self.take_written();
-        (Paused(self.desk.clone()), written)
+        Paused(self.desk.clone())
     }
 
     pub fn read<T>(&mut self, f: impl FnOnce(Vec<Written>) -> T) -> T {
-        let (_paused, written) = self.pause();
+        let _paused = self.pause();
+        let written = self.take_written();
         f(written)
     }
 
@@ -190,8 +190,8 @@ impl LiveFile {
             Err(TryLockError::WouldBlock) => return Ok((Vec::new(), None)),
         };
         self.desk.lock().look_again = false;
-        let written = self.take_written();
         let newer = self.newer(&mut conn)?;
+        let written = self.take_written();
         Ok((written, newer))
     }
 
@@ -244,7 +244,7 @@ impl LiveFile {
         &mut self,
         f: impl FnOnce(Vec<Written>, Option<Loaded>) -> (Result<T>, Vec<WriteSlice>),
     ) -> Result<Edited<T>> {
-        let (_paused, written) = self.pause();
+        let _paused = self.pause();
         let store = self.store.clone();
         let (mut locked, mut newer) = (None, None);
         if !self.desk.lock().saving {
@@ -252,6 +252,7 @@ impl LiveFile {
             (locked, newer) = (Some(lock), loaded);
         }
         let refreshed = newer.is_some();
+        let written = self.take_written();
         let (result, slices) = f(written, newer);
         let changed = !slices.is_empty();
         if changed {
