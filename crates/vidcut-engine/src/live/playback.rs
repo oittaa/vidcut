@@ -138,7 +138,7 @@ impl Live {
         let shown = (self.project_snap.as_ref()).filter(|s| s.path == open.store.path());
         let same_media = shown.filter(|s| s.project.media.same(&p.media));
         let same_settings = shown.is_some_and(|s| s.project.settings == p.settings);
-        let fonts = same_media.map_or_else(|| p.fonts().into(), |s| s.fonts.clone());
+        let fonts = same_media.map_or_else(|| crate::present_fonts(p).into(), |s| s.fonts.clone());
         let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
         let proxy_dir_changed = *self.proxy_dir != *folder;
         let same_media = same_media.is_some();

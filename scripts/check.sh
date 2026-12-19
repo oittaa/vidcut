@@ -950,7 +950,7 @@ project_io=$(
         if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+std::/) in_std_use = 1
         if (s ~ /(^|[^A-Za-z0-9_])(std::fs|std::thread|SystemTime|Instant::now|vidcut_system)([^A-Za-z0-9_]|$)/ ||
             (in_std_use && s ~ /(^|[^A-Za-z0-9_])(fs|thread)([^A-Za-z0-9_]|$)/) ||
-            s ~ /\.(is_file|is_dir|exists)\(/) {
+            s ~ /\.(is_file|is_dir|exists|metadata|read_dir|canonicalize)\(/) {
           printf "%s:%d:%s\n", FILENAME, FNR, $0
         }
         if (in_std_use && s ~ /;/) in_std_use = 0

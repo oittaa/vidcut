@@ -25,6 +25,12 @@ pub(crate) fn load_lut(
     vidcut_draw::screen::load_lut(path, file.stamp, &file.bytes)
 }
 
+pub(crate) fn present_fonts(
+    p: &vidcut_project::Project,
+) -> Vec<vidcut_project::model::ProjectFont> {
+    p.fonts().into_iter().filter(|f| f.path.is_file()).collect()
+}
+
 pub(crate) fn font_set(files: &[vidcut_project::model::ProjectFont]) -> vidcut_draw::burn::FontSet {
     if let Some(set) = vidcut_draw::burn::FontSet::cached(files) {
         return set;

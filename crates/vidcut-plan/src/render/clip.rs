@@ -598,7 +598,7 @@ fn tape_plan(
         output_lut: None,
         timeline_grade: None,
         fields: false,
-        fonts: p.fonts(),
+        fonts: p.fonts().into_iter().filter(|f| f.path.is_file()).collect(),
     }
 }
 

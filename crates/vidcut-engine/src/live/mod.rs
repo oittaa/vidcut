@@ -721,7 +721,7 @@ impl Live {
                     && let Some(open) = &self.project
                     && let Some(snap) = &mut self.project_snap
                 {
-                    snap.fonts = open.project().fonts().into();
+                    snap.fonts = crate::present_fonts(open.project()).into();
                     self.schedule_timeline();
                     self.refresh_source();
                 } else if changed

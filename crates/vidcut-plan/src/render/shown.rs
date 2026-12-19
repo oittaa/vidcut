@@ -31,8 +31,9 @@ impl Shown {
         let (mut same, mut x, mut y) = (0, (0, 0), (0, 0));
         while let (Some(p), Some(q)) = (a.video.get(x.0), b.video.get(y.0)) {
             let n = (p.frames() - x.1).min(q.frames() - y.1);
-            if crate::render_cache::shown(p, x.1, n, &|_| String::new())
-                != crate::render_cache::shown(q, y.1, n, &|_| String::new())
+            let stamped = |path: &Path| path.to_string_lossy().into_owned();
+            if crate::render_cache::shown(p, x.1, n, &stamped)
+                != crate::render_cache::shown(q, y.1, n, &stamped)
             {
                 break;
             }
