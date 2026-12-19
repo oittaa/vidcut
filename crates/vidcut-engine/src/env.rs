@@ -3097,92 +3097,21 @@ pub(crate) fn unpacked_handed(u: Unpacked) -> Handed {
     )]
 }
 
-fn otioz_folders(request: &vidcut_commands::Request, out: &mut Vec<PathBuf>) {
-    use vidcut_commands::{ProjectCommand, Request, TimelineCommand};
-    match request {
-        Request::Timeline(TimelineCommand::TimelineImport(vidcut_commands::TimelineImport {
-            path: Some(path),
-            unpack,
-            ..
-        })) if vidcut_project::lookup::timelines::is_otioz(path) => {
-            let dir = unpack.clone().unwrap_or_else(|| path.with_extension(""));
-            if !out.contains(&dir) {
-                out.push(dir);
-            }
-        }
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            for cmd in commands {
-                otioz_folders(cmd, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn walk_tree(root: &Path) -> (HashSet<PathBuf>, Vec<PathBuf>) {
-    let mut files = HashSet::new();
-    let mut dirs = Vec::new();
-    if !root.exists() {
-        return (files, dirs);
-    }
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        dirs.push(dir.clone());
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            let p = entry.path();
-            match p.symlink_metadata() {
-                Ok(m) if m.is_dir() => stack.push(p),
-                Ok(_) => {
-                    files.insert(p);
-                }
-                Err(_) => {}
-            }
-        }
-    }
-    (files, dirs)
-}
-
 pub(crate) fn unpack_otioz_tracked(
-    env: &AvEnv,
+    _env: &AvEnv,
     request: &vidcut_commands::Request,
 ) -> Result<Unpacked> {
-    let mut folders = Vec::new();
-    otioz_folders(request, &mut folders);
-    let mut before_files = HashSet::new();
-    let mut before_dirs = HashSet::new();
-    for f in &folders {
-        let (fs, ds) = walk_tree(f);
-        before_files.extend(fs);
-        before_dirs.extend(ds);
-    }
-    let res = unpack_otioz(env, request);
-    let mut created_files = Vec::new();
-    let mut created_dirs = Vec::new();
-    for f in &folders {
-        let (fs, ds) = walk_tree(f);
-        for p in fs {
-            if !before_files.contains(&p) {
-                created_files.push(p);
-            }
-        }
-        for d in ds {
-            if !before_dirs.contains(&d) {
-                created_dirs.push(d);
-            }
-        }
-    }
-    let unpacked = Unpacked(Arc::new(Mutex::new(UnpackedInner {
-        files: created_files,
-        dirs: created_dirs,
-        committed: false,
-    })));
+    let mut inner = UnpackedInner::default();
+    let res = unpack_otioz_into(request, &mut inner.files, &mut inner.dirs);
+    let unpacked = Unpacked(Arc::new(Mutex::new(inner)));
     res.map(|()| unpacked)
 }
 
-pub(crate) fn unpack_otioz(env: &AvEnv, request: &vidcut_commands::Request) -> Result<()> {
+fn unpack_otioz_into(
+    request: &vidcut_commands::Request,
+    created_files: &mut Vec<PathBuf>,
+    created_dirs: &mut Vec<PathBuf>,
+) -> Result<()> {
     use vidcut_commands::{ProjectCommand, Request, TimelineCommand};
     match request {
         Request::Timeline(TimelineCommand::TimelineImport(vidcut_commands::TimelineImport {
@@ -3190,11 +3119,18 @@ pub(crate) fn unpack_otioz(env: &AvEnv, request: &vidcut_commands::Request) -> R
             unpack,
             ..
         })) if vidcut_project::lookup::timelines::is_otioz(path) => {
-            env.open_timeline(path, unpack.as_deref(), true).map(drop)
+            vidcut_interop::bundle::open_tracked(
+                path,
+                unpack.as_deref(),
+                true,
+                created_files,
+                created_dirs,
+            )
+            .map(drop)
         }
         Request::Project(ProjectCommand::Apply { commands, .. }) => {
             for cmd in commands {
-                unpack_otioz(env, cmd)?;
+                unpack_otioz_into(cmd, created_files, created_dirs)?;
             }
             Ok(())
         }

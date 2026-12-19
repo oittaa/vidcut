@@ -427,7 +427,38 @@ fn holds(path: &Path, meta: &std::fs::Metadata, crc: u32) -> bool {
     same
 }
 
+fn create_dirs_tracked(dir: &Path, created: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let mut missing = Vec::new();
+    let mut cur = dir;
+    while !cur.as_os_str().is_empty() && !cur.exists() {
+        missing.push(cur.to_path_buf());
+        match cur.parent() {
+            Some(parent) => cur = parent,
+            None => break,
+        }
+    }
+    for d in missing.into_iter().rev() {
+        match std::fs::create_dir(&d) {
+            Ok(()) => created.push(d),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 pub fn open(path: &Path, unpack: Option<&Path>, write: bool) -> Result<TimelineFile> {
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
+    open_tracked(path, unpack, write, &mut files, &mut dirs)
+}
+
+pub fn open_tracked(
+    path: &Path,
+    unpack: Option<&Path>,
+    write: bool,
+    created_files: &mut Vec<PathBuf>,
+    created_dirs: &mut Vec<PathBuf>,
+) -> Result<TimelineFile> {
     let file = File::open(path).map_err(|e| {
         let message = format!("{}: {e}", path.display());
         match e.kind() {
@@ -522,7 +553,7 @@ pub fn open(path: &Path, unpack: Option<&Path>, write: bool) -> Result<TimelineF
     }
     let mut unpacked = true;
     if write && !entries.is_empty() {
-        std::fs::create_dir_all(&folder).map_err(io_error(&folder))?;
+        create_dirs_tracked(&folder, created_dirs).map_err(io_error(&folder))?;
     }
     for (i, rel, size, crc) in &entries {
         let target = folder.join(rel);
@@ -542,7 +573,7 @@ pub fn open(path: &Path, unpack: Option<&Path>, write: bool) -> Result<TimelineF
             Err(_) if !write => unpacked = false,
             Err(_) => {
                 if let Some(dir) = target.parent() {
-                    std::fs::create_dir_all(dir).map_err(io_error(dir))?;
+                    create_dirs_tracked(dir, created_dirs).map_err(io_error(dir))?;
                 }
                 let (part, file) = vidcut_system::temp::file(&target).map_err(io_error(&target))?;
                 let mut out = BufWriter::new(file);
@@ -561,6 +592,7 @@ pub fn open(path: &Path, unpack: Option<&Path>, write: bool) -> Result<TimelineF
                 out.flush().map_err(io_error(part.path()))?;
                 drop(out);
                 part.keep(&target).map_err(io_error(&target))?;
+                created_files.push(target.clone());
                 remember(&target, *crc);
             }
         }
