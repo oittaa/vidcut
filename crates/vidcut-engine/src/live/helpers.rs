@@ -7,8 +7,8 @@ use std::sync::mpsc::Sender;
 use vidcut_base::lru::Uncapped;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
-    ColorCommand, CueRef, EditCommand, Envelope, MediaCommand, PictureCommand, ProjectCommand,
-    Request, Response, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
+    ColorCommand, CueRef, Envelope, MediaCommand, PictureCommand, ProjectCommand, Request,
+    Response, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
 };
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
@@ -101,99 +101,12 @@ pub(super) fn need_job(
             | MediaCommand::AnalyzeDucking { .. },
         ) => ("Analyze".into(), "analyze"),
         Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            for cmd in commands {
-                if uses_transcript_loop(cmd) {
-                    return need_job(cmd, project, sheet_id, playhead);
-                }
+            if let Some(cmd) = commands.first() {
+                return need_job(cmd, project, sheet_id, playhead);
             }
-            ("Transcribe Audio".into(), "transcript")
+            ("Analyze".into(), "measure")
         }
         _ => ("Analyze".into(), "measure"),
-    }
-}
-
-pub(super) fn uses_transcript_loop(request: &Request) -> bool {
-    match request {
-        Request::Subtitles(
-            SubtitlesCommand::SubtitlesTranscribe(_)
-            | SubtitlesCommand::SubtitlesRetime(_)
-            | SubtitlesCommand::SubtitlesTimeWords(_),
-        )
-        | Request::Media(
-            MediaCommand::AnalyzeWords { .. }
-            | MediaCommand::AnalyzeSilence { .. }
-            | MediaCommand::AnalyzeScenes { .. }
-            | MediaCommand::AnalyzeBlack { .. }
-            | MediaCommand::AnalyzeLoudness { .. }
-            | MediaCommand::AnalyzeDucking { .. }
-            | MediaCommand::MediaTranscribe { .. }
-            | MediaCommand::VoicesSave { .. }
-            | MediaCommand::MediaSet(vidcut_commands::MediaSet { download: true, .. }),
-        )
-        | Request::Sound(SoundCommand::SpeakersMatch(_))
-        | Request::Edit(
-            EditCommand::EditRippleDeleteSilence { .. }
-            | EditCommand::EditRippleDeleteWords { quiet: true, .. }
-            | EditCommand::EditDetectSceneCuts { .. }
-            | EditCommand::EditCloseUp { .. }
-            | EditCommand::ClipNormalize { .. }
-            | EditCommand::ClipSet { .. }
-            | EditCommand::EditDissolve { .. }
-            | EditCommand::EditTransition { .. }
-            | EditCommand::EditChangeSpeed { .. }
-            | EditCommand::SpeedSet { .. },
-        )
-        | Request::Color(
-            ColorCommand::GradeAutoColor { .. }
-            | ColorCommand::GradeQualifierPick { .. }
-            | ColorCommand::GradeMaskClick { .. }
-            | ColorCommand::GradeMaskSet { .. }
-            | ColorCommand::GradeMaskClear { .. }
-            | ColorCommand::GradeMaskTrack { .. }
-            | ColorCommand::GradeMaskRetrack { .. }
-            | ColorCommand::GradeWindowTrackRun { .. },
-        )
-        | Request::Picture(
-            PictureCommand::MotionFind { .. }
-            | PictureCommand::MotionTrack { .. }
-            | PictureCommand::PictureStabilize { .. }
-            | PictureCommand::PictureAnalyzeLens { .. }
-            | PictureCommand::PictureReframe { .. },
-        )
-        | Request::Timeline(
-            TimelineCommand::TrackSet(vidcut_commands::TrackSet {
-                duck: Some(Some(_)),
-                ..
-            })
-            | TimelineCommand::TrackSet(vidcut_commands::TrackSet {
-                voice_isolation_on: Some(true),
-                download: true,
-                ..
-            })
-            | TimelineCommand::TrackSet(vidcut_commands::TrackSet {
-                voice_isolation: Some(_),
-                download: true,
-                ..
-            })
-            | TimelineCommand::MulticamSmartSwitch(_)
-            | TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
-                sync: vidcut_project::model::AngleSync::Sound,
-                rows: None,
-                ..
-            })
-            | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
-                sync: vidcut_project::model::AngleSync::Sound,
-                ..
-            })
-            | TimelineCommand::MulticamLayout {
-                sync: vidcut_project::model::AngleSync::Sound,
-                ..
-            },
-        ) => true,
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            commands.iter().any(uses_transcript_loop)
-        }
-        _ => false,
     }
 }
 
@@ -347,105 +260,6 @@ pub(super) fn scroll_by(piece: &mut render::VideoPiece, title: &Title, off: i64)
         {
             s.run.at += off;
         }
-    }
-}
-
-pub(crate) fn runs_long(r: &Request) -> bool {
-    use vidcut_project::model::AngleSync;
-    match r {
-        Request::Media(MediaCommand::ProxyGenerate { .. })
-        | Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(_))
-        | Request::Media(
-            MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
-        )
-        | Request::Sound(SoundCommand::SpeakersMatch(_))
-        | Request::Media(MediaCommand::VoicesSave { .. })
-        | Request::Subtitles(
-            SubtitlesCommand::SubtitlesRetime(_) | SubtitlesCommand::SubtitlesTimeWords(_),
-        )
-        | Request::Edit(
-            EditCommand::ClipNormalize { .. } | EditCommand::EditDetectSceneCuts { .. },
-        )
-        | Request::Color(
-            ColorCommand::GradeAutoColor { .. }
-            | ColorCommand::GradeQualifierPick { .. }
-            | ColorCommand::GalleryGrab { .. },
-        )
-        | Request::Picture(PictureCommand::MotionFind { .. })
-        | Request::Color(
-            ColorCommand::GradeMaskClick { .. }
-            | ColorCommand::GradeMaskSet { .. }
-            | ColorCommand::GradeMaskClear { .. }
-            | ColorCommand::GradeMaskTrack { .. }
-            | ColorCommand::GradeMaskRetrack { .. }
-            | ColorCommand::GradeWindowTrackRun { .. },
-        )
-        | Request::Picture(
-            PictureCommand::MotionTrack { .. }
-            | PictureCommand::PictureStabilize { .. }
-            | PictureCommand::PictureAnalyzeLens { .. }
-            | PictureCommand::PictureReframe { .. },
-        )
-        | Request::Edit(EditCommand::EditRippleDeleteWords { quiet: true, .. })
-        | Request::Timeline(
-            TimelineCommand::TrackSet(vidcut_commands::TrackSet {
-                duck: Some(Some(_)),
-                ..
-            })
-            | TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
-                sync: AngleSync::Sound,
-                rows: None,
-                ..
-            })
-            | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
-                sync: AngleSync::Sound,
-                ..
-            })
-            | TimelineCommand::MulticamLayout {
-                sync: AngleSync::Sound,
-                ..
-            }
-            | TimelineCommand::MulticamSmartSwitch(_),
-        ) => true,
-        Request::Edit(EditCommand::EditRippleDeleteSilence(
-            vidcut_commands::EditRippleDeleteSilence { parts, .. },
-        )) => parts.is_none(),
-        Request::Media(MediaCommand::MediaSet(vidcut_commands::MediaSet {
-            download: true,
-            ..
-        }))
-        | Request::Edit(EditCommand::ClipSet(vidcut_commands::ClipSet {
-            download: true, ..
-        }))
-        | Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
-            download: true,
-            ..
-        })) => true,
-        _ => fetches(r),
-    }
-}
-
-pub(super) fn fetches(r: &Request) -> bool {
-    match r {
-        Request::Edit(
-            EditCommand::ClipSet(vidcut_commands::ClipSet {
-                retime: Some(_),
-                download: true,
-                ..
-            })
-            | EditCommand::EditChangeSpeed(vidcut_commands::EditChangeSpeed {
-                download: true, ..
-            })
-            | EditCommand::EditDissolve(vidcut_commands::EditDissolve { download: true, .. })
-            | EditCommand::EditTransition(vidcut_commands::EditTransition { download: true, .. })
-            | EditCommand::SpeedSet(vidcut_commands::SpeedSet { download: true, .. }),
-        )
-        | Request::Project(ProjectCommand::ProjectSet(vidcut_commands::ProjectSet {
-            download: true,
-            ..
-        })) => true,
-        Request::Project(ProjectCommand::Apply { commands, .. }) => commands.iter().any(fetches),
-        _ => false,
     }
 }
 

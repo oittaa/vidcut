@@ -2277,89 +2277,12 @@ impl Live {
                 ..
             })) if !envelope.dry_run => {
                 self.duck_failed.clear();
-                let Some(tag) = self.open_tag() else {
-                    return Step::Now(Err(no_project()));
-                };
-                let playhead = self.player.position(TIMELINE);
-                let inflight = InFlight {
-                    job: None,
-                    envelope,
-                    now_ms: vidcut_system::time::now_ms(),
-                    project: Some(tag),
-                    playhead: Some(playhead),
-                    known: vidcut_core::editor::KnownValues::default(),
-                    fetched_steps: std::collections::HashSet::new(),
-                    encode_id: None,
-                };
-                match self.calc_outcome(inflight) {
-                    CalcStep::Done(_, res) => Step::Now(*res),
-                    CalcStep::Need(need, next) => Step::Need(need, next),
-                }
+                self.start_calc(envelope, job.origin)
             }
-            Request::Project(ProjectCommand::Apply { commands, .. })
-                if !envelope.dry_run
-                    && commands.iter().any(uses_transcript_loop)
-                    && commands
-                        .iter()
-                        .any(|c| runs_long(c) && !uses_transcript_loop(c)) =>
-            {
-                let Some(open) = &self.project else {
-                    return Step::Now(Err(no_project()));
-                };
-                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
-                let playhead = Some(self.player.position(TIMELINE));
-                let copy = envelope.clone();
-                let measure = move || {
-                    let env = AvEnv::for_project(&path);
-                    let settings = env.settings_for(&copy.request);
-                    let editor = vidcut_core::Editor::new(project, Default::default());
-                    crate::env::prepare_sync(&editor, &copy, &settings, &env, playhead)
-                };
-                Step::Measure(plain(measure), Box::new(envelope), playhead)
-            }
-            Request::Project(ProjectCommand::Apply { commands, .. })
-                if commands.iter().any(uses_transcript_loop) =>
-            {
-                let Some(tag) = self.open_tag() else {
-                    return Step::Now(Err(no_project()));
-                };
-                let playhead = self.player.position(TIMELINE);
-                let inflight = InFlight {
-                    job: None,
-                    envelope,
-                    now_ms: vidcut_system::time::now_ms(),
-                    project: Some(tag),
-                    playhead: Some(playhead),
-                    known: vidcut_core::editor::KnownValues::default(),
-                    fetched_steps: std::collections::HashSet::new(),
-                    encode_id: None,
-                };
-                match self.calc_outcome(inflight) {
-                    CalcStep::Done(_, res) => Step::Now(*res),
-                    CalcStep::Need(need, next) => Step::Need(need, next),
-                }
-            }
-            Request::Project(ProjectCommand::Apply { commands, .. })
-                if !envelope.dry_run && commands.iter().any(runs_long) =>
-            {
-                let Some(open) = &self.project else {
-                    return Step::Now(Err(no_project()));
-                };
-                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
-                let playhead = Some(self.player.position(TIMELINE));
-                let copy = envelope.clone();
-                let measure = move || {
-                    let env = AvEnv::for_project(&path);
-                    let settings = env.settings_for(&copy.request);
-                    crate::env::prepare_sync(
-                        &vidcut_core::Editor::new(project, Default::default()),
-                        &copy,
-                        &settings,
-                        &env,
-                        playhead,
-                    )
-                };
-                Step::Measure(plain(measure), Box::new(envelope), playhead)
+            _ if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run => {
+                let copy = envelope.request.clone();
+                let unpack_bundle = move || crate::env::unpack_otioz(&AvEnv::new(), &copy);
+                Step::Measure(plain(unpack_bundle), Box::new(envelope), None)
             }
             Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
                 match self.measuring(&envelope) {
@@ -2405,6 +2328,8 @@ impl Live {
                     known: vidcut_core::editor::KnownValues::default(),
                     fetched_steps: std::collections::HashSet::new(),
                     encode_id: None,
+                    handed: None,
+                    heard_only: false,
                 };
                 match self.calc_outcome(inflight) {
                     CalcStep::Done(_, res) => Step::Now(*res),
@@ -2449,30 +2374,8 @@ impl Live {
                     known: vidcut_core::editor::KnownValues::default(),
                     fetched_steps: std::collections::HashSet::new(),
                     encode_id: None,
-                };
-                match self.calc_outcome(inflight) {
-                    CalcStep::Done(_, res) => Step::Now(*res),
-                    CalcStep::Need(need, next) => Step::Need(need, next),
-                }
-            }
-            req if uses_transcript_loop(&req) => {
-                let Some(open) = &self.project else {
-                    return Step::Now(Err(no_project()));
-                };
-                let project = open.project().clone();
-                let tag = self.open_tag();
-                let playhead = self.player.position(TIMELINE);
-                let context = project.time_context(sheet_id, Some(playhead));
-                let envelope = bind_playhead(envelope, &context);
-                let inflight = InFlight {
-                    job: None,
-                    envelope,
-                    now_ms: vidcut_system::time::now_ms(),
-                    project: tag,
-                    playhead: Some(playhead),
-                    known: vidcut_core::editor::KnownValues::default(),
-                    fetched_steps: std::collections::HashSet::new(),
-                    encode_id: None,
+                    handed: None,
+                    heard_only: false,
                 };
                 match self.calc_outcome(inflight) {
                     CalcStep::Done(_, res) => Step::Now(*res),
@@ -2510,17 +2413,12 @@ impl Live {
                     }),
                 )
             }
-            _ if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run => {
-                let copy = envelope.request.clone();
-                let unpack_bundle = move || crate::env::unpack_otioz(&AvEnv::new(), &copy);
-                Step::Measure(plain(unpack_bundle), Box::new(envelope), None)
-            }
             Request::Media(MediaCommand::MediaTranscriptsRemove { .. }) => {
                 let result = self.edit(envelope, job.origin);
                 self.refresh_transcribed(true);
                 Step::Now(result)
             }
-            _ => Step::Now(self.edit(envelope, job.origin)),
+            _ => self.start_calc(envelope, job.origin),
         }
     }
 
@@ -2678,13 +2576,73 @@ impl Live {
         envelope
     }
 
+    pub(super) fn start_calc(&mut self, envelope: Envelope, origin: Origin) -> Step {
+        if matches!(
+            &envelope.request,
+            Request::Project(
+                ProjectCommand::HistoryUndo(_)
+                    | ProjectCommand::HistoryRedo(_)
+                    | ProjectCommand::HistoryGo { .. }
+                    | ProjectCommand::HistoryMark { .. }
+                    | ProjectCommand::HistoryUnmark { .. }
+                    | ProjectCommand::HistoryRestore { .. }
+                    | ProjectCommand::HistoryGet { .. }
+            ) | Request::Export(ExportCommand::RenderEnded { .. })
+        ) {
+            return Step::Now(self.edit(envelope, origin));
+        }
+        let playhead = self.player.position(TIMELINE);
+        let envelope = match self.bind_envelope(envelope, playhead) {
+            Ok(e) => e,
+            Err(e) => return Step::Now(Err(e)),
+        };
+        let Some(tag) = self.open_tag() else {
+            return Step::Now(Err(no_project()));
+        };
+        let inflight = InFlight {
+            job: None,
+            envelope,
+            now_ms: vidcut_system::time::now_ms(),
+            project: Some(tag),
+            playhead: Some(playhead),
+            known: vidcut_core::editor::KnownValues::default(),
+            fetched_steps: std::collections::HashSet::new(),
+            encode_id: None,
+            handed: None,
+            heard_only: false,
+        };
+        match self.calc_outcome(inflight) {
+            CalcStep::Done(_, res) => Step::Now(*res),
+            CalcStep::Need(need, next) => Step::Need(need, next),
+        }
+    }
+
     pub(super) fn edit_at(
         &mut self,
-        mut envelope: Envelope,
+        envelope: Envelope,
         origin: Origin,
         playhead: i64,
         handed: Handed,
     ) -> Result<Response> {
+        let envelope = self.bind_envelope(envelope, playhead)?;
+        let env = self
+            .project
+            .as_ref()
+            .map(|open| AvEnv::for_project(open.store.path()).heard_only())
+            .unwrap_or_default()
+            .with_tracks(handed)
+            .following(origin != (Origin::Gui { drag: true }));
+        let Some(open) = self.project.as_mut() else {
+            return Err(no_project());
+        };
+        let request = envelope.request.clone();
+        let settings = env.settings_for(&request);
+        let (result, changed) = open.apply(envelope, &settings, &env, Some(playhead));
+        self.after_edit(&request, origin, &result, changed);
+        result
+    }
+
+    fn bind_envelope(&mut self, mut envelope: Envelope, playhead: i64) -> Result<Envelope> {
         let sheet_id = &self.sheet();
         match &mut envelope.request {
             Request::Edit(EditCommand::EditPaste(vidcut_commands::EditPaste {
@@ -2866,33 +2824,25 @@ impl Live {
             }
             _ => {}
         }
-        let env = self
-            .project
-            .as_ref()
-            .map(|open| AvEnv::for_project(open.store.path()).heard_only())
-            .unwrap_or_default()
-            .with_tracks(handed)
-            .following(origin != (Origin::Gui { drag: true }));
-        let Some(open) = self.project.as_mut() else {
-            return Err(no_project());
-        };
-        let request = envelope.request.clone();
-        let settings = env.settings_for(&request);
-        let (result, changed) = open.apply(envelope, &settings, &env, Some(playhead));
-        self.after_edit(&request, origin, &result, changed);
-        result
+        Ok(envelope)
     }
 
     pub(super) fn calc_outcome(&mut self, mut inflight: InFlight) -> CalcStep {
         let Some(open) = self.project.as_mut() else {
             return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(no_project())));
         };
-        let env = AvEnv::for_project(open.store.path()).following(
+        let mut env = AvEnv::for_project(open.store.path()).following(
             inflight
                 .job
                 .as_ref()
                 .is_none_or(|j| j.origin != (Origin::Gui { drag: true })),
         );
+        if inflight.heard_only {
+            env = env.heard_only();
+        }
+        if let Some(handed) = inflight.handed.clone() {
+            env = env.with_tracks(handed);
+        }
         let request = inflight.envelope.request.clone();
         let mutation = request.is_mutation();
         let refreshed = open.refresh().unwrap_or(false);

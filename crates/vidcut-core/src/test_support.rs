@@ -608,10 +608,14 @@ impl FakeEnv {
                     .imported_stills
                     .push((step, image, lut, dest_dir, res));
             }
-            Need::Transcripts { media, stream } => {
+            Need::Transcripts {
+                step,
+                media,
+                stream,
+            } => {
                 let key = crate::editor::present_key(&media);
                 let res = self.transcripts(&media, stream);
-                known.kept_transcripts.push((key, stream, res));
+                known.kept_transcripts.push((step, key, stream, res));
             }
             Need::KnownVoices => {
                 known.known_voices = Some(self.known_voices());
@@ -744,7 +748,12 @@ impl FakeEnv {
             }
             Need::TimelineColors { project, sheet_id } => {
                 let colors = self.timeline_colors(&project, &sheet_id);
-                known.timeline_colors.push((sheet_id, colors));
+                known.timeline_colors.push((
+                    sheet_id,
+                    project.timeline_colors(),
+                    project.media.len(),
+                    colors,
+                ));
             }
             Need::AutoBalance {
                 step,

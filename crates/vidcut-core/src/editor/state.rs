@@ -787,9 +787,9 @@ impl Editor {
         }
         let powergrades = match output.effects.pg {
             Some(mut pg) => {
+                after_pg()?;
                 pg.delta.apply(&mut pg.now, true);
                 env.save_powergrades(&pg.now)?;
-                after_pg()?;
                 drop(pg.lock);
                 Some(Box::new(pg.delta))
             }

@@ -26,8 +26,8 @@ use handle::{
     nested_timeline_marks, start_previews, timeline_marks,
 };
 pub use handle::{Handle, start};
+pub(crate) use helpers::render_cache;
 use helpers::*;
-pub(crate) use helpers::{render_cache, runs_long};
 use notify::Watcher;
 use player::Player;
 pub(crate) use player::speakers;
@@ -440,39 +440,37 @@ impl Live {
                         let rev = self.project.as_ref().map(|p| p.project().rev);
                         let job = Job { rev, ..job };
                         let at = playhead.unwrap_or_else(|| self.player.position(TIMELINE));
-                        if uses_transcript_loop(&envelope.request) {
-                            let inflight = InFlight {
-                                job: Some(job),
-                                envelope,
-                                now_ms: vidcut_system::time::now_ms(),
-                                project: self.open_tag(),
-                                playhead: Some(at),
-                                known: vidcut_core::editor::KnownValues::default(),
-                                fetched_steps: std::collections::HashSet::new(),
-                                encode_id: encode.clone(),
-                            };
-                            match self.calc_outcome(inflight) {
-                                CalcStep::Done(job, res) => {
-                                    if let Some(id) = &encode {
-                                        self.job_ended(id, &res, Vec::new());
-                                    }
-                                    if let Some(job) = job {
-                                        self.finish(*job, *res);
-                                    }
+                        let inflight = InFlight {
+                            job: Some(job),
+                            envelope,
+                            now_ms: vidcut_system::time::now_ms(),
+                            project: self.open_tag(),
+                            playhead: Some(at),
+                            known: vidcut_core::editor::KnownValues::default(),
+                            fetched_steps: std::collections::HashSet::new(),
+                            encode_id: encode.clone(),
+                            handed: Some(handed),
+                            heard_only: true,
+                        };
+                        match self.calc_outcome(inflight) {
+                            CalcStep::Done(job, res) => {
+                                if let Some(id) = &encode {
+                                    self.job_ended(id, &res, Vec::new());
                                 }
-                                CalcStep::Need(need, mut next) => {
-                                    if let Some(id) = &encode {
-                                        self.job_ended(id, &Ok(Response::default()), Vec::new());
-                                    }
-                                    if let Some(job) = next.job.take() {
-                                        self.start_need(job, *need, *next);
-                                    }
+                                if let Some(job) = job {
+                                    self.finish(*job, *res);
                                 }
                             }
-                            return true;
+                            CalcStep::Need(need, mut next) => {
+                                if let Some(id) = &encode {
+                                    self.job_ended(id, &Ok(Response::default()), Vec::new());
+                                }
+                                if let Some(job) = next.job.take() {
+                                    self.start_need(job, *need, *next);
+                                }
+                            }
                         }
-                        let result = self.edit_at(envelope, job.origin, at, handed);
-                        (job, result)
+                        return true;
                     }
                 };
                 let ended = encode.is_some();
@@ -527,7 +525,7 @@ impl Live {
                                     let rev = self.project.as_ref().map(|p| p.project().rev);
                                     self.finish(Job { rev, ..*job }, *res);
                                 }
-                                self.refresh_transcribed(true);
+                                self.refresh_transcribed(encode_id.is_some());
                             }
                             CalcStep::Need(need, mut next) => {
                                 if let Some(id) = &encode_id {

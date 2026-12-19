@@ -221,6 +221,7 @@ pub enum Need {
         dest_dir: PathBuf,
     },
     Transcripts {
+        step: usize,
         media: Box<Media>,
         stream: u32,
     },
@@ -544,6 +545,22 @@ impl Need {
         )
     }
 
+    pub fn is_job(&self) -> bool {
+        match self {
+            Self::Transcribe { .. }
+            | Self::TranscribeFiles { .. }
+            | Self::Subjects { .. }
+            | Self::Salience { .. }
+            | Self::Tracked { .. }
+            | Self::Shake { .. }
+            | Self::LensDistortion { .. }
+            | Self::WindowFlow { .. }
+            | Self::SubjectTracks { .. } => true,
+            Self::VoiceSignatures { download, .. } => *download,
+            _ => false,
+        }
+    }
+
     pub fn is_paid(&self) -> bool {
         match self {
             Self::Transcribe { asked, .. } | Self::TranscribeFiles { asked, .. } => {
@@ -720,8 +737,7 @@ type KnownSubjectMasks = (
 );
 type KnownPickedColors = (usize, PlanSpec, Vec<[f64; 2]>, Result<Vec<[f64; 3]>>);
 type KnownLensDistortion = (usize, Vec<PresentKey>, PlanSpec, i64, Result<f64>);
-type TrackedSubjectFrames = Vec<(i64, Vec<Arc<[f32]>>)>;
-type KnownSubjectTracks = (usize, TrackNeed, Result<TrackedSubjectFrames>);
+type KnownSubjectTracks = (usize, TrackNeed, Result<Vec<String>>);
 
 #[derive(Debug, Clone, Default)]
 pub struct KnownValues {
@@ -757,7 +773,12 @@ pub struct KnownValues {
     )>,
     pub rendered_stills: Vec<(usize, PlanSpec, bool, Result<String>)>,
     pub imported_stills: Vec<KnownImportedStill>,
-    pub kept_transcripts: Vec<(PresentKey, u32, Result<Vec<crate::transcripts::Kept>>)>,
+    pub kept_transcripts: Vec<(
+        usize,
+        PresentKey,
+        u32,
+        Result<Vec<crate::transcripts::Kept>>,
+    )>,
     pub known_voices: Option<Result<VoiceLibrary>>,
     pub saved_voices: Vec<KnownSavedVoice>,
     pub voice_span_signatures: Vec<KnownSpanSignature>,
@@ -769,7 +790,12 @@ pub struct KnownValues {
     pub sound_matches: Vec<KnownSoundMatch>,
     pub smart_switch_envelopes: Vec<KnownEnvelope>,
     pub picture_stats: Vec<(PresentKey, Result<Arc<PictureStats>>)>,
-    pub timeline_colors: Vec<(SheetId, TimelineSpace)>,
+    pub timeline_colors: Vec<(
+        SheetId,
+        vidcut_project::model::TimelineColors,
+        usize,
+        TimelineSpace,
+    )>,
     pub auto_balances: Vec<(usize, PlanSpec, bool, Result<AutoResult>)>,
     pub picked_colors: Vec<KnownPickedColors>,
     pub voice_isolation: Vec<(bool, Result<()>)>,
@@ -1389,15 +1415,26 @@ impl CalcCtx<'_> {
         stream: u32,
     ) -> Ask<Result<Vec<crate::transcripts::Kept>>> {
         let key = present_key(media);
-        if let Some((_, _, r)) = self
+        if let Some((_, _, _, r)) = self
             .known
             .kept_transcripts
             .iter()
-            .find(|(k, s, _)| *k == key && *s == stream)
+            .find(|(st, k, s, _)| *st == self.step && *k == key && *s == stream)
         {
-            return Ok(r.clone());
+            return Ok(r.clone().map(|kept| {
+                kept.into_iter()
+                    .filter(|k| {
+                        !self.remove_transcripts.iter().any(|rem| {
+                            rem.stream == stream
+                                && rem.media.id == media.id
+                                && rem.key == crate::transcripts::key(&k.speech)
+                        })
+                    })
+                    .collect()
+            }));
         }
         Err(Missing::Need(Box::new(Need::Transcripts {
+            step: self.step,
             media: Box::new(media.clone()),
             stream,
         })))
@@ -1665,11 +1702,13 @@ impl CalcCtx<'_> {
     }
 
     pub fn timeline_colors(&self, p: &Project, sheet_id: &SheetId) -> Ask<TimelineSpace> {
-        if let Some((_, s)) = self
+        let colors = p.timeline_colors();
+        let count = p.media.len();
+        if let Some((_, _, _, s)) = self
             .known
             .timeline_colors
             .iter()
-            .find(|(sh, _)| sh == sheet_id)
+            .find(|(sh, c, n, _)| sh == sheet_id && *c == colors && *n == count)
         {
             return Ok(*s);
         }
@@ -1941,11 +1980,7 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn subject_tracks(
-        &self,
-        p: &Project,
-        need: &TrackNeed,
-    ) -> Ask<Result<TrackedSubjectFrames>> {
+    pub fn subject_tracks(&self, p: &Project, need: &TrackNeed) -> Ask<Result<Vec<String>>> {
         if let Some((_, _, r)) = self
             .known
             .subject_tracks

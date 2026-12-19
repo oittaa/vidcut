@@ -94,6 +94,14 @@ impl AvEnv {
         Self { handed, ..self }
     }
 
+    pub(crate) fn clear_transcript_cache(&self) {
+        self.memos
+            .transcripts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
     pub(crate) fn proxy_dir(&self) -> PathBuf {
         let dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
         crate::preferences::load()
@@ -1796,8 +1804,6 @@ fn uses_audio_plugins(request: &vidcut_commands::Request) -> bool {
     }
 }
 
-type SubjectTrackFrames = Vec<(i64, Vec<Arc<[f32]>>)>;
-
 pub(crate) enum NeedValue {
     Transcript {
         step: usize,
@@ -1979,7 +1985,7 @@ pub(crate) enum NeedValue {
     SubjectTracks {
         step: usize,
         need: vidcut_core::editor::TrackNeed,
-        res: Result<SubjectTrackFrames>,
+        res: Result<Vec<String>>,
     },
 }
 
@@ -2776,13 +2782,18 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
             need,
         } => {
             let env = AvEnv::new();
-            let mut frames = Vec::new();
+            let mut written = Vec::new();
             let res = env
                 .subject_tracks(&project, &need, &mut |f, maps| {
-                    frames.push((f, maps));
+                    for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
+                        if let Some(map) = maps.get(*k) {
+                            vidcut_project::masks::put(name, map.clone());
+                            written.push(name.clone());
+                        }
+                    }
                     Ok(())
                 })
-                .map(|()| frames);
+                .map(|()| written);
             Ok(NeedValue::SubjectTracks {
                 step,
                 need: *need,
@@ -2975,17 +2986,26 @@ pub(crate) fn fetch_sync_need(
                 .imported_stills
                 .push((step, image, lut, dest_dir, res));
         }
-        Need::Transcripts { media, stream } => {
+        Need::Transcripts {
+            step,
+            media,
+            stream,
+        } => {
             let key = vidcut_core::editor::present_key(&media);
             let res = env.transcripts(&media, stream);
-            known.kept_transcripts.push((key, stream, res));
+            known.kept_transcripts.push((step, key, stream, res));
         }
         Need::KnownVoices => {
             known.known_voices = Some(env.known_voices());
         }
         Need::TimelineColors { project, sheet_id } => {
             let colors = env.timeline_colors(&project, &sheet_id);
-            known.timeline_colors.push((sheet_id, colors));
+            known.timeline_colors.push((
+                sheet_id,
+                project.timeline_colors(),
+                project.media.len(),
+                colors,
+            ));
         }
         other if other.is_async() => {
             return Err(Error::internal("need is async"));

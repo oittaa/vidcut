@@ -201,18 +201,6 @@ fn request(method: &str, params: Value) -> Request {
 }
 
 #[test]
-fn finding_scene_cuts_runs_long() {
-    let r = request("edit.detect_scene_cuts", json!({"clips": "c1"}));
-    assert!(runs_long(&r));
-}
-
-#[test]
-fn a_split_does_not_run_long() {
-    let r = request("edit.split", json!({"at": "10f"}));
-    assert!(!runs_long(&r));
-}
-
-#[test]
 fn time_words_binds_playhead_in_a_cue_reference() {
     let env = Envelope::from_json(json!({
         "method": "subtitles.time_words",

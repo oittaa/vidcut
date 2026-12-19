@@ -9,11 +9,11 @@ use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
     Answer, ColorAnswer, ColorCommand, DynamicsPresetDeletedAnswer, DynamicsPresetSavedAnswer,
-    DynamicsPresetsListAnswer, EditCommand, Envelope, ExportAnswer, ExportCommand,
-    ExportMediaResult, ExportNote, ExportPlanAnswer, ExportStartAnswer, ExportTimelinePlan,
-    ExportTimelineResult, MediaCommand, PictureCommand, ProjectCommand, RegisterScope,
-    RenderAddAnswer, RenderStartAnswer, RenderUpdateAnswer, RenderedJob, Request, Response,
-    SoundAnswer, SoundCommand, SubtitlesCommand, TimelineCommand, WindowCommand,
+    DynamicsPresetsListAnswer, Envelope, ExportAnswer, ExportCommand, ExportMediaResult,
+    ExportNote, ExportPlanAnswer, ExportStartAnswer, ExportTimelinePlan, ExportTimelineResult,
+    MediaCommand, PictureCommand, ProjectCommand, RegisterScope, RenderAddAnswer,
+    RenderStartAnswer, RenderUpdateAnswer, RenderedJob, Request, Response, SoundAnswer,
+    SoundCommand, TimelineCommand, WindowCommand,
 };
 use vidcut_core::Editor;
 use vidcut_core::store::Store;
@@ -887,47 +887,14 @@ pub(crate) fn run_with(
             if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
                 crate::env::unpack_otioz(&env, &envelope.request)?;
             }
-            if !envelope.dry_run
-                && matches!(
-                    &envelope.request,
-                    Request::Project(ProjectCommand::Apply { commands, .. })
-                        if commands.iter().any(|c| crate::live::runs_long(c) && !uses_transcript_loop(c))
-                )
-            {
-                work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
-            }
-            if uses_transcript_loop(&envelope.request) {
-                run_calc(&store, envelope, &env, hooks)?
-            } else {
-                match envelope.request {
-                    Request::Media(MediaCommand::ProxyGenerate { .. }) if !envelope.dry_run => {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-proxies")?;
-                    }
-                    Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-stills")?;
-                    }
-                    Request::Project(ProjectCommand::Apply { ref commands, .. })
-                        if !envelope.dry_run && commands.iter().any(crate::live::runs_long) =>
-                    {
-                        work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
-                    }
-                    _ => {}
+            let env = match envelope.request {
+                Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
+                    work_first(&store, &envelope, &env, hooks, "vidcut-stills")?;
+                    env.heard_only()
                 }
-                let settings = env.settings_for(&envelope.request);
-                if envelope.request.is_mutation() {
-                    store.transact(|editor| {
-                        crate::env::apply_sync(editor, envelope, &settings, &env, None)
-                    })?
-                } else {
-                    crate::env::apply_sync(
-                        &mut store.load_project()?,
-                        envelope,
-                        &settings,
-                        &env,
-                        None,
-                    )?
-                }
-            }
+                _ => env,
+            };
+            run_calc(&store, envelope, &env, hooks)?
         }
     };
     response.rev = response.rev.max(rev.get());
@@ -1099,91 +1066,6 @@ pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>)
     }
 }
 
-fn uses_transcript_loop(request: &Request) -> bool {
-    match request {
-        Request::Subtitles(
-            SubtitlesCommand::SubtitlesTranscribe(_)
-            | SubtitlesCommand::SubtitlesRetime(_)
-            | SubtitlesCommand::SubtitlesTimeWords(_),
-        )
-        | Request::Media(
-            MediaCommand::AnalyzeWords { .. }
-            | MediaCommand::AnalyzeSilence { .. }
-            | MediaCommand::AnalyzeScenes { .. }
-            | MediaCommand::AnalyzeBlack { .. }
-            | MediaCommand::AnalyzeLoudness { .. }
-            | MediaCommand::AnalyzeDucking { .. }
-            | MediaCommand::MediaTranscribe { .. }
-            | MediaCommand::VoicesSave { .. }
-            | MediaCommand::MediaSet(vidcut_commands::MediaSet { download: true, .. }),
-        )
-        | Request::Sound(SoundCommand::SpeakersMatch(_))
-        | Request::Edit(
-            EditCommand::EditRippleDeleteSilence { .. }
-            | EditCommand::EditRippleDeleteWords { quiet: true, .. }
-            | EditCommand::EditDetectSceneCuts { .. }
-            | EditCommand::EditCloseUp { .. }
-            | EditCommand::ClipNormalize { .. }
-            | EditCommand::ClipSet { .. }
-            | EditCommand::EditDissolve { .. }
-            | EditCommand::EditTransition { .. }
-            | EditCommand::EditChangeSpeed { .. }
-            | EditCommand::SpeedSet { .. },
-        )
-        | Request::Color(
-            ColorCommand::GradeAutoColor { .. }
-            | ColorCommand::GradeQualifierPick { .. }
-            | ColorCommand::GradeMaskClick { .. }
-            | ColorCommand::GradeMaskSet { .. }
-            | ColorCommand::GradeMaskClear { .. }
-            | ColorCommand::GradeMaskTrack { .. }
-            | ColorCommand::GradeMaskRetrack { .. }
-            | ColorCommand::GradeWindowTrackRun { .. },
-        )
-        | Request::Picture(
-            PictureCommand::MotionFind { .. }
-            | PictureCommand::MotionTrack { .. }
-            | PictureCommand::PictureStabilize { .. }
-            | PictureCommand::PictureAnalyzeLens { .. }
-            | PictureCommand::PictureReframe { .. },
-        )
-        | Request::Timeline(
-            TimelineCommand::TrackSet(vidcut_commands::TrackSet {
-                duck: Some(Some(_)),
-                ..
-            })
-            | TimelineCommand::TrackSet(vidcut_commands::TrackSet {
-                voice_isolation_on: Some(true),
-                download: true,
-                ..
-            })
-            | TimelineCommand::TrackSet(vidcut_commands::TrackSet {
-                voice_isolation: Some(_),
-                download: true,
-                ..
-            })
-            | TimelineCommand::MulticamSmartSwitch(_)
-            | TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
-                sync: vidcut_project::model::AngleSync::Sound,
-                rows: None,
-                ..
-            })
-            | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
-                sync: vidcut_project::model::AngleSync::Sound,
-                ..
-            })
-            | TimelineCommand::MulticamLayout {
-                sync: vidcut_project::model::AngleSync::Sound,
-                ..
-            },
-        ) => true,
-        Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            commands.iter().any(uses_transcript_loop)
-        }
-        _ => false,
-    }
-}
-
 fn fetch_on_thread(
     need: vidcut_core::editor::Need,
     hooks: &mut Hooks<'_>,
@@ -1218,6 +1100,22 @@ fn run_calc(
     env: &AvEnv,
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
+    if matches!(
+        &envelope.request,
+        Request::Project(
+            ProjectCommand::HistoryUndo(_)
+                | ProjectCommand::HistoryRedo(_)
+                | ProjectCommand::HistoryGo { .. }
+                | ProjectCommand::HistoryMark { .. }
+                | ProjectCommand::HistoryUnmark { .. }
+                | ProjectCommand::HistoryRestore { .. }
+                | ProjectCommand::HistoryGet { .. }
+        ) | Request::Export(ExportCommand::RenderEnded { .. })
+    ) {
+        let settings = env.settings_for(&envelope.request);
+        return store
+            .transact(|editor| crate::env::apply_sync(editor, envelope, &settings, env, None));
+    }
     let now_ms = vidcut_system::time::now_ms();
     let settings = env.settings_for(&envelope.request);
     let mut known = vidcut_core::editor::KnownValues::default();
@@ -1234,6 +1132,9 @@ fn run_calc(
                     return Err(Error::conflict(need.conflict_message()));
                 }
                 let value = fetch_on_thread(need, hooks)?;
+                if matches!(value, crate::env::NeedValue::FileTranscripts { .. }) {
+                    env.clear_transcript_cache();
+                }
                 value.insert_into(&mut known);
             }
             vidcut_core::editor::EditOutcome::Done(mut out) => {

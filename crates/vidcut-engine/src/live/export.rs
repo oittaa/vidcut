@@ -890,6 +890,39 @@ impl Live {
         need: vidcut_core::editor::Need,
         mut inflight: InFlight,
     ) {
+        let is_speakers_match = matches!(
+            &inflight.envelope.request,
+            Request::Sound(SoundCommand::SpeakersMatch(_))
+        ) || matches!(
+            &inflight.envelope.request,
+            Request::Project(ProjectCommand::Apply { commands, .. })
+                if commands.iter().any(|c| matches!(c, Request::Sound(SoundCommand::SpeakersMatch(_))))
+        );
+        if !need.is_job() && !is_speakers_match {
+            let cancel = job
+                .reply
+                .as_ref()
+                .map(|r| r.cancel.clone())
+                .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+            inflight.job = Some(job);
+            inflight.encode_id = None;
+            inflight.fetched_steps.insert(need.key());
+            let tx = self.tx.clone();
+            let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Interactive, move || {
+                let stopped = cancel.load(Ordering::Relaxed);
+                let _guard = vidcut_media::cancel::Guard::set(cancel);
+                let result = if stopped {
+                    Err(cancelled())
+                } else {
+                    crate::env::fetch_need(need)
+                };
+                let _ = tx.send(Msg::NeedDone {
+                    inflight: Box::new(inflight),
+                    result,
+                });
+            });
+            return;
+        }
         let sheet_id = self.sheet();
         let (title, kind) = need_job(
             &inflight.envelope.request,

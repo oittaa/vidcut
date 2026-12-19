@@ -1008,14 +1008,7 @@ pub(crate) fn mask_tracked_calc(p: &Project, calc: &mut CalcCtx<'_>, need: &Trac
         return Ok(());
     }
     let prepared = prepared_for_plan(p, &need.plan, need.widen);
-    let frames = calc.subject_tracks(&prepared, need)??;
-    for (f, maps) in frames {
-        for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
-            if let Some(map) = maps.get(*k) {
-                calc.mask_puts.push((name.clone(), map.clone()));
-            }
-        }
-    }
+    let _ = calc.subject_tracks(&prepared, need)??;
     Ok(())
 }
 
