@@ -957,11 +957,13 @@ fn render_queue(
             status: status.clone(),
             rendered_clips,
         }));
-        rev = crate::project_file::transact(&store, |editor| {
-            let settings = env.settings_for(&ended.request);
-            crate::env::apply_sync(editor, ended, &settings, &env, None)
-        })?
-        .rev;
+        match save_render_ended(store.path(), &store, ended, &env) {
+            Ok(next) => rev = next,
+            Err(e) if failed.is_none() => {
+                failed = Some(Error::new(e.code, format!("{}: {}", picked.job, e.message)));
+            }
+            Err(_) => {}
+        }
         rendered.push(RenderedJob {
             job: picked.job,
             status,
@@ -987,6 +989,35 @@ fn render_queue(
             noted(&mut r, note);
             Ok(r)
         }
+    }
+}
+
+fn owner_of(path: &Path) -> Option<crate::ipc::Instance> {
+    let want = vidcut_system::dirs::canonical(path).ok()?;
+    crate::ipc::registry::list()
+        .into_iter()
+        .find(|i| i.project.as_deref() == Some(want.as_path()))
+}
+
+fn send_render_ended(inst: &crate::ipc::Instance, path: &Path, ended: &Envelope) -> Result<u64> {
+    crate::ipc::client::call(&inst.socket, ended, Some(path), &mut |_| {}, None).map(|r| r.rev)
+}
+
+fn save_render_ended(path: &Path, store: &Store, ended: Envelope, env: &AvEnv) -> Result<u64> {
+    let want = vidcut_system::dirs::canonical(path).unwrap_or_else(|_| path.to_path_buf());
+    if let Some(inst) = owner_of(&want) {
+        return send_render_ended(&inst, &want, &ended);
+    }
+    let settings = env.settings_for(&ended.request);
+    match crate::project_file::transact(store, |editor| {
+        crate::env::apply_sync(editor, ended.clone(), &settings, env, None)
+    }) {
+        Ok(r) => Ok(r.rev),
+        Err(e) if e.code == ErrorCode::Conflict => match owner_of(&want) {
+            Some(inst) => send_render_ended(&inst, &want, &ended),
+            None => Err(e),
+        },
+        Err(e) => Err(e),
     }
 }
 

@@ -295,6 +295,12 @@ impl State {
             let settings = Settings::with_format(args["fps"].as_str(), size)?;
             Store::create(&path, &Project::new(settings))?;
         } else {
+            if !path.exists() {
+                return Err(Error::not_found(format!(
+                    "no project file {}",
+                    path.display()
+                )));
+            }
             let want = vidcut_system::dirs::canonical(&path).ok();
             let live_gui = !self.options.headless
                 && want.is_some()
