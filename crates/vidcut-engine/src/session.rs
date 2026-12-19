@@ -887,13 +887,6 @@ pub(crate) fn run_with(
             if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
                 crate::env::unpack_otioz(&env, &envelope.request)?;
             }
-            let env = match envelope.request {
-                Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
-                    work_first(&store, &envelope, &env, hooks, "vidcut-stills")?;
-                    env.heard_only()
-                }
-                _ => env,
-            };
             run_calc(&store, envelope, &env, hooks)?
         }
     };
@@ -1225,34 +1218,6 @@ fn run_calc(
             }
         }
     }
-}
-
-fn work_first(
-    store: &Store,
-    envelope: &Envelope,
-    env: &AvEnv,
-    hooks: &mut Hooks<'_>,
-    thread: &str,
-) -> Result<()> {
-    let copy = store.load_project()?;
-    let settings = env.settings_for(&envelope.request);
-    let (tx, rx) = std::sync::mpsc::channel::<(std::path::PathBuf, Progress)>();
-    let cancel = hooks.cancel.clone();
-    std::thread::scope(|scope| {
-        let work = vidcut_system::threads::scoped(scope, thread, Work::current(), move || {
-            let _cancel = vidcut_media::cancel::Guard::set(cancel);
-            let _report = vidcut_media::progress::Guard::set(Box::new(move |out: &Path, p| {
-                let _ = tx.send((out.to_path_buf(), p));
-            }));
-            crate::env::prepare_sync(&copy, envelope, &settings, env, None)
-        })
-        .map_err(|e| Error::internal(format!("starting {thread}: {e}")))?;
-        for (out, p) in rx {
-            (hooks.progress)(0, 1, &out, p);
-        }
-        work.join()
-            .unwrap_or_else(|_| Err(Error::internal(format!("{thread} panicked"))))
-    })
 }
 
 pub(crate) fn render(
