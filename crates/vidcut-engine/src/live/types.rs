@@ -61,6 +61,8 @@ pub(crate) struct InFlight {
     pub(super) known: vidcut_core::editor::KnownValues,
     pub(super) fetched_steps: std::collections::HashSet<vidcut_core::editor::NeedKey>,
     pub(super) encode_id: Option<String>,
+    pub(super) handed: Option<crate::env::Handed>,
+    pub(super) heard_only: bool,
 }
 
 pub(crate) enum Msg {

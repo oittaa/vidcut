@@ -450,6 +450,8 @@ impl Live {
                                 known: vidcut_core::editor::KnownValues::default(),
                                 fetched_steps: std::collections::HashSet::new(),
                                 encode_id: encode.clone(),
+                                handed: Some(handed),
+                                heard_only: true,
                             };
                             match self.calc_outcome(inflight) {
                                 CalcStep::Done(job, res) => {
