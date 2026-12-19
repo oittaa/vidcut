@@ -3,16 +3,16 @@ use std::path::Path;
 use vidcut_project::model::SheetId;
 
 use vidcut_base::{Error, Result};
+use vidcut_commands::registers::{
+    Register, SLOTS, Slots, check_slot, encode_raw, global_path, parse_raw, slots_from_raw,
+    summaries, unreadable_slots,
+};
 use vidcut_commands::{
     ClipAttribute, ClipRef, EditCommand, Envelope, OneOrMany, PasteKeyTiming, RegisterEntry,
     RegisterScope, RegisterSummary, RegistersClearAnswer, RegistersListAnswer,
     RegistersPasteAnswer, RegistersSaveAnswer, Request,
 };
 use vidcut_core::Store;
-use vidcut_edit::registers::{
-    Register, SLOTS, Slots, check_slot, encode_raw, global_path, parse_raw, slots_from_raw,
-    summaries, unreadable_slots,
-};
 use vidcut_project::Project;
 use vidcut_project::model::ClipId;
 
@@ -258,7 +258,7 @@ pub(crate) fn paste_envelope(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vidcut_edit::registers::Slot;
+    use vidcut_commands::registers::Slot;
     use vidcut_project::time::Rational;
 
     fn plain(name: &str) -> Register {

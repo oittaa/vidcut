@@ -16,10 +16,11 @@ use vidcut_project::time::Rational;
 
 use crate::describe::{Words, compact_request, fallback, file_name, serde_str, set};
 
+use super::Labels;
 use super::calc::{Ask, CalcCtx};
 use super::edit::{Pass, batch};
 use super::media::{project_set as apply_project_set, ready_retimes};
-use super::state::{Editor, Labels};
+use super::state::Editor;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_edit(

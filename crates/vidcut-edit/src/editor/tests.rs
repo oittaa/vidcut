@@ -1,5 +1,4 @@
-use super::diff::{moved_only, project_change, to_json, undo_step};
-use super::state::over;
+use super::{moved_only, over, project_change, to_json, undo_step};
 
 use vidcut_project::model::{Marker, NextIds};
 
@@ -153,7 +152,7 @@ fn project_set_applies_plain_options() {
 
 #[test]
 fn grade_link_made_only_edit_produces_change_and_round_trips() {
-    use super::diff::changed;
+    use super::changed;
     use vidcut_project::model::{Grade, GradeLink, Project, Settings};
 
     let mut before = Project::new(Settings::default());

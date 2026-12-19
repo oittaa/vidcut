@@ -7,8 +7,8 @@ use rusqlite::Connection;
 use crate::history;
 use crate::store::{FileId, Store, Unsaved, open_conn, query_data_version, settle, sqlite_err};
 use vidcut_base::error::{Error, Result};
-use vidcut_edit::editor::{Added, HistoryMeta};
-use vidcut_edit::editor::{Editor, Moved};
+use vidcut_commands::history::{Added, HistoryMeta, Moved};
+use vidcut_edit::editor::Editor;
 use vidcut_project::model::Project;
 use vidcut_system::threads::{Work, spawn};
 
