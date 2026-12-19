@@ -909,9 +909,9 @@ pub(super) struct ReframePlan {
     pub(super) media: Media,
     pub(super) follows: Follows,
     pub(super) files: Vec<i64>,
-    pub(super) frames: Vec<vidcut_plan::reframe::Frame>,
-    pub(super) shape: vidcut_plan::reframe::Shape,
-    pub(super) rules: vidcut_plan::reframe::Rules,
+    pub(super) frames: Vec<vidcut_project::reframe::Frame>,
+    pub(super) shape: vidcut_project::reframe::Shape,
+    pub(super) rules: vidcut_project::reframe::Rules,
     pub(super) download: bool,
 }
 
@@ -936,7 +936,7 @@ pub(super) fn finder_checked(
     Ok(())
 }
 
-pub(super) fn reframe_rules(request: &Request) -> Result<vidcut_plan::reframe::Rules> {
+pub(super) fn reframe_rules(request: &Request) -> Result<vidcut_project::reframe::Rules> {
     let Request::Picture(PictureCommand::PictureReframe(vidcut_commands::PictureReframe {
         mode,
         smooth,
@@ -953,14 +953,14 @@ pub(super) fn reframe_rules(request: &Request) -> Result<vidcut_plan::reframe::R
             "smooth (--smooth) is from {sl} to {sh} seconds"
         )));
     }
-    let (tl, th) = vidcut_plan::reframe::TOLERANCE;
-    let tolerance = tolerance.unwrap_or(vidcut_plan::reframe::USUAL_TOLERANCE);
+    let (tl, th) = vidcut_project::reframe::TOLERANCE;
+    let tolerance = tolerance.unwrap_or(vidcut_project::reframe::USUAL_TOLERANCE);
     if !(tl..=th).contains(&tolerance) {
         return Err(Error::usage(format!(
             "tolerance (--tolerance) is from {tl} to {th} pixels"
         )));
     }
-    Ok(vidcut_plan::reframe::Rules {
+    Ok(vidcut_project::reframe::Rules {
         mode: *mode,
         smooth,
         tolerance,
@@ -970,7 +970,7 @@ pub(super) fn reframe_rules(request: &Request) -> Result<vidcut_plan::reframe::R
 pub(super) fn reframe_frames(
     p: &Project,
     c: Timed<&Clip>,
-) -> (Vec<i64>, Vec<vidcut_plan::reframe::Frame>) {
+) -> (Vec<i64>, Vec<vidcut_project::reframe::Frame>) {
     let f = vidcut_project::composition::Frames::of(p, c);
     let (fps, pace) = (p.fps().as_f64(), c.pace());
     let picture = c.picture.clone().unwrap_or_default();
@@ -992,7 +992,7 @@ pub(super) fn reframe_frames(
         let share = (t - c.start) as f64 / c.duration.max(1) as f64;
         let even = (t - first) as f64 / span;
         files.push((file_from + (file_to - file_from) * even).round() as i64);
-        frames.push(vidcut_plan::reframe::Frame {
+        frames.push(vidcut_project::reframe::Frame {
             key,
             source: source_from + (source_to - source_from) * even,
             seen: None,
@@ -1007,7 +1007,11 @@ pub(super) fn reframe_frames(
     (files, frames)
 }
 
-pub(super) fn reframe_shape(p: &Project, c: &Clip, media: &Media) -> vidcut_plan::reframe::Shape {
+pub(super) fn reframe_shape(
+    p: &Project,
+    c: &Clip,
+    media: &Media,
+) -> vidcut_project::reframe::Shape {
     let (w, h) = (p.width(), p.height());
     let picture = c.picture.clone().unwrap_or_default();
     let size = media.info.video.as_ref().map_or([1.0; 2], |v| {
@@ -1017,7 +1021,7 @@ pub(super) fn reframe_shape(p: &Project, c: &Clip, media: &Media) -> vidcut_plan
             vidcut_project::place::mapped(scaling, (v.width, v.height), sar, v.rotation, (w, h));
         [mw / f64::from(w), mh / f64::from(h)]
     });
-    vidcut_plan::reframe::Shape {
+    vidcut_project::reframe::Shape {
         size,
         flip: [picture.flip_horizontal, picture.flip_vertical],
         pixels: [f64::from(w), f64::from(h)],
@@ -1029,7 +1033,10 @@ pub(super) fn reframe_reference(
     p: &Project,
     sheet_id: &SheetId,
     c: Timed<&Clip>,
-    (shape, frames): (&vidcut_plan::reframe::Shape, &[vidcut_plan::reframe::Frame]),
+    (shape, frames): (
+        &vidcut_project::reframe::Shape,
+        &[vidcut_project::reframe::Frame],
+    ),
     area: &vidcut_project::speech::ReframeBox,
     at: i64,
 ) -> Result<Follows> {
@@ -1046,7 +1053,7 @@ pub(super) fn reframe_reference(
         )));
     }
     let frame = frames[(at - c.start) as usize];
-    let seen = vidcut_plan::reframe::Seen {
+    let seen = vidcut_project::reframe::Seen {
         center: area.center,
         size: area.size,
     };
@@ -1193,23 +1200,23 @@ pub(super) fn reframe_move(
                     let rules = vidcut_project::motion::Join::of(*s);
                     let paths =
                         vidcut_project::motion::joined(&found, origin, *rate, *span, &rules);
-                    vidcut_plan::reframe::found(&paths, &r.files, &cuts)
+                    vidcut_project::reframe::found(&paths, &r.files, &cuts)
                 }
                 None => {
                     let times: Vec<f64> = r.files.iter().map(|&f| shown(f)).collect();
-                    vidcut_plan::reframe::salient(&found, &times)
+                    vidcut_project::reframe::salient(&found, &times)
                 }
             }
         }
         Follows::Reference { plan, follow, base } => {
             let found = env.tracked(&r.media, plan, follow.clone(), r.download)?;
-            vidcut_plan::reframe::tracked(&found, *base, &r.files)
+            vidcut_project::reframe::tracked(&found, *base, &r.files)
         }
     };
     for (f, s) in frames.iter_mut().zip(seen) {
         f.seen = s;
     }
-    Ok(vidcut_plan::reframe::moved(&frames, &r.shape, &r.rules))
+    Ok(vidcut_project::reframe::moved(&frames, &r.shape, &r.rules))
 }
 
 pub(crate) type SalientLook = (Media, Look, bool);

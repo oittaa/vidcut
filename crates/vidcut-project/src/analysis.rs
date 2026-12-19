@@ -1,6 +1,7 @@
 use crate::model::SheetId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::model::{Clip, Project, Timed, TrackKind, TrackView};
 use crate::pace::Pace;
@@ -40,6 +41,12 @@ pub struct VoiceActivity {
     pub frame: u32,
     pub start: f64,
     pub speech: Vec<f32>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Measured {
+    Speech(Arc<VoiceActivity>),
+    Levels(Arc<AudioLevels>),
 }
 
 pub const SCENE_SCORE: f64 = 10.0;

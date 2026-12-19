@@ -647,7 +647,7 @@ fn tape_marks_set(
             "tape.marks.set needs the tape's media, in order",
         ));
     }
-    let entries = vidcut_plan::render::tape(p, order)?.1;
+    let entries = vidcut_project::tape::entries(p, order, p.fps())?;
     let end = entries.last().map(|e| e.start + e.frames).unwrap_or(0);
     let (cur_in, cur_out) = if p.tape_marks.order == *order {
         (p.tape_marks.mark_in, p.tape_marks.mark_out)

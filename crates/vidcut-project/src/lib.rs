@@ -46,6 +46,7 @@ pub mod patch;
 pub mod place;
 pub mod playback;
 pub mod plugins;
+pub mod reframe;
 pub mod render_cache;
 pub mod renumber;
 pub mod retime;

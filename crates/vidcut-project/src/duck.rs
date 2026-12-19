@@ -513,3 +513,11 @@ impl Dip {
         }
     }
 }
+
+pub const GRAPH_POINTS_PER_SECOND: u32 = 100;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Graph {
+    pub source_db: Vec<Option<f64>>,
+    pub duck_db: Vec<f64>,
+}

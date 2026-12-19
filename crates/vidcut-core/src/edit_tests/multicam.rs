@@ -733,7 +733,7 @@ fn multicam_source_mixed_uses_outer_mono_format_and_compound_tape_plays_all_stre
         &env,
         json!({ "media": [&a, &b], "audio": "source" }),
     );
-    let tape = crate::editor::compound_tape(ed.project(), cid).unwrap();
+    let tape = crate::test_support::compound_tape(ed.project(), cid).unwrap();
     let tape_heard: Vec<(u32, Vec<u32>, Vec<u32>)> = tape
         .audio
         .iter()

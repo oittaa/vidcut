@@ -18,7 +18,6 @@ pub(crate) mod sound;
 mod speech;
 mod state;
 pub(crate) mod subtitles;
-mod tapes;
 pub(crate) mod timeline;
 pub(crate) mod window;
 
@@ -49,7 +48,6 @@ pub use resolve::{
 pub(crate) use speech::sound_plan;
 pub use state::{Editor, Entry, History, Moved};
 pub(crate) use state::{Entries, HISTORY_CAP, HISTORY_ENTRIES_BYTES, Labels};
-pub use tapes::{compound_tape, timeline_tape};
 
 #[cfg(test)]
 pub(crate) use state::EXTERNAL;

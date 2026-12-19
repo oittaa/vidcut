@@ -1318,7 +1318,7 @@ fn analyze_ducking(
             to: b,
             from_tc: p.timecode(a),
             to_tc: p.timecode(b),
-            per_second: vidcut_plan::render::ducking::GRAPH_POINTS_PER_SECOND,
+            per_second: vidcut_project::duck::GRAPH_POINTS_PER_SECOND,
             duck: DuckShownAnswer {
                 on: d.on,
                 sources: d.sources.clone(),

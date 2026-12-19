@@ -9,11 +9,11 @@ use vidcut_commands::{
     OneOrMany, TrackNames, TranscribedMediaInfo, WordDifference, WordDifferenceOption,
 };
 use vidcut_edit::ops::{self};
-use vidcut_plan::render::ducking::Measured;
 use vidcut_plan::render::{
     AudioPiece, RenderPlan, SoundSource, levelled_tracks, sound_of_clip, sound_of_media,
     with_prepared,
 };
+use vidcut_project::analysis::Measured;
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
 use vidcut_project::model::{Clip, ClipId, CueId, Media, Project};
 use vidcut_project::retime;

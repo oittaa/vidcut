@@ -15,6 +15,7 @@ pub(crate) mod services;
 pub mod session;
 pub(crate) mod storyboard;
 pub mod system;
+pub mod tapes;
 pub(crate) mod thumbcache;
 
 pub(crate) fn load_lut(

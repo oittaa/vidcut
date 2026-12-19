@@ -145,10 +145,10 @@ impl Live {
                 .and_then(|g| render::generator_tape(p, sheet_id, &g.generator, 0, g.frames))
                 .map(|plan| (plan, Vec::new())),
             SourceContent::Compound(k) => {
-                vidcut_core::editor::compound_tape(p, *k).map(|plan| (plan, Vec::new()))
+                crate::tapes::compound_tape(p, *k).map(|plan| (plan, Vec::new()))
             }
             SourceContent::Timeline(id) | SourceContent::TimelineNestedClip(id) => {
-                vidcut_core::editor::timeline_tape(p, *id).map(|plan| (plan, Vec::new()))
+                crate::tapes::timeline_tape(p, *id).map(|plan| (plan, Vec::new()))
             }
         };
         let Ok((plan, entries)) = made else {
