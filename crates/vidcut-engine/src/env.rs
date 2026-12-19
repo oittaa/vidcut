@@ -7,9 +7,9 @@ use vidcut_project::model::{MediaId, Project, SheetId};
 
 use vidcut_base::lru::Lru;
 use vidcut_base::{Error, Result};
-use vidcut_core::ProbedMedia;
-use vidcut_core::editor::GeneratedProxy;
-use vidcut_core::transcripts::Kept;
+use vidcut_edit::ProbedMedia;
+use vidcut_edit::editor::GeneratedProxy;
+use vidcut_edit::transcripts::Kept;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Measured;
 use vidcut_play::export::audio::mixed;
@@ -1353,7 +1353,7 @@ impl AvEnv {
     pub(crate) fn subject_tracks(
         &self,
         p: &Project,
-        need: &vidcut_core::editor::TrackNeed,
+        need: &vidcut_edit::editor::TrackNeed,
         each: &mut dyn FnMut(i64, Vec<Arc<[f32]>>) -> Result<()>,
     ) -> Result<()> {
         if self.heard_only {
@@ -1517,7 +1517,7 @@ impl AvEnv {
                     let Ok(kept) = self.transcripts(m, stream) else {
                         return Vec::new();
                     };
-                    let Some(chosen) = vidcut_core::transcripts::read_from(&kept, m, stream) else {
+                    let Some(chosen) = vidcut_edit::transcripts::read_from(&kept, m, stream) else {
                         return Vec::new();
                     };
                     let Ok(timed) = vidcut_project::transcript::spoken(&chosen.speech) else {
@@ -1664,11 +1664,11 @@ impl AvEnv {
 pub(crate) fn mask_made(
     p: &Project,
     env: &AvEnv,
-    need: &vidcut_core::editor::MaskNeed,
+    need: &vidcut_edit::editor::MaskNeed,
 ) -> Result<()> {
     let points: Vec<Vec<vidcut_project::masks::Point>> =
         need.subjects.iter().map(|(_, p)| p.clone()).collect();
-    let prepared = vidcut_core::editor::prepared_for_plan(p, &need.plan, None);
+    let prepared = vidcut_edit::editor::prepared_for_plan(p, &need.plan, None);
     let maps = env.subject_masks(&prepared, &need.plan, need.size, &points, need.download)?;
     for ((name, _), map) in need.subjects.iter().zip(maps) {
         vidcut_project::masks::put(name, map);
@@ -1679,7 +1679,7 @@ pub(crate) fn mask_made(
 pub(crate) fn mask_tracked(
     p: &Project,
     env: &AvEnv,
-    need: &vidcut_core::editor::TrackNeed,
+    need: &vidcut_edit::editor::TrackNeed,
 ) -> Result<()> {
     if need
         .names
@@ -1688,7 +1688,7 @@ pub(crate) fn mask_tracked(
     {
         return Ok(());
     }
-    let prepared = vidcut_core::editor::prepared_for_plan(p, &need.plan, need.widen);
+    let prepared = vidcut_edit::editor::prepared_for_plan(p, &need.plan, need.widen);
     env.subject_tracks(&prepared, need, &mut |f, maps| {
         for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
             if let Some(map) = maps.get(*k) {
@@ -1939,19 +1939,19 @@ pub(crate) enum NeedValue {
         res: Result<Vec<(i64, i64)>>,
     },
     SoundMatch {
-        a: vidcut_core::editor::PresentKey,
-        b: vidcut_core::editor::PresentKey,
+        a: vidcut_edit::editor::PresentKey,
+        b: vidcut_edit::editor::PresentKey,
         listen: Listen,
         res: Result<Option<SoundMatch>>,
     },
     SmartSwitchEnvelope {
-        media: vidcut_core::editor::PresentKey,
+        media: vidcut_edit::editor::PresentKey,
         stream: u32,
         better: bool,
         res: Result<Arc<SoundEnvelope>>,
     },
     PictureStats {
-        media: vidcut_core::editor::PresentKey,
+        media: vidcut_edit::editor::PresentKey,
         res: Result<Arc<PictureStats>>,
     },
     AutoBalance {
@@ -1981,21 +1981,21 @@ pub(crate) enum NeedValue {
         res: Result<()>,
     },
     Subjects {
-        media: vidcut_core::editor::PresentKey,
+        media: vidcut_edit::editor::PresentKey,
         subject: Subject,
         look: Look,
         download: bool,
         res: Result<Arc<Detections>>,
     },
     Salience {
-        media: vidcut_core::editor::PresentKey,
+        media: vidcut_edit::editor::PresentKey,
         look: Look,
         download: bool,
         res: Result<Arc<Detections>>,
     },
     Tracked {
         step: usize,
-        media: vidcut_core::editor::PresentKey,
+        media: vidcut_edit::editor::PresentKey,
         spec: vidcut_project::measure::PlanSpec,
         follow: vidcut_project::analysis::Follow,
         download: bool,
@@ -2003,21 +2003,21 @@ pub(crate) enum NeedValue {
     },
     Shake {
         step: usize,
-        media: Vec<vidcut_core::editor::PresentKey>,
+        media: Vec<vidcut_edit::editor::PresentKey>,
         spec: vidcut_project::measure::PlanSpec,
         look: Shaky,
         res: Result<Arc<Shake>>,
     },
     LensDistortion {
         step: usize,
-        media: Vec<vidcut_core::editor::PresentKey>,
+        media: Vec<vidcut_edit::editor::PresentKey>,
         spec: vidcut_project::measure::PlanSpec,
         frame: i64,
         res: Result<f64>,
     },
     WindowFlow {
         step: usize,
-        media: Vec<vidcut_core::editor::PresentKey>,
+        media: Vec<vidcut_edit::editor::PresentKey>,
         spec: vidcut_project::measure::PlanSpec,
         look: WindowLook,
         res: Result<Arc<WindowFlow>>,
@@ -2032,13 +2032,13 @@ pub(crate) enum NeedValue {
     },
     SubjectTracks {
         step: usize,
-        need: vidcut_core::editor::TrackNeed,
+        need: vidcut_edit::editor::TrackNeed,
         res: Result<Vec<String>>,
     },
     GeneratedProxy {
         step: usize,
         media: MediaId,
-        present: vidcut_core::editor::PresentKey,
+        present: vidcut_edit::editor::PresentKey,
         color_space: vidcut_project::model::ColorSpace,
         longest: u32,
         codec: Option<String>,
@@ -2049,7 +2049,7 @@ pub(crate) enum NeedValue {
 }
 
 impl NeedValue {
-    pub(crate) fn insert_into(self, known: &mut vidcut_core::editor::KnownValues) {
+    pub(crate) fn insert_into(self, known: &mut vidcut_edit::editor::KnownValues) {
         match self {
             Self::Transcript {
                 step,
@@ -2060,7 +2060,7 @@ impl NeedValue {
             } => {
                 known
                     .transcripts
-                    .push(vidcut_core::editor::KnownTranscript {
+                    .push(vidcut_edit::editor::KnownTranscript {
                         step,
                         spec,
                         asked,
@@ -2077,7 +2077,7 @@ impl NeedValue {
             } => {
                 known
                     .file_transcripts
-                    .push(vidcut_core::editor::KnownFileTranscripts {
+                    .push(vidcut_edit::editor::KnownFileTranscripts {
                         step,
                         files,
                         asked,
@@ -2094,7 +2094,7 @@ impl NeedValue {
             } => {
                 known
                     .heard_speech
-                    .push(vidcut_core::editor::KnownHeardSpeech {
+                    .push(vidcut_edit::editor::KnownHeardSpeech {
                         step,
                         sheet_id,
                         tracks,
@@ -2112,7 +2112,7 @@ impl NeedValue {
             } => {
                 known
                     .voice_signatures
-                    .push(vidcut_core::editor::KnownVoiceSignatures {
+                    .push(vidcut_edit::editor::KnownVoiceSignatures {
                         step,
                         media,
                         stream,
@@ -2374,9 +2374,9 @@ fn fetch_one_transcript(plan: &RenderPlan, asked: &Asked) -> Result<(String, Arc
     Ok((key, speech))
 }
 
-pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
+pub(crate) fn fetch_need(need: vidcut_edit::editor::Need) -> Result<NeedValue> {
     match need {
-        vidcut_core::editor::Need::Transcribe {
+        vidcut_edit::editor::Need::Transcribe {
             step,
             project,
             spec,
@@ -2392,7 +2392,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 speech,
             })
         }
-        vidcut_core::editor::Need::TranscribeFiles {
+        vidcut_edit::editor::Need::TranscribeFiles {
             step,
             project,
             files,
@@ -2461,7 +2461,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 speeches,
             })
         }
-        vidcut_core::editor::Need::HeardSpeech {
+        vidcut_edit::editor::Need::HeardSpeech {
             step,
             project,
             sheet_id,
@@ -2478,7 +2478,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 spans,
             })
         }
-        vidcut_core::editor::Need::VoiceSignatures {
+        vidcut_edit::editor::Need::VoiceSignatures {
             step,
             project,
             media,
@@ -2499,7 +2499,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 signatures,
             })
         }
-        vidcut_core::editor::Need::SaveKnownVoice {
+        vidcut_edit::editor::Need::SaveKnownVoice {
             step,
             voice,
             name,
@@ -2534,7 +2534,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 updated_lib,
             })
         }
-        vidcut_core::editor::Need::VoiceSpanSignature {
+        vidcut_edit::editor::Need::VoiceSpanSignature {
             step,
             project,
             media,
@@ -2555,7 +2555,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::Loudness {
+        vidcut_edit::editor::Need::Loudness {
             step,
             project,
             spec,
@@ -2568,7 +2568,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::DuckingGraph {
+        vidcut_edit::editor::Need::DuckingGraph {
             step,
             project,
             sheet_id,
@@ -2587,7 +2587,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::MeasureDucking {
+        vidcut_edit::editor::Need::MeasureDucking {
             step,
             project,
             sheet_id,
@@ -2606,7 +2606,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::SilentParts {
+        vidcut_edit::editor::Need::SilentParts {
             step,
             project,
             sheet_id,
@@ -2634,7 +2634,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::QuietEdges {
+        vidcut_edit::editor::Need::QuietEdges {
             step,
             project,
             sheet_id,
@@ -2651,10 +2651,10 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::SoundMatch { a, b, listen } => {
+        vidcut_edit::editor::Need::SoundMatch { a, b, listen } => {
             let env = AvEnv::new();
-            let key_a = vidcut_core::editor::present_key(&a);
-            let key_b = vidcut_core::editor::present_key(&b);
+            let key_a = vidcut_edit::editor::present_key(&a);
+            let key_b = vidcut_edit::editor::present_key(&b);
             let res = env.sound_match(&a, &b, listen);
             Ok(NeedValue::SoundMatch {
                 a: key_a,
@@ -2663,13 +2663,13 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::SmartSwitchEnvelope {
+        vidcut_edit::editor::Need::SmartSwitchEnvelope {
             media,
             stream,
             better,
         } => {
             let env = AvEnv::new();
-            let key = vidcut_core::editor::present_key(&media);
+            let key = vidcut_edit::editor::present_key(&media);
             let res = env.smart_switch_envelope(&media, stream, better);
             Ok(NeedValue::SmartSwitchEnvelope {
                 media: key,
@@ -2678,13 +2678,13 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::PictureStats { media } => {
+        vidcut_edit::editor::Need::PictureStats { media } => {
             let env = AvEnv::new();
-            let key = vidcut_core::editor::present_key(&media);
+            let key = vidcut_edit::editor::present_key(&media);
             let res = env.picture_stats(&media);
             Ok(NeedValue::PictureStats { media: key, res })
         }
-        vidcut_core::editor::Need::AutoBalance {
+        vidcut_edit::editor::Need::AutoBalance {
             step,
             project,
             spec,
@@ -2699,7 +2699,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::PickedColors {
+        vidcut_edit::editor::Need::PickedColors {
             step,
             project,
             spec,
@@ -2714,12 +2714,12 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::VoiceIsolation { download } => {
+        vidcut_edit::editor::Need::VoiceIsolation { download } => {
             let env = AvEnv::new();
             let res = env.voice_isolation(download);
             Ok(NeedValue::VoiceIsolation { download, res })
         }
-        vidcut_core::editor::Need::AiUpscaler { upscaler, download } => {
+        vidcut_edit::editor::Need::AiUpscaler { upscaler, download } => {
             let env = AvEnv::new();
             let res = env.ai_upscaler(upscaler, download);
             Ok(NeedValue::AiUpscaler {
@@ -2728,7 +2728,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::Interpolator { retime, download } => {
+        vidcut_edit::editor::Need::Interpolator { retime, download } => {
             let env = AvEnv::new();
             let res = env.interpolator(retime, download);
             Ok(NeedValue::Interpolator {
@@ -2737,14 +2737,14 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::Subjects {
+        vidcut_edit::editor::Need::Subjects {
             media,
             subject,
             look,
             download,
         } => {
             let env = AvEnv::new();
-            let key = vidcut_core::editor::present_key(&media);
+            let key = vidcut_edit::editor::present_key(&media);
             let res = env.subjects(&media, subject, look, download);
             Ok(NeedValue::Subjects {
                 media: key,
@@ -2754,13 +2754,13 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::Salience {
+        vidcut_edit::editor::Need::Salience {
             media,
             look,
             download,
         } => {
             let env = AvEnv::new();
-            let key = vidcut_core::editor::present_key(&media);
+            let key = vidcut_edit::editor::present_key(&media);
             let res = env.salience(&media, look, download);
             Ok(NeedValue::Salience {
                 media: key,
@@ -2769,7 +2769,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::Tracked {
+        vidcut_edit::editor::Need::Tracked {
             step,
             project,
             media,
@@ -2778,7 +2778,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
             download,
         } => {
             let env = AvEnv::new();
-            let key = vidcut_core::editor::present_key(&media);
+            let key = vidcut_edit::editor::present_key(&media);
             let res = env.tracked(&project, &media, &spec, follow.clone(), download);
             Ok(NeedValue::Tracked {
                 step,
@@ -2789,7 +2789,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::Shake {
+        vidcut_edit::editor::Need::Shake {
             step,
             project,
             media,
@@ -2797,7 +2797,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
             look,
         } => {
             let env = AvEnv::new();
-            let keys = media.iter().map(vidcut_core::editor::present_key).collect();
+            let keys = media.iter().map(vidcut_edit::editor::present_key).collect();
             let res = env.shake(&project, &media, &spec, look);
             Ok(NeedValue::Shake {
                 step,
@@ -2807,7 +2807,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::LensDistortion {
+        vidcut_edit::editor::Need::LensDistortion {
             step,
             project,
             media,
@@ -2815,7 +2815,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
             frame,
         } => {
             let env = AvEnv::new();
-            let keys = media.iter().map(vidcut_core::editor::present_key).collect();
+            let keys = media.iter().map(vidcut_edit::editor::present_key).collect();
             let res = env.lens_distortion(&project, &media, &spec, frame);
             Ok(NeedValue::LensDistortion {
                 step,
@@ -2825,7 +2825,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::WindowFlow {
+        vidcut_edit::editor::Need::WindowFlow {
             step,
             project,
             media,
@@ -2833,7 +2833,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
             look,
         } => {
             let env = AvEnv::new();
-            let keys = media.iter().map(vidcut_core::editor::present_key).collect();
+            let keys = media.iter().map(vidcut_edit::editor::present_key).collect();
             let res = env.window_flow_spec(&project, &media, &spec, look.clone());
             Ok(NeedValue::WindowFlow {
                 step,
@@ -2843,7 +2843,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::SubjectMasks {
+        vidcut_edit::editor::Need::SubjectMasks {
             step,
             project,
             spec,
@@ -2862,7 +2862,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::SubjectTracks {
+        vidcut_edit::editor::Need::SubjectTracks {
             step,
             project,
             need,
@@ -2886,7 +2886,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
                 res,
             })
         }
-        vidcut_core::editor::Need::GenerateProxy {
+        vidcut_edit::editor::Need::GenerateProxy {
             step,
             media,
             longest,
@@ -2895,7 +2895,7 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
             dry_run,
         } => {
             let env = AvEnv::new();
-            let present = vidcut_core::editor::present_key(&media);
+            let present = vidcut_edit::editor::present_key(&media);
             let color_space = media.color_space;
             let res = env.generate_proxy(&media, longest, codec.as_deref(), &dir, dry_run);
             Ok(NeedValue::GeneratedProxy {
@@ -2917,11 +2917,11 @@ pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
 }
 
 pub(crate) fn fetch_sync_need(
-    need: vidcut_core::editor::Need,
+    need: vidcut_edit::editor::Need,
     env: &AvEnv,
-    known: &mut vidcut_core::editor::KnownValues,
+    known: &mut vidcut_edit::editor::KnownValues,
 ) -> Result<()> {
-    use vidcut_core::editor::Need;
+    use vidcut_edit::editor::Need;
     match need {
         Need::Probe { path, rate } => {
             let res = match rate {
@@ -2949,7 +2949,7 @@ pub(crate) fn fetch_sync_need(
             known.folders.insert(path, res);
         }
         Need::MediaDetails { media } => {
-            let key = vidcut_core::editor::present_key(&media);
+            let key = vidcut_edit::editor::present_key(&media);
             let res = env.media_details(&media);
             known.media_details.insert(key, res);
         }
@@ -2980,7 +2980,7 @@ pub(crate) fn fetch_sync_need(
             dir,
             dry_run: true,
         } => {
-            let present = vidcut_core::editor::present_key(&media);
+            let present = vidcut_edit::editor::present_key(&media);
             let color_space = media.color_space;
             let res = env.generate_proxy(&media, longest, codec.as_deref(), &dir, true);
             known.generated_proxies.push((
@@ -2994,7 +2994,7 @@ pub(crate) fn fetch_sync_need(
                 let ok = env.present(&m);
                 known
                     .present
-                    .insert(vidcut_core::editor::present_key(&m), ok);
+                    .insert(vidcut_edit::editor::present_key(&m), ok);
             }
         }
         Need::OpenTimeline {
@@ -3129,7 +3129,7 @@ pub(crate) fn fetch_sync_need(
             media,
             stream,
         } => {
-            let key = vidcut_core::editor::present_key(&media);
+            let key = vidcut_edit::editor::present_key(&media);
             let res = env.transcripts(&media, stream);
             known.kept_transcripts.push((step, key, stream, res));
         }
@@ -3306,7 +3306,7 @@ pub(crate) fn commit_effects(
     env: &AvEnv,
     pg: Option<&vidcut_project::model::PowerGradesDelta>,
     expected_pg: Option<&vidcut_project::model::PowerGrades>,
-    file_effects: &vidcut_core::editor::EditEffects,
+    file_effects: &vidcut_edit::editor::EditEffects,
     dry_run: bool,
 ) -> Result<()> {
     let _lock = match pg {
@@ -3339,7 +3339,7 @@ pub(crate) fn commit_effects(
 
 pub(crate) fn apply_file_effects(
     env: &AvEnv,
-    effects: &vidcut_core::editor::EditEffects,
+    effects: &vidcut_edit::editor::EditEffects,
 ) -> Result<()> {
     let still_env = AvEnv {
         heard_only: false,
@@ -3386,7 +3386,7 @@ pub(crate) fn apply_file_effects(
 }
 
 pub(crate) fn apply_sync(
-    editor: &mut vidcut_core::Editor,
+    editor: &mut vidcut_edit::Editor,
     envelope: vidcut_commands::Envelope,
     settings: &vidcut_edit::EditSettings,
     env: &AvEnv,
@@ -3405,25 +3405,29 @@ pub(crate) fn apply_sync(
                 | ProjectCommand::HistoryGet { .. }
         ) | Request::Export(ExportCommand::RenderEnded { .. })
     ) {
-        return editor.apply(envelope, settings, playhead, |deltas| {
-            apply_powergrades(env, deltas)
-        });
+        return editor.apply(
+            envelope,
+            settings,
+            playhead,
+            vidcut_system::time::now_ms(),
+            |deltas| apply_powergrades(env, deltas),
+        );
     }
     let now_ms = vidcut_system::time::now_ms();
     let dry_run = envelope.dry_run;
-    let mut known = vidcut_core::editor::KnownValues::default();
+    let mut known = vidcut_edit::editor::KnownValues::default();
     loop {
         match editor.calculate(envelope.clone(), now_ms, settings, &known, playhead)? {
-            vidcut_core::editor::EditOutcome::Need(need) if !need.is_async() => {
+            vidcut_edit::editor::EditOutcome::Need(need) if !need.is_async() => {
                 fetch_sync_need(need, env, &mut known)?;
             }
-            vidcut_core::editor::EditOutcome::Need(need) => {
+            vidcut_edit::editor::EditOutcome::Need(need) => {
                 return Err(Error::usage(need.conflict_message()));
             }
-            vidcut_core::editor::EditOutcome::Done(mut out) => {
+            vidcut_edit::editor::EditOutcome::Done(mut out) => {
                 let effects = std::mem::take(&mut out.effects);
                 out.effects.pg = effects.pg;
-                let file_effects = vidcut_core::editor::EditEffects {
+                let file_effects = vidcut_edit::editor::EditEffects {
                     used_transcripts: Vec::new(),
                     pg: None,
                     file_writes: effects.file_writes,
@@ -3463,10 +3467,10 @@ pub(crate) fn preview_sync(
     env: &AvEnv,
 ) -> Result<()> {
     let now_ms = vidcut_system::time::now_ms();
-    let mut known = vidcut_core::editor::KnownValues::default();
+    let mut known = vidcut_edit::editor::KnownValues::default();
     loop {
         let mut trial = p.clone();
-        match vidcut_core::editor::preview_step(&mut trial, commands, settings, &known, now_ms)? {
+        match vidcut_edit::editor::preview_step(&mut trial, commands, settings, &known, now_ms)? {
             Ok(()) => {
                 *p = trial;
                 return Ok(());
@@ -3486,9 +3490,9 @@ pub(crate) fn outcome_sync(
     env: &AvEnv,
 ) -> Result<Project> {
     let now_ms = vidcut_system::time::now_ms();
-    let mut known = vidcut_core::editor::KnownValues::default();
+    let mut known = vidcut_edit::editor::KnownValues::default();
     loop {
-        match vidcut_core::editor::outcome_step(p, command, settings, &known, now_ms)? {
+        match vidcut_edit::editor::outcome_step(p, command, settings, &known, now_ms)? {
             Ok(out) => return Ok(out),
             Err(need) if !need.is_async() => {
                 fetch_sync_need(need, env, &mut known)?;
@@ -3508,9 +3512,9 @@ pub(crate) fn project_from_otio_sync(
     if write && vidcut_project::lookup::timelines::is_otioz(path) {
         env.open_timeline(path, None, true)?;
     }
-    let mut known = vidcut_core::editor::KnownValues::default();
+    let mut known = vidcut_edit::editor::KnownValues::default();
     loop {
-        match vidcut_core::editor::project_from_otio_step(path, format, write, settings, &known)? {
+        match vidcut_edit::editor::project_from_otio_step(path, format, write, settings, &known)? {
             Ok(out) => return Ok(out),
             Err(need) if !need.is_async() => {
                 fetch_sync_need(need, env, &mut known)?;
@@ -3520,10 +3524,10 @@ pub(crate) fn project_from_otio_sync(
     }
 }
 
-pub(crate) fn verify_transcripts(used: &[vidcut_core::editor::UsedTranscript]) -> Result<()> {
+pub(crate) fn verify_transcripts(used: &[vidcut_edit::editor::UsedTranscript]) -> Result<()> {
     for u in used {
         match u {
-            vidcut_core::editor::UsedTranscript::Mix {
+            vidcut_edit::editor::UsedTranscript::Mix {
                 project,
                 spec,
                 asked,
@@ -3536,7 +3540,7 @@ pub(crate) fn verify_transcripts(used: &[vidcut_core::editor::UsedTranscript]) -
                     ));
                 }
             }
-            vidcut_core::editor::UsedTranscript::Files {
+            vidcut_edit::editor::UsedTranscript::Files {
                 project,
                 files,
                 asked,
@@ -3808,7 +3812,7 @@ fn keep_transcript(
 ) -> Result<Arc<Speech>> {
     vidcut_project::transcript::spoken(&speech).map_err(Error::invalid)?;
     let origin = fingerprint::media_origin(media);
-    let file = transcript_file(&origin, stream, &vidcut_core::transcripts::key(&speech));
+    let file = transcript_file(&origin, stream, &vidcut_edit::transcripts::key(&speech));
     let bytes = serde_json::to_vec(&*speech).map_err(|e| Error::internal(e.to_string()))?;
     disk_cache::write(&file, &origin.stamp(&bytes))
         .map_err(|e| Error::media(format!("{}: {e}", file.display())))?;

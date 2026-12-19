@@ -1180,7 +1180,7 @@ fn opened_bundle(f: &Fixture) -> Fixture {
         .unwrap()
         .unwrap();
     Fixture {
-        editor: crate::editor::Editor::new(p, crate::editor::History::default()),
+        editor: vidcut_edit::editor::Editor::new(p, vidcut_edit::editor::History::default()),
         env,
     }
 }

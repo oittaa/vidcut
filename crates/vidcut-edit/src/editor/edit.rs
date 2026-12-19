@@ -1,11 +1,11 @@
 use vidcut_project::model::SheetId;
 
+use crate::ops::{self};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     Answer, ApplyAnswer, ApplyEntry, EditCommand, ProjectAnswer, ProjectCommand, Request,
     TrackNames,
 };
-use vidcut_edit::ops::{self};
 use vidcut_project::model::{PowerGrades, Project};
 
 use super::diff::label_of;
@@ -249,7 +249,7 @@ pub fn preview_step(
             }
             continue;
         }
-        vidcut_edit::values::requested(&normalized)?;
+        crate::values::requested(&normalized)?;
         let sheet_id = &p.open_sheet();
         match on_layer(
             p,
@@ -264,7 +264,7 @@ pub fn preview_step(
             Err(Missing::Need(need)) => return Ok(Err(*need)),
             Err(Missing::Err(e)) => return Err(e),
         }
-        vidcut_edit::values::reached(p, &p.open_sheet())?;
+        crate::values::reached(p, &p.open_sheet())?;
     }
     Ok(Ok(()))
 }
@@ -349,7 +349,7 @@ pub(super) fn mutate(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Ask<(Answer, TrackNames)> {
-    vidcut_edit::values::requested(request)?;
+    crate::values::requested(request)?;
     let sheet_id = &p.open_sheet();
     let before = match request {
         Request::Edit(EditCommand::EditPaste(_)) => None,
@@ -360,7 +360,7 @@ pub(super) fn mutate(
         let now = p.open_sheet();
         ops::automation::follow(&before, p, &now);
     }
-    vidcut_edit::values::reached(p, &p.open_sheet())?;
+    crate::values::reached(p, &p.open_sheet())?;
     Ok(out)
 }
 

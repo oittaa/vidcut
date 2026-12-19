@@ -1,6 +1,5 @@
 use std::sync::{Arc, Mutex};
 
-use crate::history::{Added, EntryCache, HistoryDb, HistoryMeta};
 use vidcut_base::error::{Error, ErrorCode, Result};
 use vidcut_base::lru::ByBytes;
 use vidcut_commands::steps::{Branch, Mark, Node, Step, Steps, Tree};
@@ -8,12 +7,12 @@ use vidcut_commands::{
     Answer, Changes, Client, ClientKind, Envelope, ExportCommand, ProjectCommand, Request,
     Response, SoundCommand, SubtitlesCommand, TimelineCommand, TrackNames,
 };
-use vidcut_edit::ops::{self};
-use vidcut_edit::validate;
 use vidcut_project::change::Change;
 use vidcut_project::model::{PowerGradesDelta, Project};
 use vidcut_project::shared::Shared;
-use vidcut_system::time::now_ms;
+
+use crate::ops::{self};
+use crate::validate;
 
 use super::delta::Delta;
 use super::diff::{changed, climb_with_pg, label_of, shift};
@@ -21,6 +20,33 @@ use super::edit::{Pass, run};
 use super::query::query;
 use super::resolve::{drop_unused_removed, need_timeline, uses_powergrades};
 use super::*;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryMeta {
+    pub undo: usize,
+    pub redo: usize,
+    pub steps: usize,
+    pub next: u64,
+    pub generation: u64,
+    pub external_dirty: bool,
+}
+
+pub type EntryCache = Mutex<ByBytes<(u64, i64), Shared<Entry>>>;
+
+pub type Added = (i64, Shared<Entry>, usize);
+
+pub trait HistoryStore: Send + Sync {
+    fn close(&self);
+    fn top(&self, n: usize, m: usize, cache: Option<&EntryCache>) -> Result<(Entries, Entries)>;
+    fn between(
+        &self,
+        lo: usize,
+        hi: usize,
+        cache: Option<&EntryCache>,
+    ) -> Result<Vec<Shared<Entry>>>;
+    fn steps(&self) -> Result<Steps>;
+    fn chain(&self, id: u64, unsaved: &[Moved]) -> Result<Option<Chain>>;
+}
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
@@ -42,8 +68,8 @@ fn powergrades_moved(
 }
 
 impl Entry {
-    #[cfg(test)]
-    pub(crate) fn new(label: impl Into<String>, change: Change) -> Self {
+    #[doc(hidden)]
+    pub fn new(label: impl Into<String>, change: Change) -> Self {
         Self {
             step: Step::labeled(label).into(),
             change: change.into(),
@@ -62,7 +88,7 @@ impl vidcut_commands::steps::Node for Entry {
     }
 }
 
-pub(crate) type Entries = Vec<Shared<Entry>>;
+pub type Entries = Vec<Shared<Entry>>;
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct History {
@@ -75,7 +101,7 @@ pub struct History {
 }
 
 impl History {
-    pub(crate) fn of(mut tree: Tree<Shared<Entry>>) -> Self {
+    pub fn of(mut tree: Tree<Shared<Entry>>) -> Self {
         let mut redo = tree.line.split_off(tree.done.min(tree.line.len()));
         redo.reverse();
         Self {
@@ -88,7 +114,7 @@ impl History {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Labels {
+pub struct Labels {
     pub undo: Vec<String>,
     pub redo: Vec<String>,
 }
@@ -104,7 +130,7 @@ pub enum Moved {
 }
 
 impl Moved {
-    pub(crate) fn follow<T: Node>(&self, tree: &mut Tree<T>, of: impl Fn(&Shared<Entry>) -> T) {
+    pub fn follow<T: Node>(&self, tree: &mut Tree<T>, of: impl Fn(&Shared<Entry>) -> T) {
         match self {
             Self::Step(e) => tree.place(of(e)),
             Self::Undo(n) => tree.back(*n as usize),
@@ -115,10 +141,10 @@ impl Moved {
     }
 }
 
-pub(crate) const HISTORY_CAP: usize = 1 << 17;
-pub(crate) const HISTORY_ENTRIES_BYTES: usize = 32 << 20;
+pub const HISTORY_CAP: usize = 1 << 17;
+pub const HISTORY_ENTRIES_BYTES: usize = 32 << 20;
 
-pub(crate) const EXTERNAL: &str = "Changed outside vidcut";
+pub const EXTERNAL: &str = "Changed outside vidcut";
 
 pub(super) fn over(len: usize) -> usize {
     if len > HISTORY_CAP {
@@ -132,7 +158,7 @@ pub struct Editor {
     project: Project,
     history: History,
     moved: Vec<Moved>,
-    pub(crate) db: Option<HistoryDb>,
+    db: Option<Arc<dyn HistoryStore>>,
     base_counts: (usize, usize),
     db_generation: u64,
     next_step: u64,
@@ -167,7 +193,7 @@ impl Editor {
         self.opened = Some(ms);
     }
 
-    pub(crate) fn on_db(project: Project, db: HistoryDb, meta: &HistoryMeta) -> Self {
+    pub fn on_db(project: Project, db: Arc<dyn HistoryStore>, meta: &HistoryMeta) -> Self {
         Self {
             db: Some(db),
             base_counts: (meta.undo, meta.redo),
@@ -187,15 +213,15 @@ impl Editor {
         &self.project
     }
 
-    pub(crate) fn db_generation(&self) -> u64 {
+    pub fn db_generation(&self) -> u64 {
         self.db_generation
     }
 
-    pub(crate) fn moved(&self) -> &[Moved] {
+    pub fn moved(&self) -> &[Moved] {
         &self.moved
     }
 
-    pub(crate) fn saved(&mut self, moves: usize, meta: &HistoryMeta, added: Vec<Added>) {
+    pub fn saved(&mut self, moves: usize, meta: &HistoryMeta, added: Vec<Added>) {
         self.moved.drain(..moves);
         self.base_counts = (meta.undo, meta.redo);
         self.db_generation = meta.generation;
@@ -219,7 +245,7 @@ impl Editor {
         self.moved.push(moved);
     }
 
-    pub(crate) fn history_counts(&self) -> (usize, usize) {
+    pub fn history_counts(&self) -> (usize, usize) {
         let Some(_) = &self.db else {
             return (self.history.undo.len(), self.history.redo.len());
         };
@@ -241,11 +267,11 @@ impl Editor {
         (u, r)
     }
 
-    pub(crate) fn unsaved(&self) -> (u64, usize) {
+    pub fn unsaved(&self) -> (u64, usize) {
         (self.project.rev, self.moved.len())
     }
 
-    pub(crate) fn history_view(&self, n: usize) -> Result<(Entries, Entries)> {
+    pub fn history_view(&self, n: usize) -> Result<(Entries, Entries)> {
         let newest = |v: &[Shared<Entry>]| v[v.len().saturating_sub(n)..].to_vec();
         let Some(db) = &self.db else {
             return Ok((newest(&self.history.undo), newest(&self.history.redo)));
@@ -307,17 +333,12 @@ impl Editor {
         Ok(steps)
     }
 
-    pub(crate) fn project_at(&self, step: usize) -> Result<Project> {
+    pub fn project_at(&self, step: usize) -> Result<Project> {
         let (u, _) = self.history_counts();
         self.project_between(self.project.clone(), u, step)
     }
 
-    pub(crate) fn project_between(
-        &self,
-        start: Project,
-        from: usize,
-        to: usize,
-    ) -> Result<Project> {
+    pub fn project_between(&self, start: Project, from: usize, to: usize) -> Result<Project> {
         let (u, r) = self.history_counts();
         if from.max(to) > u + r {
             return Err(Error::invalid(format!(
@@ -382,46 +403,46 @@ impl Editor {
         envelope: Envelope,
         settings: &EditSettings,
         playhead: Option<i64>,
+        now_ms: u64,
         apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
     ) -> Result<Response> {
-        let now = now_ms();
         let known = KnownValues::default();
         match &envelope.request {
             Request::Project(ProjectCommand::HistoryUndo(p)) => {
                 let mut e = envelope.clone();
                 e.request.check_and_normalize()?;
                 e.check_rev(self.project.rev)?;
-                return super::project::history_undo(self, p.clone(), e.dry_run, apply_pg);
+                return super::project::history_undo(self, p.clone(), e.dry_run, now_ms, apply_pg);
             }
             Request::Project(ProjectCommand::HistoryRedo(p)) => {
                 let mut e = envelope.clone();
                 e.request.check_and_normalize()?;
                 e.check_rev(self.project.rev)?;
-                return super::project::history_redo(self, p.clone(), e.dry_run, apply_pg);
+                return super::project::history_redo(self, p.clone(), e.dry_run, now_ms, apply_pg);
             }
             Request::Project(ProjectCommand::HistoryGo { step }) => {
                 let mut e = envelope.clone();
                 e.request.check_and_normalize()?;
                 e.check_rev(self.project.rev)?;
-                return super::project::history_go(self, *step, e.dry_run, apply_pg);
+                return super::project::history_go(self, *step, e.dry_run, now_ms, apply_pg);
             }
             Request::Project(ProjectCommand::HistoryMark { step, name }) => {
                 let mut e = envelope.clone();
                 e.request.check_and_normalize()?;
                 e.check_rev(self.project.rev)?;
-                return super::project::history_mark(self, *step, name.clone(), e.dry_run);
+                return super::project::history_mark(self, *step, name.clone(), e.dry_run, now_ms);
             }
             Request::Project(ProjectCommand::HistoryUnmark { step }) => {
                 let mut e = envelope.clone();
                 e.request.check_and_normalize()?;
                 e.check_rev(self.project.rev)?;
-                return super::project::history_unmark(self, *step, e.dry_run);
+                return super::project::history_unmark(self, *step, e.dry_run, now_ms);
             }
             Request::Project(ProjectCommand::HistoryRestore { branch }) => {
                 let mut e = envelope.clone();
                 e.request.check_and_normalize()?;
                 e.check_rev(self.project.rev)?;
-                return super::project::history_restore(self, *branch, e.dry_run, apply_pg);
+                return super::project::history_restore(self, *branch, e.dry_run, now_ms, apply_pg);
             }
             Request::Project(ProjectCommand::HistoryGet {
                 from,
@@ -442,7 +463,7 @@ impl Editor {
             }
             _ => {}
         }
-        match self.calculate(envelope, now, settings, &known, playhead)? {
+        match self.calculate(envelope, now_ms, settings, &known, playhead)? {
             EditOutcome::Done(out) => self.commit_with(*out, |pg| match pg {
                 Some(delta) => apply_pg(&[(delta.clone(), true)]),
                 None => Ok(()),
@@ -822,6 +843,7 @@ impl Editor {
         settings: &EditSettings,
         known: &KnownValues,
         playhead: Option<i64>,
+        now_ms: u64,
     ) -> Result<std::result::Result<(), Need>> {
         let mut envelope = envelope.clone();
         envelope.request.check_and_normalize()?;
@@ -854,7 +876,7 @@ impl Editor {
             mask_puts: &mut mask_puts,
             remove_files: &mut remove_files,
             save_voices: &mut save_voices,
-            now_ms: now_ms(),
+            now_ms,
             step: 0,
         };
         if !request.is_mutation() {
@@ -911,6 +933,7 @@ impl Editor {
         step: Option<usize>,
         name: Option<String>,
         dry_run: bool,
+        now_ms: u64,
     ) -> Result<Response> {
         let steps = self.history_steps()?;
         let at = step.unwrap_or(steps.done);
@@ -928,7 +951,7 @@ impl Editor {
                 Some(n) => Moved::Mark(Mark {
                     step: id,
                     name: n.clone(),
-                    time: Some(now_ms()),
+                    time: Some(now_ms),
                 }),
                 None => Moved::Unmark(id),
             };
@@ -961,6 +984,7 @@ impl Editor {
         &mut self,
         id: u64,
         dry_run: bool,
+        now_ms: u64,
         apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
     ) -> Result<Response> {
         if self.db.is_none() {
@@ -1024,13 +1048,12 @@ impl Editor {
             });
         }
         powergrades_moved(&pg_ops, apply_pg)?;
-        let now = now_ms();
         project.rev = self.project.rev + 1;
-        project.edited = Some(now);
+        project.edited = Some(now_ms);
         self.project = project;
         for mut m in moved {
             if let Moved::Step(e) = &mut m {
-                e.step.restored = Some(now);
+                e.step.restored = Some(now_ms);
             }
             self.go(m);
         }
@@ -1042,7 +1065,7 @@ impl Editor {
         })
     }
 
-    pub(crate) fn chain(&self, id: u64) -> Result<Chain> {
+    pub fn chain(&self, id: u64) -> Result<Chain> {
         let missing = || {
             Error::not_found(format!(
                 "no version {id}: history.get lists them in branches"
@@ -1054,7 +1077,7 @@ impl Editor {
         db.chain(id, &self.moved)?.ok_or_else(missing)
     }
 
-    pub(crate) fn record_external(&mut self, project: Project) {
+    pub fn record_external(&mut self, project: Project, now_ms: u64) {
         let sheet_id = &project.open_sheet();
         let mut project = project;
         let (clips, spans) =
@@ -1062,10 +1085,9 @@ impl Editor {
         let kind = Some("file".to_string());
         let change = changed(&mut self.project, &mut project)
             .unwrap_or_else(|| Change::Fields(Default::default()));
-        let now = now_ms();
         project.rev = project.rev.max(self.project.rev + 1);
         if project.edited == self.project.edited {
-            project.edited = Some(now);
+            project.edited = Some(now_ms);
         }
         self.project = project;
         self.push(Entry {
@@ -1073,7 +1095,7 @@ impl Editor {
                 label: EXTERNAL.into(),
                 kind,
                 by: Some(Client::new(ClientKind::File, None)),
-                time: Some(now),
+                time: Some(now_ms),
                 opened: self.opened,
                 clips,
                 spans,
@@ -1089,6 +1111,7 @@ impl Editor {
         &mut self,
         step: usize,
         dry_run: bool,
+        now_ms: u64,
         apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
     ) -> Result<Response> {
         let (u, r) = self.history_counts();
@@ -1098,10 +1121,10 @@ impl Editor {
                 u + r
             ))),
             s if s < u => self
-                .step_history((u - s) as u32, true, dry_run, apply_pg)
+                .step_history((u - s) as u32, true, dry_run, now_ms, apply_pg)
                 .map(wrap_go),
             s if s > u => self
-                .step_history((s - u) as u32, false, dry_run, apply_pg)
+                .step_history((s - u) as u32, false, dry_run, now_ms, apply_pg)
                 .map(wrap_go),
             _ => Ok(Response {
                 rev: self.project.rev,
@@ -1200,6 +1223,7 @@ impl Editor {
         steps: u32,
         undo: bool,
         dry_run: bool,
+        now_ms: u64,
         apply_pg: impl FnOnce(&[(PowerGradesDelta, bool)]) -> Result<()>,
     ) -> Result<Response> {
         let (mut project, history, moved, pg_ops) = self.stepped(steps, undo)?;
@@ -1260,7 +1284,7 @@ impl Editor {
         }
         powergrades_moved(&pg_ops, apply_pg)?;
         project.rev = self.project.rev + 1;
-        project.edited = Some(now_ms());
+        project.edited = Some(now_ms);
         self.project = project;
         if self.db.is_none() {
             self.history = history;

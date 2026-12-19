@@ -664,7 +664,8 @@ fn sound_plan_clears_monitored_track_so_other_track_is_heard() {
     f.ok(req("track.set", json!({ "track": "A1", "monitor": true })));
     f.ok(req("timeline.set", json!({ "monitor": "A1" })));
     let a2 = test_support::track_id(f.editor.project(), &f.sheet(), "A2").unwrap();
-    let spec = crate::editor::sound_plan(f.editor.project(), &f.sheet(), 0, 40, &[a2]).unwrap();
+    let spec =
+        vidcut_edit::editor::sound_plan(f.editor.project(), &f.sheet(), 0, 40, &[a2]).unwrap();
     let plan = vidcut_plan::render::spec::build(f.editor.project(), &spec).unwrap();
     let has_source = plan.audio.iter().any(|lane| {
         lane.iter()
@@ -817,12 +818,13 @@ fn layered_clip_markers_add_list_and_validate_duplicate_ids() {
     p.tracks_mut(&p.open_sheet())
         .track_mut(1)
         .insert_layer(0, vec![layered]);
-    let mut ed = crate::Editor::new(p, Default::default());
-    let run = |ed: &mut crate::Editor, r: Value| {
+    let mut ed = vidcut_edit::Editor::new(p, Default::default());
+    let run = |ed: &mut vidcut_edit::Editor, r: Value| {
         ed.apply(
             vidcut_commands::Envelope::from_json(r).unwrap(),
             &f.env.settings(),
             None,
+            0,
             |_| Ok(()),
         )
         .unwrap()

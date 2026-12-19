@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use crate::ops;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     ClipRef, ColorAnswer, ColorCommand, GalleryAppend, GalleryApply, GalleryExport,
@@ -8,7 +9,6 @@ use vidcut_commands::{
     GradeRipple, GradeSet, GradeSizingChange, GradeTarget, GradeTargets, GradeVersionSet,
     GradeWindowPaste, GradeWindowSet, OneOrMany, Request,
 };
-use vidcut_edit::ops;
 use vidcut_project::grade::{GradeLevel, GroupGrade};
 use vidcut_project::lookup;
 use vidcut_project::lookup::grade::GradeOf;

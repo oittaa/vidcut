@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::{Context as _, Result, anyhow};
 use serde_json::{Value, json};
 use vidcut_commands::Envelope;
-use vidcut_core::{Editor, History};
+use vidcut_edit::{Editor, History};
 use vidcut_project::fingerprint;
 use vidcut_project::model::{ClipId, MediaId, Project, TrackKind};
 
@@ -34,8 +34,9 @@ impl Mix {
         self.editor
             .apply(
                 Envelope::new(request),
-                &vidcut_core::editor::EditSettings::default(),
+                &vidcut_edit::editor::EditSettings::default(),
                 None,
+                0,
                 |_| Ok(()),
             )
             .map(|done| done.result_public_json())

@@ -1,7 +1,7 @@
 use serde_json::json;
 
-use crate::editor::{Editor, History};
 use crate::test_support::{self, Fixture, media_info, row, still_info};
+use vidcut_edit::editor::{Editor, History};
 use vidcut_project::model::{Project, Settings};
 use vidcut_project::time::Rational;
 

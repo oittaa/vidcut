@@ -6,8 +6,9 @@ use notify::Watcher;
 use vidcut_base::Result;
 use vidcut_commands::steps::Steps;
 use vidcut_commands::{Envelope, ProjectCommand, Request, Response};
+use vidcut_core::Store;
 use vidcut_core::live_file::{LiveFile, Saved, Saving};
-use vidcut_core::{Editor, Store};
+use vidcut_edit::Editor;
 use vidcut_project::Project;
 use vidcut_project::model::Settings;
 
@@ -95,7 +96,7 @@ impl OpenProject {
 
     pub(crate) fn commit_with(
         &mut self,
-        output: vidcut_core::editor::EditOutput,
+        output: vidcut_edit::editor::EditOutput,
         mutation: bool,
         after_pg: impl FnOnce(Option<&vidcut_project::model::PowerGradesDelta>) -> Result<()>,
     ) -> (Result<Response>, bool) {

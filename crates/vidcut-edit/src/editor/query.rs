@@ -1,12 +1,12 @@
+use crate::ops;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{Answer, Request, TrackNames};
-use vidcut_edit::ops;
 use vidcut_project::model::{Project, SheetId};
 
 use super::resolve::ctx;
 use super::*;
 
-pub(crate) fn query(
+pub fn query(
     p: &Project,
     history: &Labels,
     request: &Request,

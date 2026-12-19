@@ -14,8 +14,8 @@ use vidcut_commands::{
     ExportOutputReport, ExportSubtitleFile, PlannedBypass, PlannedEncoder, PlannedMoreOutput,
     PlannedOutput, PlannedPasses, SubtitleStreamInfo, TimelineExportOutput,
 };
-use vidcut_core::editor::{media_context, source_context};
 use vidcut_draw::light::{Lights, Span};
+use vidcut_edit::editor::{media_context, source_context};
 use vidcut_edit::ops::grade_versions;
 use vidcut_interop::otio::{self, Locations};
 use vidcut_plan::render::{self, RenderPlan};
@@ -590,7 +590,7 @@ fn resolve_subtitle_ids(
 ) -> Result<Option<Vec<vidcut_project::model::SubtitleTrackId>>> {
     ids.map(|ids| {
         ids.iter()
-            .map(|id| vidcut_core::editor::resolve_subtitle_track(p, sheet_id, id))
+            .map(|id| vidcut_edit::editor::resolve_subtitle_track(p, sheet_id, id))
             .collect()
     })
     .transpose()
@@ -671,7 +671,7 @@ fn subtitle_tracks(
     let chosen: Vec<usize> = match &params.subtitles {
         Some(ids) => ids
             .iter()
-            .map(|id| vidcut_core::editor::resolve_subtitle_index(p, sheet_id, id))
+            .map(|id| vidcut_edit::editor::resolve_subtitle_index(p, sheet_id, id))
             .collect::<Result<_>>()?,
         None => p
             .subtitles(sheet_id)

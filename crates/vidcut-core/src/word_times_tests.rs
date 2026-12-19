@@ -302,7 +302,7 @@ fn describe_names_update_word_timings_when_cues_are_given() {
         json!({"text": "one two", "at": "0f", "duration": "50f"}),
     ));
     assert_eq!(
-        crate::describe::describe(
+        vidcut_edit::describe::describe(
             &f.sheet(),
             &vidcut_commands::Request::from_parts(
                 "subtitles.time_words",
@@ -319,7 +319,7 @@ fn describe_names_update_word_timings_when_cues_are_given() {
 fn describe_names_synchronize_word_timings_for_a_track() {
     let f = Fixture::new(&[]);
     assert_eq!(
-        crate::describe::describe(
+        vidcut_edit::describe::describe(
             &f.sheet(),
             &vidcut_commands::Request::from_parts(
                 "subtitles.time_words",

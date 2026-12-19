@@ -111,7 +111,7 @@ fn find_fixture() -> (crate::test_support::Fixture, ClipId) {
         tracks: Vec::new(),
         bends: Vec::new(),
     });
-    f.editor = crate::editor::Editor::new(p, crate::editor::History::default());
+    f.editor = vidcut_edit::editor::Editor::new(p, vidcut_edit::editor::History::default());
     (f, c1)
 }
 

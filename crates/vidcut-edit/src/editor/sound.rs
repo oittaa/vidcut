@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashSet};
 
+use crate::ops;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     AutomationClear, AutomationListedPoint, AutomationPaste, AutomationPointAnswer,
@@ -10,7 +11,6 @@ use vidcut_commands::{
     SpeakersLinkAnswer, SpeakersListAnswer, SpeakersMatch, SpeakersMatchAnswer,
     SpeakersResetAnswer, StripRef, TrackNames, TrackOrBusRef, TrackOrVcaRef, VcaSet,
 };
-use vidcut_edit::ops;
 use vidcut_project::automation::{CopiedLine, Param};
 use vidcut_project::lookup;
 use vidcut_project::lookup::automation::Strip as AutoStrip;

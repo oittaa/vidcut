@@ -16,7 +16,7 @@ use vidcut_base::{Error, Result};
 use vidcut_commands::{
     ColorCommand, FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request,
 };
-use vidcut_core::editor;
+use vidcut_edit::editor;
 use vidcut_edit::{multicam, ops};
 use vidcut_project::lookup::index::IndexRow;
 use vidcut_project::lookup::multicam::{SyncOpen, SyncRow};
@@ -56,7 +56,7 @@ impl Edits for Answers {
     }
 
     fn label(&self, request: &Request, p: &Project, sheet_id: &SheetId) -> String {
-        vidcut_core::describe::describe(sheet_id, request, Some(p))
+        vidcut_edit::describe::describe(sheet_id, request, Some(p))
     }
 
     fn models_used(&self, p: &Project, sheet_id: &SheetId) -> Models {
@@ -105,7 +105,7 @@ impl Edits for Answers {
 
     fn transcript(&self, m: &Media, stream: u32) -> Option<std::sync::Arc<Speech>> {
         let kept = AvEnv::new().transcripts(m, stream).ok()?;
-        let chosen = vidcut_core::transcripts::read_from(&kept, m, stream)?;
+        let chosen = vidcut_edit::transcripts::read_from(&kept, m, stream)?;
         Some(chosen.speech)
     }
 
@@ -113,7 +113,7 @@ impl Edits for Answers {
         let Ok(kept) = AvEnv::new().transcripts(m, stream) else {
             return false;
         };
-        vidcut_core::transcripts::made_from(&kept, m, stream, asked).is_some()
+        vidcut_edit::transcripts::made_from(&kept, m, stream, asked).is_some()
     }
 
     fn otio_file(&self, path: &Path) -> Result<OtioFile> {

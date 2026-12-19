@@ -5,7 +5,7 @@ mod diff;
 mod edit;
 pub(crate) mod edit_cmd;
 pub(crate) mod export;
-mod import;
+pub mod import;
 mod looks;
 mod masks;
 mod media;
@@ -21,7 +21,8 @@ pub(crate) mod subtitles;
 pub(crate) mod timeline;
 pub(crate) mod window;
 
-pub(super) use calc::{Ask, CalcCtx, Missing};
+#[doc(hidden)]
+pub use calc::{Ask, CalcCtx, Missing};
 pub use calc::{
     CopyStill, EditEffects, EditOutcome, EditOutput, EditSettings, ExportStillImage, FileWrite,
     GeneratedProxy, ImportStillEffect, KnownFileTranscripts, KnownHeardSpeech, KnownTranscript,
@@ -32,10 +33,11 @@ pub use calc::{
 pub(crate) use diff::climb;
 pub use diff::{Chain, moved_to};
 pub use edit::{outcome, outcome_step, preview, preview_step};
-#[cfg(test)]
-pub(crate) use import::open_otio_calc;
+#[doc(hidden)]
+pub use import::open_otio_calc;
 pub use import::project_from_otio_step;
-pub(crate) use looks::TrackLook;
+#[doc(hidden)]
+pub use looks::TrackLook;
 pub use looks::{
     Models, ReframeLook, auto_color_looks, close_up_looks, find_subject, lens_looks, models_after,
     models_used, qualifier_pick_looks, reframe_looks, smart_switch_looks, stabilize_looks,
@@ -45,19 +47,22 @@ pub use masks::{
     MaskNeed, TrackNeed, mask_looks, mask_remakes, mask_retrack_looks, mask_track_looks, masked,
     masks_made_only, masks_refreshed, prepared_for_plan, track_looks,
 };
-pub(crate) use query::query;
+#[doc(hidden)]
+pub use query::query;
 pub use resolve::{
     compound_context, mark_duration, media_context, patch_duck, rate, resolve_any_clip,
     resolve_bus_or_track, resolve_clip, resolve_cue, resolve_strip, resolve_subtitle_index,
     resolve_subtitle_track, resolve_track, resolve_track_or_vca, resolve_track_there,
     source_context, timeline_context,
 };
-pub(crate) use speech::sound_plan;
-pub use state::{Editor, Entry, History, Moved};
-pub(crate) use state::{Entries, HISTORY_CAP, HISTORY_ENTRIES_BYTES, Labels};
-
-#[cfg(test)]
-pub(crate) use state::EXTERNAL;
+#[doc(hidden)]
+pub use speech::sound_plan;
+#[doc(hidden)]
+pub use state::Labels;
+pub use state::{
+    Added, EXTERNAL, Editor, Entries, Entry, EntryCache, HISTORY_CAP, HISTORY_ENTRIES_BYTES,
+    History, HistoryMeta, HistoryStore, Moved,
+};
 
 #[cfg(test)]
 mod tests;

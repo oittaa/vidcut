@@ -6,7 +6,7 @@ use vidcut_commands::{
     ClipRef, CueRef, EditCommand, Envelope, GeneratorSettings, MediaCommand, OneOrMany,
     ProjectCommand, Request, Response, TimecodeDisplay, TimelineCommand, TrimEdge, ViewerMode,
 };
-use vidcut_core::editor::{
+use vidcut_edit::editor::{
     compound_context, media_context, resolve_any_clip, resolve_clip, resolve_cue, source_context,
 };
 use vidcut_edit::ops::match_frame::{self, Opens};
@@ -586,7 +586,7 @@ impl Live {
         let mut i = mark_in.map(|t| ctx.resolve(t)).transpose()?;
         let mut o = out.map(|t| ctx.resolve(t)).transpose()?;
         if let Some(d) = duration {
-            (i, o) = vidcut_core::editor::mark_duration(d, &ctx, i.or(held.mark_in), o, &held)?;
+            (i, o) = vidcut_edit::editor::mark_duration(d, &ctx, i.or(held.mark_in), o, &held)?;
         }
         if i.is_none() && o.is_none() {
             return Err(Error::usage(
@@ -874,7 +874,7 @@ impl Live {
                 vidcut_project::time::rescale(c.source_at(playhead), p.fps(), k.sheet().fps);
             let position = match at {
                 Some(t) => {
-                    let base = vidcut_core::editor::timeline_context(p, tid, Some(lined))
+                    let base = vidcut_edit::editor::timeline_context(p, tid, Some(lined))
                         .ok_or_else(|| Error::not_found(format!("no timeline {tid}")))?;
                     let context = TimeContext {
                         mark_in: marks.mark_in,
@@ -1255,7 +1255,7 @@ impl Live {
         let position = match at {
             Some(t) => {
                 let current = self.source_positions.peek(&key).copied().unwrap_or(0);
-                let ctx = vidcut_core::editor::timeline_context(p, id, Some(current))
+                let ctx = vidcut_edit::editor::timeline_context(p, id, Some(current))
                     .ok_or_else(|| Error::not_found(format!("no timeline {id}")))?;
                 Some(ctx.resolve_from(t, current)?)
             }
@@ -1354,7 +1354,7 @@ impl Live {
                     }
                     (None, Some(k), _, _) => compound_context(p, sheet_id, k, Some(position)),
                     (None, None, Some(id), _) => {
-                        vidcut_core::editor::timeline_context(p, id, Some(position))
+                        vidcut_edit::editor::timeline_context(p, id, Some(position))
                             .ok_or_else(|| Error::usage("no source timeline is open"))?
                     }
                     (None, None, None, Some(g)) => {
@@ -1367,7 +1367,7 @@ impl Live {
                         let Some(id) = t.timeline else {
                             return Err(Error::usage("no source clip is open"));
                         };
-                        let base = vidcut_core::editor::timeline_context(p, id, Some(position))
+                        let base = vidcut_edit::editor::timeline_context(p, id, Some(position))
                             .ok_or_else(|| Error::usage("no source timeline is open"))?;
                         TimeContext {
                             mark_in: t.marks.mark_in,

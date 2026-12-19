@@ -9,10 +9,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::editor::{Editor, Moved};
-use crate::history::{self, Added, HistoryDb, HistoryMeta, compress_bytes, decompress_bytes};
+use crate::history::{self, HistoryDb, compress_bytes, decompress_bytes};
 use vidcut_base::error::{Error, Result};
 use vidcut_base::lru::Lru;
+use vidcut_edit::editor::{Added, HistoryMeta};
+use vidcut_edit::editor::{Editor, Moved};
 use vidcut_project::change::Change;
 #[cfg(test)]
 use vidcut_project::model::MediaId;
@@ -799,11 +800,14 @@ impl Store {
             load_project_from_conn(conn, &self.path, self.dir(), Some(&self.blob_hashes))?;
         let meta = HistoryDb::read_meta_in(conn)?;
         if !meta.external_dirty {
-            let editor = Editor::on_db(project.clone(), self.history_db(), &meta);
+            let editor = Editor::on_db(project.clone(), Arc::new(self.history_db()), &meta);
             return Ok((editor, Some(project)));
         }
         let Some(mut last) = HistoryDb::last_saved_in(conn, self.dir()) else {
-            return Ok((Editor::on_db(project, self.history_db(), &meta), None));
+            return Ok((
+                Editor::on_db(project, Arc::new(self.history_db()), &meta),
+                None,
+            ));
         };
         for job in &mut last.queue {
             if let Some(now) = project.queue.iter().find(|j| j.id == job.id) {
@@ -811,8 +815,8 @@ impl Store {
             }
         }
         vidcut_edit::ops::clip_filter::copy_rendered(&project, &mut last);
-        let mut editor = Editor::on_db(last, self.history_db(), &meta);
-        editor.record_external(project);
+        let mut editor = Editor::on_db(last, Arc::new(self.history_db()), &meta);
+        editor.record_external(project, vidcut_system::time::now_ms());
         Ok((editor, None))
     }
 
@@ -834,30 +838,30 @@ impl Store {
                 load_project_from_conn(tx, &self.path, self.dir(), Some(&self.blob_hashes))?;
             Ok((project, HistoryDb::read_meta_in(tx)?))
         })?;
-        Ok(Editor::on_db(project, self.history_db(), &meta))
+        Ok(Editor::on_db(project, Arc::new(self.history_db()), &meta))
     }
 
     pub fn project_at(
         &self,
-        past: &mut crate::past::Past,
+        past: &mut vidcut_edit::past::Past,
         current: Project,
         step: usize,
     ) -> Result<std::sync::Arc<Project>> {
         let db = self.history_db();
         let meta = db.meta()?;
-        past.project_at(&Editor::on_db(current, db, &meta), step)
+        past.project_at(&Editor::on_db(current, Arc::new(db), &meta), step)
     }
 
     pub fn version_at(
         &self,
-        past: &mut crate::past::Past,
+        past: &mut vidcut_edit::past::Past,
         current: Project,
         id: u64,
         k: usize,
     ) -> Result<std::sync::Arc<Project>> {
         let db = self.history_db();
         let meta = db.meta()?;
-        past.version_at(&Editor::on_db(current, db, &meta), id, k)
+        past.version_at(&Editor::on_db(current, Arc::new(db), &meta), id, k)
     }
 
     pub fn transact<T>(&self, f: impl FnOnce(&mut Editor) -> Result<T>) -> Result<T> {
@@ -2616,6 +2620,7 @@ mod tests {
                     Envelope::from_json(request).unwrap(),
                     &FakeEnv::default().settings(),
                     None,
+                    0,
                     |_| Ok(()),
                 )
             })
@@ -2797,7 +2802,7 @@ mod tests {
         add_bin(&store, "a");
         external_flip_ripple(store.path());
         let newest = store.load().unwrap().history_view(1).unwrap().0;
-        assert_eq!(newest[0].step.label, crate::editor::EXTERNAL);
+        assert_eq!(newest[0].step.label, vidcut_edit::editor::EXTERNAL);
     }
 
     #[test]
@@ -2813,6 +2818,7 @@ mod tests {
                     Envelope::from_json(request).unwrap(),
                     &FakeEnv::default().settings(),
                     None,
+                    0,
                     |_| Ok(()),
                 )
             })
@@ -2896,7 +2902,7 @@ mod tests {
         )
         .unwrap();
         let was = ed.project().clone();
-        ed.apply(req, &FakeEnv::default().settings(), None, |_| Ok(()))
+        ed.apply(req, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
         store.save(&mut ed, &was).unwrap();
         let written: Vec<i64> = store
@@ -2968,6 +2974,7 @@ mod tests {
                     .unwrap(),
                     &FakeEnv::default().settings(),
                     None,
+                    0,
                     |_| Ok(()),
                 )
             })
@@ -3024,7 +3031,7 @@ mod tests {
         )
         .unwrap();
         let was = ed.project().clone();
-        ed.apply(rename, &FakeEnv::default().settings(), None, |_| Ok(()))
+        ed.apply(rename, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
         store.save(&mut ed, &was).unwrap();
         let blobs: i64 = store
@@ -3071,7 +3078,7 @@ mod tests {
         let add_c =
             Envelope::from_json(json!({"method": "bins.add", "params": {"path": "c"}})).unwrap();
         let was = ed.project().clone();
-        ed.apply(add_c, &FakeEnv::default().settings(), None, |_| Ok(()))
+        ed.apply(add_c, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
         store.save(&mut ed, &was).unwrap();
         let loaded = store.load().unwrap();
@@ -3103,7 +3110,7 @@ mod tests {
         let undo =
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
         moved
-            .apply(undo, &FakeEnv::default().settings(), None, |_| Ok(()))
+            .apply(undo, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
         assert_eq!(
             (
@@ -3154,7 +3161,7 @@ mod tests {
         let undo =
             Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
         moved
-            .apply(undo, &FakeEnv::default().settings(), None, |_| Ok(()))
+            .apply(undo, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
         assert_eq!(moved.project().media(m1).unwrap().path, b.join("clip.mp4"));
     }

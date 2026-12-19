@@ -77,7 +77,7 @@ fn common_source_filter_resolves_playhead_media_and_stays_fixed() {
     }))
     .unwrap();
     f.editor
-        .apply(env, &f.env.settings(), Some(10), |_| Ok(()))
+        .apply(env, &f.env.settings(), Some(10), 0, |_| Ok(()))
         .unwrap();
     let active = f.editor.project().timeline().unwrap().clip_filter.clone();
     assert_eq!(
@@ -319,7 +319,7 @@ fn store_reload_after_render_ended_keeps_rendered_without_external_step() {
     }))
     .unwrap();
     store
-        .transact(|ed| ed.apply(ended, &f.env.settings(), None, |_| Ok(())))
+        .transact(|ed| ed.apply(ended, &f.env.settings(), None, 0, |_| Ok(())))
         .unwrap();
     let loaded = store.load().unwrap();
     assert_eq!(loaded.history_counts().0, before);
@@ -646,12 +646,12 @@ fn common_source_filter_rejects_missing_clip_at_playhead() {
     .unwrap();
     assert!(
         f.editor
-            .apply(env.clone(), &f.env.settings(), None, |_| Ok(()))
+            .apply(env.clone(), &f.env.settings(), None, 0, |_| Ok(()))
             .is_err()
     );
     assert!(
         f.editor
-            .apply(env, &f.env.settings(), Some(100), |_| Ok(()))
+            .apply(env, &f.env.settings(), Some(100), 0, |_| Ok(()))
             .is_err()
     );
     assert_eq!(lookup::clip_filter::source_of(None), None);

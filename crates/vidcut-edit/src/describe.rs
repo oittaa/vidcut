@@ -683,7 +683,7 @@ impl Words<'_> {
 
     pub(crate) fn pooled_compound(&self, q: &TimelineRef) -> Option<&Compound> {
         let p = self.project?;
-        let id = vidcut_edit::ops::compound::pooled_id(p, q).ok()?;
+        let id = crate::ops::compound::pooled_id(p, q).ok()?;
         p.pooled_compound(id)
     }
 
@@ -726,8 +726,8 @@ impl Words<'_> {
         if let Some(q) = compound {
             return self.source_compound(q);
         }
-        let made = generator
-            .and_then(|kind| vidcut_edit::ops::generators::made(kind, &Default::default()).ok());
+        let made =
+            generator.and_then(|kind| crate::ops::generators::made(kind, &Default::default()).ok());
         match made {
             Some(g) => vidcut_project::generators::name(&g).to_string(),
             None => self.media(&media.into_iter().collect::<Vec<_>>()),

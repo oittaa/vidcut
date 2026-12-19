@@ -2,13 +2,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use vidcut_project::model::{MediaId, SheetId, Timed, TrackId};
 
+use crate::ops::{self};
 use crate::transcripts;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     AnalyzedRange, AnalyzedWord, ClipPart, ClipRef, KeptTranscriptInfo, MediaTranscribeAnswer,
     OneOrMany, TrackNames, TranscribedMediaInfo, WordDifference, WordDifferenceOption,
 };
-use vidcut_edit::ops::{self};
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
 use vidcut_project::measure::{PlanSpec, SilentTarget};
 use vidcut_project::model::{Clip, ClipId, CueId, Media, Project};
@@ -78,7 +78,7 @@ pub(super) fn sounding_ids(p: &Project, sheet_id: &SheetId, heard: &[TrackId]) -
         .collect()
 }
 
-pub(crate) fn sound_plan(
+pub fn sound_plan(
     _p: &Project,
     sheet_id: &SheetId,
     a: i64,

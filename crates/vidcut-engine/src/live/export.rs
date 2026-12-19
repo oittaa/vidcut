@@ -11,7 +11,7 @@ use vidcut_commands::{
     PictureCommand, ProjectCommand, Request, Response, SoundCommand, TimelineCommand,
     WindowCommand,
 };
-use vidcut_core::editor::resolve_clip;
+use vidcut_edit::editor::resolve_clip;
 use vidcut_project::Project;
 use vidcut_project::export::ExportParams;
 use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId, RenderStatus};
@@ -32,8 +32,8 @@ impl Live {
         | Request::Edit(EditCommand::EditCloseUp { .. }) = &envelope.request
         {
             let mut looks =
-                vidcut_core::editor::subject_looks(p, sheet_id, &envelope.request, playhead);
-            looks.extend(vidcut_core::editor::close_up_looks(
+                vidcut_edit::editor::subject_looks(p, sheet_id, &envelope.request, playhead);
+            looks.extend(vidcut_edit::editor::close_up_looks(
                 p,
                 sheet_id,
                 &envelope.request,
@@ -48,7 +48,7 @@ impl Live {
         }
         if let Request::Timeline(TimelineCommand::MulticamSmartSwitch { .. }) = &envelope.request {
             let looks =
-                vidcut_core::editor::smart_switch_looks(p, sheet_id, &envelope.request, playhead);
+                vidcut_edit::editor::smart_switch_looks(p, sheet_id, &envelope.request, playhead);
             if looks.envelopes.is_empty() && looks.faces.is_empty() {
                 return None;
             }
@@ -71,7 +71,7 @@ impl Live {
             }));
         }
         if let Request::Color(ColorCommand::GalleryGrab { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::still_looks(p, sheet_id, &envelope.request, playhead);
+            let looks = vidcut_edit::editor::still_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -88,7 +88,7 @@ impl Live {
         if let Request::Color(ColorCommand::GradeAutoColor { .. }) = &envelope.request {
             let use_legacy =
                 crate::preferences::load().is_ok_and(|p| p.color.use_legacy_auto_color);
-            let looks = vidcut_core::editor::auto_color_looks(
+            let looks = vidcut_edit::editor::auto_color_looks(
                 p,
                 sheet_id,
                 &envelope.request,
@@ -116,7 +116,7 @@ impl Live {
             }
             pts.extend_from_slice(places);
             let looks =
-                vidcut_core::editor::qualifier_pick_looks(p, sheet_id, &envelope.request, playhead);
+                vidcut_edit::editor::qualifier_pick_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() || pts.is_empty() {
                 return None;
             }
@@ -134,7 +134,7 @@ impl Live {
             | ColorCommand::GradeMaskClear { .. },
         ) = &envelope.request
         {
-            let looks = vidcut_core::editor::mask_looks(p, sheet_id, &envelope.request, playhead);
+            let looks = vidcut_edit::editor::mask_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -148,7 +148,7 @@ impl Live {
             }));
         }
         if let Request::Color(ColorCommand::GradeMaskRetrack { download }) = &envelope.request {
-            let (_, looks) = vidcut_core::editor::mask_retrack_looks(p, sheet_id, *download);
+            let (_, looks) = vidcut_edit::editor::mask_retrack_looks(p, sheet_id, *download);
             if looks.is_empty() {
                 return None;
             }
@@ -163,7 +163,7 @@ impl Live {
         }
         if let Request::Color(ColorCommand::GradeMaskTrack { .. }) = &envelope.request {
             let looks =
-                vidcut_core::editor::mask_track_looks(p, sheet_id, &envelope.request, playhead);
+                vidcut_edit::editor::mask_track_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -178,7 +178,7 @@ impl Live {
         }
         if let Request::Picture(PictureCommand::PictureStabilize { .. }) = &envelope.request {
             let looks =
-                vidcut_core::editor::stabilize_looks(p, sheet_id, &envelope.request, playhead);
+                vidcut_edit::editor::stabilize_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -191,7 +191,7 @@ impl Live {
             }));
         }
         if let Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) = &envelope.request {
-            let looks = vidcut_core::editor::lens_looks(p, sheet_id, &envelope.request, playhead);
+            let looks = vidcut_edit::editor::lens_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -204,9 +204,9 @@ impl Live {
             }));
         }
         if let Request::Picture(PictureCommand::PictureReframe { .. }) = &envelope.request {
-            use vidcut_core::editor::ReframeLook;
+            use vidcut_edit::editor::ReframeLook;
             let looks =
-                vidcut_core::editor::reframe_looks(p, sheet_id, &envelope.request, playhead);
+                vidcut_edit::editor::reframe_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -236,7 +236,7 @@ impl Live {
         }
         if let Request::Picture(PictureCommand::MotionTrack { .. }) = &envelope.request {
             let looks: Vec<_> =
-                vidcut_core::editor::track_looks(p, sheet_id, &envelope.request, playhead)
+                vidcut_edit::editor::track_looks(p, sheet_id, &envelope.request, playhead)
                     .into_iter()
                     .filter(|(_, spec, _, _)| vidcut_plan::render::spec::build(p, spec).is_ok())
                     .collect();
@@ -256,7 +256,7 @@ impl Live {
         }
         if let Request::Color(ColorCommand::GradeWindowTrackRun { .. }) = &envelope.request {
             let looks =
-                vidcut_core::editor::window_track_looks(p, sheet_id, &envelope.request, playhead);
+                vidcut_edit::editor::window_track_looks(p, sheet_id, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -361,7 +361,7 @@ impl Live {
         }
         let open = self.project.as_ref()?;
         let p = open.project();
-        if !vidcut_core::editor::masked(p, sheet_id) {
+        if !vidcut_edit::editor::masked(p, sheet_id) {
             return None;
         }
         let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
@@ -402,7 +402,7 @@ impl Live {
             return self.start_after(then, job);
         };
         let p = self.project.as_ref().map(|o| o.project());
-        let said = vidcut_core::describe::describe(sheet_id, &envelope.request, p);
+        let said = vidcut_edit::describe::describe(sheet_id, &envelope.request, p);
         let first = Job {
             started: Instant::now(),
             request: envelope.request.clone(),
@@ -887,7 +887,7 @@ impl Live {
     pub(super) fn start_need(
         &mut self,
         job: Job,
-        need: vidcut_core::editor::Need,
+        need: vidcut_edit::editor::Need,
         mut inflight: InFlight,
     ) -> Option<String> {
         let is_speakers_match = matches!(
@@ -1460,7 +1460,7 @@ impl Live {
         let sheet_id = &self.sheet();
         let said = job.said.clone().unwrap_or_else(|| {
             let project = self.project.as_ref().map(|o| o.project());
-            vidcut_core::describe::describe(sheet_id, &job.request, project)
+            vidcut_edit::describe::describe(sheet_id, &job.request, project)
         });
         match (&job.request, result.as_ref().ok().map(|r| &r.result)) {
             (

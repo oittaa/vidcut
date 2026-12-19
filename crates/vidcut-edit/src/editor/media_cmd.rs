@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use crate::describe::{Words, bin_name, file_name, files, set};
+use crate::ops;
 use crate::transcripts;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
@@ -17,7 +18,6 @@ use vidcut_commands::{
     SidecarAction, StoryboardRender, TimelineRef, TrackNames, TrackRef, VoicesSave,
     VoicesSaveAnswer,
 };
-use vidcut_edit::ops;
 use vidcut_project::analysis::{self, SilenceSettings};
 use vidcut_project::lookup;
 use vidcut_project::model::{Media, MediaId, PoolItemId, Project, SheetId, WordsChange};

@@ -3,9 +3,9 @@ use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
 
+use crate::ops::{self};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ColorAnswer, ColorCommand, PictureCommand, Request};
-use vidcut_edit::ops::{self};
 use vidcut_project::measure::PlanSpec;
 use vidcut_project::model::{ClipId, Played, Project, TimelineId};
 

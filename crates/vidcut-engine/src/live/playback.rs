@@ -157,7 +157,7 @@ impl Live {
         }
         self.proxy_dir = Arc::from(folder);
         let mut fresh = p.clone();
-        vidcut_core::editor::masks_refreshed(&mut fresh, sheet_id);
+        vidcut_edit::editor::masks_refreshed(&mut fresh, sheet_id);
         let project = Arc::new(fresh);
         let path = open.store.path().to_path_buf();
         if let Some(msg) = pg_err {
@@ -635,14 +635,14 @@ impl Live {
     }
 
     pub(super) fn make_masks(&mut self, p: &mut Project, sheet_id: &SheetId) {
-        if !vidcut_core::editor::masked(p, sheet_id) {
+        if !vidcut_edit::editor::masked(p, sheet_id) {
             return;
         }
-        vidcut_core::editor::masks_refreshed(p, sheet_id);
+        vidcut_edit::editor::masks_refreshed(p, sheet_id);
         if self.masks_making {
             return;
         }
-        let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, sheet_id, false);
+        let (clicks, tracks) = vidcut_edit::editor::mask_remakes(p, sheet_id, false);
         let failed = &self.masks_failed;
         let clicks: Vec<_> = (clicks.into_iter())
             .filter(|n| !n.subjects.iter().any(|(v, _)| failed.contains(v)))
@@ -739,7 +739,7 @@ impl Live {
             (CacheDelete::Clips, Some(refs)) => {
                 let mut ranges = Vec::new();
                 for r in refs.to_vec() {
-                    let id = vidcut_core::editor::resolve_clip(p, sheet_id, &r, playhead)?;
+                    let id = vidcut_edit::editor::resolve_clip(p, sheet_id, &r, playhead)?;
                     if let Some(c) = p.clip(sheet_id, id) {
                         ranges.push((c.start, c.end(), Some(p.files_played([c.clip]))));
                     }
@@ -808,7 +808,7 @@ impl Live {
         let mut p = self.project.as_ref()?.project().clone();
         let sheet_id = &p.open_sheet();
         self.make_masks(&mut p, sheet_id);
-        vidcut_core::editor::masks_made_only(&mut p);
+        vidcut_edit::editor::masks_made_only(&mut p);
         self.dirty |= self.render.plan(&p, sheet_id, self.show_upscale);
         let roll = match self.playback_post_roll {
             true => (self.post_roll_secs * p.fps().as_f64()).round() as i64,
@@ -866,7 +866,7 @@ impl Live {
             }
         }
         if !self.free_pictures.is_empty() {
-            vidcut_core::editor::masks_made_only(&mut p);
+            vidcut_edit::editor::masks_made_only(&mut p);
         }
         let end = heard.end;
         if end == 0 {
