@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::history::{self, HistoryDb, compress_bytes, decompress_bytes};
+use crate::lock::{Ownership, ProjectLock, TurnGuard, sidecar};
 use vidcut_base::error::{Error, Result};
 use vidcut_base::lru::Lru;
 use vidcut_commands::history::{
@@ -33,7 +34,7 @@ const APP_ID: i32 = 0x5643_5554;
 const SCHEMA_VERSION: i32 = 3;
 const BLOB_MIN_SAMPLES: usize = 16;
 const BLOB_HASHES_KEPT: usize = 512;
-const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
 enum BlobWeak {
     Samples(Weak<Vec<PathSample>>),
@@ -230,6 +231,7 @@ pub struct Store {
     path: PathBuf,
     conn: Mutex<Option<Connection>>,
     blob_hashes: BlobHashCache,
+    ownership: Ownership,
 }
 
 impl std::fmt::Debug for Store {
@@ -244,6 +246,7 @@ impl Clone for Store {
             path: self.path.clone(),
             conn: Mutex::new(None),
             blob_hashes: Mutex::new(Lru::new()),
+            ownership: self.ownership.cloned_for_store(),
         }
     }
 }
@@ -863,28 +866,52 @@ fn io(path: &Path, e: std::io::Error) -> Error {
     Error::internal(format!("{}: {e}", path.display()))
 }
 
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
-    let mut os = path.as_os_str().to_owned();
-    os.push(suffix);
-    PathBuf::from(os)
+fn canonical_project(path: &Path) -> Result<PathBuf> {
+    vidcut_system::dirs::canonical(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            Error::not_found(format!("no project file {}", path.display()))
+        } else {
+            io(path, e)
+        }
+    })
+}
+
+fn canonical_target(path: &Path) -> Result<PathBuf> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|e| io(path, e))?;
+    let dir = vidcut_system::dirs::canonical(parent).map_err(|e| io(path, e))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::invalid(format!("{} has no file name", path.display())))?;
+    Ok(dir.join(name))
 }
 
 impl Store {
     pub fn create(path: &Path, project: &Project) -> Result<Self> {
-        if path.exists() {
+        let target = canonical_target(path)?;
+        let _turn = ProjectLock::turn(&target, BUSY_TIMEOUT, false)?;
+        if target.exists() {
             return Err(Error::invalid(format!("{} already exists", path.display())));
         }
-        Self::replace(path, project)
+        Self::replace_locked(path, &target, project)?;
+        drop(_turn);
+        Self::open(path)
     }
 
     pub fn replace(path: &Path, project: &Project) -> Result<Self> {
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        std::fs::create_dir_all(parent).map_err(|e| io(path, e))?;
-        let dir = vidcut_system::dirs::canonical(parent).map_err(|e| io(path, e))?;
-        let (temp, handle) = vidcut_system::temp::file(path).map_err(|e| io(path, e))?;
+        let target = canonical_target(path)?;
+        let _turn = ProjectLock::turn(&target, BUSY_TIMEOUT, false)?;
+        Self::replace_locked(path, &target, project)?;
+        drop(_turn);
+        Self::open(path)
+    }
+
+    fn replace_locked(path: &Path, target: &Path, project: &Project) -> Result<()> {
+        let dir = target.parent().unwrap_or(Path::new("."));
+        let (temp, handle) = vidcut_system::temp::file(target).map_err(|e| io(path, e))?;
         drop(handle);
         {
             let mut conn = Connection::open_with_flags(
@@ -900,9 +927,9 @@ impl Store {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(temp.path(), e))?;
-            sync_project(&tx, &dir, None, project, None)?;
+            sync_project(&tx, dir, None, project, None)?;
             let mut rel = project.clone();
-            relativize_project(&mut rel, &dir);
+            relativize_project(&mut rel, dir);
             HistoryDb::init_meta_in(&tx, &rel)?;
             clear_dirty(&tx, temp.path())?;
             tx.commit().map_err(|e| sqlite_err(temp.path(), e))?;
@@ -913,25 +940,36 @@ impl Store {
         }
         let _ = std::fs::remove_file(sidecar(temp.path(), "-wal"));
         let _ = std::fs::remove_file(sidecar(temp.path(), "-shm"));
-        let _ = std::fs::remove_file(sidecar(path, "-wal"));
-        let _ = std::fs::remove_file(sidecar(path, "-shm"));
-        temp.keep(path).map_err(|e| io(path, e))?;
-        Self::open(path)
+        let _ = std::fs::remove_file(sidecar(target, "-wal"));
+        let _ = std::fs::remove_file(sidecar(target, "-shm"));
+        temp.keep(target).map_err(|e| io(path, e))?;
+        Ok(())
     }
 
     pub fn open(path: &Path) -> Result<Self> {
-        let path = vidcut_system::dirs::canonical(path).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                Error::not_found(format!("no project file {}", path.display()))
-            } else {
-                io(path, e)
-            }
-        })?;
+        let path = canonical_project(path)?;
         Ok(Self {
             path,
             conn: Mutex::new(None),
             blob_hashes: Mutex::new(Lru::new()),
+            ownership: Ownership::turn(),
         })
+    }
+
+    pub(crate) fn open_owned(path: &Path) -> Result<Self> {
+        let path = canonical_project(path)?;
+        let lock = ProjectLock::window(&path, BUSY_TIMEOUT)?;
+        Ok(Self {
+            path,
+            conn: Mutex::new(None),
+            blob_hashes: Mutex::new(Lru::new()),
+            ownership: Ownership::owned(lock),
+        })
+    }
+
+    fn acquire_turn(&self, read_only: bool) -> Result<TurnGuard> {
+        self.ownership
+            .acquire_turn(&self.path, BUSY_TIMEOUT, read_only)
     }
 
     pub fn path(&self) -> &Path {
@@ -943,20 +981,25 @@ impl Store {
     }
 
     fn history_db(&self) -> HistoryDb {
-        HistoryDb::new(self.path.clone())
+        HistoryDb::new(self.path.clone(), self.ownership.share())
     }
 
     pub fn close(&self) {
         let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(mut conn) = guard.take() else {
-            return;
-        };
-        if let Ok(tx) = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            && gc_blobs(&tx).is_ok()
-        {
-            let _ = tx.commit();
+        if let Some(mut conn) = guard.take() {
+            if let Ok(_turn) = self.ownership.try_acquire_turn(&self.path, false) {
+                if let Ok(tx) =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    && gc_blobs(&tx).is_ok()
+                {
+                    let _ = tx.commit();
+                }
+                let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            }
+            drop(conn);
         }
-        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        drop(guard);
+        self.ownership.release();
     }
 
     fn with_conn<T>(&self, f: impl FnOnce(&mut Connection) -> Result<T>) -> Result<T> {
@@ -994,6 +1037,7 @@ impl Store {
     }
 
     pub fn load(&self) -> Result<Loaded> {
+        let _turn = self.acquire_turn(false)?;
         self.with_conn(|conn| self.read_in(conn, |conn| self.load_in(conn)))
     }
 
@@ -1014,6 +1058,7 @@ impl Store {
     }
 
     pub fn rev(&self) -> Result<u64> {
+        let _turn = self.acquire_turn(true)?;
         open_ro_or_rw(&self.path)?
             .query_row("SELECT rev FROM meta WHERE id = 1", [], |r| r.get(0))
             .map_err(|e| {
@@ -1025,6 +1070,7 @@ impl Store {
     }
 
     pub fn load_project(&self) -> Result<Loaded> {
+        let _turn = self.acquire_turn(true)?;
         let mut conn = open_ro_or_rw(&self.path)?;
         let (project, meta) = read_tx(&mut conn, &self.path, |tx| {
             let project =
@@ -1040,6 +1086,7 @@ impl Store {
     }
 
     pub fn history(&self) -> Result<(Arc<dyn HistoryStore>, HistoryMeta)> {
+        let _turn = self.acquire_turn(false)?;
         let db = self.history_db();
         let meta = db.meta()?;
         Ok((Arc::new(db), meta))
@@ -1047,6 +1094,7 @@ impl Store {
 
     pub fn transact<T>(&self, f: impl FnOnce(Loaded) -> Result<(T, Option<Commit>)>) -> Result<T> {
         let (out, compact) = {
+            let _turn = self.acquire_turn(false)?;
             let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
             if guard.is_none() {
                 *guard = Some(open_conn(&self.path)?);
@@ -1089,6 +1137,7 @@ impl Store {
 
     #[cfg(test)]
     pub(crate) fn save(&self, commit: &Commit) -> Result<(HistoryMeta, Vec<Added>)> {
+        let _turn = self.acquire_turn(false)?;
         self.with_conn(|conn| {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -1164,6 +1213,7 @@ impl Store {
     }
 
     pub fn registers(&self) -> Result<vidcut_commands::registers::Slots> {
+        let _turn = self.acquire_turn(false)?;
         self.with_conn(|conn| {
             read_tx(conn, &self.path, |tx| {
                 let mut slots = vidcut_commands::registers::empty_slots();
@@ -1195,6 +1245,7 @@ impl Store {
         reg: Option<&vidcut_commands::registers::Register>,
     ) -> Result<vidcut_commands::registers::Slots> {
         vidcut_commands::registers::check_slot(slot)?;
+        let _turn = self.acquire_turn(false)?;
         self.with_conn(|conn| {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)

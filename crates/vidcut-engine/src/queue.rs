@@ -1,9 +1,14 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use vidcut_project::model::SheetId;
 
 use vidcut_base::{Error, Result};
 use vidcut_bridge::ProjectQueue;
-use vidcut_commands::{ExportAnswer, ExportCommand, RenderListAnswer, RenderStartAnswer, Request};
+use vidcut_commands::{
+    Answer, Envelope, ExportAnswer, ExportCommand, RenderListAnswer, RenderStartAnswer, Request,
+    TimelineAnswer, TimelineCommand,
+};
 use vidcut_edit::ops::render;
 use vidcut_project::export::ExportParams;
 use vidcut_project::lookup;
@@ -205,6 +210,54 @@ fn candidate_projects(current: &Path) -> Vec<PathBuf> {
     out
 }
 
+fn query_gui_queue(inst: &crate::ipc::Instance, path: &Path, key: PathBuf) -> Option<ProjectQueue> {
+    let timeout = Some(Duration::from_secs(2));
+    let list_req = Envelope::new(Request::Export(ExportCommand::RenderList {
+        all_projects: false,
+    }));
+    let list = crate::ipc::client::call_with_timeout(
+        &inst.socket,
+        &list_req,
+        Some(&key),
+        &mut |_| {},
+        None,
+        timeout,
+    )
+    .ok()?;
+    let Answer::Export(ExportAnswer::RenderList(answer)) = list.result else {
+        return None;
+    };
+    if answer.jobs.is_empty() {
+        return None;
+    }
+    let tl_req = Envelope::new(Request::Timeline(TimelineCommand::TimelineList {}));
+    let timelines = crate::ipc::client::call_with_timeout(
+        &inst.socket,
+        &tl_req,
+        Some(&key),
+        &mut |_| {},
+        None,
+        timeout,
+    )
+    .ok()
+    .and_then(|resp| match resp.result {
+        Answer::Timeline(TimelineAnswer::List(list)) => Some(
+            list.timelines
+                .into_iter()
+                .map(|t| (t.id, t.name))
+                .collect::<HashMap<TimelineId, String>>(),
+        ),
+        _ => None,
+    })
+    .unwrap_or_default();
+    Some(ProjectQueue {
+        project: key,
+        name: project_label(path),
+        timelines,
+        jobs: answer.jobs,
+    })
+}
+
 fn all_project_queues(
     current: &Project,
     current_path: &Path,
@@ -218,6 +271,7 @@ fn all_project_queues(
         timelines: timeline_names(current),
         jobs: current.queue.clone(),
     }];
+    let instances = crate::ipc::registry::list();
     let mut extra = Vec::new();
     for path in others {
         if !path.is_file() {
@@ -228,6 +282,15 @@ fn all_project_queues(
             continue;
         }
         seen.push(key.clone());
+        if let Some(inst) = instances
+            .iter()
+            .find(|i| i.project.as_deref() == Some(key.as_path()))
+        {
+            if let Some(queue) = query_gui_queue(inst, path, key) {
+                extra.push(queue);
+            }
+            continue;
+        }
         let Ok(store) = vidcut_storage::Store::open(path) else {
             continue;
         };

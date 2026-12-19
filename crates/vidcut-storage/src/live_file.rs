@@ -114,7 +114,7 @@ impl LiveFile {
         check: fn(&Path, &Project) -> Result<()>,
         saved: impl Fn() + Send + 'static,
     ) -> Result<(Self, Loaded)> {
-        let store = Arc::new(Store::open(path)?);
+        let store = Arc::new(Store::open_owned(path)?);
         let desk = Arc::new(Desk::default());
         let mut file = Self {
             store: store.clone(),
@@ -506,11 +506,11 @@ mod tests {
     }
 
     #[test]
-    fn closing_keeps_what_another_program_saved_after_a_failed_save() {
+    fn closing_rejects_another_writer_while_open() {
         let dir = tempfile::tempdir().unwrap();
         let (mut file, mut editor) = with_an_edit_the_disk_refused(dir.path());
         let other = Store::open(file.store.path()).unwrap();
-        transact_editor(&other, |ed| {
+        let err = transact_editor(&other, |ed| {
             ed.apply(
                 bin("b"),
                 &FakeEnv::default().settings(),
@@ -519,10 +519,12 @@ mod tests {
                 |_| Ok(()),
             )
         })
+        .err()
         .unwrap();
+        assert_eq!(err.code, vidcut_base::error::ErrorCode::Conflict);
         let (written, _) = file.close();
         apply_written(&mut editor, written);
         editor.close_db();
-        assert_eq!(load_editor(&other).unwrap().project().bins, ["b"]);
+        assert_eq!(load_editor(&other).unwrap().project().bins, ["a"]);
     }
 }

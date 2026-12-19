@@ -34,7 +34,7 @@ vidcut timeline get --json
 | `--json` | prints the response as JSON on stdout, errors too |
 | `--dry-run` | reports what would change, and changes nothing |
 | `--if-rev REV` | fails with `CONFLICT` unless the project is at revision REV |
-| `--headless` | runs in the CLI process, even if a GUI has the project open |
+| `--headless` | runs in the CLI process without a GUI (refused if a GUI has the project open) |
 | `--instance PID\|SOCKET` | sends to this GUI; also `VIDCUT_SOCKET` |
 | `--client NAME` | the name that the undo history gives as the author of the change, for example the name of an agent or a script; also `VIDCUT_CLIENT` |
 

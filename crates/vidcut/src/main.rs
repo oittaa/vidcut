@@ -74,6 +74,15 @@ fn run(cli: &Cli) -> Result<()> {
     };
     match action {
         Action::Gui { project } => {
+            if let Some(path) = project.as_deref()
+                && path.exists()
+                && vidcut_storage::is_window_owned(path)
+            {
+                return Err(Error::conflict(format!(
+                    "{} is already open in another vidcut window",
+                    path.display()
+                )));
+            }
             leave_own_console();
             let _ = vidcut_system::threads::spawn("vidcut-cache", Work::Job, || {
                 disk_cache::start(

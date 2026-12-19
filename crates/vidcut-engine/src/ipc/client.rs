@@ -18,6 +18,17 @@ pub(crate) fn call(
     progress: &mut dyn FnMut(&Value),
     cancel: Option<&AtomicBool>,
 ) -> Result<Response> {
+    call_with_timeout(socket, envelope, project, progress, cancel, None)
+}
+
+pub(crate) fn call_with_timeout(
+    socket: &Path,
+    envelope: &Envelope,
+    project: Option<&Path>,
+    progress: &mut dyn FnMut(&Value),
+    cancel: Option<&AtomicBool>,
+    read_timeout: Option<Duration>,
+) -> Result<Response> {
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
         return Err(Error::new(ErrorCode::Cancelled, "cancelled"));
     }
@@ -61,6 +72,9 @@ pub(crate) fn call(
                 }
             })
             .map_err(|e| Error::internal(format!("starting the cancel watcher: {e}")))?;
+        }
+        if let Some(timeout) = read_timeout {
+            let _ = stream.set_read_timeout(Some(timeout));
         }
         let answer = read_answer(BufReader::new(stream), &method, progress);
         drop(answered);

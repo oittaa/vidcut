@@ -33,6 +33,16 @@ pub fn run(
 ) -> Result<vidcut_commands::Response> {
     match route(project, options, &envelope.request)? {
         Route::Headless => {
+            if options.headless
+                && !envelope.request.is_projectless()
+                && let Some(path) = project
+                && vidcut_storage::is_window_owned(path)
+            {
+                return Err(Error::conflict(format!(
+                    "{} is open in a vidcut window; run without --headless to send commands to it",
+                    path.display()
+                )));
+            }
             let started = std::time::Instant::now();
             let name = envelope.request.method();
             let result = crate::session::run_with(
