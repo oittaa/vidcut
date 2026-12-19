@@ -1228,7 +1228,7 @@ impl Live {
     }
 
     pub(super) fn close_project(&mut self) {
-        let saved = self.project.as_mut().map(OpenProject::close);
+        let saved = self.project.take().map(|mut open| open.close());
         self.open_epoch = self.open_epoch.wrapping_add(1);
         self.saved(saved.unwrap_or_default());
     }

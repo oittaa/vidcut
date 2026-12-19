@@ -1,14 +1,16 @@
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use vidcut_base::error::{Error, Result};
 
 const POLL: Duration = Duration::from_millis(15);
 
+#[cfg(windows)]
+const ERROR_ACCESS_DENIED: i32 = 5;
 #[cfg(windows)]
 const ERROR_SHARING_VIOLATION: i32 = 32;
 
@@ -31,7 +33,15 @@ impl Drop for LockFile {
     fn drop(&mut self) {
         #[cfg(unix)]
         {
-            let _ = std::fs::remove_file(&self.path);
+            use std::os::unix::fs::MetadataExt;
+            let same = self
+                .file
+                .as_ref()
+                .and_then(|f| Some((f.metadata().ok()?, std::fs::metadata(&self.path).ok()?)))
+                .is_some_and(|(fd, disk)| (fd.dev(), fd.ino()) == (disk.dev(), disk.ino()));
+            if same {
+                let _ = std::fs::remove_file(&self.path);
+            }
             drop(self.file.take());
         }
         #[cfg(windows)]
@@ -49,8 +59,8 @@ impl Drop for LockFile {
     }
 }
 
+#[cfg(windows)]
 fn open_lock(path: &Path) -> std::io::Result<File> {
-    #[cfg(windows)]
     let mut tries = 0u32;
     loop {
         match OpenOptions::new()
@@ -61,14 +71,28 @@ fn open_lock(path: &Path) -> std::io::Result<File> {
             .open(path)
         {
             Ok(file) => return Ok(file),
-            #[cfg(windows)]
-            Err(e) if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION) && tries < 20 => {
+            Err(e)
+                if matches!(
+                    e.raw_os_error(),
+                    Some(ERROR_SHARING_VIOLATION | ERROR_ACCESS_DENIED)
+                ) && tries < 20 =>
+            {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(1));
             }
             Err(e) => return Err(e),
         }
     }
+}
+
+#[cfg(not(windows))]
+fn open_lock(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
 }
 
 fn try_lock_raw(lock_path: &Path) -> std::io::Result<Option<File>> {
@@ -114,25 +138,21 @@ fn try_lock_file(lock_path: &Path) -> std::io::Result<Option<LockFile>> {
 }
 
 fn probe_locked(open_path: &Path) -> bool {
-    if !open_path.exists() {
+    let Ok(file) = OpenOptions::new().read(true).open(open_path) else {
+        return false;
+    };
+    matches!(
+        file.try_lock_shared(),
+        Err(std::fs::TryLockError::WouldBlock)
+    )
+}
+
+fn allow_read_only_bypass(e: &std::io::Error, read_only: bool, open_path: &Path) -> bool {
+    if !read_only || probe_locked(open_path) {
         return false;
     }
-    let file = match OpenOptions::new().read(true).write(true).open(open_path) {
-        Ok(f) => f,
-        Err(e)
-            if matches!(
-                e.kind(),
-                ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
-            ) =>
-        {
-            match OpenOptions::new().read(true).open(open_path) {
-                Ok(f) => f,
-                Err(_) => return false,
-            }
-        }
-        Err(_) => return false,
-    };
-    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+    e.kind() == ErrorKind::ReadOnlyFilesystem
+        || (!cfg!(windows) && e.kind() == ErrorKind::PermissionDenied)
 }
 
 pub(crate) struct ProjectLock {
@@ -144,15 +164,22 @@ impl ProjectLock {
     pub(crate) fn window(path: &Path, timeout: Duration) -> Result<Self> {
         let open_path = sidecar(path, ".open");
         let lock_path = sidecar(path, ".lock");
-        let window = match try_lock_file(&open_path) {
-            Ok(Some(lock)) => lock,
-            Ok(None) => {
-                return Err(Error::conflict(format!(
-                    "{} is already open in another vidcut window",
-                    path.display()
-                )));
+        let mut tries = 0u32;
+        let window = loop {
+            match try_lock_file(&open_path) {
+                Ok(Some(lock)) => break lock,
+                Ok(None) if tries < 20 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Ok(None) => {
+                    return Err(Error::conflict(format!(
+                        "{} is already open in another vidcut window",
+                        path.display()
+                    )));
+                }
+                Err(e) => return Err(io_err(path, e)),
             }
-            Err(e) => return Err(io_err(path, e)),
         };
         let started = Instant::now();
         loop {
@@ -181,6 +208,13 @@ impl ProjectLock {
         loop {
             match try_lock_file(&lock_path) {
                 Ok(Some(turn)) => {
+                    if probe_locked(&open_path) {
+                        drop(turn);
+                        return Err(Error::conflict(format!(
+                            "{} is open in a vidcut window",
+                            path.display()
+                        )));
+                    }
                     return Ok(Self {
                         _turn: Some(turn),
                         _window: None,
@@ -198,14 +232,7 @@ impl ProjectLock {
                     }
                     std::thread::sleep(POLL);
                 }
-                Err(e)
-                    if read_only
-                        && matches!(
-                            e.kind(),
-                            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
-                        )
-                        && !open_path.exists() =>
-                {
+                Err(e) if allow_read_only_bypass(&e, read_only, &open_path) => {
                     return Ok(Self {
                         _turn: None,
                         _window: None,
@@ -215,43 +242,96 @@ impl ProjectLock {
             }
         }
     }
+
+    fn try_turn(path: &Path, read_only: bool) -> Result<Self> {
+        let open_path = sidecar(path, ".open");
+        let lock_path = sidecar(path, ".lock");
+        match try_lock_file(&lock_path) {
+            Ok(Some(turn)) => {
+                if probe_locked(&open_path) {
+                    drop(turn);
+                    return Err(Error::conflict(format!(
+                        "{} is open in a vidcut window",
+                        path.display()
+                    )));
+                }
+                Ok(Self {
+                    _turn: Some(turn),
+                    _window: None,
+                })
+            }
+            Ok(None) => Err(Error::conflict(format!("{} is busy", path.display()))),
+            Err(e) if allow_read_only_bypass(&e, read_only, &open_path) => Ok(Self {
+                _turn: None,
+                _window: None,
+            }),
+            Err(e) => Err(io_err(path, e)),
+        }
+    }
+}
+
+pub(crate) struct OwnedState {
+    lock: Option<ProjectLock>,
+    active: usize,
+}
+
+pub(crate) struct TurnState {
+    owner: Option<ThreadId>,
+    depth: usize,
+    lock: Option<ProjectLock>,
 }
 
 pub(crate) enum Ownership {
-    Owned(Arc<Mutex<Option<ProjectLock>>>),
-    Turn { held: Arc<AtomicUsize> },
+    Owned(Arc<(Mutex<OwnedState>, Condvar)>),
+    Turn(Arc<(Mutex<TurnState>, Condvar)>),
 }
 
 impl Ownership {
     pub(crate) fn owned(lock: ProjectLock) -> Self {
-        Self::Owned(Arc::new(Mutex::new(Some(lock))))
+        Self::Owned(Arc::new((
+            Mutex::new(OwnedState {
+                lock: Some(lock),
+                active: 0,
+            }),
+            Condvar::new(),
+        )))
     }
 
     pub(crate) fn turn() -> Self {
-        Self::Turn {
-            held: Arc::new(AtomicUsize::new(0)),
-        }
+        Self::Turn(Arc::new((
+            Mutex::new(TurnState {
+                owner: None,
+                depth: 0,
+                lock: None,
+            }),
+            Condvar::new(),
+        )))
     }
 
     pub(crate) fn share(&self) -> Self {
         match self {
-            Self::Owned(lock) => Self::Owned(Arc::clone(lock)),
-            Self::Turn { held } => Self::Turn {
-                held: Arc::clone(held),
-            },
+            Self::Owned(sync) => Self::Owned(Arc::clone(sync)),
+            Self::Turn(sync) => Self::Turn(Arc::clone(sync)),
         }
     }
 
     pub(crate) fn cloned_for_store(&self) -> Self {
         match self {
-            Self::Owned(lock) => Self::Owned(Arc::clone(lock)),
-            Self::Turn { .. } => Self::turn(),
+            Self::Owned(sync) => Self::Owned(Arc::clone(sync)),
+            Self::Turn(_) => Self::turn(),
         }
     }
 
     pub(crate) fn release(&self) {
-        if let Self::Owned(lock) = self {
-            lock.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Self::Owned(sync) = self {
+            let (mutex, cvar) = &**sync;
+            let guard = mutex.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = cvar
+                .wait_while(guard, |s| s.active > 0)
+                .unwrap_or_else(|e| e.into_inner());
+            let lock = state.lock.take();
+            drop(state);
+            drop(lock);
         }
     }
 
@@ -262,38 +342,125 @@ impl Ownership {
         read_only: bool,
     ) -> Result<TurnGuard> {
         match self {
-            Self::Owned(_) => Ok(TurnGuard {
-                held: None,
-                _lock: None,
-            }),
-            Self::Turn { held } => {
-                if held.load(Ordering::Acquire) > 0 {
-                    held.fetch_add(1, Ordering::AcqRel);
-                    return Ok(TurnGuard {
-                        held: Some(Arc::clone(held)),
-                        _lock: None,
-                    });
+            Self::Owned(sync) => {
+                let (mutex, _) = &**sync;
+                let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+                if state.lock.is_none() {
+                    return Err(Error::conflict(format!("{} is closed", path.display())));
                 }
-                let lock = ProjectLock::turn(path, timeout, read_only)?;
-                held.fetch_add(1, Ordering::AcqRel);
-                Ok(TurnGuard {
-                    held: Some(Arc::clone(held)),
-                    _lock: Some(lock),
-                })
+                state.active += 1;
+                Ok(TurnGuard(GuardKind::Owned(Arc::clone(sync))))
+            }
+            Self::Turn(sync) => {
+                let me = std::thread::current().id();
+                let (mutex, cvar) = &**sync;
+                let guard = mutex.lock().unwrap_or_else(|e| e.into_inner());
+                let mut state = cvar
+                    .wait_while(guard, |s| s.owner.is_some_and(|o| o != me))
+                    .unwrap_or_else(|e| e.into_inner());
+                if state.owner == Some(me) {
+                    state.depth += 1;
+                    return Ok(TurnGuard(GuardKind::Turn(Arc::clone(sync))));
+                }
+                state.owner = Some(me);
+                state.depth = 1;
+                drop(state);
+                match ProjectLock::turn(path, timeout, read_only) {
+                    Ok(lock) => {
+                        let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+                        state.lock = Some(lock);
+                        Ok(TurnGuard(GuardKind::Turn(Arc::clone(sync))))
+                    }
+                    Err(e) => {
+                        let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+                        state.owner = None;
+                        state.depth = 0;
+                        state.lock = None;
+                        cvar.notify_all();
+                        Err(e)
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn try_acquire_turn(&self, path: &Path, read_only: bool) -> Result<TurnGuard> {
+        match self {
+            Self::Owned(sync) => {
+                let (mutex, _) = &**sync;
+                let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+                if state.lock.is_none() {
+                    return Err(Error::conflict(format!("{} is closed", path.display())));
+                }
+                state.active += 1;
+                Ok(TurnGuard(GuardKind::Owned(Arc::clone(sync))))
+            }
+            Self::Turn(sync) => {
+                let me = std::thread::current().id();
+                let (mutex, cvar) = &**sync;
+                let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(o) = state.owner {
+                    if o == me {
+                        state.depth += 1;
+                        return Ok(TurnGuard(GuardKind::Turn(Arc::clone(sync))));
+                    }
+                    return Err(Error::conflict(format!("{} is busy", path.display())));
+                }
+                state.owner = Some(me);
+                state.depth = 1;
+                drop(state);
+                match ProjectLock::try_turn(path, read_only) {
+                    Ok(lock) => {
+                        let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+                        state.lock = Some(lock);
+                        Ok(TurnGuard(GuardKind::Turn(Arc::clone(sync))))
+                    }
+                    Err(e) => {
+                        let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+                        state.owner = None;
+                        state.depth = 0;
+                        state.lock = None;
+                        cvar.notify_all();
+                        Err(e)
+                    }
+                }
             }
         }
     }
 }
 
-pub(crate) struct TurnGuard {
-    held: Option<Arc<AtomicUsize>>,
-    _lock: Option<ProjectLock>,
+enum GuardKind {
+    Owned(Arc<(Mutex<OwnedState>, Condvar)>),
+    Turn(Arc<(Mutex<TurnState>, Condvar)>),
 }
+
+pub(crate) struct TurnGuard(GuardKind);
 
 impl Drop for TurnGuard {
     fn drop(&mut self) {
-        if let Some(held) = &self.held {
-            held.fetch_sub(1, Ordering::AcqRel);
+        match &self.0 {
+            GuardKind::Owned(sync) => {
+                let (mutex, cvar) = &**sync;
+                let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+                state.active -= 1;
+                if state.active == 0 {
+                    cvar.notify_all();
+                }
+            }
+            GuardKind::Turn(sync) => {
+                let (mutex, cvar) = &**sync;
+                let mut state = mutex.lock().unwrap_or_else(|e| e.into_inner());
+                state.depth -= 1;
+                let lock = if state.depth == 0 {
+                    state.owner = None;
+                    cvar.notify_all();
+                    state.lock.take()
+                } else {
+                    None
+                };
+                drop(state);
+                drop(lock);
+            }
         }
     }
 }

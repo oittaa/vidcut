@@ -301,12 +301,17 @@ impl State {
                 && vidcut_engine::ipc::registry::list()
                     .iter()
                     .any(|i| i.project.is_some() && i.project.as_deref() == want.as_deref());
-            if !live_gui {
+            if !live_gui && self.options.instance.is_none() {
                 if vidcut_storage::is_window_owned(&path) {
-                    return Err(Error::conflict(format!(
-                        "{} is open in a vidcut window; run without --headless to send commands to it",
-                        path.display()
-                    )));
+                    let msg = if self.options.headless {
+                        format!(
+                            "{} is open in a vidcut window; run without --headless to send commands to it",
+                            path.display()
+                        )
+                    } else {
+                        format!("{} is open in a vidcut window", path.display())
+                    };
+                    return Err(Error::conflict(msg));
                 }
                 Store::open(&path)?.rev()?;
             }
