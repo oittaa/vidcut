@@ -50,12 +50,12 @@ use eframe::egui;
 use eframe::egui::Rect;
 use geometry::Scale;
 use gesture::{Drag, Gesture, Preview};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
-use vidcut_commands::{ClipView, EditTool};
+use vidcut_commands::EditTool;
+pub(crate) use vidcut_commands::window_state::TimelineOptions as Options;
 use vidcut_project::lookup;
 use vidcut_project::model::{ClipId, ClipRetime, PictureTransition, Project, Speed, TrackId};
 use vidcut_settings::shortcuts::Action;
@@ -66,90 +66,6 @@ pub(crate) use geometry::RowTrack;
 pub(crate) fn track_of_clip(p: &Project, sheet_id: &SheetId, id: ClipId) -> Option<TrackId> {
     let (t, _) = p.find_clip(sheet_id, id)?;
     Some(p.tracks(sheet_id).at(t).id)
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct Options {
-    fixed_playhead: bool,
-    pub(crate) snapping: bool,
-    trim_to_audio: bool,
-    pub(crate) linked_selection: bool,
-    safe_edit: bool,
-    names: bool,
-    durations: bool,
-    status: bool,
-    speed_keyframes: bool,
-    pub(crate) clip_view: ClipView,
-    pub(crate) waveforms: bool,
-    subtitle_tracks: bool,
-    stacked_timelines: bool,
-    fixed_at: f32,
-    pub(crate) non_rectified: bool,
-    pub(crate) full_waveforms: bool,
-    pub(crate) waveform_borders: bool,
-    pub(crate) waveform_style: vidcut_commands::WaveformStyle,
-    waveform_zoom: f32,
-    ppf: f64,
-    boring: bool,
-    boring_secs: f64,
-    jump_frames: i64,
-    dynamic_mode: tools::DynamicMode,
-    pub(crate) minimize_subtitles: bool,
-    extend_beyond: bool,
-    pub(crate) exclusive_solo: bool,
-    pub(crate) multiview: bool,
-    pub(crate) layers: bool,
-    pub(crate) layered: bool,
-    pub(crate) preview_marks: bool,
-    pub(crate) selection_follows_playhead: bool,
-    flag_color: String,
-    hidden_flags: Vec<String>,
-    pub(crate) scrollbar_mode: vidcut_commands::ScrollbarMode,
-    pub(crate) offline_compare: vidcut_commands::OfflineCompare,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            fixed_playhead: true,
-            snapping: true,
-            trim_to_audio: false,
-            linked_selection: true,
-            safe_edit: false,
-            names: true,
-            durations: true,
-            status: true,
-            speed_keyframes: true,
-            clip_view: ClipView::Filmstrip,
-            waveforms: true,
-            subtitle_tracks: true,
-            stacked_timelines: false,
-            fixed_at: 0.5,
-            non_rectified: true,
-            full_waveforms: true,
-            waveform_borders: false,
-            waveform_style: vidcut_commands::WaveformStyle::Spectral,
-            waveform_zoom: 1.0,
-            ppf: 4.0,
-            boring: false,
-            boring_secs: 30.0,
-            jump_frames: 10,
-            dynamic_mode: tools::DynamicMode::Slip,
-            minimize_subtitles: false,
-            extend_beyond: false,
-            exclusive_solo: false,
-            multiview: true,
-            layers: false,
-            layered: false,
-            preview_marks: true,
-            selection_follows_playhead: false,
-            flag_color: lookup::MARKER_COLORS[0].to_string(),
-            hidden_flags: Vec::new(),
-            scrollbar_mode: vidcut_commands::ScrollbarMode::Standard,
-            offline_compare: vidcut_commands::OfflineCompare::Off,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -452,7 +368,7 @@ impl TimelineView {
 
     pub(crate) fn flush_zoom(&mut self) {
         if self.zoomed.take().is_some() {
-            self.options.save();
+            save_options(&self.options);
         }
     }
 
@@ -616,25 +532,23 @@ fn options_path() -> std::path::PathBuf {
     vidcut_system::dirs::config().join("timeline.json")
 }
 
-impl Options {
-    fn shown_flags(&self) -> u16 {
-        (lookup::MARKER_COLORS.iter().enumerate())
-            .filter(|(_, c)| !self.hidden_flags.iter().any(|h| h == *c))
-            .fold(0, |shown, (i, _)| shown | 1 << i)
-    }
+fn shown_flags(options: &Options) -> u16 {
+    (lookup::MARKER_COLORS.iter().enumerate())
+        .filter(|(_, c)| !options.hidden_flags.iter().any(|h| h == *c))
+        .fold(0, |shown, (i, _)| shown | 1 << i)
+}
 
-    pub(crate) fn load() -> Self {
-        std::fs::read_to_string(options_path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
-    }
+pub(crate) fn load_options() -> Options {
+    std::fs::read_to_string(options_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
 
-    pub(super) fn save(&self) {
-        if let Some(dir) = options_path().parent()
-            && std::fs::create_dir_all(dir).is_ok()
-        {
-            let _ = vidcut_system::temp::write(&options_path(), json!(self).to_string().as_bytes());
-        }
+pub(super) fn save_options(options: &Options) {
+    if let Some(dir) = options_path().parent()
+        && std::fs::create_dir_all(dir).is_ok()
+    {
+        let _ = vidcut_system::temp::write(&options_path(), json!(options).to_string().as_bytes());
     }
 }

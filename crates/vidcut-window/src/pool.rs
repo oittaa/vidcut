@@ -21,7 +21,6 @@ use eframe::egui::{
     self, Color32, CornerRadius, Pos2, Rangef, Rect, RichText, Sense, Stroke, UiBuilder, Vec2,
     pos2, vec2,
 };
-use serde_json::json;
 use vidcut_commands::{
     EditCommand, EditDissolve, EditOverwrite, EditRemoveTransition, Envelope, MediaCommand,
     MediaSet, OneOrMany, Page, PoolMode, PoolSet, PoolSort, ProjectCommand, ProjectSet, Request,
@@ -459,9 +458,9 @@ fn strip_path() -> std::path::PathBuf {
 fn strip_kept() -> bool {
     std::fs::read_to_string(strip_path())
         .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v["metadata"].as_bool())
-        .unwrap_or(true)
+        .and_then(|t| serde_json::from_str::<vidcut_settings::window::PoolOptions>(&t).ok())
+        .unwrap_or_default()
+        .metadata
 }
 
 fn header_sort(column: usize, sort: PoolSort, descending: bool) -> Option<(PoolSort, bool)> {
@@ -3380,8 +3379,11 @@ impl crate::pool::PoolUi {
         if let Some(dir) = strip_path().parent()
             && std::fs::create_dir_all(dir).is_ok()
         {
-            let text = json!({ "metadata": on }).to_string();
-            let _ = vidcut_system::temp::write(&strip_path(), text.as_bytes());
+            if let Ok(text) =
+                serde_json::to_string(&vidcut_settings::window::PoolOptions { metadata: on })
+            {
+                let _ = vidcut_system::temp::write(&strip_path(), text.as_bytes());
+            }
         }
     }
 
@@ -3408,6 +3410,7 @@ impl crate::pool::PoolUi {
 mod tests {
 
     use super::*;
+    use serde_json::json;
     use vidcut_project::model::{NextIds, Settings};
 
     fn media(id: MediaId, name: &str, bin: &str) -> Media {

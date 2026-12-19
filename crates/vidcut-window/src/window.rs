@@ -3,22 +3,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
-use serde::{Deserialize, Serialize};
+use vidcut_settings::window::WindowPlacement as Kept;
 
 pub(super) const SETTLE: Duration = Duration::from_millis(500);
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(super) struct Kept {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    size: Option<[f32; 2]>,
-    maximized: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    windows: Option<[i32; 4]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    macos: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    position: Option<[f32; 2]>,
-}
 
 fn path(file: &str) -> PathBuf {
     vidcut_system::dirs::state().join(file)

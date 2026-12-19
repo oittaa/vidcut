@@ -7,6 +7,7 @@ pub mod preferences;
 pub mod presets;
 pub mod shortcuts;
 pub mod themes;
+pub mod window;
 
 #[cfg(test)]
 mod tests;

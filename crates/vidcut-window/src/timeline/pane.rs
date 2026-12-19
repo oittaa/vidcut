@@ -76,7 +76,7 @@ impl Workspace {
             volume: self.volume_shown(),
             elastic: self.desk.page == Page::Audio,
             flags: match self.desk.page {
-                Page::Edit => o.shown_flags(),
+                Page::Edit => super::shown_flags(o),
                 _ => 0,
             },
         }

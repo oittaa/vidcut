@@ -454,7 +454,7 @@ impl TimelineView {
         let before = self.options.clone();
         change(&mut self.options);
         if self.options != before {
-            self.options.save();
+            super::save_options(&self.options);
         }
     }
 
@@ -761,7 +761,7 @@ impl crate::timeline::TimelineView {
         let o = &mut self.options;
         let changed = ui.checkbox(value(o), label).changed();
         if changed {
-            o.save();
+            super::save_options(o);
             ui.close();
         }
         changed

@@ -1,34 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Media,
-    Projects,
-    Exports,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Saved {
-    #[serde(default)]
-    media: Option<PathBuf>,
-    #[serde(default)]
-    projects: Option<PathBuf>,
-    #[serde(default)]
-    exports: Option<PathBuf>,
-}
-
-impl Saved {
-    fn slot(&mut self, kind: Kind) -> &mut Option<PathBuf> {
-        match kind {
-            Kind::Media => &mut self.media,
-            Kind::Projects => &mut self.projects,
-            Kind::Exports => &mut self.exports,
-        }
-    }
-}
+pub(crate) use vidcut_settings::window::{FolderKind as Kind, SavedFolders as Saved};
 
 #[derive(Clone, Default)]
 pub(crate) struct Folders(Arc<Mutex<Saved>>);

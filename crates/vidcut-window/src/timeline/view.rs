@@ -186,7 +186,7 @@ impl Workspace {
             self.viewer.set_background(bg);
         }
         if self.timeline.options != before {
-            self.timeline.options.save();
+            super::save_options(&self.timeline.options);
         }
     }
 
@@ -259,7 +259,7 @@ impl Workspace {
             }
         });
         if *o != before {
-            o.save();
+            super::save_options(o);
         }
         ui.separator();
         ui.menu_button("Offline Reference", |ui| self.offline_ref_menu(ui));
@@ -438,7 +438,7 @@ impl Workspace {
         }
         if resp.drag_stopped() || !primary {
             self.timeline.placing_playhead = false;
-            self.timeline.options.save();
+            super::save_options(&self.timeline.options);
         }
         true
     }
@@ -548,7 +548,7 @@ impl crate::timeline::TimelineView {
         for (name, to) in items {
             if ui.button(name).clicked() {
                 o.waveform_zoom = to;
-                o.save();
+                super::save_options(o);
                 ui.close();
             }
         }

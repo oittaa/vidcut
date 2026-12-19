@@ -4,7 +4,6 @@ use vidcut_commands::GuiPanel;
 use vidcut_project::model::SheetId;
 
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
-use serde::{Deserialize, Serialize};
 use vidcut_base::lru::Lru;
 use vidcut_commands::{
     BusSet, Page, ProjectCommand, Request, SendSet, SoundCommand, StripRef, TimelineCommand,
@@ -17,6 +16,7 @@ use vidcut_project::model::{
     Strip as MixerStrip, StripStage, TrackFormat, TrackId, TrackOrVca, TrackView, Vca, VcaId,
     VcaLevel,
 };
+use vidcut_settings::window::MixerOptions;
 
 use super::bus_sends::{SendOwner, can_add_send_target, send_add_commands, send_menu_bus_rows};
 use super::vca_assign::can_assign_vca_strip;
@@ -29,36 +29,23 @@ use vidcut_project::lookup::buses::send_count;
 
 const HOLDS_KEPT: usize = 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct MixerOptions {
-    pub(super) vca: bool,
-}
-
-impl Default for MixerOptions {
-    fn default() -> Self {
-        Self { vca: true }
-    }
-}
-
 fn mixer_options_path() -> std::path::PathBuf {
     vidcut_system::dirs::config().join("mixer.json")
 }
 
-impl MixerOptions {
-    pub(super) fn load() -> Self {
-        std::fs::read_to_string(mixer_options_path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
-    }
+pub(super) fn load_mixer_options() -> MixerOptions {
+    std::fs::read_to_string(mixer_options_path())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
 
-    pub(super) fn save(&self) {
-        if let Some(dir) = mixer_options_path().parent()
-            && std::fs::create_dir_all(dir).is_ok()
-            && let Ok(bytes) = serde_json::to_vec(self)
-        {
-            let _ = vidcut_system::temp::write(&mixer_options_path(), &bytes);
-        }
+pub(super) fn save_mixer_options(options: &MixerOptions) {
+    if let Some(dir) = mixer_options_path().parent()
+        && std::fs::create_dir_all(dir).is_ok()
+        && let Ok(bytes) = serde_json::to_vec(options)
+    {
+        let _ = vidcut_system::temp::write(&mixer_options_path(), &bytes);
     }
 }
 
@@ -92,7 +79,7 @@ pub(super) struct Mixer {
 impl Mixer {
     pub(super) fn load() -> Self {
         Self {
-            options: MixerOptions::load(),
+            options: load_mixer_options(),
             ..Self::default()
         }
     }
@@ -676,7 +663,7 @@ impl Workspace {
                     .checkbox(&mut self.sound.mixer.options.vca, "VCA")
                     .changed()
                 {
-                    self.sound.mixer.options.save();
+                    super::mixer::save_mixer_options(&self.sound.mixer.options);
                     ui.close();
                 }
                 let can_bus = p.compound_path.is_empty();

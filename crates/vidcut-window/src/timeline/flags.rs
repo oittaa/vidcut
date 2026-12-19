@@ -85,7 +85,7 @@ impl Workspace {
                         .clicked()
                     {
                         self.timeline.options.flag_color = c.to_string();
-                        self.timeline.options.save();
+                        super::save_options(&self.timeline.options);
                         ui.close();
                     }
                 }
@@ -187,7 +187,7 @@ impl crate::timeline::TimelineView {
             }
         }
         if o.hidden_flags != before {
-            o.save();
+            super::save_options(o);
         }
     }
 }
