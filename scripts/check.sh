@@ -793,6 +793,28 @@ if [[ -n "$undo_serde_json" ]]; then
   exit 1
 fi
 
+step "no serde_json in vidcut-storage"
+storage_serde_json=$(
+  grep -E '^crates/vidcut-storage/(Cargo\.toml|src/.*\.rs)$' "$tmp_check/all_files" \
+    | LC_ALL=C xargs awk '/serde_json|json!/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }'
+)
+if [[ -n "$storage_serde_json" ]]; then
+  echo "vidcut-storage must not use serde_json or json!:" >&2
+  printf '%s\n' "$storage_serde_json" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "no data TEXT columns in storage tables"
+storage_data_text=$(
+  grep -E '^crates/vidcut-storage/src/.*\.rs$' "$tmp_check/rs_files" \
+    | LC_ALL=C xargs awk 'tolower($0) ~ /data[ \t]+text/ { printf "%s:%d: %s\n", FILENAME, FNR, $0 }'
+)
+if [[ -n "$storage_data_text" ]]; then
+  echo "storage tables must not use data TEXT columns:" >&2
+  printf '%s\n' "$storage_data_text" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "window commands name existing tracks by id"
 track_names=$(
   grep -E '^crates/vidcut-window/src/.*\.rs$' "$tmp_check/rs_files" \

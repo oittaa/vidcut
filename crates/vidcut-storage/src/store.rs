@@ -7,7 +7,6 @@ use std::time::Duration;
 use rusqlite::{Connection, OpenFlags, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::history::{self, HistoryDb, compress_bytes, decompress_bytes};
 use vidcut_base::error::{Error, Result};
@@ -16,21 +15,22 @@ use vidcut_commands::history::{
     Added, HistoryMeta, HistoryStore, Moved, ProjectChange, WriteSlice,
 };
 use vidcut_commands::project_diff::ProjectDiff;
-#[cfg(test)]
-use vidcut_project::model::MediaId;
 use vidcut_project::model::{
-    Album, Bus, BusId, BusOrTrack, Canvas, Clip, ClipFilter, ClipId, ColorGroup, Compound, Cue,
-    Draft, Duck, Grade, Kept, KeptCompound, Marker, Marks, Media, MediaPool, Memory, NextIds,
-    OpenCompound, PathSample, Project, RenderJob, RenderRange, Settings, SharedNode, Sheet,
-    Speakers, Still, SubtitleStyle, SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup,
+    Album, AlphaMode, Bus, BusId, BusOrTrack, Canvas, ChosenWords, Clip, ClipAudio, ClipCache,
+    ClipFilter, ClipId, ClipRetime, ClipSource, ColorGroup, ColorGroupId, ColorSpace, Compound,
+    Copied, Cue, CueWord, Draft, Duck, Effects, FontFile, Grade, GradeVersion, GradeVersions,
+    ImageSequence, Kept, KeptCompound, Marker, Marks, Matte, Media, MediaId, MediaInfo, MediaPool,
+    MediaUpscale, Memory, NextIds, OpenCompound, PathSample, Picture, Place, Project, Proxy,
+    RenderJob, RenderRange, Settings, SharedNode, Sheet, Speakers, Speed, Still, Subclip,
+    SubtitleFile, SubtitleStyle, SubtitleTrack, SubtitleTrackId, Subtitles, SyncGroup, Takes,
     TapeMarks, Timed, Timeline, TimelineId, Tool, Track, TrackDynamics, TrackId, TrackKind,
     TrackView, Tracks, Transition, VcaId, VoiceIsolation,
 };
-use vidcut_project::shared::SharedVec;
+use vidcut_project::shared::{Shared, SharedVec};
 use vidcut_system::dirs::windows_absolute;
 
 const APP_ID: i32 = 0x5643_5554;
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 const BLOB_MIN_SAMPLES: usize = 16;
 const BLOB_HASHES_KEPT: usize = 512;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -45,12 +45,12 @@ type BlobHashCache = Mutex<Lru<usize, (BlobWeak, String), BLOB_HASHES_KEPT>>;
 const SCHEMA: &str = "\
 PRAGMA page_size = 4096;
 PRAGMA application_id = 1447253332;
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     rev INTEGER NOT NULL,
     edited INTEGER,
-    data TEXT NOT NULL
+    body BLOB NOT NULL
 );
 CREATE TABLE media (
     id INTEGER PRIMARY KEY,
@@ -58,21 +58,31 @@ CREATE TABLE media (
     path TEXT NOT NULL,
     name TEXT NOT NULL,
     bin TEXT NOT NULL,
-    data TEXT NOT NULL
+    size INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    body BLOB NOT NULL
 );
 CREATE TABLE timelines (
     id INTEGER PRIMARY KEY,
     ord INTEGER NOT NULL,
     name TEXT NOT NULL,
     bin TEXT NOT NULL,
-    data TEXT NOT NULL
+    fps_num INTEGER NOT NULL,
+    fps_den INTEGER NOT NULL,
+    drop_frame INTEGER NOT NULL,
+    start_tc INTEGER NOT NULL,
+    body BLOB NOT NULL
 );
 CREATE TABLE tracks (
     owner INTEGER NOT NULL,
     id INTEGER NOT NULL,
     ord INTEGER NOT NULL,
-    kind TEXT NOT NULL,
-    data TEXT NOT NULL,
+    kind INTEGER NOT NULL,
+    name TEXT,
+    locked INTEGER NOT NULL,
+    muted INTEGER NOT NULL,
+    solo INTEGER NOT NULL,
+    body BLOB NOT NULL,
     PRIMARY KEY (owner, id)
 );
 CREATE TABLE clips (
@@ -82,15 +92,24 @@ CREATE TABLE clips (
     layer INTEGER NOT NULL,
     start INTEGER NOT NULL,
     duration INTEGER NOT NULL,
+    source_in INTEGER NOT NULL,
+    video INTEGER NOT NULL,
+    enabled INTEGER NOT NULL,
+    rendered INTEGER NOT NULL,
     media_id INTEGER,
-    data TEXT NOT NULL,
+    body BLOB NOT NULL,
     PRIMARY KEY (owner, id)
 );
 CREATE TABLE subtitles (
     tl_id INTEGER NOT NULL,
     id INTEGER NOT NULL,
     ord INTEGER NOT NULL,
-    data TEXT NOT NULL,
+    name TEXT,
+    language TEXT,
+    shown INTEGER NOT NULL,
+    destination INTEGER NOT NULL,
+    locked INTEGER NOT NULL,
+    style BLOB NOT NULL,
     PRIMARY KEY (tl_id, id)
 );
 CREATE TABLE cues (
@@ -100,14 +119,24 @@ CREATE TABLE cues (
     ord INTEGER NOT NULL,
     start INTEGER NOT NULL,
     duration INTEGER NOT NULL,
-    data TEXT NOT NULL,
+    text TEXT NOT NULL,
+    body BLOB NOT NULL,
     PRIMARY KEY (tl_id, sub_id, id)
 );
 CREATE TABLE compounds (
     id INTEGER PRIMARY KEY,
     ord INTEGER NOT NULL,
     name TEXT NOT NULL,
-    data TEXT NOT NULL
+    bin TEXT NOT NULL,
+    removed INTEGER NOT NULL,
+    sequence_id TEXT NOT NULL,
+    fps_num INTEGER NOT NULL,
+    fps_den INTEGER NOT NULL,
+    drop_frame INTEGER NOT NULL,
+    start_tc INTEGER NOT NULL,
+    frames INTEGER NOT NULL,
+    multicam INTEGER NOT NULL,
+    body BLOB NOT NULL
 );
 CREATE TABLE blobs (
     hash TEXT PRIMARY KEY,
@@ -115,7 +144,7 @@ CREATE TABLE blobs (
 );
 CREATE TABLE registers (
     slot INTEGER PRIMARY KEY CHECK (slot BETWEEN 1 AND 5),
-    data TEXT NOT NULL
+    body BLOB NOT NULL
 );
 CREATE TABLE history_meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -281,13 +310,110 @@ impl<'a> MetaRow<'a> {
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
+struct MediaRow<'a> {
+    info: Cow<'a, MediaInfo>,
+    marks: Cow<'a, Marks>,
+    sequence: Cow<'a, Option<ImageSequence>>,
+    still_secs: Option<f64>,
+    proxy: Cow<'a, Option<Proxy>>,
+    color: Cow<'a, Option<String>>,
+    flags: Cow<'a, [String]>,
+    camera: Cow<'a, Option<String>>,
+    reel: Cow<'a, Option<String>>,
+    created: Cow<'a, Option<String>>,
+    scene: Cow<'a, Option<String>>,
+    shot: Cow<'a, Option<String>>,
+    take: Cow<'a, Option<String>>,
+    comment: Cow<'a, Option<String>>,
+    fingerprint: Cow<'a, Option<String>>,
+    color_space: ColorSpace,
+    input_lut: Cow<'a, Option<PathBuf>>,
+    alpha_mode: AlphaMode,
+    upscale: MediaUpscale,
+    left_out: Cow<'a, [(i64, i64)]>,
+    words: Cow<'a, [ChosenWords]>,
+    subtitles: Cow<'a, Option<SubtitleFile>>,
+    font: Cow<'a, Option<FontFile>>,
+    subclip: Option<Subclip>,
+    markers: Cow<'a, [Marker]>,
+    removed: bool,
+    matte: Cow<'a, Option<Matte>>,
+    remote_versions: Cow<'a, [Copied<GradeVersion>]>,
+}
+
+impl<'a> MediaRow<'a> {
+    fn of(m: &'a Media) -> Self {
+        let Media {
+            id: _,
+            path: _,
+            name: _,
+            size: _,
+            mtime_ns: _,
+            info,
+            marks,
+            bin: _,
+            sequence,
+            still_secs,
+            proxy,
+            color,
+            flags,
+            camera,
+            reel,
+            created,
+            scene,
+            shot,
+            take,
+            comment,
+            fingerprint,
+            color_space,
+            input_lut,
+            alpha_mode,
+            upscale,
+            left_out,
+            words,
+            subtitles,
+            font,
+            subclip,
+            markers,
+            removed,
+            matte,
+            remote_versions,
+        } = m;
+        Self {
+            info: Cow::Borrowed(info),
+            marks: Cow::Borrowed(marks),
+            sequence: Cow::Borrowed(sequence),
+            still_secs: *still_secs,
+            proxy: Cow::Borrowed(proxy),
+            color: Cow::Borrowed(color),
+            flags: Cow::Borrowed(flags.as_slice()),
+            camera: Cow::Borrowed(camera),
+            reel: Cow::Borrowed(reel),
+            created: Cow::Borrowed(created),
+            scene: Cow::Borrowed(scene),
+            shot: Cow::Borrowed(shot),
+            take: Cow::Borrowed(take),
+            comment: Cow::Borrowed(comment),
+            fingerprint: Cow::Borrowed(fingerprint),
+            color_space: *color_space,
+            input_lut: Cow::Borrowed(input_lut),
+            alpha_mode: *alpha_mode,
+            upscale: *upscale,
+            left_out: Cow::Borrowed(left_out.as_slice()),
+            words: Cow::Borrowed(words.as_slice()),
+            subtitles: Cow::Borrowed(subtitles),
+            font: Cow::Borrowed(font),
+            subclip: *subclip,
+            markers: Cow::Borrowed(markers.as_slice()),
+            removed: *removed,
+            matte: Cow::Borrowed(matte),
+            remote_versions: Cow::Borrowed(remote_versions.as_slice()),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
 struct TimelineRow<'a> {
-    id: TimelineId,
-    name: Cow<'a, str>,
-    bin: Cow<'a, str>,
-    fps: vidcut_project::time::Rational,
-    drop_frame: bool,
-    start_tc: i64,
     own: Option<Canvas>,
     grade: Cow<'a, Option<Grade>>,
     render: RenderRange,
@@ -305,9 +431,9 @@ struct TimelineRow<'a> {
 impl<'a> TimelineRow<'a> {
     fn of(t: &'a Timeline) -> Self {
         let Timeline {
-            id,
-            name,
-            bin,
+            id: _,
+            name: _,
+            bin: _,
             own,
             grade,
             render,
@@ -320,9 +446,9 @@ impl<'a> TimelineRow<'a> {
             offline_ref,
             sheet:
                 Sheet {
-                    fps,
-                    drop_frame,
-                    start_tc,
+                    fps: _,
+                    drop_frame: _,
+                    start_tc: _,
                     tracks: _,
                     marks,
                     markers,
@@ -330,12 +456,6 @@ impl<'a> TimelineRow<'a> {
             subtitles: _,
         } = t;
         Self {
-            id: *id,
-            name: Cow::Borrowed(name.as_str()),
-            bin: Cow::Borrowed(bin.as_str()),
-            fps: *fps,
-            drop_frame: *drop_frame,
-            start_tc: *start_tc,
             own: *own,
             grade: Cow::Borrowed(grade),
             render: *render,
@@ -354,22 +474,11 @@ impl<'a> TimelineRow<'a> {
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct CompoundRow<'a> {
-    id: TimelineId,
-    name: Cow<'a, str>,
-    bin: Cow<'a, str>,
-    removed: bool,
-    sequence_id: Cow<'a, str>,
-    fps: vidcut_project::time::Rational,
-    drop_frame: bool,
-    start_tc: i64,
-    frames: i64,
     marks: Cow<'a, Marks>,
     markers: Cow<'a, [Marker]>,
     kept_otio: Cow<'a, Option<Kept>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kept: Cow<'a, Option<KeptCompound>>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    multicam: bool,
     #[serde(
         default,
         skip_serializing_if = "vidcut_project::model::MulticamAudio::is_source"
@@ -380,41 +489,31 @@ struct CompoundRow<'a> {
 impl<'a> CompoundRow<'a> {
     fn of(k: &'a Compound) -> Self {
         let Compound {
-            id,
-            name,
-            bin,
-            removed,
-            sequence_id,
-            frames,
+            id: _,
+            name: _,
+            bin: _,
+            removed: _,
+            sequence_id: _,
+            frames: _,
             sheet:
                 Sheet {
-                    fps,
-                    drop_frame,
-                    start_tc,
+                    fps: _,
+                    drop_frame: _,
+                    start_tc: _,
                     tracks: _,
                     marks,
                     markers,
                 },
             kept_otio,
             kept,
-            multicam,
+            multicam: _,
             multicam_audio,
         } = k;
         Self {
-            id: *id,
-            name: Cow::Borrowed(name.as_str()),
-            bin: Cow::Borrowed(bin.as_str()),
-            removed: *removed,
-            sequence_id: Cow::Borrowed(sequence_id.as_str()),
-            fps: *fps,
-            drop_frame: *drop_frame,
-            start_tc: *start_tc,
-            frames: *frames,
             marks: Cow::Borrowed(marks),
             markers: Cow::Borrowed(markers.as_slice()),
             kept_otio: Cow::Borrowed(kept_otio),
             kept: Cow::Borrowed(kept),
-            multicam: *multicam,
             multicam_audio: *multicam_audio,
         }
     }
@@ -422,10 +521,6 @@ impl<'a> CompoundRow<'a> {
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct TrackRow<'a> {
-    kind: TrackKind,
-    locked: bool,
-    muted: bool,
-    solo: bool,
     solo_safe: bool,
     volume_db: f64,
     voice_isolation: Option<VoiceIsolation>,
@@ -447,7 +542,6 @@ struct TrackRow<'a> {
     vca: Option<VcaId>,
     automation: Cow<'a, vidcut_project::automation::Automation>,
     automation_armed: bool,
-    name: Cow<'a, Option<String>>,
     sync_lock: bool,
     auto_select: bool,
     color: Cow<'a, Option<String>>,
@@ -462,12 +556,12 @@ impl<'a> TrackRow<'a> {
     fn of(track: TrackView<'a>) -> Self {
         let Track {
             id: _,
-            kind,
+            kind: _,
             clips: _,
             layers: _,
-            locked,
-            muted,
-            solo,
+            locked: _,
+            muted: _,
+            solo: _,
             solo_safe,
             volume_db,
             voice_isolation,
@@ -489,7 +583,7 @@ impl<'a> TrackRow<'a> {
             vca,
             automation,
             automation_armed,
-            name,
+            name: _,
             sync_lock,
             auto_select,
             color,
@@ -500,10 +594,6 @@ impl<'a> TrackRow<'a> {
             adc,
         } = track.head;
         Self {
-            kind: *kind,
-            locked: *locked,
-            muted: *muted,
-            solo: *solo,
             solo_safe: *solo_safe,
             volume_db: *volume_db,
             voice_isolation: *voice_isolation,
@@ -525,7 +615,6 @@ impl<'a> TrackRow<'a> {
             vca: *vca,
             automation: Cow::Borrowed(automation),
             automation_armed: *automation_armed,
-            name: Cow::Borrowed(name),
             sync_lock: *sync_lock,
             auto_select: *auto_select,
             color: Cow::Borrowed(color),
@@ -539,34 +628,136 @@ impl<'a> TrackRow<'a> {
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
-struct SubtitleTrackRow<'a> {
+struct ClipRow<'a> {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<Cow<'a, ClipSource>>,
+    phase: f64,
+    audio: Cow<'a, Option<ClipAudio>>,
     name: Cow<'a, Option<String>>,
-    language: Cow<'a, Option<String>>,
-    shown: bool,
-    destination: bool,
-    locked: bool,
-    style: Cow<'a, SubtitleStyle>,
+    effects: Cow<'a, Option<Effects>>,
+    picture: Cow<'a, Option<Shared<Picture>>>,
+    speed: Cow<'a, Option<Speed>>,
+    retime: ClipRetime,
+    color: Cow<'a, Option<String>>,
+    render_cache: ClipCache,
+    link: Option<u32>,
+    linked_at: Option<i64>,
+    color_group: Option<ColorGroupId>,
+    versions: Cow<'a, Option<GradeVersions>>,
+    takes: Cow<'a, Option<Takes>>,
+    camera_raw: Cow<'a, Option<vidcut_project::camera_raw::ClipCameraRaw>>,
+    grade_modified: Option<u64>,
+    sound_channels: Cow<'a, [u32]>,
+    markers: Cow<'a, [Marker]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stab_blob: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sample_blobs: Vec<(usize, usize, String)>,
 }
 
-impl<'a> SubtitleTrackRow<'a> {
-    fn of(s: &'a SubtitleTrack) -> Self {
-        let SubtitleTrack {
+impl<'a> ClipRow<'a> {
+    fn of(
+        clip: &'a Clip,
+        picture: Cow<'a, Option<Shared<Picture>>>,
+        stab_blob: Option<String>,
+        sample_blobs: Vec<(usize, usize, String)>,
+    ) -> Self {
+        let Clip {
             id: _,
+            source,
+            duration: _,
+            source_in: _,
+            phase,
+            video: _,
+            audio,
+            enabled: _,
             name,
-            language,
-            shown,
-            destination,
-            locked,
-            style,
-            cues: _,
-        } = s;
+            effects,
+            picture: _,
+            speed,
+            retime,
+            color,
+            render_cache,
+            link,
+            linked_at,
+            color_group,
+            versions,
+            takes,
+            camera_raw,
+            rendered: _,
+            grade_modified,
+            sound_channels,
+            markers,
+        } = clip;
+        let source = match source {
+            ClipSource::Media(_) => None,
+            other => Some(Cow::Borrowed(other)),
+        };
         Self {
+            source,
+            phase: *phase,
+            audio: Cow::Borrowed(audio),
             name: Cow::Borrowed(name),
-            language: Cow::Borrowed(language),
-            shown: *shown,
-            destination: *destination,
-            locked: *locked,
+            effects: Cow::Borrowed(effects),
+            picture,
+            speed: Cow::Borrowed(speed),
+            retime: *retime,
+            color: Cow::Borrowed(color),
+            render_cache: *render_cache,
+            link: *link,
+            linked_at: *linked_at,
+            color_group: *color_group,
+            versions: Cow::Borrowed(versions),
+            takes: Cow::Borrowed(takes),
+            camera_raw: Cow::Borrowed(camera_raw),
+            grade_modified: *grade_modified,
+            sound_channels: Cow::Borrowed(sound_channels.as_slice()),
+            markers: Cow::Borrowed(markers.as_slice()),
+            stab_blob,
+            sample_blobs,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ClipBlobRefs {
+    #[serde(default)]
+    stab_blob: Option<String>,
+    #[serde(default)]
+    sample_blobs: Vec<(usize, usize, String)>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq)]
+struct CueRow<'a> {
+    place: Place,
+    words: Cow<'a, [CueWord]>,
+    speaker: Cow<'a, Option<String>>,
+    color: Cow<'a, Option<String>>,
+    style: Cow<'a, Option<SubtitleStyle>>,
+    picture: Cow<'a, Option<Shared<Picture>>>,
+}
+
+impl<'a> CueRow<'a> {
+    fn of(c: &'a Cue) -> Self {
+        let Cue {
+            id: _,
+            start: _,
+            duration: _,
+            text: _,
+            place,
+            words,
+            speaker,
+            color,
+            style,
+            picture,
+        } = c;
+        Self {
+            place: *place,
+            words: Cow::Borrowed(words.as_slice()),
+            speaker: Cow::Borrowed(speaker),
+            color: Cow::Borrowed(color),
             style: Cow::Borrowed(style),
+            picture: Cow::Borrowed(picture),
         }
     }
 }
@@ -659,8 +850,13 @@ pub(crate) fn sqlite_err(path: &Path, e: rusqlite::Error) -> Error {
     Error::internal(format!("{}: {e}", path.display()))
 }
 
-fn json_err(e: serde_json::Error) -> Error {
-    Error::internal(e.to_string())
+fn mp_enc<T: Serialize + ?Sized>(v: &T) -> Result<Vec<u8>> {
+    rmp_serde::to_vec_named(v).map_err(|e| Error::internal(e.to_string()))
+}
+
+fn mp_dec<T: DeserializeOwned>(path: &Path, bytes: &[u8]) -> Result<T> {
+    rmp_serde::from_slice(bytes)
+        .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))
 }
 
 fn io(path: &Path, e: std::io::Error) -> Error {
@@ -972,17 +1168,20 @@ impl Store {
             read_tx(conn, &self.path, |tx| {
                 let mut slots = vidcut_commands::registers::empty_slots();
                 let mut stmt = tx
-                    .prepare_cached("SELECT slot, data FROM registers ORDER BY slot ASC")
+                    .prepare_cached("SELECT slot, body FROM registers ORDER BY slot ASC")
                     .map_err(|e| sqlite_err(&self.path, e))?;
                 let rows = stmt
-                    .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+                    .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))
                     .map_err(|e| sqlite_err(&self.path, e))?;
                 for row in rows {
-                    let (slot, data) = row.map_err(|e| sqlite_err(&self.path, e))?;
+                    let (slot, body) = row.map_err(|e| sqlite_err(&self.path, e))?;
                     if let Ok(slot_u8) = u8::try_from(slot)
                         && let Ok(idx) = vidcut_commands::registers::check_slot(slot_u8)
                     {
-                        slots[idx] = vidcut_commands::registers::Slot::parse(&data);
+                        slots[idx] = match rmp_serde::from_slice(&body) {
+                            Ok(reg) => vidcut_commands::registers::Slot::Filled(reg),
+                            Err(e) => vidcut_commands::registers::Slot::Unreadable(e.to_string()),
+                        };
                     }
                 }
                 Ok(slots)
@@ -1002,10 +1201,10 @@ impl Store {
                 .map_err(|e| sqlite_err(&self.path, e))?;
             match reg {
                 Some(r) => {
-                    let data = serde_json::to_string(r).map_err(json_err)?;
+                    let body = mp_enc(r)?;
                     tx.execute(
-                        "INSERT OR REPLACE INTO registers (slot, data) VALUES (?1, ?2)",
-                        params![i64::from(slot), data],
+                        "INSERT OR REPLACE INTO registers (slot, body) VALUES (?1, ?2)",
+                        params![i64::from(slot), body],
                     )
                     .map_err(|e| sqlite_err(&self.path, e))?;
                 }
@@ -1192,27 +1391,68 @@ fn load_project_from_conn(
     dir: &Path,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<Project> {
-    let (rev, edited, meta_json): (u64, Option<u64>, String) = conn
-        .query_row("SELECT rev, edited, data FROM meta WHERE id = 1", [], |r| {
+    let wrong =
+        |e: String| Error::invalid(format!("{} is not a vidcut project: {e}", path.display()));
+    let (rev, edited, meta_body): (u64, Option<u64>, Vec<u8>) = conn
+        .query_row("SELECT rev, edited, body FROM meta WHERE id = 1", [], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
-        .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))?;
-    let meta: MetaRow = serde_json::from_str(&meta_json)
-        .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))?;
+        .map_err(|e| wrong(e.to_string()))?;
+    let meta: MetaRow = mp_dec(path, &meta_body)?;
 
     let media = {
         let mut stmt = conn
-            .prepare_cached("SELECT data FROM media ORDER BY ord ASC")
+            .prepare_cached(
+                "SELECT id, path, name, bin, size, mtime_ns, body FROM media ORDER BY ord ASC",
+            )
             .map_err(|e| sqlite_err(path, e))?;
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(|e| sqlite_err(path, e))?;
-        let wrong =
-            |e: String| Error::invalid(format!("{} is not a vidcut project: {e}", path.display()));
+        let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         let mut out = MediaPool::default();
-        for row in rows {
-            let s = row.map_err(|e| sqlite_err(path, e))?;
-            let m: Media = serde_json::from_str(&s).map_err(|e| wrong(e.to_string()))?;
+        while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
+            let id: MediaId = from_sql_id(path, r.get(0).map_err(|e| sqlite_err(path, e))?)?;
+            let path_s: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
+            let name: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
+            let bin: String = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            let size: u64 = r.get(4).map_err(|e| sqlite_err(path, e))?;
+            let mtime_ns: i64 = r.get(5).map_err(|e| sqlite_err(path, e))?;
+            let body: Vec<u8> = r.get(6).map_err(|e| sqlite_err(path, e))?;
+            let mr: MediaRow = mp_dec(path, &body)?;
+            let m = Media {
+                id,
+                path: PathBuf::from(path_s),
+                name,
+                size,
+                mtime_ns,
+                info: mr.info.into_owned(),
+                marks: mr.marks.into_owned(),
+                bin,
+                sequence: mr.sequence.into_owned(),
+                still_secs: mr.still_secs,
+                proxy: mr.proxy.into_owned(),
+                color: mr.color.into_owned(),
+                flags: mr.flags.into_owned(),
+                camera: mr.camera.into_owned(),
+                reel: mr.reel.into_owned(),
+                created: mr.created.into_owned(),
+                scene: mr.scene.into_owned(),
+                shot: mr.shot.into_owned(),
+                take: mr.take.into_owned(),
+                comment: mr.comment.into_owned(),
+                fingerprint: mr.fingerprint.into_owned(),
+                color_space: mr.color_space,
+                input_lut: mr.input_lut.into_owned(),
+                alpha_mode: mr.alpha_mode,
+                upscale: mr.upscale,
+                left_out: mr.left_out.into_owned(),
+                words: mr.words.into_owned(),
+                subtitles: mr.subtitles.into_owned(),
+                font: mr.font.into_owned(),
+                subclip: mr.subclip,
+                markers: mr.markers.into_owned(),
+                removed: mr.removed,
+                matte: mr.matte.into_owned(),
+                remote_versions: mr.remote_versions.into_owned(),
+            };
             out.put(m).map_err(wrong)?;
         }
         out
@@ -1224,7 +1464,7 @@ fn load_project_from_conn(
     {
         let mut stmt = conn
             .prepare_cached(
-                "SELECT owner, id, track_id, layer, data, start FROM clips ORDER BY start ASC",
+                "SELECT owner, id, track_id, layer, start, duration, source_in, video, enabled, rendered, media_id, body FROM clips ORDER BY start ASC",
             )
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
@@ -1233,16 +1473,33 @@ fn load_project_from_conn(
             let id: ClipId = from_sql_id(path, r.get(1).map_err(|e| sqlite_err(path, e))?)?;
             let track_id: TrackId = from_sql_id(path, r.get(2).map_err(|e| sqlite_err(path, e))?)?;
             let layer: usize = r.get(3).map_err(|e| sqlite_err(path, e))?;
-            let raw: String = r.get(4).map_err(|e| sqlite_err(path, e))?;
+            let start: i64 = r.get(4).map_err(|e| sqlite_err(path, e))?;
+            let duration: i64 = r.get(5).map_err(|e| sqlite_err(path, e))?;
+            let source_in: i64 = r.get(6).map_err(|e| sqlite_err(path, e))?;
+            let video: bool = r.get(7).map_err(|e| sqlite_err(path, e))?;
+            let enabled: bool = r.get(8).map_err(|e| sqlite_err(path, e))?;
+            let rendered: bool = r.get(9).map_err(|e| sqlite_err(path, e))?;
+            let media_id_raw: Option<u64> = r.get(10).map_err(|e| sqlite_err(path, e))?;
+            let media_id: Option<MediaId> =
+                media_id_raw.map(|n| from_sql_id(path, n)).transpose()?;
+            let body: Vec<u8> = r.get(11).map_err(|e| sqlite_err(path, e))?;
             let clip = decode_clip(
                 conn,
                 path,
-                (id, &raw),
+                ClipCols {
+                    id,
+                    duration,
+                    source_in,
+                    video,
+                    enabled,
+                    rendered,
+                    media_id,
+                },
+                &body,
                 &mut frame_cache,
                 &mut sample_cache,
                 blob_hashes,
             )?;
-            let start = r.get(5).map_err(|e| sqlite_err(path, e))?;
             clips_by
                 .entry((owner, track_id, layer))
                 .or_default()
@@ -1253,16 +1510,25 @@ fn load_project_from_conn(
     let mut tracks_by: HashMap<TimelineId, Tracks> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare_cached("SELECT owner, id, data FROM tracks ORDER BY ord ASC")
+            .prepare_cached(
+                "SELECT owner, id, kind, name, locked, muted, solo, body FROM tracks ORDER BY ord ASC",
+            )
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
             let owner: TimelineId = from_sql_id(path, r.get(0).map_err(|e| sqlite_err(path, e))?)?;
             let id: TrackId = from_sql_id(path, r.get(1).map_err(|e| sqlite_err(path, e))?)?;
-            let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
-            let tr: TrackRow = serde_json::from_str(&raw).map_err(|e| {
-                Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
-            })?;
+            let kind = match r.get::<_, i64>(2).map_err(|e| sqlite_err(path, e))? {
+                0 => TrackKind::Video,
+                1 => TrackKind::Audio,
+                k => return Err(wrong(format!("invalid track kind {k}"))),
+            };
+            let name: Option<String> = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            let locked: bool = r.get(4).map_err(|e| sqlite_err(path, e))?;
+            let muted: bool = r.get(5).map_err(|e| sqlite_err(path, e))?;
+            let solo: bool = r.get(6).map_err(|e| sqlite_err(path, e))?;
+            let body: Vec<u8> = r.get(7).map_err(|e| sqlite_err(path, e))?;
+            let tr: TrackRow = mp_dec(path, &body)?;
             let clips = clips_by.remove(&(owner, id, 0)).unwrap_or_default();
             let mut layers = Vec::new();
             while let Some(l) = clips_by.remove(&(owner, id, layers.len() + 1)) {
@@ -1270,12 +1536,12 @@ fn load_project_from_conn(
             }
             tracks_by.entry(owner).or_default().push(Track {
                 id,
-                kind: tr.kind,
+                kind,
                 clips: clips.into(),
                 layers,
-                locked: tr.locked,
-                muted: tr.muted,
-                solo: tr.solo,
+                locked,
+                muted,
+                solo,
                 solo_safe: tr.solo_safe,
                 volume_db: tr.volume_db,
                 voice_isolation: tr.voice_isolation,
@@ -1297,7 +1563,7 @@ fn load_project_from_conn(
                 vca: tr.vca,
                 automation: tr.automation.into_owned(),
                 automation_armed: tr.automation_armed,
-                name: tr.name.into_owned(),
+                name,
                 sync_lock: tr.sync_lock,
                 auto_select: tr.auto_select,
                 color: tr.color.into_owned(),
@@ -1313,44 +1579,64 @@ fn load_project_from_conn(
     let mut cues_by: HashMap<(TimelineId, SubtitleTrackId), Vec<Cue>> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare_cached("SELECT tl_id, sub_id, data FROM cues ORDER BY ord ASC")
+            .prepare_cached(
+                "SELECT tl_id, sub_id, id, start, duration, text, body FROM cues ORDER BY ord ASC",
+            )
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
             let tl_id: TimelineId = from_sql_id(path, r.get(0).map_err(|e| sqlite_err(path, e))?)?;
             let sub_id: SubtitleTrackId =
                 from_sql_id(path, r.get(1).map_err(|e| sqlite_err(path, e))?)?;
-            let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
-            let cue: Cue = serde_json::from_str(&raw).map_err(|e| {
-                Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
-            })?;
-            cues_by.entry((tl_id, sub_id)).or_default().push(cue);
+            let id = from_sql_id(path, r.get(2).map_err(|e| sqlite_err(path, e))?)?;
+            let start: i64 = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            let duration: i64 = r.get(4).map_err(|e| sqlite_err(path, e))?;
+            let text: String = r.get(5).map_err(|e| sqlite_err(path, e))?;
+            let body: Vec<u8> = r.get(6).map_err(|e| sqlite_err(path, e))?;
+            let cr: CueRow = mp_dec(path, &body)?;
+            cues_by.entry((tl_id, sub_id)).or_default().push(Cue {
+                id,
+                start,
+                duration,
+                text,
+                place: cr.place,
+                words: cr.words.into_owned(),
+                speaker: cr.speaker.into_owned(),
+                color: cr.color.into_owned(),
+                style: cr.style.into_owned(),
+                picture: cr.picture.into_owned(),
+            });
         }
     }
 
     let mut subs_by: HashMap<TimelineId, Subtitles> = HashMap::new();
     {
         let mut stmt = conn
-            .prepare_cached("SELECT tl_id, id, data FROM subtitles ORDER BY ord ASC")
+            .prepare_cached(
+                "SELECT tl_id, id, name, language, shown, destination, locked, style FROM subtitles ORDER BY ord ASC",
+            )
             .map_err(|e| sqlite_err(path, e))?;
         let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
             let tl_id: TimelineId = from_sql_id(path, r.get(0).map_err(|e| sqlite_err(path, e))?)?;
             let id: SubtitleTrackId =
                 from_sql_id(path, r.get(1).map_err(|e| sqlite_err(path, e))?)?;
-            let raw: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
-            let sr: SubtitleTrackRow = serde_json::from_str(&raw).map_err(|e| {
-                Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
-            })?;
+            let name: Option<String> = r.get(2).map_err(|e| sqlite_err(path, e))?;
+            let language: Option<String> = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            let shown: bool = r.get(4).map_err(|e| sqlite_err(path, e))?;
+            let destination: bool = r.get(5).map_err(|e| sqlite_err(path, e))?;
+            let locked: bool = r.get(6).map_err(|e| sqlite_err(path, e))?;
+            let style_bytes: Vec<u8> = r.get(7).map_err(|e| sqlite_err(path, e))?;
+            let style: SubtitleStyle = mp_dec(path, &style_bytes)?;
             let cues = cues_by.remove(&(tl_id, id)).unwrap_or_default();
             subs_by.entry(tl_id).or_default().push(SubtitleTrack {
                 id,
-                name: sr.name.into_owned(),
-                language: sr.language.into_owned(),
-                shown: sr.shown,
-                destination: sr.destination,
-                locked: sr.locked,
-                style: sr.style.into_owned(),
+                name,
+                language,
+                shown,
+                destination,
+                locked,
+                style,
                 cues: cues.into(),
             });
         }
@@ -1358,23 +1644,30 @@ fn load_project_from_conn(
 
     let timelines: Vec<Timeline> = {
         let mut stmt = conn
-            .prepare_cached("SELECT data FROM timelines ORDER BY ord ASC")
+            .prepare_cached(
+                "SELECT id, name, bin, fps_num, fps_den, drop_frame, start_tc, body FROM timelines ORDER BY ord ASC",
+            )
             .map_err(|e| sqlite_err(path, e))?;
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(|e| sqlite_err(path, e))?;
+        let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         let mut out = Vec::new();
-        for row in rows {
-            let raw = row.map_err(|e| sqlite_err(path, e))?;
-            let tr: TimelineRow = serde_json::from_str(&raw).map_err(|e| {
-                Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
-            })?;
-            let tracks = tracks_by.remove(&tr.id).unwrap_or_default();
-            let subtitles = subs_by.remove(&tr.id).unwrap_or_default();
+        while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
+            let id: TimelineId = from_sql_id(path, r.get(0).map_err(|e| sqlite_err(path, e))?)?;
+            let name: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
+            let bin: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
+            let fps_num: i64 = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            let fps_den: i64 = r.get(4).map_err(|e| sqlite_err(path, e))?;
+            let fps = vidcut_project::time::Rational::new(fps_num, fps_den)
+                .map_err(|e| wrong(e.to_string()))?;
+            let drop_frame: bool = r.get(5).map_err(|e| sqlite_err(path, e))?;
+            let start_tc: i64 = r.get(6).map_err(|e| sqlite_err(path, e))?;
+            let body: Vec<u8> = r.get(7).map_err(|e| sqlite_err(path, e))?;
+            let tr: TimelineRow = mp_dec(path, &body)?;
+            let tracks = tracks_by.remove(&id).unwrap_or_default();
+            let subtitles = subs_by.remove(&id).unwrap_or_default();
             out.push(Timeline {
-                id: tr.id,
-                name: tr.name.into_owned(),
-                bin: tr.bin.into_owned(),
+                id,
+                name,
+                bin,
                 own: tr.own,
                 grade: tr.grade.into_owned(),
                 render: tr.render,
@@ -1386,9 +1679,9 @@ fn load_project_from_conn(
                 nested_end: tr.nested_end,
                 offline_ref: tr.offline_ref.into_owned(),
                 sheet: Sheet {
-                    fps: tr.fps,
-                    drop_frame: tr.drop_frame,
-                    start_tc: tr.start_tc,
+                    fps,
+                    drop_frame,
+                    start_tc,
                     tracks,
                     marks: tr.marks.into_owned(),
                     markers: tr.markers.into_owned().into(),
@@ -1401,36 +1694,47 @@ fn load_project_from_conn(
 
     let compounds: Vec<Compound> = {
         let mut stmt = conn
-            .prepare_cached("SELECT data FROM compounds ORDER BY ord ASC")
+            .prepare_cached(
+                "SELECT id, name, bin, removed, sequence_id, fps_num, fps_den, drop_frame, start_tc, frames, multicam, body FROM compounds ORDER BY ord ASC",
+            )
             .map_err(|e| sqlite_err(path, e))?;
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(|e| sqlite_err(path, e))?;
+        let mut rows = stmt.query([]).map_err(|e| sqlite_err(path, e))?;
         let mut out = Vec::new();
-        for row in rows {
-            let raw = row.map_err(|e| sqlite_err(path, e))?;
-            let kr: CompoundRow = serde_json::from_str(&raw).map_err(|e| {
-                Error::invalid(format!("{} is not a vidcut project: {e}", path.display()))
-            })?;
-            let tracks = tracks_by.remove(&kr.id).unwrap_or_default();
+        while let Some(r) = rows.next().map_err(|e| sqlite_err(path, e))? {
+            let id: TimelineId = from_sql_id(path, r.get(0).map_err(|e| sqlite_err(path, e))?)?;
+            let name: String = r.get(1).map_err(|e| sqlite_err(path, e))?;
+            let bin: String = r.get(2).map_err(|e| sqlite_err(path, e))?;
+            let removed: bool = r.get(3).map_err(|e| sqlite_err(path, e))?;
+            let sequence_id: String = r.get(4).map_err(|e| sqlite_err(path, e))?;
+            let fps_num: i64 = r.get(5).map_err(|e| sqlite_err(path, e))?;
+            let fps_den: i64 = r.get(6).map_err(|e| sqlite_err(path, e))?;
+            let fps = vidcut_project::time::Rational::new(fps_num, fps_den)
+                .map_err(|e| wrong(e.to_string()))?;
+            let drop_frame: bool = r.get(7).map_err(|e| sqlite_err(path, e))?;
+            let start_tc: i64 = r.get(8).map_err(|e| sqlite_err(path, e))?;
+            let frames: i64 = r.get(9).map_err(|e| sqlite_err(path, e))?;
+            let multicam: bool = r.get(10).map_err(|e| sqlite_err(path, e))?;
+            let body: Vec<u8> = r.get(11).map_err(|e| sqlite_err(path, e))?;
+            let kr: CompoundRow = mp_dec(path, &body)?;
+            let tracks = tracks_by.remove(&id).unwrap_or_default();
             out.push(Compound {
-                id: kr.id,
-                name: kr.name.into_owned(),
-                bin: kr.bin.into_owned(),
-                removed: kr.removed,
-                sequence_id: kr.sequence_id.into_owned(),
-                frames: kr.frames,
+                id,
+                name,
+                bin,
+                removed,
+                sequence_id,
+                frames,
                 sheet: Sheet {
-                    fps: kr.fps,
-                    drop_frame: kr.drop_frame,
-                    start_tc: kr.start_tc,
+                    fps,
+                    drop_frame,
+                    start_tc,
                     tracks,
                     marks: kr.marks.into_owned(),
                     markers: kr.markers.into_owned().into(),
                 },
                 kept_otio: kr.kept_otio.into_owned(),
                 kept: kr.kept.into_owned(),
-                multicam: kr.multicam,
+                multicam,
                 multicam_audio: kr.multicam_audio,
             });
         }
@@ -1473,10 +1777,10 @@ fn sync_project(
     if diff.is_none_or(|d| d.meta_changed) {
         let mut row = MetaRow::of(new);
         relativize_settings(row.settings.to_mut(), dir);
-        let data = serde_json::to_string(&row).map_err(json_err)?;
+        let body = mp_enc(&row)?;
         tx.execute(
-            "INSERT OR REPLACE INTO meta (id, rev, edited, data) VALUES (1, ?1, ?2, ?3)",
-            params![new.rev, new.edited, data],
+            "INSERT OR REPLACE INTO meta (id, rev, edited, body) VALUES (1, ?1, ?2, ?3)",
+            params![new.rev, new.edited, body],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
     } else if diff.is_some_and(|d| d.rev_changed) {
@@ -1540,6 +1844,27 @@ fn sync_media(
     diff: Option<&vidcut_commands::project_diff::MediaDiff>,
     new: &MediaPool,
 ) -> Result<()> {
+    let write_row = |ins: &mut rusqlite::Statement<'_>, ord: usize, m: &Media| -> Result<()> {
+        let mut rel_path = m.path.clone();
+        relativize_path(&mut rel_path, dir);
+        let mut row = MediaRow::of(m);
+        if let Some(lut) = row.input_lut.to_mut().as_mut() {
+            relativize_path(lut, dir);
+        }
+        let body = mp_enc(&row)?;
+        ins.execute(params![
+            sql_id(m.id),
+            ord as i64,
+            rel_path.to_string_lossy().as_ref(),
+            m.name,
+            m.bin,
+            m.size,
+            m.mtime_ns,
+            body,
+        ])
+        .map_err(|e| Error::internal(e.to_string()))?;
+        Ok(())
+    };
     if let Some(diff) = diff {
         if !diff.changed {
             return Ok(());
@@ -1553,8 +1878,8 @@ fn sync_media(
         }
         let mut ins = tx
             .prepare_cached(
-                "INSERT OR REPLACE INTO media (id, ord, path, name, bin, data) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT OR REPLACE INTO media (id, ord, path, name, bin, size, mtime_ns, body) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )
             .map_err(|e| Error::internal(e.to_string()))?;
         for &(id, ord) in diff
@@ -1566,18 +1891,7 @@ fn sync_media(
             let Some(m) = new.get(id) else {
                 continue;
             };
-            let mut rel = m.clone();
-            relativize_media(&mut rel, dir);
-            let data = serde_json::to_string(&rel).map_err(json_err)?;
-            ins.execute(params![
-                sql_id(rel.id),
-                ord as i64,
-                rel.path.to_string_lossy().as_ref(),
-                rel.name,
-                rel.bin,
-                data,
-            ])
-            .map_err(|e| Error::internal(e.to_string()))?;
+            write_row(&mut ins, ord, m)?;
         }
         return Ok(());
     }
@@ -1585,22 +1899,12 @@ fn sync_media(
         .map_err(|e| Error::internal(e.to_string()))?;
     let mut ins = tx
         .prepare_cached(
-            "INSERT INTO media (id, ord, path, name, bin, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO media (id, ord, path, name, bin, size, mtime_ns, body) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )
         .map_err(|e| Error::internal(e.to_string()))?;
     for (ord, m) in new.iter().enumerate() {
-        let mut rel = m.clone();
-        relativize_media(&mut rel, dir);
-        let data = serde_json::to_string(&rel).map_err(json_err)?;
-        ins.execute(params![
-            sql_id(rel.id),
-            ord as i64,
-            rel.path.to_string_lossy().as_ref(),
-            rel.name,
-            rel.bin,
-            data,
-        ])
-        .map_err(|e| Error::internal(e.to_string()))?;
+        write_row(&mut ins, ord, m)?;
     }
     Ok(())
 }
@@ -1613,11 +1917,22 @@ fn sync_timelines(
 ) -> Result<()> {
     let write_row = |ord: usize, new_t: &Timeline| -> Result<()> {
         let row = TimelineRow::of(new_t);
-        let data = serde_json::to_string(&row).map_err(json_err)?;
+        let body = mp_enc(&row)?;
         tx.execute(
-            "INSERT OR REPLACE INTO timelines (id, ord, name, bin, data) \
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![sql_id(new_t.id), ord as i64, new_t.name, new_t.bin, data],
+            "INSERT OR REPLACE INTO timelines \
+             (id, ord, name, bin, fps_num, fps_den, drop_frame, start_tc, body) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                sql_id(new_t.id),
+                ord as i64,
+                new_t.name,
+                new_t.bin,
+                new_t.sheet.fps.num(),
+                new_t.sheet.fps.den(),
+                new_t.sheet.drop_frame,
+                new_t.sheet.start_tc,
+                body,
+            ],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
         Ok(())
@@ -1659,10 +1974,26 @@ fn sync_compounds(
 ) -> Result<()> {
     let write_row = |ord: usize, new_k: &Compound| -> Result<()> {
         let row = CompoundRow::of(new_k);
-        let data = serde_json::to_string(&row).map_err(json_err)?;
+        let body = mp_enc(&row)?;
         tx.execute(
-            "INSERT OR REPLACE INTO compounds (id, ord, name, data) VALUES (?1, ?2, ?3, ?4)",
-            params![sql_id(new_k.id), ord as i64, new_k.name, data],
+            "INSERT OR REPLACE INTO compounds \
+             (id, ord, name, bin, removed, sequence_id, fps_num, fps_den, drop_frame, start_tc, frames, multicam, body) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                sql_id(new_k.id),
+                ord as i64,
+                new_k.name,
+                new_k.bin,
+                new_k.removed,
+                new_k.sequence_id,
+                new_k.sheet.fps.num(),
+                new_k.sheet.fps.den(),
+                new_k.sheet.drop_frame,
+                new_k.sheet.start_tc,
+                new_k.frames,
+                new_k.multicam,
+                body,
+            ],
         )
         .map_err(|e| Error::internal(e.to_string()))?;
         Ok(())
@@ -1695,13 +2026,15 @@ fn sync_compounds(
 
 fn upsert_track(tx: &Connection, owner: TimelineId, ord: usize, tr: TrackView<'_>) -> Result<()> {
     let row = TrackRow::of(tr);
-    let kind = match tr.kind {
-        TrackKind::Video => "video",
-        TrackKind::Audio => "audio",
+    let kind: i64 = match tr.kind {
+        TrackKind::Video => 0,
+        TrackKind::Audio => 1,
     };
-    let data = serde_json::to_string(&row).map_err(json_err)?;
+    let body = mp_enc(&row)?;
     tx.prepare_cached(
-        "INSERT OR REPLACE INTO tracks (owner, id, ord, kind, data) VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT OR REPLACE INTO tracks \
+         (owner, id, ord, kind, name, locked, muted, solo, body) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
     .execute(params![
@@ -1709,7 +2042,11 @@ fn upsert_track(tx: &Connection, owner: TimelineId, ord: usize, tr: TrackView<'_
         sql_id(tr.id),
         ord as i64,
         kind,
-        data
+        tr.name,
+        tr.locked,
+        tr.muted,
+        tr.solo,
+        body,
     ])
     .map_err(|e| Error::internal(e.to_string()))?;
     Ok(())
@@ -1792,11 +2129,11 @@ fn put_clip(
     clip: Timed<&Clip>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<()> {
-    let data = encode_clip(tx, &clip, blob_hashes)?;
+    let body = encode_clip(tx, &clip, blob_hashes)?;
     tx.prepare_cached(
         "INSERT OR REPLACE INTO clips \
-         (owner, id, track_id, layer, start, duration, media_id, data) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         (owner, id, track_id, layer, start, duration, source_in, video, enabled, rendered, media_id, body) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
     .execute(params![
@@ -1806,8 +2143,12 @@ fn put_clip(
         layer,
         clip.start,
         clip.duration,
+        clip.source_in,
+        clip.video,
+        clip.enabled,
+        clip.rendered,
         clip.media().map(sql_id),
-        data,
+        body,
     ])
     .map_err(|e| Error::internal(e.to_string()))?;
     Ok(())
@@ -1819,13 +2160,34 @@ fn upsert_subtitle_track(
     ord: usize,
     sr: &SubtitleTrack,
 ) -> Result<()> {
-    let row = SubtitleTrackRow::of(sr);
-    let data = serde_json::to_string(&row).map_err(json_err)?;
+    let SubtitleTrack {
+        id,
+        name,
+        language,
+        shown,
+        destination,
+        locked,
+        style,
+        cues: _,
+    } = sr;
+    let style_bytes = mp_enc(style)?;
     tx.prepare_cached(
-        "INSERT OR REPLACE INTO subtitles (tl_id, id, ord, data) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT OR REPLACE INTO subtitles \
+         (tl_id, id, ord, name, language, shown, destination, locked, style) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )
     .map_err(|e| Error::internal(e.to_string()))?
-    .execute(params![sql_id(tl_id), sql_id(sr.id), ord as i64, data])
+    .execute(params![
+        sql_id(tl_id),
+        sql_id(*id),
+        ord as i64,
+        name,
+        language,
+        *shown,
+        *destination,
+        *locked,
+        style_bytes,
+    ])
     .map_err(|e| Error::internal(e.to_string()))?;
     Ok(())
 }
@@ -1892,11 +2254,11 @@ fn sync_subtitles(
         if let Some(s) = new.index_of(sub_id).map(|i| &new[i]) {
             let new_c = &s.cues[ord];
             debug_assert_eq!(new_c.id, cue_id);
-            let data = serde_json::to_string(new_c).map_err(json_err)?;
+            let body = mp_enc(&CueRow::of(new_c))?;
             tx.prepare_cached(
                 "INSERT OR REPLACE INTO cues \
-                 (tl_id, sub_id, id, ord, start, duration, data) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 (tl_id, sub_id, id, ord, start, duration, text, body) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )
             .map_err(|e| Error::internal(e.to_string()))?
             .execute(params![
@@ -1906,7 +2268,8 @@ fn sync_subtitles(
                 ord as i64,
                 new_c.start,
                 new_c.duration,
-                data,
+                new_c.text,
+                body,
             ])
             .map_err(|e| Error::internal(e.to_string()))?;
         }
@@ -1922,12 +2285,12 @@ fn sync_cues(
 ) -> Result<()> {
     let mut ins = tx
         .prepare_cached(
-            "INSERT INTO cues (tl_id, sub_id, id, ord, start, duration, data) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO cues (tl_id, sub_id, id, ord, start, duration, text, body) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )
         .map_err(|e| Error::internal(e.to_string()))?;
     for (ord, new_c) in new.iter().enumerate() {
-        let data = serde_json::to_string(new_c).map_err(json_err)?;
+        let body = mp_enc(&CueRow::of(new_c))?;
         ins.execute(params![
             sql_id(tl_id),
             sql_id(sub_id),
@@ -1935,7 +2298,8 @@ fn sync_cues(
             ord as i64,
             new_c.start,
             new_c.duration,
-            data,
+            new_c.text,
+            body,
         ])
         .map_err(|e| Error::internal(e.to_string()))?;
     }
@@ -2009,7 +2373,7 @@ fn store_arc_blob<T: Serialize>(
     if let Some(hash) = cached_blob_hash(tx, blob_hashes, ptr, matches)? {
         return Ok(hash);
     }
-    let raw = serde_json::to_vec(&**arc).map_err(json_err)?;
+    let raw = mp_enc(&**arc)?;
     let hash = write_blob(tx, &raw)?;
     if let Some(cache) = blob_hashes {
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -2046,25 +2410,36 @@ fn store_frames_blob(
     )
 }
 
+struct ClipCols {
+    id: ClipId,
+    duration: i64,
+    source_in: i64,
+    video: bool,
+    enabled: bool,
+    rendered: bool,
+    media_id: Option<MediaId>,
+}
+
 fn encode_clip(
     tx: &Connection,
     clip: &Clip,
     blob_hashes: Option<&BlobHashCache>,
-) -> Result<String> {
+) -> Result<Vec<u8>> {
     if !clip_has_heavy_blobs(clip) {
-        return serde_json::to_string(&without_id(clip)?).map_err(json_err);
+        let row = ClipRow::of(clip, Cow::Borrowed(&clip.picture), None, Vec::new());
+        return mp_enc(&row);
     }
-    let mut light = clip.clone();
-    let mut stab_hash = None;
-    let mut sample_hashes = Vec::new();
-    if let Some(pic) = light.picture.as_deref_mut() {
+    let mut light_picture = clip.picture.as_ref().map(|s| (**s).clone());
+    let mut stab_blob = None;
+    let mut sample_blobs = Vec::new();
+    if let Some(pic) = light_picture.as_mut() {
         if let Some(made) = pic
             .stabilization
             .as_mut()
             .and_then(|s| s.made.as_mut())
             .filter(|m| m.frames.len() >= BLOB_MIN_SAMPLES)
         {
-            stab_hash = Some(store_frames_blob(tx, &made.frames, blob_hashes)?);
+            stab_blob = Some(store_frames_blob(tx, &made.frames, blob_hashes)?);
             made.frames = Arc::new(Vec::new());
         }
         if let Some(comp) = pic.composition.as_mut() {
@@ -2079,59 +2454,20 @@ fn encode_clip(
                         .filter(|mp| mp.samples.len() >= BLOB_MIN_SAMPLES)
                     {
                         let hash = store_samples_blob(tx, &mp.samples, blob_hashes)?;
-                        sample_hashes.push((ni, pi, hash));
+                        sample_blobs.push((ni, pi, hash));
                         mp.samples = Arc::new(Vec::new());
                     }
                 }
             }
         }
     }
-    let mut val = without_id(&light)?;
-    if let Some(pic) = val.get_mut("picture").and_then(Value::as_object_mut) {
-        if let Some(hash) = stab_hash
-            && let Some(frames) = pic
-                .get_mut("stabilization")
-                .and_then(Value::as_object_mut)
-                .and_then(|s| s.get_mut("made"))
-                .and_then(Value::as_object_mut)
-                .and_then(|m| m.get_mut("frames"))
-        {
-            *frames = json!({ "$blob": hash });
-        }
-        if !sample_hashes.is_empty()
-            && let Some(nodes) = pic
-                .get_mut("composition")
-                .and_then(Value::as_object_mut)
-                .and_then(|c| c.get_mut("nodes"))
-                .and_then(Value::as_array_mut)
-        {
-            for (ni, pi, hash) in sample_hashes {
-                if let Some(samples) = nodes
-                    .get_mut(ni)
-                    .and_then(|n| n.get_mut("patterns"))
-                    .and_then(Value::as_array_mut)
-                    .and_then(|pats| pats.get_mut(pi))
-                    .and_then(|p| p.get_mut("path"))
-                    .and_then(Value::as_object_mut)
-                    .and_then(|mp| mp.get_mut("samples"))
-                {
-                    *samples = json!({ "$blob": hash });
-                }
-            }
-        }
-    }
-    serde_json::to_string(&val).map_err(json_err)
-}
-
-fn take_blob_ref(slot: &mut Value) -> Option<String> {
-    let hash = slot
-        .as_object()
-        .filter(|map| map.len() == 1)
-        .and_then(|map| map.get("$blob"))
-        .and_then(Value::as_str)
-        .map(String::from)?;
-    *slot = Value::Array(Vec::new());
-    Some(hash)
+    let row = ClipRow::of(
+        clip,
+        Cow::Owned(light_picture.map(Shared::new)),
+        stab_blob,
+        sample_blobs,
+    );
+    mp_enc(&row)
 }
 
 fn load_arc_blob<T: DeserializeOwned>(
@@ -2151,8 +2487,7 @@ fn load_arc_blob<T: DeserializeOwned>(
         .query_row(params![hash], |r| r.get(0))
         .map_err(|e| Error::invalid(format!("{} missing blob {hash}: {e}", path.display())))?;
     let raw = decompress_bytes(&compressed)?;
-    let items: Vec<T> = serde_json::from_slice(&raw)
-        .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))?;
+    let items: Vec<T> = mp_dec(path, &raw)?;
     let arc = Arc::new(items);
     cache.insert(hash.to_string(), Arc::clone(&arc));
     if let Some(hashes) = blob_hashes {
@@ -2165,67 +2500,36 @@ fn load_arc_blob<T: DeserializeOwned>(
     Ok(arc)
 }
 
-fn without_id(clip: &Clip) -> Result<Value> {
-    let mut val = serde_json::to_value(clip).map_err(json_err)?;
-    if let Some(fields) = val.as_object_mut() {
-        fields.remove("id");
-    }
-    Ok(val)
-}
-
 fn decode_clip(
     conn: &Connection,
     path: &Path,
-    (id, raw): (ClipId, &str),
+    cols: ClipCols,
+    body: &[u8],
     frame_cache: &mut HashMap<String, Arc<Vec<[f32; 8]>>>,
     sample_cache: &mut HashMap<String, Arc<Vec<PathSample>>>,
     blob_hashes: Option<&BlobHashCache>,
 ) -> Result<Clip> {
-    let mut val: Value = serde_json::from_str(raw)
-        .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))?;
-    if let Some(fields) = val.as_object_mut() {
-        fields.insert("id".into(), Value::from(id.to_string()));
-    }
-    let mut stab_hash = None;
-    let mut sample_hashes = Vec::new();
-    if let Some(pic) = val.get_mut("picture").and_then(Value::as_object_mut) {
-        if let Some(frames) = pic
-            .get_mut("stabilization")
-            .and_then(Value::as_object_mut)
-            .and_then(|s| s.get_mut("made"))
-            .and_then(Value::as_object_mut)
-            .and_then(|m| m.get_mut("frames"))
-            && let Some(hash) = take_blob_ref(frames)
-        {
-            stab_hash = Some(hash);
-        }
-        if let Some(nodes) = pic
-            .get_mut("composition")
-            .and_then(Value::as_object_mut)
-            .and_then(|c| c.get_mut("nodes"))
-            .and_then(Value::as_array_mut)
-        {
-            for (ni, node) in nodes.iter_mut().enumerate() {
-                let Some(patterns) = node.get_mut("patterns").and_then(Value::as_array_mut) else {
-                    continue;
-                };
-                for (pi, pat) in patterns.iter_mut().enumerate() {
-                    if let Some(samples) = pat
-                        .get_mut("path")
-                        .and_then(Value::as_object_mut)
-                        .and_then(|p| p.get_mut("samples"))
-                        && let Some(hash) = take_blob_ref(samples)
-                    {
-                        sample_hashes.push((ni, pi, hash));
-                    }
-                }
+    let wrong =
+        |msg: &str| Error::invalid(format!("{} is not a vidcut project: {msg}", path.display()));
+    let row: ClipRow = mp_dec(path, body)?;
+    let source = match cols.media_id {
+        Some(mid) => {
+            if row.source.is_some() {
+                return Err(wrong("clip has both media_id and source"));
             }
+            ClipSource::Media(mid)
         }
-    }
-    let mut clip: Clip = serde_json::from_value(val)
-        .map_err(|e| Error::invalid(format!("{} is not a vidcut project: {e}", path.display())))?;
-    if let Some(pic) = clip.picture.as_deref_mut() {
-        if let Some(hash) = stab_hash {
+        None => row
+            .source
+            .map(Cow::into_owned)
+            .ok_or_else(|| wrong("clip missing source"))?,
+    };
+    let mut picture = row.picture.into_owned();
+    if (row.stab_blob.is_some() || !row.sample_blobs.is_empty())
+        && let Some(shared) = picture.take()
+    {
+        let mut pic = shared.into_inner();
+        if let Some(hash) = row.stab_blob {
             let arc = load_arc_blob(
                 conn,
                 path,
@@ -2238,10 +2542,10 @@ fn decode_clip(
                 made.frames = arc;
             }
         }
-        if !sample_hashes.is_empty()
+        if !row.sample_blobs.is_empty()
             && let Some(comp) = pic.composition.as_mut()
         {
-            for (ni, pi, hash) in sample_hashes {
+            for (ni, pi, hash) in row.sample_blobs {
                 let arc = load_arc_blob(
                     conn,
                     path,
@@ -2259,43 +2563,53 @@ fn decode_clip(
                 }
             }
         }
+        picture = Some(Shared::new(pic));
     }
-    Ok(clip)
-}
-
-fn collect_blob_refs(val: &Value, used: &mut HashSet<String>) {
-    match val {
-        Value::Array(items) => {
-            for item in items {
-                collect_blob_refs(item, used);
-            }
-        }
-        Value::Object(map) => {
-            if map.len() == 1
-                && let Some(hash) = map.get("$blob").and_then(Value::as_str)
-            {
-                used.insert(hash.to_string());
-                return;
-            }
-            for child in map.values() {
-                collect_blob_refs(child, used);
-            }
-        }
-        _ => {}
-    }
+    Ok(Clip {
+        id: cols.id,
+        source,
+        duration: cols.duration,
+        source_in: cols.source_in,
+        phase: row.phase,
+        video: cols.video,
+        audio: row.audio.into_owned(),
+        enabled: cols.enabled,
+        name: row.name.into_owned(),
+        effects: row.effects.into_owned(),
+        picture,
+        speed: row.speed.into_owned(),
+        retime: row.retime,
+        color: row.color.into_owned(),
+        render_cache: row.render_cache,
+        link: row.link,
+        linked_at: row.linked_at,
+        color_group: row.color_group,
+        versions: row.versions.into_owned(),
+        takes: row.takes.into_owned(),
+        camera_raw: row.camera_raw.into_owned(),
+        rendered: cols.rendered,
+        grade_modified: row.grade_modified,
+        sound_channels: row.sound_channels.into_owned(),
+        markers: row.markers.into_owned(),
+    })
 }
 
 pub(crate) fn gc_blobs(tx: &Connection) -> Result<()> {
     let mut used = HashSet::new();
     {
         let mut stmt = tx
-            .prepare_cached("SELECT data FROM clips WHERE instr(data, '\"$blob\"') > 0")
+            .prepare_cached("SELECT body FROM clips")
             .map_err(|e| Error::internal(e.to_string()))?;
         let mut rows = stmt.query([]).map_err(|e| Error::internal(e.to_string()))?;
         while let Some(r) = rows.next().map_err(|e| Error::internal(e.to_string()))? {
-            let raw: String = r.get(0).map_err(|e| Error::internal(e.to_string()))?;
-            if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-                collect_blob_refs(&val, &mut used);
+            let raw: Vec<u8> = r.get(0).map_err(|e| Error::internal(e.to_string()))?;
+            if let Ok(refs) = rmp_serde::from_slice::<ClipBlobRefs>(&raw) {
+                if let Some(hash) = refs.stab_blob {
+                    used.insert(hash);
+                }
+                for (_, _, hash) in refs.sample_blobs {
+                    used.insert(hash);
+                }
             }
         }
     }
@@ -2466,11 +2780,12 @@ pub(crate) use self::tests::{editor_from_loaded, load_editor, save_editor, trans
 mod tests {
     use std::sync::Arc;
 
-    use serde_json::json;
-
     use super::*;
     use crate::test_support::FakeEnv;
-    use vidcut_commands::Envelope;
+    use vidcut_commands::{
+        ClipRef, ClipSet, EditCommand, Envelope, HistoryUndo, MediaCommand, OneOrMany,
+        ProjectCommand, Request,
+    };
     use vidcut_edit::editor::Editor;
     use vidcut_project::model::{
         ClipCache, ClipId, ClipRetime, Composition, MotionPath, Node, PathSample, Pattern, Picture,
@@ -2543,26 +2858,24 @@ mod tests {
     }
 
     fn add_bin(store: &Store, name: &str) {
-        let request = json!({"method": "bins.add", "params": {"path": name}});
+        let request = Envelope::new(Request::Media(MediaCommand::BinsAdd {
+            path: name.to_string(),
+        }));
         transact_editor(store, |ed| {
-            ed.apply(
-                Envelope::from_json(request).unwrap(),
-                &FakeEnv::default().settings(),
-                None,
-                0,
-                |_| Ok(()),
-            )
+            ed.apply(request, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
         })
         .unwrap();
     }
 
     fn external_flip_ripple(path: &Path) {
         let conn = open_conn(path).unwrap();
-        let data: String = conn
-            .query_row("SELECT data FROM meta WHERE id = 1", [], |r| r.get(0))
+        let body: Vec<u8> = conn
+            .query_row("SELECT body FROM meta WHERE id = 1", [], |r| r.get(0))
             .unwrap();
-        let swapped = data.replace("\"ripple_on\":true", "\"ripple_on\":false");
-        conn.execute("UPDATE meta SET data = ?1 WHERE id = 1", params![swapped])
+        let mut row: MetaRow = mp_dec(path, &body).unwrap();
+        row.settings.to_mut().ripple_on = false;
+        let swapped = mp_enc(&row).unwrap();
+        conn.execute("UPDATE meta SET body = ?1 WHERE id = 1", params![swapped])
             .unwrap();
     }
 
@@ -2740,15 +3053,14 @@ mod tests {
         let store = project_in(dir.path());
         add_bin(&store, "a");
         external_flip_ripple(store.path());
-        let request = json!({"method": "bins.add", "params": {"path": "b"}, "dry_run": true});
+        let request = Envelope {
+            dry_run: true,
+            ..Envelope::new(Request::Media(MediaCommand::BinsAdd {
+                path: "b".to_string(),
+            }))
+        };
         transact_editor(&store, |ed| {
-            ed.apply(
-                Envelope::from_json(request).unwrap(),
-                &FakeEnv::default().settings(),
-                None,
-                0,
-                |_| Ok(()),
-            )
+            ed.apply(request, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
         })
         .unwrap();
         assert!(store.history_db().meta().unwrap().external_dirty);
@@ -2786,19 +3098,20 @@ mod tests {
             ]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
-        let (count, row_data): (i64, String) = store
+        let (count, body): (i64, Vec<u8>) = store
             .with_conn(|c| {
                 let count = c
                     .query_row("SELECT COUNT(*) FROM blobs", [], |r| r.get(0))
                     .map_err(|e| sqlite_err(&path, e))?;
-                let data = c
-                    .query_row("SELECT data FROM clips WHERE id = 1", [], |r| r.get(0))
+                let body = c
+                    .query_row("SELECT body FROM clips WHERE id = 1", [], |r| r.get(0))
                     .map_err(|e| sqlite_err(&path, e))?;
-                Ok((count, data))
+                Ok((count, body))
             })
             .unwrap();
+        let refs: ClipBlobRefs = rmp_serde::from_slice(&body).unwrap();
         assert_eq!(count, 1);
-        assert!(row_data.contains("\"$blob\""));
+        assert_eq!(refs.sample_blobs.len(), 1);
     }
 
     #[test]
@@ -2831,10 +3144,10 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let req = Envelope::from_json(
-            json!({"method": "clip.set", "params": {"clips": "c1", "color": "teal"}}),
-        )
-        .unwrap();
+        let req = Envelope::new(Request::Edit(EditCommand::ClipSet(ClipSet {
+            color: Some("teal".into()),
+            ..ClipSet::new(OneOrMany::One(ClipRef::Id(c1)))
+        })));
         ed.apply(req, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
         save_editor(&store, &mut ed).unwrap();
@@ -2900,8 +3213,12 @@ mod tests {
         let store = Store::create(&path, &proj).unwrap();
         transact_editor(&store, |ed| {
             ed.apply(
-                Envelope::from_json(json!({"method": "edit.delete", "params": {"clips": "c1"}}))
-                    .unwrap(),
+                Envelope::new(Request::Edit(EditCommand::EditDelete {
+                    clips: OneOrMany::One(ClipRef::Id(c1)),
+                    lift: false,
+                    alone: false,
+                    across: false,
+                })),
                 &FakeEnv::default().settings(),
                 None,
                 0,
@@ -2956,10 +3273,10 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let rename = Envelope::from_json(
-            json!({"method": "clip.set", "params": {"clips": ["c1"], "name": "renamed"}}),
-        )
-        .unwrap();
+        let rename = Envelope::new(Request::Edit(EditCommand::ClipSet(ClipSet {
+            name: Some("renamed".into()),
+            ..ClipSet::new(OneOrMany::One(ClipRef::Id(c1)))
+        })));
         ed.apply(rename, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
         save_editor(&store, &mut ed).unwrap();
@@ -3004,8 +3321,9 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let add_c =
-            Envelope::from_json(json!({"method": "bins.add", "params": {"path": "c"}})).unwrap();
+        let add_c = Envelope::new(Request::Media(MediaCommand::BinsAdd {
+            path: "c".to_string(),
+        }));
         ed.apply(add_c, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
         save_editor(&store, &mut ed).unwrap();
@@ -3035,8 +3353,9 @@ mod tests {
         let path_b = b.join("p.vidcut");
         external_flip_ripple(&path_b);
         let mut moved = load_editor(&Store::open(&path_b).unwrap()).unwrap();
-        let undo =
-            Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
+        let undo = Envelope::new(Request::Project(ProjectCommand::HistoryUndo(HistoryUndo {
+            steps: 1,
+        })));
         moved
             .apply(undo, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
@@ -3071,21 +3390,19 @@ mod tests {
                 true,
             ),
         );
-        let relink = Envelope::from_json(json!({
-            "method": "media.relink",
-            "params": {
-                "media": "m1",
-                "path": a.join("sub").join("clip.mp4").to_string_lossy()
-            }
-        }))
-        .unwrap();
+        let relink = Envelope::new(Request::Media(MediaCommand::MediaRelink {
+            media: Some(OneOrMany::One(m1)),
+            path: Some(a.join("sub").join("clip.mp4")),
+            search: Vec::new(),
+        }));
         transact_editor(&store, |ed| env.apply_with_env(ed, relink, None)).unwrap();
         store.close();
         drop(store);
         std::fs::rename(&a, &b).unwrap();
         let mut moved = load_editor(&Store::open(&b.join("p.vidcut")).unwrap()).unwrap();
-        let undo =
-            Envelope::from_json(json!({"method": "history.undo", "params": {"steps": 1}})).unwrap();
+        let undo = Envelope::new(Request::Project(ProjectCommand::HistoryUndo(HistoryUndo {
+            steps: 1,
+        })));
         moved
             .apply(undo, &FakeEnv::default().settings(), None, 0, |_| Ok(()))
             .unwrap();
@@ -3199,17 +3516,18 @@ mod tests {
             .replace(vec![clip]);
         let path = dir.path().join("p.vidcut");
         let store = Store::create(&path, &proj).unwrap();
-        let (blobs, raw_clip): (i64, String) = store
+        let (blobs, body): (i64, Vec<u8>) = store
             .with_conn(|c| {
                 let blobs = c
                     .query_row("SELECT COUNT(*) FROM blobs", [], |r| r.get(0))
                     .map_err(|e| sqlite_err(&path, e))?;
-                let raw = c
-                    .query_row("SELECT data FROM clips WHERE id = 1", [], |r| r.get(0))
+                let body = c
+                    .query_row("SELECT body FROM clips WHERE id = 1", [], |r| r.get(0))
                     .map_err(|e| sqlite_err(&path, e))?;
-                Ok((blobs, raw))
+                Ok((blobs, body))
             })
             .unwrap();
+        let refs: ClipBlobRefs = rmp_serde::from_slice(&body).unwrap();
         let loaded = load_editor(&store).unwrap();
         let frames = &loaded
             .project()
@@ -3229,7 +3547,7 @@ mod tests {
             .unwrap()
             .frames;
         assert_eq!(
-            (blobs, raw_clip.contains("\"$blob\""), frames.len()),
+            (blobs, refs.stab_blob.is_some(), frames.len()),
             (1, true, 24)
         );
         assert_eq!(frames[0], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
@@ -3328,7 +3646,7 @@ mod tests {
         store
             .with_conn(|conn| {
                 conn.execute(
-                    "INSERT INTO registers (slot, data) VALUES (2, '{\"name\": 7}')",
+                    "INSERT INTO registers (slot, body) VALUES (2, X'81a46e616d6507')",
                     [],
                 )
                 .map_err(|e| sqlite_err(&path, e))
