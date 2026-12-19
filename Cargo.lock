@@ -5689,6 +5689,7 @@ name = "vidcut-storage"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "rmp-serde",
  "rusqlite",
  "serde",
  "serde_json",
