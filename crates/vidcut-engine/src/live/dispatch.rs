@@ -2341,6 +2341,27 @@ impl Live {
                 Step::Measure(plain(fetch), Box::new(envelope), None)
             }
             Request::Project(ProjectCommand::Apply { commands, .. })
+                if !envelope.dry_run
+                    && commands.iter().any(uses_transcript_loop)
+                    && commands
+                        .iter()
+                        .any(|c| runs_long(c) && !uses_transcript_loop(c)) =>
+            {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                let playhead = Some(self.player.position(TIMELINE));
+                let copy = envelope.clone();
+                let measure = move || {
+                    let env = AvEnv::for_project(&path);
+                    let settings = env.settings_for(&copy.request);
+                    vidcut_core::Editor::new(project, Default::default())
+                        .prepare(copy, &settings, &env, playhead)
+                };
+                Step::Measure(plain(measure), Box::new(envelope), playhead)
+            }
+            Request::Project(ProjectCommand::Apply { commands, .. })
                 if commands.iter().any(uses_transcript_loop) =>
             {
                 let Some(tag) = self.open_tag() else {

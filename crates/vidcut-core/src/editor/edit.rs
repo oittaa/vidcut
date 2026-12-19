@@ -73,6 +73,59 @@ fn is_transcript_cmd(cmd: &Request) -> bool {
     )
 }
 
+fn is_heavy_sibling(cmd: &Request) -> bool {
+    use vidcut_commands::{
+        ColorCommand, MediaCommand, PictureCommand, SoundCommand, TimelineCommand,
+    };
+    use vidcut_project::model::AngleSync;
+    matches!(
+        cmd,
+        Request::Media(MediaCommand::ProxyGenerate { .. } | MediaCommand::VoicesSave(_))
+            | Request::Sound(SoundCommand::SpeakersMatch(_))
+            | Request::Edit(
+                EditCommand::ClipNormalize(_)
+                    | EditCommand::EditDetectSceneCuts(_)
+                    | EditCommand::EditCloseUp { .. }
+                    | EditCommand::EditRippleDeleteSilence(_)
+                    | EditCommand::EditRippleDeleteWords { quiet: true, .. }
+            )
+            | Request::Color(
+                ColorCommand::GradeAutoColor { .. }
+                    | ColorCommand::GradeQualifierPick(_)
+                    | ColorCommand::GalleryGrab { .. }
+                    | ColorCommand::GradeMaskClick(_)
+                    | ColorCommand::GradeMaskSet { .. }
+                    | ColorCommand::GradeMaskClear(_)
+                    | ColorCommand::GradeMaskTrack { .. }
+                    | ColorCommand::GradeMaskRetrack { .. }
+                    | ColorCommand::GradeWindowTrackRun(_)
+            )
+            | Request::Picture(
+                PictureCommand::MotionFind(_)
+                    | PictureCommand::MotionTrack(_)
+                    | PictureCommand::PictureStabilize { .. }
+                    | PictureCommand::PictureAnalyzeLens { .. }
+                    | PictureCommand::PictureReframe(_)
+            )
+            | Request::Timeline(
+                TimelineCommand::MulticamSmartSwitch(_)
+                    | TimelineCommand::MulticamCreate(vidcut_commands::MulticamCreate {
+                        sync: AngleSync::Sound,
+                        rows: None,
+                        ..
+                    })
+                    | TimelineCommand::MulticamClip(vidcut_commands::MulticamClip {
+                        sync: AngleSync::Sound,
+                        ..
+                    })
+                    | TimelineCommand::MulticamLayout {
+                        sync: AngleSync::Sound,
+                        ..
+                    }
+            )
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn batch(
     p: &mut Project,
@@ -103,9 +156,10 @@ pub(super) fn batch(
             playhead,
             Pass::DryRun,
             None,
+            true,
         )?;
     }
-    batch_run(p, pg, commands, env, calc, playhead, pass, labels)
+    batch_run(p, pg, commands, env, calc, playhead, pass, labels, false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -118,10 +172,14 @@ fn batch_run(
     playhead: Option<i64>,
     pass: Pass,
     mut labels: Option<&mut Vec<String>>,
+    skip_heavy: bool,
 ) -> Ask<ApplyAnswer> {
     let mut results = Vec::new();
     for (i, cmd) in commands.iter().enumerate() {
         calc.step = i;
+        if skip_heavy && is_heavy_sibling(cmd) {
+            continue;
+        }
         if matches!(
             cmd,
             Request::Project(
@@ -164,6 +222,7 @@ fn batch_run(
         };
         let (result, track_names) = match r {
             Ok(v) => v,
+            Err(Missing::Need(_)) if pass == Pass::Prepare => continue,
             Err(Missing::Need(n)) => return Err(Missing::Need(n)),
             Err(Missing::Err(e)) => {
                 return Err(Error::new(

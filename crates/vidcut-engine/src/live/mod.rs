@@ -440,6 +440,37 @@ impl Live {
                         let rev = self.project.as_ref().map(|p| p.project().rev);
                         let job = Job { rev, ..job };
                         let at = playhead.unwrap_or_else(|| self.player.position(TIMELINE));
+                        if uses_transcript_loop(&envelope.request) {
+                            let inflight = InFlight {
+                                job: Some(job),
+                                envelope,
+                                now_ms: vidcut_system::time::now_ms(),
+                                project: self.open_tag(),
+                                playhead: Some(at),
+                                known: vidcut_core::editor::KnownValues::default(),
+                                fetched_steps: std::collections::HashSet::new(),
+                                encode_id: encode.clone(),
+                            };
+                            match self.calc_outcome(inflight) {
+                                CalcStep::Done(job, res) => {
+                                    if let Some(id) = &encode {
+                                        self.job_ended(id, &res, Vec::new());
+                                    }
+                                    if let Some(job) = job {
+                                        self.finish(*job, *res);
+                                    }
+                                }
+                                CalcStep::Need(need, mut next) => {
+                                    if let Some(id) = &encode {
+                                        self.job_ended(id, &Ok(Response::default()), Vec::new());
+                                    }
+                                    if let Some(job) = next.job.take() {
+                                        self.start_need(job, *need, *next);
+                                    }
+                                }
+                            }
+                            return true;
+                        }
                         let result = self.edit_at(envelope, job.origin, at, handed);
                         (job, result)
                     }
