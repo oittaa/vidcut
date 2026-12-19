@@ -5,11 +5,14 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use vidcut_base::error::{Error, Result};
+use vidcut_commands::ViewerBackground;
 use vidcut_commands::registers::{Register, Slot, Slots, check_slot, empty_slots};
+use vidcut_commands::window_state::{TimelineOptions, WindowState};
 use vidcut_project::model::{
     Album, AlbumId, ClipId, Copied, Grab, PowerGrades, PowerGradesDelta, Still, StillId, TimelineId,
 };
 use vidcut_project::voices::{KnownVoice, Library as VoiceLibrary, VoiceSample};
+use vidcut_settings::window::{MixerOptions, PoolOptions, SavedFolders, WindowPlacement};
 
 pub const FILE_NAME: &str = "app.db";
 const APP_ID: i32 = 0x5643_4150;
@@ -57,6 +60,41 @@ CREATE TABLE recent_projects (
 CREATE TABLE known_projects (
     ord INTEGER PRIMARY KEY AUTOINCREMENT,
     path TEXT NOT NULL UNIQUE
+);
+CREATE TABLE windows (
+    name TEXT PRIMARY KEY,
+    width REAL,
+    height REAL,
+    maximized INTEGER NOT NULL,
+    win_left INTEGER,
+    win_top INTEGER,
+    win_right INTEGER,
+    win_bottom INTEGER,
+    macos TEXT,
+    pos_x REAL,
+    pos_y REAL
+);
+CREATE TABLE folders (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    media TEXT,
+    projects TEXT,
+    exports TEXT
+);
+CREATE TABLE viewer_background (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    body BLOB NOT NULL
+);
+CREATE TABLE pool_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    metadata INTEGER NOT NULL
+);
+CREATE TABLE mixer_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    vca INTEGER NOT NULL
+);
+CREATE TABLE timeline_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    body BLOB NOT NULL
 );
 INSERT INTO powergrades_meta (id, next_album, next_still, rev) VALUES (1, 2, 1, 0);
 INSERT INTO powergrade_albums (id, ord, name) VALUES (1, 0, 'PowerGrade 1');
@@ -748,6 +786,18 @@ impl AppDb {
         if has("known_projects")? {
             removed.push("known_projects".into());
         }
+        for table in [
+            "windows",
+            "folders",
+            "viewer_background",
+            "pool_options",
+            "mixer_options",
+            "timeline_options",
+        ] {
+            if has(table)? {
+                removed.push(table.into());
+            }
+        }
         tx.commit().map_err(|e| db_err(&db.path, e))?;
         Ok(removed)
     }
@@ -774,13 +824,317 @@ impl AppDb {
             [],
         )
         .map_err(|e| db_err(&db.path, e))?;
-        tx.execute("DELETE FROM recent_projects", [])
-            .map_err(|e| db_err(&db.path, e))?;
-        tx.execute("DELETE FROM known_projects", [])
-            .map_err(|e| db_err(&db.path, e))?;
+        for table in [
+            "recent_projects",
+            "known_projects",
+            "windows",
+            "folders",
+            "viewer_background",
+            "pool_options",
+            "mixer_options",
+            "timeline_options",
+        ] {
+            tx.execute(&format!("DELETE FROM {table}"), [])
+                .map_err(|e| db_err(&db.path, e))?;
+        }
         tx.commit().map_err(|e| db_err(&db.path, e))?;
         let _ = db.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         Ok(())
+    }
+
+    pub fn window_placement(&self, name: &str) -> Result<Option<WindowPlacement>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT width, height, maximized, win_left, win_top, win_right, win_bottom, macos, pos_x, pos_y FROM windows WHERE name = ?1",
+            )
+            .map_err(|e| db_err(&self.path, e))?;
+        let mut rows = stmt
+            .query_map(params![name], |r| {
+                let size = match (r.get::<_, Option<f64>>(0)?, r.get::<_, Option<f64>>(1)?) {
+                    (Some(w), Some(h)) => Some([w as f32, h as f32]),
+                    _ => None,
+                };
+                let windows = match (
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, Option<i64>>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
+                ) {
+                    (Some(l), Some(t), Some(rt), Some(b)) => {
+                        Some([l as i32, t as i32, rt as i32, b as i32])
+                    }
+                    _ => None,
+                };
+                let position = match (r.get::<_, Option<f64>>(8)?, r.get::<_, Option<f64>>(9)?) {
+                    (Some(x), Some(y)) => Some([x as f32, y as f32]),
+                    _ => None,
+                };
+                Ok(WindowPlacement {
+                    size,
+                    maximized: r.get::<_, i64>(2)? != 0,
+                    windows,
+                    macos: r.get(7)?,
+                    position,
+                })
+            })
+            .map_err(|e| db_err(&self.path, e))?;
+        match rows.next() {
+            Some(row) => {
+                let p = row.map_err(|e| db_err(&self.path, e))?;
+                let size_ok = p.size.is_none_or(|s| {
+                    s.iter()
+                        .all(|v| v.is_finite() && (1.0..=16384.0).contains(v))
+                });
+                let pos_ok = p.position.is_none_or(|pt| pt.iter().all(|v| v.is_finite()));
+                Ok((size_ok && pos_ok).then_some(p))
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_window_placement(&mut self, name: &str, p: &WindowPlacement) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&self.path, e))?;
+        let (width, height) = p.size.map_or((None, None), |[w, h]| {
+            (Some(f64::from(w)), Some(f64::from(h)))
+        });
+        let (wl, wt, wr, wb) = p.windows.map_or((None, None, None, None), |[l, t, r, b]| {
+            (
+                Some(i64::from(l)),
+                Some(i64::from(t)),
+                Some(i64::from(r)),
+                Some(i64::from(b)),
+            )
+        });
+        let (px, py) = p.position.map_or((None, None), |[x, y]| {
+            (Some(f64::from(x)), Some(f64::from(y)))
+        });
+        tx.execute(
+            "INSERT OR REPLACE INTO windows (name, width, height, maximized, win_left, win_top, win_right, win_bottom, macos, pos_x, pos_y) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![name, width, height, i64::from(p.maximized), wl, wt, wr, wb, p.macos, px, py],
+        )
+        .map_err(|e| db_err(&self.path, e))?;
+        tx.commit().map_err(|e| db_err(&self.path, e))
+    }
+
+    pub fn load_window_placement(name: &str) -> Result<Option<WindowPlacement>> {
+        match Self::open_existing(&vidcut_system::dirs::config())? {
+            Some(db) => db.window_placement(name),
+            None => Ok(None),
+        }
+    }
+
+    pub fn write_window_placement(name: &str, p: &WindowPlacement) -> Result<()> {
+        Self::open()?.save_window_placement(name, p)
+    }
+
+    pub fn folders(&self) -> Result<SavedFolders> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT media, projects, exports FROM folders WHERE id = 1")
+            .map_err(|e| db_err(&self.path, e))?;
+        let mut rows = stmt
+            .query_map([], |r| {
+                Ok(SavedFolders {
+                    media: r.get::<_, Option<String>>(0)?.map(PathBuf::from),
+                    projects: r.get::<_, Option<String>>(1)?.map(PathBuf::from),
+                    exports: r.get::<_, Option<String>>(2)?.map(PathBuf::from),
+                })
+            })
+            .map_err(|e| db_err(&self.path, e))?;
+        match rows.next() {
+            Some(r) => r.map_err(|e| db_err(&self.path, e)),
+            None => Ok(SavedFolders::default()),
+        }
+    }
+
+    pub fn save_folders(&mut self, folders: &SavedFolders) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&self.path, e))?;
+        let media = folders
+            .media
+            .as_deref()
+            .map(|p| p.to_string_lossy().into_owned());
+        let projects = folders
+            .projects
+            .as_deref()
+            .map(|p| p.to_string_lossy().into_owned());
+        let exports = folders
+            .exports
+            .as_deref()
+            .map(|p| p.to_string_lossy().into_owned());
+        tx.execute(
+            "INSERT OR REPLACE INTO folders (id, media, projects, exports) VALUES (1, ?1, ?2, ?3)",
+            params![media, projects, exports],
+        )
+        .map_err(|e| db_err(&self.path, e))?;
+        tx.commit().map_err(|e| db_err(&self.path, e))
+    }
+
+    pub fn load_folders() -> Result<SavedFolders> {
+        match Self::open_existing(&vidcut_system::dirs::config())? {
+            Some(db) => db.folders(),
+            None => Ok(SavedFolders::default()),
+        }
+    }
+
+    pub fn write_folders(folders: &SavedFolders) -> Result<()> {
+        Self::open()?.save_folders(folders)
+    }
+
+    pub fn pool_options(&self) -> Result<PoolOptions> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT metadata FROM pool_options WHERE id = 1")
+            .map_err(|e| db_err(&self.path, e))?;
+        let mut rows = stmt
+            .query_map([], |r| {
+                Ok(PoolOptions {
+                    metadata: r.get::<_, i64>(0)? != 0,
+                })
+            })
+            .map_err(|e| db_err(&self.path, e))?;
+        match rows.next() {
+            Some(r) => r.map_err(|e| db_err(&self.path, e)),
+            None => Ok(PoolOptions::default()),
+        }
+    }
+
+    pub fn save_pool_options(&mut self, options: &PoolOptions) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&self.path, e))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO pool_options (id, metadata) VALUES (1, ?1)",
+            params![i64::from(options.metadata)],
+        )
+        .map_err(|e| db_err(&self.path, e))?;
+        tx.commit().map_err(|e| db_err(&self.path, e))
+    }
+
+    pub fn load_pool_options() -> Result<PoolOptions> {
+        match Self::open_existing(&vidcut_system::dirs::config())? {
+            Some(db) => db.pool_options(),
+            None => Ok(PoolOptions::default()),
+        }
+    }
+
+    pub fn write_pool_options(options: &PoolOptions) -> Result<()> {
+        Self::open()?.save_pool_options(options)
+    }
+
+    pub fn mixer_options(&self) -> Result<MixerOptions> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT vca FROM mixer_options WHERE id = 1")
+            .map_err(|e| db_err(&self.path, e))?;
+        let mut rows = stmt
+            .query_map([], |r| {
+                Ok(MixerOptions {
+                    vca: r.get::<_, i64>(0)? != 0,
+                })
+            })
+            .map_err(|e| db_err(&self.path, e))?;
+        match rows.next() {
+            Some(r) => r.map_err(|e| db_err(&self.path, e)),
+            None => Ok(MixerOptions::default()),
+        }
+    }
+
+    pub fn save_mixer_options(&mut self, options: &MixerOptions) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&self.path, e))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO mixer_options (id, vca) VALUES (1, ?1)",
+            params![i64::from(options.vca)],
+        )
+        .map_err(|e| db_err(&self.path, e))?;
+        tx.commit().map_err(|e| db_err(&self.path, e))
+    }
+
+    pub fn load_mixer_options() -> Result<MixerOptions> {
+        match Self::open_existing(&vidcut_system::dirs::config())? {
+            Some(db) => db.mixer_options(),
+            None => Ok(MixerOptions::default()),
+        }
+    }
+
+    pub fn write_mixer_options(options: &MixerOptions) -> Result<()> {
+        Self::open()?.save_mixer_options(options)
+    }
+
+    fn read_blob_row<T: DeserializeOwned + Default>(&self, table: &str) -> Result<T> {
+        let sql = format!("SELECT body FROM {table} WHERE id = 1");
+        let mut stmt = self
+            .conn
+            .prepare_cached(&sql)
+            .map_err(|e| db_err(&self.path, e))?;
+        let mut rows = stmt
+            .query_map([], |r| r.get::<_, Vec<u8>>(0))
+            .map_err(|e| db_err(&self.path, e))?;
+        match rows.next() {
+            Some(row) => {
+                let bytes = row.map_err(|e| db_err(&self.path, e))?;
+                mp_dec(&self.path, &bytes)
+            }
+            None => Ok(T::default()),
+        }
+    }
+
+    fn write_blob_row<T: Serialize>(&mut self, table: &str, value: &T) -> Result<()> {
+        let body = mp_enc(value)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&self.path, e))?;
+        tx.execute(
+            &format!("INSERT OR REPLACE INTO {table} (id, body) VALUES (1, ?1)"),
+            params![body],
+        )
+        .map_err(|e| db_err(&self.path, e))?;
+        tx.commit().map_err(|e| db_err(&self.path, e))
+    }
+
+    pub fn viewer_background(&self) -> Result<ViewerBackground> {
+        self.read_blob_row("viewer_background")
+    }
+
+    pub fn save_viewer_background(&mut self, background: ViewerBackground) -> Result<()> {
+        self.write_blob_row("viewer_background", &background)
+    }
+
+    pub fn timeline_options(&self) -> Result<TimelineOptions> {
+        self.read_blob_row("timeline_options")
+    }
+
+    pub fn save_timeline_options(&mut self, options: &TimelineOptions) -> Result<()> {
+        self.write_blob_row("timeline_options", options)
+    }
+
+    pub fn load_window_state() -> Result<WindowState> {
+        match Self::open_existing(&vidcut_system::dirs::config())? {
+            Some(db) => Ok(WindowState {
+                timeline: db.timeline_options().unwrap_or_default(),
+                viewer_background: db.viewer_background().unwrap_or_default(),
+            }),
+            None => Ok(WindowState::default()),
+        }
+    }
+
+    pub fn write_viewer_background(background: ViewerBackground) -> Result<()> {
+        Self::open()?.save_viewer_background(background)
+    }
+
+    pub fn write_timeline_options(options: &TimelineOptions) -> Result<()> {
+        Self::open()?.save_timeline_options(options)
     }
 }
 

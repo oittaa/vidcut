@@ -451,16 +451,8 @@ fn boxed(selected: &[MediaId], inside: Vec<MediaId>, toggle: bool) -> Vec<MediaI
     out
 }
 
-fn strip_path() -> std::path::PathBuf {
-    vidcut_system::dirs::config().join("pool.json")
-}
-
 fn strip_kept() -> bool {
-    std::fs::read_to_string(strip_path())
-        .ok()
-        .and_then(|t| serde_json::from_str::<vidcut_settings::window::PoolOptions>(&t).ok())
-        .unwrap_or_default()
-        .metadata
+    vidcut_bridge::ask().pool_options().metadata
 }
 
 fn header_sort(column: usize, sort: PoolSort, descending: bool) -> Option<(PoolSort, bool)> {
@@ -3376,15 +3368,8 @@ impl crate::pool::PoolUi {
 
     pub(crate) fn show_metadata_strip(&mut self, on: bool) {
         self.metadata_strip = on;
-        if let Some(dir) = strip_path().parent()
-            && std::fs::create_dir_all(dir).is_ok()
-        {
-            if let Ok(text) =
-                serde_json::to_string(&vidcut_settings::window::PoolOptions { metadata: on })
-            {
-                let _ = vidcut_system::temp::write(&strip_path(), text.as_bytes());
-            }
-        }
+        vidcut_bridge::ask()
+            .save_pool_options(&vidcut_settings::window::PoolOptions { metadata: on });
     }
 
     pub(crate) fn bin_target_at(&self, pos: Pos2) -> Option<String> {

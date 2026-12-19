@@ -50,7 +50,6 @@ use eframe::egui;
 use eframe::egui::Rect;
 use geometry::Scale;
 use gesture::{Drag, Gesture, Preview};
-use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -528,10 +527,6 @@ const RING: f32 = 3.0;
 const BADGE: f32 = 24.0;
 const EDGE_GLOW: f32 = 0.68;
 
-fn options_path() -> std::path::PathBuf {
-    vidcut_system::dirs::config().join("timeline.json")
-}
-
 fn shown_flags(options: &Options) -> u16 {
     (lookup::MARKER_COLORS.iter().enumerate())
         .filter(|(_, c)| !options.hidden_flags.iter().any(|h| h == *c))
@@ -539,16 +534,9 @@ fn shown_flags(options: &Options) -> u16 {
 }
 
 pub(crate) fn load_options() -> Options {
-    std::fs::read_to_string(options_path())
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    vidcut_bridge::ask().window_state().timeline
 }
 
 pub(super) fn save_options(options: &Options) {
-    if let Some(dir) = options_path().parent()
-        && std::fs::create_dir_all(dir).is_ok()
-    {
-        let _ = vidcut_system::temp::write(&options_path(), json!(options).to_string().as_bytes());
-    }
+    vidcut_bridge::ask().save_timeline_options(options);
 }

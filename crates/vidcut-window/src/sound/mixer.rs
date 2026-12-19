@@ -29,24 +29,12 @@ use vidcut_project::lookup::buses::send_count;
 
 const HOLDS_KEPT: usize = 1024;
 
-fn mixer_options_path() -> std::path::PathBuf {
-    vidcut_system::dirs::config().join("mixer.json")
-}
-
 pub(super) fn load_mixer_options() -> MixerOptions {
-    std::fs::read_to_string(mixer_options_path())
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    vidcut_bridge::ask().mixer_options()
 }
 
 pub(super) fn save_mixer_options(options: &MixerOptions) {
-    if let Some(dir) = mixer_options_path().parent()
-        && std::fs::create_dir_all(dir).is_ok()
-        && let Ok(bytes) = serde_json::to_vec(options)
-    {
-        let _ = vidcut_system::temp::write(&mixer_options_path(), &bytes);
-    }
+    vidcut_bridge::ask().save_mixer_options(options);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
