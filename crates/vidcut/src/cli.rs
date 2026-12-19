@@ -1393,7 +1393,7 @@ pub(crate) fn command() -> Command {
                 .global(true)
                 .action(ArgAction::SetTrue)
                 .conflicts_with("instance")
-                .help("Run here even if a GUI has the project open"),
+                .help("Run here without a GUI (refused if a GUI has the project open)"),
         )
         .arg(
             Arg::new("instance")

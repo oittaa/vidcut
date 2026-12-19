@@ -229,7 +229,6 @@ fn kind_color(kind: ClientKind) -> Color32 {
         ClientKind::Cli => Color32::from_rgb(64, 160, 150),
         ClientKind::Mcp => Color32::from_rgb(150, 110, 225),
         ClientKind::Ipc => Color32::from_rgb(80, 135, 215),
-        ClientKind::File => Color32::from_rgb(210, 135, 55),
         ClientKind::Other => Color32::from_rgb(120, 120, 130),
     }
 }

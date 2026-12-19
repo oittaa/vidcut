@@ -672,7 +672,7 @@
 - **vidcut: who made a step, and when:**
   - Each step keeps who made it, and when.
   - The maker can be the GUI, the CLI, or an MCP client by its own name.
-  - The maker can also be another program over IPC, or a program that wrote the project file.
+  - The maker can also be another program over IPC.
   - A script or an agent on the CLI names itself with `--client` (`VIDCUT_CLIENT`).
   - The History window puts a badge on the steps that the GUI did not make. It tells how long ago each step was made.
   - The window marks where each GUI session started ("Opened Tue 14:02").
@@ -687,7 +687,6 @@
     - A jump to a step puts the playhead as the same undos or redos in a row do.
   - In the panel, Up and Down step through the history in the same way. Enter goes to the step. Esc comes back to the current state of the project.
   - Copy as Command in the right-click menu of a step copies its request as a `vidcut rpc` command.
-  - A step that another program made by writing the project file has no request, and no Copy as Command.
   - When the current step is older than the newest twenty, Edit > History lists the twenty steps around the current step.
 - **vidcut's versions:**
   - The steps that a new change discards stay in the history as a version.

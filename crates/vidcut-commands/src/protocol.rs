@@ -1150,7 +1150,6 @@ pub enum ClientKind {
     Cli,
     Mcp,
     Ipc,
-    File,
     #[serde(other)]
     Other,
 }
@@ -1162,7 +1161,6 @@ impl ClientKind {
             Self::Cli => "CLI",
             Self::Mcp => "MCP",
             Self::Ipc => "IPC",
-            Self::File => "File",
             Self::Other => "Other",
         }
     }
