@@ -16,6 +16,7 @@ pub mod duck;
 pub mod dynamics;
 pub mod edited;
 pub mod effect_keys;
+pub mod encoders;
 pub mod equalizer;
 pub mod export;
 pub mod fader;

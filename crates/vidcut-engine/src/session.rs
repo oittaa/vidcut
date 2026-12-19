@@ -592,7 +592,7 @@ pub(crate) fn run_with(
             let detected = export::detected(*refresh);
             let ans = export::encoders_list_answer(
                 &detected,
-                &detected.in_use(),
+                &vidcut_play::export::encode::in_use(&detected),
                 crate::preferences::gpu_acceleration(),
             );
             project_answer(vidcut_commands::ProjectAnswer::EncodersList(Box::new(ans)))

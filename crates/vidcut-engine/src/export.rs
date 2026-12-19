@@ -2953,7 +2953,7 @@ pub(crate) fn describe(
 }
 
 pub(crate) fn availability(refresh: bool) -> Availability {
-    detected(refresh).in_use()
+    vidcut_play::export::encode::in_use(&detected(refresh))
 }
 
 fn tested_with() -> String {
@@ -2973,7 +2973,7 @@ pub(crate) fn detected(refresh: bool) -> Availability {
         && let Ok(cached) = serde_json::from_str::<Value>(&text)
         && cached["key"] == key
         && let Ok(a) = serde_json::from_value::<Availability>(cached["availability"].clone())
-        && a.covers(&vidcut_play::export::encode::probes())
+        && vidcut_play::export::encode::covers(&a, &vidcut_play::export::encode::probes())
     {
         return a;
     }

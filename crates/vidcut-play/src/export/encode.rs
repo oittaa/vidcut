@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use vidcut_project::export::color::Abilities;
 use vidcut_project::export::{
     AudioCodec, AudioSettings, EncoderChoice, FirstPass, Multipass, VideoCodec, VideoSettings,
@@ -201,47 +201,41 @@ pub struct AudioEncoder {
     pub bitrate: Option<u64>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Availability {
-    pub encoders: Vec<EncoderStatus>,
+pub use vidcut_project::encoders::Availability;
+
+pub fn covers(a: &Availability, probes: &[Probe]) -> bool {
+    probes.iter().all(|p| {
+        a.encoders.iter().any(|e| {
+            e.encoder == p.encoder
+                && e.kind == p.kind
+                && e.device == p.device
+                && e.pixel == pixel_name(p.pixel)
+        })
+    })
 }
 
-impl Availability {
-    pub fn covers(&self, probes: &[Probe]) -> bool {
-        probes.iter().all(|p| {
-            self.encoders.iter().any(|e| {
-                e.encoder == p.encoder
-                    && e.kind == p.kind
-                    && e.device == p.device
-                    && e.pixel == pixel_name(p.pixel)
-            })
-        })
+pub fn in_use(a: &Availability) -> Availability {
+    match vidcut_media::gpus::in_use() {
+        Some(gpu) => on(a, &gpu),
+        None => a.clone(),
     }
+}
 
-    pub fn in_use(&self) -> Self {
-        match vidcut_media::gpus::in_use() {
-            Some(gpu) => self.on(&gpu),
-            None => self.clone(),
-        }
+pub(crate) fn on(a: &Availability, gpu: &vidcut_media::gpus::Gpu) -> Availability {
+    Availability {
+        encoders: a.encoders.iter().filter(|e| gpu.ran(e)).cloned().collect(),
     }
+}
 
-    pub(crate) fn on(&self, gpu: &vidcut_media::gpus::Gpu) -> Self {
-        Self {
-            encoders: self
-                .encoders
-                .iter()
-                .filter(|e| gpu.ran(e))
-                .cloned()
-                .collect(),
-        }
-    }
-
-    pub(crate) fn find(&self, name: &str, pixel: format::Pixel) -> Option<&EncoderStatus> {
-        let pix = pixel_name(pixel);
-        self.encoders
-            .iter()
-            .find(|e| e.ok && e.encoder == name && e.pixel == pix)
-    }
+pub(crate) fn find<'a>(
+    a: &'a Availability,
+    name: &str,
+    pixel: format::Pixel,
+) -> Option<&'a EncoderStatus> {
+    let pix = pixel_name(pixel);
+    a.encoders
+        .iter()
+        .find(|e| e.ok && e.encoder == name && e.pixel == pix)
 }
 
 pub fn pixel_name(p: format::Pixel) -> String {
@@ -311,7 +305,7 @@ pub fn abilities(v: &VideoSettings, available: &Availability) -> Abilities {
     let writes = |kind: EncoderChoice, ten: bool| match (kind, name(kind)) {
         (_, None) => false,
         (EncoderChoice::Cpu, Some(n)) => !ten || cpu_ten_bit(n),
-        (k, Some(n)) => available.find(n, gpu_pixel(v, k, ten)).is_some(),
+        (k, Some(n)) => find(available, n, gpu_pixel(v, k, ten)).is_some(),
     };
     let first = kinds.iter().copied().find(|&k| writes(k, false));
     Abilities {
@@ -444,7 +438,7 @@ fn video_encoder(
         return Ok(None);
     };
     let pixel = gpu_pixel(v, kind, ten);
-    let Some(status) = available.find(name, pixel) else {
+    let Some(status) = find(available, name, pixel) else {
         if asked {
             return Err(Error::Invalid(format!(
                 "{title} isn't available on this machine ({name}, {})",

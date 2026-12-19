@@ -476,8 +476,8 @@ fn own(codec: ProxyCodec, available: &Availability) -> Vec<ProxyEncoder> {
     };
     let mut out = Vec::new();
     for &(name, codec, kind, pixel) in hardware {
-        if let Some(status) = available.find(name, pixel) {
-            let works = |p| available.find(name, p).is_some();
+        if let Some(status) = encode::find(available, name, pixel) {
+            let works = |p| encode::find(available, name, p).is_some();
             out.push(ProxyEncoder {
                 name: name.into(),
                 codec,

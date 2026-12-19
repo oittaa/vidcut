@@ -1,24 +1,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use serde::{Deserialize, Serialize};
-use vidcut_project::export::EncoderChoice;
+use serde::Serialize;
+pub use vidcut_project::encoders::EncoderStatus;
 
 pub const NVIDIA: u32 = 0x10de;
 pub const AMD: u32 = 0x1002;
 pub const INTEL: u32 = 0x8086;
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EncoderStatus {
-    pub encoder: String,
-    pub kind: EncoderChoice,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub device: Option<String>,
-    pub pixel: String,
-    pub ok: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Gpu {
