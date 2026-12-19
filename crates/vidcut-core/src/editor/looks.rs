@@ -47,15 +47,31 @@ pub fn models_after(
 ) -> Result<Models> {
     let mut working = p.clone();
     let mut pg = powergrades_for(request, env)?;
-    run(
+    let settings = EditSettings::default();
+    let known = KnownValues::default();
+    let mut used = Vec::new();
+    let mut calc = CalcCtx {
+        settings: &settings,
+        known: &known,
+        used: &mut used,
+        step: 0,
+    };
+    match run(
         &mut working,
         &mut pg,
         request,
         env,
+        &mut calc,
         playhead,
         Pass::DryRun,
         None,
-    )?;
+    ) {
+        Ok(_) => {}
+        Err(Missing::Need(_)) => {
+            return Err(Error::usage("speech is transcribed by the vidcut program"));
+        }
+        Err(Missing::Err(e)) => return Err(e),
+    }
     let (retimes, upscalers) = models_used(p, sheet_id);
     let (after, scaled) = models_used(&working, &working.open_sheet());
     Ok((

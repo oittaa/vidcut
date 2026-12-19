@@ -27,6 +27,7 @@ use vidcut_project::model::{
 use vidcut_project::time::{RangeSpec, Rational, TimeContext, TimeSpec};
 use vidcut_system::time::now_ms;
 
+use super::EditSettings;
 use crate::describe::{Words, bin_name, edit_side, file_name, named, set};
 
 use super::Env;
@@ -49,6 +50,7 @@ pub(super) fn try_edit(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Option<Result<(TimelineAnswer, TrackNames)>> {
@@ -69,9 +71,11 @@ pub(super) fn try_edit(
         }
         TimelineCommand::TimelineSet(set) => timeline_set(p, set, playhead).map(plain),
         TimelineCommand::TimelineImport(params) => {
-            timeline_import(p, sheet_id, params, env, dry_run).map(plain)
+            timeline_import(p, sheet_id, params, env, settings, dry_run).map(plain)
         }
-        TimelineCommand::MulticamCreate(params) => multicam_create(p, env, params).map(plain),
+        TimelineCommand::MulticamCreate(params) => {
+            multicam_create(p, env, settings, params).map(plain)
+        }
         TimelineCommand::MulticamClip(params) => multicam_clip(p, env, params).map(plain),
         TimelineCommand::MulticamCut { angle, at, tracks } => {
             multicam_cut(p, sheet_id, *angle, at.as_ref(), *tracks, playhead).map(plain)
@@ -148,7 +152,7 @@ pub(super) fn try_edit(
         }
         TimelineCommand::TrackMove { track, to } => track_move(p, sheet_id, track, to).map(plain),
         TimelineCommand::TrackSet(params) => {
-            track_set(p, sheet_id, params, env, dry_run).map(plain)
+            track_set(p, sheet_id, params, env, settings, dry_run).map(plain)
         }
         TimelineCommand::MulticamLayout { .. }
         | TimelineCommand::MulticamList {}
@@ -177,6 +181,7 @@ pub(super) fn try_query(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Option<Result<(TimelineAnswer, TrackNames)>> {
@@ -203,7 +208,9 @@ pub(super) fn try_query(
         TimelineCommand::TimelineList {} => Ok(timeline_list(p)),
         TimelineCommand::TrackList {} => Ok(track_list(p, sheet_id)),
         TimelineCommand::MarksGet { media } => marks_get(p, sheet_id, *media).map(plain),
-        TimelineCommand::TimelineIndex(params) => timeline_index(p, sheet_id, params, env, dry_run),
+        TimelineCommand::TimelineIndex(params) => {
+            timeline_index(p, sheet_id, params, env, settings, dry_run)
+        }
         TimelineCommand::MarkersList {
             media,
             clip,
@@ -211,7 +218,7 @@ pub(super) fn try_query(
             color,
         } => markers_list(p, sheet_id, *media, *clip, *all, color.as_deref()),
         TimelineCommand::MarkersExport(params) => {
-            markers_export(p, sheet_id, params, env, dry_run).map(plain)
+            markers_export(p, sheet_id, params, env, settings, dry_run).map(plain)
         }
         _ => return None,
     })
@@ -423,6 +430,7 @@ fn timeline_import(
     sheet_id: &SheetId,
     params: &TimelineImport,
     env: &dyn Env,
+    settings: &EditSettings,
     dry_run: bool,
 ) -> Result<TimelineAnswer> {
     let TimelineImport {
@@ -451,6 +459,7 @@ fn timeline_import(
             adopt_rate: true,
         },
         env,
+        settings,
     )?;
     Ok(TimelineAnswer::Import(Box::new(out)))
 }
@@ -458,6 +467,7 @@ fn timeline_import(
 fn multicam_create(
     p: &mut Project,
     env: &dyn Env,
+    settings: &EditSettings,
     params: &MulticamCreate,
 ) -> Result<TimelineAnswer> {
     let MulticamCreate {
@@ -472,7 +482,7 @@ fn multicam_create(
         rows: rows.as_deref(),
         name: name
             .clone()
-            .unwrap_or_else(|| format!("Media Sync {}", env.local_stamp())),
+            .unwrap_or_else(|| format!("Media Sync {}", settings.local_stamp)),
         bin: bin.as_deref().unwrap_or_default(),
     };
     let made = vidcut_edit::multicam::create(p, env, &media.to_vec(), new)?;
@@ -1021,6 +1031,7 @@ fn track_set(
     sheet_id: &SheetId,
     params: &TrackSet,
     env: &dyn Env,
+    settings: &EditSettings,
     dry_run: bool,
 ) -> Result<TimelineAnswer> {
     let TrackSet {
@@ -1103,7 +1114,7 @@ fn track_set(
             (Some(s), None) => Some(lookup::subtitles::checked_style(s)?),
             (None, Some(l)) => Some(
                 ops::looks::subtitle_look(
-                    env.looks(vidcut_settings::looks::LookKind::Subtitles),
+                    settings.looks(vidcut_settings::looks::LookKind::Subtitles),
                     l,
                 )?
                 .style,
@@ -1670,6 +1681,7 @@ fn timeline_index(
     sheet_id: &SheetId,
     params: &TimelineIndex,
     env: &dyn Env,
+    settings: &EditSettings,
     dry_run: bool,
 ) -> Result<(TimelineAnswer, TrackNames)> {
     let TimelineIndex {
@@ -1690,7 +1702,8 @@ fn timeline_index(
     }
     let layout_cols = match layout {
         Some(name) => Some(
-            env.index_layout(name)
+            settings
+                .index_layout(name)
                 .ok_or_else(|| Error::not_found(format!("no column layout {name:?}")))?
                 .columns,
         ),
@@ -1859,6 +1872,7 @@ fn markers_export(
     sheet_id: &SheetId,
     params: &MarkersExport,
     env: &dyn Env,
+    settings: &EditSettings,
     dry_run: bool,
 ) -> Result<TimelineAnswer> {
     let MarkersExport {
@@ -1889,7 +1903,10 @@ fn markers_export(
     let rows = lookup::index::marker_rows(p, sheet_id, color.as_deref(), *clips);
     if !dry_run {
         let thumbs = env.marker_thumbs(p, sheet_id, &rows);
-        let project_name = env.project_title().unwrap_or_else(|| "Untitled".into());
+        let project_name = settings
+            .project_title
+            .clone()
+            .unwrap_or_else(|| "Untitled".into());
         let pdf = ops::markers_pdf::render(p, sheet_id, &project_name, &rows, &thumbs, now_ms());
         env.write_file(out, &pdf)?;
     }

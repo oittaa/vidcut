@@ -44,11 +44,21 @@ pub fn ready() {
 
 impl Edits for Answers {
     fn preview(&self, p: &mut Project, commands: &[Request]) -> Result<()> {
-        editor::preview(p, commands, &AvEnv::new())
+        editor::preview(
+            p,
+            commands,
+            &AvEnv::new().settings_for_all(commands),
+            &AvEnv::new(),
+        )
     }
 
     fn outcome(&self, p: &Project, command: &Request) -> Result<Project> {
-        editor::outcome(p, command, &AvEnv::new())
+        editor::outcome(
+            p,
+            command,
+            &AvEnv::new().settings_for(command),
+            &AvEnv::new(),
+        )
     }
 
     fn label(&self, request: &Request, p: &Project, sheet_id: &SheetId) -> String {
@@ -141,8 +151,7 @@ impl Edits for Answers {
     }
 
     fn looks(&self, kind: LookKind) -> Vec<Look> {
-        use vidcut_core::Env;
-        ops::looks::all(AvEnv::new().looks(kind), kind).looks
+        ops::looks::all(AvEnv::new().looks_listing(kind), kind).looks
     }
 
     fn sync_rows(

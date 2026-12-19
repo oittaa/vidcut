@@ -19,7 +19,7 @@ use vidcut_project::model::{
 use vidcut_project::time::{Rational, TimeContext};
 
 use super::resolve::{forget_tape_marks, resolve_clip, resolve_clips};
-use super::*;
+use super::{EditSettings, *};
 use vidcut_project::lookup;
 
 pub(super) fn first_video_sets_format(p: &mut Project, info: &MediaInfo) {
@@ -166,7 +166,7 @@ pub(super) fn bring_back(
     true
 }
 
-pub(super) fn still_secs(p: &Project, sheet_id: &SheetId, env: &dyn Env) -> Result<f64> {
+pub(super) fn still_secs(p: &Project, sheet_id: &SheetId, settings: &EditSettings) -> Result<f64> {
     let c = TimeContext {
         start_tc: 0,
         ..p.time_context(sheet_id, None)
@@ -174,7 +174,7 @@ pub(super) fn still_secs(p: &Project, sheet_id: &SheetId, env: &dyn Env) -> Resu
     let secs = p
         .settings
         .fps
-        .frames_to_secs(c.resolve(&env.still_duration())?);
+        .frames_to_secs(c.resolve(&settings.still_duration)?);
     if !(secs > 0.0 && secs <= vidcut_project::model::STILL_LIMIT_SECS) {
         return Err(Error::invalid(
             "the still duration of the preferences is not from a frame to 17 h 40 min",
@@ -201,10 +201,12 @@ impl FolderImport {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn add_folder(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
+    settings: &EditSettings,
     files: &mut PoolFiles,
     folder: &Folder,
     bin: &str,
@@ -256,7 +258,7 @@ pub(super) fn add_folder(
                 continue;
             }
         };
-        let still = still_secs(p, sheet_id, env)?;
+        let still = still_secs(p, sheet_id, settings)?;
         let (id, subclips) = add_media(p, sheet_id, files, (probed, None), still);
         let added: Vec<MediaId> = std::iter::once(id).chain(subclips).collect();
         ops::move_media(p, &pool_items(&added), bin)?;
@@ -273,7 +275,7 @@ pub(super) fn add_folder(
             continue;
         }
         let inner = format!("{bin}/{}", name.trim());
-        add_folder(p, sheet_id, env, files, sub, &inner, out)?;
+        add_folder(p, sheet_id, env, settings, files, sub, &inner, out)?;
     }
     Ok(())
 }
@@ -298,10 +300,12 @@ pub(super) fn no_media(path: &Path, skipped: &[SkippedFile]) -> String {
     text
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn relink(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
+    settings: &EditSettings,
     media: Option<&OneOrMany<MediaId>>,
     path: Option<&Path>,
     search: &[PathBuf],
@@ -340,7 +344,7 @@ pub(super) fn relink(
                 same,
                 why,
             });
-            replace_file(p, sheet_id, env, m.id, probed, same, dry_run)?;
+            replace_file(p, sheet_id, env, settings, m.id, probed, same, dry_run)?;
         }
         (None, false) => {
             let name = |m: &Media| m.path.file_name().map(OsStr::to_os_string);
@@ -356,7 +360,7 @@ pub(super) fn relink(
                             same: true,
                             why: None,
                         });
-                        replace_file(p, sheet_id, env, m.id, probed, true, dry_run)?;
+                        replace_file(p, sheet_id, env, settings, m.id, probed, true, dry_run)?;
                     }
                     Some((probed, Some(why))) => {
                         different.push(RelinkDifferent {
@@ -485,10 +489,12 @@ pub(super) fn common_tail(a: &Path, b: &Path) -> usize {
         .count()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn replace_file(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
+    settings: &EditSettings,
     id: MediaId,
     probed: ProbedMedia,
     same: bool,
@@ -520,7 +526,7 @@ pub(super) fn replace_file(
             (proxy.source_size, proxy.source_mtime_ns) = (probed.size, probed.mtime_ns);
             p.media.get_mut(id).expect("found above").proxy = Some(proxy);
         }
-        Some(old) if !dry_run => env.remove_proxy_file(&old.path_in(&env.proxy_dir()))?,
+        Some(old) if !dry_run => env.remove_proxy_file(&old.path_in(&settings.proxy_dir))?,
         _ => {}
     }
     if p.media(id).map(|m| p.media_frames(m)) != Some(frames) {
@@ -990,18 +996,19 @@ pub(super) fn proxy_targets(
 pub(super) fn proxy_generate(
     p: &mut Project,
     env: &dyn Env,
+    settings: &EditSettings,
     media: Option<&OneOrMany<MediaId>>,
     width: Option<u32>,
     auto: bool,
     dry_run: bool,
 ) -> Result<ProxyGenerateAnswer> {
-    let rules = env.proxy_rules();
+    let rules = &settings.proxy_rules;
     let longest = proxy_longest(width, rules.size)?;
     let mut ids = proxy_targets(p, media)?;
-    let dir = env.proxy_dir();
+    let dir = &settings.proxy_dir;
     let lost = |m: &Media| {
         m.fresh_proxy()
-            .filter(|x| !env.proxy_present(&x.path_in(&dir)))
+            .filter(|x| !env.proxy_present(&x.path_in(dir)))
             .cloned()
     };
     if auto {
@@ -1018,7 +1025,7 @@ pub(super) fn proxy_generate(
             Some(x) => (x.width.max(x.height), Some(x.codec.as_str())),
             None => (longest, None),
         };
-        let made = env.generate_proxy(&item, size, codec, &dir, dry_run)?;
+        let made = env.generate_proxy(&item, size, codec, dir, dry_run)?;
         let file = made
             .path
             .file_name()
@@ -1038,7 +1045,7 @@ pub(super) fn proxy_generate(
             && old.file != entry.file
             && !dry_run
         {
-            env.remove_proxy_file(&old.path_in(&dir))?;
+            env.remove_proxy_file(&old.path_in(dir))?;
         }
         m.proxy = Some(entry);
         proxies.push(GeneratedProxyInfo {
@@ -1056,6 +1063,7 @@ pub(super) fn proxy_generate(
 pub(super) fn proxy_remove(
     p: &mut Project,
     env: &dyn Env,
+    settings: &EditSettings,
     media: Option<&OneOrMany<MediaId>>,
     dry_run: bool,
 ) -> Result<ProxyRemoveAnswer> {
@@ -1081,14 +1089,14 @@ pub(super) fn proxy_remove(
         }
     };
     let mut cleared = Vec::new();
-    let dir = env.proxy_dir();
+    let dir = &settings.proxy_dir;
     for id in ids {
         let m = p.media.get_mut(id).expect("checked");
         let Some(old) = m.proxy.take() else {
             continue;
         };
         if !dry_run {
-            env.remove_proxy_file(&old.path_in(&dir))?;
+            env.remove_proxy_file(&old.path_in(dir))?;
         }
         cleared.push(id);
     }

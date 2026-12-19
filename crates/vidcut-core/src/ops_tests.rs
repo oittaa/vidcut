@@ -1199,7 +1199,10 @@ fn edit_gap_delete_ripples_only_tracks_with_sync_lock_on() {
         json!({"range": "50f..100f", "across": true, "track": "V1"}),
     ))
     .unwrap();
-    let out = f.editor.apply(env, &f.env, Some(120)).unwrap();
+    let out = f
+        .editor
+        .apply(env, &f.env.settings(), &f.env, Some(120))
+        .unwrap();
     assert_eq!(spans_of(&f, "V1"), vec![(0, 50), (50, 100)]);
     assert_eq!(spans_of(&f, "V2"), vec![(0, 150)]);
     assert_eq!(spans_of(&f, "A2"), vec![(0, 50), (50, 100)]);

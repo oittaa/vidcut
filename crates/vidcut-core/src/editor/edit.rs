@@ -35,39 +35,44 @@ impl Pass {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     p: &mut Project,
     pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     pass: Pass,
     labels: Option<&mut Vec<String>>,
-) -> Result<(Answer, TrackNames)> {
+) -> Ask<(Answer, TrackNames)> {
     match request {
         Request::Project(ProjectCommand::Apply { commands, .. }) => {
-            batch(p, pg, commands, env, playhead, pass, labels).map(|a| {
+            batch(p, pg, commands, env, calc, playhead, pass, labels).map(|a| {
                 (
                     Answer::Project(ProjectAnswer::Apply(a)),
                     TrackNames::default(),
                 )
             })
         }
-        _ => mutate(p, pg, request, env, playhead, pass == Pass::DryRun),
+        _ => mutate(p, pg, request, env, calc, playhead, pass == Pass::DryRun),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn batch(
     p: &mut Project,
     pg: &mut PowerGrades,
     commands: &[Request],
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     pass: Pass,
     mut labels: Option<&mut Vec<String>>,
-) -> Result<ApplyAnswer> {
+) -> Ask<ApplyAnswer> {
     let mut results = Vec::new();
     for (i, cmd) in commands.iter().enumerate() {
+        calc.step = i;
         if matches!(
             cmd,
             Request::Project(
@@ -85,7 +90,8 @@ pub(super) fn batch(
                 "entry {}: {} cannot be batched",
                 i + 1,
                 cmd.method()
-            )));
+            ))
+            .into());
         }
         let r = if cmd.is_mutation() {
             if let Some(labels) = labels.as_deref_mut() {
@@ -95,20 +101,29 @@ pub(super) fn batch(
                 ops::grade_versions::stores_filled(p);
             }
             let was = vidcut_project::nesting::lengths(p);
-            let r = mutate(p, pg, cmd, env, playhead, pass == Pass::DryRun)
-                .and_then(|(a, n)| need_timeline(p, &p.open_sheet()).map(|_| (a, n)));
+            let r =
+                mutate(p, pg, cmd, env, calc, playhead, pass == Pass::DryRun).and_then(|(a, n)| {
+                    need_timeline(p, &p.open_sheet())
+                        .map(|_| (a, n))
+                        .map_err(Missing::from)
+                });
             ops::nested::ends_kept(p, &was);
             r
         } else {
             let dry_run = pass != Pass::Edit;
-            query(p, &Labels::default(), cmd, env, playhead, dry_run)
+            query(p, &Labels::default(), cmd, env, calc, playhead, dry_run)
         };
-        let (result, track_names) = r.map_err(|e| {
-            Error::new(
-                e.code,
-                format!("entry {} ({}): {}", i + 1, cmd.method(), e.message),
-            )
-        })?;
+        let (result, track_names) = match r {
+            Ok(v) => v,
+            Err(Missing::Need(n)) => return Err(Missing::Need(n)),
+            Err(Missing::Err(e)) => {
+                return Err(Error::new(
+                    e.code,
+                    format!("entry {} ({}): {}", i + 1, cmd.method(), e.message),
+                )
+                .into());
+            }
+        };
         results.push(ApplyEntry {
             method: cmd.method(),
             result,
@@ -118,40 +133,87 @@ pub(super) fn batch(
     Ok(ApplyAnswer { results })
 }
 
-pub fn preview(p: &mut Project, requests: &[Request], env: &dyn Env) -> Result<()> {
+pub fn preview(
+    p: &mut Project,
+    requests: &[Request],
+    settings: &EditSettings,
+    env: &dyn Env,
+) -> Result<()> {
+    let known = KnownValues::default();
+    let mut used = Vec::new();
+    let mut calc = CalcCtx {
+        settings,
+        known: &known,
+        used: &mut used,
+        step: 0,
+    };
     for request in requests {
         let mut normalized = request.clone();
         normalized.check_and_normalize()?;
         if let Request::Project(ProjectCommand::Apply { commands, .. }) = &normalized {
-            preview(p, commands, env)?;
+            preview(p, commands, settings, env)?;
             continue;
         }
         vidcut_edit::values::requested(&normalized)?;
         let sheet_id = &p.open_sheet();
-        on_layer(
+        match on_layer(
             p,
             sheet_id,
             &mut PowerGrades::default(),
             &normalized,
             env,
+            &mut calc,
             None,
             true,
-        )?;
+        ) {
+            Ok(_) => {}
+            Err(Missing::Need(_)) => {
+                return Err(Error::usage("speech is transcribed by the vidcut program"));
+            }
+            Err(Missing::Err(e)) => return Err(e),
+        }
         vidcut_edit::values::reached(p, &p.open_sheet())?;
     }
     Ok(())
 }
 
-pub fn outcome(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
+pub fn outcome(
+    p: &Project,
+    request: &Request,
+    settings: &EditSettings,
+    env: &dyn Env,
+) -> Result<Project> {
     let mut normalized = request.clone();
     normalized.check_and_normalize()?;
     let mut q = p.clone();
+    let known = KnownValues::default();
+    let mut used = Vec::new();
+    let mut calc = CalcCtx {
+        settings,
+        known: &known,
+        used: &mut used,
+        step: 0,
+    };
     let commands = match &normalized {
         Request::Project(ProjectCommand::Apply { commands, .. }) => commands.as_slice(),
         one => std::slice::from_ref(one),
     };
     for one in commands {
-        mutate(&mut q, &mut PowerGrades::default(), one, env, None, true)?;
+        match mutate(
+            &mut q,
+            &mut PowerGrades::default(),
+            one,
+            env,
+            &mut calc,
+            None,
+            true,
+        ) {
+            Ok(_) => {}
+            Err(Missing::Need(_)) => {
+                return Err(Error::usage("speech is transcribed by the vidcut program"));
+            }
+            Err(Missing::Err(e)) => return Err(e),
+        }
     }
     Ok(q)
 }
@@ -161,16 +223,17 @@ pub(super) fn mutate(
     pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<(Answer, TrackNames)> {
+) -> Ask<(Answer, TrackNames)> {
     vidcut_edit::values::requested(request)?;
     let sheet_id = &p.open_sheet();
     let before = match request {
         Request::Edit(EditCommand::EditPaste(_)) => None,
         _ => ops::automation::Before::of(p, sheet_id),
     };
-    let out = on_layer(p, sheet_id, pg, request, env, playhead, dry_run)?;
+    let out = on_layer(p, sheet_id, pg, request, env, calc, playhead, dry_run)?;
     if let Some(before) = before {
         let now = p.open_sheet();
         ops::automation::follow(&before, p, &now);
@@ -179,67 +242,100 @@ pub(super) fn mutate(
     Ok(out)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_layer(
     p: &mut Project,
     sheet_id: &SheetId,
     pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<(Answer, TrackNames)> {
+) -> Ask<(Answer, TrackNames)> {
     let swapped = ops::layers::swap_in(p, sheet_id, request)?;
-    let out = edited(p, sheet_id, pg, request, env, playhead, dry_run);
+    let out = edited(p, sheet_id, pg, request, env, calc, playhead, dry_run);
     if let Some(s) = swapped {
         ops::layers::swap_out(p, &p.open_sheet(), s);
     }
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn edited(
     p: &mut Project,
     sheet_id: &SheetId,
     pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Result<(Answer, TrackNames)> {
+) -> Ask<(Answer, TrackNames)> {
     if !p.compound_path.is_empty() && subtitle_mutation(request) {
-        return Err(Error::invalid("compound clips do not hold subtitles"));
+        return Err(Error::invalid("compound clips do not hold subtitles").into());
     }
     if let Some(res) = super::export::try_edit(p, request) {
-        return res.map(|(a, n)| (Answer::Export(a), n));
+        return res
+            .map(|(a, n)| (Answer::Export(a), n))
+            .map_err(Missing::from);
     }
-    if let Some(res) = super::sound::try_edit(p, sheet_id, request, env, playhead) {
-        return res.map(|(a, n)| (Answer::Sound(a), n));
+    if let Some(res) = super::sound::try_edit(p, sheet_id, request, env, calc.settings, playhead) {
+        return res
+            .map(|(a, n)| (Answer::Sound(a), n))
+            .map_err(Missing::from);
     }
-    if let Some(res) = super::subtitles::try_edit(p, sheet_id, request, env, playhead) {
+    if let Some(res) = super::subtitles::try_edit(p, sheet_id, request, env, calc, playhead) {
         return res.map(|(a, n)| (Answer::Subtitles(a), n));
     }
-    if let Some(res) = super::media_cmd::try_edit(p, sheet_id, request, env, playhead, dry_run) {
+    if let Some(res) =
+        super::media_cmd::try_edit(p, sheet_id, request, env, calc, playhead, dry_run)
+    {
         return res.map(|(a, n)| (Answer::Media(a), n));
     }
-    if let Some(res) = super::project::try_edit(p, sheet_id, pg, request, env, playhead, dry_run) {
+    if let Some(res) =
+        super::project::try_edit(p, sheet_id, pg, request, env, calc, playhead, dry_run)
+    {
         return res.map(|(a, n)| (Answer::Project(a), n));
     }
-    if let Some(res) = super::timeline::try_edit(p, sheet_id, request, env, playhead, dry_run) {
-        return res.map(|(a, n)| (Answer::Timeline(a), n));
+    if let Some(res) =
+        super::timeline::try_edit(p, sheet_id, request, env, calc.settings, playhead, dry_run)
+    {
+        return res
+            .map(|(a, n)| (Answer::Timeline(a), n))
+            .map_err(Missing::from);
     }
-    if let Some(res) = super::color::try_edit(p, sheet_id, pg, request, env, playhead, dry_run) {
-        return res.map(|a| (Answer::Color(a), TrackNames::default()));
+    if let Some(res) = super::color::try_edit(
+        p,
+        sheet_id,
+        pg,
+        request,
+        env,
+        calc.settings,
+        playhead,
+        dry_run,
+    ) {
+        return res
+            .map(|a| (Answer::Color(a), TrackNames::default()))
+            .map_err(Missing::from);
     }
-    if let Some(res) = super::edit_cmd::try_edit(p, sheet_id, request, env, playhead, dry_run) {
-        return res.map(|(a, n)| (Answer::Edit(a), n));
+    if let Some(res) =
+        super::edit_cmd::try_edit(p, sheet_id, request, env, calc.settings, playhead, dry_run)
+    {
+        return res
+            .map(|(a, n)| (Answer::Edit(a), n))
+            .map_err(Missing::from);
     }
-    if let Some(res) = super::picture::try_edit(p, sheet_id, request, env, playhead) {
-        return res.map(|(a, n)| (Answer::Picture(a), n));
+    if let Some(res) = super::picture::try_edit(p, sheet_id, request, env, calc.settings, playhead)
+    {
+        return res
+            .map(|(a, n)| (Answer::Picture(a), n))
+            .map_err(Missing::from);
     }
     if let Some(res) = super::window::try_edit(request) {
-        return res.map(|(a, n)| (Answer::Window(a), n));
+        return res
+            .map(|(a, n)| (Answer::Window(a), n))
+            .map_err(Missing::from);
     }
-    Err(Error::internal(format!(
-        "{} is not a mutation",
-        request.method()
-    )))
+    Err(Error::internal(format!("{} is not a mutation", request.method())).into())
 }

@@ -377,10 +377,86 @@ impl Editor {
 
     pub fn apply(
         &mut self,
-        mut envelope: Envelope,
+        envelope: Envelope,
+        settings: &EditSettings,
         env: &dyn Env,
         playhead: Option<i64>,
     ) -> Result<Response> {
+        let now = now_ms();
+        let known = KnownValues::default();
+        match &envelope.request {
+            Request::Project(ProjectCommand::HistoryUndo(p)) => {
+                let mut e = envelope.clone();
+                e.request.check_and_normalize()?;
+                e.check_rev(self.project.rev)?;
+                return super::project::history_undo(self, p.clone(), e.dry_run, env);
+            }
+            Request::Project(ProjectCommand::HistoryRedo(p)) => {
+                let mut e = envelope.clone();
+                e.request.check_and_normalize()?;
+                e.check_rev(self.project.rev)?;
+                return super::project::history_redo(self, p.clone(), e.dry_run, env);
+            }
+            Request::Project(ProjectCommand::HistoryGo { step }) => {
+                let mut e = envelope.clone();
+                e.request.check_and_normalize()?;
+                e.check_rev(self.project.rev)?;
+                return super::project::history_go(self, *step, e.dry_run, env);
+            }
+            Request::Project(ProjectCommand::HistoryMark { step, name }) => {
+                let mut e = envelope.clone();
+                e.request.check_and_normalize()?;
+                e.check_rev(self.project.rev)?;
+                return super::project::history_mark(self, *step, name.clone(), e.dry_run);
+            }
+            Request::Project(ProjectCommand::HistoryUnmark { step }) => {
+                let mut e = envelope.clone();
+                e.request.check_and_normalize()?;
+                e.check_rev(self.project.rev)?;
+                return super::project::history_unmark(self, *step, e.dry_run);
+            }
+            Request::Project(ProjectCommand::HistoryRestore { branch }) => {
+                let mut e = envelope.clone();
+                e.request.check_and_normalize()?;
+                e.check_rev(self.project.rev)?;
+                return super::project::history_restore(self, *branch, e.dry_run, env);
+            }
+            Request::Project(ProjectCommand::HistoryGet {
+                from,
+                limit,
+                since,
+                branch,
+            }) => {
+                let mut e = envelope.clone();
+                e.request.check_and_normalize()?;
+                e.check_rev(self.project.rev)?;
+                return super::project::history_get(self, *from, *limit, *since, *branch);
+            }
+            Request::Export(ExportCommand::RenderEnded { .. }) => {
+                let mut e = envelope.clone();
+                e.request.check_and_normalize()?;
+                e.check_rev(self.project.rev)?;
+                return self.recorded(&e.request, e.dry_run);
+            }
+            _ => {}
+        }
+        match self.calculate(envelope, now, settings, &known, env, playhead)? {
+            EditOutcome::Done(out) => self.commit(*out, env),
+            EditOutcome::Need(_) => {
+                Err(Error::usage("speech is transcribed by the vidcut program"))
+            }
+        }
+    }
+
+    pub fn calculate(
+        &self,
+        mut envelope: Envelope,
+        now_ms: u64,
+        settings: &EditSettings,
+        known: &KnownValues,
+        env: &dyn Env,
+        playhead: Option<i64>,
+    ) -> Result<EditOutcome> {
         envelope.request.check_and_normalize()?;
         envelope.check_rev(self.project.rev)?;
         let Envelope {
@@ -389,25 +465,31 @@ impl Editor {
             client,
             ..
         } = envelope;
-        if let Request::Project(ProjectCommand::HistoryGet {
-            from,
-            limit,
-            since,
-            branch,
-        }) = request
-        {
-            return super::project::history_get(self, from, limit, since, branch);
+        let mut used = Vec::new();
+        let mut calc = CalcCtx {
+            settings,
+            known,
+            used: &mut used,
+            step: 0,
+        };
+        if matches!(request, Request::Project(ProjectCommand::HistoryGet { .. })) {
+            return Err(Error::internal("history.get reads editor history"));
         }
         if !request.is_mutation() {
-            let (result, track_names) = query(
+            let (result, track_names) = match query(
                 &self.project,
                 &Labels::default(),
                 &request,
                 env,
+                &mut calc,
                 playhead,
                 dry_run,
-            )?;
-            return Ok(Response {
+            ) {
+                Ok(v) => v,
+                Err(Missing::Need(need)) => return Ok(EditOutcome::Need(*need)),
+                Err(Missing::Err(e)) => return Err(e),
+            };
+            let response = Response {
                 rev: self.project.rev,
                 changes: Changes::default(),
                 result,
@@ -427,31 +509,19 @@ impl Editor {
                 via: String::new(),
                 warnings: Vec::new(),
                 saved: None,
-            });
-        }
-        match request {
-            Request::Project(ProjectCommand::HistoryUndo(p)) => {
-                return super::project::history_undo(self, p, dry_run, env);
-            }
-            Request::Project(ProjectCommand::HistoryRedo(p)) => {
-                return super::project::history_redo(self, p, dry_run, env);
-            }
-            Request::Project(ProjectCommand::HistoryGo { step }) => {
-                return super::project::history_go(self, step, dry_run, env);
-            }
-            Request::Project(ProjectCommand::HistoryMark { step, name }) => {
-                return super::project::history_mark(self, step, name, dry_run);
-            }
-            Request::Project(ProjectCommand::HistoryUnmark { step }) => {
-                return super::project::history_unmark(self, step, dry_run);
-            }
-            Request::Project(ProjectCommand::HistoryRestore { branch }) => {
-                return super::project::history_restore(self, branch, dry_run, env);
-            }
-            Request::Export(ExportCommand::RenderEnded { .. }) => {
-                return self.recorded(&request, dry_run);
-            }
-            _ => {}
+            };
+            return Ok(EditOutcome::Done(Box::new(EditOutput {
+                project: self.project.clone(),
+                response,
+                step: None,
+                effects: EditEffects {
+                    used_transcripts: used,
+                    pg: None,
+                },
+                change: None,
+                dry_run,
+                no_op: true,
+            })));
         }
         let held = (uses_powergrades(&request) && !dry_run)
             .then(|| HeldPowerGrades::take(env))
@@ -462,15 +532,20 @@ impl Editor {
         };
         let mut working = self.project.clone();
         let mut parts = Vec::new();
-        let (result, track_names) = run(
+        let (result, track_names) = match run(
             &mut working,
             &mut working_pg,
             &request,
             env,
+            &mut calc,
             playhead,
             Pass::edit(dry_run),
             Some(&mut parts),
-        )?;
+        ) {
+            Ok(v) => v,
+            Err(Missing::Need(need)) => return Ok(EditOutcome::Need(*need)),
+            Err(Missing::Err(e)) => return Err(e),
+        };
         let sheet_id = &working.open_sheet();
         ops::linked::end_lone(&mut working, sheet_id);
         ops::shared::after_edit(&self.project, &mut working);
@@ -478,7 +553,7 @@ impl Editor {
             masks_refreshed(&mut working, sheet_id);
         }
         ops::grade_versions::linked(&self.project, &mut working);
-        ops::clip_filter::after_edit(&self.project, &mut working, now_ms());
+        ops::clip_filter::after_edit(&self.project, &mut working, now_ms);
         let sheet_id = &need_timeline(&mut working, sheet_id)?;
         let label = match (&request, parts.as_slice()) {
             (Request::Project(ProjectCommand::Apply { label: None, .. }), [one]) => one.clone(),
@@ -493,7 +568,7 @@ impl Editor {
             ),
         };
         let result_json = result.to_public_json(&track_names);
-        let moved = playhead.filter(|_| env.follows_edits()).zip(moved_to(
+        let moved = playhead.filter(|_| settings.follows_edits).zip(moved_to(
             &request,
             &result_json,
             &working,
@@ -540,60 +615,14 @@ impl Editor {
                 problems.join("; ")
             )));
         }
-        let pg_change = held.and_then(|held| {
-            PowerGradesDelta::between(&held.now, &working_pg).map(|delta| (held, delta))
+        let pg_pending = held.and_then(|held| {
+            PowerGradesDelta::between(&held.now, &working_pg).map(|delta| held.into_pending(delta))
         });
-        self.commit_with_pg(
-            working,
-            step,
-            result,
-            track_names,
-            warnings,
-            dry_run,
-            pg_change,
-        )
-    }
-
-    pub fn prepare(
-        &self,
-        mut envelope: Envelope,
-        env: &dyn Env,
-        playhead: Option<i64>,
-    ) -> Result<()> {
-        envelope.request.check_and_normalize()?;
-        envelope.check_rev(self.project.rev)?;
-        let Envelope {
-            request, dry_run, ..
-        } = envelope;
-        if !request.is_mutation() {
-            let labels = Labels::default();
-            return query(&self.project, &labels, &request, env, playhead, true).map(drop);
-        }
-        let pass = match dry_run {
-            true => Pass::DryRun,
-            false => Pass::Prepare,
-        };
-        let mut pg = powergrades_for(&request, env)?;
-        let mut copy = self.project.clone();
-        run(&mut copy, &mut pg, &request, env, playhead, pass, None).map(drop)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn commit_with_pg(
-        &mut self,
-        working: Project,
-        step: Step,
-        result: Answer,
-        track_names: TrackNames,
-        warnings: Vec<String>,
-        dry_run: bool,
-        pg_change: Option<(HeldPowerGrades, PowerGradesDelta)>,
-    ) -> Result<Response> {
         let sheet_id = &working.open_sheet();
         ops::position_lock::check(&self.project, sheet_id, &working)?;
         let changes = diff(&self.project, sheet_id, &working);
         if dry_run {
-            return Ok(Response {
+            let response = Response {
                 rev: self.project.rev,
                 changes,
                 result,
@@ -602,51 +631,62 @@ impl Editor {
                 via: String::new(),
                 warnings,
                 saved: None,
-            });
+            };
+            return Ok(EditOutcome::Done(Box::new(EditOutput {
+                project: self.project.clone(),
+                response,
+                step: None,
+                effects: EditEffects {
+                    used_transcripts: used,
+                    pg: None,
+                },
+                change: None,
+                dry_run: true,
+                no_op: true,
+            })));
         }
         let same = changes == Changes::default() && working == self.project;
         debug_assert_eq!(
             same,
             changed(&mut self.project.clone(), &mut working.clone()).is_none()
         );
-        if same && pg_change.is_none() {
-            return Ok(Response {
+        if same && pg_pending.is_none() {
+            let response = Response {
                 rev: self.project.rev,
                 changes,
                 result,
                 track_names,
                 ..Response::default()
-            });
+            };
+            return Ok(EditOutcome::Done(Box::new(EditOutput {
+                project: self.project.clone(),
+                response,
+                step: None,
+                effects: EditEffects {
+                    used_transcripts: used,
+                    pg: None,
+                },
+                change: None,
+                dry_run: false,
+                no_op: true,
+            })));
         }
         let (clips, spans) = vidcut_commands::steps::places(&self.project, sheet_id, &working);
         let change = Delta::between(&self.project, &working);
-        let powergrades = match pg_change {
-            Some((held, delta)) => {
-                held.save(&[(delta.clone(), true)])?;
-                Some(Box::new(delta))
-            }
-            None => None,
-        };
-        let now = now_ms();
-        self.project = Project {
+        let next_project = Project {
             rev: self.project.rev + 1,
-            edited: Some(now),
+            edited: Some(now_ms),
             ..working
         };
-        self.push(Entry {
-            step: Step {
-                time: Some(now),
-                opened: self.opened,
-                clips,
-                spans,
-                ..step
-            }
-            .into(),
-            change,
-            powergrades,
-        });
-        Ok(Response {
-            rev: self.project.rev,
+        let step = Step {
+            time: Some(now_ms),
+            opened: self.opened,
+            clips,
+            spans,
+            ..step
+        };
+        let response = Response {
+            rev: next_project.rev,
             changes,
             result,
             track_names,
@@ -654,7 +694,102 @@ impl Editor {
             via: String::new(),
             warnings,
             saved: None,
-        })
+        };
+        Ok(EditOutcome::Done(Box::new(EditOutput {
+            project: next_project,
+            response,
+            step: Some(step),
+            effects: EditEffects {
+                used_transcripts: used,
+                pg: pg_pending,
+            },
+            change: Some(change),
+            dry_run: false,
+            no_op: false,
+        })))
+    }
+
+    pub fn commit(&mut self, output: EditOutput, env: &dyn Env) -> Result<Response> {
+        if output.dry_run || output.no_op {
+            return Ok(output.response);
+        }
+        let Some(step) = output.step else {
+            return Ok(output.response);
+        };
+        let Some(change) = output.change else {
+            return Ok(output.response);
+        };
+        let powergrades = match output.effects.pg {
+            Some(mut pg) => {
+                pg.delta.apply(&mut pg.now, true);
+                env.save_powergrades(&pg.now)?;
+                drop(pg.lock);
+                Some(Box::new(pg.delta))
+            }
+            None => None,
+        };
+        self.project = output.project;
+        self.push(Entry {
+            step: step.into(),
+            change,
+            powergrades,
+        });
+        Ok(output.response)
+    }
+
+    pub fn prepare(
+        &self,
+        mut envelope: Envelope,
+        settings: &EditSettings,
+        env: &dyn Env,
+        playhead: Option<i64>,
+    ) -> Result<()> {
+        envelope.request.check_and_normalize()?;
+        envelope.check_rev(self.project.rev)?;
+        let Envelope {
+            request, dry_run, ..
+        } = envelope;
+        let known = KnownValues::default();
+        let mut used = Vec::new();
+        let mut calc = CalcCtx {
+            settings,
+            known: &known,
+            used: &mut used,
+            step: 0,
+        };
+        if !request.is_mutation() {
+            let labels = Labels::default();
+            return match query(
+                &self.project,
+                &labels,
+                &request,
+                env,
+                &mut calc,
+                playhead,
+                true,
+            ) {
+                Ok(_) => Ok(()),
+                Err(Missing::Need(_)) => {
+                    Err(Error::usage("speech is transcribed by the vidcut program"))
+                }
+                Err(Missing::Err(e)) => Err(e),
+            };
+        }
+        let pass = match dry_run {
+            true => Pass::DryRun,
+            false => Pass::Prepare,
+        };
+        let mut pg = powergrades_for(&request, env)?;
+        let mut copy = self.project.clone();
+        match run(
+            &mut copy, &mut pg, &request, env, &mut calc, playhead, pass, None,
+        ) {
+            Ok(_) => Ok(()),
+            Err(Missing::Need(_)) => {
+                Err(Error::usage("speech is transcribed by the vidcut program"))
+            }
+            Err(Missing::Err(e)) => Err(e),
+        }
     }
 
     fn step_id(steps: &Steps, at: usize) -> Result<u64> {

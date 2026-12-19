@@ -25,7 +25,6 @@ use vidcut_project::speech::{Detect, SpeechParams, SpokenWord};
 use vidcut_project::time::{RangeSpec, Rational, TimeContext, TimeSpec, format_timecode};
 use vidcut_project::transcript;
 
-use super::Env;
 use super::import::marked_span;
 use super::media::{
     FolderImport, PoolFiles, add_folder, add_media, checked_lut, no_media, pool_items,
@@ -35,26 +34,38 @@ use super::media::{
 use super::query::measured_range;
 use super::resolve::*;
 use super::speech::*;
+use super::{Ask, CalcCtx, EditSettings, Env, Missing};
 
 pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<(MediaAnswer, TrackNames)>> {
+) -> Option<Ask<(MediaAnswer, TrackNames)>> {
+    let settings = calc.settings;
     let Request::Media(cmd) = request else {
         return None;
     };
     let res = match cmd {
-        MediaCommand::MediaAdd(params) => media_add(p, sheet_id, params, env),
+        MediaCommand::MediaAdd(params) => media_add(p, sheet_id, params, env, settings),
         MediaCommand::MediaAddFolder {
             path,
             bin,
             sequence,
             fps,
-        } => media_add_folder(p, sheet_id, path, bin.as_deref(), *sequence, *fps, env),
+        } => media_add_folder(
+            p,
+            sheet_id,
+            path,
+            bin.as_deref(),
+            *sequence,
+            *fps,
+            env,
+            settings,
+        ),
         MediaCommand::MediaRemove { media } => media_remove(p, media),
         MediaCommand::MediaRelink {
             media,
@@ -64,6 +75,7 @@ pub(super) fn try_edit(
             p,
             sheet_id,
             env,
+            settings,
             media.as_ref(),
             path.as_deref(),
             search,
@@ -81,7 +93,12 @@ pub(super) fn try_edit(
             stream,
             speech,
             again,
-        } => media_transcribe_edit(p, media, *stream, speech, *again, env),
+        } => {
+            return Some(
+                media_transcribe_edit(p, media, *stream, speech, *again, env, calc)
+                    .map(|a| (a, TrackNames::default())),
+            );
+        }
         MediaCommand::MediaLeaveOut { media, words, back } => {
             media_leave_out(p, *media, words, *back)
         }
@@ -125,11 +142,11 @@ pub(super) fn try_edit(
         ),
         MediaCommand::MediaMove { media, bin } => media_move(p, media, bin),
         MediaCommand::ProxyGenerate { media, width, auto } => {
-            proxy_generate(p, env, media.as_ref(), *width, *auto, dry_run)
+            proxy_generate(p, env, settings, media.as_ref(), *width, *auto, dry_run)
                 .map(MediaAnswer::ProxyGenerate)
         }
         MediaCommand::ProxyRemove { media } => {
-            proxy_remove(p, env, media.as_ref(), dry_run).map(MediaAnswer::ProxyRemove)
+            proxy_remove(p, env, settings, media.as_ref(), dry_run).map(MediaAnswer::ProxyRemove)
         }
         MediaCommand::BinsAdd { path } => bins_add(p, path),
         MediaCommand::BinsRemove { path } => bins_remove(p, path),
@@ -156,7 +173,10 @@ pub(super) fn try_edit(
         }
         _ => return None,
     };
-    Some(res.map(|a| (a, TrackNames::default())))
+    Some(
+        res.map(|a| (a, TrackNames::default()))
+            .map_err(Missing::from),
+    )
 }
 
 pub(super) fn try_query(
@@ -164,25 +184,29 @@ pub(super) fn try_query(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<(MediaAnswer, TrackNames)>> {
+) -> Option<Ask<(MediaAnswer, TrackNames)>> {
     let Request::Media(cmd) = request else {
         return None;
     };
-    let plain = |res: Result<MediaAnswer>| res.map(|a| (a, TrackNames::default()));
+    let settings = calc.settings;
+    let plain = |res: Result<MediaAnswer>| {
+        res.map(|a| (a, TrackNames::default()))
+            .map_err(Missing::from)
+    };
     Some(match cmd {
-        MediaCommand::MediaList {} => Ok((media_list(p, env), TrackNames::default())),
-        MediaCommand::MediaGet { media } => plain(media_get(p, sheet_id, *media, env)),
+        MediaCommand::MediaList {} => Ok((media_list(p, env, settings), TrackNames::default())),
+        MediaCommand::MediaGet { media } => plain(media_get(p, sheet_id, *media, env, settings)),
         MediaCommand::MediaDetails { media } => plain(media_details(p, *media, env)),
         MediaCommand::MediaTranscribe {
             media,
             stream,
             speech,
             again,
-        } => plain(media_transcribe_query(
-            p, media, *stream, speech, *again, env,
-        )),
+        } => media_transcribe_query(p, media, *stream, speech, *again, env, calc)
+            .map(|a| (a, TrackNames::default())),
         MediaCommand::VoicesSave(params) => plain(voices_save(p, params, env, dry_run)),
         MediaCommand::MediaTranscriptsList { media, stream } => {
             plain(media_transcripts_list(p, *media, *stream, env))
@@ -200,9 +224,15 @@ pub(super) fn try_query(
             dry_run,
         )),
         MediaCommand::BinsList {} => Ok((bins_list(p), TrackNames::default())),
-        MediaCommand::AnalyzeSilence(params) => analyze_silence(p, sheet_id, params, env, playhead),
-        MediaCommand::AnalyzeScenes(params) => analyze_scenes(p, sheet_id, params, env, playhead),
-        MediaCommand::AnalyzeBlack(params) => analyze_black(p, sheet_id, params, env, playhead),
+        MediaCommand::AnalyzeSilence(params) => {
+            analyze_silence(p, sheet_id, params, env, playhead).map_err(Missing::from)
+        }
+        MediaCommand::AnalyzeScenes(params) => {
+            analyze_scenes(p, sheet_id, params, env, playhead).map_err(Missing::from)
+        }
+        MediaCommand::AnalyzeBlack(params) => {
+            analyze_black(p, sheet_id, params, env, playhead).map_err(Missing::from)
+        }
         MediaCommand::AnalyzeLoudness { range } => {
             plain(analyze_loudness(p, sheet_id, range.as_ref(), env, playhead))
         }
@@ -214,8 +244,11 @@ pub(super) fn try_query(
             duck.as_ref(),
             env,
             playhead,
-        ),
-        MediaCommand::AnalyzeWords(params) => analyze_words(p, sheet_id, params, env, playhead),
+        )
+        .map_err(Missing::from),
+        MediaCommand::AnalyzeWords(params) => {
+            return Some(analyze_words(p, sheet_id, params, env, calc, playhead));
+        }
         MediaCommand::RawGet { clip } => plain(raw_get(p, sheet_id, clip.as_ref(), playhead)),
         MediaCommand::VoicesList {}
         | MediaCommand::VoicesRename { .. }
@@ -224,7 +257,8 @@ pub(super) fn try_query(
         | MediaCommand::PoolSet(_) => Err(Error::internal(format!(
             "{} is answered by the session, not the editor",
             request.method()
-        ))),
+        ))
+        .into()),
         _ => return None,
     })
 }
@@ -323,6 +357,7 @@ fn media_add(
     sheet_id: &SheetId,
     params: &MediaAdd,
     env: &dyn Env,
+    settings: &EditSettings,
 ) -> Result<MediaAnswer> {
     let MediaAdd {
         paths,
@@ -350,7 +385,7 @@ fn media_add(
                 path.display()
             )));
         }
-        let still = still_secs(p, sheet_id, env)?;
+        let still = still_secs(p, sheet_id, settings)?;
         let (id, subclips) = add_media(p, sheet_id, &mut files, (probed, matte.as_ref()), still);
         for id in std::iter::once(id).chain(subclips) {
             if named.insert(id) {
@@ -364,6 +399,7 @@ fn media_add(
     Ok(MediaAnswer::MediaAdd(MediaIdsAnswer { media: ids }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn media_add_folder(
     p: &mut Project,
     sheet_id: &SheetId,
@@ -372,6 +408,7 @@ fn media_add_folder(
     sequence: bool,
     fps: Option<Rational>,
     env: &dyn Env,
+    settings: &EditSettings,
 ) -> Result<MediaAnswer> {
     if fps.is_some() && !sequence {
         return Err(Error::usage(
@@ -402,7 +439,9 @@ fn media_add_folder(
         ..FolderImport::default()
     };
     let mut files = PoolFiles::of(p);
-    add_folder(p, sheet_id, env, &mut files, &folder, &top, &mut out)?;
+    add_folder(
+        p, sheet_id, env, settings, &mut files, &folder, &top, &mut out,
+    )?;
     if out.media.is_empty() {
         return Err(Error::media(no_media(path, &out.skipped)));
     }
@@ -413,11 +452,11 @@ fn media_add_folder(
     }))
 }
 
-fn media_list(p: &Project, env: &dyn Env) -> MediaAnswer {
-    let proxies = env.proxy_dir();
+fn media_list(p: &Project, env: &dyn Env, settings: &EditSettings) -> MediaAnswer {
+    let proxies = &settings.proxy_dir;
     MediaAnswer::MediaList(
         p.pool_media()
-            .map(|m| media_item(p, m, env, &proxies))
+            .map(|m| media_item(p, m, env, proxies))
             .collect(),
     )
 }
@@ -427,9 +466,10 @@ fn media_get(
     sheet_id: &SheetId,
     media: MediaId,
     env: &dyn Env,
+    settings: &EditSettings,
 ) -> Result<MediaAnswer> {
     let m = pool_item(p, media)?;
-    let item = media_item(p, m, env, &env.proxy_dir());
+    let item = media_item(p, m, env, &settings.proxy_dir);
     let pooled = p
         .pool_compounds()
         .filter(|k| p.compound_files(*k).contains(&media))
@@ -467,16 +507,18 @@ fn media_remove(p: &mut Project, media: &OneOrMany<MediaId>) -> Result<MediaAnsw
     Ok(MediaAnswer::MediaRemove)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn media_relink(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
+    settings: &EditSettings,
     media: Option<&OneOrMany<MediaId>>,
     path: Option<&Path>,
     search: &[std::path::PathBuf],
     dry_run: bool,
 ) -> Result<MediaAnswer> {
-    relink(p, sheet_id, env, media, path, search, dry_run).map(MediaAnswer::MediaRelink)
+    relink(p, sheet_id, env, settings, media, path, search, dry_run).map(MediaAnswer::MediaRelink)
 }
 
 fn media_rename(p: &mut Project, media: MediaId, name: &str) -> Result<MediaAnswer> {
@@ -557,7 +599,8 @@ fn media_transcribe_edit(
     speech: &SpeechParams,
     again: bool,
     env: &dyn Env,
-) -> Result<MediaAnswer> {
+    calc: &mut CalcCtx<'_>,
+) -> Ask<MediaAnswer> {
     let mut sp = p.speakers.clone();
     let ask = MediaTranscribeParams {
         media,
@@ -565,7 +608,7 @@ fn media_transcribe_edit(
         again,
         asked: speech.to_asked(),
     };
-    let out = run_media_transcribe(p, Some(&mut sp), env, &ask)?;
+    let out = run_media_transcribe(p, Some(&mut sp), env, calc, &ask)?;
     p.speakers = sp;
     Ok(MediaAnswer::MediaTranscribe(out))
 }
@@ -577,14 +620,15 @@ fn media_transcribe_query(
     speech: &SpeechParams,
     again: bool,
     env: &dyn Env,
-) -> Result<MediaAnswer> {
+    calc: &mut CalcCtx<'_>,
+) -> Ask<MediaAnswer> {
     let ask = MediaTranscribeParams {
         media,
         stream,
         again,
         asked: speech.to_asked(),
     };
-    run_media_transcribe(p, None, env, &ask).map(MediaAnswer::MediaTranscribe)
+    run_media_transcribe(p, None, env, calc, &ask).map(MediaAnswer::MediaTranscribe)
 }
 
 fn voices_save(
@@ -1347,8 +1391,9 @@ fn analyze_words(
     sheet_id: &SheetId,
     params: &AnalyzeWords,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(MediaAnswer, TrackNames)> {
+) -> Ask<(MediaAnswer, TrackNames)> {
     let AnalyzeWords {
         media,
         stream,
@@ -1363,7 +1408,8 @@ fn analyze_words(
             return Err(Error::usage(
                 "`media` and `clips` read transcripts, `range` and `tracks` hear the \
                  timeline: give one or the other",
-            ));
+            )
+            .into());
         }
         let mut out = Vec::new();
         for target in targets(p, sheet_id, *media, clips, playhead, Needs::Words)? {
@@ -1392,7 +1438,7 @@ fn analyze_words(
             let speech_out = &chosen.speech;
             let timed = transcript::spoken(speech_out).map_err(Error::invalid)?;
             let tongue = filler_language(&speech.language, speech_out);
-            let (fillers, fillers_from) = filler_words(p, env, tongue.as_deref());
+            let (fillers, fillers_from) = filler_words(p, calc.settings, tongue.as_deref());
             let placed: Vec<_> = (target.spans(p)?.iter())
                 .flat_map(|span| analysis::words_in(span, &timed, m.skipped()))
                 .collect();
@@ -1437,10 +1483,10 @@ fn analyze_words(
     let heard = heard_tracks(p, sheet_id, tracks.as_deref())?;
     let asked = speech.to_asked();
     upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
-    let speech = env.transcribe(p, &sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
+    let speech = calc.transcribe(p, &sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
     let timed = transcript::spoken(&speech).map_err(Error::invalid)?;
     let tongue = filler_language(&None, &speech);
-    let (fillers, fillers_from) = filler_words(p, env, tongue.as_deref());
+    let (fillers, fillers_from) = filler_words(p, calc.settings, tongue.as_deref());
     let words: Vec<_> = timed
         .iter()
         .flat_map(|w| {

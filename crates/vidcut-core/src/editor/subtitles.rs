@@ -21,9 +21,9 @@ use vidcut_project::speech::HearFrom;
 use vidcut_project::time::{RangeSpec, TimeSpec};
 use vidcut_project::transcript;
 
-use super::Env;
 use super::resolve::*;
 use super::speech::*;
+use super::{Ask, CalcCtx, Env, Missing};
 
 fn note_subtitle(
     names: &mut TrackNames,
@@ -57,19 +57,24 @@ pub(super) fn try_edit(
     sheet_id: &SheetId,
     request: &vidcut_commands::Request,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Option<Result<(SubtitlesAnswer, TrackNames)>> {
+) -> Option<Ask<(SubtitlesAnswer, TrackNames)>> {
     let vidcut_commands::Request::Subtitles(cmd) = request else {
         return None;
     };
     Some(match cmd {
-        SubtitlesCommand::SubtitlesAdd(params) => add(p, sheet_id, params, playhead),
-        SubtitlesCommand::SubtitlesSet(params) => set(p, sheet_id, params, env, playhead),
+        SubtitlesCommand::SubtitlesAdd(params) => {
+            add(p, sheet_id, params, playhead).map_err(Missing::from)
+        }
+        SubtitlesCommand::SubtitlesSet(params) => {
+            set(p, sheet_id, params, env, playhead).map_err(Missing::from)
+        }
         SubtitlesCommand::SubtitlesSetWord { cue, word, style } => {
-            set_word(p, sheet_id, cue, *word, style, playhead)
+            set_word(p, sheet_id, cue, *word, style, playhead).map_err(Missing::from)
         }
         SubtitlesCommand::SubtitlesMatchSpeaker { cue } => {
-            match_speaker(p, sheet_id, cue, playhead)
+            match_speaker(p, sheet_id, cue, playhead).map_err(Missing::from)
         }
         SubtitlesCommand::SubtitlesMove {
             cues,
@@ -84,20 +89,27 @@ pub(super) fn try_edit(
             to.as_ref(),
             track.as_ref(),
             playhead,
-        ),
-        SubtitlesCommand::SubtitlesRemove { cues } => remove(p, sheet_id, &cues.to_vec(), playhead),
-        SubtitlesCommand::SubtitlesSplit { cue, at } => {
-            split(p, sheet_id, cue, at.as_ref(), playhead)
+        )
+        .map_err(Missing::from),
+        SubtitlesCommand::SubtitlesRemove { cues } => {
+            remove(p, sheet_id, &cues.to_vec(), playhead).map_err(Missing::from)
         }
-        SubtitlesCommand::SubtitlesJoin { cues } => join(p, sheet_id, &cues.to_vec(), playhead),
-        SubtitlesCommand::SubtitlesImport(params) => import(p, sheet_id, params, env, playhead),
+        SubtitlesCommand::SubtitlesSplit { cue, at } => {
+            split(p, sheet_id, cue, at.as_ref(), playhead).map_err(Missing::from)
+        }
+        SubtitlesCommand::SubtitlesJoin { cues } => {
+            join(p, sheet_id, &cues.to_vec(), playhead).map_err(Missing::from)
+        }
+        SubtitlesCommand::SubtitlesImport(params) => {
+            import(p, sheet_id, params, env, playhead).map_err(Missing::from)
+        }
         SubtitlesCommand::SubtitlesTranscribe(params) => {
-            transcribe(p, sheet_id, params, env, playhead)
+            transcribe(p, sheet_id, params, env, calc, playhead)
         }
         SubtitlesCommand::SubtitlesTimeWords(params) => {
-            time_words_cmd(p, sheet_id, params, env, playhead)
+            time_words_cmd(p, sheet_id, params, env, calc, playhead)
         }
-        SubtitlesCommand::SubtitlesRetime(params) => retime_cmd(p, sheet_id, params, env),
+        SubtitlesCommand::SubtitlesRetime(params) => retime_cmd(p, sheet_id, params, env, calc),
         SubtitlesCommand::SubtitlesList { .. } | SubtitlesCommand::SubtitlesExport(_) => {
             return None;
         }
@@ -514,8 +526,9 @@ fn transcribe(
     sheet_id: &SheetId,
     params: &SubtitlesTranscribe,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(SubtitlesAnswer, TrackNames)> {
+) -> Ask<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesTranscribe {
         range,
         tracks,
@@ -531,7 +544,8 @@ fn transcribe(
         .as_deref()
         .map(|l| {
             vidcut_edit::ops::looks::subtitle_look(
-                env.looks(vidcut_settings::looks::LookKind::Subtitles),
+                calc.settings
+                    .looks(vidcut_settings::looks::LookKind::Subtitles),
                 l,
             )
         })
@@ -542,13 +556,13 @@ fn transcribe(
     let lines = &lines.or(looked.as_ref().and_then(|l| l.lines)).unwrap_or(1);
     let style = looked.map(|l| l.style);
     if !(1..=60).contains(chars) {
-        return Err(Error::usage("chars: 1 to 60 characters per line"));
+        return Err(Error::usage("chars: 1 to 60 characters per line").into());
     }
     if !(1..=2).contains(lines) {
-        return Err(Error::usage("lines: 1 or 2"));
+        return Err(Error::usage("lines: 1 or 2").into());
     }
     if *gap > 10 {
-        return Err(Error::usage("gap: 0 to 10 frames"));
+        return Err(Error::usage("gap: 0 to 10 frames").into());
     }
     let (a, b) = transcribed_range(p, sheet_id, range.as_ref(), playhead)?;
     let heard = heard_tracks(p, sheet_id, tracks.as_deref())?;
@@ -565,6 +579,7 @@ fn transcribe(
                 p,
                 sheet_id,
                 env,
+                calc,
                 (a, b),
                 &heard,
                 &asked,
@@ -578,7 +593,7 @@ fn transcribe(
         }
         HearFrom::Mix => {
             upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
-            let s = env.transcribe(p, &sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
+            let s = calc.transcribe(p, &sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
             let people = match &s.speakers {
                 Some(run) => {
                     let count = transcript::speaker_count(&s.said);
@@ -729,8 +744,9 @@ fn time_words_cmd(
     sheet_id: &SheetId,
     params: &SubtitlesTimeWords,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
-) -> Result<(SubtitlesAnswer, TrackNames)> {
+) -> Ask<(SubtitlesAnswer, TrackNames)> {
     let SubtitlesTimeWords {
         track,
         cues,
@@ -746,7 +762,7 @@ fn time_words_cmd(
         Some(c) => {
             let ids = resolve_cues(p, sheet_id, &c.to_vec(), playhead)?;
             if ids.is_empty() {
-                return Err(Error::usage("cues: name at least one cue"));
+                return Err(Error::usage("cues: name at least one cue").into());
             }
             Some(ids)
         }
@@ -761,7 +777,8 @@ fn time_words_cmd(
                 return Err(Error::invalid(format!(
                     "{other} is not on {}",
                     SubtitleTrack::place(ti)
-                )));
+                ))
+                .into());
             }
             ti
         }
@@ -772,7 +789,7 @@ fn time_words_cmd(
             let first =
                 on(&ids[0]).ok_or_else(|| Error::not_found(format!("no cue {}", ids[0])))?;
             if ids.iter().any(|id| on(id) != Some(first)) {
-                return Err(Error::invalid("the cues to time are on different tracks"));
+                return Err(Error::invalid("the cues to time are on different tracks").into());
             }
             first
         }
@@ -796,7 +813,8 @@ fn time_words_cmd(
         return Err(Error::invalid(format!(
             "{} has no cues there to time",
             SubtitleTrack::place(ti)
-        )));
+        ))
+        .into());
     }
     let (a, b) = which.iter().fold((i64::MAX, i64::MIN), |(lo, hi), &i| {
         let c = &p.subtitles(sheet_id)[ti].cues[i];
@@ -804,7 +822,7 @@ fn time_words_cmd(
     });
     let heard = heard_tracks(p, sheet_id, tracks.as_deref())?;
     let asked = parakeet_asked(language.clone(), *download, *find, *sound_db);
-    let (speech, media, from) = hear_speech(p, sheet_id, env, (a, b), &heard, &asked, *hear)?;
+    let (speech, media, from) = hear_speech(p, sheet_id, env, calc, (a, b), &heard, &asked, *hear)?;
     let (words, matched, unmatched) = time_words(p, sheet_id, ti, &which, &speech.said, a);
     let mut names = TrackNames::default();
     let track = note_subtitle(&mut names, p, sheet_id, ti);
@@ -910,7 +928,8 @@ fn retime_cmd(
     sheet_id: &SheetId,
     r: &SubtitlesRetime,
     env: &dyn Env,
-) -> Result<(SubtitlesAnswer, TrackNames)> {
+    calc: &mut CalcCtx<'_>,
+) -> Ask<(SubtitlesAnswer, TrackNames)> {
     let ti = match &r.track {
         Some(id) => resolve_subtitle_index(p, sheet_id, id)?,
         None => lookup::subtitles::shown(p, sheet_id)?,
@@ -924,14 +943,14 @@ fn retime_cmd(
         .map(|c| (c.start as f64 / fps, c.end() as f64 / fps))
         .collect();
     if cues.is_empty() {
-        return Err(Error::invalid(format!("{id} has no cues to re-time")));
+        return Err(Error::invalid(format!("{id} has no cues to re-time")).into());
     }
     let max = match &r.max_offset {
         Some(t) => length(p, sheet_id, t)? as f64 / fps,
         None => retime::MAX_OFFSET,
     };
     if max <= 0.0 {
-        return Err(Error::usage("max_offset: longer than 0"));
+        return Err(Error::usage("max_offset: longer than 0").into());
     }
     let heard = heard_tracks(p, sheet_id, r.tracks.as_deref())?;
     let speech = heard_speech(p, sheet_id, env, &heard, r.download)?;
@@ -946,6 +965,7 @@ fn retime_cmd(
             p,
             sheet_id,
             env,
+            calc,
             (0, p.end(sheet_id)),
             &heard,
             &asked,
@@ -1009,12 +1029,12 @@ fn retime_cmd(
                 ));
                 retime::Plan::lined(&l, &cues)
             }
-            (false, None) => return Err(unclear(&id, &lined, Some(anchors.len()))),
+            (false, None) => return Err(unclear(&id, &lined, Some(anchors.len())).into()),
         }
     } else {
         match clear {
             Some(l) => retime::Plan::lined(&l, &cues),
-            None => return Err(unclear(&id, &lined, None)),
+            None => return Err(unclear(&id, &lined, None).into()),
         }
     };
     let old: Vec<(CueId, i64, i64, Vec<i64>)> = p.subtitles(sheet_id)[ti]

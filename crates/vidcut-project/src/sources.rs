@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::analysis::{AudioLevels, Detections, Look, VoiceActivity};
@@ -82,16 +82,6 @@ pub trait Sources {
         Err(Error::usage(
             "the things in a picture are found by the vidcut program",
         ))
-    }
-
-    fn proxy_dir(&self) -> PathBuf;
-
-    fn stills_dir(&self) -> PathBuf {
-        self.proxy_dir().with_file_name(STILLS_FOLDER)
-    }
-
-    fn powergrades_dir(&self) -> PathBuf {
-        self.proxy_dir().with_file_name("powergrades")
     }
 
     fn export_still_image(

@@ -140,6 +140,43 @@ pub(crate) fn pictures(secs: f64, fps: f64, shots: &[f64], black: &[(f64, f64)])
 }
 
 impl FakeEnv {
+    pub fn settings(&self) -> crate::editor::EditSettings {
+        crate::editor::EditSettings {
+            proxy_rules: self.proxy_rules.clone(),
+            subtitle_looks: self
+                .looks
+                .as_deref()
+                .map(|dir| {
+                    vidcut_edit::ops::looks::read(dir, vidcut_settings::looks::LookKind::Subtitles)
+                })
+                .unwrap_or_default(),
+            title_looks: self
+                .looks
+                .as_deref()
+                .map(|dir| {
+                    vidcut_edit::ops::looks::read(dir, vidcut_settings::looks::LookKind::Titles)
+                })
+                .unwrap_or_default(),
+            index_layouts: self
+                .index_layouts
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            local_stamp: "2026-01-01-00:00:00".into(),
+            proxy_dir: PathBuf::from("/proxies"),
+            stills_dir: PathBuf::from("/stills"),
+            powergrades_dir: PathBuf::from("/powergrades"),
+            ..crate::editor::EditSettings::default()
+        }
+    }
+
+    pub fn looks(&self, kind: vidcut_settings::looks::LookKind) -> vidcut_settings::looks::Listing {
+        self.looks
+            .as_deref()
+            .map(|dir| vidcut_edit::ops::looks::read(dir, kind))
+            .unwrap_or_default()
+    }
+
     pub(crate) fn with(mut self, path: &str, info: MediaInfo) -> Self {
         self.files.insert(PathBuf::from(path), info);
         self
@@ -209,10 +246,6 @@ impl Sources for FakeEnv {
         _download: bool,
     ) -> Result<Arc<vidcut_project::analysis::Detections>> {
         Ok(self.subjects.get(&media.path).cloned().unwrap_or_default())
-    }
-
-    fn proxy_dir(&self) -> PathBuf {
-        PathBuf::from("/proxies")
     }
 
     fn export_still_image(
@@ -287,17 +320,6 @@ impl Env for FakeEnv {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone())
-    }
-
-    fn index_layout(&self, name: &str) -> Option<vidcut_settings::preferences::IndexColumnLayout> {
-        self.index_layouts.get(name).cloned()
-    }
-
-    fn looks(&self, kind: vidcut_settings::looks::LookKind) -> vidcut_settings::looks::Listing {
-        self.looks
-            .as_deref()
-            .map(|dir| vidcut_edit::ops::looks::read(dir, kind))
-            .unwrap_or_default()
     }
 
     fn save_known_voice(
@@ -542,14 +564,6 @@ impl Env for FakeEnv {
         })
     }
 
-    fn local_stamp(&self) -> String {
-        "2026-01-01-00:00:00".into()
-    }
-
-    fn proxy_rules(&self) -> vidcut_settings::preferences::Proxies {
-        self.proxy_rules.clone()
-    }
-
     fn generate_proxy(
         &self,
         media: &Media,
@@ -687,7 +701,7 @@ impl Fixture {
     fn try_req(&mut self, req: Value) -> Result<TestResponse> {
         let env = Envelope::from_json(req)?;
         self.editor
-            .apply(env, &self.env, None)
+            .apply(env, &self.env.settings(), &self.env, None)
             .map(TestResponse::from)
     }
 

@@ -11,7 +11,6 @@ use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::model::{Media, MediaId, TimelineSpace};
 use vidcut_project::model::{SheetId, SheetKey};
-use vidcut_project::sources::Sources;
 use vidcut_project::time::rescale;
 use vidcut_project::{Project, fingerprint};
 use vidcut_system::disk_cache::Kind;

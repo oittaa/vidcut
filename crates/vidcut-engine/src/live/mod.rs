@@ -19,6 +19,7 @@ mod types;
 mod viewer;
 mod window;
 mod workers;
+use dispatch::CalcStep;
 use handle::{
     DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, MASKS_FIRST, NOTICE_CAP, POSITIONS_KEPT, Preview, Shown,
     SourceContent, Until, WAIT_LIMIT, Wait, chosen_name, chosen_theme, make_thumbs, media_version,
@@ -38,7 +39,6 @@ use vidcut_commands::{
     ViewerMode,
 };
 use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
-use vidcut_project::sources::Sources;
 use vidcut_system::threads::Work;
 pub use window::for_window;
 use workers::Workers;
@@ -302,6 +302,14 @@ impl Live {
                     self.job_controls.remove(&id);
                     reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
                 }
+                Ok(Msg::NeedDone { inflight, .. }) => {
+                    if let Some(id) = inflight.encode_id {
+                        self.job_controls.remove(&id);
+                    }
+                    if let Some(job) = inflight.job {
+                        reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                    }
+                }
                 Ok(Msg::JobPlanned { id, plan }) => {
                     if let Some(j) = Arc::make_mut(&mut self.jobs)
                         .iter_mut()
@@ -455,6 +463,48 @@ impl Live {
                             self.start_after(then, job);
                         }
                         Err(e) => self.finish(job, Err(e)),
+                    }
+                }
+            }
+            Msg::NeedDone { inflight, result } => {
+                let mut inflight = *inflight;
+                let encode_id = inflight.encode_id.take();
+                let open = self.open_path();
+                let value =
+                    result.and_then(|v| still_open(inflight.project.clone(), open).map(|()| v));
+                match value {
+                    Err(e) => {
+                        let res = Err(e);
+                        if let Some(id) = &encode_id {
+                            self.job_ended(id, &res, Vec::new());
+                        }
+                        if let Some(job) = inflight.job {
+                            self.finish(job, res);
+                        }
+                        self.refresh_transcribed(encode_id.is_some());
+                    }
+                    Ok(v) => {
+                        v.insert_into(&mut inflight.known);
+                        match self.calc_outcome(inflight) {
+                            CalcStep::Done(job, res) => {
+                                if let Some(id) = &encode_id {
+                                    self.job_ended(id, &res, Vec::new());
+                                }
+                                if let Some(job) = job {
+                                    self.finish(*job, *res);
+                                }
+                                self.refresh_transcribed(true);
+                            }
+                            CalcStep::Need(need, mut next) => {
+                                if let Some(id) = &encode_id {
+                                    self.job_ended(id, &Ok(Response::default()), Vec::new());
+                                }
+                                let job = next.job.take();
+                                if let Some(job) = job {
+                                    self.start_need(job, *need, *next);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1408,6 +1458,9 @@ impl Live {
             }
             Step::Encode(encode, then, title, kind) => {
                 self.start_encode(job, encode, *then, title, kind);
+            }
+            Step::Need(need, inflight) => {
+                self.start_need(job, *need, *inflight);
             }
         }
     }

@@ -19,7 +19,7 @@ fn store(dir: &Path) -> Store {
 fn run(store: &Store, method: &str, params: Value) -> Value {
     let e = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
     let r = store
-        .transact(|ed| ed.apply(e, &FakeEnv::default(), None))
+        .transact(|ed| ed.apply(e, &FakeEnv::default().settings(), &FakeEnv::default(), None))
         .unwrap_or_else(|e| panic!("{method}: {e}"));
     r.result_public_json()
 }

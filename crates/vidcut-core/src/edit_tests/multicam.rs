@@ -20,7 +20,9 @@ use vidcut_project::time::Rational;
 
 fn ok(ed: &mut Editor, env: &FakeEnv, method: &str, params: Value) -> Value {
     let req = Envelope::from_json(json!({ "method": method, "params": params })).unwrap();
-    ed.apply(req, env, None).unwrap().result_public_json()
+    ed.apply(req, &env.settings(), env, None)
+        .unwrap()
+        .result_public_json()
 }
 
 fn add_file(ed: &mut Editor, env: &FakeEnv, path: &str) -> MediaId {

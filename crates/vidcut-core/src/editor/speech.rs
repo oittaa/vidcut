@@ -174,12 +174,13 @@ pub(super) fn clip_speech(
     p: &Project,
     sheet_id: &SheetId,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     (a, b): (i64, i64),
     heard: &[TrackId],
     asked: &transcript::Asked,
     use_kept: Reuse,
     mut speakers_out: Option<&mut vidcut_project::model::Speakers>,
-) -> Result<(Speech, Vec<vidcut_commands::HeardMedia>, Vec<String>)> {
+) -> Ask<(Speech, Vec<vidcut_commands::HeardMedia>, Vec<String>)> {
     let fps = p.fps();
     let mut speech = Speech {
         model: asked.model_name(),
@@ -242,7 +243,8 @@ pub(super) fn clip_speech(
             "{} has no transcript yet, and hear: transcript transcribes it with a model that \
              times each word: parakeet-ultra, xai or google, without a model_file",
             files[i].0.name
-        )));
+        ))
+        .into());
     }
     if use_kept != Reuse::Made && kept.iter().any(Option::is_none) {
         if use_kept == Reuse::MadeOrHeard && asked.model.paid() && asked.speakers {
@@ -272,7 +274,10 @@ pub(super) fn clip_speech(
             .zip(&plans)
             .map(|(&i, plan)| (files[i].0, files[i].1, plan.clone()))
             .collect();
-        for (&i, s) in missing.iter().zip(env.transcribe_files(p, &asking, asked)?) {
+        for (&i, s) in missing
+            .iter()
+            .zip(calc.transcribe_files(p, &asking, asked)?)
+        {
             kept[i] = Some(s);
         }
     }
@@ -471,7 +476,7 @@ pub(super) fn filler_language(asked: &Option<String>, speech: &Speech) -> Option
 
 pub(super) fn filler_words(
     p: &Project,
-    env: &dyn Env,
+    settings: &EditSettings,
     language: Option<&str>,
 ) -> (Vec<String>, &'static str) {
     let Some(language) = language.and_then(|l| l.split('-').next()) else {
@@ -480,7 +485,7 @@ pub(super) fn filler_words(
     if let Some(words) = p.settings.fillers.get(language) {
         return (words.clone(), "project");
     }
-    if let Some(words) = env.fillers(language) {
+    if let Some(words) = settings.fillers(language) {
         return (words, "preferences");
     }
     (transcript::built_in_fillers(language), "built_in")
@@ -923,9 +928,26 @@ pub(super) fn time_from_kept(
     };
     let heard = heard_tracks(p, sheet_id, None)?;
     let asked = parakeet_asked(None, false, None, None);
-    let Ok((speech, _, _)) =
-        clip_speech(p, sheet_id, env, (a, b), &heard, &asked, Reuse::Made, None)
-    else {
+    let known = KnownValues::default();
+    let mut used = Vec::new();
+    let settings = EditSettings::default();
+    let mut calc = CalcCtx {
+        settings: &settings,
+        known: &known,
+        used: &mut used,
+        step: 0,
+    };
+    let Ok((speech, _, _)) = clip_speech(
+        p,
+        sheet_id,
+        env,
+        &mut calc,
+        (a, b),
+        &heard,
+        &asked,
+        Reuse::Made,
+        None,
+    ) else {
         return Ok(());
     };
     if !speech.said.is_empty() {
@@ -967,8 +989,9 @@ pub(super) fn run_media_transcribe(
     p: &Project,
     speakers_out: Option<&mut vidcut_project::model::Speakers>,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     params: &MediaTranscribeParams<'_>,
-) -> Result<MediaTranscribeAnswer> {
+) -> Ask<MediaTranscribeAnswer> {
     let asked = &params.asked;
     if asked.model_file.is_none() && !asked.model.times_words() {
         return Err(Error::invalid(format!(
@@ -978,7 +1001,8 @@ pub(super) fn run_media_transcribe(
                 .ok()
                 .and_then(|v| v.as_str().map(String::from))
                 .unwrap_or_default()
-        )));
+        ))
+        .into());
     }
     let mut out = Vec::new();
     let mut warnings = Vec::new();
@@ -989,11 +1013,12 @@ pub(super) fn run_media_transcribe(
             .pooled(id)
             .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
         match m.info.audio.len() {
-            0 => return Err(Error::invalid(format!("{id} has no sound"))),
+            0 => return Err(Error::invalid(format!("{id} has no sound")).into()),
             n if params.stream as usize >= n => {
                 return Err(Error::invalid(format!(
                     "{id} has {n} sound stream(s), counted from 0"
-                )));
+                ))
+                .into());
             }
             _ => {}
         }
@@ -1034,7 +1059,10 @@ pub(super) fn run_media_transcribe(
             .zip(&plans)
             .map(|(&i, plan)| (files[i], params.stream, plan.clone()))
             .collect();
-        for (&i, s) in missing.iter().zip(env.transcribe_files(p, &asking, asked)?) {
+        for (&i, s) in missing
+            .iter()
+            .zip(calc.transcribe_files(p, &asking, asked)?)
+        {
             heard[i] = Some(s);
         }
     }

@@ -99,6 +99,7 @@ pub(super) fn try_edit(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Option<Result<(EditAnswer, TrackNames)>> {
@@ -106,9 +107,15 @@ pub(super) fn try_edit(
         return None;
     };
     Some(match cmd {
-        EditCommand::CompoundOpen { clip, compound } => {
-            compound_open(p, sheet_id, clip.as_ref(), compound.as_ref(), env, playhead)
-        }
+        EditCommand::CompoundOpen { clip, compound } => compound_open(
+            p,
+            sheet_id,
+            clip.as_ref(),
+            compound.as_ref(),
+            env,
+            settings,
+            playhead,
+        ),
         EditCommand::CompoundClose { to } => compound_close(p, *to),
         EditCommand::CompoundSet {
             clip,
@@ -128,31 +135,41 @@ pub(super) fn try_edit(
             source,
             keep_marks,
             across,
-        } => edit_append(p, sheet_id, source, *keep_marks, *across, env),
+        } => edit_append(p, sheet_id, source, *keep_marks, *across, settings),
         EditCommand::EditSmartInsert(params) => {
-            edit_smart_insert(p, sheet_id, params, env, playhead)
+            edit_smart_insert(p, sheet_id, params, settings, playhead)
         }
-        EditCommand::EditInsert(params) => edit_insert(p, sheet_id, params, env, playhead),
+        EditCommand::EditInsert(params) => edit_insert(p, sheet_id, params, settings, playhead),
         EditCommand::EditFitToFill { source, at } => {
-            edit_fit_to_fill(p, sheet_id, source, at.as_ref(), env, playhead)
+            edit_fit_to_fill(p, sheet_id, source, at.as_ref(), settings, playhead)
         }
         EditCommand::EditReplaceClip {
             source,
             at,
             source_at,
-        } => edit_replace_clip(p, sheet_id, source, at.as_ref(), source_at, env, playhead),
-        EditCommand::EditOverwrite(params) => edit_overwrite(p, sheet_id, params, env, playhead),
+        } => edit_replace_clip(
+            p,
+            sheet_id,
+            source,
+            at.as_ref(),
+            source_at,
+            settings,
+            playhead,
+        ),
+        EditCommand::EditOverwrite(params) => {
+            edit_overwrite(p, sheet_id, params, settings, playhead)
+        }
         EditCommand::EditRippleOverwrite(params) => {
-            edit_ripple_overwrite(p, sheet_id, params, env, playhead)
+            edit_ripple_overwrite(p, sheet_id, params, settings, playhead)
         }
         EditCommand::EditPlaceOnTop(params) => {
-            edit_place_on_top(p, sheet_id, params, env, playhead)
+            edit_place_on_top(p, sheet_id, params, settings, playhead)
         }
         EditCommand::EditCloseUp { at, zoom, download } => {
             edit_close_up(p, sheet_id, at.as_ref(), *zoom, *download, env, playhead)
         }
         EditCommand::EditSourceOverwrite(params) => {
-            edit_source_overwrite(p, sheet_id, params, env, playhead)
+            edit_source_overwrite(p, sheet_id, params, settings, playhead)
         }
         EditCommand::EditSplit { at, clips, alone } => {
             edit_split(p, sheet_id, at, clips, *alone, playhead)
@@ -234,7 +251,9 @@ pub(super) fn try_edit(
             start_tc.as_ref(),
             playhead,
         ),
-        EditCommand::EditDecompose { clips } => edit_decompose(p, sheet_id, clips, env, playhead),
+        EditCommand::EditDecompose { clips } => {
+            edit_decompose(p, sheet_id, clips, env, settings, playhead)
+        }
         EditCommand::EditSlide {
             clips,
             by,
@@ -313,8 +332,8 @@ pub(super) fn try_edit(
         )),
         EditCommand::EditCut(params) => edit_cut(p, sheet_id, params, playhead),
         EditCommand::EditPaste(params) => edit_paste(p, sheet_id, params, playhead),
-        EditCommand::InsertAdd(params) => insert_add(p, sheet_id, params, env),
-        EditCommand::InsertSet(params) => insert_set(p, sheet_id, params, env),
+        EditCommand::InsertAdd(params) => insert_add(p, sheet_id, params, settings),
+        EditCommand::InsertSet(params) => insert_set(p, sheet_id, params, settings),
         EditCommand::InsertRemove { track, insert } => insert_remove(p, sheet_id, track, *insert),
         EditCommand::InsertMove(params) => insert_move(p, sheet_id, params),
         EditCommand::ClipSet(params) => clip_set(p, sheet_id, params, env, playhead, dry_run),
@@ -404,6 +423,7 @@ fn compound_open(
     clip: Option<&ClipRef>,
     compound: Option<&TimelineRef>,
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(EditAnswer, TrackNames)> {
     let v = match (clip, compound) {
@@ -415,7 +435,17 @@ fn compound_open(
             {
                 let at = Lookup::default();
                 let mut joined = Joined::kept(p);
-                let _ = unpack_compound(p, sheet_id, cid, env, at, 8, &mut joined, &mut Vec::new());
+                let _ = unpack_compound(
+                    p,
+                    sheet_id,
+                    cid,
+                    env,
+                    settings,
+                    at,
+                    8,
+                    &mut joined,
+                    &mut Vec::new(),
+                );
             }
             ops::compound::open_clip(p, sheet_id, id)?
         }
@@ -468,9 +498,9 @@ fn edit_append(
     src: &SourceParams,
     keep_marks: bool,
     across: bool,
-    env: &dyn Env,
+    settings: &EditSettings,
 ) -> Result<(EditAnswer, TrackNames)> {
-    let sources = resolve_sources(p, sheet_id, src, env)?;
+    let sources = resolve_sources(p, sheet_id, src, settings)?;
     let lead = src.lead.unwrap_or(0);
     let ids = by_parts(p, sheet_id, &sources, false, |p| {
         ops::append_block(p, sheet_id, &sources, lead, across)
@@ -485,7 +515,7 @@ fn edit_smart_insert(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditSmartInsert,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditSmartInsert {
@@ -494,7 +524,7 @@ fn edit_smart_insert(
         use_marks,
     } = params;
     let at = resolve(p, sheet_id, at, playhead)?;
-    let sources = resolve_sources(p, sheet_id, src, env)?;
+    let sources = resolve_sources(p, sheet_id, src, settings)?;
     let lead = src.lead.unwrap_or(0);
     let marked = *use_marks && marked_any(p.marks(sheet_id));
     let mut start = 0;
@@ -526,7 +556,7 @@ fn edit_insert(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditInsert,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditInsert {
@@ -540,7 +570,7 @@ fn edit_insert(
         return Err(Error::usage("give `gap` or `across`, not both"));
     }
     let at = resolve(p, sheet_id, at, playhead)?;
-    let sources = resolve_sources(p, sheet_id, src, env)?;
+    let sources = resolve_sources(p, sheet_id, src, settings)?;
     let ids = by_parts(p, sheet_id, &sources, *use_marks, |p| {
         let (at, sources) = match use_marks {
             true => ops::marked_start(p, sheet_id, &sources, at, None),
@@ -562,7 +592,7 @@ fn edit_fit_to_fill(
     sheet_id: &SheetId,
     src: &SourceParams,
     at: Option<&TimeSpec>,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(EditAnswer, TrackNames)> {
     let at = match at {
@@ -576,7 +606,7 @@ fn edit_fit_to_fill(
     } else {
         need(at, "at")?
     };
-    let mut sources = resolve_sources(p, sheet_id, src, env)?;
+    let mut sources = resolve_sources(p, sheet_id, src, settings)?;
     ops::parts::for_fill(&mut sources);
     let ids = by_parts(p, sheet_id, &sources, true, |p| {
         ops::fit_to_fill_block(p, sheet_id, &sources, at)
@@ -591,7 +621,7 @@ fn edit_replace_clip(
     src: &SourceParams,
     at: Option<&TimeSpec>,
     source_at: &TimeSpec,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(EditAnswer, TrackNames)> {
     if src.media.is_none()
@@ -610,7 +640,7 @@ fn edit_replace_clip(
         None => playhead,
     };
     let at = need(at, "at")?;
-    let fixed = !env.create_tracks_on_edit();
+    let fixed = !settings.create_tracks_on_edit;
     let mut s = source_rows(p, sheet_id, src, fixed, source(p, sheet_id, src)?)?;
     s.parts = None;
     let media = (src.media.and_then(|id| p.pooled(id))).expect("source finds it");
@@ -633,7 +663,7 @@ fn edit_overwrite(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditOverwrite,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditOverwrite {
@@ -646,7 +676,7 @@ fn edit_overwrite(
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
-    let sources = resolve_sources(p, sheet_id, src, env)?;
+    let sources = resolve_sources(p, sheet_id, src, settings)?;
     let marked = *use_marks && marked_any(p.marks(sheet_id));
     let at = if marked {
         at.unwrap_or(0)
@@ -670,7 +700,7 @@ fn edit_ripple_overwrite(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditRippleOverwrite,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditRippleOverwrite {
@@ -683,7 +713,7 @@ fn edit_ripple_overwrite(
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
-    let sources = resolve_sources(p, sheet_id, src, env)?;
+    let sources = resolve_sources(p, sheet_id, src, settings)?;
     let span = p.marks(sheet_id).span();
     let marked = *use_marks && span.mark_in.is_some() && span.mark_out.is_some();
     let at = if marked {
@@ -707,7 +737,7 @@ fn edit_place_on_top(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditPlaceOnTop,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditPlaceOnTop {
@@ -725,7 +755,7 @@ fn edit_place_on_top(
         Some(t) => Some(resolve(p, sheet_id, t, playhead)?),
         None => playhead,
     };
-    let sources = resolve_sources(p, sheet_id, src, env)?;
+    let sources = resolve_sources(p, sheet_id, src, settings)?;
     let marked = *use_marks && marked_any(p.marks(sheet_id));
     let at = if marked {
         at.unwrap_or(0)
@@ -795,7 +825,7 @@ fn edit_source_overwrite(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::EditSourceOverwrite,
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::EditSourceOverwrite {
@@ -827,7 +857,7 @@ fn edit_source_overwrite(
             Some(m) if src.generator.is_none() && !src.adjustment => Some(marked(p, m, src)?),
             _ => None,
         };
-        vec![(decomposing(source(p, sheet_id, src)?, env), own)]
+        vec![(decomposing(source(p, sheet_id, src)?, settings), own)]
     };
     routed(src, sources.iter().map(|(s, _)| s))?;
     let mut landed = Vec::with_capacity(sources.len());
@@ -1566,6 +1596,7 @@ fn edit_decompose(
     sheet_id: &SheetId,
     clips: &vidcut_commands::OneOrMany<ClipRef>,
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(EditAnswer, TrackNames)> {
     let ids = resolve_clips(p, sheet_id, &clips.to_vec(), playhead)?;
@@ -1581,6 +1612,7 @@ fn edit_decompose(
             sheet_id,
             id,
             env,
+            settings,
             (Lookup::default(), false),
             &mut joined,
             &mut warnings,
@@ -1590,7 +1622,16 @@ fn edit_decompose(
         played: &played,
         ..Lookup::default()
     };
-    fill_contents(p, sheet_id, &made, env, at, &mut joined, &mut warnings);
+    fill_contents(
+        p,
+        sheet_id,
+        &made,
+        env,
+        settings,
+        at,
+        &mut joined,
+        &mut warnings,
+    );
     Ok(plain(EditAnswer::EditDecompose(ClipsWarningsAnswer {
         clips: made,
         warnings,
@@ -2348,7 +2389,7 @@ fn insert_add(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::InsertAdd,
-    env: &dyn Env,
+    settings: &EditSettings,
 ) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::InsertAdd {
         track,
@@ -2362,8 +2403,8 @@ fn insert_add(
         let query = plugin
             .as_deref()
             .ok_or_else(|| Error::usage("give `plugin` with `effect: plugin`"))?;
-        let catalog = env.audio_plugins();
-        let resolved = ops::plugins::resolve(&catalog, query, *format, name.as_deref())?;
+        let catalog = &settings.audio_plugins;
+        let resolved = ops::plugins::resolve(catalog, query, *format, name.as_deref())?;
         let strip = resolve_bus_or_track(p, sheet_id, track)?;
         ops::inserts::add_plugin(p, sheet_id, strip, resolved, *at)?;
     } else {
@@ -2377,7 +2418,7 @@ fn insert_set(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &vidcut_commands::InsertSet,
-    env: &dyn Env,
+    settings: &EditSettings,
 ) -> Result<(EditAnswer, TrackNames)> {
     let vidcut_commands::InsertSet {
         track,
@@ -2396,12 +2437,12 @@ fn insert_set(
         plugin: plugin.as_deref().cloned(),
     };
     let catalog = if *effect == Some(model::InsertEffect::Plugin) {
-        env.audio_plugins()
+        &settings.audio_plugins
     } else {
-        vidcut_project::plugins::PluginCatalog::default()
+        &vidcut_project::plugins::PluginCatalog::default()
     };
     let strip = resolve_bus_or_track(p, sheet_id, track)?;
-    ops::inserts::set(p, sheet_id, strip, *insert, &change, &catalog)?;
+    ops::inserts::set(p, sheet_id, strip, *insert, &change, catalog)?;
     Ok(plain(EditAnswer::InsertSet))
 }
 

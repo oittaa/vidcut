@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -93,14 +92,6 @@ pub(crate) fn load_with_own_layout_check() -> Result<(Preferences, bool)> {
     };
     apply_runtime(&p);
     Ok((p, own))
-}
-
-fn filler_lists() -> BTreeMap<String, Vec<String>> {
-    read().map(|p| p.transcripts.fillers).unwrap_or_default()
-}
-
-pub(crate) fn fillers(language: &str) -> Option<Vec<String>> {
-    filler_lists().remove(language)
 }
 
 fn read() -> Result<Preferences> {
@@ -640,10 +631,6 @@ pub(crate) fn keys_import(
         unusable_keys: read.unusable,
         conflicts,
     })
-}
-
-pub(crate) fn index_layout(name: &str) -> Option<IndexColumnLayout> {
-    read().ok()?.index_layouts.remove(name.trim())
 }
 
 pub(crate) fn index_layouts_list() -> Result<vidcut_commands::IndexLayoutsListAnswer> {

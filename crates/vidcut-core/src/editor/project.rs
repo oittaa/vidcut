@@ -16,29 +16,41 @@ use vidcut_project::time::Rational;
 
 use crate::describe::{Words, compact_request, fallback, file_name, serde_str, set};
 
+use super::calc::{Ask, CalcCtx};
 use super::edit::{Pass, batch};
 use super::env::Env;
 use super::media::{project_set as apply_project_set, ready_retimes};
 use super::state::{Editor, Labels};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn try_edit(
     p: &mut Project,
     sheet_id: &SheetId,
     pg: &mut PowerGrades,
     request: &Request,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
-) -> Option<Result<(ProjectAnswer, TrackNames)>> {
+) -> Option<Ask<(ProjectAnswer, TrackNames)>> {
     let Request::Project(cmd) = request else {
         return None;
     };
     Some(match cmd {
-        ProjectCommand::ProjectSet(params) => set(p, sheet_id, params, env, playhead, dry_run),
-        ProjectCommand::Apply { commands, .. } => {
-            batch(p, pg, commands, env, playhead, Pass::edit(dry_run), None)
-                .map(|a| (ProjectAnswer::Apply(a), TrackNames::default()))
+        ProjectCommand::ProjectSet(params) => {
+            set(p, sheet_id, params, env, playhead, dry_run).map_err(super::calc::Missing::from)
         }
+        ProjectCommand::Apply { commands, .. } => batch(
+            p,
+            pg,
+            commands,
+            env,
+            calc,
+            playhead,
+            Pass::edit(dry_run),
+            None,
+        )
+        .map(|a| (ProjectAnswer::Apply(a), TrackNames::default())),
         _ => return None,
     })
 }

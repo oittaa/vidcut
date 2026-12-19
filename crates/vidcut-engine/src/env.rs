@@ -94,6 +94,116 @@ impl AvEnv {
         Self { handed, ..self }
     }
 
+    pub(crate) fn proxy_dir(&self) -> PathBuf {
+        let dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
+        crate::preferences::load()
+            .map(|p| p.playback_files)
+            .unwrap_or_default()
+            .proxies_in(&dir)
+    }
+
+    pub(crate) fn stills_dir(&self) -> PathBuf {
+        let dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
+        crate::preferences::load()
+            .map(|p| p.playback_files)
+            .unwrap_or_default()
+            .stills_in(&dir)
+    }
+
+    pub(crate) fn powergrades_dir(&self) -> PathBuf {
+        dirs::config().join("powergrades")
+    }
+
+    pub(crate) fn looks_listing(
+        &self,
+        kind: vidcut_settings::looks::LookKind,
+    ) -> vidcut_settings::looks::Listing {
+        vidcut_edit::ops::looks::read(&vidcut_settings::looks::dir(), kind)
+    }
+
+    pub(crate) fn settings_for(
+        &self,
+        request: &vidcut_commands::Request,
+    ) -> vidcut_edit::EditSettings {
+        self.settings_with(uses_audio_plugins(request))
+    }
+
+    pub(crate) fn settings_for_all(
+        &self,
+        requests: &[vidcut_commands::Request],
+    ) -> vidcut_edit::EditSettings {
+        self.settings_with(requests.iter().any(uses_audio_plugins))
+    }
+
+    fn settings_with(&self, load_plugins: bool) -> vidcut_edit::EditSettings {
+        let prefs = crate::preferences::load().unwrap_or_default();
+        let base_dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
+        let looks_dir = vidcut_settings::looks::dir();
+        let local_stamp = vidcut_project::when::local_time(vidcut_system::time::now_ms())
+            .map_or_else(String::new, |t| t.full().replacen(' ', "-", 1));
+        let audio_plugins = if load_plugins {
+            vidcut_play::plugins::catalog()
+        } else {
+            vidcut_project::plugins::PluginCatalog::default()
+        };
+        vidcut_edit::EditSettings {
+            proxy_rules: prefs.proxies,
+            still_duration: prefs.editing.still_duration,
+            decompose_on_edit: prefs.editing.decompose_on_edit,
+            create_tracks_on_edit: prefs.editing.create_tracks_on_edit,
+            automation_glide_ms: prefs.editing.automation_glide_ms,
+            follows_edits: self.follows,
+            printer_lights: prefs.color,
+            subtitle_looks: vidcut_edit::ops::looks::read(
+                &looks_dir,
+                vidcut_settings::looks::LookKind::Subtitles,
+            ),
+            title_looks: vidcut_edit::ops::looks::read(
+                &looks_dir,
+                vidcut_settings::looks::LookKind::Titles,
+            ),
+            fillers: prefs.transcripts.fillers,
+            index_layouts: prefs.index_layouts,
+            project_title: self.project_name.clone(),
+            local_stamp,
+            audio_plugins,
+            proxy_dir: prefs.playback_files.proxies_in(&base_dir),
+            stills_dir: prefs.playback_files.stills_in(&base_dir),
+            powergrades_dir: dirs::config().join("powergrades"),
+        }
+    }
+
+    pub(crate) fn persist_file_transcripts(
+        &self,
+        used: &[vidcut_core::editor::UsedTranscript],
+        known: &vidcut_core::editor::KnownValues,
+    ) -> Result<()> {
+        for u in used {
+            let vidcut_core::editor::UsedTranscript::Files {
+                project,
+                files,
+                asked,
+                sound_key,
+            } = u
+            else {
+                continue;
+            };
+            let Some(found) = known
+                .file_transcripts
+                .iter()
+                .find(|k| k.files == *files && k.asked == *asked && k.sound_key == *sound_key)
+            else {
+                continue;
+            };
+            for ((id, stream, _), speech) in files.iter().zip(&found.speeches) {
+                if let Some(m) = project.media(*id) {
+                    keep_transcript(&self.memos, m, *stream, speech.clone())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn plan_digest(plan: &RenderPlan) -> Result<String> {
         let luts = vidcut_media::files::lut_stamps(plan.lut_files());
         plan.digest(&luts)
@@ -237,7 +347,6 @@ impl AvEnv {
 
 const HEARD_KEPT: usize = 8;
 static HEARD: Mutex<Lru<String, Arc<Speech>, HEARD_KEPT>> = Mutex::new(Lru::new());
-static PAID: Mutex<Lru<String, Vec<Arc<Speech>>, HEARD_KEPT>> = Mutex::new(Lru::new());
 const LOUD_KEPT: usize = 4096;
 static LOUD: Mutex<Lru<String, Loudness, LOUD_KEPT>> = Mutex::new(Lru::new());
 const BALANCES_KEPT: usize = 16;
@@ -574,26 +683,6 @@ impl Sources for AvEnv {
         )
     }
 
-    fn proxy_dir(&self) -> PathBuf {
-        let dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
-        crate::preferences::load()
-            .map(|p| p.playback_files)
-            .unwrap_or_default()
-            .proxies_in(&dir)
-    }
-
-    fn stills_dir(&self) -> PathBuf {
-        let dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
-        crate::preferences::load()
-            .map(|p| p.playback_files)
-            .unwrap_or_default()
-            .stills_in(&dir)
-    }
-
-    fn powergrades_dir(&self) -> PathBuf {
-        dirs::config().join("powergrades")
-    }
-
     fn export_still_image(
         &self,
         src_exr: &Path,
@@ -795,6 +884,34 @@ impl Env for AvEnv {
         sheet_id: &SheetId,
     ) -> vidcut_project::model::TimelineSpace {
         vidcut_plan::render::timeline_colors(p, sheet_id)
+    }
+
+    fn load_powergrades(&self) -> Result<vidcut_project::model::PowerGrades> {
+        let path = self.powergrades_dir().join("library.json");
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| Error::invalid(format!("{}: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+            Err(e) => Err(Error::usage(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    fn save_powergrades(&self, pg: &vidcut_project::model::PowerGrades) -> Result<()> {
+        let dir = self.powergrades_dir();
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
+        let path = dir.join("library.json");
+        let bytes = serde_json::to_vec_pretty(pg)
+            .map_err(|e| Error::internal(format!("saving PowerGrades: {e}")))?;
+        vidcut_system::temp::write(&path, &bytes)
+            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
+    }
+
+    fn lock_powergrades(&self) -> Result<Option<std::fs::File>> {
+        let path = self.powergrades_dir().join("library.json");
+        vidcut_system::temp::lock(&path)
+            .map(Some)
+            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))
     }
 
     fn auto_balance(
@@ -1159,31 +1276,6 @@ impl Env for AvEnv {
         Ok(l)
     }
 
-    fn transcribe(
-        &self,
-        p: &Project,
-        spec: &vidcut_project::measure::PlanSpec,
-        asked: &Asked,
-    ) -> Result<Arc<Speech>> {
-        let plan = &vidcut_plan::render::spec::build(p, spec)?;
-        let lock = || HEARD.lock().unwrap_or_else(PoisonError::into_inner);
-        let key = heard_key(plan, asked);
-        let reuse = self.heard_only || !asked.model.paid();
-        if reuse && let Some(s) = lock().get(&key) {
-            return Ok(s.clone());
-        }
-        if self.heard_only {
-            return Err(Error::conflict(
-                "the timeline's sound changed while it was being transcribed; run it again",
-            ));
-        }
-        let speech = vidcut_ai::transcribe::transcribe(plan, asked, &speech_options(asked)?)
-            .map_err(av_error)?;
-        let speech = Arc::new(speech);
-        lock().insert(key, speech.clone());
-        Ok(speech)
-    }
-
     fn ducking_graph(
         &self,
         p: &Project,
@@ -1279,19 +1371,6 @@ impl Env for AvEnv {
         Ok(kept)
     }
 
-    fn audio_plugins(&self) -> vidcut_project::plugins::PluginCatalog {
-        let _ = crate::preferences::load();
-        vidcut_play::plugins::catalog()
-    }
-
-    fn index_layout(&self, name: &str) -> Option<vidcut_settings::preferences::IndexColumnLayout> {
-        crate::preferences::index_layout(name)
-    }
-
-    fn project_title(&self) -> Option<String> {
-        self.project_name.clone()
-    }
-
     fn marker_thumbs(
         &self,
         p: &vidcut_project::model::Project,
@@ -1347,58 +1426,6 @@ impl Env for AvEnv {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&(origin, stream));
         Ok(())
-    }
-
-    fn transcribe_media(
-        &self,
-        p: &Project,
-        media: &Media,
-        stream: u32,
-        spec: &vidcut_project::measure::PlanSpec,
-        asked: &Asked,
-    ) -> Result<Arc<Speech>> {
-        let speech = self.transcribe(p, spec, asked)?;
-        keep_transcript(&self.memos, media, stream, speech)
-    }
-
-    fn transcribe_files(
-        &self,
-        p: &Project,
-        files: &[(&Media, u32, vidcut_project::measure::PlanSpec)],
-        asked: &Asked,
-    ) -> Result<Vec<Arc<Speech>>> {
-        if !asked.model.paid() || asked.model_file.is_some() {
-            return files
-                .iter()
-                .map(|(m, s, spec)| self.transcribe_media(p, m, *s, spec, asked))
-                .collect();
-        }
-        let built: Vec<RenderPlan> = files
-            .iter()
-            .map(|f| vidcut_plan::render::spec::build(p, &f.2))
-            .collect::<Result<_>>()?;
-        let plans: Vec<&RenderPlan> = built.iter().collect();
-        let lock = || PAID.lock().unwrap_or_else(PoisonError::into_inner);
-        let key = plans
-            .iter()
-            .map(|p| heard_key(p, asked))
-            .collect::<Vec<_>>()
-            .join(" ");
-        if self.heard_only {
-            return lock().get(&key).cloned().ok_or_else(|| {
-                Error::conflict("the files changed while they were being transcribed; run it again")
-            });
-        }
-        let speeches =
-            vidcut_ai::transcribe::transcribe_files(&plans, asked, &speech_options(asked)?)
-                .map_err(av_error)?;
-        let kept = files
-            .iter()
-            .zip(speeches)
-            .map(|((m, s, _), speech)| keep_transcript(&self.memos, m, *s, Arc::new(speech)))
-            .collect::<Result<Vec<_>>>()?;
-        lock().insert(key, kept.clone());
-        Ok(kept)
     }
 
     fn known_voices(&self) -> Result<vidcut_project::voices::Library> {
@@ -1495,60 +1522,6 @@ impl Env for AvEnv {
             download,
         )
         .map_err(av_error)
-    }
-
-    fn fillers(&self, language: &str) -> Option<Vec<String>> {
-        crate::preferences::fillers(language)
-    }
-
-    fn proxy_rules(&self) -> vidcut_settings::preferences::Proxies {
-        crate::preferences::load()
-            .map(|p| p.proxies)
-            .unwrap_or_default()
-    }
-
-    fn still_duration(&self) -> vidcut_project::time::TimeSpec {
-        crate::preferences::load()
-            .map(|p| p.editing)
-            .unwrap_or_default()
-            .still_duration
-    }
-
-    fn decompose_on_edit(&self) -> bool {
-        crate::preferences::load().is_ok_and(|p| p.editing.decompose_on_edit)
-    }
-
-    fn create_tracks_on_edit(&self) -> bool {
-        crate::preferences::load()
-            .map(|p| p.editing)
-            .unwrap_or_default()
-            .create_tracks_on_edit
-    }
-
-    fn automation_glide_ms(&self) -> u32 {
-        crate::preferences::load()
-            .map(|p| p.editing)
-            .unwrap_or_default()
-            .automation_glide_ms
-    }
-
-    fn follows_edits(&self) -> bool {
-        self.follows
-    }
-
-    fn printer_lights(&self) -> vidcut_settings::preferences::ColorPrefs {
-        crate::preferences::load()
-            .map(|p| p.color)
-            .unwrap_or_default()
-    }
-
-    fn looks(&self, kind: vidcut_settings::looks::LookKind) -> vidcut_settings::looks::Listing {
-        vidcut_edit::ops::looks::read(&vidcut_settings::looks::dir(), kind)
-    }
-
-    fn local_stamp(&self) -> String {
-        vidcut_project::when::local_time(vidcut_system::time::now_ms())
-            .map_or_else(String::new, |t| t.full().replacen(' ', "-", 1))
     }
 
     fn generate_proxy(
@@ -1660,6 +1633,213 @@ impl Env for AvEnv {
             vidcut_interop::read_timeline_file(path)
         }
     }
+}
+
+fn uses_audio_plugins(request: &vidcut_commands::Request) -> bool {
+    use vidcut_commands::{EditCommand, PictureCommand, ProjectCommand, Request};
+    match request {
+        Request::Edit(EditCommand::InsertAdd(a)) => {
+            a.effect == vidcut_project::model::InsertEffect::Plugin
+        }
+        Request::Edit(EditCommand::InsertSet(s)) => {
+            s.effect == Some(vidcut_project::model::InsertEffect::Plugin)
+        }
+        Request::Picture(PictureCommand::PluginsAdd(_)) => true,
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            commands.iter().any(uses_audio_plugins)
+        }
+        _ => false,
+    }
+}
+
+pub(crate) enum NeedValue {
+    Transcript {
+        step: usize,
+        spec: vidcut_project::measure::PlanSpec,
+        asked: Asked,
+        sound_key: String,
+        speech: Arc<Speech>,
+    },
+    FileTranscripts {
+        step: usize,
+        files: Vec<(MediaId, u32, vidcut_project::measure::PlanSpec)>,
+        asked: Asked,
+        sound_key: String,
+        speeches: Vec<Arc<Speech>>,
+    },
+}
+
+impl NeedValue {
+    pub(crate) fn insert_into(self, known: &mut vidcut_core::editor::KnownValues) {
+        match self {
+            Self::Transcript {
+                step,
+                spec,
+                asked,
+                sound_key,
+                speech,
+            } => {
+                known
+                    .transcripts
+                    .push(vidcut_core::editor::KnownTranscript {
+                        step,
+                        spec,
+                        asked,
+                        sound_key,
+                        speech,
+                    });
+            }
+            Self::FileTranscripts {
+                step,
+                files,
+                asked,
+                sound_key,
+                speeches,
+            } => {
+                known
+                    .file_transcripts
+                    .push(vidcut_core::editor::KnownFileTranscripts {
+                        step,
+                        files,
+                        asked,
+                        sound_key,
+                        speeches,
+                    });
+            }
+        }
+    }
+}
+
+fn plans_sound_key(plans: &[RenderPlan], asked: &Asked) -> String {
+    plans
+        .iter()
+        .map(|p| heard_key(p, asked))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn fetch_one_transcript(plan: &RenderPlan, asked: &Asked) -> Result<(String, Arc<Speech>)> {
+    let key = heard_key(plan, asked);
+    if !asked.model.paid()
+        && let Some(s) = HEARD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+    {
+        return Ok((key, s.clone()));
+    }
+    let speech = vidcut_ai::transcribe::transcribe(plan, asked, &speech_options(asked)?)
+        .map_err(av_error)?;
+    let speech = Arc::new(speech);
+    if !asked.model.paid() {
+        HEARD
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key.clone(), speech.clone());
+    }
+    Ok((key, speech))
+}
+
+pub(crate) fn fetch_need(need: vidcut_core::editor::Need) -> Result<NeedValue> {
+    match need {
+        vidcut_core::editor::Need::Transcribe {
+            step,
+            project,
+            spec,
+            asked,
+        } => {
+            let plan = vidcut_plan::render::spec::build(&project, &spec)?;
+            let (sound_key, speech) = fetch_one_transcript(&plan, &asked)?;
+            Ok(NeedValue::Transcript {
+                step,
+                spec: *spec,
+                asked,
+                sound_key,
+                speech,
+            })
+        }
+        vidcut_core::editor::Need::TranscribeFiles {
+            step,
+            project,
+            files,
+            asked,
+        } => {
+            let plans: Vec<RenderPlan> = files
+                .iter()
+                .map(|(_, _, spec)| vidcut_plan::render::spec::build(&project, spec))
+                .collect::<Result<_>>()?;
+            let sound_key = plans_sound_key(&plans, &asked);
+            let speeches = if !asked.model.paid() || asked.model_file.is_some() {
+                plans
+                    .iter()
+                    .map(|plan| {
+                        let (_, s) = fetch_one_transcript(plan, &asked)?;
+                        vidcut_project::transcript::spoken(&s).map_err(Error::invalid)?;
+                        Ok(s)
+                    })
+                    .collect::<Result<Vec<_>>>()?
+            } else {
+                let refs: Vec<&RenderPlan> = plans.iter().collect();
+                let raw = vidcut_ai::transcribe::transcribe_files(
+                    &refs,
+                    &asked,
+                    &speech_options(&asked)?,
+                )
+                .map_err(av_error)?;
+                raw.into_iter()
+                    .map(|s| {
+                        let s = Arc::new(s);
+                        vidcut_project::transcript::spoken(&s).map_err(Error::invalid)?;
+                        Ok(s)
+                    })
+                    .collect::<Result<Vec<_>>>()?
+            };
+            Ok(NeedValue::FileTranscripts {
+                step,
+                files,
+                asked,
+                sound_key,
+                speeches,
+            })
+        }
+    }
+}
+
+pub(crate) fn verify_transcripts(used: &[vidcut_core::editor::UsedTranscript]) -> Result<()> {
+    for u in used {
+        match u {
+            vidcut_core::editor::UsedTranscript::Mix {
+                project,
+                spec,
+                asked,
+                sound_key,
+            } => {
+                let plan = vidcut_plan::render::spec::build(project, spec)?;
+                if heard_key(&plan, asked) != *sound_key {
+                    return Err(Error::conflict(
+                        "the timeline's sound changed while it was being transcribed; run it again",
+                    ));
+                }
+            }
+            vidcut_core::editor::UsedTranscript::Files {
+                project,
+                files,
+                asked,
+                sound_key,
+            } => {
+                let plans: Vec<RenderPlan> = files
+                    .iter()
+                    .map(|(_, _, spec)| vidcut_plan::render::spec::build(project, spec))
+                    .collect::<Result<_>>()?;
+                if plans_sound_key(&plans, asked) != *sound_key {
+                    return Err(Error::conflict(
+                        "the files changed while they were being transcribed; run it again",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn mask_size(size: vidcut_project::masks::Size) -> vidcut_play::mask::Size {

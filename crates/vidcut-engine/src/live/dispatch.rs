@@ -2341,6 +2341,29 @@ impl Live {
                 Step::Measure(plain(fetch), Box::new(envelope), None)
             }
             Request::Project(ProjectCommand::Apply { commands, .. })
+                if commands.iter().any(uses_transcript_loop) =>
+            {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let path = open.store.path().to_path_buf();
+                let playhead = self.player.position(TIMELINE);
+                let inflight = InFlight {
+                    job: None,
+                    envelope,
+                    now_ms: vidcut_system::time::now_ms(),
+                    project: Some(path),
+                    playhead: Some(playhead),
+                    known: vidcut_core::editor::KnownValues::default(),
+                    fetched_steps: std::collections::HashSet::new(),
+                    encode_id: None,
+                };
+                match self.calc_outcome(inflight) {
+                    CalcStep::Done(_, res) => Step::Now(*res),
+                    CalcStep::Need(need, next) => Step::Need(need, next),
+                }
+            }
+            Request::Project(ProjectCommand::Apply { commands, .. })
                 if !envelope.dry_run && commands.iter().any(runs_long) =>
             {
                 let Some(open) = &self.project else {
@@ -2351,8 +2374,9 @@ impl Live {
                 let copy = envelope.clone();
                 let measure = move || {
                     let env = AvEnv::for_project(&path);
+                    let settings = env.settings_for(&copy.request);
                     vidcut_core::Editor::new(project, Default::default())
-                        .prepare(copy, &env, playhead)
+                        .prepare(copy, &settings, &env, playhead)
                 };
                 Step::Measure(plain(measure), Box::new(envelope), playhead)
             }
@@ -2529,15 +2553,43 @@ impl Live {
                 let copy = envelope.clone();
                 let encode = move || {
                     let env = AvEnv::for_project(&path);
-                    vidcut_core::Editor::new(project, Default::default()).prepare(copy, &env, None)
+                    let settings = env.settings_for(&copy.request);
+                    vidcut_core::Editor::new(project, Default::default())
+                        .prepare(copy, &settings, &env, None)
                 };
                 Step::Encode(plain(encode), Box::new(envelope), title, "proxy")
             }
-            Request::Subtitles(SubtitlesCommand::SubtitlesTranscribe(_))
+            Request::Subtitles(
+                SubtitlesCommand::SubtitlesTranscribe(_)
+                | SubtitlesCommand::SubtitlesRetime(_)
+                | SubtitlesCommand::SubtitlesTimeWords(_),
+            )
             | Request::Media(
                 MediaCommand::AnalyzeWords { .. } | MediaCommand::MediaTranscribe { .. },
-            )
-            | Request::Sound(SoundCommand::SpeakersMatch(_)) => {
+            ) => {
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(no_project()));
+                };
+                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
+                let playhead = self.player.position(TIMELINE);
+                let context = project.time_context(sheet_id, Some(playhead));
+                let envelope = bind_playhead(envelope, &context);
+                let inflight = InFlight {
+                    job: None,
+                    envelope,
+                    now_ms: vidcut_system::time::now_ms(),
+                    project: Some(path),
+                    playhead: Some(playhead),
+                    known: vidcut_core::editor::KnownValues::default(),
+                    fetched_steps: std::collections::HashSet::new(),
+                    encode_id: None,
+                };
+                match self.calc_outcome(inflight) {
+                    CalcStep::Done(_, res) => Step::Now(*res),
+                    CalcStep::Need(need, next) => Step::Need(need, next),
+                }
+            }
+            Request::Sound(SoundCommand::SpeakersMatch(_)) => {
                 let Some(open) = &self.project else {
                     return Step::Now(Err(no_project()));
                 };
@@ -2547,19 +2599,16 @@ impl Live {
                 let copy = envelope.clone();
                 let hear = move || {
                     let env = AvEnv::for_project(&path);
-                    vidcut_core::Editor::new(project, Default::default()).prepare(copy, &env, None)
+                    let settings = env.settings_for(&copy.request);
+                    vidcut_core::Editor::new(project, Default::default())
+                        .prepare(copy, &settings, &env, None)
                 };
-                let (title, kind) = match &envelope.request {
-                    Request::Media(MediaCommand::AnalyzeWords { .. }) => {
-                        ("Words in the speech", "words")
-                    }
-                    Request::Media(MediaCommand::MediaTranscribe { .. }) => {
-                        ("Transcribe Audio", "transcript")
-                    }
-                    Request::Sound(SoundCommand::SpeakersMatch(_)) => ("Match Speakers", "voices"),
-                    _ => ("Create Subtitles from Audio", "subtitles"),
-                };
-                Step::Encode(plain(hear), Box::new(envelope), title.into(), kind)
+                Step::Encode(
+                    plain(hear),
+                    Box::new(envelope),
+                    "Match Speakers".into(),
+                    "voices",
+                )
             }
             Request::Media(MediaCommand::VoicesSave { .. }) => {
                 let Some(open) = &self.project else {
@@ -2570,8 +2619,9 @@ impl Live {
                     Work::Job,
                     Box::new(move |_| {
                         let env = AvEnv::for_project(&path);
+                        let settings = env.settings_for(&envelope.request);
                         vidcut_core::Editor::new(project, Default::default())
-                            .apply(envelope, &env, None)
+                            .apply(envelope, &settings, &env, None)
                     }),
                 )
             }
@@ -2595,35 +2645,11 @@ impl Live {
                     Work::Job,
                     Box::new(move |_| {
                         let env = AvEnv::for_project(&path);
+                        let settings = env.settings_for(&envelope.request);
                         vidcut_core::Editor::new(project, Default::default())
-                            .apply(envelope, &env, None)
+                            .apply(envelope, &settings, &env, None)
                     }),
                 )
-            }
-            Request::Subtitles(
-                SubtitlesCommand::SubtitlesRetime(_) | SubtitlesCommand::SubtitlesTimeWords(_),
-            ) => {
-                let Some(open) = &self.project else {
-                    return Step::Now(Err(no_project()));
-                };
-                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
-                let context = project.time_context(sheet_id, Some(self.player.position(TIMELINE)));
-                let envelope = bind_playhead(envelope, &context);
-                let copy = envelope.clone();
-                let hear = move || {
-                    let env = AvEnv::for_project(&path);
-                    vidcut_core::Editor::new(project, Default::default()).prepare(copy, &env, None)
-                };
-                let (title, kind) = match &envelope.request {
-                    Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(
-                        vidcut_commands::SubtitlesTimeWords { cues: Some(_), .. },
-                    )) => ("Update Word Timings", "word_times"),
-                    Request::Subtitles(SubtitlesCommand::SubtitlesTimeWords(_)) => {
-                        ("Synchronize Word Timings", "word_times")
-                    }
-                    _ => ("Re-time Subtitles to Speech", "retime"),
-                };
-                Step::Encode(plain(hear), Box::new(envelope), title.into(), kind)
             }
             Request::Timeline(TimelineCommand::MulticamSmartSwitch { .. }) if !envelope.dry_run => {
                 let Some(open) = &self.project else {
@@ -2678,7 +2704,9 @@ impl Live {
                 let copy = envelope.clone();
                 let hear = move || {
                     let env = AvEnv::for_project(&path);
-                    vidcut_core::Editor::new(project, Default::default()).prepare(copy, &env, None)
+                    let settings = env.settings_for(&copy.request);
+                    vidcut_core::Editor::new(project, Default::default())
+                        .prepare(copy, &settings, &env, None)
                 };
                 match envelope.request {
                     Request::Timeline(
@@ -3070,7 +3098,74 @@ impl Live {
             return Err(no_project());
         };
         let request = envelope.request.clone();
-        let (result, changed) = open.apply(envelope, &env, Some(playhead));
+        let settings = env.settings_for(&request);
+        let (result, changed) = open.apply(envelope, &settings, &env, Some(playhead));
+        self.after_edit(&request, origin, &result, changed);
+        result
+    }
+
+    pub(super) fn calc_outcome(&mut self, inflight: InFlight) -> CalcStep {
+        let Some(open) = self.project.as_mut() else {
+            return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(no_project())));
+        };
+        let env = AvEnv::for_project(open.store.path()).following(
+            inflight
+                .job
+                .as_ref()
+                .is_none_or(|j| j.origin != (Origin::Gui { drag: true })),
+        );
+        let request = inflight.envelope.request.clone();
+        let mutation = request.is_mutation();
+        let refreshed = if !mutation {
+            open.refresh().unwrap_or(false)
+        } else {
+            false
+        };
+        let settings = env.settings_for(&request);
+        let calc = open.editor.calculate(
+            inflight.envelope.clone(),
+            inflight.now_ms,
+            &settings,
+            &inflight.known,
+            &env,
+            inflight.playhead,
+        );
+        match calc {
+            Err(e) => CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e))),
+            Ok(vidcut_core::editor::EditOutcome::Need(need)) => {
+                if inflight.fetched_steps.contains(&need.step()) {
+                    return CalcStep::Done(
+                        inflight.job.map(Box::new),
+                        Box::new(Err(Error::conflict(need.conflict_message()))),
+                    );
+                }
+                CalcStep::Need(Box::new(need), Box::new(inflight))
+            }
+            Ok(vidcut_core::editor::EditOutcome::Done(out)) => {
+                if let Err(e) = crate::env::verify_transcripts(&out.effects.used_transcripts) {
+                    return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
+                }
+                if !inflight.envelope.dry_run
+                    && let Err(e) =
+                        env.persist_file_transcripts(&out.effects.used_transcripts, &inflight.known)
+                {
+                    return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
+                }
+                let (result, changed) = open.commit(*out, mutation, &env);
+                let origin = inflight.job.as_ref().map_or(Origin::Session, |j| j.origin);
+                self.after_edit(&request, origin, &result, changed || refreshed);
+                CalcStep::Done(inflight.job.map(Box::new), Box::new(result))
+            }
+        }
+    }
+
+    fn after_edit(
+        &mut self,
+        request: &Request,
+        origin: Origin,
+        result: &Result<Response>,
+        changed: bool,
+    ) {
         if changed
             && matches!(
                 request,
@@ -3112,7 +3207,7 @@ impl Live {
             self.project_changed(result.as_ref().ok());
         }
         if let Ok(r) = &result {
-            if !r.dry_run && request_opens_timeline(&request) {
+            if !r.dry_run && request_opens_timeline(request) {
                 self.timeline_open_seq += 1;
                 self.selection.ranges.clear();
                 self.dirty = true;
@@ -3270,7 +3365,7 @@ impl Live {
                 _ if origin == (Origin::Gui { drag: true }) => None,
                 _ => self.project.as_ref().and_then(|o| {
                     moved_to(
-                        &request,
+                        request,
                         &r.result_public_json(),
                         o.project(),
                         &o.project().open_sheet(),
@@ -3283,6 +3378,10 @@ impl Live {
                 self.seek(TIMELINE, at, false);
             }
         }
-        result
     }
+}
+
+pub(super) enum CalcStep {
+    Done(Option<Box<Job>>, Box<Result<Response>>),
+    Need(Box<vidcut_core::editor::Need>, Box<InFlight>),
 }

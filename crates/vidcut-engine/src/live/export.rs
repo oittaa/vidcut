@@ -1049,6 +1049,104 @@ impl Live {
         started
     }
 
+    pub(super) fn start_need(
+        &mut self,
+        job: Job,
+        need: vidcut_core::editor::Need,
+        mut inflight: InFlight,
+    ) {
+        let (title, kind) = need_job(&inflight.envelope.request);
+        if HEARS.contains(&kind) {
+            self.hearing += 1;
+            self.follow_budget();
+        }
+        let id = format!("j{}", self.next_job);
+        self.next_job += 1;
+        let cancel = job
+            .reply
+            .as_ref()
+            .map(|r| r.cancel.clone())
+            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+        let progress = job.reply.as_ref().map(|r| r.tx.clone());
+        let info = JobInfo::task(
+            id.clone(),
+            kind,
+            job.origin.name(),
+            job.request.clone(),
+            title.to_string(),
+        );
+        self.add_job(info, jobs::JobControl::simple(cancel.clone()));
+        let gate = self.take_turn(&id, false, title, progress.as_ref());
+        inflight.job = Some(job);
+        let tx = self.tx.clone();
+        inflight.encode_id = Some(id.clone());
+        inflight.fetched_steps.insert(need.step());
+        let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
+            let _ = gate.recv();
+            let stopped = cancel.load(Ordering::Relaxed);
+            let _guard = vidcut_media::cancel::Guard::set(cancel);
+            let _noting = job_notes(&tx, &id);
+            let _report = {
+                let (tx, id) = (tx.clone(), id.clone());
+                let mut last = Instant::now() - Duration::from_secs(1);
+                let mut stage = None;
+                let mut file: Option<PathBuf> = None;
+                let mut output = 0;
+                vidcut_media::progress::Guard::set(Box::new(
+                    move |out: &Path, p: vidcut_project::export::notes::Progress| {
+                        match &file {
+                            Some(f) if f == out => {}
+                            Some(_) => {
+                                output += 1;
+                                file = Some(out.to_path_buf());
+                            }
+                            None => file = Some(out.to_path_buf()),
+                        }
+                        if p.frames != p.total
+                            && p.stage == stage
+                            && last.elapsed() < Duration::from_millis(100)
+                        {
+                            return;
+                        }
+                        last = Instant::now();
+                        stage = p.stage;
+                        let _ = tx.send(Msg::JobProgress {
+                            id: id.clone(),
+                            output,
+                            progress: p,
+                        });
+                        if let Some(ptx) = &progress {
+                            let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
+                                job: Some(id.clone()),
+                                title: None,
+                                queued: None,
+                                output: Some(output),
+                                outputs: None,
+                                path: Some(out.to_path_buf()),
+                                frames: Some(p.frames),
+                                total: Some(p.total),
+                                pass: None,
+                                passes: None,
+                                measuring: None,
+                                stage: p.stage,
+                                elapsed: Some(p.elapsed.as_secs_f64()),
+                            }));
+                        }
+                    },
+                ))
+            };
+            let result = if stopped {
+                Err(cancelled())
+            } else {
+                crate::env::fetch_need(need)
+            };
+            let _ = tx.send(Msg::NeedDone {
+                inflight: Box::new(inflight),
+                result,
+            });
+        });
+    }
+
     pub(super) fn take_turn(
         &mut self,
         id: &str,

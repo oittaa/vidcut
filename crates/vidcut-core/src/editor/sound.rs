@@ -25,10 +25,10 @@ use vidcut_project::transcript;
 use crate::describe::{Words, db, param_title, set};
 use crate::transcripts;
 
-use super::Env;
 use super::import::{automation_pick, marked_span};
 use super::resolve::*;
 use super::speech::*;
+use super::{EditSettings, Env};
 
 fn note_track(names: &mut TrackNames, p: &Project, sheet_id: &SheetId, id: TrackId) {
     if let Some(place) = p.tracks(sheet_id).place_of(id) {
@@ -59,6 +59,7 @@ pub(super) fn try_edit(
     sheet_id: &SheetId,
     request: &Request,
     env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Option<Result<(SoundAnswer, TrackNames)>> {
     let Request::Sound(cmd) = request else {
@@ -133,7 +134,7 @@ pub(super) fn try_edit(
         ),
         SoundCommand::AutomationPaste(params) => automation_paste(p, sheet_id, params, playhead),
         SoundCommand::AutomationRecord { stop, moves } => {
-            automation_record(p, sheet_id, stop.as_ref(), moves, env, playhead)
+            automation_record(p, sheet_id, stop.as_ref(), moves, settings, playhead)
         }
         SoundCommand::AutomationClear { track, mode, at } => {
             automation_clear(p, sheet_id, track, *mode, at.as_ref(), playhead)
@@ -1030,7 +1031,7 @@ fn automation_record(
     sheet_id: &SheetId,
     stop: Option<&TimeSpec>,
     moves: &[vidcut_project::automation::Move<TrackOrVcaRef>],
-    env: &dyn Env,
+    settings: &EditSettings,
     playhead: Option<i64>,
 ) -> Result<(SoundAnswer, TrackNames)> {
     let stop = match stop {
@@ -1055,7 +1056,7 @@ fn automation_record(
             })
         })
         .collect::<Result<_>>()?;
-    let spans = ops::recording::record(p, sheet_id, &resolved, stop, env.automation_glide_ms())?;
+    let spans = ops::recording::record(p, sheet_id, &resolved, stop, settings.automation_glide_ms)?;
     let mut names = TrackNames::default();
     let rows = spans
         .into_iter()

@@ -109,6 +109,7 @@ fn disk_backed_history_undoes_powergrade_move_without_clobbering_other_edits() {
     let run = |ed: &mut crate::Editor, req: serde_json::Value| {
         ed.apply(
             vidcut_commands::Envelope::from_json(req).unwrap(),
+            &f.env.settings(),
             &f.env,
             None,
         )
@@ -161,6 +162,7 @@ fn disk_backed_history_restores_powergrade_branch() {
     let run = |ed: &mut crate::Editor, req: serde_json::Value| {
         ed.apply(
             vidcut_commands::Envelope::from_json(req).unwrap(),
+            &f.env.settings(),
             &f.env,
             None,
         )
