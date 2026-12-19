@@ -915,8 +915,9 @@ pub(super) fn time_from_kept(
     p: &mut Project,
     sheet_id: &SheetId,
     env: &dyn Env,
+    calc: &mut CalcCtx<'_>,
     id: CueId,
-) -> Result<()> {
+) -> Ask<()> {
     let Some((ti, ci)) = p.find_cue(sheet_id, id) else {
         return Ok(());
     };
@@ -926,43 +927,20 @@ pub(super) fn time_from_kept(
     };
     let heard = heard_tracks(p, sheet_id, None)?;
     let asked = parakeet_asked(None, false, None, None);
-    let known = KnownValues::default();
-    let mut used = Vec::new();
-    let mut file_writes = Vec::new();
-    let mut render_stills = Vec::new();
-    let mut import_stills = Vec::new();
-    let mut copy_stills = Vec::new();
-    let mut export_stills = Vec::new();
-    let mut write_sidecars = Vec::new();
-    let mut remove_transcripts = Vec::new();
-    let mut mask_puts = Vec::new();
-    let settings = EditSettings::default();
-    let mut calc = CalcCtx {
-        settings: &settings,
-        known: &known,
-        used: &mut used,
-        file_writes: &mut file_writes,
-        render_stills: &mut render_stills,
-        import_stills: &mut import_stills,
-        copy_stills: &mut copy_stills,
-        export_stills: &mut export_stills,
-        write_sidecars: &mut write_sidecars,
-        remove_transcripts: &mut remove_transcripts,
-        mask_puts: &mut mask_puts,
-        step: 0,
-    };
-    let Ok((speech, _, _)) = clip_speech(
+    let speech = match clip_speech(
         p,
         sheet_id,
         env,
-        &mut calc,
+        calc,
         (a, b),
         &heard,
         &asked,
         Reuse::Made,
         None,
-    ) else {
-        return Ok(());
+    ) {
+        Ok((speech, _, _)) => speech,
+        Err(Missing::Need(n)) => return Err(Missing::Need(n)),
+        Err(Missing::Err(_)) => return Ok(()),
     };
     if !speech.said.is_empty() {
         time_words(p, sheet_id, ti, &[ci], &speech.said, a);

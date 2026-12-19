@@ -454,19 +454,53 @@ impl Live {
                         };
                         match self.calc_outcome(inflight) {
                             CalcStep::Done(job, res) => {
+                                let after = (encode.as_ref())
+                                    .and_then(|id| {
+                                        self.after_tracks.iter().position(|a| a.0 == *id)
+                                    })
+                                    .map(|i| self.after_tracks.remove(i));
+                                let tracked = match &*res {
+                                    Ok(r) => Ok(crate::session::masks_note(&r.result)),
+                                    Err(e) => Err(e.clone()),
+                                };
                                 if let Some(id) = &encode {
                                     self.job_ended(id, &res, Vec::new());
                                 }
                                 if let Some(job) = job {
                                     self.finish(*job, *res);
                                 }
+                                if let Some((_, then, mut job)) = after {
+                                    match tracked {
+                                        Ok(note) => {
+                                            job.notes.extend(note);
+                                            self.start_after(then, job);
+                                        }
+                                        Err(e) => self.finish(job, Err(e)),
+                                    }
+                                }
                             }
                             CalcStep::Need(need, mut next) => {
+                                let after = (encode.as_ref())
+                                    .and_then(|id| {
+                                        self.after_tracks.iter().position(|a| a.0 == *id)
+                                    })
+                                    .map(|i| self.after_tracks.remove(i));
                                 if let Some(id) = &encode {
                                     self.job_ended(id, &Ok(Response::default()), Vec::new());
                                 }
                                 if let Some(job) = next.job.take() {
-                                    self.start_need(job, *need, *next);
+                                    let next_id = self.start_need(job, *need, *next);
+                                    if let Some(mut entry) = after
+                                        && let Some(id) = next_id
+                                    {
+                                        entry.0 = id;
+                                        self.after_tracks.push(entry);
+                                    }
+                                } else if let Some((_, _, job)) = after {
+                                    self.finish(
+                                        job,
+                                        Err(Error::internal("mask tracking lost its job")),
+                                    );
                                 }
                             }
                         }
@@ -504,6 +538,10 @@ impl Live {
                     result.and_then(|v| still_open(inflight.project.clone(), open).map(|()| v));
                 match value {
                     Err(e) => {
+                        let after = (encode_id.as_ref())
+                            .and_then(|id| self.after_tracks.iter().position(|a| a.0 == *id))
+                            .map(|i| self.after_tracks.remove(i));
+                        let err_clone = e.clone();
                         let res = Err(e);
                         if let Some(id) = &encode_id {
                             self.job_ended(id, &res, Vec::new());
@@ -513,11 +551,23 @@ impl Live {
                             self.finish(Job { rev, ..job }, res);
                         }
                         self.refresh_transcribed(encode_id.is_some());
+                        if let Some((_, _, job)) = after {
+                            self.finish(job, Err(err_clone));
+                        }
                     }
                     Ok(v) => {
                         v.insert_into(&mut inflight.known);
                         match self.calc_outcome(inflight) {
                             CalcStep::Done(job, res) => {
+                                let after = (encode_id.as_ref())
+                                    .and_then(|id| {
+                                        self.after_tracks.iter().position(|a| a.0 == *id)
+                                    })
+                                    .map(|i| self.after_tracks.remove(i));
+                                let tracked = match &*res {
+                                    Ok(r) => Ok(crate::session::masks_note(&r.result)),
+                                    Err(e) => Err(e.clone()),
+                                };
                                 if let Some(id) = &encode_id {
                                     self.job_ended(id, &res, Vec::new());
                                 }
@@ -526,14 +576,39 @@ impl Live {
                                     self.finish(Job { rev, ..*job }, *res);
                                 }
                                 self.refresh_transcribed(encode_id.is_some());
+                                if let Some((_, then, mut job)) = after {
+                                    match tracked {
+                                        Ok(note) => {
+                                            job.notes.extend(note);
+                                            self.start_after(then, job);
+                                        }
+                                        Err(e) => self.finish(job, Err(e)),
+                                    }
+                                }
                             }
                             CalcStep::Need(need, mut next) => {
+                                let after = (encode_id.as_ref())
+                                    .and_then(|id| {
+                                        self.after_tracks.iter().position(|a| a.0 == *id)
+                                    })
+                                    .map(|i| self.after_tracks.remove(i));
                                 if let Some(id) = &encode_id {
                                     self.job_ended(id, &Ok(Response::default()), Vec::new());
                                 }
                                 let job = next.job.take();
                                 if let Some(job) = job {
-                                    self.start_need(job, *need, *next);
+                                    let next_id = self.start_need(job, *need, *next);
+                                    if let Some(mut entry) = after
+                                        && let Some(id) = next_id
+                                    {
+                                        entry.0 = id;
+                                        self.after_tracks.push(entry);
+                                    }
+                                } else if let Some((_, _, job)) = after {
+                                    self.finish(
+                                        job,
+                                        Err(Error::internal("mask tracking lost its job")),
+                                    );
                                 }
                             }
                         }

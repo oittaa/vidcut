@@ -96,6 +96,7 @@ pub(super) fn batch(
         let mut write_sidecars = Vec::new();
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
+        let mut save_voices = Vec::new();
         let mut trial_calc = CalcCtx {
             settings: calc.settings,
             known: calc.known,
@@ -108,6 +109,7 @@ pub(super) fn batch(
             write_sidecars: &mut write_sidecars,
             remove_transcripts: &mut remove_transcripts,
             mask_puts: &mut mask_puts,
+            save_voices: &mut save_voices,
             step: 0,
         };
         batch_run(
@@ -233,6 +235,7 @@ pub fn preview_step(
     let mut write_sidecars = Vec::new();
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
+    let mut save_voices = Vec::new();
     let mut calc = CalcCtx {
         settings,
         known,
@@ -245,6 +248,7 @@ pub fn preview_step(
         write_sidecars: &mut write_sidecars,
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
+        save_voices: &mut save_voices,
         step: 0,
     };
     for request in requests {
@@ -314,6 +318,7 @@ pub fn outcome_step(
     let mut write_sidecars = Vec::new();
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
+    let mut save_voices = Vec::new();
     let mut calc = CalcCtx {
         settings,
         known,
@@ -326,6 +331,7 @@ pub fn outcome_step(
         write_sidecars: &mut write_sidecars,
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
+        save_voices: &mut save_voices,
         step: 0,
     };
     let commands = match &normalized {

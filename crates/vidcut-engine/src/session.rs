@@ -803,7 +803,7 @@ pub(crate) fn run_with(
                 ),
             };
             let tracked = first.is_some();
-            let note = tracked_first(&store, first)?;
+            let note = tracked_first(&store, first, hooks)?;
             let editor = match tracked {
                 true => store.load_project()?,
                 false => editor,
@@ -885,7 +885,16 @@ pub(crate) fn run_with(
             let store = open()?;
             let env = AvEnv::for_project(store.path());
             if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
-                crate::env::unpack_otioz(&env, &envelope.request)?;
+                let copy = store.load_project()?;
+                let mut check = envelope.clone();
+                check.request.check_and_normalize()?;
+                check.check_rev(copy.project().rev)?;
+                crate::env::unpack_otioz(&env, &check.request)?;
+            }
+            if let Request::Media(MediaCommand::ProxyGenerate { .. }) = &envelope.request
+                && !envelope.dry_run
+            {
+                work_first(&store, &envelope, &env, hooks, "vidcut-proxies")?;
             }
             run_calc(&store, envelope, &env, hooks)?
         }
@@ -921,7 +930,7 @@ fn render_queue(
         exports,
     );
     let tracked = first.is_some();
-    let note = tracked_first(&store, first)?;
+    let note = tracked_first(&store, first, hooks)?;
     if tracked {
         editor = store.load_project()?;
         plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
@@ -1010,15 +1019,13 @@ pub(crate) fn masks_first<'a>(
 fn tracked_first(
     store: &Store,
     first: Option<Request>,
+    hooks: &mut Hooks<'_>,
 ) -> Result<Option<vidcut_commands::ExportNote>> {
     let Some(first) = first else {
         return Ok(None);
     };
     let env = AvEnv::for_project(store.path());
-    let settings = env.settings_for(&first);
-    let r = store.transact(|editor| {
-        crate::env::apply_sync(editor, Envelope::new(first), &settings, &env, None)
-    })?;
+    let r = run_calc(store, Envelope::new(first), &env, hooks)?;
     Ok(masks_note(&r.result))
 }
 
@@ -1153,6 +1160,7 @@ fn run_calc(
                             write_sidecars: effects.write_sidecars,
                             remove_transcripts: effects.remove_transcripts,
                             mask_puts: effects.mask_puts,
+                            save_voices: effects.save_voices,
                         };
                         fresh.commit_with(*out, env, || {
                             if !envelope.dry_run {
@@ -1196,6 +1204,7 @@ fn run_calc(
                                         write_sidecars: effects.write_sidecars,
                                         remove_transcripts: effects.remove_transcripts,
                                         mask_puts: effects.mask_puts,
+                                        save_voices: effects.save_voices,
                                     };
                                     if !again.commits() {
                                         if !envelope.dry_run {
@@ -1218,6 +1227,34 @@ fn run_calc(
             }
         }
     }
+}
+
+fn work_first(
+    store: &Store,
+    envelope: &Envelope,
+    env: &AvEnv,
+    hooks: &mut Hooks<'_>,
+    thread: &str,
+) -> Result<()> {
+    let copy = store.load_project()?;
+    let settings = env.settings_for(&envelope.request);
+    let (tx, rx) = std::sync::mpsc::channel::<(std::path::PathBuf, Progress)>();
+    let cancel = hooks.cancel.clone();
+    std::thread::scope(|scope| {
+        let work = vidcut_system::threads::scoped(scope, thread, Work::current(), move || {
+            let _cancel = vidcut_media::cancel::Guard::set(cancel);
+            let _report = vidcut_media::progress::Guard::set(Box::new(move |out: &Path, p| {
+                let _ = tx.send((out.to_path_buf(), p));
+            }));
+            crate::env::prepare_sync(&copy, envelope, &settings, env, None)
+        })
+        .map_err(|e| Error::internal(format!("starting {thread}: {e}")))?;
+        for (out, p) in rx {
+            (hooks.progress)(0, 1, &out, p);
+        }
+        work.join()
+            .unwrap_or_else(|_| Err(Error::internal(format!("{thread} panicked"))))
+    })
 }
 
 pub(crate) fn render(

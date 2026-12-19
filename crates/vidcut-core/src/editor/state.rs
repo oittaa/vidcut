@@ -474,6 +474,7 @@ impl Editor {
         let mut write_sidecars = Vec::new();
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
+        let mut save_voices = Vec::new();
         let mut calc = CalcCtx {
             settings,
             known,
@@ -486,6 +487,7 @@ impl Editor {
             write_sidecars: &mut write_sidecars,
             remove_transcripts: &mut remove_transcripts,
             mask_puts: &mut mask_puts,
+            save_voices: &mut save_voices,
             step: 0,
         };
         if matches!(request, Request::Project(ProjectCommand::HistoryGet { .. })) {
@@ -542,6 +544,7 @@ impl Editor {
                     write_sidecars,
                     remove_transcripts,
                     mask_puts,
+                    save_voices,
                 },
                 change: None,
                 dry_run,
@@ -673,6 +676,7 @@ impl Editor {
                     write_sidecars: Vec::new(),
                     remove_transcripts: Vec::new(),
                     mask_puts: Vec::new(),
+                    save_voices: Vec::new(),
                 },
                 change: None,
                 dry_run: true,
@@ -708,6 +712,7 @@ impl Editor {
                     write_sidecars,
                     remove_transcripts,
                     mask_puts,
+                    save_voices,
                 },
                 change: None,
                 dry_run: false,
@@ -754,6 +759,7 @@ impl Editor {
                 write_sidecars,
                 remove_transcripts,
                 mask_puts,
+                save_voices,
             },
             change: Some(change),
             dry_run: false,
@@ -787,9 +793,14 @@ impl Editor {
         }
         let powergrades = match output.effects.pg {
             Some(mut pg) => {
-                after_pg()?;
+                let orig = pg.now.clone();
                 pg.delta.apply(&mut pg.now, true);
                 env.save_powergrades(&pg.now)?;
+                if let Err(e) = after_pg() {
+                    let _ = env.save_powergrades(&orig);
+                    drop(pg.lock);
+                    return Err(e);
+                }
                 drop(pg.lock);
                 Some(Box::new(pg.delta))
             }
@@ -830,6 +841,7 @@ impl Editor {
         let mut write_sidecars = Vec::new();
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
+        let mut save_voices = Vec::new();
         let mut calc = CalcCtx {
             settings,
             known,
@@ -842,6 +854,7 @@ impl Editor {
             write_sidecars: &mut write_sidecars,
             remove_transcripts: &mut remove_transcripts,
             mask_puts: &mut mask_puts,
+            save_voices: &mut save_voices,
             step: 0,
         };
         if !request.is_mutation() {

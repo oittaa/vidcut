@@ -629,14 +629,17 @@ impl FakeEnv {
                 model,
                 dry_run,
             } => {
-                let res = self.save_known_voice(
-                    voice.as_deref(),
-                    name.as_deref(),
-                    color.clone(),
-                    sample.clone(),
-                    &model,
-                    dry_run,
-                );
+                let res = self.known_voices().and_then(|mut lib| {
+                    let (saved, created) = lib.enroll(
+                        voice.as_deref(),
+                        name.as_deref(),
+                        color.clone(),
+                        sample.clone(),
+                        &model,
+                    )?;
+                    known.known_voices = Some(Ok(lib));
+                    Ok((saved, created, PathBuf::from("voices.json")))
+                });
                 known
                     .saved_voices
                     .push((step, voice, name, color, sample, model, dry_run, res));
@@ -748,12 +751,14 @@ impl FakeEnv {
             }
             Need::TimelineColors { project, sheet_id } => {
                 let colors = self.timeline_colors(&project, &sheet_id);
-                known.timeline_colors.push((
-                    sheet_id,
-                    project.timeline_colors(),
-                    project.media.len(),
-                    colors,
-                ));
+                let media = project
+                    .media
+                    .iter()
+                    .map(|m| (m.id, m.color_space))
+                    .collect();
+                known
+                    .timeline_colors
+                    .push((sheet_id, project.timeline_colors(), media, colors));
             }
             Need::AutoBalance {
                 step,
@@ -916,6 +921,16 @@ impl FakeEnv {
         for (name, map) in &effects.mask_puts {
             vidcut_project::masks::put(name, map.clone());
         }
+        for v in &effects.save_voices {
+            self.save_known_voice(
+                v.voice.as_deref(),
+                v.name.as_deref(),
+                v.color.clone(),
+                v.sample.clone(),
+                &v.model,
+                false,
+            )?;
+        }
         Ok(())
     }
 
@@ -960,6 +975,7 @@ impl FakeEnv {
                         write_sidecars: effects.write_sidecars,
                         remove_transcripts: effects.remove_transcripts,
                         mask_puts: effects.mask_puts,
+                        save_voices: effects.save_voices,
                     };
                     if !out.commits() {
                         if !dry_run {
@@ -996,6 +1012,7 @@ impl FakeEnv {
         let mut write_sidecars = Vec::new();
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
+        let mut save_voices = Vec::new();
         loop {
             let calc = crate::editor::CalcCtx {
                 settings: &settings,
@@ -1009,6 +1026,7 @@ impl FakeEnv {
                 write_sidecars: &mut write_sidecars,
                 remove_transcripts: &mut remove_transcripts,
                 mask_puts: &mut mask_puts,
+                save_voices: &mut save_voices,
                 step: 0,
             };
             match crate::editor::open_otio_calc(&text, base, &calc) {

@@ -74,18 +74,27 @@ pub struct ImportStillEffect {
     pub dest_dir: PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SaveVoiceEffect {
+    pub voice: Option<String>,
+    pub name: Option<String>,
+    pub color: Option<String>,
+    pub sample: VoiceSample,
+    pub model: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum NeedKey {
-    Transcribe(usize),
-    TranscribeFiles(usize),
-    HeardSpeech(usize),
-    VoiceSignatures(usize, MediaId, u32),
-    VoiceSpanSignature(usize, MediaId, u32, u64, u64),
+    Transcribe(usize, String, String),
+    TranscribeFiles(usize, String, String),
+    HeardSpeech(usize, Vec<TrackId>, bool),
+    VoiceSignatures(usize, MediaId, u32, bool),
+    VoiceSpanSignature(usize, MediaId, u32, u64, u64, bool),
     Loudness(usize, String),
     DuckingGraph(usize, SheetId, TrackId, (i64, i64)),
-    MeasureDucking(usize, SheetId, TrackId),
-    SilentParts(usize, SheetId, String),
-    QuietEdges(usize, SheetId, Vec<(i64, i64)>),
+    MeasureDucking(usize, SheetId, TrackId, String, bool),
+    SilentParts(usize, SheetId, String, String, String, bool),
+    QuietEdges(usize, SheetId, Vec<(i64, i64)>, u64),
     SoundMatch(PresentKey, PresentKey, u8),
     SmartSwitchEnvelope(PresentKey, u32, bool),
     PictureStats(PresentKey),
@@ -98,11 +107,18 @@ pub enum NeedKey {
     Salience(PresentKey, String, bool),
     Tracked(usize, PresentKey, String, bool),
     Shake(usize, Vec<PresentKey>, String),
-    LensDistortion(usize, Vec<PresentKey>, i64),
-    WindowFlow(usize, Vec<PresentKey>, String),
-    SubjectMasks(usize, String, bool),
+    LensDistortion(usize, Vec<PresentKey>, String, i64),
+    WindowFlow(usize, Vec<PresentKey>, String, String),
+    SubjectMasks(usize, String, String, String, bool),
     SubjectTracks(usize, String),
-    SaveKnownVoice(usize),
+    SaveKnownVoice(
+        usize,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        String,
+        bool,
+    ),
     Other,
 }
 
@@ -379,20 +395,31 @@ pub enum Need {
 impl Need {
     pub fn key(&self) -> NeedKey {
         match self {
-            Self::Transcribe { step, .. } => NeedKey::Transcribe(*step),
-            Self::TranscribeFiles { step, .. } => NeedKey::TranscribeFiles(*step),
-            Self::HeardSpeech { step, .. } => NeedKey::HeardSpeech(*step),
+            Self::Transcribe {
+                step, spec, asked, ..
+            } => NeedKey::Transcribe(*step, format!("{spec:?}"), format!("{asked:?}")),
+            Self::TranscribeFiles {
+                step, files, asked, ..
+            } => NeedKey::TranscribeFiles(*step, format!("{files:?}"), format!("{asked:?}")),
+            Self::HeardSpeech {
+                step,
+                tracks,
+                download,
+                ..
+            } => NeedKey::HeardSpeech(*step, tracks.clone(), *download),
             Self::VoiceSignatures {
                 step,
                 media,
                 stream,
+                download,
                 ..
-            } => NeedKey::VoiceSignatures(*step, media.id, *stream),
+            } => NeedKey::VoiceSignatures(*step, media.id, *stream, *download),
             Self::VoiceSpanSignature {
                 step,
                 media,
                 stream,
                 span,
+                download,
                 ..
             } => NeedKey::VoiceSpanSignature(
                 *step,
@@ -400,6 +427,7 @@ impl Need {
                 *stream,
                 span.0.to_bits(),
                 span.1.to_bits(),
+                *download,
             ),
             Self::Loudness { step, spec, .. } => NeedKey::Loudness(*step, format!("{spec:?}")),
             Self::DuckingGraph {
@@ -413,20 +441,33 @@ impl Need {
                 step,
                 sheet_id,
                 target,
+                duck,
+                download,
                 ..
-            } => NeedKey::MeasureDucking(*step, *sheet_id, *target),
+            } => NeedKey::MeasureDucking(*step, *sheet_id, *target, format!("{duck:?}"), *download),
             Self::SilentParts {
                 step,
                 sheet_id,
                 target,
+                settings,
+                speech,
+                download,
                 ..
-            } => NeedKey::SilentParts(*step, *sheet_id, format!("{target:?}")),
+            } => NeedKey::SilentParts(
+                *step,
+                *sheet_id,
+                format!("{target:?}"),
+                format!("{settings:?}"),
+                format!("{speech:?}"),
+                *download,
+            ),
             Self::QuietEdges {
                 step,
                 sheet_id,
                 spans,
+                reach_secs,
                 ..
-            } => NeedKey::QuietEdges(*step, *sheet_id, spans.clone()),
+            } => NeedKey::QuietEdges(*step, *sheet_id, spans.clone(), reach_secs.to_bits()),
             Self::SoundMatch { a, b, listen } => NeedKey::SoundMatch(
                 present_key(a),
                 present_key(b),
@@ -489,25 +530,62 @@ impl Need {
                 format!("{spec:?}"),
             ),
             Self::LensDistortion {
-                step, media, frame, ..
-            } => NeedKey::LensDistortion(*step, media.iter().map(present_key).collect(), *frame),
+                step,
+                media,
+                spec,
+                frame,
+                ..
+            } => NeedKey::LensDistortion(
+                *step,
+                media.iter().map(present_key).collect(),
+                format!("{spec:?}"),
+                *frame,
+            ),
             Self::WindowFlow {
-                step, media, spec, ..
+                step,
+                media,
+                spec,
+                look,
+                ..
             } => NeedKey::WindowFlow(
                 *step,
                 media.iter().map(present_key).collect(),
                 format!("{spec:?}"),
+                format!("{look:?}"),
             ),
             Self::SubjectMasks {
                 step,
                 spec,
+                size,
+                subjects,
                 download,
                 ..
-            } => NeedKey::SubjectMasks(*step, format!("{spec:?}"), *download),
+            } => NeedKey::SubjectMasks(
+                *step,
+                format!("{spec:?}"),
+                format!("{size:?}"),
+                format!("{subjects:?}"),
+                *download,
+            ),
             Self::SubjectTracks { step, need, .. } => {
-                NeedKey::SubjectTracks(*step, format!("{:?}", need.plan))
+                NeedKey::SubjectTracks(*step, format!("{need:?}"))
             }
-            Self::SaveKnownVoice { step, .. } => NeedKey::SaveKnownVoice(*step),
+            Self::SaveKnownVoice {
+                step,
+                voice,
+                name,
+                color,
+                model,
+                dry_run,
+                ..
+            } => NeedKey::SaveKnownVoice(
+                *step,
+                voice.clone(),
+                name.clone(),
+                color.clone(),
+                model.clone(),
+                *dry_run,
+            ),
             _ => NeedKey::Other,
         }
     }
@@ -739,6 +817,13 @@ type KnownPickedColors = (usize, PlanSpec, Vec<[f64; 2]>, Result<Vec<[f64; 3]>>)
 type KnownLensDistortion = (usize, Vec<PresentKey>, PlanSpec, i64, Result<f64>);
 type KnownSubjectTracks = (usize, TrackNeed, Result<Vec<String>>);
 
+type KnownTimelineColors = (
+    SheetId,
+    vidcut_project::model::TimelineColors,
+    Vec<(MediaId, vidcut_project::model::ColorSpace)>,
+    TimelineSpace,
+);
+
 #[derive(Debug, Clone, Default)]
 pub struct KnownValues {
     pub transcripts: Vec<KnownTranscript>,
@@ -790,12 +875,7 @@ pub struct KnownValues {
     pub sound_matches: Vec<KnownSoundMatch>,
     pub smart_switch_envelopes: Vec<KnownEnvelope>,
     pub picture_stats: Vec<(PresentKey, Result<Arc<PictureStats>>)>,
-    pub timeline_colors: Vec<(
-        SheetId,
-        vidcut_project::model::TimelineColors,
-        usize,
-        TimelineSpace,
-    )>,
+    pub timeline_colors: Vec<KnownTimelineColors>,
     pub auto_balances: Vec<(usize, PlanSpec, bool, Result<AutoResult>)>,
     pub picked_colors: Vec<KnownPickedColors>,
     pub voice_isolation: Vec<(bool, Result<()>)>,
@@ -909,6 +989,7 @@ pub struct EditEffects {
     pub write_sidecars: Vec<WriteStillSidecar>,
     pub remove_transcripts: Vec<RemoveTranscript>,
     pub mask_puts: Vec<(String, Arc<[f32]>)>,
+    pub save_voices: Vec<SaveVoiceEffect>,
 }
 
 impl EditEffects {
@@ -921,6 +1002,7 @@ impl EditEffects {
             || !self.write_sidecars.is_empty()
             || !self.remove_transcripts.is_empty()
             || !self.mask_puts.is_empty()
+            || !self.save_voices.is_empty()
     }
 }
 
@@ -980,6 +1062,7 @@ pub(crate) struct CalcCtx<'a> {
     pub write_sidecars: &'a mut Vec<WriteStillSidecar>,
     pub remove_transcripts: &'a mut Vec<RemoveTranscript>,
     pub mask_puts: &'a mut Vec<(String, Arc<[f32]>)>,
+    pub save_voices: &'a mut Vec<SaveVoiceEffect>,
     pub step: usize,
 }
 
@@ -1449,7 +1532,7 @@ impl CalcCtx<'_> {
 
     #[allow(clippy::too_many_arguments)]
     pub fn save_known_voice(
-        &self,
+        &mut self,
         voice: Option<&str>,
         name: Option<&str>,
         color: Option<String>,
@@ -1471,6 +1554,15 @@ impl CalcCtx<'_> {
                         && *d == dry_run
                 })
         {
+            if !dry_run && r.is_ok() {
+                self.save_voices.push(SaveVoiceEffect {
+                    voice: voice.map(str::to_string),
+                    name: name.map(str::to_string),
+                    color,
+                    sample,
+                    model: model.to_string(),
+                });
+            }
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::SaveKnownVoice {
@@ -1703,12 +1795,12 @@ impl CalcCtx<'_> {
 
     pub fn timeline_colors(&self, p: &Project, sheet_id: &SheetId) -> Ask<TimelineSpace> {
         let colors = p.timeline_colors();
-        let count = p.media.len();
+        let media: Vec<_> = p.media.iter().map(|m| (m.id, m.color_space)).collect();
         if let Some((_, _, _, s)) = self
             .known
             .timeline_colors
             .iter()
-            .find(|(sh, c, n, _)| sh == sheet_id && *c == colors && *n == count)
+            .find(|(sh, c, m, _)| sh == sheet_id && *c == colors && *m == media)
         {
             return Ok(*s);
         }
