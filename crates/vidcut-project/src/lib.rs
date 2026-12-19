@@ -37,6 +37,7 @@ pub mod lookup;
 pub mod loudness;
 pub mod luts;
 pub mod masks;
+pub mod measure;
 pub mod model;
 pub mod motion;
 pub mod nesting;

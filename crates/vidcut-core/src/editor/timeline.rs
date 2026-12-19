@@ -1145,7 +1145,7 @@ fn track_set(
         Some(Some(set)) => {
             let d = patch_duck(p, sheet_id, id, set)?;
             if d.on && !dry_run {
-                vidcut_plan::render::ducking::measure(p, sheet_id, id, &d, env, *download)?;
+                env.measure_ducking(p, sheet_id, id, &d, *download)?;
             }
             Some(Some(d))
         }

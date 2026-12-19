@@ -1622,11 +1622,11 @@ fn masks_remade(
     let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, sheet_id, download);
     for need in &clicks {
         go_on()?;
-        vidcut_core::editor::mask_made(env, need)?;
+        vidcut_core::editor::mask_made(p, env, need)?;
     }
     for need in &tracks {
         go_on()?;
-        vidcut_core::editor::mask_tracked(env, need)?;
+        vidcut_core::editor::mask_tracked(p, env, need)?;
     }
     Ok(())
 }

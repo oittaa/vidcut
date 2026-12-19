@@ -664,7 +664,8 @@ fn sound_plan_clears_monitored_track_so_other_track_is_heard() {
     f.ok(req("track.set", json!({ "track": "A1", "monitor": true })));
     f.ok(req("timeline.set", json!({ "monitor": "A1" })));
     let a2 = test_support::track_id(f.editor.project(), &f.sheet(), "A2").unwrap();
-    let plan = crate::editor::sound_plan(f.editor.project(), &f.sheet(), 0, 40, &[a2]).unwrap();
+    let spec = crate::editor::sound_plan(f.editor.project(), &f.sheet(), 0, 40, &[a2]).unwrap();
+    let plan = vidcut_plan::render::spec::build(f.editor.project(), &spec).unwrap();
     let has_source = plan.audio.iter().any(|lane| {
         lane.iter()
             .any(|p| matches!(p, vidcut_plan::render::AudioPiece::Source { .. }))

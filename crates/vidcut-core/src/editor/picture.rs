@@ -218,7 +218,15 @@ pub(super) fn try_edit(
             effect,
             at,
             change,
-        } => effects_set(p, sheet_id, clip, *effect, at.as_ref(), change, playhead),
+        } => effects_set(
+            p,
+            sheet_id,
+            clip,
+            *effect,
+            (at.as_ref(), playhead),
+            change,
+            env,
+        ),
         PictureCommand::EffectsKey {
             clip,
             effect,
@@ -257,7 +265,7 @@ pub(super) fn try_edit(
             node,
             frame,
             change,
-        } => comp_set(p, sheet_id, clip, node, *frame, change, playhead),
+        } => comp_set(p, sheet_id, clip, node, (*frame, playhead), change, env),
         PictureCommand::CompConnect {
             clip,
             node,
@@ -976,7 +984,7 @@ fn picture_stabilize(
     playhead: Option<i64>,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let s = stabilize_plan(p, sheet_id, request, playhead)?;
-    let shake = env.shake(&s.media, &s.plan, s.look)?;
+    let shake = env.shake(p, &s.media, &s.plan, s.look)?;
     let made = vidcut_project::stabilize::steadied(&shake, &s.stabilization.values, s.shot);
     let v = ops::picture::stabilized(p, sheet_id, s.id, s.stabilization, made)?;
     let ans: PictureStabilizeAnswer = serde_json::from_value(v).map_err(err_json)?;
@@ -993,7 +1001,7 @@ fn picture_reframe(
 ) -> Result<(PictureAnswer, TrackNames)> {
     let mut clips = Vec::new();
     for r in reframe_plans(p, sheet_id, request, playhead)? {
-        let moved = reframe_move(env, &r)?;
+        let moved = reframe_move(p, env, &r)?;
         let v = ops::picture::reframed(p, sheet_id, r.id, moved)?;
         clips.push(serde_json::from_value(v).map_err(err_json)?);
     }
@@ -1013,7 +1021,7 @@ fn picture_analyze_lens(
 ) -> Result<(PictureAnswer, TrackNames)> {
     let mut clips = Vec::new();
     for plan in lens_plans(p, sheet_id, request, playhead)? {
-        let d = env.lens_distortion(&plan.media, &plan.plan, plan.frame)?;
+        let d = env.lens_distortion(p, &plan.media, &plan.plan, plan.frame)?;
         let v = ops::picture::lens_analyzed(p, sheet_id, plan.id, d, plan.at)?;
         clips.push(serde_json::from_value(v).map_err(err_json)?);
     }
@@ -1040,9 +1048,9 @@ fn effects_set(
     sheet_id: &SheetId,
     clip: &vidcut_commands::ClipRef,
     effect: usize,
-    at: Option<&TimeSpec>,
+    (at, playhead): (Option<&TimeSpec>, Option<i64>),
     change: &EffectChange,
-    playhead: Option<i64>,
+    env: &dyn Env,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let at = match at {
@@ -1058,7 +1066,7 @@ fn effects_set(
                 .transpose()
         })
         .transpose()?;
-    let timeline = vidcut_plan::render::timeline_colors(p, sheet_id);
+    let timeline = env.timeline_colors(p, sheet_id);
     ops::effect::set(p, sheet_id, id, effect, change, mask.as_ref(), at, timeline)?;
     Ok(plain(PictureAnswer::EffectsSet))
 }
@@ -1207,13 +1215,13 @@ fn comp_set(
     sheet_id: &SheetId,
     clip: &vidcut_commands::ClipRef,
     node: &str,
-    frame: Option<i64>,
+    (frame, playhead): (Option<i64>, Option<i64>),
     change: &NodeChange,
-    playhead: Option<i64>,
+    env: &dyn Env,
 ) -> Result<(PictureAnswer, TrackNames)> {
     let id = resolve_clip(p, sheet_id, clip, playhead)?;
     let frame = comp_frame(p, sheet_id, id, frame, playhead);
-    let timeline = vidcut_plan::render::timeline_colors(p, sheet_id);
+    let timeline = env.timeline_colors(p, sheet_id);
     ops::comp::set(p, sheet_id, id, node, change, frame, timeline)?;
     Ok(plain(PictureAnswer::CompSet))
 }
@@ -1477,7 +1485,7 @@ fn motion_track(
     let k = pattern.unwrap_or(1);
     let on = (node.as_str(), k, *frame);
     let (media, start, plan, follow) = track_start(p, sheet_id, id, on, playhead, (*way, *length))?;
-    let found = env.tracked(&media, &plan, follow.clone(), *download)?;
+    let found = env.tracked(p, &media, &plan, follow.clone(), *download)?;
     let (samples, score) =
         vidcut_project::motion::followed(&found, start.base, &start.own, start.bounds);
     let ends = (start.frames.0 - start.base, start.frames.1 - start.base);

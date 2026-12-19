@@ -101,7 +101,15 @@ pub(super) fn try_edit(
             node,
             at,
             change,
-        } => grade_effect_set(p, sheet_id, target, *node, at.as_ref(), change, playhead),
+        } => grade_effect_set(
+            p,
+            sheet_id,
+            target,
+            *node,
+            (at.as_ref(), playhead),
+            change,
+            env,
+        ),
         ColorCommand::GradeEffectKey {
             target,
             node,
@@ -643,7 +651,13 @@ fn grade_auto_color(
     let legacy = !tool && env.printer_lights().use_legacy_auto_color;
     let plan = auto_color_plan(p, sheet_id, &of, (n, legacy), at)?;
     let _ = request;
-    ops::grade::auto_color(p, sheet_id, &of, (n, at), env.auto_balance(&plan, legacy)?)?;
+    ops::grade::auto_color(
+        p,
+        sheet_id,
+        &of,
+        (n, at),
+        env.auto_balance(p, &plan, legacy)?,
+    )?;
     Ok(ColorAnswer::GradeAutoColor)
 }
 
@@ -673,7 +687,7 @@ fn grade_qualifier_pick(
     let n = params.node.unwrap_or(1);
     let at = time_or_playhead(p, sheet_id, params.at.as_ref(), playhead)?;
     let plan = pick_plan(p, sheet_id, &of, n, at)?;
-    let colors = env.picked_colors(&plan, &pts)?;
+    let colors = env.picked_colors(p, &plan, &pts)?;
     let _ = request;
     ops::grade::qualifier_pick(p, sheet_id, &of, (n, at), params.op, pts, &colors)?;
     Ok(ColorAnswer::GradeQualifierPick)
@@ -720,13 +734,13 @@ fn grade_effect_set(
     sheet_id: &SheetId,
     target: &GradeTarget,
     node: Option<u32>,
-    at: Option<&TimeSpec>,
+    (at, playhead): (Option<&TimeSpec>, Option<i64>),
     change: &vidcut_commands::EffectChange,
-    playhead: Option<i64>,
+    env: &dyn Env,
 ) -> Result<ColorAnswer> {
     let of = target_of(p, sheet_id, target, playhead)?;
     let at = time_or_playhead(p, sheet_id, at, playhead)?;
-    let timeline = vidcut_plan::render::timeline_colors(p, sheet_id);
+    let timeline = env.timeline_colors(p, sheet_id);
     ops::grade::effect_set(p, sheet_id, &of, node.unwrap_or(1), change, at, timeline)?;
     Ok(ColorAnswer::GradeEffectSet)
 }
@@ -804,7 +818,7 @@ fn gallery_grab(
         lookup::color_groups::of_clip(p, sheet_id, clip)?;
     }
     let plan = still_plan(p, sheet_id, t)?;
-    let picture = env.still(&plan, dry_run)?;
+    let picture = env.still(p, &plan, dry_run)?;
     if to_pg && !dry_run {
         env.copy_still(&env.stills_dir(), &env.powergrades_dir(), &picture)?;
     }
@@ -1958,7 +1972,7 @@ fn run_mask_edit(
     let edit = mask_edit(p, sheet_id, request, playhead)?;
     if !dry_run {
         for need in &edit.needs {
-            mask_made(env, need)?;
+            mask_made(p, env, need)?;
         }
     }
     ops::grade_masks::put(p, sheet_id, &edit.of, edit.n, edit.mask)?;
@@ -2020,10 +2034,10 @@ fn grade_mask_track(
     let edit = mask_track(p, sheet_id, request, playhead)?;
     if !dry_run {
         for need in &edit.needs {
-            mask_made(env, need)?;
+            mask_made(p, env, need)?;
         }
         if let Some(need) = &edit.need {
-            mask_tracked(env, need)?;
+            mask_tracked(p, env, need)?;
         }
     }
     ops::grade_masks::put(p, sheet_id, &edit.of, edit.n, edit.mask)?;
@@ -2041,7 +2055,7 @@ fn grade_mask_retrack(
     let (frames, needs) = mask_retrack(&mut after, sheet_id, download)?;
     if !dry_run {
         for need in &needs {
-            mask_tracked(env, need)?;
+            mask_tracked(p, env, need)?;
         }
     }
     *p = after;

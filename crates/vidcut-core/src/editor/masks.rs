@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ColorAnswer, ColorCommand, PictureCommand, Request};
 use vidcut_edit::ops::{self};
-use vidcut_plan::render::RenderPlan;
+use vidcut_project::measure::PlanSpec;
 use vidcut_project::model::{ClipId, Played, Project, TimelineId};
 
 use super::looks::{solo_plan, track_start};
@@ -20,7 +20,7 @@ pub(super) fn mask_plan(
     of: &lookup::grade::GradeOf,
     n: u32,
     t: i64,
-) -> Result<RenderPlan> {
+) -> Result<PlanSpec> {
     let lookup::grade::GradeOf::Clip(id, _) = of else {
         return Err(Error::invalid(
             "the Magic Mask works on the grade of a clip",
@@ -404,7 +404,7 @@ pub(super) fn mask_track_plan(
     of: &lookup::grade::GradeOf,
     n: u32,
     frames: (i64, i64),
-) -> Result<RenderPlan> {
+) -> Result<PlanSpec> {
     let lookup::grade::GradeOf::Clip(..) = of else {
         return Err(Error::invalid(
             "the Magic Mask works on the grade of a clip",
@@ -422,7 +422,7 @@ pub(super) fn mask_track_plan(
 
 #[derive(Debug, Clone)]
 pub struct MaskNeed {
-    pub plan: RenderPlan,
+    pub plan: PlanSpec,
     pub size: vidcut_project::masks::Size,
     pub subjects: Vec<(String, Vec<vidcut_project::masks::Point>)>,
     pub download: bool,
@@ -722,7 +722,7 @@ pub(super) fn click_maps(
 
 #[derive(Debug, Clone)]
 pub struct TrackNeed {
-    pub plan: RenderPlan,
+    pub plan: PlanSpec,
     pub size: vidcut_project::masks::Size,
     pub source: std::path::PathBuf,
     pub at: i64,
@@ -966,7 +966,7 @@ pub fn mask_retrack_looks(
     mask_retrack(&mut p.clone(), sheet_id, download).unwrap_or_default()
 }
 
-pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
+pub fn mask_tracked(p: &Project, env: &dyn Env, need: &TrackNeed) -> Result<()> {
     if need
         .names
         .iter()
@@ -974,7 +974,7 @@ pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
     {
         return Ok(());
     }
-    env.subject_tracks(need, &mut |f, maps| {
+    env.subject_tracks(p, need, &mut |f, maps| {
         for (_, k, name) in need.names.iter().filter(|v| v.0 == f) {
             if let Some(map) = maps.get(*k) {
                 vidcut_project::masks::put(name, map.clone());
@@ -997,10 +997,10 @@ pub fn mask_track_looks(
         .collect()
 }
 
-pub fn mask_made(env: &dyn Env, need: &MaskNeed) -> Result<()> {
+pub fn mask_made(p: &Project, env: &dyn Env, need: &MaskNeed) -> Result<()> {
     let points: Vec<Vec<vidcut_project::masks::Point>> =
         need.subjects.iter().map(|(_, p)| p.clone()).collect();
-    let maps = env.subject_masks(&need.plan, need.size, &points, need.download)?;
+    let maps = env.subject_masks(p, &need.plan, need.size, &points, need.download)?;
     for ((name, _), map) in need.subjects.iter().zip(maps) {
         vidcut_project::masks::put(name, map);
     }

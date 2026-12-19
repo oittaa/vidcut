@@ -9,12 +9,8 @@ use vidcut_commands::{
     OneOrMany, TrackNames, TranscribedMediaInfo, WordDifference, WordDifferenceOption,
 };
 use vidcut_edit::ops::{self};
-use vidcut_plan::render::{
-    AudioPiece, RenderPlan, SoundSource, levelled_tracks, sound_of_clip, sound_of_media,
-    with_prepared,
-};
-use vidcut_project::analysis::Measured;
 use vidcut_project::analysis::{self, SilenceSettings, Span, SpeechSettings};
+use vidcut_project::measure::{PlanSpec, SilentTarget};
 use vidcut_project::model::{Clip, ClipId, CueId, Media, Project};
 use vidcut_project::retime;
 use vidcut_project::speech::{Detect, HearFrom};
@@ -83,28 +79,18 @@ pub(super) fn sounding_ids(p: &Project, sheet_id: &SheetId, heard: &[TrackId]) -
 }
 
 pub(crate) fn sound_plan(
-    p: &Project,
+    _p: &Project,
     sheet_id: &SheetId,
     a: i64,
     b: i64,
     heard: &[TrackId],
-) -> Result<RenderPlan> {
-    let mut q = p.clone();
-    q.settings.sample_rate = transcript::RATE;
-    q.settings.channels = 1;
-    if let Some(t) = q.timeline_mut() {
-        t.buses = None;
-        t.monitor = None;
-        for v in &mut t.vcas {
-            (v.muted, v.solo) = (false, false);
-        }
-    }
-    for t in q.tracks_mut(sheet_id).heads_mut() {
-        t.muted = !heard.contains(&t.id);
-        t.solo = false;
-        t.outputs = vec![vidcut_project::model::FIRST_BUS];
-    }
-    vidcut_plan::render::flatten(&q, sheet_id, a, b)
+) -> Result<PlanSpec> {
+    Ok(PlanSpec::TranscriptMix {
+        sheet: *sheet_id,
+        from: a,
+        to: b,
+        tracks: heard.to_vec(),
+    })
 }
 
 pub(super) fn hearing(hear: Option<HearFrom>, asked: &transcript::Asked) -> Result<HearFrom> {
@@ -284,9 +270,9 @@ pub(super) fn clip_speech(
         let asking: Vec<_> = missing
             .iter()
             .zip(&plans)
-            .map(|(&i, plan)| (files[i].0, files[i].1, plan))
+            .map(|(&i, plan)| (files[i].0, files[i].1, plan.clone()))
             .collect();
-        for (&i, s) in missing.iter().zip(env.transcribe_files(&asking, asked)?) {
+        for (&i, s) in missing.iter().zip(env.transcribe_files(p, &asking, asked)?) {
             kept[i] = Some(s);
         }
     }
@@ -354,7 +340,7 @@ pub(super) fn clip_speech(
             continue;
         };
         let timed = transcript::spoken(said).map_err(Error::invalid)?;
-        let (_, origin) = vidcut_plan::render::media_origin(p, m.id)?;
+        let origin = m.origin();
         let spans = Span::of_clip(c, origin, fps);
         let words = spans
             .iter()
@@ -456,25 +442,16 @@ pub(super) fn first_heard(mut placed: Vec<Placed>) -> Vec<Placed> {
 }
 
 pub(super) fn media_sound_plan(
-    p: &Project,
+    _p: &Project,
     m: &Media,
     stream: u32,
     channels: u16,
-) -> Result<RenderPlan> {
-    let mut q = p.clone();
-    q.settings.sample_rate = transcript::RATE;
-    q.settings.channels = channels;
-    let (mut plan, _) = vidcut_plan::render::tape(&q, std::slice::from_ref(&m.id))?;
-    for piece in plan.audio.iter_mut().flatten() {
-        if let AudioPiece::Source {
-            from: SoundSource::File(f),
-            ..
-        } = piece
-        {
-            f.stream = stream;
-        }
-    }
-    Ok(plan)
+) -> Result<PlanSpec> {
+    Ok(PlanSpec::MediaSound {
+        media: m.id,
+        stream,
+        channels,
+    })
 }
 
 pub(super) const QUIET_REACH: f64 = 0.12;
@@ -485,65 +462,7 @@ pub(super) fn quiet_edges(
     env: &dyn Env,
     spans: &[(i64, i64)],
 ) -> Result<Vec<(i64, i64)>> {
-    let fps = p.fps();
-    let reach = ((fps.as_f64() * QUIET_REACH).round() as i64).max(1);
-    let solo = p.any_solo(sheet_id);
-    let heard: Vec<TrackId> = (p.tracks(sheet_id).iter())
-        .filter(|t| p.audible(*t, solo))
-        .map(|t| t.id)
-        .collect();
-    let from = spans.iter().map(|s| s.0 - reach).min().unwrap_or(0).max(0);
-    let to = spans.iter().map(|s| s.1 + reach).max().unwrap_or(0);
-    let mix = with_prepared(p, sheet_id, |p| {
-        levelled_tracks(p, sheet_id, &heard, (from, to.max(from)))
-    })?;
-    let mut sounds = Vec::new();
-    let mut known: Vec<(i64, i64)> = Vec::new();
-    for sound in mix.parts().sounds(p.settings.sample_rate) {
-        let span = sound.span(fps, from);
-        let near = (spans.iter()).any(|&(s, e)| span.start <= e + reach && span.end >= s - reach);
-        if !near {
-            continue;
-        }
-        let (id, stream) = (sound.file.media, sound.file.stream);
-        let m = p
-            .media(id)
-            .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
-        if let Some(chosen) = transcripts::read(env, m, stream)?
-            && let Ok(timed) = transcript::spoken(&chosen.speech)
-        {
-            let words = analysis::words_in(&span, &timed, m.skipped());
-            known.extend(words.into_iter().map(|(_, a, b)| (a, b)));
-        }
-        sounds.push((span, env.audio_levels(m, stream)?, sound));
-    }
-    let per_frame = f64::from(p.settings.sample_rate) / fps.as_f64();
-    let level = |frame: i64| -> f64 {
-        let x = (frame - from) as f64 * per_frame;
-        (sounds.iter())
-            .filter(|(span, ..)| span.start <= frame && frame <= span.end)
-            .map(|(_, levels, s)| levels.peak_around(s.time(x)) * analysis::linear(s.db(x)))
-            .sum()
-    };
-    Ok(spans
-        .iter()
-        .map(|&(s, e)| {
-            let inside = known.iter().filter(|w| s <= w.0 && w.1 <= e);
-            let first = inside
-                .clone()
-                .map(|w| w.0 - s + (w.1 - w.0) / 3)
-                .min()
-                .unwrap_or(0);
-            let last = inside.map(|w| e - w.1 + (w.1 - w.0) / 3).min().unwrap_or(0);
-            let before = known.iter().filter(|w| w.1 <= s).map(|w| w.1).max();
-            let after = known.iter().filter(|w| w.0 >= e).map(|w| w.0).min();
-            let from = before.map_or(s, |end| end.max(s - reach)).max(0);
-            let to = after.map_or(e, |start| start.min(e + reach));
-            let a = analysis::quietest(level, s, from..=(s + first).min(e - 1));
-            let b = analysis::quietest(level, e, (e - last).max(a + 1)..=to.max(a + 1));
-            (a, b)
-        })
-        .collect())
+    env.quiet_edges(p, sheet_id, spans, QUIET_REACH)
 }
 
 pub(super) fn filler_language(asked: &Option<String>, speech: &Speech) -> Option<String> {
@@ -685,7 +604,7 @@ impl Target<'_> {
         let fps = p.fps();
         Ok(match self {
             Target::Media(m) => {
-                let (_, origin) = vidcut_plan::render::media_origin(p, m.id)?;
+                let origin = m.origin();
                 vec![Span {
                     pace: Default::default(),
                     start: 0,
@@ -696,7 +615,7 @@ impl Target<'_> {
                 }]
             }
             Target::Clip(c) => {
-                let (_, origin) = vidcut_plan::render::media_origin(p, self.media(p)?.id)?;
+                let origin = self.media(p)?.origin();
                 Span::of_clip(*c, origin, fps)
             }
         })
@@ -935,58 +854,11 @@ pub(super) fn silent_parts(
     speech: Option<&SpeechSettings>,
     download: bool,
 ) -> Result<Vec<(i64, i64)>> {
-    let rate = p.settings.sample_rate;
-    let (mix, fps, at, runs) = match target {
-        Target::Media(m) if m.info.audio.is_empty() => {
-            return Err(Error::invalid(format!("{} has no sound", m.id)));
-        }
-        Target::Media(m) => {
-            let fps = m.rate(p.settings.fps);
-            (sound_of_media(p, m), fps, 0, vec![(0, p.clip_frames(m))])
-        }
-        Target::Clip(c) if c.audio.is_none() => {
-            return Err(Error::invalid(format!(
-                "{} has no sound to find silence in",
-                c.id
-            )));
-        }
-        Target::Clip(c) => {
-            let runs = c.runs(c.start, c.end()).into_iter();
-            let heard = runs
-                .filter(|(a, _)| c.pace().speed_at(a - c.start) != 0.0)
-                .map(|(a, b)| (a - c.start, b - c.start));
-            (
-                sound_of_clip(p, sheet_id, c.id)?,
-                p.fps(),
-                c.start,
-                heard.collect(),
-            )
-        }
+    let target = match target {
+        Target::Media(m) => SilentTarget::Media(m.id),
+        Target::Clip(c) => SilentTarget::Clip(c.id),
     };
-    let mut heard = Vec::new();
-    for sound in mix.parts().sounds(rate) {
-        let (id, stream) = (sound.file.media, sound.file.stream);
-        let m = p
-            .media(id)
-            .ok_or_else(|| Error::not_found(format!("no media {id}")))?;
-        let measured = match speech {
-            Some(_) => Measured::Speech(env.voice_activity(m, stream, download)?),
-            None => Measured::Levels(env.audio_levels(m, stream)?),
-        };
-        heard.push((sound, measured));
-    }
-    let per_frame = f64::from(rate) / fps.as_f64();
-    let mut out: Vec<(i64, i64)> = Vec::new();
-    for (a, b) in (runs.into_iter())
-        .flat_map(|run| vidcut_plan::render::quiet_parts(&heard, run, per_frame, settings, speech))
-        .map(|(a, b)| (at + a, at + b))
-    {
-        match out.last_mut() {
-            Some(last) if last.1 == a => last.1 = b,
-            _ => out.push((a, b)),
-        }
-    }
-    Ok(out)
+    env.silent_parts(p, sheet_id, target, settings, speech, download)
 }
 
 pub(super) fn heard_speech(
@@ -996,14 +868,7 @@ pub(super) fn heard_speech(
     heard: &[TrackId],
     download: bool,
 ) -> Result<Vec<(f64, f64)>> {
-    let mix = with_prepared(p, sheet_id, |p| {
-        levelled_tracks(p, sheet_id, heard, (0, p.end(sheet_id)))
-    })?;
-    let seconds = |x: i64| x as f64 / f64::from(p.settings.sample_rate);
-    let speech = vidcut_plan::render::ducking::speech_in(p, &mix, env, download)?;
-    Ok((speech.into_iter())
-        .map(|(a, b)| (seconds(a), seconds(b)))
-        .collect())
+    env.heard_speech(p, sheet_id, heard, download)
 }
 
 pub(super) fn time_words(
@@ -1167,9 +1032,9 @@ pub(super) fn run_media_transcribe(
         let asking: Vec<_> = missing
             .iter()
             .zip(&plans)
-            .map(|(&i, plan)| (files[i], params.stream, plan))
+            .map(|(&i, plan)| (files[i], params.stream, plan.clone()))
             .collect();
-        for (&i, s) in missing.iter().zip(env.transcribe_files(&asking, asked)?) {
+        for (&i, s) in missing.iter().zip(env.transcribe_files(p, &asking, asked)?) {
             heard[i] = Some(s);
         }
     }
@@ -1251,7 +1116,7 @@ pub(super) fn signatures_of_speech(
         return Ok(speech.signatures.clone());
     }
     let plan = media_sound_plan(p, m, stream, 1)?;
-    env.voice_signatures(m, stream, &plan, speech, download)
+    env.voice_signatures(p, m, stream, &plan, speech, download)
 }
 
 pub(super) fn match_project_voices(
@@ -1280,7 +1145,7 @@ pub(super) fn match_project_voices(
                 speech.signatures.clone()
             } else if need_compute {
                 let plan = media_sound_plan(p, m, a.index, 1)?;
-                env.voice_signatures(m, a.index, &plan, speech, opts.download)?
+                env.voice_signatures(p, m, a.index, &plan, speech, opts.download)?
             } else {
                 continue;
             };

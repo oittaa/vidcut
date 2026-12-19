@@ -698,7 +698,8 @@ fn voices_save(
                 }
                 (None, Some(a), Some(b)) => {
                     let plan = media_sound_plan(p, m, *stream, 1)?;
-                    let sig = env.voice_span_signature(m, *stream, &plan, *a, *b, *download)?;
+                    let sig =
+                        env.voice_span_signature(p, (m, *stream), &plan, (*a, *b), *download)?;
                     vidcut_project::voices::VoiceSample {
                         secs: sig.secs,
                         vector: sig.vector,
@@ -1271,9 +1272,13 @@ fn analyze_loudness(
     playhead: Option<i64>,
 ) -> Result<MediaAnswer> {
     let (a, b) = measured_range(p, sheet_id, playhead, range)?;
-    let mut plan = vidcut_plan::render::flatten(p, sheet_id, a, b)?;
-    vidcut_plan::render::ducking::hear_with(&mut plan, p, env, false)?;
-    let l = env.loudness(&plan)?;
+    let plan = vidcut_project::measure::PlanSpec::Flatten {
+        sheet: *sheet_id,
+        from: a,
+        to: b,
+        hear_ducking: true,
+    };
+    let l = env.loudness(p, &plan)?;
     Ok(MediaAnswer::AnalyzeLoudness(AnalyzeLoudnessAnswer {
         integrated: finite(l.integrated),
         range: l.range,
@@ -1310,7 +1315,7 @@ fn analyze_ducking(
             names.tracks.insert(src, place);
         }
     }
-    let g = vidcut_plan::render::ducking::graph(p, sheet_id, id, &d, (a, b), env)?;
+    let g = env.ducking_graph(p, sheet_id, id, &d, (a, b))?;
     Ok((
         MediaAnswer::AnalyzeDucking(AnalyzeDuckingAnswer {
             track: id,
@@ -1432,7 +1437,7 @@ fn analyze_words(
     let heard = heard_tracks(p, sheet_id, tracks.as_deref())?;
     let asked = speech.to_asked();
     upload_check(&asked, &[((b - a) as f64 / p.fps().as_f64(), 1)], "The mix")?;
-    let speech = env.transcribe(&sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
+    let speech = env.transcribe(p, &sound_plan(p, sheet_id, a, b, &heard)?, &asked)?;
     let timed = transcript::spoken(&speech).map_err(Error::invalid)?;
     let tongue = filler_language(&None, &speech);
     let (fillers, fillers_from) = filler_words(p, env, tongue.as_deref());

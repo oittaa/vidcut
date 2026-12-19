@@ -4,8 +4,8 @@ use vidcut_project::model::SheetId;
 use vidcut_base::error::{Error, Result};
 use vidcut_commands::{ColorCommand, EditCommand, PictureCommand, Request, TimelineCommand};
 use vidcut_edit::ops::{self};
-use vidcut_plan::render::RenderPlan;
 use vidcut_project::analysis::Look;
+use vidcut_project::measure::PlanSpec;
 use vidcut_project::model::{Clip, ClipId, Media, Project, Subject, Timed};
 use vidcut_project::time::TimeSpec;
 
@@ -150,7 +150,7 @@ pub(super) fn track_start(
 ) -> Result<(
     Media,
     ops::motion::Start,
-    RenderPlan,
+    PlanSpec,
     vidcut_project::analysis::Follow,
 )> {
     let frame = comp_frame(p, sheet_id, id, frame, playhead).ok_or_else(|| {
@@ -162,7 +162,11 @@ pub(super) fn track_start(
         .and_then(|c| p.clip_media(c.clip))
         .cloned();
     let media = media.ok_or_else(|| Error::not_found(format!("{id} has no media")))?;
-    let plan = vidcut_plan::render::node_input(p, sheet_id, id, tracker)?;
+    let plan = PlanSpec::NodeInput {
+        sheet: *sheet_id,
+        clip: id,
+        node: tracker.to_string(),
+    };
     let (lo, hi) = start.reach.unwrap_or(start.frames);
     let follow = vidcut_project::analysis::Follow {
         at: start.frame - start.base,
@@ -178,14 +182,14 @@ pub(super) fn track_start(
     Ok((media, start, plan, follow))
 }
 
-pub(crate) type TrackLook = (Media, RenderPlan, vidcut_project::analysis::Follow, bool);
+pub(crate) type TrackLook = (Media, PlanSpec, vidcut_project::analysis::Follow, bool);
 
 pub fn still_looks(
     p: &Project,
     sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
-) -> Vec<RenderPlan> {
+) -> Vec<PlanSpec> {
     let Request::Color(ColorCommand::GalleryGrab { at, .. }) = request else {
         return Vec::new();
     };
@@ -199,8 +203,12 @@ pub fn still_looks(
         .collect()
 }
 
-pub(super) fn still_plan(p: &Project, sheet_id: &SheetId, t: i64) -> Result<RenderPlan> {
-    vidcut_plan::render::flatten_video(p, sheet_id, t, t + 1)
+pub(super) fn still_plan(_p: &Project, sheet_id: &SheetId, t: i64) -> Result<PlanSpec> {
+    Ok(PlanSpec::FlattenVideo {
+        sheet: *sheet_id,
+        from: t,
+        to: t + 1,
+    })
 }
 
 pub fn auto_color_looks(
@@ -209,7 +217,7 @@ pub fn auto_color_looks(
     request: &Request,
     playhead: Option<i64>,
     use_legacy: bool,
-) -> Vec<(RenderPlan, bool)> {
+) -> Vec<(PlanSpec, bool)> {
     let Request::Color(ColorCommand::GradeAutoColor {
         target,
         node,
@@ -232,7 +240,7 @@ pub fn qualifier_pick_looks(
     sheet_id: &SheetId,
     request: &Request,
     playhead: Option<i64>,
-) -> Vec<RenderPlan> {
+) -> Vec<PlanSpec> {
     let Request::Color(ColorCommand::GradeQualifierPick(vidcut_commands::GradeQualifierPick {
         target,
         node,
@@ -254,7 +262,7 @@ pub(super) fn pick_plan(
     of: &lookup::grade::GradeOf,
     n: u32,
     at: Option<i64>,
-) -> Result<RenderPlan> {
+) -> Result<PlanSpec> {
     let reads = ("the picker", "grade.qualifier.pick");
     node_input_plan(p, sheet_id, of, (n, at, reads), |c, q| {
         if q.mode == vidcut_project::model::QualifierMode::Hsl {
@@ -273,7 +281,7 @@ pub(super) fn auto_color_plan(
     of: &lookup::grade::GradeOf,
     (n, legacy): (u32, bool),
     at: Option<i64>,
-) -> Result<RenderPlan> {
+) -> Result<PlanSpec> {
     let reads = ("Auto Color", "grade.auto_color");
     node_input_plan(p, sheet_id, of, (n, at, reads), |c, _| {
         match legacy {
@@ -296,7 +304,7 @@ pub(super) fn node_input_plan(
         &mut vidcut_project::model::Corrector,
         &vidcut_project::model::Qualifier,
     ) -> Result<()>,
-) -> Result<RenderPlan> {
+) -> Result<PlanSpec> {
     let Some(id) = of.clip() else {
         return Err(Error::invalid(format!(
             "{what} works on the grade of a clip"
@@ -336,7 +344,7 @@ pub(super) fn solo_plan(
     of: &lookup::grade::GradeOf,
     (frame, (t0, t1)): (Option<i64>, (i64, i64)),
     g: vidcut_project::model::Grade,
-) -> Result<RenderPlan> {
+) -> Result<PlanSpec> {
     use vidcut_project::grade::GroupGrade;
     use vidcut_project::model::Grade;
     let id = (of.clip()).ok_or_else(|| Error::invalid("the timeline grade has no clip to read"))?;
@@ -369,12 +377,12 @@ pub(super) fn ungraded_plan(
     sheet_id: &SheetId,
     id: ClipId,
     frames: (i64, i64),
-) -> Result<RenderPlan> {
+) -> Result<PlanSpec> {
     solo_render(p, sheet_id, id, (None, None, true), frames)
 }
 
 pub(super) fn solo_render(
-    p: &Project,
+    _p: &Project,
     sheet_id: &SheetId,
     id: ClipId,
     (pre, g, first): (
@@ -383,39 +391,16 @@ pub(super) fn solo_render(
         bool,
     ),
     (t0, t1): (i64, i64),
-) -> Result<RenderPlan> {
-    let mut solo = vidcut_plan::render::with_only(p, sheet_id, [id]);
-    if let Ok(subtitles) = solo.subtitles_mut(sheet_id) {
-        subtitles.clear();
-    }
-    for track in 0..solo.tracks(sheet_id).len() {
-        let mut track = solo.tracks_mut(sheet_id).track_mut(track);
-        track.transitions.clear();
-        track.video_enabled = true;
-        track.each_clip(
-            |_| true,
-            |k| {
-                k.enabled = true;
-                k.color_group = None;
-            },
-        );
-    }
-    let (ti, ci) =
-        (solo.find_clip(sheet_id, id)).ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    let mut clip = solo.tracks_mut(sheet_id).clip_mut(ti, ci);
-    let picture = clip.picture.get_or_insert_with(Default::default);
-    picture.opacity = None;
-    picture.opacity_keys.clear();
-    picture.composite_mode = None;
-    picture.pre_clip_grade = pre;
-    picture.grade = g;
-    if first {
-        picture.effects.clear();
-    }
-    drop(clip);
-    let mut plan = vidcut_plan::render::flatten(&solo, sheet_id, t0, t1)?;
-    plan.timeline_grade = None;
-    Ok(plan)
+) -> Result<PlanSpec> {
+    Ok(PlanSpec::Solo {
+        sheet: *sheet_id,
+        clip: id,
+        pre,
+        grade: g,
+        first,
+        from: t0,
+        to: t1,
+    })
 }
 
 pub(super) struct FindPlan {
@@ -594,7 +579,7 @@ pub fn find_subject(
 pub(super) struct StabilizePlan {
     pub(super) id: ClipId,
     pub(super) media: Vec<Media>,
-    pub(super) plan: RenderPlan,
+    pub(super) plan: PlanSpec,
     pub(super) look: vidcut_project::analysis::Shaky,
     pub(super) stabilization: vidcut_project::model::Stabilization,
     pub(super) shot: vidcut_project::stabilize::Shot,
@@ -633,7 +618,10 @@ pub(super) fn stabilize_plan(
         .clip(sheet_id, id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     let frames = vidcut_project::composition::Frames::of(p, c);
-    let plan = vidcut_plan::render::own_picture(p, sheet_id, id)?;
+    let plan = PlanSpec::OwnPicture {
+        sheet: *sheet_id,
+        clip: id,
+    };
     let look = vidcut_project::analysis::Shaky {
         mode: stabilization.values.mode,
         frames: (
@@ -641,10 +629,16 @@ pub(super) fn stabilize_plan(
             frames.mark_out - frames.first + 1,
         ),
     };
+    let height = vidcut_project::composition::composition_size(p, &c).1;
+    let fps = frames
+        .clock
+        .rates
+        .filter(|_| !c.is_adjustment())
+        .map_or(p.flat_settings().fps, |[_, to]| to);
     let shot = vidcut_project::stabilize::Shot {
         first: frames.zero + frames.mark_in,
-        fps: plan.fps.as_f64(),
-        height: f64::from(plan.height),
+        fps: fps.as_f64(),
+        height: f64::from(height),
     };
     Ok(StabilizePlan {
         id,
@@ -656,12 +650,12 @@ pub(super) fn stabilize_plan(
     })
 }
 
-pub(crate) type StabilizeLook = (Vec<Media>, RenderPlan, vidcut_project::analysis::Shaky);
+pub(crate) type StabilizeLook = (Vec<Media>, PlanSpec, vidcut_project::analysis::Shaky);
 
 pub(super) struct LensPlan {
     pub(super) id: ClipId,
     pub(super) media: Vec<Media>,
-    pub(super) plan: RenderPlan,
+    pub(super) plan: PlanSpec,
     pub(super) frame: i64,
     pub(super) at: Option<i64>,
 }
@@ -684,7 +678,10 @@ pub(super) fn lens_plans(
             .clip(sheet_id, id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let frames = vidcut_project::composition::Frames::of(p, c);
-        let plan = vidcut_plan::render::lens_source(p, sheet_id, id)?;
+        let plan = PlanSpec::LensSource {
+            sheet: *sheet_id,
+            clip: id,
+        };
         let max_frame = (frames.last - frames.first).max(0);
         let effective_at = at
             .filter(|&t| t >= c.start && t < c.end())
@@ -702,7 +699,7 @@ pub(super) fn lens_plans(
     Ok(out)
 }
 
-pub(crate) type LensLook = (Vec<Media>, RenderPlan, i64);
+pub(crate) type LensLook = (Vec<Media>, PlanSpec, i64);
 
 pub fn lens_looks(
     p: &Project,
@@ -723,7 +720,7 @@ pub(super) struct WindowRun {
     pub(super) i: usize,
     pub(super) start: i64,
     pub(super) media: Vec<Media>,
-    pub(super) plan: RenderPlan,
+    pub(super) plan: PlanSpec,
     pub(super) look: vidcut_project::analysis::WindowLook,
 }
 
@@ -826,7 +823,7 @@ pub(super) fn window_run(
     })
 }
 
-pub(crate) type WindowTrackLook = (Vec<Media>, RenderPlan, vidcut_project::analysis::WindowLook);
+pub(crate) type WindowTrackLook = (Vec<Media>, PlanSpec, vidcut_project::analysis::WindowLook);
 
 pub fn window_track_looks(
     p: &Project,
@@ -846,7 +843,7 @@ pub(super) fn window_tracked(
     playhead: Option<i64>,
 ) -> Result<vidcut_commands::GradeWindowTrackRunAnswer> {
     let run = window_run(p, sheet_id, request, playhead)?;
-    let flow = env.window_flow(&run.media, &run.plan, run.look.clone())?;
+    let flow = env.window_flow(p, &run.media, &run.plan, run.look.clone())?;
     let size = p.frame_size();
     let at = run.start + run.look.at;
     let first = ops::grade::frame_of(p, sheet_id, &run.of, at)?;
@@ -898,7 +895,7 @@ pub(super) enum Follows {
         rate: f64,
     },
     Reference {
-        plan: Box<RenderPlan>,
+        plan: Box<PlanSpec>,
         follow: vidcut_project::analysis::Follow,
         base: i64,
     },
@@ -1075,7 +1072,10 @@ pub(super) fn reframe_reference(
         point: None,
         from: None,
     };
-    let plan = Box::new(vidcut_plan::render::own_picture(p, sheet_id, c.id)?);
+    let plan = Box::new(PlanSpec::OwnPicture {
+        sheet: *sheet_id,
+        clip: c.id,
+    });
     Ok(Follows::Reference { plan, follow, base })
 }
 
@@ -1172,6 +1172,7 @@ pub(super) fn reframe_plans(
 }
 
 pub(super) fn reframe_move(
+    p: &Project,
     env: &dyn Env,
     r: &ReframePlan,
 ) -> Result<vidcut_project::motion::Reframed> {
@@ -1209,7 +1210,7 @@ pub(super) fn reframe_move(
             }
         }
         Follows::Reference { plan, follow, base } => {
-            let found = env.tracked(&r.media, plan, follow.clone(), r.download)?;
+            let found = env.tracked(p, &r.media, plan, follow.clone(), r.download)?;
             vidcut_project::reframe::tracked(&found, *base, &r.files)
         }
     };

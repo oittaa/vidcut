@@ -809,7 +809,7 @@ pub(super) fn hear_speech(
             (Arc::new(s), Some(media))
         }
         HearFrom::Mix => (
-            env.transcribe(&sound_plan(p, sheet_id, span.0, span.1, heard)?, asked)?,
+            env.transcribe(p, &sound_plan(p, sheet_id, span.0, span.1, heard)?, asked)?,
             None,
         ),
     };
