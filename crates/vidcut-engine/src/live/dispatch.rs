@@ -2355,11 +2355,19 @@ impl Live {
                 let copy = envelope.clone();
                 let measure = move || {
                     let env = AvEnv::for_project(&path);
+                    if crate::env::has_otioz_import(&copy.request) {
+                        crate::env::unpack_otioz(&env, &copy.request)?;
+                    }
                     let settings = env.settings_for(&copy.request);
                     let editor = vidcut_core::Editor::new(project, Default::default());
                     crate::env::prepare_sync(&editor, &copy, &settings, &env, playhead)
                 };
                 Step::Measure(plain(measure), Box::new(envelope), playhead)
+            }
+            _ if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run => {
+                let copy = envelope.request.clone();
+                let unpack_bundle = move || crate::env::unpack_otioz(&AvEnv::new(), &copy);
+                Step::Measure(plain(unpack_bundle), Box::new(envelope), None)
             }
             Request::Project(ProjectCommand::Apply { commands, .. })
                 if commands.iter().any(uses_transcript_loop) =>
@@ -2377,6 +2385,8 @@ impl Live {
                     known: vidcut_core::editor::KnownValues::default(),
                     fetched_steps: std::collections::HashSet::new(),
                     encode_id: None,
+                    handed: None,
+                    heard_only: false,
                 };
                 match self.calc_outcome(inflight) {
                     CalcStep::Done(_, res) => Step::Now(*res),
@@ -2614,6 +2624,8 @@ impl Live {
                     known: vidcut_core::editor::KnownValues::default(),
                     fetched_steps: std::collections::HashSet::new(),
                     encode_id: None,
+                    handed: None,
+                    heard_only: false,
                 };
                 match self.calc_outcome(inflight) {
                     CalcStep::Done(_, res) => Step::Now(*res),
@@ -2771,11 +2783,6 @@ impl Live {
                     ),
                     _ => Step::Measure(plain(hear), Box::new(envelope), None),
                 }
-            }
-            _ if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run => {
-                let copy = envelope.request.clone();
-                let unpack_bundle = move || crate::env::unpack_otioz(&AvEnv::new(), &copy);
-                Step::Measure(plain(unpack_bundle), Box::new(envelope), None)
             }
             Request::Media(MediaCommand::MediaTranscriptsRemove { .. }) => {
                 let result = self.edit(envelope, job.origin);
@@ -3149,12 +3156,18 @@ impl Live {
         let Some(open) = self.project.as_mut() else {
             return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(no_project())));
         };
-        let env = AvEnv::for_project(open.store.path()).following(
+        let mut env = AvEnv::for_project(open.store.path()).following(
             inflight
                 .job
                 .as_ref()
                 .is_none_or(|j| j.origin != (Origin::Gui { drag: true })),
         );
+        if inflight.heard_only {
+            env = env.heard_only();
+        }
+        if let Some(handed) = inflight.handed.clone() {
+            env = env.with_tracks(handed);
+        }
         let request = inflight.envelope.request.clone();
         let mutation = request.is_mutation();
         let refreshed = open.refresh().unwrap_or(false);

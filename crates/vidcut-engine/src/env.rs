@@ -95,6 +95,14 @@ impl AvEnv {
         Self { handed, ..self }
     }
 
+    pub(crate) fn clear_transcript_cache(&self) {
+        self.memos
+            .transcripts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
     pub(crate) fn proxy_dir(&self) -> PathBuf {
         let dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
         crate::preferences::load()

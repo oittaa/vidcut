@@ -894,6 +894,7 @@ pub(crate) fn run_with(
             if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
                 crate::env::unpack_otioz(&env, &envelope.request)?;
             }
+            let mut prepared = false;
             if !envelope.dry_run
                 && matches!(
                     &envelope.request,
@@ -902,8 +903,13 @@ pub(crate) fn run_with(
                 )
             {
                 work_first(&store, &envelope, &env, hooks, "vidcut-batch")?;
+                prepared = true;
             }
             if uses_transcript_loop(&envelope.request) {
+                let env = match prepared {
+                    true => env.heard_only(),
+                    false => env,
+                };
                 run_calc(&store, envelope, &env, hooks)?
             } else {
                 match envelope.request {
@@ -1214,6 +1220,9 @@ fn run_calc(
                     return Err(Error::conflict(need.conflict_message()));
                 }
                 let value = fetch_on_thread(need, hooks)?;
+                if matches!(value, crate::env::NeedValue::FileTranscripts { .. }) {
+                    env.clear_transcript_cache();
+                }
                 value.insert_into(&mut known);
             }
             vidcut_core::editor::EditOutcome::Done(mut out) => {
