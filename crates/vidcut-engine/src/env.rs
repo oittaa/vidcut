@@ -1176,7 +1176,7 @@ impl Env for AvEnv {
         };
         let finish = Finish {
             filter: p.resize_filter(),
-            fonts: crate::font_set(&p.fonts()),
+            fonts: crate::font_set(&crate::present_fonts(p)),
             ..Default::default()
         };
         rows.iter()
