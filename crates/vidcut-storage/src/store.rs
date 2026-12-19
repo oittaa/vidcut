@@ -876,28 +876,42 @@ fn canonical_project(path: &Path) -> Result<PathBuf> {
     })
 }
 
+fn canonical_target(path: &Path) -> Result<PathBuf> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).map_err(|e| io(path, e))?;
+    let dir = vidcut_system::dirs::canonical(parent).map_err(|e| io(path, e))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::invalid(format!("{} has no file name", path.display())))?;
+    Ok(dir.join(name))
+}
+
 impl Store {
     pub fn create(path: &Path, project: &Project) -> Result<Self> {
-        if path.exists() {
+        let target = canonical_target(path)?;
+        let _turn = ProjectLock::turn(&target, BUSY_TIMEOUT, false)?;
+        if target.exists() {
             return Err(Error::invalid(format!("{} already exists", path.display())));
         }
-        Self::replace(path, project)
+        Self::replace_locked(path, &target, project)?;
+        drop(_turn);
+        Self::open(path)
     }
 
     pub fn replace(path: &Path, project: &Project) -> Result<Self> {
-        let _turn = if path.exists() {
-            let canon = canonical_project(path)?;
-            Some(ProjectLock::turn(&canon, BUSY_TIMEOUT, false)?)
-        } else {
-            None
-        };
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        std::fs::create_dir_all(parent).map_err(|e| io(path, e))?;
-        let dir = vidcut_system::dirs::canonical(parent).map_err(|e| io(path, e))?;
-        let (temp, handle) = vidcut_system::temp::file(path).map_err(|e| io(path, e))?;
+        let target = canonical_target(path)?;
+        let _turn = ProjectLock::turn(&target, BUSY_TIMEOUT, false)?;
+        Self::replace_locked(path, &target, project)?;
+        drop(_turn);
+        Self::open(path)
+    }
+
+    fn replace_locked(path: &Path, target: &Path, project: &Project) -> Result<()> {
+        let dir = target.parent().unwrap_or(Path::new("."));
+        let (temp, handle) = vidcut_system::temp::file(target).map_err(|e| io(path, e))?;
         drop(handle);
         {
             let mut conn = Connection::open_with_flags(
@@ -913,9 +927,9 @@ impl Store {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|e| sqlite_err(temp.path(), e))?;
-            sync_project(&tx, &dir, None, project, None)?;
+            sync_project(&tx, dir, None, project, None)?;
             let mut rel = project.clone();
-            relativize_project(&mut rel, &dir);
+            relativize_project(&mut rel, dir);
             HistoryDb::init_meta_in(&tx, &rel)?;
             clear_dirty(&tx, temp.path())?;
             tx.commit().map_err(|e| sqlite_err(temp.path(), e))?;
@@ -926,11 +940,10 @@ impl Store {
         }
         let _ = std::fs::remove_file(sidecar(temp.path(), "-wal"));
         let _ = std::fs::remove_file(sidecar(temp.path(), "-shm"));
-        let _ = std::fs::remove_file(sidecar(path, "-wal"));
-        let _ = std::fs::remove_file(sidecar(path, "-shm"));
-        temp.keep(path).map_err(|e| io(path, e))?;
-        drop(_turn);
-        Self::open(path)
+        let _ = std::fs::remove_file(sidecar(target, "-wal"));
+        let _ = std::fs::remove_file(sidecar(target, "-shm"));
+        temp.keep(target).map_err(|e| io(path, e))?;
+        Ok(())
     }
 
     pub fn open(path: &Path) -> Result<Self> {
@@ -974,12 +987,16 @@ impl Store {
     pub fn close(&self) {
         let mut guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mut conn) = guard.take() {
-            if let Ok(tx) = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                && gc_blobs(&tx).is_ok()
-            {
-                let _ = tx.commit();
+            if let Ok(_turn) = self.ownership.try_acquire_turn(&self.path, false) {
+                if let Ok(tx) =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    && gc_blobs(&tx).is_ok()
+                {
+                    let _ = tx.commit();
+                }
+                let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
             }
-            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            drop(conn);
         }
         drop(guard);
         self.ownership.release();
