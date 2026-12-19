@@ -97,6 +97,9 @@ pub enum Need {
     ReadFolder {
         path: PathBuf,
     },
+    ProbeMany {
+        items: Vec<(PathBuf, Option<Rational>)>,
+    },
     MediaDetails {
         media: Box<Media>,
     },
@@ -256,7 +259,7 @@ pub struct KnownVoiceSignatures {
     pub stream: u32,
     pub spec: PlanSpec,
     pub download: bool,
-    pub signatures: BTreeMap<u32, Signature>,
+    pub signatures: Result<BTreeMap<u32, Signature>>,
 }
 
 type KnownFoundFiles = (Vec<PathBuf>, Vec<OsString>, HashMap<OsString, Vec<PathBuf>>);
@@ -288,11 +291,11 @@ pub struct KnownValues {
     pub file_transcripts: Vec<KnownFileTranscripts>,
     pub heard_speech: Vec<KnownHeardSpeech>,
     pub voice_signatures: Vec<KnownVoiceSignatures>,
-    pub probes: Vec<(PathBuf, Option<Rational>, Result<ProbedMedia>)>,
+    pub probes: HashMap<(PathBuf, Option<Rational>), Result<ProbedMedia>>,
     pub found_files: Vec<KnownFoundFiles>,
-    pub folders: Vec<(PathBuf, Result<Folder>)>,
-    pub media_details: Vec<(PresentKey, Result<MediaDetails>)>,
-    pub files: Vec<(PathBuf, Result<Vec<u8>>)>,
+    pub folders: HashMap<PathBuf, Result<Folder>>,
+    pub media_details: HashMap<PresentKey, Result<MediaDetails>>,
+    pub files: HashMap<PathBuf, Result<Vec<u8>>>,
     pub exists: HashMap<PathBuf, bool>,
     pub present: HashMap<PresentKey, bool>,
     pub timelines: Vec<KnownTimeline>,
@@ -366,7 +369,7 @@ impl KnownValues {
         stream: u32,
         spec: &PlanSpec,
         download: bool,
-    ) -> Option<&BTreeMap<u32, Signature>> {
+    ) -> Option<&Result<BTreeMap<u32, Signature>>> {
         self.voice_signatures
             .iter()
             .find(|v| {
@@ -555,7 +558,7 @@ impl CalcCtx<'_> {
         spec: &PlanSpec,
         speech: &Arc<Speech>,
         download: bool,
-    ) -> Ask<BTreeMap<u32, Signature>> {
+    ) -> Ask<Result<BTreeMap<u32, Signature>>> {
         if let Some(found) = self
             .known
             .voice_signatures(self.step, media.id, stream, spec, download)
@@ -574,18 +577,23 @@ impl CalcCtx<'_> {
     }
 
     pub fn probe(&self, path: &Path, rate: Option<Rational>) -> Ask<Result<ProbedMedia>> {
-        if let Some((_, _, r)) = self
-            .known
-            .probes
-            .iter()
-            .find(|(p, rt, _)| p == path && *rt == rate)
-        {
+        let key = (path.to_path_buf(), rate);
+        if let Some(r) = self.known.probes.get(&key) {
             return Ok(r.clone());
         }
-        Err(Missing::Need(Box::new(Need::Probe {
-            path: path.to_path_buf(),
-            rate,
-        })))
+        Err(Missing::Need(Box::new(Need::Probe { path: key.0, rate })))
+    }
+
+    pub fn probe_all(&self, items: &[(PathBuf, Option<Rational>)]) -> Ask<()> {
+        let missing: Vec<(PathBuf, Option<Rational>)> = items
+            .iter()
+            .filter(|k| !self.known.probes.contains_key(*k))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(Missing::Need(Box::new(Need::ProbeMany { items: missing })))
     }
 
     pub fn find_files(
@@ -618,7 +626,7 @@ impl CalcCtx<'_> {
     }
 
     pub fn read_folder(&self, path: &Path) -> Ask<Result<Folder>> {
-        if let Some((_, r)) = self.known.folders.iter().find(|(p, _)| p == path) {
+        if let Some(r) = self.known.folders.get(path) {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::ReadFolder {
@@ -628,7 +636,7 @@ impl CalcCtx<'_> {
 
     pub fn media_details(&self, m: &Media) -> Ask<Result<MediaDetails>> {
         let key = present_key(m);
-        if let Some((_, r)) = self.known.media_details.iter().find(|(k, _)| *k == key) {
+        if let Some(r) = self.known.media_details.get(&key) {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::MediaDetails {
@@ -637,7 +645,7 @@ impl CalcCtx<'_> {
     }
 
     pub fn read_file(&self, path: &Path) -> Ask<Result<Vec<u8>>> {
-        if let Some((_, r)) = self.known.files.iter().find(|(p, _)| p == path) {
+        if let Some(r) = self.known.files.get(path) {
             return Ok(r.clone());
         }
         Err(Missing::Need(Box::new(Need::ReadFile {

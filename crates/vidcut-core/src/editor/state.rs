@@ -770,19 +770,20 @@ impl Editor {
         Ok(output.response)
     }
 
-    pub fn prepare(
+    pub fn prepare_step(
         &self,
-        mut envelope: Envelope,
+        envelope: &Envelope,
         settings: &EditSettings,
         env: &dyn Env,
+        known: &KnownValues,
         playhead: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<std::result::Result<(), Need>> {
+        let mut envelope = envelope.clone();
         envelope.request.check_and_normalize()?;
         envelope.check_rev(self.project.rev)?;
         let Envelope {
             request, dry_run, ..
         } = envelope;
-        let known = KnownValues::default();
         let mut used = Vec::new();
         let mut file_writes = Vec::new();
         let mut copy_stills = Vec::new();
@@ -790,7 +791,7 @@ impl Editor {
         let mut write_sidecars = Vec::new();
         let mut calc = CalcCtx {
             settings,
-            known: &known,
+            known,
             used: &mut used,
             file_writes: &mut file_writes,
             copy_stills: &mut copy_stills,
@@ -809,10 +810,8 @@ impl Editor {
                 playhead,
                 true,
             ) {
-                Ok(_) => Ok(()),
-                Err(Missing::Need(_)) => {
-                    Err(Error::usage("speech is transcribed by the vidcut program"))
-                }
+                Ok(_) => Ok(Ok(())),
+                Err(Missing::Need(need)) => Ok(Err(*need)),
                 Err(Missing::Err(e)) => Err(e),
             };
         }
@@ -825,10 +824,8 @@ impl Editor {
         match run(
             &mut copy, &mut pg, &request, env, &mut calc, playhead, pass, None,
         ) {
-            Ok(_) => Ok(()),
-            Err(Missing::Need(_)) => {
-                Err(Error::usage("speech is transcribed by the vidcut program"))
-            }
+            Ok(_) => Ok(Ok(())),
+            Err(Missing::Need(need)) => Ok(Err(*need)),
             Err(Missing::Err(e)) => Err(e),
         }
     }

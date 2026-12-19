@@ -445,7 +445,16 @@ impl FakeEnv {
                     Some(r) => self.probe_sequence(&path, r),
                     None => self.probe(&path),
                 };
-                known.probes.push((path, rate, res));
+                known.probes.insert((path, rate), res);
+            }
+            Need::ProbeMany { items } => {
+                for (path, rate) in items {
+                    let res = match rate {
+                        Some(r) => self.probe_sequence(&path, r),
+                        None => self.probe(&path),
+                    };
+                    known.probes.insert((path, rate), res);
+                }
             }
             Need::FindFiles { dirs, names } => {
                 let set = names.iter().cloned().collect();
@@ -454,18 +463,18 @@ impl FakeEnv {
             }
             Need::ReadFolder { path } => {
                 let res = self.read_folder(&path);
-                known.folders.push((path, res));
+                known.folders.insert(path, res);
             }
             Need::MediaDetails { media } => {
                 let key = crate::editor::present_key(&media);
-                known.media_details.push((
+                known.media_details.insert(
                     key,
                     Err(Error::usage("files are read by the vidcut program")),
-                ));
+                );
             }
             Need::ReadFile { path } => {
                 let res = self.read_file(&path);
-                known.files.push((path, res));
+                known.files.insert(path, res);
             }
             Need::Exists { path } => {
                 let ok = self.exists(&path);
