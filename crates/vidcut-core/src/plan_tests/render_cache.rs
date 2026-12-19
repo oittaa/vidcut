@@ -49,6 +49,7 @@ fn setup_stem_invalidates_when_project_fonts_change() {
         slow: &slow,
         upscaled: &up,
         lut_stamp: &lut_stamp,
+        font_present: &std::path::Path::is_file,
         look: &look,
     };
     let s0 = setup_none.stem(&plan);
@@ -72,6 +73,7 @@ fn setup_stem_invalidates_when_project_fonts_change() {
         slow: &slow,
         upscaled: &up,
         lut_stamp: &lut_stamp,
+        font_present: &std::path::Path::is_file,
         look: &look,
     };
     assert_eq!(setup_offline.stem(&plan), s0);
@@ -84,6 +86,7 @@ fn setup_stem_invalidates_when_project_fonts_change() {
         slow: &slow,
         upscaled: &up,
         lut_stamp: &lut_stamp,
+        font_present: &std::path::Path::is_file,
         look: &look,
     };
     assert_ne!(setup_online.stem(&plan), s0);

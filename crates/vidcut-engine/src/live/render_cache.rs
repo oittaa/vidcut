@@ -73,6 +73,7 @@ impl Kept {
             slow: &slow,
             upscaled: &vidcut_ai::upscale::sizes::ai_size,
             lut_stamp: &vidcut_media::files::lut_stamp,
+            font_present: &Path::is_file,
             look: &look,
         };
         f(&setup)
@@ -807,6 +808,7 @@ impl Render {
             slow: &slow,
             upscaled: &vidcut_ai::upscale::sizes::ai_size,
             lut_stamp: &vidcut_media::files::lut_stamp,
+            font_present: &Path::is_file,
             look: &self.look,
         };
         let most = (self.base.fps.as_f64() * SECONDS_EACH as f64)

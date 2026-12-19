@@ -54,6 +54,7 @@ pub struct Setup<'a> {
     pub slow: &'a dyn Fn(MediaId) -> bool,
     pub upscaled: &'a Upscaled,
     pub lut_stamp: &'a dyn Fn(&Path) -> String,
+    pub font_present: &'a dyn Fn(&Path) -> bool,
     pub look: &'a Look,
 }
 
@@ -196,6 +197,7 @@ impl Setup<'_> {
         let fonts = self.project.fonts();
         let named = fonts
             .iter()
+            .filter(|f| (self.font_present)(&f.path))
             .map(|f| format!("{}|{}|{}", f.path.display(), f.size, f.mtime_ns));
         named.collect::<Vec<_>>().join(";")
     }
@@ -1484,6 +1486,7 @@ mod tests {
             slow: &slow,
             upscaled: &up,
             lut_stamp: &lut_stamp,
+            font_present: &std::path::Path::is_file,
             look: &look,
         };
         let mut cache = Cache::default();
@@ -1541,6 +1544,7 @@ mod tests {
             slow: &slow,
             upscaled: &up,
             lut_stamp: &lut_stamp,
+            font_present: &std::path::Path::is_file,
             look: &look,
         };
         let sharper = RenderPlan {

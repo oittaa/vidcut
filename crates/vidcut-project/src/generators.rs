@@ -348,20 +348,11 @@ pub(crate) fn each_row(
     data: &mut [u8],
     stride: usize,
     height: usize,
-    work: impl Fn(usize, &mut [u8]) + Sync,
+    work: impl Fn(usize, &mut [u8]),
 ) {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let block = height.div_ceil(threads).max(1);
-    let work = &work;
-    std::thread::scope(|s| {
-        for (b, lines) in data.chunks_mut(block * stride).enumerate() {
-            s.spawn(move || {
-                for (i, line) in lines.chunks_mut(stride).enumerate() {
-                    work(b * block + i, line);
-                }
-            });
-        }
-    });
+    for (i, line) in data.chunks_mut(stride).take(height).enumerate() {
+        work(i, line);
+    }
 }
 
 fn grey(v: f64) -> Code {
