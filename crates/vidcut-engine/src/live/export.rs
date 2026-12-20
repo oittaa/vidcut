@@ -700,6 +700,47 @@ impl Live {
                 self.playback.wipe_loaded(key, result.ok());
                 return false;
             }
+            JobOutcome::Failed { kind, error } => {
+                if self.jobs.is_listed(id) {
+                    let err = error.clone();
+                    self.job_ended(id, &Err(err.clone()), Vec::new());
+                    if let Some(job) = self.jobs.take_waiting_job(id) {
+                        self.finish(job, Err(err.clone()));
+                    }
+                    if let Some((_, _, job)) = self.jobs.take_after_tracks(Some(id)) {
+                        self.finish(job, Err(err));
+                    }
+                    return true;
+                }
+                self.jobs.finish_unlisted(id, &self.tx);
+                if let Some(job) = self.jobs.take_waiting_job(id) {
+                    self.finish(job, Err(error));
+                    return true;
+                }
+                match kind {
+                    JobKind::Masks => self.media_facts.finish_masks(Vec::new()),
+                    JobKind::Ducking => self.media_facts.clear_duck_measuring(),
+                    JobKind::Colors => {
+                        self.project.color_failed();
+                        self.start_color_work();
+                    }
+                    JobKind::HistoryPreview => self.project.preview_failed(),
+                    JobKind::RenderPlan => {
+                        self.playback.render_plan_failed();
+                        self.flush_render_actions();
+                    }
+                    JobKind::RenderIndex => self.playback.render_index_failed(),
+                    JobKind::RenderCache => {
+                        if self.playback.render_ended(id, false, Some(error.message)) {
+                            self.recount_render_cache();
+                        }
+                        self.flush_render_actions();
+                        return true;
+                    }
+                    _ => {}
+                }
+                return false;
+            }
         }
         true
     }

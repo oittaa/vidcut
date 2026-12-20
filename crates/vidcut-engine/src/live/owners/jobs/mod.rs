@@ -226,6 +226,10 @@ pub(crate) enum JobOutcome {
         key: WipeKey,
         result: Result<(u32, u32, Vec<f32>)>,
     },
+    Failed {
+        kind: JobKind,
+        error: Error,
+    },
 }
 
 pub(in crate::live) enum WaitingJob {
@@ -440,6 +444,7 @@ impl Turns {
 }
 
 struct QueuedStart {
+    kind: JobKind,
     work: JobWork,
     cancel: Arc<AtomicBool>,
 }
@@ -452,6 +457,7 @@ pub(in crate::live) struct JobsOwner {
     media_turns: Turns,
     queued_work: HashMap<JobId, QueuedStart>,
     gates: HashMap<JobId, Sender<()>>,
+    layout_gates: HashMap<JobId, Sender<()>>,
     waiting: HashMap<JobId, WaitingJob>,
     next_job: u64,
     hearing: usize,
@@ -468,6 +474,7 @@ impl JobsOwner {
             media_turns: Turns::with_limit(2),
             queued_work: HashMap::new(),
             gates: HashMap::new(),
+            layout_gates: HashMap::new(),
             waiting: HashMap::new(),
             next_job: 1,
             hearing: 0,
@@ -543,6 +550,7 @@ impl JobsOwner {
                     self.queued_work.insert(
                         id,
                         QueuedStart {
+                            kind: spec.kind,
                             work: spec.work,
                             cancel: spec.cancel,
                         },
@@ -564,6 +572,7 @@ impl JobsOwner {
         }
         spawn::start_work(
             id,
+            spec.kind,
             spec.work,
             spec.cancel,
             export_ctrl,
@@ -647,6 +656,7 @@ impl JobsOwner {
             c.cancel();
         }
         self.gates.clear();
+        self.layout_gates.clear();
         self.queued_work.clear();
         self.media_turns.clear_waiting();
     }
@@ -658,6 +668,7 @@ impl JobsOwner {
         self.queued_work.remove(&id);
         self.media_turns.ended(id);
         self.gates.remove(&id);
+        self.layout_gates.remove(&id);
         self.turns.ended(id);
         self.layout_turns.ended(id);
     }
@@ -665,15 +676,16 @@ impl JobsOwner {
     pub(in crate::live) fn finish_unlisted(&mut self, id: JobId, tx: &Sender<Msg>) {
         self.job_controls.remove(&id);
         self.gates.remove(&id);
+        self.layout_gates.remove(&id);
         if let Some(next) = self.layout_turns.ended(id)
-            && let Some(go) = self.gates.remove(&next)
+            && let Some(go) = self.layout_gates.remove(&next)
         {
             let _ = go.send(());
         }
         if let Some(next) = self.media_turns.ended(id)
             && let Some(q) = self.queued_work.remove(&next)
         {
-            spawn::start_work(next, q.work, q.cancel, None, None, None, tx.clone());
+            spawn::start_work(next, q.kind, q.work, q.cancel, None, None, None, tx.clone());
         }
     }
 
@@ -710,7 +722,7 @@ impl JobsOwner {
             let _ = go.send(());
             return gate;
         }
-        self.gates.insert(id, go);
+        self.layout_gates.insert(id, go);
         gate
     }
 
@@ -840,7 +852,14 @@ impl JobsOwner {
         false
     }
 
+    pub(in crate::live) fn is_listed(&self, id: JobId) -> bool {
+        self.jobs.iter().any(|j| j.id == id)
+    }
+
     pub(in crate::live) fn cancel(&mut self, id: JobId) -> Result<JobReport> {
+        if !self.is_listed(id) {
+            return Err(Error::not_found(format!("no job {id}")));
+        }
         if let Some(c) = self.job_controls.get(&id) {
             c.cancel();
         }

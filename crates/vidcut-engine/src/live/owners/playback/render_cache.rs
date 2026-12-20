@@ -364,6 +364,17 @@ impl Background {
         false
     }
 
+    pub(super) fn on_plan_failed(&mut self) {
+        self.planning = false;
+        self.plan_next();
+    }
+
+    pub(super) fn on_index_failed(&mut self) {
+        if self.index == Scan::Running {
+            self.index = Scan::None;
+        }
+    }
+
     pub(super) fn on_progress(&mut self, id: JobId, dir: &Path, step: RenderProgress) -> bool {
         match step {
             RenderProgress::Deleted(gone) => {

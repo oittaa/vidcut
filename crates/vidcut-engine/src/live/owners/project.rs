@@ -619,6 +619,15 @@ impl ProjectOwner {
         self.coloring.is_some()
     }
 
+    pub(in crate::live) fn color_failed(&mut self) {
+        self.coloring = None;
+    }
+
+    pub(in crate::live) fn preview_failed(&mut self) {
+        self.preview_running = false;
+        self.preview_wanted = None;
+    }
+
     pub(in crate::live) fn preview_step(&mut self, at: Option<PreviewAt>, now: Instant) -> bool {
         let (Some(open), Some(at)) = (&mut self.open, at) else {
             self.preview_wanted = None;

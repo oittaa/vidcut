@@ -273,6 +273,10 @@ impl MediaFactsOwner {
         self.duck_measuring.extend(missing.iter().cloned());
     }
 
+    pub(in crate::live) fn clear_duck_measuring(&mut self) {
+        self.duck_measuring.clear();
+    }
+
     pub(in crate::live) fn apply_duck_heard(
         &mut self,
         measured: Vec<Unmeasured>,

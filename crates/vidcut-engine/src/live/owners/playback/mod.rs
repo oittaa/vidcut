@@ -629,6 +629,18 @@ impl PlaybackOwner {
             .is_some_and(|r| r.on_ended(id, done, error))
     }
 
+    pub(in crate::live) fn render_plan_failed(&mut self) {
+        if let Some(render) = &mut self.render {
+            render.on_plan_failed();
+        }
+    }
+
+    pub(in crate::live) fn render_index_failed(&mut self) {
+        if let Some(render) = &mut self.render {
+            render.on_index_failed();
+        }
+    }
+
     pub(in crate::live) fn render_open(&mut self, project_file: &Path) {
         if let Some(render) = &mut self.render {
             render.open(project_file);
