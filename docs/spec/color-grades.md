@@ -104,7 +104,7 @@
   - Stretch to Fit does not stretch the tracks and the masks of a grade. They keep their distance from the start of the clip.
   - Keyframes also has None, which bakes the source clip's frame values statically with no keyframes.
   - Edit menu has Save to Register (`Ctrl+Alt+Shift+C`) and Paste from Register (`Ctrl+Alt+Shift+V`) for slots 1 to 5.
-  - Project registers persist in the `.vidcut` file, and Global registers persist in `registers.json`.
+  - Project registers persist in the `.vidcut` file, and Global registers persist in `app.db`.
 
 ### 8.31 Gallery and Apply Grade (pp. 3050, 3332–3348, 3361–3366, 3400, 3405)
 

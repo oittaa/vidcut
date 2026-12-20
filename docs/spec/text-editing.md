@@ -159,7 +159,7 @@
   - Voice signatures use clean, non-overlapping turns of each speaker.
   - When transcription runs with `speakers` on, vidcut automatically matches each clip's voices. `speakers.match` (Match Speakers) runs the same match on demand.
   - Matching compares each clip's speakers one-to-one against Known Voices first, then one-to-one against speakers in other clips of the project.
-  - Known Voices (`voices.list`, `voices.save`, `voices.rename`, `voices.remove`, and the Known Voices window) store named voices and colors in `voices.json` beside `preferences.toml`.
+  - Known Voices (`voices.list`, `voices.save`, `voices.rename`, `voices.remove`, and the Known Voices window) store named voices and colors in `app.db` beside `preferences.toml`.
   - When a voice matches a Known Voice, vidcut applies its name and color across projects.
   - Reset Speaker Data (`speakers.reset`) clears all speaker names, colors, links and word assignments in the project, with undo and redo.
   - A cue of Create Subtitles from Audio ends where the person changes, and keeps that person (§8.12).
