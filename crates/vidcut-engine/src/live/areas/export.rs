@@ -200,11 +200,16 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
     };
     let p = live.project.project();
     let said = vidcut_edit::describe::describe(sheet_id, &envelope.request, p);
+    let progress = live
+        .headless
+        .then(|| job.reply.as_ref().map(|r| (r.tx.clone(), r.cancel.clone())))
+        .flatten();
     let first = Job {
         started: Instant::now(),
         request: envelope.request.clone(),
         origin: job.origin,
         reply: None,
+        progress,
         rev: p.map(|p| p.rev),
         dry_run: false,
         said: Some(said),

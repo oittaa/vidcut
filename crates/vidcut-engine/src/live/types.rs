@@ -46,10 +46,31 @@ pub(crate) struct Job {
     pub(super) request: Request,
     pub(super) origin: Origin,
     pub(super) reply: Option<Reply>,
+    pub(super) progress: Option<(
+        std::sync::mpsc::Sender<vidcut_bridge::ReplyEvent>,
+        Arc<std::sync::atomic::AtomicBool>,
+    )>,
     pub(super) rev: Option<u64>,
     pub(super) dry_run: bool,
     pub(super) said: Option<String>,
     pub(super) notes: Vec<vidcut_commands::ExportNote>,
+}
+
+impl Job {
+    pub(super) fn progress_tx(&self) -> Option<std::sync::mpsc::Sender<vidcut_bridge::ReplyEvent>> {
+        self.reply
+            .as_ref()
+            .map(|r| r.tx.clone())
+            .or_else(|| self.progress.as_ref().map(|(tx, _)| tx.clone()))
+    }
+
+    pub(super) fn cancel_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.reply
+            .as_ref()
+            .map(|r| r.cancel.clone())
+            .or_else(|| self.progress.as_ref().map(|(_, c)| c.clone()))
+            .unwrap_or_else(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
+    }
 }
 
 pub(crate) struct InFlight {

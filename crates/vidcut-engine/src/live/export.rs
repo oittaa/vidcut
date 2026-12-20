@@ -182,12 +182,8 @@ impl Live {
             self.follow_budget();
         }
         let id = self.jobs.next_id();
-        let cancel = job
-            .reply
-            .as_ref()
-            .map(|r| r.cancel.clone())
-            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-        let progress = job.reply.as_ref().map(|r| r.tx.clone());
+        let cancel = job.cancel_flag();
+        let progress = job.progress_tx();
         let info = JobInfo::task(
             id.clone(),
             kind,
@@ -278,15 +274,8 @@ impl Live {
     ) -> Option<String> {
         let is_speakers_match = inflight.envelope.request.is_speakers_match();
         if !need.is_job() && !is_speakers_match {
-            let cancel = job
-                .reply
-                .as_ref()
-                .map(|r| r.cancel.clone())
-                .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-            let progress = self
-                .headless
-                .then(|| job.reply.as_ref().map(|r| r.tx.clone()))
-                .flatten();
+            let cancel = job.cancel_flag();
+            let progress = self.headless.then(|| job.progress_tx()).flatten();
             inflight.job = Some(job);
             inflight.encode_id = None;
             inflight.fetched_steps.insert(need.key());
@@ -339,12 +328,8 @@ impl Live {
             self.follow_budget();
         }
         let id = self.jobs.next_id();
-        let cancel = job
-            .reply
-            .as_ref()
-            .map(|r| r.cancel.clone())
-            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-        let progress = job.reply.as_ref().map(|r| r.tx.clone());
+        let cancel = job.cancel_flag();
+        let progress = job.progress_tx();
         let info = JobInfo::task(
             id.clone(),
             kind,
