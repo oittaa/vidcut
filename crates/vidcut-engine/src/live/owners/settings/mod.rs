@@ -36,7 +36,7 @@ pub(in crate::live) struct PrefsReloaded {
     pub(in crate::live) theme_notice: Option<String>,
     pub(in crate::live) prefs: Preferences,
     pub(in crate::live) audio_device: Option<String>,
-    pub(in crate::live) audio_plugins: vidcut_play::plugins::ScanConfig,
+    pub(in crate::live) audio_plugins: vidcut_plugins::ScanConfig,
     pub(in crate::live) cache_policy: Policy,
 }
 
@@ -569,7 +569,7 @@ impl SettingsOwner {
         preferences::audio_device_of(&self.prefs)
     }
 
-    pub(in crate::live) fn audio_plugin_scan_config(&self) -> vidcut_play::plugins::ScanConfig {
+    pub(in crate::live) fn audio_plugin_scan_config(&self) -> vidcut_plugins::ScanConfig {
         crate::system::audio_plugin_scan_config(&self.prefs)
     }
 

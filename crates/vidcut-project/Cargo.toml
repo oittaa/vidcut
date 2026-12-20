@@ -8,7 +8,6 @@ license.workspace = true
 
 [dependencies]
 vidcut-base.workspace = true
-vidcut-system.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true

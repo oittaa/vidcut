@@ -73,7 +73,7 @@ pub struct Config {
     pub hardware: bool,
     pub gpu_pictures: vidcut_media::hw::GpuPictures,
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
-    pub audio_plugins: crate::plugins::ScanConfig,
+    pub audio_plugins: vidcut_plugins::ScanConfig,
 }
 
 impl Default for Config {
@@ -85,7 +85,7 @@ impl Default for Config {
             hardware: false,
             gpu_pictures: Vec::new(),
             shuttle_audio: vidcut_project::playback::ShuttleAudio::default(),
-            audio_plugins: crate::plugins::ScanConfig::default(),
+            audio_plugins: vidcut_plugins::ScanConfig::default(),
         }
     }
 }
@@ -153,7 +153,7 @@ pub(crate) struct Control {
     pub(crate) trims_gen: u64,
     pub muted: bool,
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
-    pub audio_plugins: crate::plugins::ScanConfig,
+    pub audio_plugins: vidcut_plugins::ScanConfig,
     scrubbing: bool,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
@@ -251,7 +251,7 @@ pub(crate) struct AudioSnap {
     pub(crate) trims_gen: u64,
     pub muted: bool,
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
-    pub audio_plugins: crate::plugins::ScanConfig,
+    pub audio_plugins: vidcut_plugins::ScanConfig,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
     pub bounds: Option<(i64, i64)>,
@@ -1017,7 +1017,7 @@ impl Player {
             .change(false, |ctl, _, _| ctl.shuttle_audio = mode);
     }
 
-    pub fn set_audio_plugins(&self, plugins: crate::plugins::ScanConfig) {
+    pub fn set_audio_plugins(&self, plugins: vidcut_plugins::ScanConfig) {
         if self.shared.control().audio_plugins == plugins {
             return;
         }

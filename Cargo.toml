@@ -22,6 +22,7 @@ vidcut-edit = { path = "crates/vidcut-edit" }
 vidcut-interop = { path = "crates/vidcut-interop" }
 vidcut-storage = { path = "crates/vidcut-storage" }
 vidcut-media = { path = "crates/vidcut-media" }
+vidcut-plugins = { path = "crates/vidcut-plugins" }
 vidcut-ai = { path = "crates/vidcut-ai" }
 vidcut-draw = { path = "crates/vidcut-draw" }
 vidcut-play = { path = "crates/vidcut-play" }

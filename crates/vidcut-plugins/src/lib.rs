@@ -38,8 +38,7 @@ use serde::{Deserialize, Serialize};
 use vidcut_base::lru::Lru;
 use vidcut_project::model::{AudioPlugin, PluginFormat};
 use vidcut_project::plugins::{
-    FailedPlugin, PluginCatalog, PluginInfo, PluginParamInfo, ScannedFile, default_paths,
-    encode_base64, file_stamp,
+    FailedPlugin, PluginCatalog, PluginInfo, PluginParamInfo, ScannedFile, encode_base64,
 };
 
 mod au;
@@ -108,14 +107,112 @@ const CATALOGS_KEPT: usize = 1;
 
 static CATALOG: Mutex<Lru<(), PluginCatalog, CATALOGS_KEPT>> = Mutex::new(Lru::new());
 
-#[cfg(test)]
+pub fn default_paths(format: PluginFormat) -> Vec<PathBuf> {
+    match format {
+        PluginFormat::Vst3 => default_vst3_paths(),
+        PluginFormat::Clap => default_clap_paths(),
+        PluginFormat::Au => Vec::new(),
+    }
+}
+
+fn default_vst3_paths() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut out = Vec::new();
+        let common = std::env::var_os("COMMONPROGRAMFILES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Common Files"));
+        out.push(common.join("VST3"));
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            out.push(
+                PathBuf::from(local)
+                    .join("Programs")
+                    .join("Common")
+                    .join("VST3"),
+            );
+        }
+        out
+    }
+    #[cfg(target_os = "macos")]
+    {
+        vec![
+            PathBuf::from("/Library/Audio/Plug-Ins/VST3"),
+            vidcut_system::dirs::home()
+                .join("Library")
+                .join("Audio")
+                .join("Plug-Ins")
+                .join("VST3"),
+        ]
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        vec![
+            PathBuf::from("/usr/lib/vst3"),
+            PathBuf::from("/usr/local/lib/vst3"),
+            vidcut_system::dirs::home().join(".vst3"),
+        ]
+    }
+}
+
+fn default_clap_paths() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let mut out = Vec::new();
+        let common = std::env::var_os("COMMONPROGRAMFILES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Common Files"));
+        out.push(common.join("CLAP"));
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            out.push(
+                PathBuf::from(local)
+                    .join("Programs")
+                    .join("Common")
+                    .join("CLAP"),
+            );
+        }
+        out
+    }
+    #[cfg(target_os = "macos")]
+    {
+        vec![
+            PathBuf::from("/Library/Audio/Plug-Ins/CLAP"),
+            vidcut_system::dirs::home()
+                .join("Library")
+                .join("Audio")
+                .join("Plug-Ins")
+                .join("CLAP"),
+        ]
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        vec![
+            PathBuf::from("/usr/lib/clap"),
+            PathBuf::from("/usr/local/lib/clap"),
+            vidcut_system::dirs::home().join(".clap"),
+        ]
+    }
+}
+
+fn file_stamp(path: &Path) -> (u64, u64) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return (0, 0);
+    };
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    (mtime, meta.len())
+}
+
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static TEST_CATALOG: std::cell::RefCell<Option<PluginCatalog>> =
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(test)]
-pub(crate) fn with_test_catalog<R>(cat: PluginCatalog, f: impl FnOnce() -> R) -> R {
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_test_catalog<R>(cat: PluginCatalog, f: impl FnOnce() -> R) -> R {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -128,7 +225,7 @@ pub(crate) fn with_test_catalog<R>(cat: PluginCatalog, f: impl FnOnce() -> R) ->
 }
 
 pub fn catalog(config: &ScanConfig) -> PluginCatalog {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(cat) = TEST_CATALOG.with(|cell| cell.borrow().clone()) {
         return cat;
     }
@@ -332,9 +429,9 @@ const RESTARTS_MOST: u32 = 8;
 enum Backend {
     Remote(Box<worker::RemotePlugin>),
     Local(Box<Instance>),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Delay(std::collections::VecDeque<f32>, Facts),
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     Echo {
         queue: std::collections::VecDeque<f32>,
         gain: f32,
@@ -374,7 +471,7 @@ fn settings_of(spec: &AudioPlugin) -> Settings {
 }
 
 impl HostedPlugin {
-    pub(crate) fn open(
+    pub fn open(
         spec: &AudioPlugin,
         config: &ScanConfig,
         sample_rate: u32,
@@ -511,8 +608,8 @@ impl HostedPlugin {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_delay(latency_samples: u32, channels: u16) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_delay(latency_samples: u32, channels: u16) -> Self {
         let ch = channels.max(1);
         let queue =
             std::iter::repeat_n(0.0f32, latency_samples as usize * usize::from(ch)).collect();
@@ -529,8 +626,8 @@ impl HostedPlugin {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_echo(delay_samples: usize, gain: f32, channels: u16) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_echo(delay_samples: usize, gain: f32, channels: u16) -> Self {
         let ch = channels.max(1);
         let queue = std::iter::repeat_n(0.0f32, delay_samples * usize::from(ch)).collect();
         Self::running(
@@ -542,7 +639,7 @@ impl HostedPlugin {
         )
     }
 
-    pub(crate) fn can_update(&self, next: &AudioPlugin) -> bool {
+    pub fn can_update(&self, next: &AudioPlugin) -> bool {
         if self.backend.is_none() {
             return self.spec.format == next.format && self.spec.id.eq_ignore_ascii_case(&next.id);
         }
@@ -585,9 +682,9 @@ impl HostedPlugin {
         match self.backend.as_ref()? {
             Backend::Remote(r) => Some(r.facts()),
             Backend::Local(l) => Some(l.facts()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Backend::Delay(_, facts) => Some(facts),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Backend::Echo { .. } => None,
         }
     }
@@ -602,11 +699,11 @@ impl HostedPlugin {
             .map_or(0, |f| f.latency_samples as usize)
     }
 
-    pub(crate) fn reads_ahead(&self) -> bool {
+    pub fn reads_ahead(&self) -> bool {
         self.lead() > 0 || !self.ahead.is_empty()
     }
 
-    pub(crate) fn set_adc(&mut self, on: bool) {
+    pub fn set_adc(&mut self, on: bool) {
         self.adc = on;
         self.ahead.clear();
         self.fed = 0;
@@ -616,7 +713,7 @@ impl HostedPlugin {
         matches!(&self.backend, Some(Backend::Remote(r)) if r.facts().has_editor)
     }
 
-    pub(crate) fn take_warning(&mut self) -> Option<String> {
+    pub fn take_warning(&mut self) -> Option<String> {
         let refused = self.facts().is_some_and(|f| f.refused);
         let refused =
             refused.then(|| format!("Audio plugin '{}' refused a part of the sound", self.name));
@@ -656,7 +753,7 @@ impl HostedPlugin {
         self.spec.state.clone()
     }
 
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.ahead.clear();
         self.fed = 0;
         let Some(backend) = self.backend.as_mut() else {
@@ -665,12 +762,12 @@ impl HostedPlugin {
         let cleared = match backend {
             Backend::Remote(r) => r.reset(),
             Backend::Local(l) => l.clear().map_err(|e| e.to_string()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Backend::Delay(q, _) => {
                 q.iter_mut().for_each(|s| *s = 0.0);
                 Ok(())
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             Backend::Echo { queue, .. } => {
                 queue.iter_mut().for_each(|s| *s = 0.0);
                 Ok(())
@@ -679,12 +776,12 @@ impl HostedPlugin {
         self.answered(cleared);
     }
 
-    pub(crate) fn read(
+    pub fn read<E>(
         &mut self,
         n: usize,
         out: &mut Vec<f32>,
-        mut pull: impl FnMut(usize, &mut Vec<f32>) -> vidcut_media::error::Result<()>,
-    ) -> vidcut_media::error::Result<()> {
+        mut pull: impl FnMut(usize, &mut Vec<f32>) -> std::result::Result<(), E>,
+    ) -> std::result::Result<(), E> {
         if n == 0 {
             return Ok(());
         }
@@ -732,7 +829,7 @@ impl HostedPlugin {
         Ok(())
     }
 
-    pub(crate) fn process(&mut self, interleaved: &mut [f32]) {
+    pub fn process(&mut self, interleaved: &mut [f32]) {
         if self.backend.is_none() || interleaved.is_empty() {
             return;
         }
@@ -754,14 +851,14 @@ impl HostedPlugin {
                         return;
                     }
                 }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 Backend::Delay(q, _) => {
                     for s in chunk.iter_mut() {
                         q.push_back(*s);
                         *s = q.pop_front().unwrap_or(0.0);
                     }
                 }
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 Backend::Echo { queue, gain } => {
                     for s in chunk.iter_mut() {
                         let dry = *s;
@@ -911,7 +1008,7 @@ mod tests {
     fn hosted_plugin_read_compensates_lookahead_latency_to_exact_sample() {
         let mut host = HostedPlugin::test_delay(64, 2);
         let mut src_pos = 0usize;
-        let mut pull = |frames: usize, dst: &mut Vec<f32>| -> vidcut_media::error::Result<()> {
+        let mut pull = |frames: usize, dst: &mut Vec<f32>| -> vidcut_base::error::Result<()> {
             for i in 0..frames {
                 let f = src_pos + i;
                 let s = if f == 10 || f == 300 { 1.0f32 } else { 0.0f32 };

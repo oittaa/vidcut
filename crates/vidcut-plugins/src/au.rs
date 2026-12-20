@@ -2,8 +2,8 @@ use vidcut_project::plugins::PluginInfo;
 
 use super::instance::Abi;
 #[cfg(not(target_os = "macos"))]
-use vidcut_media::error::Error;
-use vidcut_media::error::Result;
+use vidcut_base::error::Error;
+use vidcut_base::error::Result;
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -15,7 +15,7 @@ mod mac {
     use vidcut_project::plugins::{PluginInfo, PluginParamInfo};
 
     use super::super::instance::{Abi, Planes, Ports, Setup};
-    use vidcut_media::error::{Error, Result};
+    use vidcut_base::error::{Error, Result};
 
     type OSStatus = i32;
     type AudioComponent = *mut c_void;
@@ -442,16 +442,16 @@ mod mac {
     impl AuInstance {
         pub(super) fn create(id: &str) -> Result<Self> {
             let desc = parse_id(id)
-                .ok_or_else(|| Error::Invalid(format!("invalid Audio Unit id: {id}")))?;
+                .ok_or_else(|| Error::invalid(format!("invalid Audio Unit id: {id}")))?;
             // SAFETY: locating the matching Audio Unit component.
             let comp = unsafe { AudioComponentFindNext(ptr::null_mut(), &desc) };
             if comp.is_null() {
-                return Err(Error::Missing(format!("Audio Unit not found: {id}")));
+                return Err(Error::not_found(format!("Audio Unit not found: {id}")));
             }
             let mut unit = ptr::null_mut();
             // SAFETY: instantiating the Audio Unit component.
             if unsafe { AudioComponentInstanceNew(comp, &mut unit) } != 0 || unit.is_null() {
-                return Err(Error::Invalid(format!("failed to create Audio Unit {id}")));
+                return Err(Error::invalid(format!("failed to create Audio Unit {id}")));
             }
             Ok(Self {
                 unit,
@@ -504,7 +504,7 @@ mod mac {
                 .into_iter()
                 .all(|scope| self.set_property(K_AUDIO_UNIT_PROP_STREAM_FORMAT, scope, &asbd));
             if !taken {
-                return Err(Error::Invalid(format!(
+                return Err(Error::invalid(format!(
                     "the plugin does not take {channels} channel(s)"
                 )));
             }
@@ -533,7 +533,7 @@ mod mac {
             );
             // SAFETY: initializing the configured Audio Unit.
             if !ready || unsafe { AudioUnitInitialize(self.unit) } != 0 {
-                return Err(Error::Invalid("Audio Unit initialize failed".into()));
+                return Err(Error::invalid("Audio Unit initialize failed"));
             }
             self.active = true;
             Ok(())
@@ -830,9 +830,7 @@ pub(crate) fn scan_one(id: &str) -> Result<PluginInfo> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = id;
-        Err(Error::Invalid(
-            "Audio Units are available on macOS only".into(),
-        ))
+        Err(Error::invalid("Audio Units are available on macOS only"))
     }
 }
 
@@ -844,8 +842,6 @@ pub(crate) fn open(id: &str) -> Result<Box<dyn Abi>> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = id;
-        Err(Error::Invalid(
-            "Audio Units are available on macOS only".into(),
-        ))
+        Err(Error::invalid("Audio Units are available on macOS only"))
     }
 }

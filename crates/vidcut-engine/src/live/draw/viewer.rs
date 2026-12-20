@@ -45,7 +45,7 @@ struct State {
     stats: ViewerStats,
     gpu_decoding: crate::system::GpuDecoding,
     audio_device: Option<String>,
-    audio_plugins: vidcut_play::plugins::ScanConfig,
+    audio_plugins: vidcut_plugins::ScanConfig,
     woken: bool,
     stop: bool,
 }
@@ -199,7 +199,7 @@ impl ViewerHandle {
         &self,
         gpu_decoding: crate::system::GpuDecoding,
         audio_device: Option<String>,
-        audio_plugins: vidcut_play::plugins::ScanConfig,
+        audio_plugins: vidcut_plugins::ScanConfig,
     ) {
         let mut s = self.shared.lock();
         let wake = (s.gpu_decoding.on, &s.gpu_decoding.gpu) != (gpu_decoding.on, &gpu_decoding.gpu);
@@ -220,7 +220,7 @@ impl ViewerHandle {
         self.shared.lock().audio_device.clone()
     }
 
-    pub(crate) fn audio_plugins(&self) -> vidcut_play::plugins::ScanConfig {
+    pub(crate) fn audio_plugins(&self) -> vidcut_plugins::ScanConfig {
         self.shared.lock().audio_plugins.clone()
     }
 

@@ -13,7 +13,7 @@ use vidcut_project::plugins::{
 
 use super::instance::{Abi, Planes, Ports, Setup, Told};
 use super::native_ui::NativeEditor;
-use vidcut_media::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 
 #[cfg(windows)]
 const COM_COMPATIBLE: bool = true;
@@ -1295,10 +1295,10 @@ impl Module {
         #[cfg(windows)]
         {
             let bin = resolve_binary(path)
-                .ok_or_else(|| Error::Missing(format!("no VST3 binary in {}", path.display())))?;
+                .ok_or_else(|| Error::not_found(format!("no VST3 binary in {}", path.display())))?;
             // SAFETY: loading a third-party VST3 DLL inside the isolated worker process.
             let lib = unsafe { libloading::Library::new(&bin) }
-                .map_err(|e| Error::Invalid(format!("loading {}: {e}", bin.display())))?;
+                .map_err(|e| Error::invalid(format!("loading {}: {e}", bin.display())))?;
             let initialized = {
                 // SAFETY: looking up optional VST3 Windows entrypoint `InitDll`.
                 let init: std::result::Result<
@@ -1309,7 +1309,7 @@ impl Module {
                     Ok(f) => {
                         // SAFETY: invoking VST3 `InitDll` once on module load.
                         if !unsafe { f() } {
-                            return Err(Error::Invalid("VST3 InitDll returned false".into()));
+                            return Err(Error::invalid("VST3 InitDll returned false"));
                         }
                         true
                     }
@@ -1324,7 +1324,7 @@ impl Module {
             // SAFETY: looking up mandatory VST3 entrypoint `GetPluginFactory`.
             let get_factory: libloading::Symbol<'_, unsafe extern "C" fn() -> *mut c_void> =
                 unsafe { module.lib.get(b"GetPluginFactory\0") }.map_err(|e| {
-                    Error::Invalid(format!(
+                    Error::invalid(format!(
                         "missing GetPluginFactory in {}: {e}",
                         bin.display()
                     ))
@@ -1332,7 +1332,7 @@ impl Module {
             // SAFETY: invoking VST3 `GetPluginFactory`.
             let factory = unsafe { get_factory() };
             if factory.is_null() {
-                return Err(Error::Invalid("GetPluginFactory returned null".into()));
+                return Err(Error::invalid("GetPluginFactory returned null"));
             }
             module.factory = factory;
             Ok(module)
@@ -1373,7 +1373,7 @@ impl Module {
                     u8::from(path.is_dir()),
                 );
                 if url.is_null() {
-                    return Err(Error::Invalid(format!("bad path {}", path.display())));
+                    return Err(Error::invalid(format!("bad path {}", path.display())));
                 }
                 let bundle = CFBundleCreate(ptr::null(), url);
                 CFRelease(url);
@@ -1381,7 +1381,7 @@ impl Module {
                     if !bundle.is_null() {
                         CFRelease(bundle);
                     }
-                    return Err(Error::Invalid(format!("loading {}", path.display())));
+                    return Err(Error::invalid(format!("loading {}", path.display())));
                 }
                 let s = CFStringCreateWithCString(ptr::null(), c"bundleEntry".as_ptr(), UTF8);
                 let entry = CFBundleGetFunctionPointerForName(bundle, s);
@@ -1392,7 +1392,7 @@ impl Module {
                     let f: unsafe extern "C" fn(*mut c_void) -> bool = std::mem::transmute(entry);
                     if !f(bundle) {
                         CFRelease(bundle);
-                        return Err(Error::Invalid("VST3 bundleEntry returned false".into()));
+                        return Err(Error::invalid("VST3 bundleEntry returned false"));
                     }
                     true
                 } else {
@@ -1412,12 +1412,12 @@ impl Module {
                     CFRelease(s);
                 }
                 if gf.is_null() {
-                    return Err(Error::Invalid("missing GetPluginFactory".into()));
+                    return Err(Error::invalid("missing GetPluginFactory"));
                 }
                 let get_factory: unsafe extern "C" fn() -> *mut c_void = std::mem::transmute(gf);
                 let factory = get_factory();
                 if factory.is_null() {
-                    return Err(Error::Invalid("GetPluginFactory returned null".into()));
+                    return Err(Error::invalid("GetPluginFactory returned null"));
                 }
                 factory
             };
@@ -1429,14 +1429,14 @@ impl Module {
             use std::ffi::CString;
             use std::os::unix::ffi::OsStrExt;
             let bin = resolve_binary(path)
-                .ok_or_else(|| Error::Missing(format!("no VST3 binary in {}", path.display())))?;
+                .ok_or_else(|| Error::not_found(format!("no VST3 binary in {}", path.display())))?;
             let cpath = CString::new(bin.as_os_str().as_bytes())
-                .map_err(|_| Error::Invalid("plugin path contains NUL".into()))?;
+                .map_err(|_| Error::invalid("plugin path contains NUL"))?;
             // SAFETY: loading a Linux VST3 shared object inside the isolated worker process.
             let handle =
                 unsafe { libc::dlopen(cpath.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) };
             if handle.is_null() {
-                return Err(Error::Invalid(format!(
+                return Err(Error::invalid(format!(
                     "dlopen failed for {}",
                     bin.display()
                 )));
@@ -1451,7 +1451,7 @@ impl Module {
                 if !unsafe { f(handle) } {
                     // SAFETY: unloading failed module handle.
                     unsafe { libc::dlclose(handle) };
-                    return Err(Error::Invalid("VST3 ModuleEntry returned false".into()));
+                    return Err(Error::invalid("VST3 ModuleEntry returned false"));
                 }
                 true
             } else {
@@ -1465,7 +1465,7 @@ impl Module {
             // SAFETY: looking up mandatory VST3 entrypoint `GetPluginFactory`.
             let gf = unsafe { libc::dlsym(module.handle, c"GetPluginFactory".as_ptr()) };
             if gf.is_null() {
-                return Err(Error::Invalid("missing GetPluginFactory".into()));
+                return Err(Error::invalid("missing GetPluginFactory"));
             }
             // SAFETY: `GetPluginFactory` returns `*mut c_void` (IPluginFactory).
             let get_factory: unsafe extern "C" fn() -> *mut c_void =
@@ -1473,7 +1473,7 @@ impl Module {
             // SAFETY: invoking `GetPluginFactory`.
             let factory = unsafe { get_factory() };
             if factory.is_null() {
-                return Err(Error::Invalid("GetPluginFactory returned null".into()));
+                return Err(Error::invalid("GetPluginFactory returned null"));
             }
             module.factory = factory;
             Ok(module)
@@ -1787,7 +1787,7 @@ struct Vst3Instance {
 
 pub(crate) fn open(path: &Path, id: &str) -> Result<Box<dyn Abi>> {
     let cid = canonical_hex_to_tuid(id, COM_COMPATIBLE)
-        .ok_or_else(|| Error::Invalid(format!("invalid VST3 id: {id}")))?;
+        .ok_or_else(|| Error::invalid(format!("invalid VST3 id: {id}")))?;
     let module = Module::open(path)?;
     let mut inst = Vst3Instance::create(&module, &cid)?;
     inst._module = Some(module);
@@ -1817,7 +1817,7 @@ impl Vst3Instance {
                 com_release(handler as *mut c_void);
                 com_release(host_app as *mut c_void);
             }
-            return Err(Error::Invalid("failed to create VST3 component".into()));
+            return Err(Error::invalid("failed to create VST3 component"));
         }
         // SAFETY: `component` is a live `IComponent`.
         let comp_vtbl = unsafe { *(component as *const *const IComponentVtbl) };
@@ -1831,7 +1831,7 @@ impl Vst3Instance {
                 com_release(handler as *mut c_void);
                 com_release(host_app as *mut c_void);
             }
-            return Err(Error::Invalid("failed to initialize VST3 component".into()));
+            return Err(Error::invalid("failed to initialize VST3 component"));
         }
         // SAFETY: querying `IAudioProcessor` from `component`.
         let processor = unsafe { com_query(component, &IID_IAUDIO_PROCESSOR) };
@@ -1843,7 +1843,7 @@ impl Vst3Instance {
                 com_release(handler as *mut c_void);
                 com_release(host_app as *mut c_void);
             }
-            return Err(Error::Invalid("VST3 plugin has no IAudioProcessor".into()));
+            return Err(Error::invalid("VST3 plugin has no IAudioProcessor"));
         }
         // SAFETY: querying `IEditController` directly on component (single-component plugins).
         let mut controller = unsafe { com_query(component, &IID_IEDIT_CONTROLLER) };
@@ -1942,8 +1942,8 @@ impl Vst3Instance {
             ((*vtbl).can_process_sample_size)(inst.processor, K_SAMPLE32)
         };
         if floats != K_RESULT_OK {
-            return Err(Error::Invalid(
-                "VST3 plugin does not support 32-bit float audio".into(),
+            return Err(Error::invalid(
+                "VST3 plugin does not support 32-bit float audio",
             ));
         }
         Ok(inst)
@@ -2122,10 +2122,10 @@ impl Abi for Vst3Instance {
             ((*vtbl).setup_processing)(self.processor, &mut setup)
         };
         if ready != K_RESULT_OK {
-            return Err(Error::Invalid("VST3 setupProcessing failed".into()));
+            return Err(Error::invalid("VST3 setupProcessing failed"));
         }
         if !self.set_active(true) {
-            return Err(Error::Invalid("VST3 setActive failed".into()));
+            return Err(Error::invalid("VST3 setActive failed"));
         }
         self.active = true;
         self.set_processing(true);

@@ -216,7 +216,7 @@ impl AvEnv {
         let audio_plugins = if load_plugins {
             crate::cache_store::ready();
             let cfg = crate::system::audio_plugin_scan_config(prefs);
-            vidcut_play::plugins::catalog(&cfg)
+            vidcut_plugins::catalog(&cfg)
         } else {
             vidcut_project::plugins::PluginCatalog::default()
         };
@@ -2369,7 +2369,7 @@ fn fetch_one_transcript(
     plan: &RenderPlan,
     asked: &Asked,
     gpu: bool,
-    plugins: &vidcut_play::plugins::ScanConfig,
+    plugins: &vidcut_plugins::ScanConfig,
     caches: &crate::caches::EngineCaches,
 ) -> Result<(String, Arc<Speech>)> {
     let key = heard_key(plan, asked);

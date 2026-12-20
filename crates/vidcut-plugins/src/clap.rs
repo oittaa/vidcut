@@ -7,7 +7,7 @@ use vidcut_project::model::PluginFormat;
 use vidcut_project::plugins::{PluginInfo, PluginParamInfo};
 
 use super::instance::{Abi, Planes, Ports, Setup, Told};
-use vidcut_media::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 
 const CLAP_EVENT_PARAM_VALUE: u16 = 5;
 const CLAP_PARAM_IS_STEPPED: u32 = 1 << 0;
@@ -497,25 +497,25 @@ struct ClapModule {
 impl ClapModule {
     fn open(path: &Path) -> Result<Self> {
         let bin = resolve_binary(path)
-            .ok_or_else(|| Error::Missing(format!("no CLAP binary in {}", path.display())))?;
+            .ok_or_else(|| Error::not_found(format!("no CLAP binary in {}", path.display())))?;
         let cpath = CString::new(bin.to_string_lossy().as_bytes())
-            .map_err(|_| Error::Invalid("plugin path contains NUL".into()))?;
+            .map_err(|_| Error::invalid("plugin path contains NUL"))?;
         // SAFETY: loading a third-party CLAP binary inside the isolated worker process.
         let lib = unsafe { libloading::Library::new(&bin) }
-            .map_err(|e| Error::Invalid(format!("loading {}: {e}", bin.display())))?;
+            .map_err(|e| Error::invalid(format!("loading {}: {e}", bin.display())))?;
         // SAFETY: reading exported `clap_entry` symbol.
         let entry: *const ClapPluginEntry = unsafe {
             let sym: libloading::Symbol<'_, *const ClapPluginEntry> = lib
                 .get(b"clap_entry\0")
-                .map_err(|e| Error::Invalid(format!("missing clap_entry: {e}")))?;
+                .map_err(|e| Error::invalid(format!("missing clap_entry: {e}")))?;
             *sym
         };
         if entry.is_null() {
-            return Err(Error::Invalid("clap_entry is null".into()));
+            return Err(Error::invalid("clap_entry is null"));
         }
         // SAFETY: initializing CLAP entry with module path.
         if !unsafe { ((*entry).init)(cpath.as_ptr()) } {
-            return Err(Error::Invalid("clap_entry.init returned false".into()));
+            return Err(Error::invalid("clap_entry.init returned false"));
         }
         // SAFETY: requesting CLAP plugin factory.
         let factory = unsafe {
@@ -524,7 +524,7 @@ impl ClapModule {
         if factory.is_null() {
             // SAFETY: deinitializing CLAP entry on missing factory.
             unsafe { ((*entry).deinit)() };
-            return Err(Error::Invalid("CLAP module has no plugin factory".into()));
+            return Err(Error::invalid("CLAP module has no plugin factory"));
         }
         Ok(Self {
             _lib: lib,
@@ -610,7 +610,7 @@ pub(crate) fn open(path: &Path, id: &str) -> Result<Box<dyn Abi>> {
 
 impl ClapInstance {
     fn create(module: &ClapModule, id: &str) -> Result<Self> {
-        let cid = CString::new(id).map_err(|_| Error::Invalid("CLAP id contains NUL".into()))?;
+        let cid = CString::new(id).map_err(|_| Error::invalid("CLAP id contains NUL"))?;
         let asked = Box::new(Mutex::new(Asked::default()));
         let host = make_host(&asked);
         // SAFETY: creating CLAP plugin instance with a boxed host that outlives it.
@@ -618,13 +618,13 @@ impl ClapInstance {
             ((*module.factory).create_plugin)(module.factory, host.as_ref(), cid.as_ptr())
         };
         if plugin.is_null() {
-            return Err(Error::Invalid(format!("CLAP plugin not found: {id}")));
+            return Err(Error::invalid(format!("CLAP plugin not found: {id}")));
         }
         // SAFETY: initializing CLAP plugin instance.
         if !unsafe { ((*plugin).init)(plugin) } {
             // SAFETY: destroying plugin whose init returned false.
             unsafe { ((*plugin).destroy)(plugin) };
-            return Err(Error::Invalid("CLAP plugin init failed".into()));
+            return Err(Error::invalid("CLAP plugin init failed"));
         }
         // SAFETY: querying an extension of the initialized plugin.
         let ext = |name: &CStr| unsafe { ((*plugin).get_extension)(plugin, name.as_ptr()) };
@@ -752,7 +752,7 @@ impl Abi for ClapInstance {
         let most = setup.max_block as u32;
         // SAFETY: activating the inactive CLAP plugin for audio processing.
         if !unsafe { ((*self.plugin).activate)(self.plugin, setup.rate, 1, most) } {
-            return Err(Error::Invalid("CLAP activate failed".into()));
+            return Err(Error::invalid("CLAP activate failed"));
         }
         self.active = true;
         // SAFETY: starting audio processing.

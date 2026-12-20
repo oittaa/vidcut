@@ -19,6 +19,7 @@ vidcut-edit.workspace = true
 vidcut-interop.workspace = true
 vidcut-storage.workspace = true
 vidcut-media.workspace = true
+vidcut-plugins.workspace = true
 vidcut-ai.workspace = true
 vidcut-draw.workspace = true
 vidcut-play.workspace = true

@@ -21,6 +21,10 @@ pub mod system;
 pub mod tapes;
 pub(crate) mod thumbcache;
 
+pub mod plugin_process {
+    pub use vidcut_plugins::{HOST_FLAG, SCAN_FLAG, run_host_worker, run_scan_command};
+}
+
 pub fn ready() {
     crate::cache_store::ready();
 }

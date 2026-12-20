@@ -3,7 +3,6 @@ pub mod export;
 pub mod hdr_check;
 pub mod mask;
 pub mod player;
-pub mod plugins;
 pub mod proxy;
 pub mod render_cache;
 mod reverb;

@@ -592,7 +592,7 @@ pub fn run(
         &none,
         control,
         None,
-        &crate::plugins::ScanConfig::default(),
+        &vidcut_plugins::ScanConfig::default(),
         progress,
     )?;
     let Ran::Done(mut reports) = ran else {
@@ -750,7 +750,7 @@ pub fn run_controlled(
     subtitles: &Subtitles,
     control: &RenderControl,
     unfinished: Option<Box<Unfinished>>,
-    plugins: &crate::plugins::ScanConfig,
+    plugins: &vidcut_plugins::ScanConfig,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Ran> {
     vidcut_media::init();
@@ -2000,7 +2000,7 @@ fn encode(
     control: &RenderControl,
     mut kept: Option<Kept>,
     started: Instant,
-    plugins: &crate::plugins::ScanConfig,
+    plugins: &vidcut_plugins::ScanConfig,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Outcome> {
     let Target {
