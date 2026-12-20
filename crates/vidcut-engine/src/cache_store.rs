@@ -1,16 +1,16 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use vidcut_ai::speech_api::ReplyCache;
 use vidcut_draw::light::LightCache;
-use vidcut_plan::render_cache::{Key, ListedMeta, MetaStore};
+use vidcut_media::hw::DecoderTestStore;
+use vidcut_plan::render_cache::{Key, ListedMeta, MetaStore, is_cache_video};
 use vidcut_play::plugins::CatalogStore;
-use vidcut_play::render_cache::VideoMetaStore;
+use vidcut_play::render_cache::{RenderTarget, VideoMetaStore};
 use vidcut_project::masks::MaskCache;
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::render_cache::MadeRecord;
 use vidcut_storage::cache;
 use vidcut_storage::cache_db::CacheDb;
-use vidcut_storage::disk_cache;
 
 struct DbPluginStore;
 
@@ -75,25 +75,50 @@ impl MetaStore for DbRenderMeta {
     }
 
     fn touch_video(&self, file: &Path) {
-        disk_cache::used(file);
+        cache::touch_render_video(file);
+    }
+
+    fn scan_videos(&self, dir: &Path) -> Vec<(PathBuf, String)> {
+        cache::scan_render_videos(dir, &is_cache_video)
+    }
+
+    fn remove_video_file(&self, file: &Path) {
+        cache::remove_render_file(file);
+    }
+
+    fn clear_dir_files(&self, dir: &Path) -> Vec<String> {
+        cache::clear_render_dir_files(dir, &is_cache_video)
+    }
+
+    fn file_bytes(&self, file: &Path) -> Option<u64> {
+        cache::file_bytes(file)
+    }
+}
+
+struct StorageRenderTarget(cache::PreparedVideo);
+
+impl RenderTarget for StorageRenderTarget {
+    fn dest(&self) -> &Path {
+        self.0.dest()
+    }
+
+    fn part(&self) -> &Path {
+        self.0.part()
+    }
+
+    fn commit(self: Box<Self>, keys: &[Key], made: &MadeRecord) -> Result<(), String> {
+        self.0.commit(keys, made)
     }
 }
 
 impl VideoMetaStore for DbRenderMeta {
-    fn put_video(&self, name: &str, keys: &[Key], made: &MadeRecord) -> std::io::Result<()> {
-        CacheDb::render_cache_put_video(name, keys, made).map_err(std::io::Error::other)
-    }
-
-    fn remove_video(&self, name: &str) {
-        MetaStore::remove_video(self, name);
+    fn prepare_video(&self, dir: &Path, file_name: &str) -> Result<Box<dyn RenderTarget>, String> {
+        cache::prepare_render_video(dir, file_name)
+            .map(|t| Box::new(StorageRenderTarget(t)) as Box<dyn RenderTarget>)
     }
 
     fn get_made(&self, name: &str) -> Option<MadeRecord> {
         CacheDb::render_cache_made(name)
-    }
-
-    fn added(&self, dest: &Path) -> bool {
-        disk_cache::added(dest)
     }
 }
 
@@ -125,11 +150,28 @@ impl MaskCache for DiskMaskCache {
     }
 }
 
+pub(crate) struct DiskDecoderTests;
+
+impl DecoderTestStore for DiskDecoderTests {
+    fn ensure(
+        &self,
+        file_name: &str,
+        make: &mut dyn FnMut(&Path) -> vidcut_media::error::Result<()>,
+    ) -> vidcut_media::error::Result<PathBuf> {
+        cache::ensure_decoder_test(file_name, make)
+    }
+
+    fn added(&self, path: &Path) {
+        cache::decoder_test_added(path);
+    }
+}
+
 static PLUGIN_STORE: DbPluginStore = DbPluginStore;
 static REPLY_CACHE: DbReplyCache = DbReplyCache;
 static RENDER_META: DbRenderMeta = DbRenderMeta;
 static LIGHT_CACHE: DiskLightCache = DiskLightCache;
 static MASK_CACHE: DiskMaskCache = DiskMaskCache;
+pub(crate) static DECODER_TESTS: DiskDecoderTests = DiskDecoderTests;
 
 pub(crate) fn ready() {
     vidcut_play::plugins::set_store(&PLUGIN_STORE);

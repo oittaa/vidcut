@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -840,26 +840,6 @@ pub struct PlaybackFiles {
     pub render_cache: PathBuf,
 }
 
-const PROXIES_FOLDER: &str = "proxies";
-const RENDER_CACHE_FOLDER: &str = "render-cache";
-
-impl PlaybackFiles {
-    pub fn proxies_in(&self, project_dir: &Path) -> PathBuf {
-        project_dir.join(&self.folder).join(PROXIES_FOLDER)
-    }
-
-    pub fn stills_in(&self, project_dir: &Path) -> PathBuf {
-        project_dir.join(&self.folder).join("stills")
-    }
-
-    pub fn render_cache_in(&self, project_dir: &Path) -> PathBuf {
-        match self.render_cache.as_os_str().is_empty() {
-            true => project_dir.join(&self.folder).join(RENDER_CACHE_FOLDER),
-            false => project_dir.join(&self.render_cache),
-        }
-    }
-}
-
 impl Default for Proxies {
     fn default() -> Self {
         Self {
@@ -1609,27 +1589,6 @@ mod tests {
             let e = pairs(bad).unwrap_err();
             assert_eq!(e.code, vidcut_base::ErrorCode::Usage, "{bad:?}: {e:?}");
         }
-    }
-
-    #[test]
-    fn a_relative_proxy_folder_is_in_the_project_folder() {
-        let files = PlaybackFiles::default();
-        assert_eq!(
-            files.proxies_in(Path::new("/films/talk")),
-            PathBuf::from("/films/talk/proxies")
-        );
-    }
-
-    #[test]
-    fn an_absolute_proxy_folder_is_shared() {
-        let files = PlaybackFiles {
-            folder: PathBuf::from("/local/vidcut"),
-            ..PlaybackFiles::default()
-        };
-        assert_eq!(
-            files.proxies_in(Path::new("/nas/talk")),
-            PathBuf::from("/local/vidcut/proxies")
-        );
     }
 
     #[test]

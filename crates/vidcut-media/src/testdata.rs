@@ -8,9 +8,3 @@ pub fn root() -> PathBuf {
         .join("Downloads")
         .join("vidcut-tmp")
 }
-
-pub(crate) fn fixtures_dir() -> std::io::Result<PathBuf> {
-    let dir = root().join("fixtures");
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
-}

@@ -59,7 +59,7 @@ pub fn models_after(
     let mut write_sidecars = Vec::new();
     let mut remove_transcripts = Vec::new();
     let mut mask_puts = Vec::new();
-    let mut remove_files = Vec::new();
+    let mut remove_proxies = Vec::new();
     let mut save_voices = Vec::new();
     let mut calc = CalcCtx {
         settings,
@@ -73,7 +73,7 @@ pub fn models_after(
         write_sidecars: &mut write_sidecars,
         remove_transcripts: &mut remove_transcripts,
         mask_puts: &mut mask_puts,
-        remove_files: &mut remove_files,
+        remove_proxies: &mut remove_proxies,
         save_voices: &mut save_voices,
         now_ms,
         step: 0,

@@ -910,10 +910,10 @@ impl FakeEnv {
                 ));
                 known.subject_tracks.push((step, *need, res));
             }
-            Need::IsFile { path } => {
-                known
-                    .is_file
-                    .insert(path.clone(), self.proxy_present(&path));
+            Need::ProxyFile { dir, file } => {
+                let path = dir.join(&file);
+                let ok = self.proxy_present(&path);
+                known.proxy_files.insert((dir, file), (path, ok));
             }
             Need::IsDir { path } => {
                 known.is_dir.insert(path.clone(), path.is_dir());
@@ -1043,7 +1043,7 @@ impl FakeEnv {
                         write_sidecars: effects.write_sidecars,
                         remove_transcripts: effects.remove_transcripts,
                         mask_puts: effects.mask_puts,
-                        remove_files: effects.remove_files,
+                        remove_proxies: effects.remove_proxies,
                         save_voices: effects.save_voices,
                     };
                     if !out.commits() {
@@ -1084,7 +1084,7 @@ impl FakeEnv {
         let mut write_sidecars = Vec::new();
         let mut remove_transcripts = Vec::new();
         let mut mask_puts = Vec::new();
-        let mut remove_files = Vec::new();
+        let mut remove_proxies = Vec::new();
         let mut save_voices = Vec::new();
         loop {
             let calc = vidcut_edit::editor::CalcCtx {
@@ -1099,7 +1099,7 @@ impl FakeEnv {
                 write_sidecars: &mut write_sidecars,
                 remove_transcripts: &mut remove_transcripts,
                 mask_puts: &mut mask_puts,
-                remove_files: &mut remove_files,
+                remove_proxies: &mut remove_proxies,
                 save_voices: &mut save_voices,
                 now_ms: 0,
                 step: 0,

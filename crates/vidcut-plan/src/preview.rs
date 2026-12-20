@@ -1,26 +1,24 @@
-use std::path::Path;
+use std::path::PathBuf;
 
 use crate::render::{RenderPlan, VideoPiece};
-use vidcut_project::model::{ColorSpace, Media, MediaId, Project, Upscale};
+use vidcut_project::model::{ColorSpace, Media, MediaId, Project, Proxy, Upscale};
 
 pub fn apply_proxies(
     plan: &mut RenderPlan,
     project: &Project,
-    proxies: &Path,
-    exists: impl Fn(&Path) -> bool,
+    resolve_proxy: impl Fn(&Proxy) -> Option<PathBuf>,
     unfit: impl Fn(&Media, Upscale) -> bool,
 ) {
     if !project.settings.use_proxies {
         return;
     }
-    use_proxies(plan, project, proxies, exists, unfit);
+    use_proxies(plan, project, resolve_proxy, unfit);
 }
 
 pub fn use_proxies(
     plan: &mut RenderPlan,
     project: &Project,
-    proxies: &Path,
-    exists: impl Fn(&Path) -> bool,
+    resolve_proxy: impl Fn(&Proxy) -> Option<PathBuf>,
     unfit: impl Fn(&Media, Upscale) -> bool,
 ) -> Vec<MediaId> {
     let mut used = Vec::new();
@@ -46,8 +44,7 @@ pub fn use_proxies(
         let Some(proxy) = m.fresh_proxy() else {
             continue;
         };
-        let file = proxy.path_in(proxies);
-        if exists(&file) {
+        if let Some(file) = resolve_proxy(proxy) {
             *path = file.into();
             *image = None;
             *color_space = ColorSpace::Tagged;

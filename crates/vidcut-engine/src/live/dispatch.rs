@@ -2931,7 +2931,7 @@ impl Live {
                         write_sidecars: effects.write_sidecars,
                         remove_transcripts: effects.remove_transcripts,
                         mask_puts: effects.mask_puts,
-                        remove_files: effects.remove_files,
+                        remove_proxies: effects.remove_proxies,
                         save_voices: effects.save_voices,
                     };
                     let dry_run = inflight.envelope.dry_run;

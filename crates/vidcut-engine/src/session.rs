@@ -636,19 +636,16 @@ pub(crate) fn run_with(
             project_answer(vidcut_commands::ProjectAnswer::EncodersList(Box::new(ans)))
         }
         Request::Project(ProjectCommand::DecodersList {}) => {
-            let clips = vidcut_storage::disk_cache::Kind::DecoderTests.dir();
-            let decoders = vidcut_media::hw::decoders(&clips, &|p| {
-                vidcut_storage::disk_cache::added(p);
-            })
-            .into_iter()
-            .map(|d| vidcut_commands::DecoderStatusInfo {
-                decoder: d.decoder,
-                kind: d.kind.to_string(),
-                codec: d.codec.to_string(),
-                ok: d.ok,
-                error: d.error,
-            })
-            .collect();
+            let decoders = vidcut_media::hw::decoders(&crate::cache_store::DECODER_TESTS)
+                .into_iter()
+                .map(|d| vidcut_commands::DecoderStatusInfo {
+                    decoder: d.decoder,
+                    kind: d.kind.to_string(),
+                    codec: d.codec.to_string(),
+                    ok: d.ok,
+                    error: d.error,
+                })
+                .collect();
             project_answer(vidcut_commands::ProjectAnswer::DecodersList(
                 vidcut_commands::DecodersListAnswer { decoders },
             ))
@@ -1241,7 +1238,7 @@ fn run_calc(
                             write_sidecars: effects.write_sidecars,
                             remove_transcripts: effects.remove_transcripts,
                             mask_puts: effects.mask_puts,
-                            remove_files: effects.remove_files,
+                            remove_proxies: effects.remove_proxies,
                             save_voices: effects.save_voices,
                         };
                         let expected_pg = known.powergrades.as_ref().and_then(|r| r.as_ref().ok());
@@ -1288,7 +1285,7 @@ fn run_calc(
                                         write_sidecars: effects.write_sidecars,
                                         remove_transcripts: effects.remove_transcripts,
                                         mask_puts: effects.mask_puts,
-                                        remove_files: effects.remove_files,
+                                        remove_proxies: effects.remove_proxies,
                                         save_voices: effects.save_voices,
                                     };
                                     if !again.commits() {

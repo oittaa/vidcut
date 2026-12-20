@@ -37,7 +37,7 @@ struct Folder {
 }
 
 fn folder(files: &PlaybackFiles, project: &Path) -> PathBuf {
-    files.render_cache_in(project.parent().unwrap_or(Path::new("")))
+    vidcut_storage::cache::render_cache_dir(files, project.parent())
 }
 
 fn canonical(project: &Path) -> PathBuf {
@@ -74,17 +74,7 @@ fn folders(projects: &[PathBuf]) -> Result<Vec<Folder>> {
 }
 
 fn measure(dir: &Path) -> (usize, u64) {
-    let (mut files, mut bytes) = (0, 0);
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = e.path();
-        if let Some(m) = e.metadata().ok().filter(|m| m.is_file())
-            && is_cache_file(&path)
-        {
-            files += usize::from(is_cache_video(&path));
-            bytes += m.len();
-        }
-    }
-    (files, bytes)
+    vidcut_storage::cache::measure_render_dir(dir, &is_cache_file, &is_cache_video)
 }
 
 pub(crate) fn videos(dir: &Path) -> usize {
@@ -93,21 +83,7 @@ pub(crate) fn videos(dir: &Path) -> usize {
 
 pub(crate) fn empty(dir: &Path) -> usize {
     crate::cache_store::ready();
-    let mut n = 0;
-    let mut names = Vec::new();
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = e.path();
-        if path.is_file()
-            && is_cache_file(&path)
-            && std::fs::remove_file(&path).is_ok()
-            && is_cache_video(&path)
-        {
-            n += 1;
-            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
-                names.push(name.to_string());
-            }
-        }
-    }
+    let (n, names) = vidcut_storage::cache::empty_render_dir(dir, &is_cache_file, &is_cache_video);
     if let Err(e) = vidcut_storage::cache_db::CacheDb::render_cache_clear_dir(dir, &names) {
         vidcut_log::warn!("clearing render cache metadata for {}: {e}", dir.display());
     }

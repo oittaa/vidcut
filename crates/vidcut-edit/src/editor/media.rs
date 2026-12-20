@@ -547,7 +547,7 @@ pub(super) fn replace_file(
             (proxy.source_size, proxy.source_mtime_ns) = (probed.size, probed.mtime_ns);
             p.media.get_mut(id).expect("found above").proxy = Some(proxy);
         }
-        Some(old) if !dry_run => calc.remove_file(&old.path_in(&settings.proxy_dir)),
+        Some(old) if !dry_run => calc.remove_proxy(&settings.proxy_dir, &old.file),
         _ => {}
     }
     if p.media(id).map(|m| p.media_frames(m)) != Some(frames) {
@@ -1031,7 +1031,7 @@ pub(super) fn proxy_generate(
             }
             let fresh = m.fresh_proxy();
             let lost = match fresh {
-                Some(x) => !calc.is_file(&x.path_in(dir))?,
+                Some(x) => !calc.proxy_file(dir, &x.file)?.1,
                 None => false,
             };
             if fresh.is_none() || lost {
@@ -1045,7 +1045,7 @@ pub(super) fn proxy_generate(
         let item = p.media(id).expect("checked").clone();
         let like = if auto {
             match item.fresh_proxy() {
-                Some(x) if !calc.is_file(&x.path_in(dir))? => Some(x.clone()),
+                Some(x) if !calc.proxy_file(dir, &x.file)?.1 => Some(x.clone()),
                 _ => None,
             }
         } else {
@@ -1075,7 +1075,7 @@ pub(super) fn proxy_generate(
             && old.file != entry.file
             && !dry_run
         {
-            calc.remove_file(&old.path_in(dir));
+            calc.remove_proxy(dir, &old.file);
         }
         m.proxy = Some(entry);
         proxies.push(GeneratedProxyInfo {
@@ -1126,7 +1126,7 @@ pub(super) fn proxy_remove(
             continue;
         };
         if !dry_run {
-            calc.remove_file(&old.path_in(dir));
+            calc.remove_proxy(dir, &old.file);
         }
         cleared.push(id);
     }

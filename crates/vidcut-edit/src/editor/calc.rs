@@ -413,8 +413,9 @@ pub enum Need {
         project: Box<Project>,
         need: Box<TrackNeed>,
     },
-    IsFile {
-        path: PathBuf,
+    ProxyFile {
+        dir: PathBuf,
+        file: String,
     },
     IsDir {
         path: PathBuf,
@@ -943,7 +944,7 @@ pub struct KnownValues {
     pub window_flows: Vec<KnownWindowFlow>,
     pub subject_masks: Vec<KnownSubjectMasks>,
     pub subject_tracks: Vec<KnownSubjectTracks>,
-    pub is_file: HashMap<PathBuf, bool>,
+    pub proxy_files: HashMap<(PathBuf, String), (PathBuf, bool)>,
     pub is_dir: HashMap<PathBuf, bool>,
     pub powergrades: Option<Result<PowerGrades>>,
     pub generated_proxies: Vec<KnownGeneratedProxy>,
@@ -1040,7 +1041,7 @@ pub struct EditEffects {
     pub write_sidecars: Vec<WriteStillSidecar>,
     pub remove_transcripts: Vec<RemoveTranscript>,
     pub mask_puts: Vec<(String, Arc<[f32]>)>,
-    pub remove_files: Vec<PathBuf>,
+    pub remove_proxies: Vec<(PathBuf, String)>,
     pub save_voices: Vec<SaveVoiceEffect>,
 }
 
@@ -1054,7 +1055,7 @@ impl EditEffects {
             || !self.write_sidecars.is_empty()
             || !self.remove_transcripts.is_empty()
             || !self.mask_puts.is_empty()
-            || !self.remove_files.is_empty()
+            || !self.remove_proxies.is_empty()
             || !self.save_voices.is_empty()
     }
 }
@@ -1116,7 +1117,7 @@ pub struct CalcCtx<'a> {
     pub write_sidecars: &'a mut Vec<WriteStillSidecar>,
     pub remove_transcripts: &'a mut Vec<RemoveTranscript>,
     pub mask_puts: &'a mut Vec<(String, Arc<[f32]>)>,
-    pub remove_files: &'a mut Vec<PathBuf>,
+    pub remove_proxies: &'a mut Vec<(PathBuf, String)>,
     pub save_voices: &'a mut Vec<SaveVoiceEffect>,
     pub now_ms: u64,
     pub step: usize,
@@ -2144,12 +2145,14 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn is_file(&self, path: &Path) -> Ask<bool> {
-        if let Some(&ok) = self.known.is_file.get(path) {
-            return Ok(ok);
+    pub fn proxy_file(&self, dir: &Path, file: &str) -> Ask<(PathBuf, bool)> {
+        let key = (dir.to_path_buf(), file.to_string());
+        if let Some(found) = self.known.proxy_files.get(&key) {
+            return Ok(found.clone());
         }
-        Err(Missing::Need(Box::new(Need::IsFile {
-            path: path.to_path_buf(),
+        Err(Missing::Need(Box::new(Need::ProxyFile {
+            dir: key.0,
+            file: key.1,
         })))
     }
 
@@ -2202,7 +2205,8 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn remove_file(&mut self, path: &Path) {
-        self.remove_files.push(path.to_path_buf());
+    pub fn remove_proxy(&mut self, dir: &Path, file: &str) {
+        self.remove_proxies
+            .push((dir.to_path_buf(), file.to_string()));
     }
 }

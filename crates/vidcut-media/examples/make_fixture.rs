@@ -58,7 +58,19 @@ fn main() {
         spec = spec.interlaced(false);
     }
     let started = std::time::Instant::now();
-    let path = fixture::ensure(&spec).expect("generating fixture");
+    let dir = vidcut_media::testdata::root().join("fixtures");
+    std::fs::create_dir_all(&dir).expect("creating fixture folder");
+    let path = dir.join(spec.file_name());
+    if !path.exists() {
+        let (tmp, file) = vidcut_system::temp::file(&path).expect("creating temp fixture");
+        drop(file);
+        fixture::generate(&spec, tmp.path()).expect("generating fixture");
+        match tmp.keep(&path) {
+            Ok(()) => {}
+            Err(_) if path.exists() => {}
+            Err(e) => panic!("saving fixture: {e}"),
+        }
+    }
     eprintln!("ready in {:.1} s", started.elapsed().as_secs_f64());
     println!("{}", path.display());
 }
