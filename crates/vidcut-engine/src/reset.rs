@@ -40,8 +40,6 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
     let cache_db = vidcut_storage::cache_db::path_in(&dirs.cache);
     if keep_downloads {
         keep.push(vidcut_system::dirs::models());
-        keep.push(cache_db.clone());
-        skip.push(cache_db.clone());
     }
     if let Ok(p) = crate::preferences::load() {
         let f = p.playback_files;
@@ -51,7 +49,13 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
                 .filter(|d| d.is_absolute()),
         );
     }
-    let (dirs, keep) = resolved(dirs, keep);
+    let (dirs, mut keep) = resolved(dirs, keep);
+    let keep_cache_db =
+        vidcut_storage::cache_db::CacheDb::has_kept_rows(&dirs.cache, keep_downloads, &keep);
+    if keep_cache_db {
+        keep.push(cache_db.clone());
+        skip.push(cache_db.clone());
+    }
     let (_, skip) = resolved(
         Dirs {
             config: dirs.config.clone(),
@@ -69,8 +73,8 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
     } else {
         (Vec::new(), None)
     };
-    let cache_db_rows = if keep_downloads {
-        vidcut_storage::cache_db::CacheDb::reset_report(&dirs.cache)?
+    let cache_db_rows = if keep_cache_db {
+        vidcut_storage::cache_db::CacheDb::reset_report(&dirs.cache, keep_downloads, &keep)?
     } else {
         Vec::new()
     };
@@ -79,8 +83,8 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
         for path in &removed {
             remove(path)?;
         }
-        if keep_downloads {
-            vidcut_storage::cache_db::CacheDb::reset_keep_downloads(&dirs.cache)?;
+        if keep_cache_db {
+            vidcut_storage::cache_db::CacheDb::reset_keep(&dirs.cache, keep_downloads, &keep)?;
         }
         if !saved && app_db_err.is_none() {
             app_db_err = vidcut_storage::app_db::AppDb::reset_keep_user_data(&dirs.config).err();
