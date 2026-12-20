@@ -452,7 +452,7 @@ fn boxed(selected: &[MediaId], inside: Vec<MediaId>, toggle: bool) -> Vec<MediaI
 }
 
 fn strip_kept() -> bool {
-    vidcut_bridge::ask().pool_options().metadata
+    crate::bridge::ask().pool_options().metadata
 }
 
 fn header_sort(column: usize, sort: PoolSort, descending: bool) -> Option<(PoolSort, bool)> {
@@ -3368,7 +3368,7 @@ impl crate::pool::PoolUi {
 
     pub(crate) fn show_metadata_strip(&mut self, on: bool) {
         self.metadata_strip = on;
-        vidcut_bridge::ask()
+        crate::bridge::ask()
             .save_pool_options(&vidcut_settings::window::PoolOptions { metadata: on });
     }
 

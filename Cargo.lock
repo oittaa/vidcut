@@ -5697,6 +5697,7 @@ dependencies = [
  "vidcut-commands",
  "vidcut-edit",
  "vidcut-interop",
+ "vidcut-log",
  "vidcut-plan",
  "vidcut-project",
  "vidcut-settings",

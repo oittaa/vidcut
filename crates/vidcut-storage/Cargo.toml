@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 vidcut-base.workspace = true
+vidcut-log.workspace = true
 vidcut-system.workspace = true
 vidcut-project.workspace = true
 vidcut-settings.workspace = true

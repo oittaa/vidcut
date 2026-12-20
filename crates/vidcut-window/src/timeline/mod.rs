@@ -534,9 +534,9 @@ fn shown_flags(options: &Options) -> u16 {
 }
 
 pub(crate) fn load_options() -> Options {
-    vidcut_bridge::ask().window_state().timeline
+    crate::bridge::ask().window_state().timeline
 }
 
 pub(super) fn save_options(options: &Options) {
-    vidcut_bridge::ask().save_timeline_options(options);
+    crate::bridge::ask().save_timeline_options(options);
 }

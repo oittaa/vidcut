@@ -3224,9 +3224,11 @@ pub(crate) fn commit_effects(
         vidcut_storage::app_db::AppDb::apply_powergrades_if_matches(delta, expected_pg, dry_run)?;
     }
     if !dry_run && let Err(e) = apply_file_effects(env, file_effects) {
-        if let Some(delta) = pg {
-            let _ =
-                vidcut_storage::app_db::AppDb::apply_powergrades_deltas(&[(delta.clone(), false)]);
+        if let Some(delta) = pg
+            && let Err(re) =
+                vidcut_storage::app_db::AppDb::apply_powergrades_deltas(&[(delta.clone(), false)])
+        {
+            vidcut_log::warn!("rolling back PowerGrades delta: {re}");
         }
         return Err(e);
     }
