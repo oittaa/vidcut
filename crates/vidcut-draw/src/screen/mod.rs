@@ -228,7 +228,11 @@ impl Screen {
     }
 
     pub fn set_gpu_decoding(&mut self, enabled: bool) {
-        self.software_decode = !enabled;
+        let software = !enabled;
+        if self.software_decode != software {
+            self.software_decode = software;
+            self.drawn = None;
+        }
     }
 
     pub fn set_resize_filter(&mut self, filter: vidcut_project::model::ResizeFilter) {
