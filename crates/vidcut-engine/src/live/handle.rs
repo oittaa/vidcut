@@ -1,6 +1,5 @@
 use crate::env::AvEnv;
 use crate::ipc::Instance;
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -15,12 +14,9 @@ use vidcut_system::threads::Work;
 
 use super::drops;
 use super::helpers::*;
-use super::jobs;
-use super::missing;
 use super::owners;
 use super::player::Player;
 use super::render_cache;
-use super::workers::Workers;
 use super::*;
 
 #[derive(Clone)]
@@ -180,6 +176,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let mut live = Live {
         messages: owners::messages::MessagesOwner::new(),
         settings,
+        jobs: owners::jobs::JobsOwner::new(),
+        media_facts: owners::media_facts::MediaFactsOwner::new(tx.clone()),
         tx: tx.clone(),
         rx,
         published_ready: (false, false),
@@ -223,30 +221,12 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         pool: PoolView::default(),
         clipboard: Default::default(),
         copies: 0,
-        thumbs: Arc::new(HashSet::new()),
-        missing: Arc::new(HashSet::new()),
-        transcribed: Arc::new(HashSet::new()),
-        lost_proxies: Arc::new(HashMap::new()),
-        proxy_dir: Arc::from(Path::new("")),
-        still_dir: Arc::from(Path::new("")),
         powergrades,
         powergrades_dir,
         powergrades_stamp,
         registers_dir,
-        missing_watch: missing::MissingWatch::start(tx.clone()),
-        thumbs_wanted: HashMap::new(),
-        waveforms: Arc::new(HashMap::new()),
-        waveforms_wanted: HashMap::new(),
-        workers: Workers::new(2),
-        jobs: Arc::new(Vec::new()),
-        job_controls: HashMap::new(),
-        turns: jobs::Turns::default(),
         render: render_cache::Background::new(tx.clone(), &prefs),
         drops: drops::Drops::default(),
-        gates: HashMap::new(),
-        job_replies: HashMap::new(),
-        next_job: 1,
-        hearing: 0,
         audio_scrubbing: true,
         playback_post_roll: false,
         looping: false,
@@ -257,9 +237,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         edit_only_rev: 0,
         source_controls: vidcut_commands::SourceControls::default(),
         source_controls_rev: 0,
-        masks_making: false,
-        after_tracks: Vec::new(),
-        masks_failed: Lru::new(),
         registers,
         playing: false,
         waits: Vec::new(),
@@ -273,9 +250,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         preview_wanted: None,
         previews: None,
         past: Default::default(),
-        duck_measuring: HashSet::new(),
-        duck_failed: HashSet::new(),
-        duck_kept: Default::default(),
         coloring: None,
         uncolored: None,
         playheads: vidcut_base::lru::Lru::new(),

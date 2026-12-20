@@ -1,7 +1,6 @@
 use crate::env::AvEnv;
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Response, ViewerMode};
 use vidcut_plan::render;
@@ -73,16 +72,7 @@ impl Live {
         self.title_preview = None;
         self.heard = None;
         self.source_cache = None;
-        self.thumbs = Arc::new(HashSet::new());
-        self.thumbs_wanted.clear();
-        self.waveforms = Arc::new(HashMap::new());
-        self.waveforms_wanted.clear();
-        (self
-            .duck_kept
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner))
-        .clear();
-        self.duck_failed.clear();
+        self.media_facts.reset_for_project();
         self.remember_recent(path);
         self.register();
         self.refresh_registers();
@@ -102,7 +92,7 @@ impl Live {
         let sheet_id = &self.sheet();
         let Some(open) = &self.project else {
             self.project_snap = None;
-            self.missing_watch.watch(Vec::new(), Vec::new());
+            self.media_facts.clear_watch();
             self.playheads.clear();
             self.open_timeline = None;
             return;
@@ -110,7 +100,8 @@ impl Live {
         let env = AvEnv::for_project(open.store.path());
         let home = open.store.path().parent();
         let folder = cache::proxies_dir(self.render.files(), home);
-        self.still_dir = Arc::from(cache::stills_dir(self.render.files(), home));
+        self.media_facts
+            .set_still_dir(cache::stills_dir(self.render.files(), home));
         self.powergrades_dir = Arc::from(env.powergrades_dir());
         let stamp = vidcut_storage::app_db::AppDb::powergrades_rev();
         let mut pg_err = None;
@@ -137,16 +128,15 @@ impl Live {
             _ => crate::present_fonts(p).into(),
         };
         let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
-        let proxy_dir_changed = *self.proxy_dir != *folder;
+        let proxy_dir_changed = self.media_facts.set_proxy_dir(folder.clone());
         if !same_media || proxy_dir_changed {
             let proxy =
                 |m: &Media| Some((m.id, cache::proxy_file_path(&folder, m.proxy.as_ref()?)));
-            self.missing_watch.watch(
+            self.media_facts.watch_files(
                 p.pool_media().map(|m| (m.id, m.path.clone())).collect(),
                 p.pool_media().filter_map(proxy).collect(),
             );
         }
-        self.proxy_dir = Arc::from(folder);
         let mut fresh = p.clone();
         vidcut_edit::editor::masks_refreshed(&mut fresh, sheet_id);
         let project = Arc::new(fresh);
@@ -381,36 +371,13 @@ impl Live {
     pub(super) fn refresh_transcribed(&mut self, job_ended: bool) {
         let Some(open) = &self.project else { return };
         let now = crate::env::transcribed(open.project().media.iter());
-        if job_ended || *self.transcribed != now {
-            self.transcribed = Arc::new(now);
+        if self.media_facts.set_transcribed(now, job_ended) {
             self.dirty = true;
         }
     }
 
     pub(super) fn forget_removed(&mut self, media: &[vidcut_project::model::Media]) {
-        let ids: HashSet<MediaId> = media.iter().map(|m| m.id).collect();
-        let stays = |id: &MediaId| ids.contains(id);
-        if !self.thumbs.iter().all(stays) {
-            Arc::make_mut(&mut self.thumbs).retain(stays);
-        }
-        self.thumbs_wanted.retain(|id, _| stays(id));
-        if !self.waveforms.keys().all(stays) {
-            Arc::make_mut(&mut self.waveforms).retain(|id, _| stays(id));
-        }
-        self.waveforms_wanted.retain(|id, _| stays(id));
-        self.duck_failed.retain(|u| stays(&u.media));
-        let mut duck_kept = (self.duck_kept.lock()).unwrap_or_else(PoisonError::into_inner);
-        if !duck_kept.is_empty() {
-            let origins: HashSet<_> = media.iter().map(fingerprint::media_origin).collect();
-            let stale: Vec<_> = duck_kept
-                .iter()
-                .filter(|((_, origin), _)| !origins.contains(origin))
-                .map(|(k, _)| k.clone())
-                .collect();
-            for k in stale {
-                duck_kept.remove(&k);
-            }
-        }
+        self.media_facts.forget_removed(media);
     }
 
     pub(super) fn check_media(&mut self) {
@@ -426,17 +393,10 @@ impl Live {
             let lut_stamp = lut.as_deref().map(vidcut_media::files::lut_stamp);
             let look = vidcut_project::fingerprint::picture_look(&m, lut_stamp.as_deref());
             let pictures = format!("{version}|{look}");
-            if self.settings.thumbs_on()
-                && m.info.video.is_some()
-                && self.thumbs_wanted.get(&m.id) != Some(&pictures)
-            {
-                self.thumbs_wanted.insert(m.id, pictures.clone());
-                if self.thumbs.contains(&m.id) {
-                    Arc::make_mut(&mut self.thumbs).remove(&m.id);
-                }
+            if self.settings.thumbs_on() && m.info.video.is_some() {
                 let (tx, id, media) = (self.tx.clone(), m.id, m.clone());
-                let wanted = pictures;
-                self.workers.run(move || {
+                let wanted = pictures.clone();
+                self.media_facts.request_thumbs(m.id, pictures, move || {
                     let _ = tx.send(Msg::Thumbs {
                         media: id,
                         wanted,
@@ -445,19 +405,13 @@ impl Live {
                 });
             }
             let sound = format!("{version}|{channels}ch");
-            if !m.info.audio.is_empty() && self.waveforms_wanted.get(&m.id) != Some(&sound) {
-                self.waveforms_wanted.insert(m.id, sound.clone());
-                if self.waveforms.contains_key(&m.id) {
-                    let mut map = (*self.waveforms).clone();
-                    map.remove(&m.id);
-                    self.waveforms = Arc::new(map);
-                }
+            if !m.info.audio.is_empty() {
                 let (tx, id, path) = (self.tx.clone(), m.id, m.path.clone());
                 let streams = m.info.audio.len();
-                let wanted = sound;
+                let wanted = sound.clone();
                 let origin = fingerprint::media_origin(&m);
                 let key = format!("peaks-{channels}ch");
-                self.workers.run(move || {
+                self.media_facts.request_waveform(m.id, sound, move || {
                     let cached = cache::waveforms::read(&origin, &key).and_then(|b| {
                         vidcut_project::waveform::Waveform::from_bytes(origin.check(&b)?)
                     });
@@ -620,7 +574,7 @@ impl Live {
             return false;
         };
         plan.fonts = crate::present_fonts(q);
-        let missing = timeline::hear(&mut plan, q, &self.duck_kept);
+        let missing = timeline::hear(&mut plan, q, &self.media_facts.duck_kept());
         let mut plan = self.preview_plan(plan);
         if a.skips.is_none() {
             plan.video = vec![render::VideoPiece::black(plan.frames)];
@@ -635,21 +589,28 @@ impl Live {
             return;
         }
         vidcut_edit::editor::masks_refreshed(p, sheet_id);
-        if self.masks_making {
+        if self.media_facts.masks_making() {
             return;
         }
         let (clicks, tracks) = vidcut_edit::editor::mask_remakes(p, sheet_id, false);
-        let failed = &self.masks_failed;
         let clicks: Vec<_> = (clicks.into_iter())
-            .filter(|n| !n.subjects.iter().any(|(v, _)| failed.contains(v)))
+            .filter(|n| {
+                !n.subjects
+                    .iter()
+                    .any(|(v, _)| self.media_facts.mask_failed(v))
+            })
             .collect();
         let tracks: Vec<_> = (tracks.into_iter())
-            .filter(|n| !n.names.iter().any(|(_, _, v)| failed.contains(v)))
+            .filter(|n| {
+                !n.names
+                    .iter()
+                    .any(|(_, _, v)| self.media_facts.mask_failed(v))
+            })
             .collect();
         if clicks.is_empty() && tracks.is_empty() {
             return;
         }
-        self.masks_making = true;
+        self.media_facts.set_masks_making(true);
         let tx = self.tx.clone();
         let project = p.clone();
         let _ = vidcut_system::threads::spawn("vidcut-masks", Work::Job, move || {
@@ -675,11 +636,7 @@ impl Live {
     pub(super) fn measure_ducking(&mut self, missing: Vec<Unmeasured>) {
         let Some(open) = &self.project else { return };
         let p = open.project();
-        let missing: Vec<Unmeasured> = missing
-            .into_iter()
-            .filter(|m| !self.duck_measuring.contains(m) && !self.duck_failed.contains(m))
-            .filter(|m| !self.missing.contains(&m.media))
-            .collect();
+        let missing = self.media_facts.unmeasured_duck(missing);
         let wanted: Vec<_> = missing
             .iter()
             .filter_map(|u| Some((u.clone(), p.media(u.media)?.clone())))
@@ -687,7 +644,7 @@ impl Live {
         if wanted.is_empty() {
             return;
         }
-        self.duck_measuring.extend(missing.iter().cloned());
+        self.media_facts.mark_duck_measuring(&missing);
         let tx = self.tx.clone();
         let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Job, move || {
             let mut failed = None;
@@ -714,7 +671,9 @@ impl Live {
     pub(super) fn preview_plan(&self, plan: RenderPlan) -> RenderPlan {
         let plan = shown(plan, self.settings.show_upscale());
         match &self.project {
-            Some(open) => timeline::proxied(plan, open.project(), &self.proxy_dir),
+            Some(open) => {
+                timeline::proxied(plan, open.project(), self.media_facts.proxy_dir_path())
+            }
             None => plan,
         }
     }
@@ -810,7 +769,7 @@ impl Live {
             true => (self.settings.post_roll_secs() * p.fps().as_f64()).round() as i64,
             false => 0,
         };
-        let (ducks, tx) = (self.duck_kept.clone(), self.tx.clone());
+        let (ducks, tx) = (self.media_facts.duck_kept(), self.tx.clone());
         let heard = Arc::new(timeline::Heard::of(sheet_id, p, roll.max(0) + 1, ducks, tx));
         self.heard = Some(heard.clone());
         Some(heard)
@@ -856,7 +815,7 @@ impl Live {
                 });
             }
             if p.end(sheet_id) != heard.end {
-                let (ducks, tx) = (self.duck_kept.clone(), self.tx.clone());
+                let (ducks, tx) = (self.media_facts.duck_kept(), self.tx.clone());
                 let longer = timeline::Heard::of(sheet_id, p.clone(), heard.tail, ducks, tx);
                 heard = Arc::new(longer);
             }
@@ -878,7 +837,7 @@ impl Live {
             scrolled,
             upscale: self.settings.show_upscale(),
             cache: self.render.kept(&p),
-            proxies: self.proxy_dir.clone(),
+            proxies: self.media_facts.proxy_dir(),
             heard,
             head: head.clone(),
             project: p,

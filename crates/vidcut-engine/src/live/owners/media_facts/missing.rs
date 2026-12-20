@@ -4,7 +4,7 @@ use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::Msg;
+use crate::live::Msg;
 
 const EVERY: Duration = Duration::from_secs(3);
 
