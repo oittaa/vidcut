@@ -3286,7 +3286,7 @@ fn speech_of(j: &JobInfo) -> Option<SpeechNote> {
 fn speakers_name(by: &str) -> &str {
     match by {
         "moss" => "MOSS",
-        "sortformer" => "Sortformer",
+        "nemotron" => "Nemotron 3",
         "xai" => "xAI",
         "google" => "Google",
         by => by,

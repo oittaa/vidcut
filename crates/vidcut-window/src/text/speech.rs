@@ -187,7 +187,7 @@ fn speakers_of(s: &Settings) -> Option<&'static File> {
 fn speaker_title(f: &File) -> &'static str {
     match f == &MOSS_GGUF {
         true => "MOSS",
-        false => "Sortformer",
+        false => "Nemotron 3",
     }
 }
 
@@ -204,7 +204,7 @@ fn service_rows(ui: &mut egui::Ui, s: &mut Settings, transcribing: bool) {
             dialog::switch(ui, |ui| {
                 ui.selectable_value(&mut s.speaker_model, SpeakerModel::Auto, automatic);
                 ui.selectable_value(&mut s.speaker_model, SpeakerModel::Moss, "MOSS");
-                ui.selectable_value(&mut s.speaker_model, SpeakerModel::Sortformer, "Sortformer");
+                ui.selectable_value(&mut s.speaker_model, SpeakerModel::Nemotron, "Nemotron 3");
             });
         });
     }
@@ -344,8 +344,8 @@ fn speakers_row(ui: &mut egui::Ui, s: &mut Settings) {
         _ => match speakers_of(s) {
             Some(f) if f == &MOSS_GGUF => "by MOSS · many per file".to_string(),
             Some(_) => format!(
-                "by Sortformer{}",
-                up_to(SpeakerModel::Sortformer.max_speakers(), " per file")
+                "by Nemotron 3{}",
+                up_to(SpeakerModel::Nemotron.max_speakers(), " per file")
             ),
             None => String::new(),
         },

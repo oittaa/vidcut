@@ -135,16 +135,16 @@
 - **D73. Speakers** (§8.13; pp. 997–1001).
   - The manual's Speaker Detection numbers speakers, and remembers their voices across the clips of a project.
   - vidcut numbers speakers for each run, then matches them by voice signature across clips and projects. It uses one of these speaker models:
-    - On this computer: MOSS-Transcribe-Diarize for English and Chinese, else NVIDIA's Sortformer.
+    - On this computer: MOSS-Transcribe-Diarize for English and Chinese, else NVIDIA's Nemotron 3.
     - xAI's diarization, over every file of one request.
     - Gemini's diarization, over its one request.
   - MOSS-Transcribe-Diarize can tell more than 4 people apart.
-  - Sortformer works for each file, with up to 4 speakers. More speakers share these 4.
-  - The answer warns when Sortformer tells 4 speakers apart.
+  - Nemotron 3 works for each file, with up to 8 speakers. More speakers share these 8.
+  - The answer warns when Nemotron 3 tells 8 speakers apart.
   - The Speakers checkbox names the model selected, when it is known before the run.
-  - With the language on Auto, MOSS is used when the speech model reports English or Chinese. Else Sortformer is used.
+  - With the language on Auto, MOSS is used when the speech model reports English or Chinese. Else Nemotron 3 is used.
   - If MOSS is not downloaded, `download` downloads it. Without `download`, the run stops and says so.
-  - If MOSS fails, the run stops with its error. The error points to Sortformer under Speakers By.
+  - If MOSS fails, the run stops with its error. The error points to Nemotron 3 under Speakers By.
   - Create Subtitles from Audio over In–Out hears only that part (deviation X7).
   - Speakers By, under Advanced (`speaker_model`), selects one of the two models on this computer instead.
   - Its Automatic also names that model.

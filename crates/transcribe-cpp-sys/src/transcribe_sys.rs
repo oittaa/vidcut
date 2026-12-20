@@ -1,4 +1,4 @@
-pub const PUBLIC_HEADER_HASH: &str = "d550d6960224e260";
+pub const PUBLIC_HEADER_HASH: &str = "bbf5386cbd965136";
 
 pub const TRANSCRIBE_BACKEND_MASK_CPU: u32 = 1;
 pub const TRANSCRIBE_BACKEND_MASK_METAL: u32 = 2;
@@ -8,6 +8,7 @@ pub const TRANSCRIBE_BACKEND_MASK_ROCM: u32 = 16;
 pub const TRANSCRIBE_BACKEND_MASK_OTHER: u32 = 2147483648;
 pub const TRANSCRIBE_BACKEND_MASK_ALL: u32 = 4294967295;
 pub const TRANSCRIBE_EXT_KIND_MOONSHINE_STREAMING_STREAM: u32 = 1414746957;
+pub const TRANSCRIBE_EXT_KIND_NEMOTRON3_DIAR_DIARIZE: u32 = 1145320270;
 pub const TRANSCRIBE_EXT_KIND_PARAKEET_STREAM: u32 = 1414744912;
 pub const TRANSCRIBE_EXT_KIND_PARAKEET_BUFFERED_STREAM: u32 = 1396853584;
 pub const TRANSCRIBE_EXT_KIND_SORTFORMER_DIARIZE: u32 = 1380206163;
@@ -95,6 +96,7 @@ impl transcribe_abi_struct {
     pub const TRANSCRIBE_ABI_TURN_SESSION_PARAMS: transcribe_abi_struct = transcribe_abi_struct(30);
     pub const TRANSCRIBE_ABI_TURN_PARAMS: transcribe_abi_struct = transcribe_abi_struct(31);
     pub const TRANSCRIBE_ABI_TURN_RESULT: transcribe_abi_struct = transcribe_abi_struct(32);
+    pub const TRANSCRIBE_ABI_DIARIZE_RESULT: transcribe_abi_struct = transcribe_abi_struct(33);
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -188,6 +190,17 @@ impl transcribe_diarize_mode {
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
 pub struct transcribe_diarize_mode(pub ::std::os::raw::c_uint);
+impl transcribe_transcript_style {
+    pub const TRANSCRIBE_TRANSCRIPT_STYLE_DEFAULT: transcribe_transcript_style =
+        transcribe_transcript_style(0);
+    pub const TRANSCRIBE_TRANSCRIPT_STYLE_VERBATIM: transcribe_transcript_style =
+        transcribe_transcript_style(1);
+    pub const TRANSCRIBE_TRANSCRIPT_STYLE_CLEAN: transcribe_transcript_style =
+        transcribe_transcript_style(2);
+}
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+pub struct transcribe_transcript_style(pub ::std::os::raw::c_uint);
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct transcribe_model {
@@ -419,6 +432,7 @@ pub struct transcribe_model_load_params {
     pub backend: transcribe_backend_request,
     pub device: transcribe_device_t,
     pub no_mmap: bool,
+    pub metadata_only: bool,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
@@ -434,6 +448,8 @@ const _: () = {
         [::std::mem::offset_of!(transcribe_model_load_params, device) - 16usize];
     ["Offset of field: transcribe_model_load_params::no_mmap"]
         [::std::mem::offset_of!(transcribe_model_load_params, no_mmap) - 24usize];
+    ["Offset of field: transcribe_model_load_params::metadata_only"]
+        [::std::mem::offset_of!(transcribe_model_load_params, metadata_only) - 25usize];
 };
 pub unsafe fn transcribe_model_load_params_init(params: *mut transcribe_model_load_params) {
     unsafe {
@@ -490,10 +506,11 @@ pub struct transcribe_run_params {
     pub n_vocabulary: i32,
     pub prompt: *const ::std::os::raw::c_char,
     pub prefix: *const ::std::os::raw::c_char,
+    pub transcript_style: transcribe_transcript_style,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of transcribe_run_params"][::std::mem::size_of::<transcribe_run_params>() - 104usize];
+    ["Size of transcribe_run_params"][::std::mem::size_of::<transcribe_run_params>() - 112usize];
     ["Alignment of transcribe_run_params"]
         [::std::mem::align_of::<transcribe_run_params>() - 8usize];
     ["Offset of field: transcribe_run_params::struct_size"]
@@ -526,6 +543,8 @@ const _: () = {
         [::std::mem::offset_of!(transcribe_run_params, prompt) - 88usize];
     ["Offset of field: transcribe_run_params::prefix"]
         [::std::mem::offset_of!(transcribe_run_params, prefix) - 96usize];
+    ["Offset of field: transcribe_run_params::transcript_style"]
+        [::std::mem::offset_of!(transcribe_run_params, transcript_style) - 104usize];
 };
 pub unsafe fn transcribe_run_params_init(params: *mut transcribe_run_params) {
     unsafe {
@@ -626,6 +645,7 @@ impl transcribe_feature {
     pub const TRANSCRIBE_FEATURE_CONTEXT_PROMPT: transcribe_feature = transcribe_feature(8);
     pub const TRANSCRIBE_FEATURE_INSTRUCT: transcribe_feature = transcribe_feature(9);
     pub const TRANSCRIBE_FEATURE_TRANSCRIPT_PREFIX: transcribe_feature = transcribe_feature(10);
+    pub const TRANSCRIBE_FEATURE_TRANSCRIPT_STYLE: transcribe_feature = transcribe_feature(11);
 }
 #[repr(transparent)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
@@ -1562,10 +1582,11 @@ pub struct transcribe_diarize_info {
     pub struct_size: u64,
     pub sample_rate: i32,
     pub max_speakers: i32,
+    pub supports_streaming: bool,
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
-    ["Size of transcribe_diarize_info"][::std::mem::size_of::<transcribe_diarize_info>() - 16usize];
+    ["Size of transcribe_diarize_info"][::std::mem::size_of::<transcribe_diarize_info>() - 24usize];
     ["Alignment of transcribe_diarize_info"]
         [::std::mem::align_of::<transcribe_diarize_info>() - 8usize];
     ["Offset of field: transcribe_diarize_info::struct_size"]
@@ -1574,6 +1595,8 @@ const _: () = {
         [::std::mem::offset_of!(transcribe_diarize_info, sample_rate) - 8usize];
     ["Offset of field: transcribe_diarize_info::max_speakers"]
         [::std::mem::offset_of!(transcribe_diarize_info, max_speakers) - 12usize];
+    ["Offset of field: transcribe_diarize_info::supports_streaming"]
+        [::std::mem::offset_of!(transcribe_diarize_info, supports_streaming) - 16usize];
 };
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
@@ -1609,6 +1632,26 @@ const _: () = {
     ["Offset of field: transcribe_diarize_params::family"]
         [::std::mem::offset_of!(transcribe_diarize_params, family) - 8usize];
 };
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct transcribe_diarize_result {
+    pub struct_size: u64,
+    pub processed_ms: i64,
+    pub n_segments: i32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of transcribe_diarize_result"]
+        [::std::mem::size_of::<transcribe_diarize_result>() - 24usize];
+    ["Alignment of transcribe_diarize_result"]
+        [::std::mem::align_of::<transcribe_diarize_result>() - 8usize];
+    ["Offset of field: transcribe_diarize_result::struct_size"]
+        [::std::mem::offset_of!(transcribe_diarize_result, struct_size) - 0usize];
+    ["Offset of field: transcribe_diarize_result::processed_ms"]
+        [::std::mem::offset_of!(transcribe_diarize_result, processed_ms) - 8usize];
+    ["Offset of field: transcribe_diarize_result::n_segments"]
+        [::std::mem::offset_of!(transcribe_diarize_result, n_segments) - 16usize];
+};
 pub unsafe fn transcribe_diarize_info_init(out: *mut transcribe_diarize_info) {
     unsafe {
         (crate::api()
@@ -1630,6 +1673,13 @@ pub unsafe fn transcribe_diarize_params_init(params: *mut transcribe_diarize_par
         (crate::api()
             .transcribe_diarize_params_init
             .expect("transcribe_diarize_params_init"))(params)
+    }
+}
+pub unsafe fn transcribe_diarize_result_init(out: *mut transcribe_diarize_result) {
+    unsafe {
+        (crate::api()
+            .transcribe_diarize_result_init
+            .expect("transcribe_diarize_result_init"))(out)
     }
 }
 pub unsafe fn transcribe_diarize_get_info(
@@ -1681,6 +1731,53 @@ pub unsafe fn transcribe_diarize_run(
         (crate::api()
             .transcribe_diarize_run
             .expect("transcribe_diarize_run"))(session, pcm, n_samples, params)
+    }
+}
+pub unsafe fn transcribe_diarize_stream_begin(
+    session: *mut transcribe_diarize_session,
+    params: *const transcribe_diarize_params,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_diarize_stream_begin
+            .expect("transcribe_diarize_stream_begin"))(session, params)
+    }
+}
+pub unsafe fn transcribe_diarize_stream_feed(
+    session: *mut transcribe_diarize_session,
+    pcm: *const f32,
+    n_samples: ::std::os::raw::c_int,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_diarize_stream_feed
+            .expect("transcribe_diarize_stream_feed"))(session, pcm, n_samples)
+    }
+}
+pub unsafe fn transcribe_diarize_stream_flush(
+    session: *mut transcribe_diarize_session,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_diarize_stream_flush
+            .expect("transcribe_diarize_stream_flush"))(session)
+    }
+}
+pub unsafe fn transcribe_diarize_stream_reset(session: *mut transcribe_diarize_session) {
+    unsafe {
+        (crate::api()
+            .transcribe_diarize_stream_reset
+            .expect("transcribe_diarize_stream_reset"))(session)
+    }
+}
+pub unsafe fn transcribe_diarize_get_result(
+    session: *const transcribe_diarize_session,
+    out: *mut transcribe_diarize_result,
+) -> transcribe_status {
+    unsafe {
+        (crate::api()
+            .transcribe_diarize_get_result
+            .expect("transcribe_diarize_get_result"))(session, out)
     }
 }
 pub unsafe fn transcribe_diarize_n_segments(
@@ -2003,6 +2100,47 @@ pub unsafe fn transcribe_moonshine_streaming_stream_ext_init(
         (crate::api()
             .transcribe_moonshine_streaming_stream_ext_init
             .expect("transcribe_moonshine_streaming_stream_ext_init"))(ext)
+    }
+}
+impl transcribe_nemotron3_diar_preset {
+    pub const TRANSCRIBE_NEMOTRON3_DIAR_PRESET_DEFAULT: transcribe_nemotron3_diar_preset =
+        transcribe_nemotron3_diar_preset(0);
+    pub const TRANSCRIBE_NEMOTRON3_DIAR_PRESET_VERY_HIGH_LATENCY: transcribe_nemotron3_diar_preset =
+        transcribe_nemotron3_diar_preset(1);
+    pub const TRANSCRIBE_NEMOTRON3_DIAR_PRESET_LOW_LATENCY: transcribe_nemotron3_diar_preset =
+        transcribe_nemotron3_diar_preset(2);
+    pub const TRANSCRIBE_NEMOTRON3_DIAR_PRESET_VERY_LOW_LATENCY: transcribe_nemotron3_diar_preset =
+        transcribe_nemotron3_diar_preset(3);
+    pub const TRANSCRIBE_NEMOTRON3_DIAR_PRESET_ULTRA_LOW_LATENCY: transcribe_nemotron3_diar_preset =
+        transcribe_nemotron3_diar_preset(4);
+}
+#[repr(transparent)]
+#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+pub struct transcribe_nemotron3_diar_preset(pub ::std::os::raw::c_uint);
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct transcribe_nemotron3_diar_diarize_ext {
+    pub ext: transcribe_ext,
+    pub preset: transcribe_nemotron3_diar_preset,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    ["Size of transcribe_nemotron3_diar_diarize_ext"]
+        [::std::mem::size_of::<transcribe_nemotron3_diar_diarize_ext>() - 24usize];
+    ["Alignment of transcribe_nemotron3_diar_diarize_ext"]
+        [::std::mem::align_of::<transcribe_nemotron3_diar_diarize_ext>() - 8usize];
+    ["Offset of field: transcribe_nemotron3_diar_diarize_ext::ext"]
+        [::std::mem::offset_of!(transcribe_nemotron3_diar_diarize_ext, ext) - 0usize];
+    ["Offset of field: transcribe_nemotron3_diar_diarize_ext::preset"]
+        [::std::mem::offset_of!(transcribe_nemotron3_diar_diarize_ext, preset) - 16usize];
+};
+pub unsafe fn transcribe_nemotron3_diar_diarize_ext_init(
+    ext: *mut transcribe_nemotron3_diar_diarize_ext,
+) {
+    unsafe {
+        (crate::api()
+            .transcribe_nemotron3_diar_diarize_ext_init
+            .expect("transcribe_nemotron3_diar_diarize_ext_init"))(ext)
     }
 }
 #[repr(C)]
@@ -3136,6 +3274,8 @@ pub struct Api {
         Option<unsafe extern "C" fn(params: *mut transcribe_diarize_session_params)>,
     transcribe_diarize_params_init:
         Option<unsafe extern "C" fn(params: *mut transcribe_diarize_params)>,
+    transcribe_diarize_result_init:
+        Option<unsafe extern "C" fn(out: *mut transcribe_diarize_result)>,
     transcribe_diarize_get_info: Option<
         unsafe extern "C" fn(
             model: *const transcribe_model,
@@ -3164,6 +3304,29 @@ pub struct Api {
             pcm: *const f32,
             n_samples: ::std::os::raw::c_int,
             params: *const transcribe_diarize_params,
+        ) -> transcribe_status,
+    >,
+    transcribe_diarize_stream_begin: Option<
+        unsafe extern "C" fn(
+            session: *mut transcribe_diarize_session,
+            params: *const transcribe_diarize_params,
+        ) -> transcribe_status,
+    >,
+    transcribe_diarize_stream_feed: Option<
+        unsafe extern "C" fn(
+            session: *mut transcribe_diarize_session,
+            pcm: *const f32,
+            n_samples: ::std::os::raw::c_int,
+        ) -> transcribe_status,
+    >,
+    transcribe_diarize_stream_flush:
+        Option<unsafe extern "C" fn(session: *mut transcribe_diarize_session) -> transcribe_status>,
+    transcribe_diarize_stream_reset:
+        Option<unsafe extern "C" fn(session: *mut transcribe_diarize_session)>,
+    transcribe_diarize_get_result: Option<
+        unsafe extern "C" fn(
+            session: *const transcribe_diarize_session,
+            out: *mut transcribe_diarize_result,
         ) -> transcribe_status,
     >,
     transcribe_diarize_n_segments: Option<
@@ -3259,6 +3422,8 @@ pub struct Api {
     >,
     transcribe_moonshine_streaming_stream_ext_init:
         Option<unsafe extern "C" fn(ext: *mut transcribe_moonshine_streaming_stream_ext)>,
+    transcribe_nemotron3_diar_diarize_ext_init:
+        Option<unsafe extern "C" fn(ext: *mut transcribe_nemotron3_diar_diarize_ext)>,
     transcribe_parakeet_stream_ext_init:
         Option<unsafe extern "C" fn(ext: *mut transcribe_parakeet_stream_ext)>,
     transcribe_parakeet_buffered_stream_ext_init:
@@ -3642,6 +3807,10 @@ impl Api {
                     .get(c"transcribe_diarize_params_init")
                     .ok()
                     .map(|s| *s),
+                transcribe_diarize_result_init: lib
+                    .get(c"transcribe_diarize_result_init")
+                    .ok()
+                    .map(|s| *s),
                 transcribe_diarize_get_info: lib
                     .get(c"transcribe_diarize_get_info")
                     .ok()
@@ -3659,6 +3828,26 @@ impl Api {
                     .ok()
                     .map(|s| *s),
                 transcribe_diarize_run: lib.get(c"transcribe_diarize_run").ok().map(|s| *s),
+                transcribe_diarize_stream_begin: lib
+                    .get(c"transcribe_diarize_stream_begin")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_diarize_stream_feed: lib
+                    .get(c"transcribe_diarize_stream_feed")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_diarize_stream_flush: lib
+                    .get(c"transcribe_diarize_stream_flush")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_diarize_stream_reset: lib
+                    .get(c"transcribe_diarize_stream_reset")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_diarize_get_result: lib
+                    .get(c"transcribe_diarize_get_result")
+                    .ok()
+                    .map(|s| *s),
                 transcribe_diarize_n_segments: lib
                     .get(c"transcribe_diarize_n_segments")
                     .ok()
@@ -3731,6 +3920,10 @@ impl Api {
                     .map(|s| *s),
                 transcribe_moonshine_streaming_stream_ext_init: lib
                     .get(c"transcribe_moonshine_streaming_stream_ext_init")
+                    .ok()
+                    .map(|s| *s),
+                transcribe_nemotron3_diar_diarize_ext_init: lib
+                    .get(c"transcribe_nemotron3_diar_diarize_ext_init")
                     .ok()
                     .map(|s| *s),
                 transcribe_parakeet_stream_ext_init: lib
