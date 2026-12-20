@@ -402,40 +402,7 @@ impl Live {
             }
             Msg::PreferencesChanged => {
                 let reloaded = self.settings.reload_preferences(&self.tx);
-                vidcut_storage::cache::set_policy(reloaded.cache_policy);
-                changed = self.playback.follow_decoding(reloaded.gpu_decoding);
-                changed |= self.playback.follow_audio(reloaded.audio_device);
-                changed |= self
-                    .playback
-                    .follow_shuttle_audio(reloaded.prefs.player.shuttle_audio);
-                changed |= reloaded.changed;
-                if reloaded.upscale_changed {
-                    self.schedule_timeline();
-                    self.refresh_source();
-                }
-                if reloaded.post_roll_changed && self.playback.playback_post_roll() {
-                    self.schedule_timeline();
-                }
-                if self.media_facts.clear_masks_failed() {
-                    self.schedule_timeline();
-                }
-                if reloaded.thumbs_toggled {
-                    self.media_facts.clear_thumbs();
-                    self.check_media();
-                }
-                self.follow_budget();
-                if let Some(e) = reloaded.theme_notice {
-                    self.notice(e, true);
-                }
-                if self.playback.render_follow(&reloaded.prefs) {
-                    self.recount_render_cache();
-                }
-                self.flush_render_actions();
-                if self.project.is_open()
-                    && self.proxy_folder() != *self.media_facts.proxy_dir_path()
-                {
-                    self.project_changed(project::ProjectChange::ProxyDirChanged);
-                }
+                changed = self.apply_preferences(reloaded);
             }
             Msg::OmarchyChanged => {
                 changed = false;
@@ -955,6 +922,45 @@ impl Live {
                 self.start_need(job, *need, *inflight);
             }
         }
+    }
+
+    pub(in crate::live) fn apply_preferences(
+        &mut self,
+        reloaded: owners::settings::PrefsReloaded,
+    ) -> bool {
+        vidcut_storage::cache::set_policy(reloaded.cache_policy);
+        let mut changed = self.playback.follow_decoding(reloaded.gpu_decoding);
+        changed |= self.playback.follow_audio(reloaded.audio_device);
+        changed |= self
+            .playback
+            .follow_shuttle_audio(reloaded.prefs.player.shuttle_audio);
+        changed |= reloaded.changed;
+        if reloaded.upscale_changed {
+            self.schedule_timeline();
+            self.refresh_source();
+        }
+        if reloaded.post_roll_changed && self.playback.playback_post_roll() {
+            self.schedule_timeline();
+        }
+        if self.media_facts.clear_masks_failed() {
+            self.schedule_timeline();
+        }
+        if reloaded.thumbs_toggled {
+            self.media_facts.clear_thumbs();
+            self.check_media();
+        }
+        self.follow_budget();
+        if let Some(e) = reloaded.theme_notice {
+            self.notice(e, true);
+        }
+        if self.playback.render_follow(&reloaded.prefs) {
+            self.recount_render_cache();
+        }
+        self.flush_render_actions();
+        if self.project.is_open() && self.proxy_folder() != *self.media_facts.proxy_dir_path() {
+            self.project_changed(project::ProjectChange::ProxyDirChanged);
+        }
+        changed
     }
 }
 

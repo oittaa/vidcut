@@ -65,26 +65,36 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 }),
         ),
         Request::Project(ProjectCommand::PreferencesSet(patch)) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
-                live.settings.set_preferences(&patch, envelope.dry_run)
+                live.settings
+                    .set_preferences(&patch, envelope.dry_run, tx.as_ref())
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| {
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
                 crate::session::project_answer(vidcut_commands::ProjectAnswer::PreferencesSet(
                     Box::new(a),
                 ))
             }))
         }
         Request::Project(ProjectCommand::PreferencesReset {}) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
-                live.settings.reset_preferences(envelope.dry_run)
+                live.settings
+                    .reset_preferences(envelope.dry_run, tx.as_ref())
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| {
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
                 crate::session::project_answer(vidcut_commands::ProjectAnswer::PreferencesReset(
                     Box::new(a),
                 ))
@@ -98,24 +108,34 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 }),
         ),
         Request::Project(ProjectCommand::KeysSet { action, keys }) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
-                live.settings.keys_set(action, &keys, envelope.dry_run)
+                live.settings
+                    .keys_set(action, &keys, envelope.dry_run, tx.as_ref())
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| {
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
                 crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysSet(Box::new(a)))
             }))
         }
         Request::Project(ProjectCommand::KeysReset { action }) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
-                live.settings.keys_reset(action, envelope.dry_run)
+                live.settings
+                    .keys_reset(action, envelope.dry_run, tx.as_ref())
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| {
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
                 crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysReset(Box::new(
                     a,
                 )))
@@ -129,13 +149,17 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 }),
         ),
         Request::Project(ProjectCommand::KeysUse { set }) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
-                live.settings.keys_use(&set, envelope.dry_run)
+                live.settings.keys_use(&set, envelope.dry_run, tx.as_ref())
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| {
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
                 crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysUse(Box::new(a)))
             }))
         }
@@ -145,6 +169,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             keys,
             from,
         }) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
                 live.settings.keys_save(
                     &name,
@@ -152,23 +177,32 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     keys.as_ref(),
                     from.as_deref(),
                     envelope.dry_run,
+                    tx.as_ref(),
                 )
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| {
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
                 crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysSave(a))
             }))
         }
         Request::Project(ProjectCommand::KeysDelete { name }) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
-                live.settings.keys_delete(&name, envelope.dry_run)
+                live.settings
+                    .keys_delete(&name, envelope.dry_run, tx.as_ref())
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| {
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
                 crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysDelete(a))
             }))
         }
@@ -186,14 +220,23 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             name,
             overwrite,
         }) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
-                live.settings
-                    .keys_import(&path, name.as_deref(), overwrite, envelope.dry_run)
+                live.settings.keys_import(
+                    &path,
+                    name.as_deref(),
+                    overwrite,
+                    envelope.dry_run,
+                    tx.as_ref(),
+                )
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| {
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
                 crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysImport(
                     Box::new(a),
                 ))

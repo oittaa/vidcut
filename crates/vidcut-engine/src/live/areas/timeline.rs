@@ -60,6 +60,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             widths,
             overwrite,
         }) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
                 live.settings.index_layouts_save(
                     &name,
@@ -67,45 +68,64 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     &widths,
                     overwrite,
                     envelope.dry_run,
+                    tx.as_ref(),
                 )
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| Response {
-                result: vidcut_commands::Answer::Timeline(
-                    vidcut_commands::TimelineAnswer::IndexLayoutsSave(Box::new(a)),
-                ),
-                ..Response::default()
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
+                Response {
+                    result: vidcut_commands::Answer::Timeline(
+                        vidcut_commands::TimelineAnswer::IndexLayoutsSave(Box::new(a)),
+                    ),
+                    ..Response::default()
+                }
             }))
         }
         Request::Timeline(TimelineCommand::IndexLayoutsUse { name }) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
                 live.settings
-                    .index_layouts_use(name.as_deref(), envelope.dry_run)
+                    .index_layouts_use(name.as_deref(), envelope.dry_run, tx.as_ref())
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| Response {
-                result: vidcut_commands::Answer::Timeline(
-                    vidcut_commands::TimelineAnswer::IndexLayoutsUse(Box::new(a)),
-                ),
-                ..Response::default()
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
+                Response {
+                    result: vidcut_commands::Answer::Timeline(
+                        vidcut_commands::TimelineAnswer::IndexLayoutsUse(Box::new(a)),
+                    ),
+                    ..Response::default()
+                }
             }))
         }
         Request::Timeline(TimelineCommand::IndexLayoutsDelete { name }) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             let res = job.pieces.record("settings", || {
-                live.settings.index_layouts_delete(&name, envelope.dry_run)
+                live.settings
+                    .index_layouts_delete(&name, envelope.dry_run, tx.as_ref())
             });
-            if res.is_ok() && !live.headless && !envelope.dry_run {
-                live.dirty = true;
-            }
-            Step::Now(res.map(|a| Response {
-                result: vidcut_commands::Answer::Timeline(
-                    vidcut_commands::TimelineAnswer::IndexLayoutsDelete(a),
-                ),
-                ..Response::default()
+            Step::Now(res.map(|(a, reloaded)| {
+                if let Some(reloaded) = reloaded
+                    && !live.headless
+                    && live.apply_preferences(reloaded)
+                {
+                    live.dirty = true;
+                }
+                Response {
+                    result: vidcut_commands::Answer::Timeline(
+                        vidcut_commands::TimelineAnswer::IndexLayoutsDelete(a),
+                    ),
+                    ..Response::default()
+                }
             }))
         }
         r if r.is_projectless() => live.run_projectless(Envelope {

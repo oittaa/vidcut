@@ -86,24 +86,44 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
     let sheet_id = &live.sheet();
     match envelope.request {
         Request::Window(WindowCommand::ViewerGuides(patch)) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             match job.pieces.record("settings", || {
-                live.settings.set_guides_cmd(&patch, envelope.dry_run)
+                live.settings
+                    .set_guides_cmd(&patch, envelope.dry_run, tx.as_ref())
             }) {
-                Ok(a) => Step::Now(Ok(Response {
-                    result: Answer::Window(WindowAnswer::ViewerGuides(a)),
-                    ..Response::default()
-                })),
+                Ok((a, reloaded)) => {
+                    if let Some(reloaded) = reloaded
+                        && !live.headless
+                        && live.apply_preferences(reloaded)
+                    {
+                        live.dirty = true;
+                    }
+                    Step::Now(Ok(Response {
+                        result: Answer::Window(WindowAnswer::ViewerGuides(a)),
+                        ..Response::default()
+                    }))
+                }
                 Err(e) => Step::Now(Err(e)),
             }
         }
         Request::Window(WindowCommand::ViewerScopes(patch)) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             match job.pieces.record("settings", || {
-                live.settings.set_scopes_cmd(&patch, envelope.dry_run)
+                live.settings
+                    .set_scopes_cmd(&patch, envelope.dry_run, tx.as_ref())
             }) {
-                Ok(a) => Step::Now(Ok(Response {
-                    result: Answer::Window(WindowAnswer::ViewerScopes(a)),
-                    ..Response::default()
-                })),
+                Ok((a, reloaded)) => {
+                    if let Some(reloaded) = reloaded
+                        && !live.headless
+                        && live.apply_preferences(reloaded)
+                    {
+                        live.dirty = true;
+                    }
+                    Step::Now(Ok(Response {
+                        result: Answer::Window(WindowAnswer::ViewerScopes(a)),
+                        ..Response::default()
+                    }))
+                }
                 Err(e) => Step::Now(Err(e)),
             }
         }

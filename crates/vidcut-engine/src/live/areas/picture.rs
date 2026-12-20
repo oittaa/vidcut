@@ -14,22 +14,32 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             remove,
             toggle,
         }) => {
+            let tx = (!live.headless).then(|| live.tx.clone());
             match job.pieces.record("settings", || {
                 live.settings.set_favorite_effects_cmd(
                     add.as_deref(),
                     remove.as_deref(),
                     toggle.as_deref(),
                     envelope.dry_run,
+                    tx.as_ref(),
                 )
             }) {
-                Ok(favorites) => Step::Now(Ok(Response {
-                    result: vidcut_commands::Answer::Picture(
-                        vidcut_commands::PictureAnswer::EffectsFavorites(
-                            vidcut_commands::EffectsFavoritesAnswer { favorites },
+                Ok((favorites, reloaded)) => {
+                    if let Some(reloaded) = reloaded
+                        && !live.headless
+                        && live.apply_preferences(reloaded)
+                    {
+                        live.dirty = true;
+                    }
+                    Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Picture(
+                            vidcut_commands::PictureAnswer::EffectsFavorites(
+                                vidcut_commands::EffectsFavoritesAnswer { favorites },
+                            ),
                         ),
-                    ),
-                    ..Response::default()
-                })),
+                        ..Response::default()
+                    }))
+                }
                 Err(e) => Step::Now(Err(e)),
             }
         }
