@@ -1,5 +1,3 @@
-use std::path::{Path, PathBuf};
-
 use serde_json::{Value, json};
 
 use crate::speech::{SpeakerModel, SpeechModel};
@@ -117,18 +115,14 @@ impl Kind {
 }
 
 impl File {
-    pub fn present(&self, dir: &Path) -> bool {
-        std::fs::metadata(dir.join(self.name)).is_ok_and(|m| m.len() == self.bytes)
-    }
-
-    pub(crate) fn json(&self, dir: &Path) -> Value {
+    pub fn json(&self, present: bool) -> Value {
         json!({
             "name": self.name,
             "title": self.title,
             "url": self.url,
             "bytes": self.bytes,
             "sha256": self.sha256,
-            "present": self.present(dir),
+            "present": present,
         })
     }
 }
@@ -160,12 +154,12 @@ impl Model {
         self.limits.iter().find(|l| l.measure == measure).copied()
     }
 
-    pub fn json(&self, dir: &Path) -> Value {
+    pub fn json(&self, present: impl Fn(&File) -> bool) -> Value {
         json!({
             "id": self.id,
             "title": self.title,
             "times": self.times,
-            "files": self.files.iter().map(|f| f.json(dir)).collect::<Vec<_>>(),
+            "files": self.files.iter().map(|f| f.json(present(f))).collect::<Vec<_>>(),
             "service": self.service.map(|s| json!({ "url": s.url, "model": s.model })),
             "languages": self.languages,
             "limits": self.limits.iter().map(Limit::json).collect::<Vec<_>>(),
@@ -258,7 +252,7 @@ fn timing_name(t: Timing) -> &'static str {
     }
 }
 
-pub fn runtime_json(dir: &Path) -> Value {
+pub fn runtime_json(present: bool) -> Value {
     match RUNTIME {
         Some(r) => json!({
             "title": "transcribe.cpp's library",
@@ -266,7 +260,7 @@ pub fn runtime_json(dir: &Path) -> Value {
             "url": r.url(),
             "bytes": r.bytes,
             "sha256": r.sha256,
-            "present": r.present(dir),
+            "present": present,
         }),
         None => Value::Null,
     }
@@ -1024,8 +1018,8 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-pub fn needs(dir: &Path, f: &File) -> Vec<Need> {
-    if f.present(dir) {
+pub fn needs(f: &File, present: bool) -> Vec<Need> {
+    if present {
         return Vec::new();
     }
     vec![Need {
@@ -1081,7 +1075,7 @@ pub const PIECES: Pieces = Pieces {
     qwen3_mb_per_second: 6.0,
 };
 
-const TRANSCRIBE_CPP: &str = "0.5.2";
+pub const TRANSCRIBE_CPP: &str = "0.5.2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Runtime {
@@ -1102,32 +1096,6 @@ impl Runtime {
             self.archive()
         )
     }
-
-    pub fn home(&self, dir: &Path) -> PathBuf {
-        dir.join(format!("transcribe-{TRANSCRIBE_CPP}"))
-    }
-
-    pub fn present(&self, dir: &Path) -> bool {
-        self.home(dir).join(self.library).is_file()
-    }
-
-    pub fn older(&self, dir: &Path) -> Vec<PathBuf> {
-        let now = runtime_version(TRANSCRIBE_CPP);
-        let older = |name: &str| {
-            let v = name.strip_prefix("transcribe-").and_then(runtime_version);
-            v.is_some_and(|v| now.as_ref().is_some_and(|now| v < *now))
-        };
-        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-        entries
-            .filter(|e| e.file_name().to_str().is_some_and(older))
-            .map(|e| e.path())
-            .filter(|p| p.is_dir())
-            .collect()
-    }
-}
-
-fn runtime_version(v: &str) -> Option<Vec<u64>> {
-    v.split('.').map(|n| n.parse().ok()).collect()
 }
 
 const RUNTIMES: [Runtime; 5] = [

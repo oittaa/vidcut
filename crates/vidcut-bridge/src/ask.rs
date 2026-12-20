@@ -248,6 +248,7 @@ pub trait Edits {
 }
 
 pub trait AiModels {
+    fn models_dir(&self) -> PathBuf;
     fn missing(&self, model: Model) -> Vec<Need>;
     fn missing_for_speech(&self, files: &[&File]) -> Vec<Need>;
     fn has(&self, file: &File) -> bool;
@@ -340,6 +341,7 @@ pub trait System {
     -> Receiver<std::result::Result<Vec<OutputDevice>, String>>;
     fn themes(&self) -> Vec<Listed>;
     fn preferences_path(&self) -> PathBuf;
+    fn disk_free(&self, path: &Path) -> Option<u64>;
     fn ensure_lut_folder(&self) -> Result<PathBuf>;
     fn key_set(&self, name: &str) -> Result<KeySet>;
     fn dynamics_user_presets(&self) -> Vec<DynamicsUserPreset>;

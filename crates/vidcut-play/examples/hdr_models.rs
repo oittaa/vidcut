@@ -94,7 +94,7 @@ fn one_speed(k: usize, form: usize) {
     let clip = &clips()[0];
     let model = models()[k];
     let pipe = coding_name(FORMS[form]);
-    let dir = vidcut_system::dirs::models();
+    let dir = vidcut_storage::models::dir();
     let mb = |b: Option<u64>| b.map_or("n/a".into(), |b| format!("{:.0}", b as f64 / 1048576.0));
     match speed(clip, 30, (model, FORMS[form]), &dir) {
         Ok(s) => {
@@ -146,7 +146,99 @@ fn speeds() {
     }
 }
 
+struct StorageDownload(vidcut_storage::models::Download);
+
+impl vidcut_ai::models::DownloadWriter for StorageDownload {
+    fn target(&self) -> &std::path::Path {
+        self.0.target()
+    }
+
+    fn part(&self) -> &std::path::Path {
+        self.0.part()
+    }
+
+    fn already_present(&self) -> bool {
+        self.0.already_present()
+    }
+
+    fn open_writer(&self, append: bool) -> std::io::Result<std::fs::File> {
+        self.0.open_writer(append)
+    }
+
+    fn discard_part(&self) {
+        self.0.discard_part();
+    }
+
+    fn finish(self: Box<Self>) -> std::io::Result<std::path::PathBuf> {
+        self.0.finish()
+    }
+}
+
+struct StorageUpload(vidcut_storage::models::UploadFile);
+
+impl vidcut_ai::models::UploadGuard for StorageUpload {
+    fn path(&self) -> &std::path::Path {
+        self.0.path()
+    }
+}
+
+struct StorageModelStore;
+
+impl vidcut_ai::models::ModelStore for StorageModelStore {
+    fn dir(&self) -> std::path::PathBuf {
+        vidcut_storage::models::dir()
+    }
+
+    fn has_file(&self, dir: &std::path::Path, name: &str, bytes: u64) -> bool {
+        vidcut_storage::models::has_file(dir, name, bytes)
+    }
+
+    fn runtime_home(&self, dir: &std::path::Path, version: &str) -> std::path::PathBuf {
+        vidcut_storage::models::runtime_home(dir, version)
+    }
+
+    fn has_runtime(&self, dir: &std::path::Path, version: &str, library: &str) -> bool {
+        vidcut_storage::models::has_runtime(dir, version, library)
+    }
+
+    fn begin_download(
+        &self,
+        dir: &std::path::Path,
+        name: &str,
+    ) -> std::io::Result<Box<dyn vidcut_ai::models::DownloadWriter>> {
+        vidcut_storage::models::begin_download(dir, name)
+            .map(|d| Box::new(StorageDownload(d)) as Box<dyn vidcut_ai::models::DownloadWriter>)
+    }
+
+    fn unpack_runtime(
+        &self,
+        dir: &std::path::Path,
+        archive: &std::path::Path,
+        version: &str,
+        library: &str,
+    ) -> std::io::Result<()> {
+        vidcut_storage::models::unpack_runtime(dir, archive, version, library)
+    }
+
+    fn upload_dir(&self) -> std::io::Result<std::path::PathBuf> {
+        vidcut_storage::models::upload_dir()
+    }
+
+    fn upload_file(
+        &self,
+        dir: &std::path::Path,
+        name: &str,
+    ) -> Box<dyn vidcut_ai::models::UploadGuard> {
+        Box::new(StorageUpload(vidcut_storage::models::UploadFile::new(
+            dir, name,
+        )))
+    }
+}
+
+static MODEL_STORE: StorageModelStore = StorageModelStore;
+
 fn main() {
+    vidcut_ai::models::set_store(&MODEL_STORE);
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 4 && args[1] == "speed" {
         return one_speed(
@@ -161,7 +253,7 @@ fn main() {
         let out = std::path::Path::new(&args[2]);
         std::fs::create_dir_all(out).expect("a folder for the pictures");
         for clip in &clips()[..2] {
-            let made = pictures(clip, 30, 15, &upscalers(), &vidcut_system::dirs::models())
+            let made = pictures(clip, 30, 15, &upscalers(), &vidcut_storage::models::dir())
                 .expect("pictures");
             for (name, rgb) in made {
                 let file = format!(
@@ -183,7 +275,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "macos") {
-        let dir = vidcut_system::dirs::models();
+        let dir = vidcut_storage::models::dir();
         if let Err(e) =
             vidcut_play::hdr_check::check_macos(&mut std::io::stdout(), &dir, &clips()[0])
         {
@@ -193,7 +285,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "float") {
-        vidcut_play::hdr_check::check_float(&mut std::io::stdout(), &vidcut_system::dirs::models())
+        vidcut_play::hdr_check::check_float(&mut std::io::stdout(), &vidcut_storage::models::dir())
             .expect("float check");
         return;
     }
@@ -215,7 +307,7 @@ fn main() {
         Some("scale") => Vec::new(),
         _ => retimes(),
     };
-    let dir = vidcut_system::dirs::models();
+    let dir = vidcut_storage::models::dir();
     println!("pipes: PQ or HLG and SDR, in 32-bit float; references drawn at 1920x1080");
     println!(
         "dE: mean dE ITP (BT.2124), lower is better; PSNR in dB on code values, higher is better"

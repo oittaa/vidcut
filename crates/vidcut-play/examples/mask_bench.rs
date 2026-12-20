@@ -310,7 +310,7 @@ fn run_bench(args: &[String]) {
     let mut download = false;
     let mut frames_n = 16usize;
     let mut subjects_list = vec![1usize, 2usize];
-    let mut models_dir = vidcut_system::dirs::models();
+    let mut models_dir = vidcut_storage::models::dir();
     let mut compare = false;
     let mut i = 0;
     while i < args.len() {
@@ -442,7 +442,95 @@ fn run_bench(args: &[String]) {
     }
 }
 
+struct StorageDownload(vidcut_storage::models::Download);
+
+impl vidcut_ai::models::DownloadWriter for StorageDownload {
+    fn target(&self) -> &Path {
+        self.0.target()
+    }
+
+    fn part(&self) -> &Path {
+        self.0.part()
+    }
+
+    fn already_present(&self) -> bool {
+        self.0.already_present()
+    }
+
+    fn open_writer(&self, append: bool) -> std::io::Result<std::fs::File> {
+        self.0.open_writer(append)
+    }
+
+    fn discard_part(&self) {
+        self.0.discard_part();
+    }
+
+    fn finish(self: Box<Self>) -> std::io::Result<PathBuf> {
+        self.0.finish()
+    }
+}
+
+struct StorageUpload(vidcut_storage::models::UploadFile);
+
+impl vidcut_ai::models::UploadGuard for StorageUpload {
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+struct StorageModelStore;
+
+impl vidcut_ai::models::ModelStore for StorageModelStore {
+    fn dir(&self) -> PathBuf {
+        vidcut_storage::models::dir()
+    }
+
+    fn has_file(&self, dir: &Path, name: &str, bytes: u64) -> bool {
+        vidcut_storage::models::has_file(dir, name, bytes)
+    }
+
+    fn runtime_home(&self, dir: &Path, version: &str) -> PathBuf {
+        vidcut_storage::models::runtime_home(dir, version)
+    }
+
+    fn has_runtime(&self, dir: &Path, version: &str, library: &str) -> bool {
+        vidcut_storage::models::has_runtime(dir, version, library)
+    }
+
+    fn begin_download(
+        &self,
+        dir: &Path,
+        name: &str,
+    ) -> std::io::Result<Box<dyn vidcut_ai::models::DownloadWriter>> {
+        vidcut_storage::models::begin_download(dir, name)
+            .map(|d| Box::new(StorageDownload(d)) as Box<dyn vidcut_ai::models::DownloadWriter>)
+    }
+
+    fn unpack_runtime(
+        &self,
+        dir: &Path,
+        archive: &Path,
+        version: &str,
+        library: &str,
+    ) -> std::io::Result<()> {
+        vidcut_storage::models::unpack_runtime(dir, archive, version, library)
+    }
+
+    fn upload_dir(&self) -> std::io::Result<PathBuf> {
+        vidcut_storage::models::upload_dir()
+    }
+
+    fn upload_file(&self, dir: &Path, name: &str) -> Box<dyn vidcut_ai::models::UploadGuard> {
+        Box::new(StorageUpload(vidcut_storage::models::UploadFile::new(
+            dir, name,
+        )))
+    }
+}
+
+static MODEL_STORE: StorageModelStore = StorageModelStore;
+
 fn main() {
+    vidcut_ai::models::set_store(&MODEL_STORE);
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("bench-dump") => run_bench_dump(&args[1..]),

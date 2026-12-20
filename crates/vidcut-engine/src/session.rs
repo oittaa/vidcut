@@ -31,12 +31,17 @@ use vidcut_project::lookup;
 
 fn models_list() -> vidcut_commands::ModelsListAnswer {
     use vidcut_project::catalog;
-    let dir = vidcut_system::dirs::models();
+    let dir = vidcut_storage::models::dir();
     let models = catalog::ALL
         .iter()
-        .filter_map(|m| serde_json::from_value(m.json(&dir)).ok())
+        .filter_map(|m| {
+            serde_json::from_value(m.json(|f| vidcut_storage::models::has_catalog_file(&dir, f)))
+                .ok()
+        })
         .collect();
-    let runtime = serde_json::from_value(catalog::runtime_json(&dir)).ok();
+    let runtime_present =
+        catalog::RUNTIME.is_some_and(|r| vidcut_storage::models::has_current_runtime(&dir, &r));
+    let runtime = serde_json::from_value(catalog::runtime_json(runtime_present)).ok();
     vidcut_commands::ModelsListAnswer {
         folder: dir,
         models,
@@ -46,6 +51,7 @@ fn models_list() -> vidcut_commands::ModelsListAnswer {
 
 fn models_check(id: &str, download: bool) -> Result<vidcut_commands::ModelsCheckAnswer> {
     use vidcut_project::catalog;
+    crate::cache_store::ready();
     let model = catalog::find(id).ok_or_else(|| {
         Error::not_found(format!(
             "no model {id:?}; models.list lists {}",
@@ -58,7 +64,7 @@ fn models_check(id: &str, download: bool) -> Result<vidcut_commands::ModelsCheck
             model.title
         )));
     }
-    let dir = vidcut_system::dirs::models();
+    let dir = vidcut_storage::models::dir();
     let gpu = crate::preferences::gpu_acceleration();
     let inspected = vidcut_ai::models::inspect(model, &dir, download, gpu)
         .map_err(|e| export::av_error(&e, ErrorCode::Media, String::new()))?;
@@ -1706,7 +1712,7 @@ impl Ready {
         let mut prepared = export::prepare(&p, sheet_id, params, None, &env.proxy_dir())?;
         let subtitles = export::subtitles_beside(&p, sheet_id, &prepared, params)?;
         export::refuse_existing(&subtitles, params.overwrite)?;
-        let models = vidcut_system::dirs::models();
+        let models = vidcut_storage::models::dir();
         if prepared.settings.audio.is_some()
             && (prepared.outputs.iter()).any(|o| vidcut_ai::isolate::wanted(&o.plan))
         {

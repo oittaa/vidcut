@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -165,8 +165,8 @@ pub(crate) fn transcribe(
     let mut pieces: Vec<Piece> = Vec::new();
     let mut found = (asked.find.unwrap_or_default(), None);
     let gap = (GAP * f64::from(RATE)) as usize * channels;
-    let upload = upload_folder();
-    std::fs::create_dir_all(&upload)?;
+    let store = crate::models::store()?;
+    let upload = store.upload_dir()?;
     for (i, plan) in plans.iter().enumerate() {
         let pcm = transcribe::heard_plan(plan, options.mix, &upload, started)?;
         let total = (pcm.len() / channels) as i64;
@@ -228,11 +228,12 @@ pub(crate) fn transcribe(
             }
             None => {
                 let key = key()?;
-                let path = upload.join(format!("{run}-{k}.flac"));
+                let guard = store.upload_file(&upload, &format!("{run}-{k}.flac"));
+                let path = guard.path();
                 let text =
-                    write_flac(audio, channels as u16, &path).and_then(|()| match asked.model {
+                    write_flac(audio, channels as u16, path).and_then(|()| match asked.model {
                         SpeechModel::Xai => {
-                            let bytes = std::fs::metadata(&path)?.len();
+                            let bytes = std::fs::metadata(path)?.len();
                             let verdict = catalog::check(
                                 &catalog::XAI,
                                 &[(Measure::RequestBytes, bytes as f64)],
@@ -246,12 +247,11 @@ pub(crate) fn transcribe(
                                     o.limit.value / 1e6
                                 )));
                             }
-                            xai(&key, &path, asked, started)
+                            xai(&key, path, asked, started)
                         }
-                        _ => google(&key, &path, asked, started),
-                    });
-                let _ = std::fs::remove_file(&path);
-                let text = text?;
+                        _ => google(&key, path, asked, started),
+                    })?;
+                drop(guard);
                 keep_reply(&reply_key, &text);
                 text
             }
@@ -802,7 +802,7 @@ fn google_transcribe(
     let body = google_request(asked, uri).to_string();
     let key = key.to_string();
     let a = waiting(
-        &upload_folder(),
+        &crate::models::store()?.upload_dir()?,
         started,
         0,
         Arc::new(AtomicU64::new(0)),
@@ -902,10 +902,6 @@ static REPLY_CACHE: std::sync::OnceLock<&'static dyn ReplyCache> = std::sync::On
 
 pub fn set_reply_cache(cache: &'static dyn ReplyCache) {
     let _ = REPLY_CACHE.set(cache);
-}
-
-fn upload_folder() -> PathBuf {
-    vidcut_system::dirs::cache().join("uploads")
 }
 
 fn sorted(v: &Value) -> Value {

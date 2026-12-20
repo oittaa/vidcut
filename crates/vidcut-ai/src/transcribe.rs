@@ -73,12 +73,17 @@ impl Telling {
 
 fn needed_for(dir: &Path, files: &[&File], vad: bool) -> Vec<Need> {
     let mut out = Vec::new();
-    if let Some(r) = RUNTIME.filter(|r| !r.present(dir)) {
-        out.push(Need {
-            title: "transcribe.cpp's library".into(),
-            bytes: Some(r.bytes),
-            system: false,
-        });
+    if let Some(r) = RUNTIME {
+        let has_runtime = crate::models::store()
+            .expect("model store is not configured")
+            .has_runtime(dir, catalog::TRANSCRIBE_CPP, r.library);
+        if !has_runtime {
+            out.push(Need {
+                title: "transcribe.cpp's library".into(),
+                bytes: Some(r.bytes),
+                system: false,
+            });
+        }
     }
     let wanted = vad
         .then_some(&SILERO_VAD)
@@ -168,7 +173,8 @@ fn start(dir: &Path, runtime: &Runtime) -> Result<()> {
     if *started {
         return Ok(());
     }
-    let home = runtime.home(dir);
+    let store = crate::models::store()?;
+    let home = store.runtime_home(dir, catalog::TRANSCRIBE_CPP);
     #[cfg(windows)]
     {
         let longest = std::fs::read_dir(&home)?
@@ -225,7 +231,8 @@ fn get_ready(dir: &Path, files: &[&File], vad: bool, download: bool) -> Result<(
             dir.display()
         )));
     }
-    if !runtime.present(dir) {
+    let store = crate::models::store()?;
+    if !store.has_runtime(dir, catalog::TRANSCRIBE_CPP, runtime.library) {
         let archive = fetch(
             &Fetch {
                 url: runtime.url(),
@@ -274,41 +281,12 @@ pub(crate) fn inspect(dir: &Path, file: &File, download: bool) -> Result<catalog
 }
 
 fn unpack(archive: &Path, runtime: &Runtime, dir: &Path) -> Result<()> {
-    let home = runtime.home(dir);
-    let _held = vidcut_system::temp::lock(&home)?;
-    if runtime.present(dir) {
-        return Ok(());
-    }
-    let part = vidcut_system::temp::dir(&home)?;
-    let gz = flate2::read::GzDecoder::new(std::fs::File::open(archive)?);
-    tar::Archive::new(gz).unpack(part.path())?;
-    let inner = std::iter::once(part.path().to_path_buf())
-        .chain(
-            std::fs::read_dir(part.path())?
-                .filter_map(|e| e.ok())
-                .map(|e| e.path()),
-        )
-        .find(|d| d.join(runtime.library).is_file())
-        .ok_or_else(|| {
-            Error::Invalid(format!(
-                "{}: no {} in it",
-                archive.display(),
-                runtime.library
-            ))
-        })?;
-    let _ = std::fs::remove_dir_all(&home);
-    if inner == part.path() {
-        part.keep(&home)?;
-    } else {
-        std::fs::rename(&inner, &home)?;
-    }
-    let _ = std::fs::remove_file(archive);
-    for old in runtime.older(dir) {
-        let _ = std::fs::remove_dir_all(&old);
-        let mut lock = old.into_os_string();
-        lock.push(".lock");
-        let _ = std::fs::remove_file(lock);
-    }
+    crate::models::store()?.unpack_runtime(
+        dir,
+        archive,
+        catalog::TRANSCRIBE_CPP,
+        runtime.library,
+    )?;
     Ok(())
 }
 
@@ -1210,20 +1188,6 @@ mod tests {
             super::speakers_by(None, Default::default()).map(|f| f.name),
             None
         );
-    }
-
-    #[test]
-    fn an_existing_library_is_not_unpacked_again() {
-        let Some(runtime) = super::RUNTIME else {
-            return;
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let home = runtime.home(dir.path());
-        std::fs::create_dir_all(&home).unwrap();
-        let library = home.join(runtime.library);
-        std::fs::write(&library, b"kept").unwrap();
-        super::unpack(&dir.path().join("missing.tar.gz"), &runtime, dir.path()).unwrap();
-        assert_eq!(std::fs::read(&library).unwrap(), b"kept");
     }
 
     #[test]

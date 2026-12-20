@@ -29,7 +29,6 @@ use vidcut_project::model::{
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_storage::cache;
-use vidcut_system::dirs;
 
 use vidcut_project::lookup;
 
@@ -640,7 +639,7 @@ impl AvEnv {
         follow: vidcut_project::analysis::Follow,
         download: bool,
     ) -> Result<(MeasureKey, Arc<Tracked>)> {
-        let dir = dirs::models();
+        let dir = vidcut_storage::models::dir();
         if follow.point.is_none() {
             vidcut_ai::vittrack::get_ready(&dir, download).map_err(av_error)?;
         }
@@ -1015,7 +1014,7 @@ impl AvEnv {
                 vidcut_ai::transcribe::voice_activity(
                     media,
                     stream,
-                    &dirs::models(),
+                    &vidcut_storage::models::dir(),
                     download,
                     mixed,
                 )
@@ -1032,7 +1031,7 @@ impl AvEnv {
         look: Look,
         download: bool,
     ) -> Result<Arc<Detections>> {
-        let dir = dirs::models();
+        let dir = vidcut_storage::models::dir();
         vidcut_ai::subjects::get_ready(&dir, subject, look.model, download).map_err(av_error)?;
         let key = looked(vidcut_ai::subjects::name(subject, look.model), &look);
         let key = look.side.map_or(key.clone(), |s| format!("{key}-s{s}"));
@@ -1186,7 +1185,7 @@ impl AvEnv {
     }
 
     pub(crate) fn voice_isolation(&self, download: bool) -> Result<()> {
-        vidcut_ai::isolate::get_ready(&dirs::models(), download).map_err(av_error)
+        vidcut_ai::isolate::get_ready(&vidcut_storage::models::dir(), download).map_err(av_error)
     }
 
     pub(crate) fn ai_upscaler(
@@ -1194,7 +1193,8 @@ impl AvEnv {
         upscaler: vidcut_project::model::Upscaler,
         download: bool,
     ) -> Result<()> {
-        vidcut_ai::upscale::get_ready(&dirs::models(), upscaler, download).map_err(av_error)
+        vidcut_ai::upscale::get_ready(&vidcut_storage::models::dir(), upscaler, download)
+            .map_err(av_error)
     }
 
     pub(crate) fn interpolator(
@@ -1202,7 +1202,8 @@ impl AvEnv {
         retime: vidcut_project::model::Retime,
         download: bool,
     ) -> Result<()> {
-        vidcut_ai::interpolate::get_ready(&dirs::models(), retime, download).map_err(av_error)
+        vidcut_ai::interpolate::get_ready(&vidcut_storage::models::dir(), retime, download)
+            .map_err(av_error)
     }
 
     pub(crate) fn salience(
@@ -1211,7 +1212,7 @@ impl AvEnv {
         look: Look,
         download: bool,
     ) -> Result<Arc<Detections>> {
-        let dir = dirs::models();
+        let dir = vidcut_storage::models::dir();
         vidcut_ai::salience::get_ready(&dir, download).map_err(av_error)?;
         measured(
             &self.memos.subjects,
@@ -1327,7 +1328,7 @@ impl AvEnv {
             ));
         }
         vidcut_play::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
-        let dir = dirs::models();
+        let dir = vidcut_storage::models::dir();
         let size = mask_size(size);
         vidcut_play::mask::get_ready(&dir, size, download).map_err(av_error)?;
         let piece = plan
@@ -1373,7 +1374,7 @@ impl AvEnv {
         }
         let plan = vidcut_plan::render::spec::build(p, &need.plan)?;
         vidcut_play::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
-        let dir = dirs::models();
+        let dir = vidcut_storage::models::dir();
         let size = mask_size(need.size);
         vidcut_play::mask::get_ready(&dir, size, need.download).map_err(av_error)?;
         let decoder = crate::preferences::gpu_decoding().own_decoder();
@@ -1633,9 +1634,14 @@ impl AvEnv {
                 .insert(mem_key, cached.clone());
             return Ok(cached);
         }
-        let extracted =
-            vidcut_ai::voices::extract_from_plan(&dirs::models(), plan, speech, mixed, download)
-                .map_err(av_error)?;
+        let extracted = vidcut_ai::voices::extract_from_plan(
+            &vidcut_storage::models::dir(),
+            plan,
+            speech,
+            mixed,
+            download,
+        )
+        .map_err(av_error)?;
         if let Ok(raw) = serde_json::to_vec(&extracted) {
             let _ = cache::analysis::write(&key.1, &key.0, &key.1.stamp(&raw));
         }
@@ -1656,7 +1662,7 @@ impl AvEnv {
     ) -> Result<vidcut_project::voices::Signature> {
         let plan = &vidcut_plan::render::spec::build(p, spec)?;
         vidcut_ai::voices::extract_span_from_plan(
-            &dirs::models(),
+            &vidcut_storage::models::dir(),
             plan,
             start,
             end,
@@ -3699,7 +3705,7 @@ fn start_timecode(
 
 fn speech_options(asked: &Asked) -> Result<vidcut_ai::transcribe::Options<'static>> {
     crate::cache_store::ready();
-    static MODELS: LazyLock<PathBuf> = LazyLock::new(dirs::models);
+    static MODELS: LazyLock<PathBuf> = LazyLock::new(vidcut_storage::models::dir);
     let key = match asked.model.paid() && asked.model_file.is_none() {
         true => crate::services::key(asked.model)?,
         false => None,

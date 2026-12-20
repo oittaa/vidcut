@@ -277,7 +277,7 @@ impl ExportUi {
             return *free;
         }
         let target = dir.ancestors().find(|p| p.exists()).unwrap_or(dir);
-        let free = vidcut_system::disk::Disk::of(target).map(|d| d.free);
+        let free = crate::bridge::ask().disk_free(target);
         self.disk_cache.insert(dir.to_path_buf(), (now, free));
         free
     }

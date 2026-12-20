@@ -36,7 +36,7 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
         keep.extend(["presets", "themes", "looks", "LUT", "layouts"].map(|d| dirs.config.join(d)));
     }
     if keep_downloads {
-        keep.push(vidcut_system::dirs::models());
+        keep.push(vidcut_storage::models::dir());
     }
     if let Ok(p) = crate::preferences::load() {
         let f = p.playback_files;

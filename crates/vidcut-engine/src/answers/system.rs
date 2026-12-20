@@ -91,6 +91,10 @@ impl System for Answers {
         vidcut_storage::settings::preferences_path()
     }
 
+    fn disk_free(&self, path: &std::path::Path) -> Option<u64> {
+        vidcut_storage::cache::disk_free(path)
+    }
+
     fn ensure_lut_folder(&self) -> Result<std::path::PathBuf> {
         vidcut_storage::settings::ensure_luts_dir()
     }
