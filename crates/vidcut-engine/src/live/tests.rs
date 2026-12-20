@@ -792,6 +792,7 @@ fn registers_list_omitted_scope_and_global_clear_sync_live_snapshot() {
 fn registers_list_picks_up_outside_global_writes() {
     let dir = tempfile::tempdir().unwrap();
     let (handle, thread, _, _) = start_nested_live(&dir);
+    let _ = call(&handle, "selection.get", json!({}));
     let regs = dir.path().join("registers");
     let reg = vidcut_commands::registers::Register {
         name: "Outside".into(),
