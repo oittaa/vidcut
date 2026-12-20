@@ -8,7 +8,8 @@ use vidcut_settings::preferences::PlaybackFiles;
 use crate::disk_cache::{self, Kind};
 
 pub use crate::disk_cache::{
-    Disk, KEEP_FREE_PERCENT, Limit, Policy, REBUILD_EVERY, Usage, rebuild, set_policy, start, usage,
+    Disk, KEEP_FREE_PERCENT, Limit, Policy, REBUILD_EVERY, Usage, rebuild, set_policy, start,
+    start_background, usage,
 };
 
 pub fn disk_free(path: &Path) -> Option<u64> {

@@ -152,7 +152,6 @@ pub(in crate::live) fn run_projectless(
         Request::Picture(_) => picture::run_projectless(envelope, prefs, load_error, pieces),
         Request::Project(_) => project::run_projectless(envelope, prefs, load_error, pieces),
         Request::Sound(_) => sound::run_projectless(envelope, pieces),
-        Request::Timeline(_) => timeline::run_projectless(envelope, pieces),
         _ => Err(Error::internal("command is not projectless")),
     }?;
     r.dry_run |= dry_run;
