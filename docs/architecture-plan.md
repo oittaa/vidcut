@@ -772,7 +772,7 @@ Checks:
 - [ ] Only the settings owner of the engine gets preferences from storage.
 - [ ] Each other part gets the values that it uses when a caller calls it or starts it.
 - [ ] A changed preference goes to the parts through the engine.
-- [ ] This step removes the values that all of the process uses. A value stays if the process has only one item of that type.
+- [ ] This step removes the values that all of the process uses. A value stays if the process has only one item of that type. The caches of drawing, the media part, masks and audio plugins stay until step 24.
 
 Checks:
 
@@ -791,6 +791,7 @@ Before this step, the code that makes the picture and mixes the sound is in the 
 - [ ] Audio plugins are a dedicated part. That part finds them, runs them in a dedicated process and shows their windows.
 - [ ] The renderer gives sound to a plugin and gets sound back. The window of a plugin comes from the same plugin instance that makes the sound.
 - [ ] The media part does not know the drawing plan. It gets files, times and sizes.
+- [ ] The caches of drawing, the media part, masks and audio plugins are not values that all of the process uses. The renderer and the audio plugins part keep them.
 
 Checks:
 
