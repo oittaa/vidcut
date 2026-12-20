@@ -20,7 +20,6 @@ vidcut-log.workspace = true
 vidcut-project.workspace = true
 vidcut-plan.workspace = true
 vidcut-media.workspace = true
-vidcut-plugins.workspace = true
 vidcut-ai.workspace = true
 vidcut-draw.workspace = true
 vidcut-render.workspace = true
@@ -36,7 +35,6 @@ wgpu.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
-vidcut-plugins = { workspace = true, features = ["test-support"] }
 vidcut-settings.workspace = true
 vidcut-storage.workspace = true
 tempfile.workspace = true
