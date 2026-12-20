@@ -124,6 +124,15 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             },
         ),
         request @ Request::Media(MediaCommand::MediaTranscriptsRemove { .. }) => {
+            if live.headless {
+                return live.default_step(
+                    Envelope {
+                        request,
+                        ..envelope
+                    },
+                    job,
+                );
+            }
             let result = live.edit_recorded(
                 Envelope {
                     request,

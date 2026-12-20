@@ -180,6 +180,7 @@ pub(in crate::live) fn masks_first(live: &Live, envelope: &Envelope) -> Option<R
             let jobs = jobs.as_ref().map(|j| j.to_vec());
             let plan = crate::queue::plan(p, &proxies, jobs.as_deref(), *again, *replace);
             let plan = plan.ok()?;
+            plan.refuse(*again).ok()?;
             let exports = plan.render.iter().map(|j| (&j.project, &j.params));
             crate::session::masks_first(p, sheet_id, &proxies, exports)
         }

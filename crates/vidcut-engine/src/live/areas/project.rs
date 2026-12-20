@@ -166,24 +166,27 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 else {
                     return Step::Now(Err(live.no_project()));
                 };
-                let cancel = job
-                    .reply
-                    .as_ref()
-                    .map(|r| r.cancel.clone())
-                    .unwrap_or_default();
-                let res = job
-                    .pieces
-                    .record("export", || {
-                        crate::live::render_cache((&project, &path), cancel, envelope.dry_run)
-                    })
-                    .map(|status| Response {
-                        result: vidcut_commands::Answer::Project(
-                            vidcut_commands::ProjectAnswer::CacheRender(Box::new(status)),
-                        ),
-                        dry_run: envelope.dry_run,
-                        ..Response::default()
-                    });
-                return Step::Now(res);
+                let dry_run = envelope.dry_run;
+                let pieces = job.pieces.clone();
+                return Step::Task(
+                    Work::Job,
+                    Box::new(move |progress| {
+                        let cancel = progress
+                            .as_ref()
+                            .map(|(_, c)| c.clone())
+                            .unwrap_or_default();
+                        let status = pieces.record("export", || {
+                            crate::live::render_cache((&project, &path), cancel, dry_run)
+                        })?;
+                        Ok(Response {
+                            result: vidcut_commands::Answer::Project(
+                                vidcut_commands::ProjectAnswer::CacheRender(Box::new(status)),
+                            ),
+                            dry_run,
+                            ..Response::default()
+                        })
+                    }),
+                );
             }
             match live.project.project() {
                 Some(p) => {
