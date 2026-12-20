@@ -183,7 +183,7 @@ fn decoding(hwdec: &str) -> Option<String> {
 
 impl Workspace {
     pub(crate) fn new(live: bridge::Bridge) -> Self {
-        let options = super::timeline::Options::load();
+        let options = super::timeline::load_options();
         let offline_compare = options.offline_compare;
         let prefs = crate::bridge::ask().preferences().unwrap_or_default();
         let tiles = bridge::ask().strips(&prefs.thumbnails);
@@ -1015,7 +1015,7 @@ impl Workspace {
 
     pub(super) fn after_reset(&mut self) {
         self.desk.folders = super::folders::Folders::load();
-        self.timeline.swap_options(super::timeline::Options::load());
+        self.timeline.swap_options(super::timeline::load_options());
         self.viewer
             .swap_background(crate::viewer::load_viewer_background());
         self.dialogs.swap_recent(crate::dialogs::recent_projects());

@@ -200,7 +200,7 @@ impl Workspace {
                     if r.clicked() {
                         let o = &mut ws.timeline.options;
                         o.ppf = (o.ppf * 1.5).min(*ZOOM.end());
-                        o.save();
+                        super::save_options(o);
                     }
                     r
                 }
@@ -209,7 +209,7 @@ impl Workspace {
                     if r.clicked() {
                         let o = &mut ws.timeline.options;
                         o.ppf = (o.ppf / 1.5).max(*ZOOM.start());
-                        o.save();
+                        super::save_options(o);
                     }
                     r
                 }
@@ -587,7 +587,7 @@ impl Workspace {
             ui.radio_value(&mut o.dynamic_mode, tools::DynamicMode::Slip, "Slip");
             ui.radio_value(&mut o.dynamic_mode, tools::DynamicMode::Slide, "Slide");
             if o.dynamic_mode != before {
-                o.save();
+                super::save_options(o);
                 ui.close();
             }
         });
@@ -688,7 +688,7 @@ impl Workspace {
                 let r = icon_toggle(ui, glyph, "Linked Selection", linked).on_hover_text(tip);
                 if r.clicked() {
                     self.timeline.options.linked_selection = !linked;
-                    self.timeline.options.save();
+                    super::save_options(&self.timeline.options);
                 }
                 r
             }
@@ -765,7 +765,7 @@ impl Workspace {
         ui.checkbox(&mut o.boring, "Boring Detector");
         let open_boring = ui.button("Analyze Timeline Edits…").clicked();
         if *o != before {
-            o.save();
+            super::save_options(o);
         }
         if open_boring {
             self.timeline.boring_dialog = Some((
@@ -1905,7 +1905,7 @@ impl crate::timeline::TimelineView {
 
     pub(super) fn toggle_snap(&mut self) {
         self.options.snapping = !self.options.snapping;
-        self.options.save();
+        super::save_options(&self.options);
     }
 
     pub(super) fn scroll_rows(&mut self, ui: &egui::Ui, band: Rect, rows: &Rows) {

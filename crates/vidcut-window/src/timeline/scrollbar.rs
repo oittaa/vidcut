@@ -468,7 +468,7 @@ impl Workspace {
         }
         if resp.drag_stopped() {
             if matches!(held, Some(Grab::LeftEdge { .. } | Grab::RightEdge { .. })) {
-                self.timeline.options.save();
+                super::save_options(&self.timeline.options);
             }
             ui.data_mut(|d| d.remove::<Grab>(grab_key));
         }

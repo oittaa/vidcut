@@ -1,49 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Media,
-    Projects,
-    Exports,
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Saved {
-    #[serde(default)]
-    media: Option<PathBuf>,
-    #[serde(default)]
-    projects: Option<PathBuf>,
-    #[serde(default)]
-    exports: Option<PathBuf>,
-}
-
-impl Saved {
-    fn slot(&mut self, kind: Kind) -> &mut Option<PathBuf> {
-        match kind {
-            Kind::Media => &mut self.media,
-            Kind::Projects => &mut self.projects,
-            Kind::Exports => &mut self.exports,
-        }
-    }
-}
+pub(crate) use vidcut_settings::window::{FolderKind as Kind, SavedFolders as Saved};
 
 #[derive(Clone, Default)]
 pub(crate) struct Folders(Arc<Mutex<Saved>>);
 
-fn path() -> PathBuf {
-    vidcut_system::dirs::state().join("folders.json")
-}
-
 impl Folders {
     pub(crate) fn load() -> Self {
-        let saved = std::fs::read_to_string(path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        Self(Arc::new(Mutex::new(saved)))
+        Self(Arc::new(Mutex::new(crate::bridge::ask().folders())))
     }
 
     pub(crate) fn forget(&self) -> Folders {
@@ -75,15 +40,6 @@ impl Folders {
             return;
         }
         *saved.slot(kind) = Some(folder.to_path_buf());
-        let file = path();
-        let written = serde_json::to_string_pretty(&*saved)
-            .map_err(std::io::Error::other)
-            .and_then(|text| {
-                std::fs::create_dir_all(file.parent().expect("in the state dir"))?;
-                vidcut_system::temp::write(&file, text.as_bytes())
-            });
-        if let Err(e) = written {
-            vidcut_log::warn!("{}: {e}", file.display());
-        }
+        crate::bridge::ask().save_folders(&saved);
     }
 }

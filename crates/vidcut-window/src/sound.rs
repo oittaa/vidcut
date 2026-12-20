@@ -93,7 +93,7 @@ impl SoundUi {
         };
         if let Some(on) = vca {
             self.mixer.options.vca = on;
-            self.mixer.options.save();
+            mixer::save_mixer_options(&self.mixer.options);
         }
         None
     }

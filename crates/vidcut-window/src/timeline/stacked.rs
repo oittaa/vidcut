@@ -942,7 +942,7 @@ impl Workspace {
                 self.timeline.stacked.add_pane(id, ppf);
                 if !self.timeline.options.stacked_timelines {
                     self.timeline.options.stacked_timelines = true;
-                    self.timeline.options.save();
+                    super::save_options(&self.timeline.options);
                 }
             }
             StackedTimelineAction::ClosePane => {

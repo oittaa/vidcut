@@ -36,12 +36,12 @@ impl Workspace {
         };
         if fired.pressed(Action::Snapping) && self.timeline.drag.is_none() {
             self.timeline.options.snapping = !self.timeline.options.snapping;
-            self.timeline.options.save();
+            super::save_options(&self.timeline.options);
         }
         let cut = self.desk.page == Page::Cut;
         if fired.pressed(Action::LinkedSelection) && self.timeline.drag.is_none() && !cut {
             self.timeline.options.linked_selection = !self.timeline.options.linked_selection;
-            self.timeline.options.save();
+            super::save_options(&self.timeline.options);
         }
         if fired.pressed(Action::LinkClips)
             && !cut
@@ -538,7 +538,7 @@ impl Workspace {
         });
         if extend != self.timeline.options.extend_beyond {
             self.timeline.options.extend_beyond = extend;
-            self.timeline.options.save();
+            super::save_options(&self.timeline.options);
         }
         if open && !done {
             self.timeline.duration_dialog = Some(text);
@@ -1213,7 +1213,7 @@ impl Workspace {
                 .collect();
         }
         if *o != before {
-            o.save();
+            super::save_options(o);
         }
         self.set_view_options(sheet_id, set, track_heights);
         Ok(())

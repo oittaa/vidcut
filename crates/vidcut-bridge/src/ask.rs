@@ -7,8 +7,9 @@ use std::time::Duration;
 use vidcut_project::model::SheetId;
 
 use vidcut_base::Result;
+use vidcut_commands::window_state::{TimelineOptions, WindowState};
 use vidcut_commands::{
-    FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request,
+    FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request, ViewerBackground,
 };
 use vidcut_project::catalog::{File, Need};
 use vidcut_project::export::{ExportParams, ExportSettings, MoreRefused};
@@ -36,6 +37,7 @@ use vidcut_project::transcript::{Asked, Speech};
 use vidcut_settings::looks::{Look, LookKind};
 use vidcut_settings::preferences::{AudioPluginPrefs, Preferences, Scope, Scopes, Thumbnails};
 use vidcut_settings::themes::Listed;
+use vidcut_settings::window::{MixerOptions, PoolOptions, SavedFolders, WindowPlacement};
 
 use crate::{Strips, Wake};
 
@@ -378,7 +380,24 @@ pub trait Titles {
     fn still_picture(&self, path: &Path, height: u32) -> Option<Image>;
 }
 
-pub trait Ask: Edits + AiModels + Places + Exports + System + Plugins + Titles + Sync {}
+pub trait SavedState {
+    fn window_placement(&self, name: &str) -> Option<WindowPlacement>;
+    fn save_window_placement(&self, name: &str, placement: &WindowPlacement);
+    fn folders(&self) -> SavedFolders;
+    fn save_folders(&self, folders: &SavedFolders);
+    fn pool_options(&self) -> PoolOptions;
+    fn save_pool_options(&self, options: &PoolOptions);
+    fn mixer_options(&self) -> MixerOptions;
+    fn save_mixer_options(&self, options: &MixerOptions);
+    fn window_state(&self) -> WindowState;
+    fn save_viewer_background(&self, background: ViewerBackground);
+    fn save_timeline_options(&self, options: &TimelineOptions);
+}
+
+pub trait Ask:
+    Edits + AiModels + Places + Exports + System + Plugins + Titles + SavedState + Sync
+{
+}
 
 static ANSWERS: OnceLock<&'static dyn Ask> = OnceLock::new();
 

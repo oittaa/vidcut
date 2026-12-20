@@ -21,7 +21,6 @@ use eframe::egui::{
     self, Color32, CornerRadius, Pos2, Rangef, Rect, RichText, Sense, Stroke, UiBuilder, Vec2,
     pos2, vec2,
 };
-use serde_json::json;
 use vidcut_commands::{
     EditCommand, EditDissolve, EditOverwrite, EditRemoveTransition, Envelope, MediaCommand,
     MediaSet, OneOrMany, Page, PoolMode, PoolSet, PoolSort, ProjectCommand, ProjectSet, Request,
@@ -452,16 +451,8 @@ fn boxed(selected: &[MediaId], inside: Vec<MediaId>, toggle: bool) -> Vec<MediaI
     out
 }
 
-fn strip_path() -> std::path::PathBuf {
-    vidcut_system::dirs::config().join("pool.json")
-}
-
 fn strip_kept() -> bool {
-    std::fs::read_to_string(strip_path())
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v["metadata"].as_bool())
-        .unwrap_or(true)
+    crate::bridge::ask().pool_options().metadata
 }
 
 fn header_sort(column: usize, sort: PoolSort, descending: bool) -> Option<(PoolSort, bool)> {
@@ -3377,12 +3368,8 @@ impl crate::pool::PoolUi {
 
     pub(crate) fn show_metadata_strip(&mut self, on: bool) {
         self.metadata_strip = on;
-        if let Some(dir) = strip_path().parent()
-            && std::fs::create_dir_all(dir).is_ok()
-        {
-            let text = json!({ "metadata": on }).to_string();
-            let _ = vidcut_system::temp::write(&strip_path(), text.as_bytes());
-        }
+        crate::bridge::ask()
+            .save_pool_options(&vidcut_settings::window::PoolOptions { metadata: on });
     }
 
     pub(crate) fn bin_target_at(&self, pos: Pos2) -> Option<String> {
@@ -3408,6 +3395,7 @@ impl crate::pool::PoolUi {
 mod tests {
 
     use super::*;
+    use serde_json::json;
     use vidcut_project::model::{NextIds, Settings};
 
     fn media(id: MediaId, name: &str, bin: &str) -> Media {

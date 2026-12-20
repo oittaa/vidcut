@@ -369,12 +369,7 @@ pub(super) fn stripe_at(
         .next()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
-pub(crate) enum DynamicMode {
-    #[default]
-    Slip,
-    Slide,
-}
+pub(crate) use vidcut_commands::window_state::DynamicMode;
 
 #[derive(Debug, Default)]
 pub(crate) struct Dynamic {
@@ -1056,7 +1051,7 @@ impl Workspace {
                 DynamicTrimMode::Slip => DynamicMode::Slip,
                 DynamicTrimMode::Slide => DynamicMode::Slide,
             };
-            self.timeline.options.save();
+            super::save_options(&self.timeline.options);
         }
         if let Some(on) = r.on
             && on != self.timeline.dynamic.is_some()
@@ -1651,7 +1646,7 @@ impl crate::timeline::TimelineView {
             o.boring = true;
             o.boring_secs = secs;
             o.jump_frames = frames;
-            o.save();
+            super::save_options(o);
             self.boring_dialog = None;
         } else if !open || cancel {
             self.boring_dialog = None;

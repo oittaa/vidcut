@@ -129,25 +129,12 @@ impl ViewerUi {
     }
 }
 
-fn viewer_background_path() -> std::path::PathBuf {
-    vidcut_system::dirs::config().join("viewer_background.json")
-}
-
 pub(crate) fn load_viewer_background() -> vidcut_commands::ViewerBackground {
-    std::fs::read_to_string(viewer_background_path())
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    crate::bridge::ask().window_state().viewer_background
 }
 
 fn save_viewer_background(bg: vidcut_commands::ViewerBackground) {
-    let path = viewer_background_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(&bg) {
-        let _ = vidcut_system::temp::write(&path, text.as_bytes());
-    }
+    crate::bridge::ask().save_viewer_background(bg);
 }
 
 pub(super) const ACTIVE_ANGLE: Color32 = Color32::from_rgb(230, 50, 50);

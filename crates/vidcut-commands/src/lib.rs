@@ -7,6 +7,7 @@ mod protocol;
 pub mod registers;
 pub mod steps;
 mod types;
+pub mod window_state;
 
 pub use answer::*;
 pub use area::*;

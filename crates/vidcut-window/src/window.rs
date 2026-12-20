@@ -1,52 +1,17 @@
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
-use serde::{Deserialize, Serialize};
+use vidcut_settings::window::WindowPlacement as Kept;
 
 pub(super) const SETTLE: Duration = Duration::from_millis(500);
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(super) struct Kept {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    size: Option<[f32; 2]>,
-    maximized: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    windows: Option<[i32; 4]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    macos: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    position: Option<[f32; 2]>,
-}
-
-fn path(file: &str) -> PathBuf {
-    vidcut_system::dirs::state().join(file)
-}
-
 fn read(file: &str) -> Option<Kept> {
-    let kept: Kept = serde_json::from_str(&std::fs::read_to_string(path(file)).ok()?).ok()?;
-    let size = kept.size.is_none_or(|s| {
-        s.iter()
-            .all(|v| v.is_finite() && (1.0..=16384.0).contains(v))
-    });
-    let position = kept
-        .position
-        .is_none_or(|p| p.iter().all(|v| v.is_finite()));
-    (size && position).then_some(kept)
+    crate::bridge::ask().window_placement(file)
 }
 
 fn write(file: &str, kept: &Kept) {
-    let file = path(file);
-    let written = serde_json::to_string_pretty(kept)
-        .map_err(std::io::Error::other)
-        .and_then(|text| {
-            std::fs::create_dir_all(file.parent().expect("in the state dir"))?;
-            vidcut_system::temp::write(&file, text.as_bytes())
-        });
-    if let Err(e) = written {
-        vidcut_log::warn!("{}: {e}", file.display());
-    }
+    crate::bridge::ask().save_window_placement(file, kept);
 }
 
 #[derive(Debug)]
