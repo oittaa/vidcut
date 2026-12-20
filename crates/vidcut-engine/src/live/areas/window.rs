@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 use vidcut_base::{Error, Result};
@@ -19,7 +18,6 @@ use crate::live::{
     DynamicTrim, GuiChange, Job, Live, MAX_SPEED, Msg, Origin, PageTime, PlayerId, Screens,
     StackedTimelinesChange, Step, TIMELINE, TRACKER_SCALE_MOST, TrimEditor, WindowChange,
 };
-use crate::session::Hooks;
 
 fn resolve_track_ref(
     p: Option<&Project>,
@@ -1485,12 +1483,87 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
         }
         request @ Request::Window(
             WindowCommand::FrameRender { .. } | WindowCommand::FrameScope { .. },
-        ) => live.project_task(
+        ) => live.project_task_with(
             Envelope {
                 request,
                 ..envelope
             },
             job,
+            |project, path, envelope, sheet_id, _hooks, pieces| match &envelope.request {
+                Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
+                    at,
+                    out,
+                    media,
+                    generator,
+                    settings,
+                    width,
+                    viewer: true,
+                })) => {
+                    if media.is_some() {
+                        return Err(Error::invalid(
+                            "the viewer draws the timeline: leave out media",
+                        ));
+                    }
+                    if vidcut_edit::ops::generators::source_of(*generator, settings)?.is_some() {
+                        return Err(Error::invalid(
+                            "the viewer draws the timeline: leave out generator",
+                        ));
+                    }
+                    let a = pieces.record("renderer", || -> Result<_> {
+                        let p = crate::session::masks_made(project, sheet_id, path)?;
+                        crate::live::draw::render(&p, sheet_id, at, out, *width, None)
+                    })?;
+                    Ok(Response {
+                        result: Answer::Window(WindowAnswer::FrameRender(Box::new(a))),
+                        ..Response::default()
+                    })
+                }
+                Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
+                    at,
+                    out,
+                    media,
+                    generator,
+                    settings,
+                    width,
+                    viewer: false,
+                })) => {
+                    let generator = vidcut_edit::ops::generators::source_of(*generator, settings)?;
+                    let a = pieces.record("export", || -> Result<_> {
+                        let p = crate::session::masks_made(project, sheet_id, path)?;
+                        crate::export::frame(
+                            &p,
+                            sheet_id,
+                            at,
+                            out,
+                            *media,
+                            generator.as_ref(),
+                            *width,
+                            None,
+                        )
+                    })?;
+                    Ok(Response {
+                        result: Answer::Window(WindowAnswer::FrameRender(Box::new(a))),
+                        ..Response::default()
+                    })
+                }
+                Request::Window(WindowCommand::FrameScope(vidcut_commands::FrameScope {
+                    at,
+                    out,
+                    scope,
+                    width,
+                    height,
+                })) => {
+                    let a = pieces.record("renderer", || -> Result<_> {
+                        let p = crate::session::masks_made(project, sheet_id, path)?;
+                        crate::live::draw::scope(&p, sheet_id, at, out, *scope, (*width, *height))
+                    })?;
+                    Ok(Response {
+                        result: Answer::Window(WindowAnswer::FrameScope(Box::new(a))),
+                        ..Response::default()
+                    })
+                }
+                _ => unreachable!("checked by dispatch"),
+            },
         ),
         request => live.default_step(
             Envelope {
@@ -1499,89 +1572,5 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             },
             job,
         ),
-    }
-}
-
-pub(crate) fn headless_render(
-    project: &Project,
-    path: &Path,
-    envelope: &Envelope,
-    sheet_id: &SheetId,
-    _hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    match &envelope.request {
-        Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
-            at,
-            out,
-            media,
-            generator,
-            settings,
-            width,
-            viewer: true,
-        })) => {
-            if media.is_some() {
-                return Err(Error::invalid(
-                    "the viewer draws the timeline: leave out media",
-                ));
-            }
-            if vidcut_edit::ops::generators::source_of(*generator, settings)?.is_some() {
-                return Err(Error::invalid(
-                    "the viewer draws the timeline: leave out generator",
-                ));
-            }
-            let p = crate::session::masks_made(project, sheet_id, path)?;
-            let a = crate::live::draw::render(&p, sheet_id, at, out, *width, None)?;
-            Ok(Response {
-                result: Answer::Window(WindowAnswer::FrameRender(Box::new(a))),
-                ..Response::default()
-            })
-        }
-        Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
-            at,
-            out,
-            media,
-            generator,
-            settings,
-            width,
-            viewer: false,
-        })) => {
-            let generator = vidcut_edit::ops::generators::source_of(*generator, settings)?;
-            let p = crate::session::masks_made(project, sheet_id, path)?;
-            let a = crate::export::frame(
-                &p,
-                sheet_id,
-                at,
-                out,
-                *media,
-                generator.as_ref(),
-                *width,
-                None,
-            )?;
-            Ok(Response {
-                result: Answer::Window(WindowAnswer::FrameRender(Box::new(a))),
-                ..Response::default()
-            })
-        }
-        Request::Window(WindowCommand::FrameScope(vidcut_commands::FrameScope {
-            at,
-            out,
-            scope,
-            width,
-            height,
-        })) => {
-            let a = crate::live::draw::scope(
-                &crate::session::masks_made(project, sheet_id, path)?,
-                sheet_id,
-                at,
-                out,
-                *scope,
-                (*width, *height),
-            )?;
-            Ok(Response {
-                result: Answer::Window(WindowAnswer::FrameScope(Box::new(a))),
-                ..Response::default()
-            })
-        }
-        _ => crate::session::render_fallback(project, path, envelope),
     }
 }

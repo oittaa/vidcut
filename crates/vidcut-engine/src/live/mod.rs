@@ -379,6 +379,7 @@ impl Live {
                             .then(|| playhead.unwrap_or_else(|| self.playback.position(TIMELINE)));
                         let inflight = InFlight {
                             origin: job.origin,
+                            pieces: job.pieces.clone(),
                             job: Some(job),
                             envelope,
                             now_ms: vidcut_system::time::now_ms(),
@@ -1082,6 +1083,7 @@ impl Live {
             dry_run: envelope.dry_run,
             said,
             notes: Vec::new(),
+            pieces: Pieces::default(),
         };
         if let Some(expected) = expected {
             let open = self.project.open_path_ref();

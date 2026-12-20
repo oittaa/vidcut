@@ -87,6 +87,7 @@ impl Live {
         export_ctrl: owners::jobs::ExportControl,
         progress_tx: Option<Sender<ReplyEvent>>,
         gate: Receiver<()>,
+        pieces: Pieces,
     ) {
         let tx = self.tx.clone();
         let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
@@ -123,30 +124,32 @@ impl Live {
                 };
             let _guard = vidcut_media::cancel::Guard::set(cancel.clone());
             let mut rendered_clips = Vec::new();
-            let result = crate::session::export_media(
-                &project,
-                &project.open_sheet(),
-                &project_path,
-                &params,
-                &mut crate::session::Hooks {
-                    cancel: &cancel,
-                    control: Some(export_ctrl.render()),
-                    latest_project: Some(export_ctrl.latest_project()),
-                    progress: &mut report,
-                },
-                &mut rendered_clips,
-                &mut |plan| {
-                    let _ = tx.send(Msg::JobPlanned {
-                        id: id.clone(),
-                        plan,
-                    });
-                    let _ = gate.recv();
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err(cancelled());
-                    }
-                    Ok(())
-                },
-            );
+            let result = pieces.record("export", || {
+                crate::session::export_media(
+                    &project,
+                    &project.open_sheet(),
+                    &project_path,
+                    &params,
+                    &mut crate::session::Hooks {
+                        cancel: &cancel,
+                        control: Some(export_ctrl.render()),
+                        latest_project: Some(export_ctrl.latest_project()),
+                        progress: &mut report,
+                    },
+                    &mut rendered_clips,
+                    &mut |plan| {
+                        let _ = tx.send(Msg::JobPlanned {
+                            id: id.clone(),
+                            plan,
+                        });
+                        let _ = gate.recv();
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(cancelled());
+                        }
+                        Ok(())
+                    },
+                )
+            });
             let _ = tx.send(Msg::JobDone {
                 id,
                 result,
@@ -291,6 +294,8 @@ impl Live {
             inflight.encode_id = None;
             inflight.fetched_steps.insert(need.key());
             let tx = self.tx.clone();
+            let part = need_part(&need);
+            let pieces = inflight.pieces.clone();
             let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Interactive, move || {
                 let stopped = cancel.load(Ordering::Relaxed);
                 let _guard = vidcut_media::cancel::Guard::set(cancel);
@@ -318,7 +323,7 @@ impl Live {
                 let result = if stopped {
                     Err(cancelled())
                 } else {
-                    crate::env::fetch_need(need)
+                    pieces.record(part, || crate::env::fetch_need(need))
                 };
                 let _ = tx.send(Msg::NeedDone {
                     inflight: Box::new(inflight),
@@ -419,7 +424,10 @@ impl Live {
             let result = if stopped {
                 Err(cancelled())
             } else {
-                crate::env::fetch_need(need)
+                let part = need_part(&need);
+                inflight
+                    .pieces
+                    .record(part, || crate::env::fetch_need(need))
             };
             let _ = tx.send(Msg::NeedDone {
                 inflight: Box::new(inflight),
@@ -637,16 +645,19 @@ impl Live {
         reply: Option<Reply>,
         error: Error,
     ) {
-        let command = vidcut_log::Command {
-            name: method.into(),
-            origin: origin.name().into(),
-            summary: method.into(),
-            error: Some(error.message.clone()),
-            rev: self.open_rev(),
-            changed: false,
-            took: started.elapsed(),
-        };
-        vidcut_log::command!(command);
+        log_command(
+            vidcut_log::Command {
+                name: method.into(),
+                origin: origin.name().into(),
+                summary: method.into(),
+                error: Some(error.message.clone()),
+                rev: self.open_rev(),
+                changed: false,
+                took: started.elapsed(),
+                pieces: Vec::new(),
+            },
+            false,
+        );
         if let Origin::Gui { .. } = origin
             && reply.as_ref().is_none_or(|r| r.notice)
             && error.code != vidcut_base::ErrorCode::Conflict
@@ -692,23 +703,23 @@ impl Live {
             .request
             .is_quiet_log(matches!(job.origin, Origin::Gui { .. }), job.dry_run);
         if !quiet || vidcut_log::enabled!(vidcut_log::Level::DEBUG) {
-            let command = vidcut_log::Command {
-                name: job.request.method(),
-                origin: job.origin.name().into(),
-                summary: self.summary(&job, &result),
-                error: result.as_ref().err().map(|e| e.message.clone()),
-                rev,
-                changed: !job.dry_run
-                    && (result.as_ref().is_ok_and(|r| !r.changes.is_empty())
-                        || (result.is_ok()
-                            && !job.request.opens_project()
-                            && job.rev.is_some_and(|before| before != rev))),
-                took: job.started.elapsed(),
-            };
-            match quiet {
-                true => vidcut_log::command!(quiet: command),
-                false => vidcut_log::command!(command),
-            }
+            log_command(
+                vidcut_log::Command {
+                    name: job.request.method(),
+                    origin: job.origin.name().into(),
+                    summary: self.summary(&job, &result),
+                    error: result.as_ref().err().map(|e| e.message.clone()),
+                    rev,
+                    changed: !job.dry_run
+                        && (result.as_ref().is_ok_and(|r| !r.changes.is_empty())
+                            || (result.is_ok()
+                                && !job.request.opens_project()
+                                && job.rev.is_some_and(|before| before != rev))),
+                    took: job.started.elapsed(),
+                    pieces: job.pieces.take(),
+                },
+                quiet,
+            );
         }
         if let (Err(e), Origin::Gui { .. }) = (&result, job.origin)
             && job.reply.as_ref().is_none_or(|r| r.notice)
@@ -920,5 +931,13 @@ impl Live {
                 result: Box::new(result),
             });
         });
+    }
+}
+
+fn log_command(command: vidcut_log::Command, quiet: bool) {
+    if quiet {
+        vidcut_log::command!(quiet: command);
+    } else {
+        vidcut_log::command!(command);
     }
 }

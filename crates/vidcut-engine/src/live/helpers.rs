@@ -31,6 +31,66 @@ pub(super) enum Step {
     Need(Box<vidcut_edit::editor::Need>, Box<InFlight>),
 }
 
+pub(in crate::live) fn need_part(need: &vidcut_edit::editor::Need) -> &'static str {
+    use vidcut_edit::editor::Need;
+    match need {
+        Need::Transcribe { .. }
+        | Need::TranscribeFiles { .. }
+        | Need::HeardSpeech { .. }
+        | Need::VoiceSignatures { .. }
+        | Need::VoiceSpanSignature { .. }
+        | Need::VoiceIsolation { .. }
+        | Need::AiUpscaler { .. }
+        | Need::Interpolator { .. }
+        | Need::Subjects { .. }
+        | Need::Salience { .. }
+        | Need::Tracked { .. }
+        | Need::SubjectMasks { .. } => "ai",
+        Need::Loudness { .. }
+        | Need::DuckingGraph { .. }
+        | Need::MeasureDucking { .. }
+        | Need::SilentParts { .. }
+        | Need::QuietEdges { .. }
+        | Need::SoundMatch { .. }
+        | Need::SmartSwitchEnvelope { .. }
+        | Need::PictureStats { .. }
+        | Need::TimelineColors { .. }
+        | Need::AutoBalance { .. }
+        | Need::PickedColors { .. }
+        | Need::Shake { .. }
+        | Need::LensDistortion { .. }
+        | Need::WindowFlow { .. }
+        | Need::SubjectTracks { .. } => "analysis",
+        Need::OpenTimeline { .. }
+        | Need::ParseOtio { .. }
+        | Need::ParseOtioHoldsProject { .. }
+        | Need::ParseCompoundStack { .. }
+        | Need::CompoundKind { .. }
+        | Need::ParseEditorTitle { .. }
+        | Need::ParseSubtitles { .. }
+        | Need::FormatSubtitles { .. }
+        | Need::ReadStillSidecar { .. } => "interop",
+        Need::Probe { .. }
+        | Need::ProbeMany { .. }
+        | Need::FindFiles { .. }
+        | Need::ReadFolder { .. }
+        | Need::MediaDetails { .. }
+        | Need::ReadFile { .. }
+        | Need::Exists { .. }
+        | Need::Present { .. }
+        | Need::ProxyFile { .. }
+        | Need::IsDir { .. } => "media",
+        Need::MarkerThumbs { .. } | Need::RenderStill { .. } | Need::ImportStillImage { .. } => {
+            "renderer"
+        }
+        Need::Transcripts { .. }
+        | Need::KnownVoices
+        | Need::SaveKnownVoice { .. }
+        | Need::PowerGrades => "storage",
+        Need::GenerateProxy { .. } => "export",
+    }
+}
+
 pub(super) fn need_job(
     request: &Request,
     project: Option<&Project>,
