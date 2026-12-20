@@ -177,7 +177,7 @@ impl Live {
         title: String,
         kind: &'static str,
     ) -> String {
-        if vidcut_commands::HEARS_KINDS.contains(&kind) {
+        if !self.headless && vidcut_commands::HEARS_KINDS.contains(&kind) {
             self.jobs.begin_hearing();
             self.follow_budget();
         }
@@ -196,7 +196,9 @@ impl Live {
             title.clone(),
         );
         self.jobs.add_simple(info, cancel.clone());
-        self.dirty = true;
+        if !self.headless {
+            self.dirty = true;
+        }
         let gate = self.take_turn(&id, false, &title, progress.as_ref());
         let tx = self.tx.clone();
         let project = self.open_tag();
@@ -281,6 +283,10 @@ impl Live {
                 .as_ref()
                 .map(|r| r.cancel.clone())
                 .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+            let progress = self
+                .headless
+                .then(|| job.reply.as_ref().map(|r| r.tx.clone()))
+                .flatten();
             inflight.job = Some(job);
             inflight.encode_id = None;
             inflight.fetched_steps.insert(need.key());
@@ -288,6 +294,27 @@ impl Live {
             let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Interactive, move || {
                 let stopped = cancel.load(Ordering::Relaxed);
                 let _guard = vidcut_media::cancel::Guard::set(cancel);
+                let _report = progress.map(|ptx| {
+                    vidcut_media::progress::Guard::set(Box::new(
+                        move |out: &Path, p: vidcut_project::export::notes::Progress| {
+                            let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
+                                job: None,
+                                title: None,
+                                queued: None,
+                                output: Some(0),
+                                outputs: Some(1),
+                                path: Some(out.to_path_buf()),
+                                frames: Some(p.frames),
+                                total: Some(p.total),
+                                pass: Some(p.pass),
+                                passes: Some(p.passes),
+                                measuring: Some(p.measuring),
+                                stage: p.stage,
+                                elapsed: Some(p.elapsed.as_secs_f64()),
+                            }));
+                        },
+                    ))
+                });
                 let result = if stopped {
                     Err(cancelled())
                 } else {
@@ -307,7 +334,7 @@ impl Live {
             &sheet_id,
             inflight.playhead,
         );
-        if vidcut_commands::HEARS_KINDS.contains(&kind) {
+        if !self.headless && vidcut_commands::HEARS_KINDS.contains(&kind) {
             self.jobs.begin_hearing();
             self.follow_budget();
         }
@@ -326,7 +353,9 @@ impl Live {
             title.clone(),
         );
         self.jobs.add_simple(info, cancel.clone());
-        self.dirty = true;
+        if !self.headless {
+            self.dirty = true;
+        }
         let gate = self.take_turn(&id, false, &title, progress.as_ref());
         inflight.job = Some(job);
         let tx = self.tx.clone();
@@ -489,9 +518,11 @@ impl Live {
         if let Some(next) = ended.next_turn {
             self.start_turn(&next);
         }
-        self.dirty = true;
-        if ended.hearing_ended {
-            self.follow_budget();
+        if !self.headless {
+            self.dirty = true;
+            if ended.hearing_ended {
+                self.follow_budget();
+            }
         }
         let Some(summary) = ended.summary else {
             return;
@@ -503,6 +534,9 @@ impl Live {
             "{}",
             summary.title
         );
+        if self.headless {
+            return;
+        }
         if summary.kind == "proxy" {
             self.media_facts.look_again();
         }
@@ -581,7 +615,9 @@ impl Live {
         self.answered(
             job,
             result.map(|mut r| {
-                if !self.headless {
+                if self.headless {
+                    r.rev = r.rev.max(rev);
+                } else {
                     r.rev = rev;
                 }
                 r

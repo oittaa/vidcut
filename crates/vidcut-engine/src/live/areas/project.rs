@@ -1,6 +1,6 @@
 use std::path::Path;
 use vidcut_base::{Error, Result};
-use vidcut_commands::{Envelope, ProjectCommand, RegisterScope, Request, Response};
+use vidcut_commands::{Envelope, ProjectCommand, Request, Response};
 use vidcut_project::Project;
 use vidcut_project::model::{Format, SheetId};
 use vidcut_storage::store::Store;
@@ -26,16 +26,19 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             if !live.headless {
                 live.refresh_registers();
             }
-            Step::Now(live.project.registers_list(scope).map(|a| Response {
-                result: vidcut_commands::Answer::Project(
-                    vidcut_commands::ProjectAnswer::RegistersList(a),
-                ),
-                ..Response::default()
-            }))
+            Step::Now(
+                live.project
+                    .registers_list(scope, &envelope)
+                    .map(|a| Response {
+                        result: vidcut_commands::Answer::Project(
+                            vidcut_commands::ProjectAnswer::RegistersList(a),
+                        ),
+                        ..Response::default()
+                    }),
+            )
         }
         Request::Project(ProjectCommand::RegistersClear { slot, scope }) => {
-            let (reply, updated) = match live.project.registers_clear(slot, scope, envelope.dry_run)
-            {
+            let (reply, updated) = match live.project.registers_clear(slot, scope, &envelope) {
                 Ok(res) => res,
                 Err(e) => return Step::Now(Err(e)),
             };
@@ -173,25 +176,38 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
         Request::Project(ProjectCommand::CacheDelete { what, clips }) => {
             Step::Now(live.cache_delete(what, clips, envelope.dry_run))
         }
-        Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
-            slot,
-            scope,
-            clip,
-            name,
-            attributes,
-            keyframes,
-            ripple,
-        })) => {
-            let Some(p) = live.project.project() else {
-                return Step::Now(Err(no_project()));
+        Request::Project(ProjectCommand::RegistersSave(_)) => {
+            if live.headless
+                && let Err(e) = live.project.load_headless(&envelope)
+            {
+                return Step::Now(Err(e));
+            }
+            let Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
+                slot,
+                scope,
+                clip,
+                name,
+                attributes,
+                keyframes,
+                ripple,
+            })) = envelope.request
+            else {
+                unreachable!()
             };
-            let playhead = Some(live.playback.position(TIMELINE));
+            let Some(p) = live.project.project() else {
+                return Step::Now(Err(live.no_project()));
+            };
+            let sheet_id = &p.open_sheet();
+            let playhead = (!live.headless).then(|| live.playback.position(TIMELINE));
             let clip_id = match clip {
                 Some(cref) => {
                     match vidcut_edit::editor::resolve_clip(p, sheet_id, &cref, playhead) {
                         Ok(id) => id,
                         Err(e) => return Step::Now(Err(e)),
                     }
+                }
+                None if live.headless => {
+                    return Step::Now(Err(Error::usage("headless registers.save requires `clip`")));
                 }
                 None => match live
                     .workspace
@@ -208,8 +224,10 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     }
                 },
             };
+            let sheet_id = *sheet_id;
+            let dry_run = envelope.dry_run;
             let (reply, updated) = match live.project.registers_save(RegisterSaveArgs {
-                sheet_id: *sheet_id,
+                sheet_id,
                 slot,
                 scope,
                 clip_id,
@@ -217,19 +235,19 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 attributes,
                 keyframes: keyframes.unwrap_or_default(),
                 ripple: ripple.unwrap_or(false),
-                dry_run: envelope.dry_run,
+                dry_run,
             }) {
                 Ok(res) => res,
                 Err(e) => return Step::Now(Err(e)),
             };
-            if updated {
+            if updated && !live.headless {
                 live.dirty = true;
             }
             Step::Now(Ok(Response {
                 result: vidcut_commands::Answer::Project(
                     vidcut_commands::ProjectAnswer::RegistersSave(reply),
                 ),
-                dry_run: envelope.dry_run,
+                dry_run,
                 ..Response::default()
             }))
         }
@@ -617,53 +635,6 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
 pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
     let project_answer = crate::session::project_answer;
     let response = match &envelope.request {
-        Request::Project(ProjectCommand::RegistersList { scope }) => {
-            let store = match scope {
-                Some(RegisterScope::Global) => None,
-                Some(RegisterScope::Project) => Some(ctx.open()?),
-                None => ctx.project.map(|_| ctx.open()).transpose()?,
-            };
-            project_answer(vidcut_commands::ProjectAnswer::RegistersList(
-                crate::registers::list(store.as_ref(), *scope, None)?,
-            ))
-        }
-        Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
-            slot,
-            scope,
-            clip,
-            name,
-            attributes,
-            keyframes,
-            ripple,
-        })) => {
-            let (store, editor) = ctx.read()?;
-            let Some(clip_ref) = clip.as_ref() else {
-                return Err(Error::usage("headless registers.save requires `clip`"));
-            };
-            let clip_id = vidcut_edit::editor::resolve_clip(
-                editor.project(),
-                &editor.project().open_sheet(),
-                clip_ref,
-                None,
-            )?;
-            let (reply, _) = crate::registers::save(
-                Some(&store),
-                editor.project(),
-                &editor.project().open_sheet(),
-                None,
-                *slot,
-                *scope,
-                clip_id,
-                name.clone(),
-                attributes.clone(),
-                keyframes.unwrap_or_default(),
-                ripple.unwrap_or(false),
-                envelope.dry_run,
-            )?;
-            let mut r = project_answer(vidcut_commands::ProjectAnswer::RegistersSave(reply));
-            r.dry_run = envelope.dry_run;
-            r
-        }
         Request::Project(ProjectCommand::RegistersPaste(vidcut_commands::RegistersPaste {
             slot,
             scope,
@@ -693,17 +664,6 @@ pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Res
                 vidcut_commands::ProjectAnswer::RegistersPaste(meta),
             );
             resp
-        }
-        Request::Project(ProjectCommand::RegistersClear { slot, scope }) => {
-            let store = match scope {
-                RegisterScope::Project => Some(ctx.open()?),
-                RegisterScope::Global => None,
-            };
-            let (reply, _) =
-                crate::registers::clear(store.as_ref(), None, *slot, *scope, envelope.dry_run)?;
-            let mut r = project_answer(vidcut_commands::ProjectAnswer::RegistersClear(reply));
-            r.dry_run = envelope.dry_run;
-            r
         }
         Request::Project(ProjectCommand::CacheRender {}) => {
             let (store, editor) = ctx.read()?;

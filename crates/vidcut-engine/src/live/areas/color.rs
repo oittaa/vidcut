@@ -94,36 +94,44 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             }
         }
         Request::Color(ColorCommand::GalleryExport { .. }) => {
+            if live.headless
+                && let Err(e) = live.project.load_headless(&envelope)
+            {
+                return Step::Now(Err(e));
+            }
             let (Some(project), Some(path)) =
                 (live.project.project().cloned(), live.project.open_path())
             else {
-                return Step::Now(Err(no_project()));
+                return Step::Now(Err(live.no_project()));
             };
             let mut envelope = envelope;
-            if let Request::Color(ColorCommand::GalleryExport(vidcut_commands::GalleryExport {
-                stills,
-                album,
-                ..
-            })) = &mut envelope.request
+            if !live.headless
+                && let Request::Color(ColorCommand::GalleryExport(vidcut_commands::GalleryExport {
+                    stills,
+                    album,
+                    ..
+                })) = &mut envelope.request
                 && stills.as_ref().is_none_or(|s| s.to_vec().is_empty())
                 && album.is_none()
             {
                 *album = live.renderer.gui_state().and_then(|s| s.album);
             }
-            Step::Task(
-                Work::Job,
-                Box::new(move |_| {
-                    let env = AvEnv::for_project(&path);
-                    let settings = env.settings_for(&envelope.request);
-                    crate::env::apply_sync(
-                        &mut vidcut_edit::Editor::new(project, Default::default()),
-                        envelope,
-                        &settings,
-                        &env,
-                        None,
-                    )
-                }),
-            )
+            let run = move || {
+                let env = AvEnv::for_project(&path);
+                let settings = env.settings_for(&envelope.request);
+                crate::env::apply_sync(
+                    &mut vidcut_edit::Editor::new(project, Default::default()),
+                    envelope,
+                    &settings,
+                    &env,
+                    None,
+                )
+            };
+            if live.headless {
+                Step::Now(run())
+            } else {
+                Step::Task(Work::Job, Box::new(move |_| run()))
+            }
         }
         _ => live.default_step(envelope, job),
     }
