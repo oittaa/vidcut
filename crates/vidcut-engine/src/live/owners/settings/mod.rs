@@ -503,15 +503,18 @@ impl SettingsOwner {
             && self.layout_locked != b
         {
             self.layout_locked = b;
-            self.prefs.appearance.layout_locked = b;
+            Arc::make_mut(&mut self.prefs).appearance.layout_locked = b;
             changed = true;
         }
         if let Some(a) = active
             && self.active_layout != a
         {
-            self.prefs.appearance.active_layout = a.clone();
+            Arc::make_mut(&mut self.prefs).appearance.active_layout = a.clone();
             self.active_layout = a;
             changed = true;
+        }
+        if changed && let Some(shared) = &self.bridge_prefs {
+            shared.set(self.prefs.clone(), self.load_error.clone());
         }
         changed
     }
