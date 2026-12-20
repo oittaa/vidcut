@@ -699,15 +699,19 @@ impl WorkspaceOwner {
             self.source_compound = None;
         }
         self.viewer = mode;
-        let mut selected_grid = false;
         if mode.is_source() {
             self.last_source = mode;
-            if opens_grid && let Some(active) = self.source_media {
-                self.selection.media = vec![active];
-                selected_grid = true;
-            }
         }
-        (true, selected_grid)
+        (true, opens_grid)
+    }
+
+    pub(in crate::live) fn select_source_media(&mut self) -> bool {
+        if let Some(active) = self.source_media {
+            self.selection.media = vec![active];
+            true
+        } else {
+            false
+        }
     }
 
     pub(in crate::live) fn show_source_media(&mut self, media: MediaId, position: Option<i64>) {
