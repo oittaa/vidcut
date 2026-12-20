@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -770,8 +772,29 @@ impl AppDb {
             .unchecked_transaction()
             .map_err(|e| db_err(&db.path, e))?;
         let mut removed = Vec::new();
-        let (pg, _) = Self::read_powergrades_tx(&tx, &db.path)?;
-        if pg != PowerGrades::default() {
+        let count = |sql: &str| -> Result<i64> {
+            tx.query_row(sql, [], |r| r.get::<_, i64>(0))
+                .map_err(|e| db_err(&db.path, e))
+        };
+        let pg_stills = count("SELECT COUNT(*) FROM powergrade_stills")?;
+        let pg_albums = count("SELECT COUNT(*) FROM powergrade_albums")?;
+        let default_album = pg_albums == 1
+            && tx
+                .query_row(
+                    "SELECT id = 1 AND ord = 0 AND name = 'PowerGrade 1' FROM powergrade_albums LIMIT 1",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|e| db_err(&db.path, e))?;
+        let meta = tx
+            .query_row(
+                "SELECT next_album, next_still FROM powergrades_meta WHERE id = 1",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(|e| db_err(&db.path, e))?;
+        if pg_stills > 0 || !default_album || meta != Some((2, 1)) {
             removed.push("powergrades".into());
         }
         let has = |table: &str| -> Result<bool> {
