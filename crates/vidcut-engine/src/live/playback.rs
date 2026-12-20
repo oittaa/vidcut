@@ -15,19 +15,18 @@ use vidcut_system::threads::Work;
 
 use super::helpers::*;
 use super::owners::playback::player::skipped_to;
-use super::project;
-use super::owners::project::OpenProject;
+use super::owners::project::{self, ProjectChange, ProjectOwner};
 use super::*;
 use vidcut_project::lookup;
 use vidcut_project::lookup::ClipSpans;
 
 impl Live {
     pub(super) fn open_path(&self) -> Option<PathBuf> {
-        self.project.as_ref().map(|p| p.store.path().to_path_buf())
+        self.project.open_path()
     }
 
     pub(super) fn open_tag(&self) -> Option<(PathBuf, u64)> {
-        self.open_path().map(|p| (p, self.open_epoch))
+        self.project.open_tag()
     }
 
     pub(super) fn open_project(&mut self, path: &Path, create: Option<project::New>) -> Result<()> {
@@ -35,26 +34,27 @@ impl Live {
         if again {
             self.close_project();
         }
-        let open = OpenProject::open(path, create, self.tx.clone())?;
+        let opening = ProjectOwner::prepare_open(path, create, self.tx.clone())?;
         if !again {
             self.close_project();
         }
-        self.playback.render_open(open.store.path());
-        let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
-        for m in &open.project().media {
-            if let Some(proxy) = &m.proxy {
-                cache::touch_proxy(&proxies, proxy);
+        let open_path = self.project.install(opening);
+        self.playback.render_open(&open_path);
+        let proxies = AvEnv::for_project(&open_path).proxy_dir();
+        if let Some(p) = self.project.project() {
+            for m in &p.media {
+                if let Some(proxy) = &m.proxy {
+                    cache::touch_proxy(&proxies, proxy);
+                }
             }
         }
-        self.project = Some(open);
-        self.open_epoch = self.open_epoch.wrapping_add(1);
         self.workspace.reset_for_project();
         self.playback.reset_for_project();
         self.media_facts.reset_for_project();
         self.remember_recent(path);
         self.register();
         self.refresh_registers();
-        self.project_changed(None);
+        self.project_changed(ProjectChange::Opened);
         Ok(())
     }
 
@@ -66,47 +66,20 @@ impl Live {
         crate::render_caches::remember(path);
     }
 
-    pub(super) fn project_changed(&mut self, response: Option<&Response>) {
+    pub(super) fn project_changed(&mut self, change: ProjectChange) {
         let sheet_id = &self.sheet();
-        let Some(open) = &self.project else {
-            self.project_snap = None;
+        let Some(updated) = self.project.refresh(&change, sheet_id, &self.tx) else {
             self.media_facts.clear_watch();
             self.workspace.clear_playheads();
             return;
         };
-        let env = AvEnv::for_project(open.store.path());
-        let home = open.store.path().parent();
+        let home = updated.path.parent();
         let folder = cache::proxies_dir(self.playback.render_files(), home);
         self.media_facts
             .set_still_dir(cache::stills_dir(self.playback.render_files(), home));
-        self.powergrades_dir = Arc::from(env.powergrades_dir());
-        let stamp = vidcut_storage::app_db::AppDb::powergrades_rev();
-        let mut pg_err = None;
-        let stale = match stamp {
-            Ok(rev) => self.powergrades_stamp != Some(rev),
-            Err(_) => true,
-        };
-        if stale {
-            match env.load_powergrades_with_rev() {
-                Ok((pg, rev)) => {
-                    self.powergrades = Arc::new(pg);
-                    self.powergrades_stamp = Some(rev);
-                }
-                Err(e) => pg_err = Some(e.message),
-            }
-        }
-        let p = open.project();
-        let shown = (self.project_snap.as_ref()).filter(|s| s.path == open.store.path());
-        let p_diff = shown.map(|s| vidcut_commands::project_diff::compare(&s.project, p));
-        let same_media = p_diff.as_ref().is_some_and(|d| !d.media.changed);
-        let same_settings = p_diff.as_ref().is_some_and(|d| !d.settings_changed);
-        let fonts = match (shown, same_media) {
-            (Some(s), true) => s.fonts.clone(),
-            _ => crate::present_fonts(p).into(),
-        };
-        let fonts_changed = (self.project_snap.as_ref()).is_none_or(|s| s.fonts != fonts);
+        let p = &*updated.project;
         let proxy_dir_changed = self.media_facts.set_proxy_dir(folder.clone());
-        if !same_media || proxy_dir_changed {
+        if !updated.same_media || proxy_dir_changed {
             let proxy =
                 |m: &Media| Some((m.id, cache::proxy_file_path(&folder, m.proxy.as_ref()?)));
             self.media_facts.watch_files(
@@ -114,38 +87,9 @@ impl Live {
                 p.pool_media().filter_map(proxy).collect(),
             );
         }
-        let mut fresh = p.clone();
-        vidcut_edit::editor::masks_refreshed(&mut fresh, sheet_id);
-        let project = Arc::new(fresh);
-        let path = open.store.path().to_path_buf();
-        if let Some(msg) = pg_err {
+        for msg in updated.errors {
             self.notice(msg, true);
         }
-        let history = match self.project.as_mut().map(OpenProject::steps) {
-            Some(Ok(steps)) => steps,
-            Some(Err(e)) => {
-                self.notice(e.message, true);
-                self.project_snap
-                    .as_ref()
-                    .map(|s| s.history.clone())
-                    .unwrap_or_default()
-            }
-            None => Default::default(),
-        };
-        let was = self.project_snap.as_ref().filter(|s| s.path == path);
-        let prev_colors = was.map(|s| s.colors);
-        let before_fps = was.map(|s| s.project.fps());
-        let colors = self.colors_of(sheet_id, &project, prev_colors);
-        self.history_preview = None;
-        self.preview_wanted = None;
-        self.project_snap = Some(ProjectSnap {
-            path,
-            colors,
-            project: project.clone(),
-            history,
-            fonts,
-        });
-        let p = &*project;
         let marks = self.workspace.source_timeline().and_then(|t| {
             let c = p.clip(sheet_id, t.clip)?;
             if let Some(id) = t.timeline
@@ -163,23 +107,26 @@ impl Live {
         }
         let (compound_open, source_timeline_open, has_generator) =
             self.workspace.prune_for_project(p, sheet_id);
-        let _ = response;
-        if !same_media || !same_settings {
+        if !updated.same_media || !updated.same_settings {
             self.check_media();
         }
+        let diff = match (&change, updated.had_snap) {
+            (ProjectChange::Edited(diff), true) => Some(diff.as_ref()),
+            _ => None,
+        };
         let at = self.playback.position(TIMELINE);
         self.schedule_timeline();
-        if let (Some(was_fps), Some(diff)) = (before_fps, p_diff.as_ref()) {
+        if let (Some(was_fps), Some(diff)) = (updated.before_fps, diff) {
             self.retimed_playheads(was_fps, p.fps(), diff, at);
         }
         self.switch_playhead();
-        if fonts_changed
+        if updated.fonts_changed
             || source_needs_refresh(
-                p_diff.as_ref(),
+                diff,
                 proxy_dir_changed,
                 compound_open || source_timeline_open,
                 has_generator,
-                prev_colors != Some(colors),
+                updated.prev_colors != Some(updated.colors),
             )
         {
             self.refresh_source();
@@ -187,56 +134,8 @@ impl Live {
         self.dirty = true;
     }
 
-    fn colors_of(
-        &mut self,
-        sheet_id: &SheetId,
-        p: &Arc<Project>,
-        was: Option<TimelineSpace>,
-    ) -> TimelineSpace {
-        self.uncolored = None;
-        if was.is_none() {
-            self.coloring = None;
-        }
-        if let Some(colors) = render::unpictured_colors(p) {
-            return colors;
-        }
-        let Some(was) = was else {
-            return render::timeline_colors(p, sheet_id);
-        };
-        self.uncolored = Some(p.clone());
-        self.color_next();
-        was
-    }
-
-    fn color_next(&mut self) {
-        if self.coloring.is_some() {
-            return;
-        }
-        let Some(p) = self.uncolored.take() else {
-            return;
-        };
-        let (tx, of) = (self.tx.clone(), p.clone());
-        let job = move || {
-            let colors = render::timeline_colors(&of, &of.open_sheet());
-            let _ = tx.send(Msg::Colors(of, colors));
-        };
-        let spawned = vidcut_system::threads::spawn("vidcut-colors", Work::Job, job);
-        self.coloring = spawned.is_ok().then_some(p);
-    }
-
     pub(super) fn colored(&mut self, of: &Arc<Project>, colors: TimelineSpace) {
-        if !(self.coloring.as_ref()).is_some_and(|p| Arc::ptr_eq(p, of)) {
-            return;
-        }
-        self.coloring = None;
-        if self.uncolored.is_some() {
-            return self.color_next();
-        }
-        if let Some(snap) = &mut self.project_snap
-            && render::unpictured_colors(&snap.project).is_none()
-            && snap.colors != colors
-        {
-            snap.colors = colors;
+        if self.project.colored(of, colors, &self.tx) {
             self.schedule_preview();
             self.refresh_source();
         }
@@ -256,9 +155,9 @@ impl Live {
     }
 
     pub(super) fn switch_playhead(&mut self) {
-        let Some(open) = &self.project else { return };
-        let p = open.project();
-        let path = open.store.path();
+        let (Some(p), Some(path)) = (self.project.project(), self.project.open_path_ref()) else {
+            return;
+        };
         let seek_to = self.workspace.switch_playhead(
             path,
             p.sheet_key(),
@@ -271,8 +170,10 @@ impl Live {
     }
 
     pub(super) fn refresh_transcribed(&mut self, job_ended: bool) {
-        let Some(open) = &self.project else { return };
-        let now = crate::env::transcribed(open.project().media.iter());
+        let Some(p) = self.project.project() else {
+            return;
+        };
+        let now = crate::env::transcribed(p.media.iter());
         if self.media_facts.set_transcribed(now, job_ended) {
             self.dirty = true;
         }
@@ -284,9 +185,11 @@ impl Live {
 
     pub(super) fn check_media(&mut self) {
         self.refresh_transcribed(false);
-        let Some(open) = &self.project else { return };
-        let media: Vec<_> = open.project().media.to_vec();
-        let settings = open.project().settings.clone();
+        let Some(p) = self.project.project() else {
+            return;
+        };
+        let media: Vec<_> = p.media.to_vec();
+        let settings = p.settings.clone();
         let channels = settings.channels;
         self.forget_removed(&media);
         for m in media {
@@ -383,17 +286,14 @@ impl Live {
     }
 
     pub(super) fn project_fps(&self) -> f64 {
-        self.project
-            .as_ref()
-            .map_or(30.0, |o| o.project().fps().as_f64())
+        self.project.project().map_or(30.0, |p| p.fps().as_f64())
     }
 
     pub(super) fn reviewed_frames(&self) -> i64 {
         let sheet_id = &self.sheet();
-        let Some(open) = &self.project else {
+        let Some(p) = self.project.project() else {
             return 0;
         };
-        let p = open.project();
         match self.workspace.viewer() {
             ViewerMode::Timeline => {
                 let at = self.playback.position(TIMELINE);
@@ -436,10 +336,9 @@ impl Live {
 
     pub(super) fn play_skipping(&mut self, speed: f64) -> bool {
         let sheet_id = &self.sheet();
-        let (Some(parts), Some(open)) = (self.playback.skipping(), &self.project) else {
+        let (Some(parts), Some(p)) = (self.playback.skipping(), self.project.project()) else {
             return false;
         };
-        let p = open.project();
         let mut q = p.clone();
         if vidcut_edit::ops::remove_parts(&mut q, sheet_id, parts).is_err() {
             return false;
@@ -542,8 +441,9 @@ impl Live {
     }
 
     pub(super) fn measure_ducking(&mut self, missing: Vec<Unmeasured>) {
-        let Some(open) = &self.project else { return };
-        let p = open.project();
+        let Some(p) = self.project.project() else {
+            return;
+        };
         let missing = self.media_facts.unmeasured_duck(missing);
         let wanted: Vec<_> = missing
             .iter()
@@ -578,10 +478,8 @@ impl Live {
 
     pub(super) fn preview_plan(&self, plan: RenderPlan) -> RenderPlan {
         let plan = shown(plan, self.settings.show_upscale());
-        match &self.project {
-            Some(open) => {
-                timeline::proxied(plan, open.project(), self.media_facts.proxy_dir_path())
-            }
+        match self.project.project() {
+            Some(p) => timeline::proxied(plan, p, self.media_facts.proxy_dir_path()),
             None => plan,
         }
     }
@@ -594,7 +492,7 @@ impl Live {
     ) -> Result<Response> {
         let sheet_id = &self.sheet();
         use vidcut_commands::CacheDelete;
-        let p = self.project.as_ref().ok_or_else(no_project)?.project();
+        let p = self.project.project().ok_or_else(no_project)?;
         let playhead = Some(self.playback.position(TIMELINE));
         let deleted = match (what, clips) {
             (CacheDelete::All, None) => self.playback.render_delete_all(dry_run),
@@ -632,7 +530,7 @@ impl Live {
     }
 
     pub(super) fn cache_clear(&mut self, projects: &[PathBuf], dry_run: bool) -> Result<Response> {
-        let has_project = self.project.is_some();
+        let has_project = self.project.is_open();
         let cleared = self.playback.render_clear(projects, has_project, dry_run)?;
         if has_project && !dry_run {
             self.schedule_timeline();
@@ -662,7 +560,7 @@ impl Live {
         if let Some(heard) = self.playback.heard() {
             return Some(heard);
         }
-        let mut p = self.project.as_ref()?.project().clone();
+        let mut p = self.project.project()?.clone();
         let sheet_id = &p.open_sheet();
         self.make_masks(&mut p, sheet_id);
         vidcut_edit::editor::masks_made_only(&mut p);
@@ -734,7 +632,9 @@ impl Live {
         }
         let mut head = render::framed(&p, (0, end + heard.tail));
         head.fonts = crate::present_fonts(&p);
-        head.colors = (self.project_snap.as_ref())
+        head.colors = self
+            .project
+            .snap()
             .map_or_else(|| render::timeline_colors(&p, sheet_id), |s| s.colors);
         let shown = timeline::Shown {
             end,

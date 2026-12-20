@@ -200,14 +200,13 @@ pub(super) fn to_make(
 }
 
 pub(super) fn track_places(
-    project: Option<&OpenProject>,
+    project: Option<&Project>,
     sheet_id: &SheetId,
 ) -> Vec<(vidcut_project::model::TrackId, String)> {
-    let Some(open) = project else {
+    let Some(p) = project else {
         return Vec::new();
     };
-    open.project()
-        .tracks(sheet_id)
+    p.tracks(sheet_id)
         .iter()
         .map(|t| (t.id, t.place()))
         .collect()

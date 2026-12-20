@@ -1,4 +1,3 @@
-use crate::env::AvEnv;
 use crate::ipc::Instance;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -157,19 +156,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     crate::cache_store::ready();
     let prefs = crate::preferences::load().unwrap_or_default();
     let (settings, theme_error) = owners::settings::SettingsOwner::new(&prefs, &tx);
-    let env = AvEnv::new();
-    let (powergrades, powergrades_stamp) = match env.load_powergrades_with_rev() {
-        Ok((pg, rev)) => (pg, Some(rev)),
-        Err(_) => (Default::default(), None),
-    };
-    let powergrades = Arc::new(powergrades);
-    let powergrades_dir: Arc<Path> = Arc::from(env.powergrades_dir());
-    let registers_dir: Option<Arc<Path>> = config.registers_dir.map(Arc::from);
-    let (proj_regs, glob_regs) = crate::registers::load_summaries(None, registers_dir.as_deref());
-    let registers = Arc::new(RegistersSnapshot {
-        project: proj_regs,
-        global: glob_regs,
-    });
+    let project_owner = owners::project::ProjectOwner::new(config.registers_dir.map(Arc::from));
     let mut live = Live {
         messages: owners::messages::MessagesOwner::new(),
         settings,
@@ -182,31 +169,18 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             tx.clone(),
             &prefs,
         ),
+        project: project_owner,
         tx: tx.clone(),
         rx,
         published_ready: (false, false),
         notify,
         renderer: config.renderer,
         instance,
-        project: None,
-        project_snap: None,
-        powergrades,
-        powergrades_dir,
-        powergrades_stamp,
-        registers_dir,
-        registers,
         waits: Vec::new(),
         next_capture: 1,
         seq: 0,
         dirty: true,
         answers: Vec::new(),
-        history_preview: None,
-        preview_wanted: None,
-        previews: None,
-        past: Default::default(),
-        coloring: None,
-        uncolored: None,
-        open_epoch: 0,
     };
     let shared = Arc::new(Mutex::new(Arc::new(live.snapshot())));
     let thread_shared = shared.clone();
@@ -232,15 +206,15 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     (Handle { tx, shared }, thread)
 }
 
-pub(super) struct Preview {
-    pub(super) store: vidcut_storage::Store,
-    pub(super) saving: vidcut_storage::live_file::Saving,
-    pub(super) project: Project,
-    pub(super) at: PreviewAt,
-    pub(super) rev: u64,
+pub(in crate::live) struct Preview {
+    pub(in crate::live) store: vidcut_storage::Store,
+    pub(in crate::live) saving: vidcut_storage::live_file::Saving,
+    pub(in crate::live) project: Project,
+    pub(in crate::live) at: PreviewAt,
+    pub(in crate::live) rev: u64,
 }
 
-pub(super) fn start_previews(
+pub(in crate::live) fn start_previews(
     inbox: Sender<Msg>,
     notify: Arc<dyn Fn() + Send + Sync>,
 ) -> Option<Sender<Preview>> {
