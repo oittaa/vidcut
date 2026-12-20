@@ -324,6 +324,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                         source: path,
                         format: Box::new(format),
                         prefs: live.settings.prefs_arc(),
+                        caches: live.media_facts.caches(),
                         dry_run: envelope.dry_run,
                     }),
                 );
@@ -678,6 +679,7 @@ pub(in crate::live) fn run_cache_render(
 pub(super) fn run_projectless(
     envelope: Envelope,
     prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
+    caches: &std::sync::Arc<crate::caches::EngineCaches>,
     load_error: Option<&Error>,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
@@ -721,7 +723,14 @@ pub(super) fn run_projectless(
             };
             if let Some(from) = from {
                 let (project, path, warnings) = pieces.record("interop", || {
-                    crate::session::create_from_otio(path, from, &format, envelope.dry_run, prefs)
+                    crate::session::create_from_otio(
+                        path,
+                        from,
+                        &format,
+                        envelope.dry_run,
+                        prefs,
+                        caches,
+                    )
                 })?;
                 project_answer(vidcut_commands::ProjectAnswer::Create(Box::new(
                     vidcut_commands::ProjectCreateAnswer {
@@ -899,7 +908,7 @@ pub(super) fn run_projectless(
                 vidcut_project::Project::new(Default::default()),
                 Default::default(),
             );
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let settings = env.settings_for(&envelope.request);
             pieces.record("media", || {
                 crate::env::apply_sync(&mut editor, envelope, &settings, &env, None)

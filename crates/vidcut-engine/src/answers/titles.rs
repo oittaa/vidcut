@@ -1,4 +1,4 @@
-use std::sync::{Mutex, PoisonError};
+use std::sync::PoisonError;
 use vidcut_bridge::{FontNames, Fonts, Titles};
 use vidcut_project::image::Image;
 
@@ -11,7 +11,7 @@ use vidcut_project::subtitles::Shown;
 
 const LETTERS_KEPT: usize = 8;
 
-type Laid = Lru<(u64, Arrangement), Option<Letters>, LETTERS_KEPT>;
+pub(super) type Laid = Lru<(u64, Arrangement), Option<Letters>, LETTERS_KEPT>;
 
 impl Titles for Answers {
     fn font_names(&self, fonts: &Fonts) -> FontNames {
@@ -47,10 +47,9 @@ impl Titles for Answers {
     }
 
     fn text_plus_letters(&self, fonts: &Fonts, t: &TextPlus, size: (u32, u32)) -> Option<Letters> {
-        static LAID: Mutex<Laid> = Mutex::new(Lru::new());
         let fonts = crate::font_set(fonts);
         let key = (fonts.id(), Arrangement::of(t, size));
-        let mut laid = LAID.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut laid = self.laid.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(l) = laid.get(&key) {
             return l.clone();
         }

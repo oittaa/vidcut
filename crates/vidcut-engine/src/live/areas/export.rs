@@ -90,7 +90,9 @@ pub(in crate::live) fn pre_check(live: &mut Live, envelope: Envelope, job: Job) 
     ) = &envelope.request
         && let (Some(project), Some(path)) = (live.project.project(), live.project.open_path_ref())
     {
-        let proxies = AvEnv::for_project(path, live.settings.prefs_arc()).proxy_dir();
+        let proxies =
+            AvEnv::for_project(path, live.settings.prefs_arc(), live.media_facts.caches())
+                .proxy_dir();
         let updated = crate::queue::updated(&envelope.request);
         let files = match crate::queue::existing(project, updated, params, &proxies) {
             Ok(f) => f,
@@ -155,7 +157,8 @@ pub(in crate::live) fn masks_first(live: &Live, envelope: &Envelope) -> Option<R
     if !vidcut_edit::editor::masked(p, sheet_id) {
         return None;
     }
-    let proxies = AvEnv::for_project(path, live.settings.prefs_arc()).proxy_dir();
+    let proxies =
+        AvEnv::for_project(path, live.settings.prefs_arc(), live.media_facts.caches()).proxy_dir();
     match &envelope.request {
         Request::Export(ExportCommand::ExportStart(raw)) => {
             let params = if live.headless {
@@ -391,7 +394,8 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
         unreachable!("checked by the caller");
     };
     let busy: Vec<RenderJobId> = live.jobs.busy_renders();
-    let proxies = AvEnv::for_project(path, live.settings.prefs_arc()).proxy_dir();
+    let proxies =
+        AvEnv::for_project(path, live.settings.prefs_arc(), live.media_facts.caches()).proxy_dir();
     let jobs = jobs.as_ref().map(|j| j.to_vec());
     let plan = match crate::queue::plan(p, &proxies, jobs.as_deref(), *again, *replace) {
         Ok(plan) => plan,
@@ -676,7 +680,7 @@ pub(super) fn run_project_task(
                     sheet_id,
                     params,
                     None,
-                    &AvEnv::for_project(path, prefs.clone()).proxy_dir(),
+                    &AvEnv::for_project(path, prefs.clone(), Arc::default()).proxy_dir(),
                 )?;
                 let gpu = prefs.gpu.acceleration;
                 let decoding = crate::system::GpuDecoding::of(&prefs.gpu);

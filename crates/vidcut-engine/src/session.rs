@@ -107,8 +107,10 @@ pub(crate) fn listed_look(look: &looks::Look) -> vidcut_commands::ListedLook {
 pub(crate) fn list_looks(kind: Option<looks::LookKind>) -> vidcut_commands::LooksListAnswer {
     let (mut found, mut refused) = (Vec::new(), Vec::new());
     for k in kind.map_or(looks::LookKind::ALL.to_vec(), |k| vec![k]) {
-        let listing =
-            vidcut_edit::ops::looks::all(AvEnv::with_prefs(Arc::default()).looks_listing(k), k);
+        let listing = vidcut_edit::ops::looks::all(
+            AvEnv::with_prefs(Arc::default(), Arc::default()).looks_listing(k),
+            k,
+        );
         found.extend(listing.looks.iter().map(listed_look));
         refused.extend(
             listing
@@ -391,7 +393,7 @@ impl Ready {
         started: &mut dyn FnMut(JobPlan) -> Result<()>,
     ) -> Result<Self> {
         let go_on = || control.wait_if_paused().map_err(export::from_av);
-        let env = AvEnv::for_project(path, prefs.clone());
+        let env = AvEnv::for_project(path, prefs.clone(), Arc::default());
         let mut p = p.clone();
         if let Some(first) = masks_first(
             &p,
@@ -523,7 +525,7 @@ pub(crate) fn masks_made(
     path: &Path,
     prefs: &Arc<vidcut_settings::preferences::Preferences>,
 ) -> Result<Project> {
-    let env = AvEnv::for_project(path, prefs.clone());
+    let env = AvEnv::for_project(path, prefs.clone(), Arc::default());
     let mut p = project.clone();
     vidcut_edit::editor::masks_refreshed(&mut p, sheet_id);
     masks_remade(&p, sheet_id, &env, false, &|| Ok(()))?;
@@ -536,11 +538,12 @@ pub(crate) fn create_from_otio(
     format: &Format,
     dry_run: bool,
     prefs: &Arc<vidcut_settings::preferences::Preferences>,
+    caches: &Arc<crate::caches::EngineCaches>,
 ) -> Result<(Project, PathBuf, Vec<String>)> {
     if path.exists() {
         return Err(Error::invalid(format!("{} already exists", path.display())));
     }
-    let env = AvEnv::for_project(path, prefs.clone());
+    let env = AvEnv::for_project(path, prefs.clone(), caches.clone());
     let (project, warnings) =
         crate::env::project_from_otio_sync(from, format, !dry_run, &env, &env.default_settings())?;
     let path = if dry_run {

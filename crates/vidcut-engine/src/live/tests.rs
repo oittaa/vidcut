@@ -447,6 +447,7 @@ fn start_nested_live(
         socket: None,
         registers_dir: Some(dir.path().join("registers")),
         bridge_prefs: None,
+        caches: None,
     });
     (handle, thread, t1, t2)
 }

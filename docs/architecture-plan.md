@@ -289,7 +289,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | 20 | Each item of the app's state has an owner | no | done |
 | 21 | One method to run a command | no | done |
 | 22 | One method to run slow work | no | done |
-| 23 | Parts get their settings and do not read them | no | open |
+| 23 | Parts get their settings and do not read them | no | done |
 | | **Picture and sound** | | |
 | 24 | One renderer, and a dedicated part for audio plugins | no | open |
 | 25 | Player, export and analysis are different parts | no | open |
@@ -769,10 +769,10 @@ Checks:
 
 ## Step 23: Parts get their settings and do not read them
 
-- [ ] Only the settings owner of the engine gets preferences from storage.
-- [ ] Each other part gets the values that it uses when a caller calls it or starts it.
-- [ ] A changed preference goes to the parts through the engine.
-- [ ] This step removes the values that all of the process uses. A value stays if the process has only one item of that type. The caches of drawing, the media part, masks and audio plugins stay until step 24.
+- [x] Only the settings owner of the engine gets preferences from storage.
+- [x] Each other part gets the values that it uses when a caller calls it or starts it.
+- [x] A changed preference goes to the parts through the engine.
+- [x] This step removes the values that all of the process uses. A value stays if the process has only one item of that type. The caches of drawing, the media part, masks and audio plugins stay until step 24.
 
 Checks:
 

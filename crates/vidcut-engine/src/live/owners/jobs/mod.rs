@@ -72,15 +72,18 @@ pub(in crate::live) enum JobWork {
     Need {
         need: Box<vidcut_edit::editor::Need>,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
     },
     EditNeed {
         need: Box<vidcut_edit::editor::Need>,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
     },
     UnpackOtioz {
         project_path: PathBuf,
         request: Box<Request>,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
     },
     GalleryGrab {
         project: Box<Project>,
@@ -93,11 +96,13 @@ pub(in crate::live) enum JobWork {
         source: PathBuf,
         format: Box<Format>,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
         dry_run: bool,
     },
     Projectless {
         envelope: Box<Envelope>,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
         load_error: Option<Error>,
     },
     ProjectTask {
@@ -106,6 +111,7 @@ pub(in crate::live) enum JobWork {
         envelope: Box<Envelope>,
         work: Work,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
         load_error: Option<Error>,
     },
     RenderQueueItem {
@@ -118,6 +124,7 @@ pub(in crate::live) enum JobWork {
         path: PathBuf,
         envelope: Box<Envelope>,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
     },
     CacheRender {
         project: Box<Project>,

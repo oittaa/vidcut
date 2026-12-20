@@ -1048,6 +1048,7 @@ mod shutdown_tests {
             socket: None,
             registers_dir: None,
             bridge_prefs: None,
+            caches: None,
         });
         handle.shutdown();
         thread.join().unwrap();

@@ -2,6 +2,7 @@
 
 pub mod answers;
 pub(crate) mod cache_store;
+pub(crate) mod caches;
 pub mod env;
 pub(crate) mod export;
 pub mod ipc;

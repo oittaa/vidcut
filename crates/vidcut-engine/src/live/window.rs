@@ -9,7 +9,8 @@ use crate::ipc;
 
 pub fn for_window(project: Option<PathBuf>) -> Start {
     let bridge_prefs = crate::system::SharedPrefs::default();
-    crate::answers::ready_with(bridge_prefs.clone());
+    let caches = Arc::new(crate::caches::EngineCaches::default());
+    crate::answers::ready_with(bridge_prefs.clone(), caches.clone());
     Box::new(move |card, wake, renderer| {
         let viewer = Viewer::start(card, wake.clone());
         let socket = ipc::registry::socket_path(std::process::id());
@@ -24,6 +25,7 @@ pub fn for_window(project: Option<PathBuf>) -> Start {
             socket: Some(socket.clone()),
             registers_dir: None,
             bridge_prefs: Some(bridge_prefs),
+            caches: Some(caches),
         });
         let asked = engine.clone();
         let served = ipc::server::start(

@@ -97,6 +97,7 @@ impl Live {
                 JobWork::EditNeed {
                     need: Box::new(need),
                     prefs: self.settings.prefs_arc(),
+                    caches: self.media_facts.caches(),
                 },
                 WaitingJob::EditNeed(Box::new(inflight)),
                 &self.tx,
@@ -135,6 +136,7 @@ impl Live {
                 work: JobWork::Need {
                     need: Box::new(need),
                     prefs: self.settings.prefs_arc(),
+                    caches: self.media_facts.caches(),
                 },
                 waiting: Some(WaitingJob::Need(Box::new(inflight))),
             },
@@ -537,7 +539,11 @@ impl Live {
                 for p in pieces {
                     job.pieces.push(p.part, p.took);
                 }
-                let env = AvEnv::for_project(&project_path, self.settings.prefs_arc());
+                let env = AvEnv::for_project(
+                    &project_path,
+                    self.settings.prefs_arc(),
+                    self.media_facts.caches(),
+                );
                 let ended = Envelope::new(areas::export::render_ended_request(
                     render_id,
                     status.clone(),
@@ -1278,7 +1284,10 @@ impl Live {
     pub(super) fn proxy_folder(&self) -> PathBuf {
         self.project
             .open_path_ref()
-            .map(|path| AvEnv::for_project(path, self.settings.prefs_arc()).proxy_dir())
+            .map(|path| {
+                AvEnv::for_project(path, self.settings.prefs_arc(), self.media_facts.caches())
+                    .proxy_dir()
+            })
             .unwrap_or_default()
     }
 

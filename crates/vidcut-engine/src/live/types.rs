@@ -26,6 +26,7 @@ pub struct Config {
     pub socket: Option<PathBuf>,
     pub registers_dir: Option<PathBuf>,
     pub bridge_prefs: Option<crate::system::SharedPrefs>,
+    pub caches: Option<Arc<crate::caches::EngineCaches>>,
 }
 
 pub(crate) struct Reply {

@@ -309,9 +309,10 @@ pub(super) fn run_project_task(
     path: &std::path::Path,
     envelope: &Envelope,
     prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
+    caches: &std::sync::Arc<crate::caches::EngineCaches>,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
-    let env = crate::env::AvEnv::for_project(path, prefs.clone());
+    let env = crate::env::AvEnv::for_project(path, prefs.clone(), caches.clone());
     let settings = env.settings_for(&envelope.request);
     pieces.record("interop", || {
         crate::env::apply_sync(

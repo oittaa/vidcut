@@ -28,6 +28,7 @@ impl Live {
             Box::new(JobWork::Projectless {
                 envelope: Box::new(envelope),
                 prefs: self.settings.prefs_arc(),
+                caches: self.media_facts.caches(),
                 load_error: self.settings.load_error().cloned(),
             }),
         )
@@ -58,6 +59,7 @@ impl Live {
                     project_path: path,
                     request: Box::new(check.request),
                     prefs: self.settings.prefs_arc(),
+                    caches: self.media_facts.caches(),
                 }),
                 then: Box::new(envelope),
                 playhead: None,
@@ -113,6 +115,7 @@ impl Live {
                 envelope: Box::new(envelope),
                 work,
                 prefs: self.settings.prefs_arc(),
+                caches: self.media_facts.caches(),
                 load_error: self.settings.load_error().cloned(),
             }),
         )
@@ -237,9 +240,10 @@ impl Live {
         let Some(path) = self.project.open_path() else {
             return Err(self.no_project());
         };
-        let mut env = AvEnv::for_project(&path, self.settings.prefs_arc())
-            .with_tracks(handed)
-            .following(origin != (Origin::Gui { drag: true }));
+        let mut env =
+            AvEnv::for_project(&path, self.settings.prefs_arc(), self.media_facts.caches())
+                .with_tracks(handed)
+                .following(origin != (Origin::Gui { drag: true }));
         if !self.headless {
             env = env.heard_only();
         }
@@ -263,8 +267,9 @@ impl Live {
             return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(no_project())));
         };
         let origin = inflight.origin;
-        let mut env = AvEnv::for_project(&path, self.settings.prefs_arc())
-            .following(origin != (Origin::Gui { drag: true }));
+        let mut env =
+            AvEnv::for_project(&path, self.settings.prefs_arc(), self.media_facts.caches())
+                .following(origin != (Origin::Gui { drag: true }));
         if inflight.heard_only {
             env = env.heard_only();
         }
