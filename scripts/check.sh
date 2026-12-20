@@ -1281,8 +1281,9 @@ fi
 step "only owning parts create, write, move or delete files"
 # Allowlisted owners and remaining exceptions:
 #   vidcut-play/src/{export/,proxy.rs,render_cache.rs}: step 25
-#   developer .npy dumps: vidcut-media/src/npy.rs, vidcut-ai/src/interpolate.rs,
-#     vidcut-ai/src/subjects.rs, vidcut-ai/src/upscale/flashvsr.rs, vidcut-play/src/mask.rs
+#   developer .npy dumps: vidcut-media/src/npy.rs (whole file), plus line-scoped
+#     std::fs::create_dir_all dump lines in vidcut-ai/src/{interpolate,subjects,upscale/flashvsr}.rs
+#     and vidcut-play/src/mask.rs
 file_writes=$(
   grep -E '^crates/.*\.rs$' "$tmp_check/rs_files" \
     | grep -v -E '/(examples|tests|benches)/|/(build|tests|[a-z0-9_]+_tests)\.rs$' \
@@ -1290,11 +1291,11 @@ file_writes=$(
     | grep -v -E '^crates/vidcut-engine/src/ipc/' \
     | grep -v -E '^crates/vidcut-play/src/(export/|proxy\.rs$|render_cache\.rs$)' \
     | grep -v -E '^crates/vidcut-media/src/decode/braw\.rs$' \
-    | grep -v -E '^crates/(vidcut-media/src/npy\.rs|vidcut-ai/src/interpolate\.rs|vidcut-ai/src/subjects\.rs|vidcut-ai/src/upscale/flashvsr\.rs|vidcut-play/src/mask\.rs)$' \
+    | grep -v -E '^crates/vidcut-media/src/npy\.rs$' \
     | LC_ALL=C xargs awk '
       FNR == 1 {
         pending = 0; in_test = 0; depth = 0; started = 0; line = ""
-        in_std_use = 0; in_fs_use = 0; fs_brace = 0; in_sys_use = 0; sys_brace = 0
+        in_std_use = 0; in_fs_use = 0; fs_brace = 0; in_sys_use = 0
         n_fs = 0; delete fs_alias
         n_temp = 0; delete temp_alias
         n_oo = 0; delete oo_alias
@@ -1352,6 +1353,12 @@ file_writes=$(
         if (started && depth <= 0) { in_test = 0; started = 0 }
         next
       }
+      (FILENAME == "crates/vidcut-ai/src/interpolate.rs" ||
+       FILENAME == "crates/vidcut-ai/src/subjects.rs" ||
+       FILENAME == "crates/vidcut-play/src/mask.rs") &&
+        $0 ~ /^[ \t]*std::fs::create_dir_all\(&dir\)\?;[ \t]*$/ { next }
+      FILENAME == "crates/vidcut-ai/src/upscale/flashvsr.rs" &&
+        $0 ~ /^[ \t]*std::fs::create_dir_all\(dir\)\?;[ \t]*$/ { next }
       {
         s = clean($0)
         if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+/) {
@@ -1375,7 +1382,10 @@ file_writes=$(
         for (i = 1; i <= n_temp; i++) {
           if (s ~ ("(^|[^A-Za-z0-9_])" temp_alias[i] "::")) bad = 1
         }
-        if (s ~ /(^|[^A-Za-z0-9_])OpenOptions::new\(/) oo_stmt = 1
+        if (s ~ /(^|[^A-Za-z0-9_])(OpenOptions::new|File::options)\(/) oo_stmt = 1
+        for (i = 1; i <= n_fs; i++) {
+          if (s ~ ("(^|[^A-Za-z0-9_])" fs_alias[i] "::File::options\\(")) oo_stmt = 1
+        }
         for (i = 1; i <= n_oo; i++) {
           if (s ~ ("(^|[^A-Za-z0-9_])" oo_alias[i] "::new\\(")) oo_stmt = 1
         }
@@ -1410,7 +1420,7 @@ file_writes=$(
             if (s ~ /(^|[^A-Za-z0-9_])(temp|\*)([^A-Za-z0-9_]|$)/) bad = 1
           }
           if (s ~ /;/) {
-            in_std_use = 0; in_fs_use = 0; fs_brace = 0; in_sys_use = 0; sys_brace = 0
+            in_std_use = 0; in_fs_use = 0; fs_brace = 0; in_sys_use = 0
           }
         }
         if (bad) printf "%s:%d:%s\n", FILENAME, FNR, $0

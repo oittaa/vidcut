@@ -48,7 +48,7 @@ pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
 pub(crate) fn inspect(dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     models::verify(dir, &[DPDFNET])?;
-    Model::load(&dir.join(DPDFNET.name)).map(drop)
+    Model::load(&models::file_path(dir, DPDFNET.name)?).map(drop)
 }
 
 pub fn wanted(plan: &RenderPlan) -> bool {
@@ -181,7 +181,7 @@ impl Model {
 pub fn model() -> Result<Arc<Model>> {
     static LOADED: Mutex<Option<(PathBuf, Arc<Model>)>> = Mutex::new(None);
     let dir = crate::models::store()?.dir();
-    let path = dir.join(DPDFNET.name);
+    let path = models::file_path(&dir, DPDFNET.name)?;
     let mut loaded = LOADED.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((p, m)) = loaded.as_ref()
         && *p == path

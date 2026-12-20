@@ -212,7 +212,7 @@ impl Tensors {
 pub(crate) fn inspect(dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     models::verify(dir, &[WEIGHTS])?;
-    read(&dir.join(WEIGHTS.name)).map(drop)
+    read(&models::file_path(dir, WEIGHTS.name)?).map(drop)
 }
 
 fn read(path: &Path) -> Result<Net> {
@@ -1730,7 +1730,7 @@ impl Engine {
         }
         let dir = crate::models::store()?.dir();
         get_ready(&dir, false)?;
-        let net = read(&dir.join(WEIGHTS.name))?;
+        let net = read(&models::file_path(&dir, WEIGHTS.name)?)?;
         self.load_net(&net);
         Ok(())
     }

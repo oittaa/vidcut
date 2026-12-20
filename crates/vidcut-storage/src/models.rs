@@ -8,8 +8,12 @@ pub fn dir() -> PathBuf {
     vidcut_system::dirs::models()
 }
 
+pub fn file_path(dir: &Path, name: &str) -> PathBuf {
+    dir.join(name)
+}
+
 pub fn has_file(dir: &Path, name: &str, bytes: u64) -> bool {
-    std::fs::metadata(dir.join(name)).is_ok_and(|m| m.len() == bytes)
+    std::fs::metadata(file_path(dir, name)).is_ok_and(|m| m.len() == bytes)
 }
 
 pub fn has_catalog_file(dir: &Path, f: &CatalogFile) -> bool {
@@ -20,8 +24,12 @@ pub fn runtime_home(dir: &Path, version: &str) -> PathBuf {
     dir.join(format!("transcribe-{version}"))
 }
 
+pub fn runtime_library(dir: &Path, version: &str, library: &str) -> PathBuf {
+    runtime_home(dir, version).join(library)
+}
+
 pub fn has_runtime(dir: &Path, version: &str, library: &str) -> bool {
-    runtime_home(dir, version).join(library).is_file()
+    runtime_library(dir, version, library).is_file()
 }
 
 pub fn has_current_runtime(dir: &Path, r: &Runtime) -> bool {
@@ -86,11 +94,11 @@ impl Download {
 }
 
 pub fn begin_download(dir: &Path, name: &str) -> io::Result<Download> {
-    let target = dir.join(name);
+    let target = file_path(dir, name);
     let had = target.is_file();
     let lock = vidcut_system::temp::lock(&target)?;
     let already_present = !had && target.is_file();
-    let part = dir.join(format!("{name}.part"));
+    let part = file_path(dir, &format!("{name}.part"));
     Ok(Download {
         _lock: lock,
         target,
