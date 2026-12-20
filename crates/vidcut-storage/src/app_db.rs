@@ -21,45 +21,6 @@ const APP_ID: i32 = 0x5643_4150;
 const SCHEMA_VERSION: i32 = 2;
 const RECENT_LIMIT: usize = 10;
 
-const WINDOW_STATE_SCHEMA: &str = "\
-PRAGMA user_version = 2;
-CREATE TABLE IF NOT EXISTS windows (
-    name TEXT PRIMARY KEY,
-    width REAL,
-    height REAL,
-    maximized INTEGER NOT NULL,
-    win_left INTEGER,
-    win_top INTEGER,
-    win_right INTEGER,
-    win_bottom INTEGER,
-    macos TEXT,
-    pos_x REAL,
-    pos_y REAL
-);
-CREATE TABLE IF NOT EXISTS folders (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    media TEXT,
-    projects TEXT,
-    exports TEXT
-);
-CREATE TABLE IF NOT EXISTS viewer_background (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    body BLOB NOT NULL
-);
-CREATE TABLE IF NOT EXISTS pool_options (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    metadata INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS mixer_options (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    vca INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS timeline_options (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    body BLOB NOT NULL
-);
-";
-
 const SCHEMA: &str = "\
 PRAGMA application_id = 1447248208;
 PRAGMA user_version = 2;
@@ -101,6 +62,41 @@ CREATE TABLE recent_projects (
 CREATE TABLE known_projects (
     ord INTEGER PRIMARY KEY AUTOINCREMENT,
     path TEXT NOT NULL UNIQUE
+);
+CREATE TABLE windows (
+    name TEXT PRIMARY KEY,
+    width REAL,
+    height REAL,
+    maximized INTEGER NOT NULL,
+    win_left INTEGER,
+    win_top INTEGER,
+    win_right INTEGER,
+    win_bottom INTEGER,
+    macos TEXT,
+    pos_x REAL,
+    pos_y REAL
+);
+CREATE TABLE folders (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    media TEXT,
+    projects TEXT,
+    exports TEXT
+);
+CREATE TABLE viewer_background (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    body BLOB NOT NULL
+);
+CREATE TABLE pool_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    metadata INTEGER NOT NULL
+);
+CREATE TABLE mixer_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    vca INTEGER NOT NULL
+);
+CREATE TABLE timeline_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    body BLOB NOT NULL
 );
 INSERT INTO powergrades_meta (id, next_album, next_still, rev) VALUES (1, 2, 1, 0);
 INSERT INTO powergrade_albums (id, ord, name) VALUES (1, 0, 'PowerGrade 1');
@@ -190,7 +186,7 @@ fn verify_header(conn: &Connection, path: &Path) -> Result<i32> {
             path.display()
         )));
     }
-    if app_id != APP_ID || (version != 1 && version != SCHEMA_VERSION) {
+    if app_id != APP_ID || version != SCHEMA_VERSION {
         return Err(Error::invalid(format!(
             "{} is not a supported vidcut app database (app_id={app_id}, version={version})",
             path.display()
@@ -206,16 +202,8 @@ fn ensure_schema(conn: &mut Connection, path: &Path) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| db_err(path, e))?;
-    match verify_header(&tx, path)? {
-        0 => {
-            tx.execute_batch(SCHEMA).map_err(|e| db_err(path, e))?;
-            tx.execute_batch(WINDOW_STATE_SCHEMA)
-                .map_err(|e| db_err(path, e))?;
-        }
-        1 => tx
-            .execute_batch(WINDOW_STATE_SCHEMA)
-            .map_err(|e| db_err(path, e))?,
-        _ => {}
+    if verify_header(&tx, path)? == 0 {
+        tx.execute_batch(SCHEMA).map_err(|e| db_err(path, e))?;
     }
     tx.commit().map_err(|e| db_err(path, e))
 }
@@ -257,26 +245,16 @@ impl AppDb {
         Ok(Some(Self { conn, path }))
     }
 
-    fn is_v2(&self) -> Result<bool> {
-        let version: i32 = self
-            .conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(|e| db_err(&self.path, e))?;
-        Ok(version >= SCHEMA_VERSION)
-    }
-
     fn open_existing(dir: &Path) -> Result<Option<Self>> {
         let path = path_in(dir);
         if !path.exists() {
             return Ok(None);
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let mut conn = Connection::open_with_flags(&path, flags).map_err(|e| db_err(&path, e))?;
+        let conn = Connection::open_with_flags(&path, flags).map_err(|e| db_err(&path, e))?;
         configure_conn(&conn, &path).map_err(|e| db_err(&path, e))?;
-        match verify_header(&conn, &path)? {
-            0 => return Ok(None),
-            1 => ensure_schema(&mut conn, &path)?,
-            _ => {}
+        if verify_header(&conn, &path)? == 0 {
+            return Ok(None);
         }
         Ok(Some(Self { conn, path }))
     }
@@ -864,19 +842,16 @@ impl AppDb {
         if has("known_projects")? {
             removed.push("known_projects".into());
         }
-        let is_v2 = db.is_v2()?;
-        if is_v2 {
-            for table in [
-                "windows",
-                "folders",
-                "viewer_background",
-                "pool_options",
-                "mixer_options",
-                "timeline_options",
-            ] {
-                if has(table)? {
-                    removed.push(table.into());
-                }
+        for table in [
+            "windows",
+            "folders",
+            "viewer_background",
+            "pool_options",
+            "mixer_options",
+            "timeline_options",
+        ] {
+            if has(table)? {
+                removed.push(table.into());
             }
         }
         tx.commit().map_err(|e| db_err(&db.path, e))?;
@@ -924,9 +899,6 @@ impl AppDb {
     }
 
     pub fn window_placement(&self, name: &str) -> Result<Option<WindowPlacement>> {
-        if !self.is_v2()? {
-            return Ok(None);
-        }
         let mut stmt = self
             .conn
             .prepare_cached(
@@ -1039,9 +1011,6 @@ impl AppDb {
     }
 
     pub fn folders(&self) -> Result<SavedFolders> {
-        if !self.is_v2()? {
-            return Ok(SavedFolders::default());
-        }
         let mut stmt = self
             .conn
             .prepare_cached("SELECT media, projects, exports FROM folders WHERE id = 1")
@@ -1098,9 +1067,6 @@ impl AppDb {
     }
 
     pub fn pool_options(&self) -> Result<PoolOptions> {
-        if !self.is_v2()? {
-            return Ok(PoolOptions::default());
-        }
         let mut stmt = self
             .conn
             .prepare_cached("SELECT metadata FROM pool_options WHERE id = 1")
@@ -1143,9 +1109,6 @@ impl AppDb {
     }
 
     pub fn mixer_options(&self) -> Result<MixerOptions> {
-        if !self.is_v2()? {
-            return Ok(MixerOptions::default());
-        }
         let mut stmt = self
             .conn
             .prepare_cached("SELECT vca FROM mixer_options WHERE id = 1")
@@ -1220,9 +1183,6 @@ impl AppDb {
     }
 
     pub fn viewer_background(&self) -> Result<ViewerBackground> {
-        if !self.is_v2()? {
-            return Ok(ViewerBackground::default());
-        }
         self.read_blob_row("viewer_background")
     }
 
@@ -1231,9 +1191,6 @@ impl AppDb {
     }
 
     pub fn timeline_options(&self) -> Result<TimelineOptions> {
-        if !self.is_v2()? {
-            return Ok(TimelineOptions::default());
-        }
         self.read_blob_row("timeline_options")
     }
 
