@@ -142,7 +142,7 @@ fn detach_stdout() -> Result<std::fs::File> {
 
 #[cfg(windows)]
 fn detach_stdout() -> Result<std::fs::File> {
-    use std::os::windows::io::{FromRawHandle, IntoRawHandle, RawHandle};
+    use std::os::windows::io::{FromRawHandle, RawHandle};
     use windows_sys::Win32::Foundation::{
         DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE,
     };
@@ -168,8 +168,27 @@ fn detach_stdout() -> Result<std::fs::File> {
         }
         out
     };
-    if let Ok(nul) = std::fs::OpenOptions::new().write(true).open("NUL") {
-        let nul_raw = nul.into_raw_handle();
+    let open_nul = || -> HANDLE {
+        use windows_sys::Win32::Foundation::GENERIC_WRITE;
+        use windows_sys::Win32::Storage::FileSystem::{
+            CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+        let wide: [u16; 4] = [b'N' as u16, b'U' as u16, b'L' as u16, 0];
+        // SAFETY: opening Windows NUL device with valid NUL-terminated UTF-16 name.
+        unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                0,
+                std::ptr::null_mut(),
+            )
+        }
+    };
+    let nul_raw = open_nul();
+    if !nul_raw.is_null() && nul_raw != INVALID_HANDLE_VALUE {
         // SAFETY: redirecting CRT fd 1 to NUL so third-party plugin printf cannot corrupt RPC.
         unsafe {
             let fd = _open_osfhandle(nul_raw as isize, 0);
@@ -177,13 +196,14 @@ fn detach_stdout() -> Result<std::fs::File> {
                 let _ = _dup2(fd, 1);
                 let _ = _close(fd);
             } else {
-                let _ = SetStdHandle(STD_OUTPUT_HANDLE, nul_raw as HANDLE);
+                let _ = SetStdHandle(STD_OUTPUT_HANDLE, nul_raw);
             }
         }
-        if let Ok(nul2) = std::fs::OpenOptions::new().write(true).open("NUL") {
+        let nul2 = open_nul();
+        if !nul2.is_null() && nul2 != INVALID_HANDLE_VALUE {
             // SAFETY: ensuring Win32 `STD_OUTPUT_HANDLE` also points to NUL.
             unsafe {
-                let _ = SetStdHandle(STD_OUTPUT_HANDLE, nul2.into_raw_handle() as HANDLE);
+                let _ = SetStdHandle(STD_OUTPUT_HANDLE, nul2);
             }
         }
     }

@@ -1276,6 +1276,15 @@ extern "system" fn cb_read_audio_complete(
 
 extern "system" fn cb_decode_complete(_this: *mut c_void, _job: *mut c_void, _result: i32) {}
 
+pub fn write_sidecar(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", parent.display())))?;
+    }
+    vidcut_system::temp::write(path, bytes)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+}
+
 extern "system" fn cb_process_complete(
     _this: *mut c_void,
     job: *mut c_void,

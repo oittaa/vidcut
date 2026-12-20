@@ -494,7 +494,11 @@ fn export(
     };
     let written = calc.format_subtitles(&cues, format, &writing)?;
     if !dry_run {
-        calc.write_file(out.clone(), written.text.into_bytes());
+        calc.write_file(
+            super::calc::FileWriteKind::Interop,
+            out.clone(),
+            written.text.into_bytes(),
+        );
     }
     let mut names = TrackNames::default();
     let track = note_subtitle(&mut names, p, sheet_id, ti);

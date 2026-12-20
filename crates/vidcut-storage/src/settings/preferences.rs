@@ -27,3 +27,9 @@ pub fn write_text(path: &Path, text: &str) -> Result<()> {
     vidcut_system::temp::write(path, text.as_bytes())
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))
 }
+
+pub fn backup(from: &Path, to: &Path) -> Result<()> {
+    std::fs::copy(from, to)
+        .map(|_| ())
+        .map_err(|e| Error::internal(format!("{}: {e}", to.display())))
+}

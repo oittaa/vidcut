@@ -71,12 +71,7 @@ impl Drop for UnpackedInner {
         if self.committed {
             return;
         }
-        for f in &self.files {
-            let _ = std::fs::remove_file(f);
-        }
-        for d in self.dirs.iter().rev() {
-            let _ = std::fs::remove_dir(d);
-        }
+        vidcut_interop::bundle::remove_unpacked(&self.files, &self.dirs);
     }
 }
 
@@ -314,23 +309,6 @@ impl AvEnv {
         })
     }
 
-    pub(crate) fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<()> {
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                Error::new(
-                    vidcut_base::ErrorCode::Export,
-                    format!("{}: {e}", parent.display()),
-                )
-            })?;
-        }
-        vidcut_system::temp::write(path, bytes).map_err(|e| {
-            Error::new(
-                vidcut_base::ErrorCode::Export,
-                format!("{}: {e}", path.display()),
-            )
-        })
-    }
-
     pub(crate) fn exists(&self, path: &Path) -> bool {
         path.exists()
     }
@@ -369,17 +347,7 @@ impl AvEnv {
     }
 
     pub(crate) fn copy_still(&self, from_dir: &Path, to_dir: &Path, name: &str) -> Result<()> {
-        let src = from_dir.join(name);
-        let dst = to_dir.join(name);
-        if dst.is_file() || !src.is_file() {
-            return Ok(());
-        }
-        std::fs::create_dir_all(to_dir)
-            .map_err(|e| Error::usage(format!("{}: {e}", to_dir.display())))?;
-        let bytes =
-            std::fs::read(&src).map_err(|e| Error::usage(format!("{}: {e}", src.display())))?;
-        vidcut_system::temp::write(&dst, &bytes)
-            .map_err(|e| Error::usage(format!("{}: {e}", dst.display())))
+        cache::copy_still(from_dir, to_dir, name).map_err(|e| Error::usage(e.to_string()))
     }
 
     pub(crate) fn export_still_image(
@@ -560,8 +528,6 @@ impl AvEnv {
                 "the picture changed while the still was drawn; grab it again",
             ));
         }
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| Error::media(format!("{}: {e}", dir.display())))?;
         crate::export::still(plan, &path)?;
         Ok(name)
     }
@@ -3283,7 +3249,15 @@ pub(crate) fn apply_file_effects(
         env.write_still_sidecar(&s.path, &s.sidecar)?;
     }
     for w in &effects.file_writes {
-        env.write_file(&w.path, &w.bytes)?;
+        let res = match w.kind {
+            vidcut_edit::editor::FileWriteKind::Interop => {
+                vidcut_interop::write_file(&w.path, &w.bytes)
+            }
+            vidcut_edit::editor::FileWriteKind::BrawSidecar => {
+                vidcut_media::decode::braw::write_sidecar(&w.path, &w.bytes)
+            }
+        };
+        res.map_err(|e| Error::new(vidcut_base::ErrorCode::Export, e.to_string()))?;
     }
     for r in &effects.remove_transcripts {
         env.remove_transcript(&r.media, r.stream, &r.key)?;

@@ -747,26 +747,13 @@ fn round_trip_exr(
         planes[plane_len + off..plane_len + off + 4].copy_from_slice(&p[2].to_le_bytes());
         planes[plane_len * 2 + off..plane_len * 2 + off + 4].copy_from_slice(&p[0].to_le_bytes());
     }
-    let temp = std::env::temp_dir().join(format!("vidcut-{name}.exr"));
     let fps =
         vidcut_project::time::Rational::new(24, 1).map_err(|e| Error::Invalid(e.to_string()))?;
-    crate::export::openexr::Writer::still(size, fps).write(&planes, None, &temp)?;
-    let readback = ::exr::prelude::read_first_rgba_layer_from_file(
-        &temp,
-        |s, _: &::exr::prelude::RgbaChannels| vec![[0.0_f32; 4]; s.0 * s.1],
-        move |buf: &mut Vec<[f32; 4]>,
-              at: ::exr::prelude::Vec2<usize>,
-              (r, g, b, a): (f32, f32, f32, f32)| {
-            buf[at.1 * size.0 as usize + at.0] = [r, g, b, a];
-        },
-    )
-    .map_err(|e| Error::Invalid(format!("reading float EXR round-trip: {e}")))?;
-    let _ = std::fs::remove_file(&temp);
-    let exr_px = &readback.layer_data.channel_data.pixels;
+    let exr_px = crate::export::openexr::round_trip_still(name, size, fps, &planes)?;
     let mut exr_bands = [0.0_f32; 4];
     for b in 0..4 {
         exr_bands[b] = region_stats(
-            exr_px,
+            &exr_px,
             size,
             16..240,
             (b as u32 * 64 + 8)..(b as u32 * 64 + 56),

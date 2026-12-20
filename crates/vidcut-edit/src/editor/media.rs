@@ -906,7 +906,7 @@ pub(super) fn raw_sidecar(
         vidcut_commands::SidecarAction::Save => {
             let bytes = vidcut_project::camera_raw::format_braw_sidecar(&resolved_braw)?;
             if !dry_run {
-                calc.write_file(path.clone(), bytes);
+                calc.write_file(super::calc::FileWriteKind::BrawSidecar, path.clone(), bytes);
             }
             if let Some(m) = p.media.get_mut(media_id)
                 && let Some(raw) = m.info.video.as_mut().and_then(|v| v.raw.as_mut())

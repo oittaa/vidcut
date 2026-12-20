@@ -181,11 +181,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         global: glob_regs,
     });
     let preferences = vidcut_storage::settings::preferences_path();
-    if let Some(dir) = preferences.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
     let themes = vidcut_storage::settings::themes::dir();
-    let _ = std::fs::create_dir_all(&themes);
+    vidcut_storage::settings::ensure_watch_dirs();
     let look_changed = tx.clone();
     crate::look::watch(std::sync::Arc::new(move || {
         let _ = look_changed.send(Msg::PreferencesChanged);

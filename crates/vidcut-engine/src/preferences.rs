@@ -219,8 +219,7 @@ pub(crate) fn reset(dry_run: bool) -> Result<vidcut_commands::PreferencesResetAn
     let p = Preferences::default();
     if !dry_run {
         if let Some(b) = &backup {
-            std::fs::copy(&path, b)
-                .map_err(|e| Error::internal(format!("{}: {e}", b.display())))?;
+            prefs_storage::backup(&path, b)?;
         }
         write(&p, &mut held.last)?;
         *held.last = None;

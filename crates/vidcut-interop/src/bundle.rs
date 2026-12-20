@@ -12,6 +12,15 @@ use zip::write::SimpleFileOptions;
 
 pub use vidcut_project::imported::{TimelineFile, Unpacked};
 
+pub fn remove_unpacked(files: &[PathBuf], dirs: &[PathBuf]) {
+    for f in files {
+        let _ = std::fs::remove_file(f);
+    }
+    for d in dirs.iter().rev() {
+        let _ = std::fs::remove_dir(d);
+    }
+}
+
 pub fn read_timeline_file(path: &Path) -> Result<TimelineFile> {
     let (file, base) = if path.is_dir() {
         (path.join("content.otio"), path.to_path_buf())
