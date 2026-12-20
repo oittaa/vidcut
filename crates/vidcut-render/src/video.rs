@@ -16,8 +16,8 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::Rational;
 
-use super::ahead::Ahead;
-use crate::player::Canvas;
+use crate::ahead::Ahead;
+use crate::subtitles::{Canvas, Cue, Subtitles};
 use vidcut_ai::upscale::sizes::{enlarged, layer_size};
 use vidcut_draw::burn::FontSet;
 use vidcut_draw::make::{Fitting, Maker, Single};
@@ -76,7 +76,7 @@ const GENERATED_KEPT: usize = 2;
 
 const TITLES_KEPT: usize = 2;
 
-pub(crate) type Form = (vidcut_media::card::held::Depth, TimelineSpace);
+pub type Form = (vidcut_media::card::held::Depth, TimelineSpace);
 
 const PLAIN: Form = (vidcut_media::card::held::Depth::Eight, TimelineSpace::Sdr);
 
@@ -265,7 +265,7 @@ enum Take {
     Skip,
 }
 
-type Weave = (bool, Option<frame::Video>, Option<frame::Video>);
+pub type Weave = (bool, Option<frame::Video>, Option<frame::Video>);
 
 fn weave_ref(w: &Weave) -> Result<Weave> {
     let copy = |f: &Option<frame::Video>| f.as_ref().map(frame_ref).transpose();
@@ -353,7 +353,7 @@ impl Source {
     ) -> Result<Source> {
         let mut reader = VideoReader::open_as(input, decoder, pictures.reading(reading))?;
         reader.set_color_space(color_space);
-        let kept = crate::render_cache::kept(input);
+        let kept = crate::kept_made(input);
         if kept.is_some() && wide_timeline {
             reader.set_wide_gamut(true);
         }
@@ -784,24 +784,24 @@ impl Source {
     }
 }
 
-pub(crate) struct Layer {
-    pub(crate) frame: Option<frame::Video>,
-    pub(crate) weight: Option<u32>,
-    pub(crate) rotation: u16,
-    pub(crate) sampling: Sampling,
-    pub(crate) decoder: Option<vidcut_media::hw::Kind>,
-    pub(crate) decoding: Option<std::sync::Arc<vidcut_project::export::notes::Decoding>>,
-    pub(crate) went: Option<vidcut_media::route::Went>,
-    pub(crate) share: f64,
-    pub(crate) woven: Option<Weave>,
-    pub(crate) second: bool,
-    pub(crate) origin: Option<Origin>,
-    pub(crate) alpha_mode: AlphaMode,
-    pub(crate) alpha_use: AlphaUse,
-    pub(crate) matte: Option<frame::Video>,
-    pub(crate) lut: Option<vidcut_draw::screen::Lut>,
-    pub(crate) mattes: Vec<Matted>,
-    pub(crate) source_hdr: Option<Hdr>,
+pub struct Layer {
+    pub frame: Option<frame::Video>,
+    pub weight: Option<u32>,
+    pub rotation: u16,
+    pub sampling: Sampling,
+    pub decoder: Option<vidcut_media::hw::Kind>,
+    pub decoding: Option<std::sync::Arc<vidcut_project::export::notes::Decoding>>,
+    pub went: Option<vidcut_media::route::Went>,
+    pub share: f64,
+    pub woven: Option<Weave>,
+    pub second: bool,
+    pub origin: Option<Origin>,
+    pub alpha_mode: AlphaMode,
+    pub alpha_use: AlphaUse,
+    pub matte: Option<frame::Video>,
+    pub lut: Option<vidcut_draw::screen::Lut>,
+    pub mattes: Vec<Matted>,
+    pub source_hdr: Option<Hdr>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -957,7 +957,7 @@ fn in_memory(frame: &frame::Video) -> Result<frame::Video> {
 type Around<'a> = (Option<&'a frame::Video>, Option<&'a frame::Video>);
 
 #[cfg(feature = "dev-tools")]
-pub(crate) fn rgb_picture(
+pub fn rgb_picture(
     drawn: &mut Option<Single>,
     frame: &frame::Video,
     path: &Path,
@@ -1700,8 +1700,8 @@ pub struct VideoFrames {
     sources: Vec<vidcut_project::export::notes::SourceNote>,
     out: (format::Pixel, TimelineSpace),
     timeline: TimelineSpace,
-    titled: Lru<crate::player::titles::Placing, (frame::Video, [i32; 2]), TITLES_KEPT>,
-    subtitles: crate::player::Subtitles,
+    titled: Lru<crate::titles::Placing, (frame::Video, [i32; 2]), TITLES_KEPT>,
+    subtitles: Subtitles,
     drawer: Option<Drawer>,
     drawn: i64,
     encoder: Option<Handoff>,
@@ -1732,7 +1732,7 @@ pub struct VideoFrames {
 
 const INPUT_LUTS_KEPT: usize = 4;
 
-pub(crate) struct Ready {
+pub struct Ready {
     picture: std::sync::Arc<vidcut_draw::screen::Picture>,
     data: Option<(Hdr, frame::Video)>,
     j: i64,
@@ -1749,16 +1749,16 @@ struct DrawConfig {
     more_kept: Vec<vidcut_media::hdr::Dynamic>,
 }
 
-pub(crate) struct Painter {
+pub struct Painter {
     drawer: Drawer,
-    subtitles: crate::player::Subtitles,
+    subtitles: Subtitles,
     config: DrawConfig,
     gpu_made: i64,
     spent: Duration,
 }
 
 impl Painter {
-    pub(crate) fn draw(&mut self, ready: Ready) -> Result<(frame::Video, Vec<frame::Video>)> {
+    pub fn draw(&mut self, ready: Ready) -> Result<(frame::Video, Vec<frame::Video>)> {
         let clock = Instant::now();
         let out = draw_with(&mut self.drawer, &self.subtitles, &self.config, ready)?;
         self.gpu_made += 1;
@@ -1766,30 +1766,30 @@ impl Painter {
         Ok(out)
     }
 
-    pub(crate) fn gpu_frames(&self) -> i64 {
+    pub fn gpu_frames(&self) -> i64 {
         self.gpu_made
     }
 
-    pub(crate) fn spent(&self) -> Duration {
+    pub fn spent(&self) -> Duration {
         self.spent
     }
 
-    pub(crate) fn drawing(&self) -> Drawing {
+    pub fn drawing(&self) -> Drawing {
         self.drawer.spent()
     }
 
-    pub(crate) fn through_memory(&self) -> Option<&str> {
+    pub fn through_memory(&self) -> Option<&str> {
         self.drawer.through_memory()
     }
 
-    pub(crate) fn more_through_memory(&self) -> Vec<Option<String>> {
+    pub fn more_through_memory(&self) -> Vec<Option<String>> {
         self.drawer.more_through_memory()
     }
 }
 
 fn draw_with(
     drawer: &mut Drawer,
-    subtitles: &crate::player::Subtitles,
+    subtitles: &Subtitles,
     config: &DrawConfig,
     ready: Ready,
 ) -> Result<(frame::Video, Vec<frame::Video>)> {
@@ -1847,14 +1847,14 @@ fn dress(
     }
 }
 
-pub(crate) struct MoreOut {
-    pub(crate) pixel: format::Pixel,
-    pub(crate) target: TimelineSpace,
-    pub(crate) written: Option<(u32, u32)>,
-    pub(crate) alpha: Option<AlphaOut>,
-    pub(crate) handoff: Option<Handoff>,
-    pub(crate) dynamic: vidcut_media::hdr::Dynamic,
-    pub(crate) burn_in: bool,
+pub struct MoreOut {
+    pub pixel: format::Pixel,
+    pub target: TimelineSpace,
+    pub written: Option<(u32, u32)>,
+    pub alpha: Option<AlphaOut>,
+    pub handoff: Option<Handoff>,
+    pub dynamic: vidcut_media::hdr::Dynamic,
+    pub burn_in: bool,
 }
 
 struct DrawnMore {
@@ -1866,7 +1866,7 @@ struct DrawnMore {
     burn_in: bool,
 }
 
-pub(crate) enum Handoff {
+pub enum Handoff {
     Cuda(
         vidcut_media::cuda::CudaDevice,
         vidcut_media::cuda::CudaFrames,
@@ -1876,28 +1876,19 @@ pub(crate) enum Handoff {
 }
 
 impl Handoff {
-    pub(crate) fn of(
-        kind: vidcut_project::export::EncoderChoice,
-        cuda: Option<(
-            vidcut_media::cuda::CudaDevice,
-            vidcut_media::cuda::CudaFrames,
-        )>,
-        upload: Option<&super::encode::Upload>,
-    ) -> Result<Option<Self>> {
-        Ok(match (cuda, upload) {
-            (Some((device, frames)), _) => Some(Self::Cuda(device, frames)),
-            (None, Some(up)) if kind == vidcut_project::export::EncoderChoice::VideoToolbox => {
-                // SAFETY: `up.frames` is the encoder's live frames reference.
-                Some(Self::Surfaces(unsafe {
-                    vidcut_media::hw::Frames::of(up.frames)?
-                }))
-            }
-            _ => None,
-        })
+    pub fn cuda(
+        device: vidcut_media::cuda::CudaDevice,
+        frames: vidcut_media::cuda::CudaFrames,
+    ) -> Self {
+        Self::Cuda(device, frames)
+    }
+
+    pub fn surfaces(frames: vidcut_media::hw::Frames) -> Self {
+        Self::Surfaces(frames)
     }
 }
 
-pub(crate) struct Drawer {
+pub struct Drawer {
     on: std::sync::Arc<vidcut_media::card::Offscreen>,
     screen: vidcut_draw::screen::Screen,
     encoder: Option<Handoff>,
@@ -1908,15 +1899,15 @@ pub(crate) struct Drawer {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Drawing {
-    pub(crate) picture_in: Duration,
-    pub(crate) draw: Duration,
-    pub(crate) buffer: Duration,
-    pub(crate) planes: Duration,
+pub struct Drawing {
+    pub picture_in: Duration,
+    pub draw: Duration,
+    pub buffer: Duration,
+    pub planes: Duration,
 }
 
 impl Drawer {
-    pub(crate) fn new(encoder: Option<Handoff>) -> Result<Self> {
+    pub fn new(encoder: Option<Handoff>) -> Result<Self> {
         Ok(Self {
             on: vidcut_media::card::offscreen().map_err(Error::Invalid)?,
             screen: vidcut_draw::screen::Screen::for_export(),
@@ -1928,12 +1919,12 @@ impl Drawer {
         })
     }
 
-    pub(crate) fn deferred_memory(mut self) -> Self {
+    pub fn deferred_memory(mut self) -> Self {
         self.defer_memory = true;
         self
     }
 
-    pub(crate) fn set_gpu_decoding(&mut self, enabled: bool) {
+    pub fn set_gpu_decoding(&mut self, enabled: bool) {
         self.screen.set_gpu_decoding(enabled);
     }
 
@@ -1951,15 +1942,15 @@ impl Drawer {
             .collect();
     }
 
-    pub(crate) fn has_clean_more(&self) -> bool {
+    pub fn has_clean_more(&self) -> bool {
         self.more.iter().any(|m| !m.burn_in)
     }
 
-    pub(crate) fn more_len(&self) -> usize {
+    pub fn more_len(&self) -> usize {
         self.more.len()
     }
 
-    pub(crate) fn draw_scene(
+    pub fn draw_scene(
         &mut self,
         picture: &std::sync::Arc<vidcut_draw::screen::Picture>,
         titles: &[vidcut_draw::screen::TitleOver],
@@ -1972,15 +1963,15 @@ impl Drawer {
         self.spent.0 += clock.elapsed();
     }
 
-    pub(crate) fn keeps(&self) -> vidcut_media::hw::GpuPictures {
+    pub fn keeps(&self) -> vidcut_media::hw::GpuPictures {
         self.on.card.gpu_pictures()
     }
 
-    pub(crate) fn through_memory(&self) -> Option<&str> {
+    pub fn through_memory(&self) -> Option<&str> {
         self.through_memory.as_deref()
     }
 
-    pub(crate) fn spent(&self) -> Drawing {
+    pub fn spent(&self) -> Drawing {
         let (picture_in, buffer) = self.screen.spent();
         Drawing {
             picture_in,
@@ -1990,7 +1981,7 @@ impl Drawer {
         }
     }
 
-    pub(crate) fn frame(
+    pub fn frame(
         &mut self,
         picture: &std::sync::Arc<vidcut_draw::screen::Picture>,
         titles: &[vidcut_draw::screen::TitleOver],
@@ -2023,7 +2014,7 @@ impl Drawer {
         to.made(drawing(&self.on), &mut self.screen, pixel, colors)
     }
 
-    pub(crate) fn more_frames_matching(
+    pub fn more_frames_matching(
         &mut self,
         timeline: TimelineSpace,
         burn_in: bool,
@@ -2296,17 +2287,17 @@ impl VideoFrames {
         }
     }
 
-    pub(crate) fn deferred_memory(mut self) -> Self {
+    pub fn deferred_memory(mut self) -> Self {
         self.defer_memory = true;
         self
     }
 
-    pub(crate) fn encode_on(mut self, encoder: Option<Handoff>) -> Self {
+    pub fn encode_on(mut self, encoder: Option<Handoff>) -> Self {
         self.encoder = encoder;
         self
     }
 
-    pub(crate) fn also(mut self, more: Vec<MoreOut>) -> Self {
+    pub fn also(mut self, more: Vec<MoreOut>) -> Self {
         for m in &more {
             self.dynamic.hdr10plus |= m.dynamic.hdr10plus;
             self.dynamic.dolby_vision |= m.dynamic.dolby_vision;
@@ -2316,45 +2307,45 @@ impl VideoFrames {
         self
     }
 
-    pub(crate) fn written_at(mut self, size: (u32, u32)) -> Self {
+    pub fn written_at(mut self, size: (u32, u32)) -> Self {
         let (w, h, _) = self.maker.out();
         self.written = (size != (w, h)).then_some(size);
         self
     }
 
-    pub(crate) fn with_timeline(mut self, timeline: TimelineSpace) -> Self {
+    pub fn with_timeline(mut self, timeline: TimelineSpace) -> Self {
         self.timeline = timeline;
         self
     }
 
-    pub(crate) fn with_output_lut(mut self, path: Option<&Path>) -> Result<Self> {
+    pub fn with_output_lut(mut self, path: Option<&Path>) -> Result<Self> {
         self.output_lut = path.map(crate::load_lut).transpose()?;
         Ok(self)
     }
 
-    pub(crate) fn with_fields(mut self, fields: bool) -> Self {
+    pub fn with_fields(mut self, fields: bool) -> Self {
         self.fields = fields;
         self
     }
 
-    pub(crate) fn with_timeline_grade(mut self, grade: Option<&Grade>) -> Self {
+    pub fn with_timeline_grade(mut self, grade: Option<&Grade>) -> Self {
         self.set_timeline_grade(grade);
         self
     }
 
-    pub(crate) fn set_timeline_grade(&mut self, grade: Option<&Grade>) {
+    pub fn set_timeline_grade(&mut self, grade: Option<&Grade>) {
         self.timeline_grade = grade.cloned();
         if let Some(drawer) = &mut self.drawer {
             drawer.screen.set_timeline_grade(grade);
         }
     }
 
-    pub(crate) fn grading_from(mut self, frame: i64) -> Self {
+    pub fn grading_from(mut self, frame: i64) -> Self {
         self.graded_from = frame;
         self
     }
 
-    pub(crate) fn grading_phase(mut self, phase: f64) -> Self {
+    pub fn grading_phase(mut self, phase: f64) -> Self {
         self.graded_phase = phase;
         self
     }
@@ -2364,15 +2355,12 @@ impl VideoFrames {
         self
     }
 
-    pub(crate) fn with_resize_filter(
-        mut self,
-        filter: vidcut_project::model::ResizeFilter,
-    ) -> Self {
+    pub fn with_resize_filter(mut self, filter: vidcut_project::model::ResizeFilter) -> Self {
         self.set_resize_filter(filter);
         self
     }
 
-    pub(crate) fn set_resize_filter(&mut self, filter: vidcut_project::model::ResizeFilter) {
+    pub fn set_resize_filter(&mut self, filter: vidcut_project::model::ResizeFilter) {
         if self.resize_filter != filter {
             self.resize_filter = filter;
             self.flats.clear();
@@ -2383,12 +2371,12 @@ impl VideoFrames {
         }
     }
 
-    pub(crate) fn with_fonts(mut self, fonts: &FontSet) -> Self {
+    pub fn with_fonts(mut self, fonts: &FontSet) -> Self {
         self.set_fonts(fonts);
         self
     }
 
-    pub(crate) fn set_fonts(&mut self, fonts: &FontSet) {
+    pub fn set_fonts(&mut self, fonts: &FontSet) {
         if self.fonts != *fonts {
             self.fonts = fonts.clone();
             self.flats.clear();
@@ -2434,14 +2422,14 @@ impl VideoFrames {
         }
     }
 
-    pub(crate) fn with_burn(self, cues: Vec<super::subtitles::Cue>, style: SubtitleStyle) -> Self {
+    pub fn with_burn(self, cues: Vec<Cue>, style: SubtitleStyle) -> Self {
         let frames = self.pieces.iter().map(VideoPiece::frames).sum();
         self.subtitles
             .burn_ahead(&cues, &style, self.canvas(), frames);
         self
     }
 
-    pub(crate) fn sources(&self) -> &[vidcut_project::export::notes::SourceNote] {
+    pub fn sources(&self) -> &[vidcut_project::export::notes::SourceNote] {
         &self.sources
     }
 
@@ -2464,61 +2452,61 @@ impl VideoFrames {
         vidcut_media::progress::note(vidcut_project::export::notes::Note::Source(source));
     }
 
-    pub(crate) fn keeping(mut self, keep: vidcut_media::hw::GpuPictures) -> Self {
+    pub fn keeping(mut self, keep: vidcut_media::hw::GpuPictures) -> Self {
         self.maker = Maker::new(self.maker.out(), keep, self.maker.reading());
         self
     }
 
-    pub(crate) fn single_frames(mut self) -> Self {
+    pub fn single_frames(mut self) -> Self {
         self.maker.read_as(Reading::Frames);
         self
     }
 
-    pub(crate) fn clear_stages(&mut self) {
+    pub fn clear_stages(&mut self) {
         self.maker.clear_stages();
     }
 
-    pub(crate) fn decode_on(mut self, gpu: vidcut_media::hw::GpuDecoder) -> Self {
+    pub fn decode_on(mut self, gpu: vidcut_media::hw::GpuDecoder) -> Self {
         self.decoder = Some(gpu);
         self
     }
 
-    pub(crate) fn colors_only(mut self) -> Self {
+    pub fn colors_only(mut self) -> Self {
         self.colors = true;
         self
     }
 
-    pub(crate) fn keeping_alpha(mut self) -> Self {
+    pub fn keeping_alpha(mut self) -> Self {
         self.alpha = true;
         self
     }
 
-    pub(crate) fn writing_alpha(mut self, form: Option<AlphaOut>) -> Self {
+    pub fn writing_alpha(mut self, form: Option<AlphaOut>) -> Self {
         self.alpha = form.is_some();
         self.written_alpha = form;
         self
     }
 
-    pub(crate) fn clear_gaps(mut self) -> Self {
+    pub fn clear_gaps(mut self) -> Self {
         self.clear_gaps = true;
         self
     }
 
-    pub(crate) fn decoded_on(&self) -> Option<vidcut_media::hw::Kind> {
+    pub fn decoded_on(&self) -> Option<vidcut_media::hw::Kind> {
         self.last_decoder
     }
 
-    pub(crate) fn with_dynamic(mut self, dynamic: vidcut_media::hdr::Dynamic) -> Self {
+    pub fn with_dynamic(mut self, dynamic: vidcut_media::hdr::Dynamic) -> Self {
         self.dynamic = dynamic;
         self.kept = dynamic;
         self
     }
 
-    pub(crate) fn gpu_decoded(&self) -> i64 {
+    pub fn gpu_decoded(&self) -> i64 {
         self.gpu_decoded
     }
 
-    pub(crate) fn decoding_time(&self) -> Duration {
+    pub fn decoding_time(&self) -> Duration {
         self.spent.0
     }
 
@@ -2554,7 +2542,7 @@ impl VideoFrames {
         Ok(())
     }
 
-    pub(crate) fn take_painter(&mut self) -> Result<Painter> {
+    pub fn take_painter(&mut self) -> Result<Painter> {
         self.start_drawing()?;
         let drawer = self.drawer.take().expect("made above").deferred_memory();
         Ok(Painter {
@@ -2572,7 +2560,7 @@ impl VideoFrames {
         })
     }
 
-    pub(crate) fn next_ready(&mut self) -> Result<Option<Ready>> {
+    pub fn next_ready(&mut self) -> Result<Option<Ready>> {
         let clock = Instant::now();
         let layers = self.next_layers()?;
         self.spent.0 += clock.elapsed();
@@ -2582,7 +2570,7 @@ impl VideoFrames {
         Ok(Some(self.prepare_ready(layers)?))
     }
 
-    pub(crate) fn next_kept(
+    pub fn next_kept(
         &mut self,
         picture: &std::sync::Arc<vidcut_draw::screen::Picture>,
     ) -> Result<Option<(frame::Video, Vec<Option<Origin>>)>> {
@@ -2607,7 +2595,7 @@ impl VideoFrames {
         Ok(Some((out?, origins)))
     }
 
-    pub(crate) fn next_made(&mut self) -> Result<Option<(frame::Video, Vec<Option<Origin>>)>> {
+    pub fn next_made(&mut self) -> Result<Option<(frame::Video, Vec<Option<Origin>>)>> {
         self.start_drawing()?;
         let clock = Instant::now();
         let layers = self.next_layers()?;
@@ -2625,7 +2613,7 @@ impl VideoFrames {
 
     fn prepare_ready(&mut self, layers: Vec<Layer>) -> Result<Ready> {
         let data = shown_data(&layers, self.dynamic)?;
-        let picture = std::sync::Arc::new(crate::player::picture(layers));
+        let picture = std::sync::Arc::new(picture(layers));
         Ok(self.ready_picture(picture, data))
     }
 
@@ -2654,10 +2642,10 @@ impl VideoFrames {
             });
         let placed = piece
             .filter(|_| !self.colors)
-            .map(|p| crate::player::placed_of(p, k, &[]))
+            .map(|p| placed_of(p, k, &[]))
             .unwrap_or_default();
         let kernels: Vec<u32> = piece
-            .map(crate::player::scales_of)
+            .map(scales_of)
             .unwrap_or_default()
             .into_iter()
             .map(vidcut_draw::screen::kernel)
@@ -2686,7 +2674,7 @@ impl VideoFrames {
         Ok(out)
     }
 
-    pub(crate) fn next_layers(&mut self) -> Result<Option<Vec<Layer>>> {
+    pub fn next_layers(&mut self) -> Result<Option<Vec<Layer>>> {
         let Some(layers) = self.next(Take::Picture)? else {
             return Ok(None);
         };
@@ -2720,7 +2708,7 @@ impl VideoFrames {
         Ok(Some(layers))
     }
 
-    pub(crate) fn skip_frame(&mut self) -> Result<bool> {
+    pub fn skip_frame(&mut self) -> Result<bool> {
         let skipped = self.next(Take::Pass)?.is_some();
         self.drawn += i64::from(skipped);
         if skipped {
@@ -2729,7 +2717,7 @@ impl VideoFrames {
         Ok(skipped)
     }
 
-    pub(crate) fn skip(&mut self, frames: i64) -> Result<()> {
+    pub fn skip(&mut self, frames: i64) -> Result<()> {
         for _ in 0..frames {
             if self.next(Take::Skip)?.is_none() {
                 return Err(Error::Invalid(
@@ -2767,7 +2755,7 @@ impl VideoFrames {
             if k == 1 && files {
                 self.open_next();
             }
-            let placed = crate::player::placed_of(&piece, k, &[]);
+            let placed = placed_of(&piece, k, &[]);
             self.whole = self.whole_of(&placed);
             let smooths = piece.smooths();
             let mut made = Vec::with_capacity(layers.len());
@@ -3063,19 +3051,18 @@ impl VideoFrames {
 
     fn title_frame(&mut self, shown: &ShownTitle) -> Result<(frame::Video, Placed)> {
         let (w, h) = self.made_size();
-        let (placing, moved) =
-            crate::player::titles::laid(shown, (w, h), self.timeline, &self.fonts);
+        let (placing, moved) = crate::titles::laid(shown, (w, h), self.timeline, &self.fonts);
         if !self.titled.contains(&placing) {
-            let made = crate::player::titles::frame(&placing, &self.fonts);
+            let made = crate::titles::frame(&placing, &self.fonts);
             self.titled.insert(placing.clone(), made);
         }
         let (made, origin) = self.titled.get(&placing).expect("just set");
         let size = (made.width(), made.height());
-        let placed = crate::player::titles::placed(*origin, size, (w, h), moved);
+        let placed = crate::titles::placed(*origin, size, (w, h), moved);
         Ok((frame_ref(made)?, placed))
     }
 
-    pub(crate) fn forget_position(&mut self) {
+    pub fn forget_position(&mut self) {
         for s in self
             .open
             .iter_mut()
@@ -3088,7 +3075,7 @@ impl VideoFrames {
         }
     }
 
-    pub(crate) fn keyframe_time(&mut self, piece: &VideoPiece) -> Result<Option<f64>> {
+    pub fn keyframe_time(&mut self, piece: &VideoPiece) -> Result<Option<f64>> {
         let VideoPiece::Source {
             path,
             image: None,
@@ -3128,18 +3115,18 @@ impl VideoFrames {
         Ok(at)
     }
 
-    pub(crate) fn read_piece(&mut self, piece: &VideoPiece) {
+    pub fn read_piece(&mut self, piece: &VideoPiece) {
         self.read_pieces(std::slice::from_ref(piece));
     }
 
-    pub(crate) fn read_pieces(&mut self, pieces: &[VideoPiece]) {
+    pub fn read_pieces(&mut self, pieces: &[VideoPiece]) {
         self.pieces = pieces.to_vec();
         self.piece = 0;
         self.k = 0;
         self.ahead.forget();
     }
 
-    pub(crate) fn more_pieces(&mut self, pieces: &[VideoPiece]) {
+    pub fn more_pieces(&mut self, pieces: &[VideoPiece]) {
         self.pieces.extend_from_slice(pieces);
     }
 
@@ -3285,7 +3272,7 @@ impl VideoFrames {
         Ok(())
     }
 
-    pub(crate) fn close_left(&mut self) {
+    pub fn close_left(&mut self) {
         let now = Instant::now();
         let left: Vec<usize> = (0..self.open.len())
             .filter(|&s| self.open[s].left.is_some())
@@ -3494,7 +3481,7 @@ impl VideoFrames {
                         Some(j) => {
                             let src = &mut self.open[s];
                             src.advance(src.clock.target(p))?;
-                            let placed = crate::player::placed_of(piece, j, &[]);
+                            let placed = placed_of(piece, j, &[]);
                             let placed = placed.get(i).map(Vec::as_slice).unwrap_or_default();
                             self.colors_frame(i, s, layer, placed)?
                         }
@@ -4307,7 +4294,114 @@ fn filled_generator(pattern: Pattern, (w, h): (u32, u32), colors: TimelineSpace)
     f
 }
 
-pub(crate) fn fill_black(f: &mut frame::Video) -> Result<()> {
+pub fn picture(layers: Vec<Layer>) -> Picture {
+    use vidcut_draw::screen::{Decoder as Decoding, Over, Woven};
+    let made = |l: Layer| {
+        let decoder = l
+            .decoding
+            .is_some()
+            .then(|| l.decoder.map_or(Decoding::Cpu, Decoding::Gpu));
+        let frame = l.frame.expect("frames as decoded, black too");
+        let lut = l.lut;
+        let picture = Picture::new(frame, l.rotation, decoder, l.decoding)
+            .with_sampling(l.sampling)
+            .with_origin(l.origin)
+            .with_alpha_mode(l.alpha_mode)
+            .with_alpha_use(l.alpha_use)
+            .with_matte(l.matte)
+            .with_mattes(l.mattes)
+            .with_lut(lut.clone());
+        match l.woven {
+            Some((top_first, before, after)) => {
+                let field = |f: Option<vidcut_media::ffmpeg::frame::Video>| {
+                    f.map(|f| {
+                        let alone = Woven {
+                            top_first,
+                            ..Woven::default()
+                        };
+                        let field = Picture::new(f, l.rotation, None, None)
+                            .with_alpha_mode(l.alpha_mode)
+                            .with_lut(lut.clone());
+                        Arc::new(field.with_woven(alone))
+                    })
+                };
+                picture.with_woven(Woven {
+                    top_first,
+                    second: l.second,
+                    before: field(before),
+                    after: field(after),
+                })
+            }
+            None => picture,
+        }
+    };
+    let mut layers = layers.into_iter();
+    let under = made(layers.next().expect("a frame's picture"));
+    let over = layers
+        .map(|l| {
+            let weight = l.weight.unwrap_or(WHOLE);
+            Over {
+                picture: Arc::new(made(l)),
+                weight,
+            }
+        })
+        .collect();
+    under.with_over(over)
+}
+
+fn previewed(
+    placed: &[Placed],
+    preview: &[(
+        vidcut_project::model::ClipId,
+        vidcut_project::model::Picture,
+    )],
+) -> Vec<Placed> {
+    placed
+        .iter()
+        .map(|p| match preview.iter().find(|(c, _)| Some(*c) == p.clip) {
+            Some((_, picture)) => Placed {
+                picture: vidcut_project::model::working(picture.clone()),
+                ..p.clone()
+            },
+            None => p.clone(),
+        })
+        .collect()
+}
+
+pub fn placed_of(
+    piece: &VideoPiece,
+    k: i64,
+    preview: &[(
+        vidcut_project::model::ClipId,
+        vidcut_project::model::Picture,
+    )],
+) -> Vec<Vec<Placed>> {
+    piece
+        .layers()
+        .into_iter()
+        .zip(piece.smooths())
+        .map(|((l, _), smooth)| {
+            let mut placed: Vec<Placed> = l.placed().iter().map(|p| p.after(k)).collect();
+            if let Some(smooth) = smooth {
+                smooth.lay(&mut placed);
+            }
+            previewed(&placed, preview)
+        })
+        .collect()
+}
+
+pub fn scales_of(piece: &VideoPiece) -> Vec<Option<vidcut_project::model::Sharpness>> {
+    piece
+        .layers()
+        .into_iter()
+        .map(|(l, _)| match l {
+            VideoPiece::Source { upscale, .. } => (!upscale.is_off()).then_some(upscale.sharpness),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn fill_black(f: &mut frame::Video) -> Result<()> {
     let desc = f
         .format()
         .descriptor()

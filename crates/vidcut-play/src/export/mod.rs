@@ -1,14 +1,10 @@
-mod ahead;
-pub mod audio;
 pub(crate) mod bypass;
 pub mod encode;
 pub mod loudness;
 pub(crate) mod openexr;
-pub mod renderer;
 pub mod still;
 pub mod subtitles;
 mod tiff;
-pub mod video;
 pub(crate) mod worker;
 
 pub fn ensure_parent_dirs<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Result<()> {
@@ -42,7 +38,6 @@ use vidcut_project::model::{Grade, Hdr, MediaFile, SubtitleStyle};
 use vidcut_project::time::Rational;
 use vidcut_system::temp::Temp;
 
-use audio::AudioMix;
 use encode::{AudioEncoder, Availability, Upload};
 use subtitles::{BurnNote, StreamNote, SubtitleOut, Subtitles};
 use vidcut_media::cancel::is_cancelled;
@@ -51,7 +46,8 @@ use vidcut_media::decode::ffmpeg_rate;
 use vidcut_media::error::{Context, Error, Result};
 use vidcut_media::ffmpeg::{self, Rescale, encoder, ffi, format, frame};
 use vidcut_media::sound::DECLICK_MS;
-use video::{Sizes, VideoFrames};
+use vidcut_render::audio::AudioMix;
+use vidcut_render::video::{self, Sizes, VideoFrames};
 use worker::{Inbox, Worker};
 
 fn tried(encoder: Option<&str>, e: &Error) -> Tried {
@@ -185,7 +181,7 @@ pub fn measured_light(
     }
     match lights.piece_level(
         piece,
-        (fps, crate::piece_stamp(piece)),
+        (fps, vidcut_render::piece_stamp(piece)),
         measure_now,
         decoder,
         control,
@@ -437,7 +433,7 @@ fn frames_of(
     )
     .written_at(written)
     .with_resize_filter(plan.resize_filter)
-    .with_fonts(&crate::font_set(&plan.fonts))
+    .with_fonts(&vidcut_render::font_set(&plan.fonts))
     .with_timeline(plan.colors)
     .with_output_lut(plan.output_lut.as_deref())?
     .with_timeline_grade(plan.timeline_grade.as_ref())
@@ -592,7 +588,7 @@ pub fn run(
         &none,
         control,
         None,
-        &vidcut_plugins::ScanConfig::default(),
+        &vidcut_render::ScanConfig::default(),
         progress,
     )?;
     let Ran::Done(mut reports) = ran else {
@@ -750,7 +746,7 @@ pub fn run_controlled(
     subtitles: &Subtitles,
     control: &RenderControl,
     unfinished: Option<Box<Unfinished>>,
-    plugins: &vidcut_plugins::ScanConfig,
+    plugins: &vidcut_render::ScanConfig,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Ran> {
     vidcut_media::init();
@@ -2000,7 +1996,7 @@ fn encode(
     control: &RenderControl,
     mut kept: Option<Kept>,
     started: Instant,
-    plugins: &vidcut_plugins::ScanConfig,
+    plugins: &vidcut_render::ScanConfig,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Outcome> {
     let Target {
@@ -2149,7 +2145,7 @@ fn encode(
                 }),
                 false => None,
             };
-            let handoff = video::Handoff::of(enc.kind, gpu, vaapi.as_ref())?;
+            let handoff = encode::handoff_of(enc.kind, gpu, vaapi.as_ref())?;
             let mut ost = octx
                 .add_stream(encoder::find_by_name(&enc.name))
                 .ctx(|| "adding video stream".into())?;
@@ -2901,7 +2897,7 @@ fn open_more(
         .map(|(name, e)| tried(name.as_deref(), e))
         .collect();
     let id = encoder.id();
-    let handoff = video::Handoff::of(enc.kind, gpu, vaapi.as_ref())?;
+    let handoff = encode::handoff_of(enc.kind, gpu, vaapi.as_ref())?;
     let mut ost = octx
         .add_stream(encoder::find_by_name(&enc.name))
         .ctx(|| "adding video stream".into())?;

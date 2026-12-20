@@ -1,39 +1,42 @@
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use vidcut_project::playback::SubtitleView;
 
 use vidcut_plan::render::Placed;
 use vidcut_project::model::{Picture, Place, SubtitleStyle};
 use vidcut_project::subtitles::Shown as Words;
 
-use super::lock;
-use super::plan::Plan;
-use super::store::{self, HeldTitles, TitleKey, TitlePictures};
+use crate::{HeldTitles, TitleKey, TitlePictures, keep_titles, title_pictures};
 use vidcut_draw::burn::FontSet;
 use vidcut_draw::screen::{TitleOver, TitlePicture};
 
-#[derive(Clone, PartialEq)]
-pub(crate) struct Canvas {
-    pub(crate) fps: f64,
-    pub(crate) size: (u32, u32),
-    pub(crate) timeline: u32,
-    pub(crate) fonts: FontSet,
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cue {
+    pub start: i64,
+    pub end: i64,
+    pub text: String,
+    pub place: Place,
+    pub words: Vec<i64>,
+    pub word_styles: Vec<Option<SubtitleStyle>>,
+    pub color: Option<String>,
+    pub style: Option<SubtitleStyle>,
+    pub picture: Option<Picture>,
 }
 
-impl Canvas {
-    fn of(plan: &Plan) -> Self {
-        let size = plan.size();
-        Self {
-            fps: plan.fps().as_f64(),
-            size,
-            timeline: size.1,
-            fonts: plan.fonts.clone(),
-        }
-    }
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Canvas {
+    pub fps: f64,
+    pub size: (u32, u32),
+    pub timeline: u32,
+    pub fonts: FontSet,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct Key {
+pub struct Key {
     size: (u32, u32),
     timeline: u32,
     fonts: u64,
@@ -74,7 +77,7 @@ struct Timed {
 }
 
 #[derive(Default)]
-pub(crate) struct Subtitles {
+pub struct Subtitles {
     view: Mutex<Option<Arc<SubtitleView>>>,
     timed: Mutex<Arc<Vec<Timed>>>,
     kept: Mutex<Kept>,
@@ -175,12 +178,13 @@ impl AheadShared {
                 }
             }
             for key in novel {
-                let slot_state = store::global()
-                    .title_pictures(&TitleKey::Cues(key.clone()))
-                    .map_or(SlotState::Pending, |pictures| SlotState::Ready {
+                let slot_state = title_pictures(&TitleKey::Cues(key.clone())).map_or(
+                    SlotState::Pending,
+                    |pictures| SlotState::Ready {
                         pictures,
                         painted: false,
-                    });
+                    },
+                );
                 let id = state.next_id;
                 state.next_id += 1;
                 state.queue.push_back(Slot {
@@ -291,12 +295,13 @@ impl Ahead {
             if let Some(slot) = state.queue.iter_mut().find(|s| s.key == *key) {
                 slot.until = slot.until.max(t);
             } else {
-                let slot_state = store::global()
-                    .title_pictures(&TitleKey::Cues(key.clone()))
-                    .map_or(SlotState::Pending, |pictures| SlotState::Ready {
+                let slot_state = title_pictures(&TitleKey::Cues(key.clone())).map_or(
+                    SlotState::Pending,
+                    |pictures| SlotState::Ready {
                         pictures,
                         painted: false,
-                    });
+                    },
+                );
                 let id = state.next_id;
                 state.next_id += 1;
                 state.queue.insert(
@@ -355,7 +360,7 @@ impl Ahead {
                     active: Some(id),
                 };
                 let pictures = painted_of(&key, &self.shared.canvas.fonts);
-                store::global().keep_titles(TitleKey::Cues(key), pictures.clone());
+                keep_titles(TitleKey::Cues(key), pictures.clone());
                 guard.finish(pictures);
                 state = lock(&self.shared.state);
                 continue;
@@ -413,7 +418,7 @@ fn burn_worker(shared: Arc<AheadShared>, job: bool) {
             active: Some(id),
         };
         let pictures = painted_of(&key, &shared.canvas.fonts);
-        store::global().keep_titles(TitleKey::Cues(key), pictures.clone());
+        keep_titles(TitleKey::Cues(key), pictures.clone());
         guard.finish(pictures);
     }
 }
@@ -475,7 +480,7 @@ fn over(picture: Arc<TitlePicture>, placed: Vec<Placed>) -> TitleOver {
 }
 
 impl Subtitles {
-    pub(crate) fn set(&self, view: Option<SubtitleView>) -> bool {
+    pub fn set(&self, view: Option<SubtitleView>) -> bool {
         let mut held = lock(&self.view);
         if held.as_deref() == view.as_ref() {
             return false;
@@ -503,18 +508,12 @@ impl Subtitles {
         true
     }
 
-    pub(crate) fn burned(&self, cues: &[crate::export::subtitles::Cue], style: &SubtitleStyle) {
+    pub fn burned(&self, cues: &[Cue], style: &SubtitleStyle) {
         *lock(&self.ahead) = None;
         *lock(&self.timed) = Arc::new(timed_from_burn(cues, style));
     }
 
-    pub(crate) fn burn_ahead(
-        &self,
-        cues: &[crate::export::subtitles::Cue],
-        style: &SubtitleStyle,
-        canvas: Canvas,
-        frames: i64,
-    ) {
+    pub fn burn_ahead(&self, cues: &[Cue], style: &SubtitleStyle, canvas: Canvas, frames: i64) {
         self.burned(cues, style);
         let timed = lock(&self.timed).clone();
         let end = timed
@@ -531,17 +530,13 @@ impl Subtitles {
         *lock(&self.ahead) = Some(Arc::new(ahead));
     }
 
-    pub(crate) fn skip_to(&self, t: i64) {
+    pub fn skip_to(&self, t: i64) {
         if let Some(ahead) = lock(&self.ahead).clone() {
             ahead.skip_to(t);
         }
     }
 
-    pub(crate) fn shown(&self, plan: &Plan, t: i64) -> (Vec<TitleOver>, bool) {
-        self.shown_at(&Canvas::of(plan), t)
-    }
-
-    pub(crate) fn shown_at(&self, canvas: &Canvas, t: i64) -> (Vec<TitleOver>, bool) {
+    pub fn shown_at(&self, canvas: &Canvas, t: i64) -> (Vec<TitleOver>, bool) {
         let timed = lock(&self.timed).clone();
         let drawn = drawn_at(&timed, canvas, t);
         if drawn.is_empty() {
@@ -556,15 +551,11 @@ impl Subtitles {
         (stand_in.unwrap_or_default(), false)
     }
 
-    pub(crate) fn draw(&self, plan: &Plan, t: i64) -> bool {
-        self.pictures_at(&Canvas::of(plan), t).0
+    pub fn draw_at(&self, canvas: &Canvas, t: i64) -> bool {
+        self.pictures_at(canvas, t).0
     }
 
-    pub(crate) fn hold(&self, plan: &Plan, t: i64) -> bool {
-        self.hold_at(&Canvas::of(plan), t)
-    }
-
-    pub(crate) fn hold_at(&self, canvas: &Canvas, t: i64) -> bool {
+    pub fn hold_at(&self, canvas: &Canvas, t: i64) -> bool {
         let ahead = lock(&self.ahead).clone();
         let (painted, held) = match ahead.filter(|a| a.shared.canvas == *canvas) {
             Some(ahead) => {
@@ -590,7 +581,7 @@ impl Subtitles {
             let found = lock(&self.kept).held.get(&whole);
             let pictures = found.unwrap_or_else(|| {
                 let pictures = painted_of(&key, &canvas.fonts);
-                store::global().keep_titles(whole.clone(), pictures.clone());
+                keep_titles(whole.clone(), pictures.clone());
                 painted = true;
                 pictures
             });
@@ -630,7 +621,7 @@ fn painted_of(key: &Key, fonts: &FontSet) -> TitlePictures {
         .collect()
 }
 
-fn timed_from_burn(cues: &[crate::export::subtitles::Cue], style: &SubtitleStyle) -> Vec<Timed> {
+fn timed_from_burn(cues: &[Cue], style: &SubtitleStyle) -> Vec<Timed> {
     cues.iter()
         .map(|c| Timed {
             start: c.start,
@@ -650,8 +641,7 @@ fn timed_from_burn(cues: &[crate::export::subtitles::Cue], style: &SubtitleStyle
 mod tests {
     use vidcut_project::model::{Picture, Place, SubtitleStyle, SubtitleWords, WordsShow};
 
-    use super::{BURN_AHEAD, Canvas, Subtitles, lock};
-    use crate::export::subtitles::Cue;
+    use super::{BURN_AHEAD, Canvas, Cue, Subtitles, lock};
     use vidcut_draw::screen::TitleOver;
 
     fn canvas() -> Canvas {

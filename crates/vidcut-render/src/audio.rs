@@ -15,7 +15,7 @@ use vidcut_project::model::{
     StripStage, TrackDynamics, TrackEqualizer, TrackFormat,
 };
 
-use super::ahead::Ahead;
+use crate::ahead::Ahead;
 use crate::reverb::Reverberator;
 use crate::stretch::Stretch;
 use vidcut_ai::denoise::Denoiser;
@@ -1722,7 +1722,7 @@ impl Inserted {
     }
 }
 
-pub(crate) struct Metered {
+pub struct Metered {
     pub samples: Vec<f32>,
     pub lanes: Vec<f32>,
     pub strips: Vec<StripMeter>,
@@ -2410,17 +2410,12 @@ pub struct AudioMix {
 }
 
 impl AudioMix {
-    pub(crate) fn new(
-        lanes: &[Vec<AudioPiece>],
-        rate: u32,
-        channels: u16,
-        declick_ms: u32,
-    ) -> Self {
+    pub fn new(lanes: &[Vec<AudioPiece>], rate: u32, channels: u16, declick_ms: u32) -> Self {
         let declick = i64::from(rate) * i64::from(declick_ms) / 1000;
         Self::of(lanes, rate, channel_layout(channels).bits(), declick)
     }
 
-    pub(crate) fn with_plugins(mut self, plugins: ScanConfig) -> Self {
+    pub fn with_plugins(mut self, plugins: ScanConfig) -> Self {
         self.plugins = plugins;
         self
     }
@@ -2445,7 +2440,7 @@ impl AudioMix {
         }
     }
 
-    pub(crate) fn planned(
+    pub fn planned(
         plan: &RenderPlan,
         rate: u32,
         channels: u16,
@@ -2459,12 +2454,7 @@ impl AudioMix {
         mix
     }
 
-    pub(crate) fn reconfigure_plugins(
-        &mut self,
-        plugins: ScanConfig,
-        plan: &RenderPlan,
-        sample: i64,
-    ) {
+    pub fn reconfigure_plugins(&mut self, plugins: ScanConfig, plan: &RenderPlan, sample: i64) {
         self.plugins = plugins;
         for lane in &mut self.lanes {
             if matches!(lane.source, Some(Feed::Mix(_))) {
@@ -2478,7 +2468,7 @@ impl AudioMix {
         self.replan(plan, sample);
     }
 
-    pub(crate) fn skip_lead(&mut self, plan: &RenderPlan) -> Result<()> {
+    pub fn skip_lead(&mut self, plan: &RenderPlan) -> Result<()> {
         let mut left = plan.fps.frame_to_sample(plan.lead, self.rate);
         while left > 0 {
             let n = left.min(LEAD_READ);
@@ -2580,7 +2570,7 @@ impl AudioMix {
         self.convert_extras();
     }
 
-    pub(crate) fn add_tracks(&mut self, tracks: &[(usize, u16)]) {
+    pub fn add_tracks(&mut self, tracks: &[(usize, u16)]) {
         self.extras = (tracks.iter())
             .map(|&(bus, channels)| Extra {
                 bus,
@@ -2599,7 +2589,7 @@ impl AudioMix {
         }
     }
 
-    pub(crate) fn set_track_gain_db(&mut self, track: usize, db: f64) {
+    pub fn set_track_gain_db(&mut self, track: usize, db: f64) {
         match track.checked_sub(1) {
             None => self.set_gain_db(db),
             Some(k) => {
@@ -2834,11 +2824,11 @@ impl AudioMix {
         }
     }
 
-    pub(crate) fn channels(&self) -> u16 {
+    pub fn channels(&self) -> u16 {
         self.channels
     }
 
-    pub(crate) fn lanes(&self) -> usize {
+    pub fn lanes(&self) -> usize {
         self.lanes.len()
     }
 
@@ -2846,7 +2836,7 @@ impl AudioMix {
         self.gain = 10f64.powf(db / 20.0) as f32;
     }
 
-    pub(crate) fn set_lane_db(&mut self, lane: usize, db: f64) -> Result<()> {
+    pub fn set_lane_db(&mut self, lane: usize, db: f64) -> Result<()> {
         let Some(lane) = self.lanes.get_mut(lane) else {
             return Err(Error::Invalid(format!("no audio lane {lane}")));
         };
@@ -2854,7 +2844,7 @@ impl AudioMix {
         Ok(())
     }
 
-    pub(crate) fn set_bus_db(&mut self, bus: usize, db: f64) -> Result<()> {
+    pub fn set_bus_db(&mut self, bus: usize, db: f64) -> Result<()> {
         let Some(b) = self.buses.get_mut(bus) else {
             return Err(Error::Invalid(format!("no bus {bus}")));
         };
@@ -2866,7 +2856,7 @@ impl AudioMix {
         Ok(())
     }
 
-    pub(crate) fn clear_bus_db(&mut self, bus: usize) {
+    pub fn clear_bus_db(&mut self, bus: usize) {
         let Some(b) = self.buses.get_mut(bus) else {
             return;
         };
@@ -2877,7 +2867,7 @@ impl AudioMix {
         };
     }
 
-    pub(crate) fn seek(&mut self, sample: i64) {
+    pub fn seek(&mut self, sample: i64) {
         for lane in &mut self.lanes {
             lane.seek(sample);
         }
@@ -2892,7 +2882,7 @@ impl AudioMix {
         self.clear_strips();
     }
 
-    pub(crate) fn unheard(&mut self) -> Vec<String> {
+    pub fn unheard(&mut self) -> Vec<String> {
         let mut out = Vec::new();
         for lane in &mut self.lanes {
             out.append(&mut lane.unheard);
@@ -2914,7 +2904,7 @@ impl AudioMix {
         out
     }
 
-    pub(crate) fn replan(&mut self, plan: &RenderPlan, sample: i64) {
+    pub fn replan(&mut self, plan: &RenderPlan, sample: i64) {
         let lanes = &plan.audio;
         let declick = self.declick;
         let at = self.lanes.first().map(|l| l.at);
@@ -3135,7 +3125,7 @@ impl AudioMix {
         Ok(&self.scratch.tracks[0])
     }
 
-    pub(crate) fn read_metered(&mut self, n: usize) -> Result<Metered> {
+    pub fn read_metered(&mut self, n: usize) -> Result<Metered> {
         let mut peaks = vec![0.0f32; self.lanes.len() * usize::from(self.channels)];
         let mut strips = Vec::new();
         self.mix(n, Some(&mut peaks), Some(&mut strips))?;
@@ -3146,12 +3136,12 @@ impl AudioMix {
         })
     }
 
-    pub(crate) fn read(&mut self, n: usize) -> Result<Vec<f32>> {
+    pub fn read(&mut self, n: usize) -> Result<Vec<f32>> {
         self.mix(n, None, None)?;
         Ok(self.scratch.tracks[0].clone())
     }
 
-    pub(crate) fn read_tracks(&mut self, n: usize) -> Result<Vec<Vec<f32>>> {
+    pub fn read_tracks(&mut self, n: usize) -> Result<Vec<Vec<f32>>> {
         self.mix(n, None, None)?;
         Ok(self.scratch.tracks.clone())
     }

@@ -6,13 +6,13 @@ use vidcut_project::model::{ColorSpace, Hdr};
 use vidcut_project::render_cache::{CacheCodec, ProxyCodec};
 
 use crate::export::encode::{self, Availability, Pass, Passes, Upload, VideoEncoder};
-use crate::export::video::{Drawer, Handoff, Sizes, VideoFrames};
 use crate::export::worker::{self, Inbox, Worker};
 use vidcut_draw::make::{Fitting, Maker};
 use vidcut_media::decode::{Input, VideoReader, ffmpeg_rate};
 use vidcut_media::error::{Context, Error, Result};
 use vidcut_media::ffmpeg::{self, encoder, ffi, format, frame};
 use vidcut_media::route::{Place, Went};
+use vidcut_render::video::{Drawer, Handoff, Sizes, VideoFrames};
 
 const KEYFRAMES: u32 = 60;
 
@@ -748,7 +748,7 @@ pub(crate) fn encode_plan(
                 .deferred_memory()
                 .with_timeline(plan.colors)
                 .with_resize_filter(plan.resize_filter)
-                .with_fonts(&crate::font_set(&plan.fonts));
+                .with_fonts(&vidcut_render::font_set(&plan.fonts));
         if let Some(d) = decoder {
             frames = frames.decode_on(d.clone());
         }
@@ -911,7 +911,8 @@ impl<'a> Writer<'a> {
                 (opened, upload, None)
             }
         };
-        let handoff = Handoff::of(video.kind, cuda, upload.as_ref()).map_err(Failed::Opening)?;
+        let handoff = crate::export::encode::handoff_of(video.kind, cuda, upload.as_ref())
+            .map_err(Failed::Opening)?;
         vidcut_media::progress::note(vidcut_project::export::notes::Note::Video(
             vidcut_project::export::notes::VideoNote {
                 encoder: video.name.clone(),

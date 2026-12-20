@@ -5,12 +5,10 @@ use vidcut_media::decode::VideoReader;
 use vidcut_media::ffmpeg::format::Pixel;
 use vidcut_media::ffmpeg::frame;
 use vidcut_plan::render::{RenderPlan, VideoPiece};
-use vidcut_play::export::{
-    self,
-    video::{Sizes, VideoFrames},
-};
+use vidcut_play::export;
 use vidcut_project::export::{ExportOverride, ExportSettings, apply_overrides};
 use vidcut_project::time::Rational;
+use vidcut_render::video::{Sizes, VideoFrames};
 use vidcut_settings::presets::builtin_presets;
 
 fn psnr_y(a: &frame::Video, b: &frame::Video) -> f64 {

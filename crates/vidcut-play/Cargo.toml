@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-dev-tools = ["vidcut-media/dev-tools", "vidcut-ai/dev-tools"]
+dev-tools = ["vidcut-media/dev-tools", "vidcut-ai/dev-tools", "vidcut-render/dev-tools"]
 
 [[example]]
 name = "hdr_models"
@@ -20,23 +20,21 @@ vidcut-log.workspace = true
 vidcut-project.workspace = true
 vidcut-plan.workspace = true
 vidcut-media.workspace = true
-vidcut-plugins.workspace = true
 vidcut-ai.workspace = true
 vidcut-draw.workspace = true
+vidcut-render.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 cpal.workspace = true
 libc.workspace = true
 flate2.workspace = true
 exr.workspace = true
-rustfft.workspace = true
 wgpu.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
 [dev-dependencies]
-vidcut-plugins = { workspace = true, features = ["test-support"] }
 vidcut-settings.workspace = true
 vidcut-storage.workspace = true
 tempfile.workspace = true

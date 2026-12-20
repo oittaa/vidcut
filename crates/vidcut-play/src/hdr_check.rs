@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 
 use vidcut_project::model::{Hdr, Retime, Sharpness, Upscaler};
 
-use crate::export::video::rgb_picture;
 use vidcut_ai::upscale::{Out, Picture};
 use vidcut_media::decode::{Input, Reading, VideoReader};
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg::frame;
+use vidcut_render::video::rgb_picture;
 
 const FULL: (u32, u32) = (1920, 1080);
 const SMALL: (u32, u32) = (480, 270);
@@ -249,7 +249,7 @@ fn draw_all(
     frames: &[frame::Video],
     path: &Path,
     size: (u32, u32),
-    look: (u32, crate::export::video::Form),
+    look: (u32, vidcut_render::video::Form),
 ) -> Result<Vec<frame::Video>> {
     frames
         .iter()

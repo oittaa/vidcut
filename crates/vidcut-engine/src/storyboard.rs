@@ -4,10 +4,10 @@ use vidcut_project::model::SheetId;
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{StoryboardCell, StoryboardRenderAnswer, TrackNames};
 use vidcut_plan::render::{self, VideoPiece};
-use vidcut_play::export::renderer::{Finish, FrameReader};
-use vidcut_play::export::video::Sizes;
 use vidcut_project::model::{ClipId, Project, TrackId, TrackKind};
 use vidcut_project::time::{RangeSpec, Rational, TimeSpec};
+use vidcut_render::renderer::{Finish, FrameReader};
+use vidcut_render::video::Sizes;
 
 const MAX_CELLS: usize = 200;
 const PAD: usize = 8;

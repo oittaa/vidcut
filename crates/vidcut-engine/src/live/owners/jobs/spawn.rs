@@ -711,7 +711,7 @@ fn run_work(
             } => {
                 let result = pieces.record("export", || {
                     let decoder = gpu_decoding.own_decoder();
-                    let finish = vidcut_play::export::renderer::Finish {
+                    let finish = vidcut_render::renderer::Finish {
                         colors,
                         filter,
                         ..Default::default()

@@ -25,6 +25,7 @@ vidcut-media = { path = "crates/vidcut-media" }
 vidcut-plugins = { path = "crates/vidcut-plugins" }
 vidcut-ai = { path = "crates/vidcut-ai" }
 vidcut-draw = { path = "crates/vidcut-draw" }
+vidcut-render = { path = "crates/vidcut-render" }
 vidcut-play = { path = "crates/vidcut-play" }
 vidcut-engine = { path = "crates/vidcut-engine" }
 vidcut-window = { path = "crates/vidcut-window" }

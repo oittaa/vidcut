@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 use vidcut_media::ffmpeg::format::Pixel;
 use vidcut_plan::render::flatten_lanes;
-use vidcut_play::export::renderer::{Finish, FrameReader};
-use vidcut_play::export::video::{Sizes, VideoFrames};
 use vidcut_play::player::{Config, PacedOutput, Player};
 use vidcut_project::model::Project;
+use vidcut_render::renderer::{Finish, FrameReader};
+use vidcut_render::video::{Sizes, VideoFrames};
 
 const PLAY_FROM: i64 = 600;
 const TILES_FROM: i64 = 4000;

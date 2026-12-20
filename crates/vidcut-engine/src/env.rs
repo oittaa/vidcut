@@ -12,9 +12,6 @@ use vidcut_edit::editor::GeneratedProxy;
 use vidcut_edit::transcripts::Kept;
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render::ducking::Measured;
-use vidcut_play::export::audio::mixed;
-use vidcut_play::export::renderer::Finish;
-use vidcut_play::export::video::Sizes;
 use vidcut_project::analysis::{
     AudioLevels, Detections, Listen, Look, Loudness, PictureStats, Shake, Shaky, SoundEnvelope,
     SoundMatch, Tracked, VoiceActivity, WindowFlow, WindowLook,
@@ -28,6 +25,9 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
+use vidcut_render::audio::mixed;
+use vidcut_render::renderer::Finish;
+use vidcut_render::video::Sizes;
 use vidcut_storage::cache;
 
 use vidcut_project::lookup;
@@ -557,8 +557,8 @@ impl AvEnv {
         let fps = p.fps();
         let decoding = self.gpu_decoding();
         let mut reader = match decoding.own_decoder() {
-            Some(gpu) => vidcut_play::export::renderer::FrameReader::decoding_on(gpu),
-            None => vidcut_play::export::renderer::FrameReader::default(),
+            Some(gpu) => vidcut_render::renderer::FrameReader::decoding_on(gpu),
+            None => vidcut_render::renderer::FrameReader::default(),
         };
         let sizes = Sizes {
             drawn: (160, 90),

@@ -113,14 +113,16 @@ impl RenderTarget for StorageRenderTarget {
     }
 }
 
+impl vidcut_render::MadeStore for DbRenderMeta {
+    fn get_made(&self, name: &str) -> Option<MadeRecord> {
+        CacheDb::render_cache_made(name)
+    }
+}
+
 impl VideoMetaStore for DbRenderMeta {
     fn prepare_video(&self, dir: &Path, file_name: &str) -> Result<Box<dyn RenderTarget>, String> {
         cache::prepare_render_video(dir, file_name)
             .map(|t| Box::new(StorageRenderTarget(t)) as Box<dyn RenderTarget>)
-    }
-
-    fn get_made(&self, name: &str) -> Option<MadeRecord> {
-        CacheDb::render_cache_made(name)
     }
 }
 
@@ -268,6 +270,8 @@ pub(crate) fn ready() {
     vidcut_ai::speech_api::set_reply_cache(&REPLY_CACHE);
     vidcut_plan::render_cache::set_meta_store(&RENDER_META);
     vidcut_play::render_cache::set_meta_store(&RENDER_META);
+    vidcut_render::set_made_store(&RENDER_META);
+    vidcut_play::player::register_title_store();
     vidcut_draw::light::set_cache(&LIGHT_CACHE);
     vidcut_project::masks::set_cache(&MASK_CACHE);
     vidcut_ai::models::set_store(&MODEL_STORE);

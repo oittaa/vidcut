@@ -214,11 +214,13 @@ dep_err=$(
       may["vidcut-plugins"] = "base|log|system|project"
       may["vidcut-ai"] = "base|log|system|project|plan|media" # plan: step 25
       may["vidcut-draw"] = "base|log|system|project|plan|media"
-      may["vidcut-play"] = "base|log|system|project|plan|media|ai|draw|plugins" # ai, draw, plugins: steps 24, 25
+      may["vidcut-render"] = "base|log|system|project|plan|media|plugins|ai|draw"
+      may["vidcut-play"] = "base|log|system|project|plan|media|ai|draw|render" # ai, draw: steps 24, 25
       may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: step 26
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|draw|play"
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|draw|render|play"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
       no["vidcut-plugins"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
+      no["vidcut-render"] = "eframe|egui|clap|toml|cpal|ffmpeg-next"
       no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal|toml"
       no["vidcut-window"] = "clap|ffmpeg-next|cpal|toml"
       no["vidcut-settings"] = "ffmpeg-next|wgpu|eframe|egui|cpal"
@@ -439,7 +441,7 @@ thread_err=$(
     /^#\[cfg\(test\)\]/ { tests = 1 }
     tests { next }
     FILENAME ~ /\/examples\// { next }
-    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|plugins|commands)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
+    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|plugins|render|commands)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
       if ($0 ~ /thread::(spawn|Builder::new)([^A-Za-z0-9_]|$)/) {
         printf "%s:%d: must spawn threads via threads::spawn or threads::scoped: %s\n", FILENAME, FNR, $0
       }
