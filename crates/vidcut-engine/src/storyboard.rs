@@ -52,7 +52,8 @@ pub(crate) fn render(
     if b <= a {
         return Err(Error::invalid("the storyboard's range is empty"));
     }
-    let plan = render::flatten_video(p, sheet_id, a, b)?;
+    let mut plan = render::flatten_video(p, sheet_id, a, b)?;
+    plan.fonts = crate::present_fonts(p);
     let finish = Finish {
         lut: plan.output_lut.as_deref(),
         grade: plan.timeline_grade.as_ref(),

@@ -484,7 +484,7 @@ pub fn framed(p: &Project, (a, b): (i64, i64)) -> RenderPlan {
         output_lut: s.output_lut,
         timeline_grade: None,
         fields: false,
-        fonts: p.fonts().into_iter().filter(|f| f.path.is_file()).collect(),
+        fonts: p.fonts(),
     }
 }
 

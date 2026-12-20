@@ -103,6 +103,7 @@ impl Heard {
                 (render::framed(p, (0, self.end)), Vec::new())
             }
         };
+        plan.fonts = crate::present_fonts(p);
         let missing = hear(&mut plan, p, &self.ducks);
         if !missing.is_empty() {
             let _ = self.tx.send(Msg::DuckWanted(missing));

@@ -136,7 +136,7 @@ fn loaded(dir: &Path, size: Size) -> Result<MutexGuard<'static, Option<Held>>> {
     let mut held = NET.lock().unwrap_or_else(PoisonError::into_inner);
     if held.as_ref().is_none_or(|(s, _)| *s != size) {
         *held = None;
-        let path = dir.join(size.file().name);
+        let path = models::file_path(dir, size.file().name)?;
         let net = net::Net::load(&path, size.model().title, &size.config())?;
         *held = Some((size, net));
     }

@@ -8,7 +8,6 @@ license.workspace = true
 
 [dependencies]
 vidcut-base.workspace = true
-vidcut-system.workspace = true
 vidcut-project.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -16,6 +15,7 @@ schemars.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+vidcut-system.workspace = true
 vidcut-settings.workspace = true
 vidcut-commands.workspace = true
 vidcut-edit.workspace = true

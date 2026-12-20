@@ -485,12 +485,20 @@ impl vidcut_ai::models::ModelStore for StorageModelStore {
         vidcut_storage::models::dir()
     }
 
+    fn file_path(&self, dir: &Path, name: &str) -> PathBuf {
+        vidcut_storage::models::file_path(dir, name)
+    }
+
     fn has_file(&self, dir: &Path, name: &str, bytes: u64) -> bool {
         vidcut_storage::models::has_file(dir, name, bytes)
     }
 
     fn runtime_home(&self, dir: &Path, version: &str) -> PathBuf {
         vidcut_storage::models::runtime_home(dir, version)
+    }
+
+    fn runtime_library(&self, dir: &Path, version: &str, library: &str) -> PathBuf {
+        vidcut_storage::models::runtime_library(dir, version, library)
     }
 
     fn has_runtime(&self, dir: &Path, version: &str, library: &str) -> bool {

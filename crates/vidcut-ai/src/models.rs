@@ -29,8 +29,10 @@ pub trait UploadGuard {
 
 pub trait ModelStore: Send + Sync {
     fn dir(&self) -> PathBuf;
+    fn file_path(&self, dir: &Path, name: &str) -> PathBuf;
     fn has_file(&self, dir: &Path, name: &str, bytes: u64) -> bool;
     fn runtime_home(&self, dir: &Path, version: &str) -> PathBuf;
+    fn runtime_library(&self, dir: &Path, version: &str, library: &str) -> PathBuf;
     fn has_runtime(&self, dir: &Path, version: &str, library: &str) -> bool;
     fn begin_download(&self, dir: &Path, name: &str) -> std::io::Result<Box<dyn DownloadWriter>>;
     fn unpack_runtime(
@@ -55,6 +57,10 @@ pub(crate) fn store() -> Result<&'static dyn ModelStore> {
         .get()
         .copied()
         .ok_or_else(|| Error::Invalid("model store is not configured".into()))
+}
+
+pub fn file_path(dir: &Path, name: &str) -> Result<PathBuf> {
+    Ok(store()?.file_path(dir, name))
 }
 
 pub fn needs(dir: &Path, f: &File) -> Vec<Need> {
@@ -110,11 +116,12 @@ fn sha256_of(path: &Path) -> Result<String> {
 
 pub(crate) fn verify(dir: &Path, files: &[File]) -> Result<()> {
     for f in files {
-        let have = sha256_of(&dir.join(f.name))?;
+        let path = file_path(dir, f.name)?;
+        let have = sha256_of(&path)?;
         if have != f.sha256 {
             return Err(Error::Invalid(format!(
                 "{}: its SHA-256 is {have}, the catalog has {}",
-                dir.join(f.name).display(),
+                path.display(),
                 f.sha256
             )));
         }

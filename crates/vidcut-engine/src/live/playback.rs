@@ -619,6 +619,7 @@ impl Live {
         let Ok((mut plan, _)) = render::flatten_lanes(q, sheet_id, 0, q.end(sheet_id)) else {
             return false;
         };
+        plan.fonts = crate::present_fonts(q);
         let missing = timeline::hear(&mut plan, q, &self.duck_kept);
         let mut plan = self.preview_plan(plan);
         if a.skips.is_none() {
@@ -869,6 +870,7 @@ impl Live {
             return None;
         }
         let mut head = render::framed(&p, (0, end + heard.tail));
+        head.fonts = crate::present_fonts(&p);
         head.colors = (self.project_snap.as_ref())
             .map_or_else(|| render::timeline_colors(&p, sheet_id), |s| s.colors);
         let shown = timeline::Shown {
