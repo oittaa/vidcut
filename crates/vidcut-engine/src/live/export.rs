@@ -90,7 +90,7 @@ impl Live {
         pieces: Pieces,
     ) {
         let tx = self.tx.clone();
-        let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
+        owners::jobs::spawn::listed_job(&id.clone(), move || {
             let _noting = job_notes(&tx, &id);
             let mut last = Instant::now() - Duration::from_secs(1);
             let mut report =
@@ -202,7 +202,7 @@ impl Live {
         let tx = self.tx.clone();
         let project = self.open_tag();
         let started = id.clone();
-        let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
+        owners::jobs::spawn::listed_job(&id.clone(), move || {
             let _ = gate.recv();
             let stopped = cancel.load(Ordering::Relaxed);
             let _guard = vidcut_media::cancel::Guard::set(cancel);
@@ -285,7 +285,7 @@ impl Live {
             let tx = self.tx.clone();
             let part = need_part(&need);
             let pieces = inflight.pieces.clone();
-            let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Interactive, move || {
+            owners::jobs::spawn::measure_interactive(move || {
                 let stopped = cancel.load(Ordering::Relaxed);
                 let _guard = vidcut_media::cancel::Guard::set(cancel);
                 let _report = progress.map(|ptx| {
@@ -352,7 +352,7 @@ impl Live {
         inflight.encode_id = Some(id.clone());
         inflight.fetched_steps.insert(need.key());
         let out_id = id.clone();
-        let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
+        owners::jobs::spawn::listed_job(&id.clone(), move || {
             let _ = gate.recv();
             let stopped = cancel.load(Ordering::Relaxed);
             let _guard = vidcut_media::cancel::Guard::set(cancel);
@@ -743,7 +743,8 @@ impl Live {
     }
 
     pub(super) fn preview_step(&mut self, at: Option<PreviewAt>) -> bool {
-        self.project.preview_step(at, &self.tx, &self.notify)
+        self.project
+            .preview_step(at, &self.tx, &self.notify, owners::jobs::spawn::previews)
     }
 
     pub(super) fn previewed(
@@ -901,7 +902,7 @@ impl Live {
         let progress = reply.as_ref().map(|r| (r.tx.clone(), r.cancel.clone()));
         let rev = self.open_rev();
         let headless = self.headless;
-        let _ = vidcut_system::threads::spawn("vidcut-task", work, move || {
+        owners::jobs::spawn::task(work, move || {
             let result = task(progress).map(|mut r| {
                 if headless {
                     r.rev = r.rev.max(rev);

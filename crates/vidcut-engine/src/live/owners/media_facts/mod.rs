@@ -52,7 +52,7 @@ pub(in crate::live) struct MediaFactsOwner {
 }
 
 impl MediaFactsOwner {
-    pub(in crate::live) fn new(tx: Sender<Msg>) -> Self {
+    pub(in crate::live) fn new(tx: Sender<Msg>, workers: Workers) -> Self {
         Self {
             thumbs: Arc::new(HashSet::new()),
             thumbs_wanted: HashMap::new(),
@@ -64,7 +64,7 @@ impl MediaFactsOwner {
             proxy_dir: Arc::from(Path::new("")),
             still_dir: Arc::from(Path::new("")),
             transcribed: Arc::new(HashSet::new()),
-            workers: Some(Workers::new(2)),
+            workers: Some(workers),
             duck_measuring: HashSet::new(),
             duck_failed: HashSet::new(),
             duck_kept: Default::default(),

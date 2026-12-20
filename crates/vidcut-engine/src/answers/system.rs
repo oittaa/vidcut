@@ -1,7 +1,5 @@
 use std::sync::mpsc::{self, Receiver};
 use vidcut_project::model::SheetId;
-use vidcut_system::threads;
-use vidcut_system::threads::Work;
 
 use vidcut_project::playback::OutputDevice;
 
@@ -76,7 +74,7 @@ impl System for Answers {
         wake: Wake,
     ) -> Receiver<std::result::Result<Vec<OutputDevice>, String>> {
         let (tx, rx) = mpsc::channel();
-        let _ = threads::spawn("vidcut-audio-devices", Work::Interactive, move || {
+        crate::live::job_spawn::audio_devices(move || {
             let _ = tx.send(vidcut_play::player::output_devices().map_err(|e| e.to_string()));
             wake();
         });

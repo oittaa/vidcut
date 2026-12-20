@@ -156,18 +156,29 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     crate::cache_store::ready();
     let prefs = crate::preferences::load().unwrap_or_default();
     let (settings, theme_error) = owners::settings::SettingsOwner::new(&prefs, &tx);
-    let project_owner = owners::project::ProjectOwner::new(config.registers_dir.map(Arc::from));
+    let project_owner = owners::project::ProjectOwner::new(
+        config.registers_dir.map(Arc::from),
+        owners::jobs::spawn::colors,
+    );
     let mut live = Live {
         messages: owners::messages::MessagesOwner::new(),
         settings,
         jobs: owners::jobs::JobsOwner::new(),
-        media_facts: owners::media_facts::MediaFactsOwner::new(tx.clone()),
+        media_facts: owners::media_facts::MediaFactsOwner::new(
+            tx.clone(),
+            owners::jobs::spawn::workers(2),
+        ),
         workspace: owners::workspace::WorkspaceOwner::new(),
         playback: owners::playback::PlaybackOwner::new(
             player,
             config.preview_error,
             tx.clone(),
             &prefs,
+            owners::playback::render_cache::RenderSpawners {
+                plan: owners::jobs::spawn::render_plan,
+                index: owners::jobs::spawn::render_index,
+                cache: owners::jobs::spawn::render_cache,
+            },
         ),
         project: project_owner,
         tx: tx.clone(),
@@ -213,42 +224,6 @@ pub(in crate::live) struct Preview {
     pub(in crate::live) project: Project,
     pub(in crate::live) at: PreviewAt,
     pub(in crate::live) rev: u64,
-}
-
-pub(in crate::live) fn start_previews(
-    inbox: Sender<Msg>,
-    notify: Arc<dyn Fn() + Send + Sync>,
-) -> Option<Sender<Preview>> {
-    let (tx, rx) = channel::<Preview>();
-    vidcut_system::threads::spawn("vidcut-preview", Work::Interactive, move || {
-        let mut past = vidcut_edit::past::Past::default();
-        while let Ok(mut job) = rx.recv() {
-            std::thread::sleep(Duration::from_millis(30));
-            while let Ok(newer) = rx.try_recv() {
-                job = newer;
-            }
-            let result = match (job.saving.wait(), job.at) {
-                (false, _) => Err(Error::internal("the last edit isn't saved")),
-                (true, PreviewAt::Step(step)) => job.store.history().and_then(|(db, meta)| {
-                    past.project_at(&vidcut_edit::Editor::on_db(job.project, db, &meta), step)
-                }),
-                (true, PreviewAt::Version(id, k)) => job.store.history().and_then(|(db, meta)| {
-                    past.version_at(&vidcut_edit::Editor::on_db(job.project, db, &meta), id, k)
-                }),
-            };
-            let done = Msg::Previewed {
-                at: job.at,
-                rev: job.rev,
-                result,
-            };
-            if inbox.send(done).is_err() {
-                return;
-            }
-            notify();
-        }
-    })
-    .ok()?;
-    Some(tx)
 }
 
 pub(super) fn timeline_marks(

@@ -364,7 +364,7 @@ impl WipeStills {
                 }
                 self.loading = Some(key.clone());
                 let (path, sender, wake) = (path.clone(), self.sender.clone(), Arc::clone(shared));
-                let started = vidcut_system::threads::spawn("vidcut-wipe", Work::Job, move || {
+                let started = crate::live::owners::jobs::spawn::wipe(move || {
                     let decoded = vidcut_media::decode::exr_floats(&path).ok();
                     let _ = sender.send((key, decoded));
                     wake.change(|_| {});
@@ -397,32 +397,31 @@ impl WipeStills {
                 if self.loading.is_none() {
                     self.loading = Some(key.clone());
                     let (f, sender, wake) = (f.clone(), self.sender.clone(), Arc::clone(shared));
-                    let started =
-                        vidcut_system::threads::spawn("vidcut-wipe", Work::Job, move || {
-                            let decoder = crate::preferences::gpu_decoding().own_decoder();
-                            let finish = Finish {
-                                colors: f.colors,
-                                filter: f.project.format().resize_filter,
-                                ..Default::default()
-                            };
-                            let decoded = vidcut_play::export::still::floats_sized(
-                                &piece,
-                                f.project.fps(),
-                                f.size,
-                                finish,
-                                decoder.as_ref(),
-                            )
-                            .ok()
-                            .map(|(w, h, rgb)| {
-                                let mut rgba = Vec::with_capacity(rgb.len() * 4);
-                                for [r, g, b] in rgb {
-                                    rgba.extend_from_slice(&[r, g, b, 1.0]);
-                                }
-                                (w, h, rgba)
-                            });
-                            let _ = sender.send((key, decoded));
-                            wake.change(|_| {});
+                    let started = crate::live::owners::jobs::spawn::wipe(move || {
+                        let decoder = crate::preferences::gpu_decoding().own_decoder();
+                        let finish = Finish {
+                            colors: f.colors,
+                            filter: f.project.format().resize_filter,
+                            ..Default::default()
+                        };
+                        let decoded = vidcut_play::export::still::floats_sized(
+                            &piece,
+                            f.project.fps(),
+                            f.size,
+                            finish,
+                            decoder.as_ref(),
+                        )
+                        .ok()
+                        .map(|(w, h, rgb)| {
+                            let mut rgba = Vec::with_capacity(rgb.len() * 4);
+                            for [r, g, b] in rgb {
+                                rgba.extend_from_slice(&[r, g, b, 1.0]);
+                            }
+                            (w, h, rgba)
                         });
+                        let _ = sender.send((key, decoded));
+                        wake.change(|_| {});
+                    });
                     if started.is_err() {
                         self.loading = None;
                     }
