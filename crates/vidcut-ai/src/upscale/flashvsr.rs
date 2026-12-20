@@ -112,8 +112,8 @@ fn with_engine<T>(run: impl FnOnce(&Gpu, &model::Model) -> Result<T>) -> Result<
         if e.model.is_none() {
             let dir = crate::models::store()?.dir();
             get_ready(&dir, false)?;
-            let path = |i: usize| dir.join(FILES[i].name);
-            let (dit, lq, decoder, prompt) = (path(0), path(1), path(2), path(3));
+            let path = |i: usize| models::file_path(&dir, FILES[i].name);
+            let (dit, lq, decoder, prompt) = (path(0)?, path(1)?, path(2)?, path(3)?);
             let paths = model::Paths {
                 dit: &dit,
                 lq: &lq,

@@ -516,7 +516,9 @@ impl AvEnv {
         spec: &vidcut_project::measure::PlanSpec,
         dry_run: bool,
     ) -> Result<String> {
-        let plan = &vidcut_plan::render::spec::build(p, spec)?;
+        let mut plan = vidcut_plan::render::spec::build(p, spec)?;
+        plan.fonts = crate::present_fonts(p);
+        let plan = &plan;
         let name = format!("{}.exr", Self::plan_digest(plan)?);
         let dir = self.stills_dir();
         let path = dir.join(&name);
@@ -1065,7 +1067,9 @@ impl AvEnv {
         spec: &vidcut_project::measure::PlanSpec,
         legacy: bool,
     ) -> Result<AutoResult> {
-        let plan = &vidcut_plan::render::spec::build(p, spec)?;
+        let mut plan = vidcut_plan::render::spec::build(p, spec)?;
+        plan.fonts = crate::present_fonts(p);
+        let plan = &plan;
         let lock = || BALANCES.lock().unwrap_or_else(PoisonError::into_inner);
         let key = (legacy, Self::plan_digest(plan)?);
         if let Some(v) = lock().get(&key) {
@@ -1096,7 +1100,9 @@ impl AvEnv {
         spec: &vidcut_project::measure::PlanSpec,
         places: &[[f64; 2]],
     ) -> Result<Vec<[f64; 3]>> {
-        let plan = &vidcut_plan::render::spec::build(p, spec)?;
+        let mut plan = vidcut_plan::render::spec::build(p, spec)?;
+        plan.fonts = crate::present_fonts(p);
+        let plan = &plan;
         if places.is_empty() {
             return Ok(Vec::new());
         }
@@ -1202,7 +1208,8 @@ impl AvEnv {
         follow: vidcut_project::analysis::Follow,
         download: bool,
     ) -> Result<Arc<Tracked>> {
-        let plan = vidcut_plan::render::spec::build(p, spec)?;
+        let mut plan = vidcut_plan::render::spec::build(p, spec)?;
+        plan.fonts = crate::present_fonts(p);
         self.track(media, &plan, follow, download).map(|(_, v)| v)
     }
 
@@ -1213,7 +1220,8 @@ impl AvEnv {
         spec: &vidcut_project::measure::PlanSpec,
         look: WindowLook,
     ) -> Result<Arc<WindowFlow>> {
-        let plan = vidcut_plan::render::spec::build(p, spec)?;
+        let mut plan = vidcut_plan::render::spec::build(p, spec)?;
+        plan.fonts = crate::present_fonts(p);
         self.window_flow(media, &plan, look).map(|(_, v)| v)
     }
 
@@ -1224,7 +1232,9 @@ impl AvEnv {
         spec: &vidcut_project::measure::PlanSpec,
         look: Shaky,
     ) -> Result<Arc<Shake>> {
-        let plan = &vidcut_plan::render::spec::build(p, spec)?;
+        let mut plan = vidcut_plan::render::spec::build(p, spec)?;
+        plan.fonts = crate::present_fonts(p);
+        let plan = &plan;
         let key = format!(
             "{}-{}-{}-{}-{}",
             vidcut_play::stabilize::name(),
@@ -1259,7 +1269,9 @@ impl AvEnv {
         spec: &vidcut_project::measure::PlanSpec,
         frame: i64,
     ) -> Result<f64> {
-        let plan = &vidcut_plan::render::spec::build(p, spec)?;
+        let mut plan = vidcut_plan::render::spec::build(p, spec)?;
+        plan.fonts = crate::present_fonts(p);
+        let plan = &plan;
         let key = format!(
             "{}-{}-{frame}",
             vidcut_draw::lens::name(),
@@ -1287,7 +1299,9 @@ impl AvEnv {
         subjects: &[Vec<vidcut_project::masks::Point>],
         download: bool,
     ) -> Result<Vec<Arc<[f32]>>> {
-        let plan = &vidcut_plan::render::spec::build(p, spec)?;
+        let mut plan = vidcut_plan::render::spec::build(p, spec)?;
+        plan.fonts = crate::present_fonts(p);
+        let plan = &plan;
         if self.heard_only {
             return Err(Error::conflict(
                 "the picture changed while the Magic Mask read it; click again",
@@ -1338,7 +1352,8 @@ impl AvEnv {
                 "the picture changed while the Magic Mask tracked it; track again",
             ));
         }
-        let plan = vidcut_plan::render::spec::build(p, &need.plan)?;
+        let mut plan = vidcut_plan::render::spec::build(p, &need.plan)?;
+        plan.fonts = crate::present_fonts(p);
         vidcut_play::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
         let dir = vidcut_storage::models::dir();
         let size = mask_size(need.size);

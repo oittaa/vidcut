@@ -23,7 +23,7 @@ pub fn get_ready(dir: &Path, download: bool) -> Result<()> {
 pub(crate) fn inspect(dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     models::verify(dir, &[FILE])?;
-    Model::load(&dir.join(FILE.name)).map(drop)
+    Model::load(&models::file_path(dir, FILE.name)?).map(drop)
 }
 
 pub struct Model {

@@ -206,7 +206,7 @@ pub(crate) fn inspect(
     let file = file(subject, model);
     models::verify(dir, &[file])?;
     let side = side(subject, model);
-    let path = dir.join(file.name);
+    let path = models::file_path(dir, file.name)?;
     Net::load((subject, model), &path, (side, side), on_gpu).map(drop)
 }
 
@@ -534,7 +534,7 @@ pub fn find(
 ) -> Result<Detections> {
     vidcut_media::cancel::stop()?;
     get_ready(dir, subject, look.model, false)?;
-    let weights = dir.join(file(subject, look.model).name);
+    let weights = models::file_path(dir, file(subject, look.model).name)?;
     let _turn = vidcut_media::turns::cpu_analysis()?;
     let batch = vidcut_media::pool::threads().max(1);
     looked(source, look, (gpu, batch), |first, turn| {

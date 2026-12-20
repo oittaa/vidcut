@@ -224,7 +224,8 @@ impl Live {
                         }
                         ReframeLook::Track(t) => {
                             let (media, spec, follow, download) = t.as_ref();
-                            let plan = vidcut_plan::render::spec::build(&project, spec)?;
+                            let mut plan = vidcut_plan::render::spec::build(&project, spec)?;
+                            plan.fonts = crate::present_fonts(&project);
                             let (key, track) =
                                 env.track(media, &plan, follow.clone(), *download)?;
                             handed.push((key, Hand::Track(track)));
@@ -247,7 +248,8 @@ impl Live {
             return Some(Box::new(move || {
                 let env = AvEnv::new();
                 let found = looks.iter().map(|(media, spec, follow, download)| {
-                    let plan = vidcut_plan::render::spec::build(&project, spec)?;
+                    let mut plan = vidcut_plan::render::spec::build(&project, spec)?;
+                    plan.fonts = crate::present_fonts(&project);
                     let (key, track) = env.track(media, &plan, follow.clone(), *download)?;
                     Ok((key, Hand::Track(track)))
                 });
@@ -264,7 +266,8 @@ impl Live {
             return Some(Box::new(move || {
                 let env = AvEnv::new();
                 let found = looks.iter().map(|(media, spec, look)| {
-                    let plan = vidcut_plan::render::spec::build(&project, spec)?;
+                    let mut plan = vidcut_plan::render::spec::build(&project, spec)?;
+                    plan.fonts = crate::present_fonts(&project);
                     let (key, flow) = env.window_flow(media, &plan, look.clone())?;
                     Ok((key, Hand::Flow(flow)))
                 });

@@ -304,7 +304,7 @@ pub fn track(
         });
     }
     get_ready(dir, false)?;
-    let model = Model::load(&dir.join(FILE.name))?;
+    let model = Model::load(&vidcut_ai::models::file_path(dir, FILE.name)?)?;
     let _turn = vidcut_media::turns::cpu_analysis()?;
     let walk = Walk {
         reader: Reader {

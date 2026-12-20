@@ -56,7 +56,7 @@ pub(crate) fn get_ready(dir: &Path, download: bool) -> Result<()> {
 pub(crate) fn inspect(dir: &Path, download: bool) -> Result<()> {
     get_ready(dir, download)?;
     models::verify(dir, &[WESPEAKER])?;
-    let m = Model::load(&dir.join(WESPEAKER.name))?;
+    let m = Model::load(&models::file_path(dir, WESPEAKER.name)?)?;
     let probe = vec![0.0f32; CHUNK_FRAMES * MEL_BINS];
     let emb = m.embed_fbank(&probe)?;
     if emb.len() != EMBED_DIM {
@@ -333,7 +333,7 @@ static MODELS: Mutex<Lru<PathBuf, Arc<Model>, MODELS_KEPT>> = Mutex::new(Lru::ne
 
 fn cached(dir: &Path, download: bool) -> Result<Arc<Model>> {
     get_ready(dir, download)?;
-    let path = dir.join(WESPEAKER.name);
+    let path = models::file_path(dir, WESPEAKER.name)?;
     let mut guard = MODELS.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(m) = guard.get(&path) {
         return Ok(m.clone());
@@ -377,7 +377,7 @@ pub fn extract_from_plan(
         return Ok(BTreeMap::new());
     }
     get_ready(dir, download)?;
-    let path = dir.join(WESPEAKER.name);
+    let path = models::file_path(dir, WESPEAKER.name)?;
     let pcm = crate::transcribe::heard_plan(plan, mix, &path, std::time::Instant::now())?;
     extract_from_pcm(dir, &pcm, &spans, download)
 }
@@ -396,7 +396,7 @@ pub fn extract_span_from_plan(
         )));
     }
     get_ready(dir, download)?;
-    let path = dir.join(WESPEAKER.name);
+    let path = models::file_path(dir, WESPEAKER.name)?;
     let pcm = crate::transcribe::heard_plan(plan, mix, &path, std::time::Instant::now())?;
     let model = cached(dir, download)?;
     model.embed_chunks(&pcm, &[(start, end)])?.ok_or_else(|| {

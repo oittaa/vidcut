@@ -284,7 +284,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | 16 | Undo without JSON | yes | done |
 | 17 | The project file without JSON | yes | done |
 | 18 | The files of the app in one location | no | done |
-| 19 | Cached files, proxies and AI models in one location | no | open |
+| 19 | Cached files, proxies and AI models in one location | no | done |
 | | **The engine** | | |
 | 20 | Each item of the app's state has an owner | no | open |
 | 21 | One method to run a command | no | open |
@@ -700,16 +700,16 @@ Before this step, the cache folder has one helper with six types of files: thumb
 
 Playback writes proxies into a folder from the preferences, and the AI crate downloads models into a dedicated folder.
 
-- [ ] Storage is the owner of the cache folder, the proxy folder and the AI model folder. No other part makes a path in them.
-- [ ] Each type of cached file has dedicated calls. A part gives and gets the data, for example the peaks of a waveform, and not a path.
-- [ ] Video that an encoder writes, for example rendered video and proxies, gets its location from storage. Storage records the video when it is completed.
-- [ ] The AI part downloads a model, and storage writes it. A part that opens a model gets the location from storage.
-- [ ] The size limit and the cleanup stay in one location. This step does not change that.
-- [ ] Reset vidcut uses the same interface.
-- [ ] The interop edge writes the files that a command makes for the user. Examples are subtitles, the Index and markers as PDF. Before this step, the engine writes them.
-- [ ] The media part writes the Blackmagic RAW side file that a command saves. Before this step, the engine writes this file.
-- [ ] The commands `frame.render`, `frame.scope`, `storyboard.render` and `gui.screenshot` each save a PNG file. The export writes that file. Before this step, the engine writes it.
-- [ ] The caller of the drawing plan tells it which font files are on the disk. Before this step, the drawing plan examines the disk for the files.
+- [x] Storage is the owner of the cache folder, the proxy folder and the AI model folder. No other part makes a path in them.
+- [x] Each type of cached file has dedicated calls. A part gives and gets the data, for example the peaks of a waveform, and not a path.
+- [x] Video that an encoder writes, for example rendered video and proxies, gets its location from storage. Storage records the video when it is completed.
+- [x] The AI part downloads a model, and storage writes it. A part that opens a model gets the location from storage.
+- [x] The size limit and the cleanup stay in one location. This step does not change that.
+- [x] Reset vidcut uses the same interface.
+- [x] The interop edge writes the files that a command makes for the user. Examples are subtitles, the Index and markers as PDF. Before this step, the engine writes them.
+- [x] The media part writes the Blackmagic RAW side file that a command saves. Before this step, the engine writes this file.
+- [x] The commands `frame.render`, `frame.scope`, `storyboard.render` and `gui.screenshot` each save a PNG file. The export writes that file. Before this step, the engine writes it.
+- [x] The caller of the drawing plan tells it which font files are on the disk. Before this step, the drawing plan examines the disk for the files.
 
 Checks:
 

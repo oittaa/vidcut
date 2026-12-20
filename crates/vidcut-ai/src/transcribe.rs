@@ -174,9 +174,9 @@ fn start(dir: &Path, runtime: &Runtime) -> Result<()> {
         return Ok(());
     }
     let store = crate::models::store()?;
-    let home = store.runtime_home(dir, catalog::TRANSCRIBE_CPP);
     #[cfg(windows)]
     {
+        let home = store.runtime_home(dir, catalog::TRANSCRIBE_CPP);
         let longest = std::fs::read_dir(&home)?
             .filter_map(|e| e.ok())
             .map(|e| e.path().as_os_str().len())
@@ -190,7 +190,8 @@ fn start(dir: &Path, runtime: &Runtime) -> Result<()> {
             )));
         }
     }
-    transcribe_cpp_sys::load(&home.join(runtime.library))
+    let library = store.runtime_library(dir, catalog::TRANSCRIBE_CPP, runtime.library);
+    transcribe_cpp_sys::load(&library)
         .map_err(|e| Error::Invalid(format!("transcribe.cpp's library: {e}")))?;
     // SAFETY: sets the library's callback, which it calls with each message.
     unsafe { transcribe_cpp_sys::transcribe_log_set(Some(library_said), std::ptr::null_mut()) };
@@ -260,7 +261,7 @@ fn get_ready(dir: &Path, files: &[&File], vad: bool, download: bool) -> Result<(
 pub(crate) fn inspect(dir: &Path, file: &File, download: bool) -> Result<catalog::Found> {
     get_ready(dir, &[file], false, download)?;
     crate::models::verify(dir, &[*file])?;
-    let path = dir.join(file.name);
+    let path = crate::models::file_path(dir, file.name)?;
     let model = match file == &SILERO_VAD {
         true => vad_model(&path)?,
         false => load(&path, false, &mut Vec::new())?.model,
@@ -322,10 +323,10 @@ pub(crate) fn vad_path(asked: &Asked, dir: &Path) -> Result<PathBuf> {
         asked.vad_file.is_none(),
         asked.download,
     )?;
-    let vad = asked
-        .vad_file
-        .clone()
-        .unwrap_or_else(|| dir.join(SILERO_VAD.name));
+    let vad = match &asked.vad_file {
+        Some(f) => f.clone(),
+        None => crate::models::file_path(dir, SILERO_VAD.name)?,
+    };
     if !vad.is_file() {
         return Err(Error::Missing(format!("{}: no such file", vad.display())));
     }
@@ -336,7 +337,7 @@ fn files(asked: &Asked, dir: &Path) -> Result<(PathBuf, PathBuf)> {
     let vad = vad_path(asked, dir)?;
     let model = match (&asked.model_file, file_of(asked.model)) {
         (Some(f), _) => f.clone(),
-        (None, Some(f)) => dir.join(f.name),
+        (None, Some(f)) => crate::models::file_path(dir, f.name)?,
         (None, None) => {
             return Err(Error::Invalid(format!(
                 "{} runs on its company's servers",
@@ -469,7 +470,7 @@ pub(crate) fn speakers_of(
                 )),
             });
     }
-    let path = dir.join(NEMOTRON.name);
+    let path = crate::models::file_path(dir, NEMOTRON.name)?;
     let total = pcm.len() as i64 * 1000 / i64::from(RATE);
     report(&path, Stage::Speakers, 0, total, started);
     let loaded = load(&path, gpu, warnings)?;
@@ -504,7 +505,7 @@ fn moss_turns(
     started: Instant,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Turn>> {
-    let path = dir.join(MOSS.name);
+    let path = crate::models::file_path(dir, MOSS.name)?;
     let total = pcm.len() as i64 * 1000 / i64::from(RATE);
     report(&path, Stage::Speakers, 0, total, started);
     let loaded = load(&path, gpu, warnings)?;
@@ -637,7 +638,7 @@ pub fn voice_activity(
         reverb: None,
         plugins: Box::default(),
     }];
-    let model = vad_model(&models.join(SILERO_VAD.name))?;
+    let model = vad_model(&crate::models::file_path(models, SILERO_VAD.name)?)?;
     let frame = model.vad_info().map_err(tc_error)?.frame_samples.max(1);
     let mut session = model.vad_session().map_err(tc_error)?;
     let mut speech = Vec::new();

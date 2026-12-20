@@ -151,12 +151,13 @@ impl Live {
                 crate::tapes::timeline_tape(p, *id).map(|plan| (plan, Vec::new()))
             }
         };
-        let Ok((plan, entries)) = made else {
+        let Ok((mut plan, entries)) = made else {
             self.source_content = None;
             self.player.set_source_subtitles(None);
             self.player.unload(SOURCE);
             return None;
         };
+        plan.fonts = crate::present_fonts(p);
         if matches!(want, SourceContent::Multi(_)) {
             self.tape = Arc::new(entries);
             if let Some(c) = &mut self.source_cache {

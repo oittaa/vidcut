@@ -316,7 +316,7 @@ impl Engine {
             get_ready(&dir, r, false)?;
             let m =
                 model(r).ok_or_else(|| Error::Invalid(format!("{} has no model", r.title())))?;
-            let path = dir.join(m.files[0].name);
+            let path = models::file_path(&dir, m.files[0].name)?;
             let net = match r {
                 Retime::AiFast => Net::Rife(Box::new(rife::load(&self.gpu, &path, m.title)?)),
                 _ => Net::Ema(Box::new(ema::load(&self.gpu, &path, m.title)?)),

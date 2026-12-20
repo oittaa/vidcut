@@ -33,7 +33,13 @@ pub(crate) fn inspect(dir: &Path, download: bool, on_gpu: bool) -> Result<()> {
     get_ready(dir, download)?;
     models::verify(dir, &[FILE])?;
     let size = unisal::sized(16, 9);
-    unisal::Model::load(&dir.join(FILE.name), FILE.title, size, on_gpu).map(drop)
+    unisal::Model::load(
+        &models::file_path(dir, FILE.name)?,
+        FILE.title,
+        size,
+        on_gpu,
+    )
+    .map(drop)
 }
 
 struct Seeing {
@@ -101,7 +107,7 @@ pub fn find(
 ) -> Result<Detections> {
     vidcut_media::cancel::stop()?;
     get_ready(dir, false)?;
-    let weights = dir.join(FILE.name);
+    let weights = models::file_path(dir, FILE.name)?;
     let _turn = vidcut_media::turns::cpu_analysis()?;
     let batch = unisal::FRAMES as usize;
     subjects::looked(source, look, (gpu, batch), |first, turn| {

@@ -17,6 +17,7 @@ pub fn compound_tape(p: &Project, id: TimelineId) -> Result<RenderPlan> {
         alone.tracks_mut(sheet_id).retain(|t| t.number() == 1);
     }
     let mut plan = flatten(&alone, sheet_id, 0, frames)?;
+    plan.fonts = crate::present_fonts(&alone);
     plan.timeline_grade = None;
     plan.name = name;
     Ok(plan)
@@ -31,6 +32,7 @@ pub fn timeline_tape(p: &Project, id: TimelineId) -> Result<RenderPlan> {
         .map_or_else(|| id.to_string(), |t| t.name.clone());
     let frames = alone.end(sheet_id);
     let mut plan = flatten(&alone, sheet_id, 0, frames)?;
+    plan.fonts = crate::present_fonts(&alone);
     plan.name = name;
     Ok(plan)
 }

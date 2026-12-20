@@ -43,7 +43,8 @@ impl Frame {
             info.device,
             &info.device_pci_bus_id,
         ));
-        let plan = vidcut_plan::render::flatten_video(p, sheet_id, t, t + 1)?;
+        let mut plan = vidcut_plan::render::flatten_video(p, sheet_id, t, t + 1)?;
+        plan.fonts = crate::present_fonts(p);
         if let Some(lut) = &plan.output_lut {
             crate::load_lut(lut).map_err(|e| Error::invalid(e.to_string()))?;
         }
