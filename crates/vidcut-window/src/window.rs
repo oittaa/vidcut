@@ -7,11 +7,11 @@ use vidcut_settings::window::WindowPlacement as Kept;
 pub(super) const SETTLE: Duration = Duration::from_millis(500);
 
 fn read(file: &str) -> Option<Kept> {
-    vidcut_bridge::ask().window_placement(file)
+    crate::bridge::ask().window_placement(file)
 }
 
 fn write(file: &str, kept: &Kept) {
-    vidcut_bridge::ask().save_window_placement(file, kept);
+    crate::bridge::ask().save_window_placement(file, kept);
 }
 
 #[derive(Debug)]

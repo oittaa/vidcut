@@ -130,6 +130,7 @@ impl Engine for Handle {
 }
 
 pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
+    crate::cache_store::ready();
     let (tx, rx) = channel();
     let pid = std::process::id();
     vidcut_play::player::set_budget(match config.viewer {

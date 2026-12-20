@@ -30,11 +30,11 @@ use vidcut_project::lookup::buses::send_count;
 const HOLDS_KEPT: usize = 1024;
 
 pub(super) fn load_mixer_options() -> MixerOptions {
-    vidcut_bridge::ask().mixer_options()
+    crate::bridge::ask().mixer_options()
 }
 
 pub(super) fn save_mixer_options(options: &MixerOptions) {
-    vidcut_bridge::ask().save_mixer_options(options);
+    crate::bridge::ask().save_mixer_options(options);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

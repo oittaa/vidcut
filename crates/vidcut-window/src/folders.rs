@@ -8,7 +8,7 @@ pub(crate) struct Folders(Arc<Mutex<Saved>>);
 
 impl Folders {
     pub(crate) fn load() -> Self {
-        Self(Arc::new(Mutex::new(vidcut_bridge::ask().folders())))
+        Self(Arc::new(Mutex::new(crate::bridge::ask().folders())))
     }
 
     pub(crate) fn forget(&self) -> Folders {
@@ -40,6 +40,6 @@ impl Folders {
             return;
         }
         *saved.slot(kind) = Some(folder.to_path_buf());
-        vidcut_bridge::ask().save_folders(&saved);
+        crate::bridge::ask().save_folders(&saved);
     }
 }
