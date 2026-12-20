@@ -220,7 +220,7 @@ fn run_work(
                 Err(cancelled())
             } else {
                 pieces.record("analysis", || {
-                    let env = AvEnv::with_prefs(prefs);
+                    let env = AvEnv::with_prefs(prefs, Arc::default());
                     for need in &looks {
                         crate::env::mask_tracked(&project, &env, need)?;
                     }
@@ -229,7 +229,11 @@ fn run_work(
             };
             JobOutcome::MaskRetrack(result)
         }
-        JobWork::Need { need, prefs } => {
+        JobWork::Need {
+            need,
+            prefs,
+            caches,
+        } => {
             if let Some(gate) = gate {
                 let _ = gate.recv();
             }
@@ -241,11 +245,15 @@ fn run_work(
                 Err(cancelled())
             } else {
                 let part = need_part(&need);
-                pieces.record(part, || crate::env::fetch_need(*need, &prefs))
+                pieces.record(part, || crate::env::fetch_need(*need, &prefs, &caches))
             };
             JobOutcome::Need(result)
         }
-        JobWork::EditNeed { need, prefs } => {
+        JobWork::EditNeed {
+            need,
+            prefs,
+            caches,
+        } => {
             let stopped = cancel.load(Ordering::Relaxed);
             let _guard = vidcut_media::cancel::Guard::set(cancel);
             let _report = progress_tx.map(|ptx| {
@@ -273,7 +281,7 @@ fn run_work(
                 Err(cancelled())
             } else {
                 let part = need_part(&need);
-                pieces.record(part, || crate::env::fetch_need(*need, &prefs))
+                pieces.record(part, || crate::env::fetch_need(*need, &prefs, &caches))
             };
             JobOutcome::EditNeed(result)
         }
@@ -281,11 +289,12 @@ fn run_work(
             project_path,
             request,
             prefs,
+            caches,
         } => {
             let _guard = vidcut_media::cancel::Guard::set(cancel);
             let result = pieces.record("interop", || {
                 crate::env::unpack_otioz_tracked(
-                    &AvEnv::for_project(&project_path, prefs),
+                    &AvEnv::for_project(&project_path, prefs, caches),
                     &request,
                 )
                 .map(crate::env::unpacked_handed)
@@ -300,7 +309,7 @@ fn run_work(
         } => {
             let _guard = vidcut_media::cancel::Guard::set(cancel);
             let result = pieces.record("export", || {
-                let env = AvEnv::for_project(&project_path, prefs);
+                let env = AvEnv::for_project(&project_path, prefs, Arc::default());
                 for plan in &looks {
                     env.still(&project, plan, false)?;
                 }
@@ -313,26 +322,30 @@ fn run_work(
             source,
             format,
             prefs,
+            caches,
             dry_run,
         } => {
             let result = pieces.record("interop", || {
-                crate::session::create_from_otio(&target, &source, &format, dry_run, &prefs).map(
-                    |(project, path, warnings)| CreatedProject {
-                        settings: dry_run.then_some(project.settings),
-                        path,
-                        warnings,
-                    },
+                crate::session::create_from_otio(
+                    &target, &source, &format, dry_run, &prefs, &caches,
                 )
+                .map(|(project, path, warnings)| CreatedProject {
+                    settings: dry_run.then_some(project.settings),
+                    path,
+                    warnings,
+                })
             });
             JobOutcome::CreatedFromOtio { dry_run, result }
         }
         JobWork::Projectless {
             envelope,
             prefs,
+            caches,
             load_error,
         } => JobOutcome::Task(crate::live::areas::run_projectless(
             *envelope,
             &prefs,
+            &caches,
             load_error.as_ref(),
             pieces,
         )),
@@ -341,6 +354,7 @@ fn run_work(
             path,
             envelope,
             prefs,
+            caches,
             load_error,
             ..
         } => {
@@ -384,6 +398,7 @@ fn run_work(
                 &envelope,
                 &project.open_sheet(),
                 &prefs,
+                &caches,
                 load_error.as_ref(),
                 &mut hooks,
                 pieces,
@@ -419,8 +434,9 @@ fn run_work(
             path,
             envelope,
             prefs,
+            caches,
         } => JobOutcome::Task(crate::live::areas::color::run_gallery_export(
-            *project, &path, *envelope, prefs, pieces,
+            *project, &path, *envelope, prefs, caches, pieces,
         )),
         JobWork::CacheRender {
             project,
@@ -501,7 +517,7 @@ fn run_work(
             prefs,
         } => {
             let (failed, error) = pieces.record("analysis", || {
-                let env = AvEnv::with_prefs(prefs);
+                let env = AvEnv::with_prefs(prefs, Arc::default());
                 let mut failed = Vec::new();
                 let mut error = None;
                 for need in &clicks {

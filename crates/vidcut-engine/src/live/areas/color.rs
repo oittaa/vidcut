@@ -123,6 +123,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     &path,
                     envelope,
                     live.settings.prefs_arc(),
+                    live.media_facts.caches(),
                     &mut local,
                 );
                 for p in local.into_vec() {
@@ -137,6 +138,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                         path,
                         envelope: Box::new(envelope),
                         prefs: live.settings.prefs_arc(),
+                        caches: live.media_facts.caches(),
                     }),
                 )
             }
@@ -150,9 +152,10 @@ pub(in crate::live) fn run_gallery_export(
     path: &std::path::Path,
     envelope: Envelope,
     prefs: std::sync::Arc<vidcut_settings::preferences::Preferences>,
+    caches: std::sync::Arc<crate::caches::EngineCaches>,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
-    let env = AvEnv::for_project(path, prefs);
+    let env = AvEnv::for_project(path, prefs, caches);
     let settings = env.settings_for(&envelope.request);
     pieces.record("export", || {
         crate::env::apply_sync(

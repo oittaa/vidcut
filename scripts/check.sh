@@ -1991,6 +1991,230 @@ if [[ -n "$prefs_read_err" ]]; then
   exit 1
 fi
 
+step "permitted mutable process-wide statics"
+statics_err=$(
+  {
+    cat <<'ALLOW'
+crates/vidcut-media/src/card.rs LOSSES graphics card
+crates/vidcut-media/src/card.rs RECENT_LOSSES graphics card
+crates/vidcut-media/src/card.rs MADE graphics card
+crates/vidcut-media/src/card/held.rs SHARED_POOL graphics card
+crates/vidcut-media/src/card/held.rs SHARES graphics card
+crates/vidcut-media/src/cuda.rs SHARED graphics card
+crates/vidcut-media/src/gpus.rs VIEWER_GPU graphics card
+crates/vidcut-media/src/hw/mod.rs MAKING graphics card
+crates/vidcut-media/src/hw/mod.rs BEST graphics card
+crates/vidcut-media/src/hw/vaapi.rs SHARED graphics card
+crates/vidcut-media/src/hw/vaapi.rs WAYS graphics card
+crates/vidcut-media/src/hw/vaapi.rs NO_COPY graphics card
+crates/vidcut-media/src/hw/vaapi.rs SIZES graphics card
+crates/vidcut-media/src/hw/vulkan.rs SHARED graphics card
+crates/vidcut-media/src/decode.rs OPEN FFmpeg
+crates/vidcut-log/src/commands.rs COMMANDS log
+crates/vidcut-log/src/lib.rs FILES log
+crates/vidcut-ai/src/interpolate.rs ENGINE loaded AI model
+crates/vidcut-ai/src/interpolate.rs USERS loaded AI model
+crates/vidcut-ai/src/interpolate.rs REPORT loaded AI model
+crates/vidcut-ai/src/interpolate/macos.rs SESSION loaded AI model
+crates/vidcut-ai/src/isolate.rs LOADED loaded AI model
+crates/vidcut-ai/src/transcribe.rs STARTED loaded AI model
+crates/vidcut-ai/src/upscale.rs REPORT loaded AI model
+crates/vidcut-ai/src/upscale.rs USERS loaded AI model
+crates/vidcut-ai/src/upscale/flashvsr.rs ENGINE loaded AI model
+crates/vidcut-ai/src/upscale/nanovsr.rs ENGINE loaded AI model
+crates/vidcut-ai/src/voices.rs MODELS loaded AI model
+crates/vidcut-draw/src/auto_color.rs RUNNER loaded AI model
+crates/vidcut-play/src/mask.rs NET loaded AI model
+crates/vidcut-media/src/buffers.rs SPARES process memory
+crates/vidcut-media/src/buffers.rs ASKED process memory
+crates/vidcut-media/src/memory.rs BOOK process memory
+crates/vidcut-play/src/player/store.rs GLOBAL process memory
+crates/vidcut-engine/src/thumbcache.rs WRITING disk cache
+crates/vidcut-storage/src/disk_cache.rs LIVE disk cache
+crates/vidcut-system/src/temp.rs LEFT disk cache
+crates/vidcut/src/main.rs CANCEL threads
+crates/vidcut-media/src/first.rs CLAIMS threads
+crates/vidcut-media/src/first.rs BESIDE threads
+crates/vidcut-media/src/turns.rs CPU_ANALYSES threads
+crates/vidcut-play/src/player/video.rs WINDOW threads
+crates/vidcut-play/src/player/video.rs FORWARD threads
+crates/vidcut-play/src/player/video.rs WINDOW_FLAGS threads
+crates/vidcut-storage/src/history.rs COMPACTING threads
+crates/vidcut-system/src/threads.rs CLOSING threads
+crates/vidcut-system/src/threads.rs ENDING threads
+crates/vidcut-ai/src/interpolate.rs DUMPED id counter
+crates/vidcut-ai/src/transcribe.rs NEXT id counter
+crates/vidcut-draw/src/burn.rs NEXT id counter
+crates/vidcut-media/src/card.rs IDS id counter
+crates/vidcut-media/src/card/held.rs HELD_IDS id counter
+crates/vidcut-media/src/card/held.rs SHARE_IDS id counter
+crates/vidcut-play/src/mask.rs NEXT id counter
+crates/vidcut-play/src/player/mod.rs PLAYERS id counter
+crates/vidcut-system/src/temp.rs COUNT id counter
+crates/vidcut-media/src/decode/braw.rs PATH singleton setting
+crates/vidcut-media/src/gpus.rs CHOSEN singleton setting
+crates/vidcut-play/src/player/mod.rs VIDEO_AUTO singleton setting
+crates/vidcut-draw/src/burn.rs FONT_SETS cache (step 24)
+crates/vidcut-draw/src/burn.rs LINES_KEPT cache (step 24)
+crates/vidcut-draw/src/burn/text_plus_image.rs BRUSHES cache (step 24)
+crates/vidcut-draw/src/burn/text_plus_image.rs CLIP_METAS cache (step 24)
+crates/vidcut-draw/src/burn/text_plus_image.rs CLIP_READERS cache (step 24)
+crates/vidcut-draw/src/burn/text_plus_image.rs CLIP_FRAMES cache (step 24)
+crates/vidcut-draw/src/light.rs RANKS_KEPT cache (step 24)
+crates/vidcut-media/src/decode/dng.rs CACHE cache (step 24)
+crates/vidcut-media/src/decode.rs KNOWN cache (step 24)
+crates/vidcut-media/src/hw/deinterlace.rs VERDICTS cache (step 24)
+crates/vidcut-play/src/plugins/mod.rs CATALOG cache (step 24)
+crates/vidcut-project/src/masks.rs MAPS_KEPT cache (step 24)
+ALLOW
+  } > "$tmp_check/statics_allow"
+  found=$(
+    grep -E '^crates/[^/]+/src/.*\.rs$' "$tmp_check/rs_files" \
+      | grep -v -E '^crates/[^/]+/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
+      | LC_ALL=C xargs awk '
+        FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; tl_depth = 0; in_stmt = 0; stmt = ""; stmt_ln = 0; line = "" }
+        function clean(s) {
+          gsub(/\047([^\\\047]|\\([nrt0\047"\\]|x[0-9A-Fa-f][0-9A-Fa-f]|u\{[0-9A-Fa-f_]+\}))\047/, "", s)
+          gsub(/"([^"\\]|\\.)*"/, "", s)
+          return s
+        }
+        function check_stmt(f, ln, st,    is_mut, name, rhs) {
+          if (st ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?static[ \t]+mut[ \t]+/) {
+            is_mut = 1
+          } else {
+            is_mut = 0
+          }
+          rhs = st
+          sub(/^[^:]*:/, "", rhs)
+          if (rhs ~ /(^|[^A-Za-z0-9_])(Mutex|RwLock|Atomic[A-Za-z0-9_]*|UnsafeCell|Cell|RefCell|Slot|Line|LineStore|CacheState)([^A-Za-z0-9_]|$)/ ||
+              rhs ~ /LazyLock<[ \t]*Store[ \t]*>/) {
+            is_mut = 1
+          }
+          if (!is_mut) return
+          name = st
+          sub(/^[ \t]*(pub(\([^)]*\))?[ \t]+)?static[ \t]+(mut[ \t]+)?/, "", name)
+          sub(/[^A-Za-z0-9_].*$/, "", name)
+          if (name != "") {
+            printf "%s %s %d\n", f, name, ln
+          }
+        }
+        {
+          if (in_stmt) {
+            s = clean($0)
+            stmt = stmt " " s
+            if (s ~ /;/) {
+              check_stmt(FILENAME, stmt_ln, stmt)
+              in_stmt = 0; stmt = ""
+            }
+            next
+          }
+        }
+        /^[ \t]*#\[cfg\(test\)\]/ {
+          line = $0
+          sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
+          pending = 1
+          if (line == "") next
+        }
+        pending {
+          line = (line != "") ? line : $0
+          if (line ~ /^[ \t]*#\[/) { line = ""; next }
+          s = clean(line); line = ""
+          if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(use|mod)[ \t]+.*;[ \t]*$/) {
+            pending = 0
+            next
+          }
+          o = gsub(/\{/, "{", s)
+          c = gsub(/\}/, "}", s)
+          if (o > 0) {
+            started = 1; in_test = 1; pending = 0; depth = o - c
+            if (depth <= 0) { in_test = 0; started = 0 }
+          } else if (s ~ /[,;][ \t]*$/) {
+            pending = 0
+          }
+          next
+        }
+        in_test {
+          s = clean($0)
+          o = gsub(/\{/, "{", s)
+          c = gsub(/\}/, "}", s)
+          if (o > 0) started = 1
+          depth += o - c
+          if (started && depth <= 0) { in_test = 0; started = 0 }
+          next
+        }
+        {
+          s = clean($0)
+          if (tl_depth > 0) {
+            o = gsub(/\{/, "{", s)
+            c = gsub(/\}/, "}", s)
+            tl_depth += o - c
+            if (tl_depth < 0) tl_depth = 0
+            next
+          }
+          if (s ~ /(^|[^A-Za-z0-9_])thread_local![ \t]*\{/) {
+            o = gsub(/\{/, "{", s)
+            c = gsub(/\}/, "}", s)
+            tl_depth = o - c
+            next
+          }
+          if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?static[ \t]+/) {
+            stmt = s; stmt_ln = FNR
+            if (s ~ /;/) {
+              check_stmt(FILENAME, stmt_ln, stmt)
+              stmt = ""
+            } else {
+              in_stmt = 1
+            }
+          }
+        }'
+  )
+  awk -v allow="$tmp_check/statics_allow" '
+    BEGIN {
+      ok_reason["graphics card"] = 1
+      ok_reason["FFmpeg"] = 1
+      ok_reason["log"] = 1
+      ok_reason["loaded AI model"] = 1
+      ok_reason["process memory"] = 1
+      ok_reason["disk cache"] = 1
+      ok_reason["threads"] = 1
+      ok_reason["id counter"] = 1
+      ok_reason["singleton setting"] = 1
+      ok_reason["cache (step 24)"] = 1
+      while ((getline line < allow) > 0) {
+        if (line == "") continue
+        f = line; sub(/ .*/, "", f)
+        rest = substr(line, length(f) + 2)
+        nm = rest; sub(/ .*/, "", nm)
+        rsn = substr(rest, length(nm) + 2)
+        key = f " " nm
+        if (!(rsn in ok_reason)) {
+          printf "invalid reason for %s: %s\n", key, rsn
+        }
+        allowed[key] = rsn
+      }
+      close(allow)
+    }
+    {
+      key = $1 " " $2
+      seen[key] = 1
+      if (!(key in allowed)) {
+        printf "%s:%s: unlisted mutable process-wide static %s\n", $1, $3, $2
+      }
+    }
+    END {
+      for (key in allowed) {
+        if (!(key in seen)) {
+          printf "stale allowlist entry: %s (%s)\n", key, allowed[key]
+        }
+      }
+    }' <<< "$found"
+)
+if [[ -n "$statics_err" ]]; then
+  echo "mutable process-wide statics check failed:" >&2
+  printf '%s\n' "$statics_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "docs: names and links"
 scripts/check-docs.sh
 

@@ -143,6 +143,7 @@ pub(in crate::live) fn tool_notice(
 pub(in crate::live) fn run_projectless(
     envelope: Envelope,
     prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
+    caches: &std::sync::Arc<crate::caches::EngineCaches>,
     load_error: Option<&Error>,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
@@ -150,7 +151,9 @@ pub(in crate::live) fn run_projectless(
     let mut r = match &envelope.request {
         Request::Media(_) => media::run_projectless(envelope, pieces),
         Request::Picture(_) => picture::run_projectless(envelope, prefs, load_error, pieces),
-        Request::Project(_) => project::run_projectless(envelope, prefs, load_error, pieces),
+        Request::Project(_) => {
+            project::run_projectless(envelope, prefs, caches, load_error, pieces)
+        }
         Request::Sound(_) => sound::run_projectless(envelope, pieces),
         _ => Err(Error::internal("command is not projectless")),
     }?;
@@ -165,6 +168,7 @@ pub(in crate::live) fn run_project_task(
     envelope: &Envelope,
     sheet_id: &SheetId,
     prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
+    caches: &std::sync::Arc<crate::caches::EngineCaches>,
     load_error: Option<&Error>,
     hooks: &mut crate::session::Hooks<'_>,
     pieces: &mut LocalPieces,
@@ -180,7 +184,9 @@ pub(in crate::live) fn run_project_task(
             &crate::system::GpuDecoding::of(&prefs.gpu),
             pieces,
         ),
-        Request::Timeline(_) => timeline::run_project_task(project, path, envelope, prefs, pieces),
+        Request::Timeline(_) => {
+            timeline::run_project_task(project, path, envelope, prefs, caches, pieces)
+        }
         Request::Window(_) => {
             window::run_project_task(project, path, envelope, sheet_id, prefs, load_error, pieces)
         }

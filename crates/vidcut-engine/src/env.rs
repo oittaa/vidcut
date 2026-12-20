@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use vidcut_project::model::{MediaId, Project, SheetId};
 
@@ -58,6 +58,7 @@ pub struct AvEnv {
     handed: Handed,
     follows: bool,
     prefs: Arc<vidcut_settings::preferences::Preferences>,
+    caches: Arc<crate::caches::EngineCaches>,
 }
 
 #[derive(Debug, Default)]
@@ -99,6 +100,7 @@ impl AvEnv {
     pub(crate) fn for_project(
         project_file: &Path,
         prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
     ) -> Self {
         Self {
             project_dir: project_file.parent().map(Path::to_path_buf),
@@ -106,13 +108,18 @@ impl AvEnv {
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned()),
             prefs,
+            caches,
             ..Self::default()
         }
     }
 
-    pub(crate) fn with_prefs(prefs: Arc<vidcut_settings::preferences::Preferences>) -> Self {
+    pub(crate) fn with_prefs(
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
+        caches: Arc<crate::caches::EngineCaches>,
+    ) -> Self {
         Self {
             prefs,
+            caches,
             ..Self::default()
         }
     }
@@ -589,7 +596,7 @@ impl AvEnv {
         write: bool,
     ) -> Result<vidcut_project::imported::TimelineFile> {
         if vidcut_project::lookup::timelines::is_otioz(path) {
-            vidcut_interop::bundle::open(path, unpack, write)
+            vidcut_interop::bundle::open(path, unpack, write, &self.caches.bundles)
         } else {
             vidcut_interop::read_timeline_file(path)
         }
@@ -654,19 +661,6 @@ impl AvEnv {
     }
 }
 
-const HEARD_KEPT: usize = 8;
-static HEARD: Mutex<Lru<String, Arc<Speech>, HEARD_KEPT>> = Mutex::new(Lru::new());
-const LOUD_KEPT: usize = 4096;
-static LOUD: Mutex<Lru<String, Loudness, LOUD_KEPT>> = Mutex::new(Lru::new());
-const BALANCES_KEPT: usize = 16;
-static BALANCES: Mutex<Lru<(bool, String), AutoResult, BALANCES_KEPT>> = Mutex::new(Lru::new());
-const PICKS_KEPT: usize = 64;
-type PickKey = (String, Vec<[u64; 2]>);
-static PICKS: Mutex<Lru<PickKey, Vec<[f64; 3]>, PICKS_KEPT>> = Mutex::new(Lru::new());
-const VOICE_SIGS_KEPT: usize = 32;
-type VoiceSigs = std::collections::BTreeMap<u32, vidcut_project::voices::Signature>;
-static VOICE_SIGS: Mutex<Lru<String, VoiceSigs, VOICE_SIGS_KEPT>> = Mutex::new(Lru::new());
-
 fn loud_key(plan: &RenderPlan) -> String {
     let bytes = serde_json::to_vec(&serde_json::json!({
         "audio": plan.audio,
@@ -706,10 +700,6 @@ fn heard_key(plan: &RenderPlan, asked: &Asked) -> String {
 
 const LEVELS_PER_SECOND: u32 = 100;
 const FINE_LEVELS_PER_SECOND: u32 = 1000;
-
-const MADE_KEPT: usize = 256;
-static MADE_WITH: Mutex<Lru<PathBuf, (String, vidcut_project::export::Copied), MADE_KEPT>> =
-    Mutex::new(Lru::new());
 
 pub(crate) type MeasureKey = (String, Origin);
 
@@ -795,7 +785,7 @@ pub(crate) fn measure_duck(
     download: bool,
     prefs: &Arc<vidcut_settings::preferences::Preferences>,
 ) -> Result<(MeasureKey, Measured)> {
-    let env = AvEnv::with_prefs(prefs.clone());
+    let env = AvEnv::with_prefs(prefs.clone(), Arc::default());
     let value = match detect {
         DuckDetect::Speech => Measured::Speech(env.voice_activity(media, stream, download)?),
         DuckDetect::Level => Measured::Levels(env.fine_audio_levels(media, stream)?),
@@ -1071,7 +1061,12 @@ impl AvEnv {
         let mut plan = vidcut_plan::render::spec::build(p, spec)?;
         plan.fonts = crate::present_fonts(p);
         let plan = &plan;
-        let lock = || BALANCES.lock().unwrap_or_else(PoisonError::into_inner);
+        let lock = || {
+            self.caches
+                .balances
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
         let key = (legacy, Self::plan_digest(plan)?);
         if let Some(v) = lock().get(&key) {
             return Ok(*v);
@@ -1107,8 +1102,13 @@ impl AvEnv {
         if places.is_empty() {
             return Ok(Vec::new());
         }
-        let lock = || PICKS.lock().unwrap_or_else(PoisonError::into_inner);
-        let key: PickKey = (
+        let lock = || {
+            self.caches
+                .picks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        let key: crate::caches::PickKey = (
             Self::plan_digest(plan)?,
             places.iter().map(|p| p.map(f64::to_bits)).collect(),
         );
@@ -1410,7 +1410,12 @@ impl AvEnv {
         let plan = &self.with_audio_sources(|sources| {
             vidcut_plan::render::spec::build_heard(p, spec, sources)
         })?;
-        let lock = || LOUD.lock().unwrap_or_else(PoisonError::into_inner);
+        let lock = || {
+            self.caches
+                .loud
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
         let key = loud_key(plan);
         if self.heard_only
             && let Some(l) = lock().get(&key)
@@ -1602,7 +1607,9 @@ impl AvEnv {
         let tag = format!("voices-{stream}-{sha}-{}", &digest[..16]);
         let key = analysis_file(media, &tag);
         let mem_key = format!("{}-{tag}", key.1.name);
-        if let Some(cached) = VOICE_SIGS
+        if let Some(cached) = self
+            .caches
+            .voice_sigs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&mem_key)
@@ -1610,8 +1617,11 @@ impl AvEnv {
         {
             return Ok(cached);
         }
-        if let Some(cached) = on_disk(&key, |raw| serde_json::from_slice::<VoiceSigs>(raw).ok()) {
-            VOICE_SIGS
+        if let Some(cached) = on_disk(&key, |raw| {
+            serde_json::from_slice::<crate::caches::VoiceSigs>(raw).ok()
+        }) {
+            self.caches
+                .voice_sigs
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(mem_key, cached.clone());
@@ -1633,7 +1643,8 @@ impl AvEnv {
         if let Ok(raw) = serde_json::to_vec(&extracted) {
             let _ = cache::analysis::write(&key.1, &key.0, &key.1.stamp(&raw));
         }
-        VOICE_SIGS
+        self.caches
+            .voice_sigs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(mem_key, extracted.clone());
@@ -1742,7 +1753,12 @@ impl AvEnv {
             .filter(|e| !e.is_empty())
             .unwrap_or_else(|| proxy_encoders(prefs.proxies.codec, gpu, decoding));
         let first = encoders.first().map_or("h264", |e| e.codec);
-        let made = || MADE_WITH.lock().unwrap_or_else(PoisonError::into_inner);
+        let made = || {
+            self.caches
+                .made_with
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
         let planned = encoders
             .iter()
             .map(|e| e.codec)
@@ -2354,25 +2370,30 @@ fn fetch_one_transcript(
     asked: &Asked,
     gpu: bool,
     plugins: &vidcut_play::plugins::ScanConfig,
+    caches: &crate::caches::EngineCaches,
 ) -> Result<(String, Arc<Speech>)> {
     let key = heard_key(plan, asked);
     if !asked.model.paid()
-        && let Some(s) = HEARD
+        && let Some(s) = caches
+            .heard
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&key)
     {
         return Ok((key, s.clone()));
     }
+    let models = vidcut_storage::models::dir();
     let mix = |lanes: &[Vec<vidcut_plan::render::AudioPiece>],
                strips: &[vidcut_plan::render::Strip],
                rate: u32,
                channels: u16| mixed(lanes, strips, rate, channels, plugins);
-    let speech = vidcut_ai::transcribe::transcribe(plan, asked, &speech_options(asked, gpu, &mix)?)
-        .map_err(av_error)?;
+    let speech =
+        vidcut_ai::transcribe::transcribe(plan, asked, &speech_options(asked, gpu, &models, &mix)?)
+            .map_err(av_error)?;
     let speech = Arc::new(speech);
     if !asked.model.paid() {
-        HEARD
+        caches
+            .heard
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(key.clone(), speech.clone());
@@ -2383,6 +2404,7 @@ fn fetch_one_transcript(
 pub(crate) fn fetch_need(
     need: vidcut_edit::editor::Need,
     prefs: &Arc<vidcut_settings::preferences::Preferences>,
+    caches: &Arc<crate::caches::EngineCaches>,
 ) -> Result<NeedValue> {
     match need {
         vidcut_edit::editor::Need::Transcribe {
@@ -2394,7 +2416,7 @@ pub(crate) fn fetch_need(
             let plan = vidcut_plan::render::spec::build(&project, &spec)?;
             let plugins = crate::system::audio_plugin_scan_config(prefs);
             let (sound_key, speech) =
-                fetch_one_transcript(&plan, &asked, prefs.gpu.acceleration, &plugins)?;
+                fetch_one_transcript(&plan, &asked, prefs.gpu.acceleration, &plugins, caches)?;
             Ok(NeedValue::Transcript {
                 step,
                 spec: *spec,
@@ -2409,7 +2431,7 @@ pub(crate) fn fetch_need(
             files,
             asked,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let before_stamps: Vec<Option<(u64, i64)>> = files
                 .iter()
                 .map(|(id, _, _)| {
@@ -2429,8 +2451,13 @@ pub(crate) fn fetch_need(
                     .enumerate()
                     .map(|(i, plan)| {
                         let plugins = crate::system::audio_plugin_scan_config(prefs);
-                        let (_, s) =
-                            fetch_one_transcript(plan, &asked, prefs.gpu.acceleration, &plugins)?;
+                        let (_, s) = fetch_one_transcript(
+                            plan,
+                            &asked,
+                            prefs.gpu.acceleration,
+                            &plugins,
+                            caches,
+                        )?;
                         vidcut_project::transcript::spoken(&s).map_err(Error::invalid)?;
                         let (id, stream, _) = &files[i];
                         if let Some(m) = project.media(*id)
@@ -2451,10 +2478,11 @@ pub(crate) fn fetch_need(
                            channels: u16| {
                     mixed(lanes, strips, rate, channels, &plugins)
                 };
+                let models = vidcut_storage::models::dir();
                 let raw = vidcut_ai::transcribe::transcribe_files(
                     &refs,
                     &asked,
-                    &speech_options(&asked, prefs.gpu.acceleration, &mix)?,
+                    &speech_options(&asked, prefs.gpu.acceleration, &models, &mix)?,
                 )
                 .map_err(av_error)?;
                 raw.into_iter()
@@ -2488,7 +2516,7 @@ pub(crate) fn fetch_need(
             tracks,
             download,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let spans = env.heard_speech(&project, &sheet_id, &tracks, download)?;
             Ok(NeedValue::HeardSpeech {
                 step,
@@ -2507,7 +2535,7 @@ pub(crate) fn fetch_need(
             speech,
             download,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let signatures =
                 env.voice_signatures(&project, &media, stream, &spec, &speech, download);
             Ok(NeedValue::VoiceSignatures {
@@ -2564,7 +2592,7 @@ pub(crate) fn fetch_need(
             span,
             download,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.voice_span_signature(&project, (&media, stream), &spec, span, download);
             Ok(NeedValue::VoiceSpanSignature {
                 step,
@@ -2581,7 +2609,7 @@ pub(crate) fn fetch_need(
             project,
             spec,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.loudness(&project, &spec);
             Ok(NeedValue::Loudness {
                 step,
@@ -2597,7 +2625,7 @@ pub(crate) fn fetch_need(
             duck,
             range,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.ducking_graph(&project, &sheet_id, target, &duck, range);
             Ok(NeedValue::DuckingGraph {
                 step,
@@ -2616,7 +2644,7 @@ pub(crate) fn fetch_need(
             duck,
             download,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.measure_ducking(&project, &sheet_id, target, &duck, download);
             Ok(NeedValue::MeasureDucking {
                 step,
@@ -2636,7 +2664,7 @@ pub(crate) fn fetch_need(
             speech,
             download,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.silent_parts(
                 &project,
                 &sheet_id,
@@ -2662,7 +2690,7 @@ pub(crate) fn fetch_need(
             spans,
             reach_secs,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.quiet_edges(&project, &sheet_id, &spans, reach_secs);
             Ok(NeedValue::QuietEdges {
                 step,
@@ -2673,7 +2701,7 @@ pub(crate) fn fetch_need(
             })
         }
         vidcut_edit::editor::Need::SoundMatch { a, b, listen } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let key_a = vidcut_edit::editor::present_key(&a);
             let key_b = vidcut_edit::editor::present_key(&b);
             let res = env.sound_match(&a, &b, listen);
@@ -2689,7 +2717,7 @@ pub(crate) fn fetch_need(
             stream,
             better,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let key = vidcut_edit::editor::present_key(&media);
             let res = env.smart_switch_envelope(&media, stream, better);
             Ok(NeedValue::SmartSwitchEnvelope {
@@ -2700,7 +2728,7 @@ pub(crate) fn fetch_need(
             })
         }
         vidcut_edit::editor::Need::PictureStats { media } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let key = vidcut_edit::editor::present_key(&media);
             let res = env.picture_stats(&media);
             Ok(NeedValue::PictureStats { media: key, res })
@@ -2711,7 +2739,7 @@ pub(crate) fn fetch_need(
             spec,
             legacy,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.auto_balance(&project, &spec, legacy);
             Ok(NeedValue::AutoBalance {
                 step,
@@ -2726,7 +2754,7 @@ pub(crate) fn fetch_need(
             spec,
             places,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.picked_colors(&project, &spec, &places);
             Ok(NeedValue::PickedColors {
                 step,
@@ -2736,12 +2764,12 @@ pub(crate) fn fetch_need(
             })
         }
         vidcut_edit::editor::Need::VoiceIsolation { download } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.voice_isolation(download);
             Ok(NeedValue::VoiceIsolation { download, res })
         }
         vidcut_edit::editor::Need::AiUpscaler { upscaler, download } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.ai_upscaler(upscaler, download);
             Ok(NeedValue::AiUpscaler {
                 upscaler,
@@ -2750,7 +2778,7 @@ pub(crate) fn fetch_need(
             })
         }
         vidcut_edit::editor::Need::Interpolator { retime, download } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.interpolator(retime, download);
             Ok(NeedValue::Interpolator {
                 retime,
@@ -2764,7 +2792,7 @@ pub(crate) fn fetch_need(
             look,
             download,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let key = vidcut_edit::editor::present_key(&media);
             let res = env.subjects(&media, subject, look, download);
             Ok(NeedValue::Subjects {
@@ -2780,7 +2808,7 @@ pub(crate) fn fetch_need(
             look,
             download,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let key = vidcut_edit::editor::present_key(&media);
             let res = env.salience(&media, look, download);
             Ok(NeedValue::Salience {
@@ -2798,7 +2826,7 @@ pub(crate) fn fetch_need(
             follow,
             download,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let key = vidcut_edit::editor::present_key(&media);
             let res = env.tracked(&project, &media, &spec, follow.clone(), download);
             Ok(NeedValue::Tracked {
@@ -2817,7 +2845,7 @@ pub(crate) fn fetch_need(
             spec,
             look,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let keys = media.iter().map(vidcut_edit::editor::present_key).collect();
             let res = env.shake(&project, &media, &spec, look);
             Ok(NeedValue::Shake {
@@ -2835,7 +2863,7 @@ pub(crate) fn fetch_need(
             spec,
             frame,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let keys = media.iter().map(vidcut_edit::editor::present_key).collect();
             let res = env.lens_distortion(&project, &media, &spec, frame);
             Ok(NeedValue::LensDistortion {
@@ -2853,7 +2881,7 @@ pub(crate) fn fetch_need(
             spec,
             look,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let keys = media.iter().map(vidcut_edit::editor::present_key).collect();
             let res = env.window_flow_spec(&project, &media, &spec, look.clone());
             Ok(NeedValue::WindowFlow {
@@ -2872,7 +2900,7 @@ pub(crate) fn fetch_need(
             subjects,
             download,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let res = env.subject_masks(&project, &spec, size, &subjects, download);
             Ok(NeedValue::SubjectMasks {
                 step,
@@ -2888,7 +2916,7 @@ pub(crate) fn fetch_need(
             project,
             need,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let mut written = Vec::new();
             let res = env
                 .subject_tracks(&project, &need, &mut |f, maps| {
@@ -2915,7 +2943,7 @@ pub(crate) fn fetch_need(
             dir,
             dry_run,
         } => {
-            let env = AvEnv::with_prefs(prefs.clone());
+            let env = AvEnv::with_prefs(prefs.clone(), caches.clone());
             let present = vidcut_edit::editor::present_key(&media);
             let color_space = media.color_space;
             let res = env.generate_proxy(&media, longest, codec.as_deref(), &dir, dry_run);
@@ -3195,7 +3223,7 @@ pub(crate) fn unpacked_handed(u: Unpacked) -> Handed {
 }
 
 pub(crate) fn unpack_otioz_tracked(
-    _env: &AvEnv,
+    env: &AvEnv,
     request: &vidcut_commands::Request,
 ) -> Result<Unpacked> {
     let mut inner = UnpackedInner::default();
@@ -3207,6 +3235,7 @@ pub(crate) fn unpack_otioz_tracked(
                 path,
                 unpack,
                 true,
+                &env.caches.bundles,
                 &mut inner.files,
                 &mut inner.dirs,
             )
@@ -3688,16 +3717,16 @@ fn start_timecode(
 fn speech_options<'a>(
     asked: &Asked,
     gpu: bool,
+    models: &'a Path,
     mix: vidcut_media::sound::Mix<'a>,
 ) -> Result<vidcut_ai::transcribe::Options<'a>> {
     crate::cache_store::ready();
-    static MODELS: LazyLock<PathBuf> = LazyLock::new(vidcut_storage::models::dir);
     let key = match asked.model.paid() && asked.model_file.is_none() {
         true => crate::services::key(asked.model)?,
         false => None,
     };
     Ok(vidcut_ai::transcribe::Options {
-        models: &MODELS,
+        models,
         gpu,
         key,
         mix,

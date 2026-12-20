@@ -40,7 +40,12 @@ impl Live {
         let open_path = self.project.install(opening);
         self.playback.render_open(&open_path);
         self.flush_render_actions();
-        let proxies = AvEnv::for_project(&open_path, self.settings.prefs_arc()).proxy_dir();
+        let proxies = AvEnv::for_project(
+            &open_path,
+            self.settings.prefs_arc(),
+            self.media_facts.caches(),
+        )
+        .proxy_dir();
         if let Some(p) = self.project.project() {
             for m in &p.media {
                 if let Some(proxy) = &m.proxy {

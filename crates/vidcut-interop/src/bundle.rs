@@ -387,7 +387,16 @@ type Seen = (u64, i128, u32);
 
 const CHECKED_KEPT: usize = 4096;
 
-static CHECKED: Mutex<Lru<PathBuf, Seen, CHECKED_KEPT>> = Mutex::new(Lru::new());
+#[derive(Debug, Default)]
+pub struct CheckedCache {
+    inner: Mutex<Lru<PathBuf, Seen, CHECKED_KEPT>>,
+}
+
+impl CheckedCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
 
 fn modified(meta: &std::fs::Metadata) -> i128 {
     meta.modified()
@@ -396,17 +405,19 @@ fn modified(meta: &std::fs::Metadata) -> i128 {
         .map_or(0, |d| d.as_nanos() as i128)
 }
 
-fn remember(path: &Path, crc: u32) {
+fn remember(checked: &CheckedCache, path: &Path, crc: u32) {
     if let Ok(meta) = std::fs::metadata(path) {
-        CHECKED
+        checked
+            .inner
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(path.to_path_buf(), (meta.len(), modified(&meta), crc));
     }
 }
 
-fn holds(path: &Path, meta: &std::fs::Metadata, crc: u32) -> bool {
-    let known = CHECKED
+fn holds(checked: &CheckedCache, path: &Path, meta: &std::fs::Metadata, crc: u32) -> bool {
+    let known = checked
+        .inner
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(path)
@@ -431,7 +442,7 @@ fn holds(path: &Path, meta: &std::fs::Metadata, crc: u32) -> bool {
     }
     let same = hasher.finalize() == crc;
     if same {
-        remember(path, crc);
+        remember(checked, path, crc);
     }
     same
 }
@@ -456,15 +467,21 @@ fn create_dirs_tracked(dir: &Path, created: &mut Vec<PathBuf>) -> std::io::Resul
     Ok(())
 }
 
-pub fn open(path: &Path, unpack: Option<&Path>, write: bool) -> Result<TimelineFile> {
+pub fn open(
+    path: &Path,
+    unpack: Option<&Path>,
+    write: bool,
+    checked: &CheckedCache,
+) -> Result<TimelineFile> {
     let (mut files, mut dirs) = (Vec::new(), Vec::new());
-    open_tracked(path, unpack, write, &mut files, &mut dirs)
+    open_tracked(path, unpack, write, checked, &mut files, &mut dirs)
 }
 
 pub fn open_tracked(
     path: &Path,
     unpack: Option<&Path>,
     write: bool,
+    checked: &CheckedCache,
     created_files: &mut Vec<PathBuf>,
     created_dirs: &mut Vec<PathBuf>,
 ) -> Result<TimelineFile> {
@@ -569,7 +586,7 @@ pub fn open_tracked(
         match std::fs::symlink_metadata(&target) {
             Ok(meta) => {
                 let same = meta.is_file() && meta.len() == *size;
-                if write && !(same && holds(&target, &meta, *crc)) {
+                if write && !(same && holds(checked, &target, &meta, *crc)) {
                     return Err(Error::conflict(format!(
                         "{} is in the way of the bundle's {}: move it away, or unpack \
                          the bundle elsewhere",
@@ -602,7 +619,7 @@ pub fn open_tracked(
                 drop(out);
                 part.keep(&target).map_err(io_error(&target))?;
                 created_files.push(target.clone());
-                remember(&target, *crc);
+                remember(checked, &target, *crc);
             }
         }
     }
@@ -708,7 +725,8 @@ mod tests {
 
     fn refuse(path: &Path) -> ErrorCode {
         let unpack = path.parent().unwrap().join("unpack");
-        let result = open(path, Some(&unpack), true);
+        let checked = super::CheckedCache::default();
+        let result = open(path, Some(&unpack), true, &checked);
         assert!(
             !unpack.join("media/a.bin").exists(),
             "wrote media from a bundle that should be refused"
@@ -775,7 +793,8 @@ mod tests {
         )
         .unwrap();
         let unpack = root.path().join("unpack");
-        let file = open(&out, Some(&unpack), true).unwrap();
+        let checked = super::CheckedCache::default();
+        let file = open(&out, Some(&unpack), true, &checked).unwrap();
         assert_eq!(file.text, "{\"ok\":true}");
         assert_eq!(
             std::fs::read(unpack.join("media/clip.mov")).unwrap(),
@@ -905,7 +924,8 @@ mod tests {
         std::fs::create_dir_all(&media_dir).unwrap();
         let outside = root.path().join("outside");
         std::os::unix::fs::symlink(&outside, media_dir.join("clip.mov")).unwrap();
-        let err = open(&out, Some(&unpack), true).unwrap_err();
+        let checked = super::CheckedCache::default();
+        let err = open(&out, Some(&unpack), true, &checked).unwrap_err();
         assert_eq!(err.code, ErrorCode::Conflict);
         assert!(!outside.exists());
     }

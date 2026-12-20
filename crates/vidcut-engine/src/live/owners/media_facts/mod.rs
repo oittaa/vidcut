@@ -47,10 +47,11 @@ pub(in crate::live) struct MediaFactsOwner {
     duck_kept: DuckKept,
     masks_making: bool,
     masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
+    caches: Arc<crate::caches::EngineCaches>,
 }
 
 impl MediaFactsOwner {
-    pub(in crate::live) fn new(tx: Sender<Msg>) -> Self {
+    pub(in crate::live) fn new(tx: Sender<Msg>, caches: Arc<crate::caches::EngineCaches>) -> Self {
         Self {
             thumbs: Arc::new(HashSet::new()),
             thumbs_wanted: HashMap::new(),
@@ -67,6 +68,7 @@ impl MediaFactsOwner {
             duck_kept: Default::default(),
             masks_making: false,
             masks_failed: Lru::new(),
+            caches,
         }
     }
 
@@ -87,7 +89,12 @@ impl MediaFactsOwner {
             duck_kept: Default::default(),
             masks_making: false,
             masks_failed: Lru::new(),
+            caches: Arc::default(),
         }
+    }
+
+    pub(in crate::live) fn caches(&self) -> Arc<crate::caches::EngineCaches> {
+        self.caches.clone()
     }
 
     pub(in crate::live) fn reset_for_project(&mut self) {

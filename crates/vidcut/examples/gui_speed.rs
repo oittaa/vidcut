@@ -208,6 +208,7 @@ fn make(project: &Path) -> Result<String> {
         socket: None,
         registers_dir: None,
         bridge_prefs: None,
+        caches: None,
     });
     call(&live, "media.add", json!({ "paths": files }))?;
     let mut p = live.snapshot().project().context("no project")?.clone();

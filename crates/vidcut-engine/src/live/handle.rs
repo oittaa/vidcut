@@ -180,7 +180,10 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         messages: owners::messages::MessagesOwner::new(),
         settings,
         jobs: owners::jobs::JobsOwner::new(),
-        media_facts: owners::media_facts::MediaFactsOwner::new(tx.clone()),
+        media_facts: owners::media_facts::MediaFactsOwner::new(
+            tx.clone(),
+            config.caches.unwrap_or_default(),
+        ),
         workspace: owners::workspace::WorkspaceOwner::new(),
         playback,
         project: project_owner,
