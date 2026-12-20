@@ -8,6 +8,7 @@ use vidcut_project::time::{RangeEnd, RangeSpec, TimeContext, TimeSpec};
 
 use crate::OneOrMany;
 use crate::area::{Area, bind_cue};
+use crate::types::JobKind;
 use crate::types::{
     CueRef, SubtitleTrackRef, SubtitlesAdd, SubtitlesExport, SubtitlesImport, SubtitlesRetime,
     SubtitlesSet, SubtitlesTimeWords, SubtitlesTranscribe,
@@ -175,15 +176,15 @@ impl Area for SubtitlesCommand {
         }
     }
 
-    fn need_job_meta(&self) -> (&'static str, &'static str) {
+    fn need_job_meta(&self) -> (&'static str, JobKind) {
         match self {
             Self::SubtitlesTimeWords(SubtitlesTimeWords { cues: Some(_), .. }) => {
-                ("Update Word Timings", "word_times")
+                ("Update Word Timings", JobKind::WordTimes)
             }
-            Self::SubtitlesTimeWords(_) => ("Synchronize Word Timings", "word_times"),
-            Self::SubtitlesRetime(_) => ("Re-time Subtitles to Speech", "retime"),
-            Self::SubtitlesTranscribe(_) => ("Create Subtitles from Audio", "subtitles"),
-            _ => ("Analyze", "measure"),
+            Self::SubtitlesTimeWords(_) => ("Synchronize Word Timings", JobKind::WordTimes),
+            Self::SubtitlesRetime(_) => ("Re-time Subtitles to Speech", JobKind::Retime),
+            Self::SubtitlesTranscribe(_) => ("Create Subtitles from Audio", JobKind::Subtitles),
+            _ => ("Analyze", JobKind::Measure),
         }
     }
 

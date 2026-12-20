@@ -41,11 +41,10 @@ pub(in crate::live) fn measuring_gallery_grab(
     }))
 }
 
-pub(in crate::live) fn measuring_mask_retrack(
+pub(in crate::live) fn mask_retrack_work(
     live: &Live,
     envelope: &Envelope,
-    pieces: Pieces,
-) -> Option<Measure> {
+) -> Option<(vidcut_project::Project, Vec<vidcut_edit::editor::TrackNeed>)> {
     let Request::Color(ColorCommand::GradeMaskRetrack { download }) = &envelope.request else {
         return None;
     };
@@ -55,16 +54,7 @@ pub(in crate::live) fn measuring_mask_retrack(
     if looks.is_empty() {
         return None;
     }
-    let project = p.clone();
-    Some(plain(move || {
-        pieces.record("analysis", || {
-            let env = AvEnv::new();
-            for need in &looks {
-                crate::env::mask_tracked(&project, &env, need)?;
-            }
-            Ok(())
-        })
-    }))
+    Some((p.clone(), looks))
 }
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {

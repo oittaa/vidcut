@@ -7,6 +7,7 @@ use vidcut_project::time::{RangeSpec, TimeSpec};
 
 use crate::OneOrMany;
 use crate::area::Area;
+use crate::types::JobKind;
 use crate::types::{
     AutomationClear, AutomationPaste, AutomationRemove, AutomationSet, AutomationTrim, BusSet,
     SendAdd, SendSet, SpeakersAssign, SpeakersMatch, StripRef, TrackOrBusRef, TrackOrVcaRef,
@@ -472,10 +473,10 @@ impl Area for SoundCommand {
         }
     }
 
-    fn need_job_meta(&self) -> (&'static str, &'static str) {
+    fn need_job_meta(&self) -> (&'static str, JobKind) {
         match self {
-            Self::SpeakersMatch(_) => ("Match Speakers", "voices"),
-            _ => ("Analyze", "measure"),
+            Self::SpeakersMatch(_) => ("Match Speakers", JobKind::Voices),
+            _ => ("Analyze", JobKind::Measure),
         }
     }
 

@@ -8,20 +8,93 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use vidcut_base::{Error, Result};
-use vidcut_bridge::{JobInfo, JobPlan, JobReport, JobState, ProgressReport, ReplyEvent};
-use vidcut_commands::{Envelope, Response};
+use vidcut_bridge::{
+    JobId, JobInfo, JobKind, JobPlan, JobReport, JobState, ProgressReport, ReplyEvent,
+};
+use vidcut_commands::{Envelope, ExportNote, Request, Response};
 use vidcut_media::control::RenderControl;
 use vidcut_project::Project;
-use vidcut_project::model::{RenderJobId, TimelineId};
+use vidcut_project::export::ExportParams;
+use vidcut_project::model::{ClipId, RenderJobId, TimelineId};
 
-use crate::live::{JOBS_KEPT, Job, job_answer};
+use crate::live::{InFlight, JOBS_KEPT, Job, Msg, job_answer};
+
+pub(in crate::live) enum JobWork {
+    Export {
+        project: Box<Project>,
+        project_path: PathBuf,
+        params: Box<ExportParams>,
+    },
+    MaskRetrack {
+        project: Box<Project>,
+        looks: Vec<vidcut_edit::editor::TrackNeed>,
+    },
+    Need(Box<vidcut_edit::editor::Need>),
+}
+
+pub(crate) enum JobOutcome {
+    Export {
+        result: Result<Response>,
+        rendered_clips: Vec<ClipId>,
+    },
+    MaskRetrack(Result<()>),
+    Need(Result<crate::env::NeedValue>),
+    Failed {
+        #[allow(dead_code)]
+        kind: JobKind,
+        error: Error,
+    },
+}
+
+pub(in crate::live) enum WaitingJob {
+    Export {
+        job: Box<Job>,
+        background: bool,
+    },
+    MaskRetrack {
+        job: Box<Job>,
+        envelope: Box<Envelope>,
+        project: Option<(PathBuf, u64)>,
+    },
+    Need(Box<InFlight>),
+}
+
+impl WaitingJob {
+    fn into_job(self) -> Option<Job> {
+        match self {
+            Self::Export { job, .. } | Self::MaskRetrack { job, .. } => Some(*job),
+            Self::Need(inflight) => inflight.job,
+        }
+    }
+}
+
+pub(in crate::live) struct StartJob {
+    pub(in crate::live) kind: JobKind,
+    pub(in crate::live) title: Option<String>,
+    pub(in crate::live) origin: &'static str,
+    pub(in crate::live) request: Request,
+    pub(in crate::live) render: Option<RenderJobId>,
+    pub(in crate::live) timeline: Option<TimelineId>,
+    pub(in crate::live) project_path: Option<PathBuf>,
+    pub(in crate::live) notes: Vec<ExportNote>,
+    pub(in crate::live) cancel: Arc<AtomicBool>,
+    pub(in crate::live) progress_tx: Option<Sender<ReplyEvent>>,
+    pub(in crate::live) track_hearing: bool,
+    pub(in crate::live) work: JobWork,
+    pub(in crate::live) waiting: Option<WaitingJob>,
+}
+
+pub(in crate::live) struct StartedJob {
+    pub(in crate::live) id: JobId,
+    pub(in crate::live) hearing_started: bool,
+}
 
 pub(in crate::live) struct JobsSnapshot {
     pub(in crate::live) jobs: Arc<Vec<JobInfo>>,
 }
 
 pub(in crate::live) struct EndedSummary {
-    pub(in crate::live) kind: &'static str,
+    pub(in crate::live) kind: JobKind,
     pub(in crate::live) title: String,
     pub(in crate::live) origin: &'static str,
     pub(in crate::live) render: Option<RenderJobId>,
@@ -31,7 +104,7 @@ pub(in crate::live) struct EndedSummary {
 }
 
 pub(in crate::live) struct EndedJob {
-    pub(in crate::live) next_turn: Option<String>,
+    pub(in crate::live) next_turn: Option<JobId>,
     pub(in crate::live) hearing_ended: bool,
     pub(in crate::live) summary: Option<EndedSummary>,
 }
@@ -103,14 +176,14 @@ impl JobControl {
 
 #[derive(Debug, Default)]
 struct Turns {
-    current: Option<String>,
-    waiting: Vec<(String, bool)>,
+    current: Option<JobId>,
+    waiting: Vec<(JobId, bool)>,
 }
 
 impl Turns {
-    fn ask(&mut self, id: &str, export: bool) -> bool {
+    fn ask(&mut self, id: JobId, export: bool) -> bool {
         if self.current.is_none() {
-            self.current = Some(id.to_string());
+            self.current = Some(id);
             return true;
         }
         let at = match export {
@@ -118,29 +191,29 @@ impl Turns {
             false => None,
         };
         let at = at.unwrap_or(self.waiting.len());
-        self.waiting.insert(at, (id.to_string(), export));
+        self.waiting.insert(at, (id, export));
         false
     }
 
-    fn ended(&mut self, id: &str) -> Option<String> {
-        self.waiting.retain(|(w, _)| w != id);
-        if self.current.as_deref() != Some(id) {
+    fn ended(&mut self, id: JobId) -> Option<JobId> {
+        self.waiting.retain(|(w, _)| *w != id);
+        if self.current != Some(id) {
             return None;
         }
         self.current = (!self.waiting.is_empty()).then(|| self.waiting.remove(0).0);
-        self.current.clone()
+        self.current
     }
 }
 
 pub(in crate::live) struct JobsOwner {
     jobs: Arc<Vec<JobInfo>>,
-    job_controls: HashMap<String, JobControl>,
+    job_controls: HashMap<JobId, JobControl>,
     turns: Turns,
-    gates: HashMap<String, Sender<()>>,
-    job_replies: HashMap<String, (Job, bool)>,
+    gates: HashMap<JobId, Sender<()>>,
+    waiting: HashMap<JobId, WaitingJob>,
     next_job: u64,
     hearing: usize,
-    after_tracks: Vec<(String, Envelope, Job)>,
+    after_tracks: Vec<(JobId, Envelope, Job)>,
 }
 
 impl JobsOwner {
@@ -150,15 +223,15 @@ impl JobsOwner {
             job_controls: HashMap::new(),
             turns: Turns::default(),
             gates: HashMap::new(),
-            job_replies: HashMap::new(),
+            waiting: HashMap::new(),
             next_job: 1,
             hearing: 0,
             after_tracks: Vec::new(),
         }
     }
 
-    pub(in crate::live) fn next_id(&mut self) -> String {
-        let id = format!("j{}", self.next_job);
+    fn next_id(&mut self) -> JobId {
+        let id = JobId::new(self.next_job);
         self.next_job += 1;
         id
     }
@@ -168,8 +241,73 @@ impl JobsOwner {
         self.hearing > 0
     }
 
-    pub(in crate::live) fn begin_hearing(&mut self) {
+    fn begin_hearing(&mut self) {
         self.hearing += 1;
+    }
+
+    pub(in crate::live) fn start(&mut self, spec: StartJob, tx: &Sender<Msg>) -> StartedJob {
+        let rules = spec.kind.rules();
+        let hearing_started = spec.track_hearing && spec.kind.hears();
+        if hearing_started {
+            self.begin_hearing();
+        }
+        let id = self.next_id();
+        let mut info = match spec.kind {
+            JobKind::Export => JobInfo::new(id, spec.origin, spec.request),
+            kind => JobInfo::task(
+                id,
+                kind,
+                spec.origin,
+                spec.request,
+                spec.title.unwrap_or_default(),
+            ),
+        };
+        info.render = spec.render;
+        info.timeline = spec.timeline;
+        info.project_path = spec.project_path.clone();
+        info.notes = spec.notes;
+        let title = info.title.clone();
+        let export_ctrl = matches!(spec.kind, JobKind::Export).then(|| {
+            ExportControl::new(
+                spec.cancel.clone(),
+                spec.project_path.unwrap_or_default(),
+                spec.timeline,
+            )
+        });
+        if rules.cancellable {
+            let control = match &export_ctrl {
+                Some(exp) => JobControl::with_export(spec.cancel.clone(), exp.clone()),
+                None => JobControl::simple(spec.cancel.clone()),
+            };
+            self.job_controls.insert(id, control);
+        }
+        if rules.listed {
+            self.push_info(info);
+        }
+        let gate = if rules.takes_turn {
+            self.take_turn(id, rules.export_priority, &title, spec.progress_tx.as_ref())
+        } else {
+            let (go, gate) = channel();
+            let _ = go.send(());
+            gate
+        };
+        if let Some(waiting) = spec.waiting {
+            self.waiting.insert(id, waiting);
+        }
+        spawn::start_work(
+            id,
+            spec.kind,
+            spec.work,
+            spec.cancel,
+            export_ctrl,
+            spec.progress_tx,
+            gate,
+            tx.clone(),
+        );
+        StartedJob {
+            id,
+            hearing_started,
+        }
     }
 
     pub(in crate::live) fn has_active(&self) -> bool {
@@ -183,14 +321,14 @@ impl JobsOwner {
         self.gates.clear();
     }
 
-    pub(in crate::live) fn remove_control(&mut self, id: &str) {
-        self.job_controls.remove(id);
+    pub(in crate::live) fn remove_control(&mut self, id: JobId) {
+        self.job_controls.remove(&id);
     }
 
     pub(in crate::live) fn drain_shutdown(&mut self) -> Vec<Job> {
-        let mut out: Vec<Job> = std::mem::take(&mut self.job_replies)
+        let mut out: Vec<Job> = std::mem::take(&mut self.waiting)
             .into_values()
-            .map(|(job, _)| job)
+            .filter_map(WaitingJob::into_job)
             .collect();
         out.extend(
             std::mem::take(&mut self.after_tracks)
@@ -200,21 +338,7 @@ impl JobsOwner {
         out
     }
 
-    pub(in crate::live) fn add_simple(&mut self, info: JobInfo, cancel: Arc<AtomicBool>) {
-        self.add(info, JobControl::simple(cancel));
-    }
-
-    pub(in crate::live) fn add_export(
-        &mut self,
-        info: JobInfo,
-        cancel: Arc<AtomicBool>,
-        export: ExportControl,
-    ) {
-        self.add(info, JobControl::with_export(cancel, export));
-    }
-
-    fn add(&mut self, info: JobInfo, control: JobControl) {
-        self.job_controls.insert(info.id.clone(), control);
+    fn push_info(&mut self, info: JobInfo) {
         let jobs = Arc::make_mut(&mut self.jobs);
         jobs.push(info);
         let finished = jobs.iter().filter(|j| !j.unfinished()).count();
@@ -228,9 +352,9 @@ impl JobsOwner {
         }
     }
 
-    pub(in crate::live) fn take_turn(
+    fn take_turn(
         &mut self,
-        id: &str,
+        id: JobId,
         export: bool,
         title: &str,
         progress: Option<&Sender<ReplyEvent>>,
@@ -240,7 +364,7 @@ impl JobsOwner {
             let _ = go.send(());
             return gate;
         }
-        self.gates.insert(id.to_string(), go);
+        self.gates.insert(id, go);
         if let Some(j) = Arc::make_mut(&mut self.jobs)
             .iter_mut()
             .find(|j| j.id == id)
@@ -249,7 +373,7 @@ impl JobsOwner {
         }
         if let Some(p) = progress {
             let _ = p.send(ReplyEvent::Progress(ProgressReport {
-                job: Some(id.to_string()),
+                job: Some(id),
                 title: Some(title.to_string()),
                 queued: Some(true),
                 output: None,
@@ -267,8 +391,8 @@ impl JobsOwner {
         gate
     }
 
-    pub(in crate::live) fn start_turn(&mut self, id: &str) {
-        if let Some(go) = self.gates.remove(id) {
+    pub(in crate::live) fn start_turn(&mut self, id: JobId) {
+        if let Some(go) = self.gates.remove(&id) {
             let _ = go.send(());
         }
         if let Some(j) = Arc::make_mut(&mut self.jobs)
@@ -279,35 +403,42 @@ impl JobsOwner {
         }
     }
 
-    pub(in crate::live) fn insert_reply(&mut self, id: String, job: Job, background: bool) {
-        self.job_replies.insert(id, (job, background));
+    pub(in crate::live) fn take_waiting(&mut self, id: JobId) -> Option<WaitingJob> {
+        self.waiting.remove(&id)
     }
 
-    pub(in crate::live) fn take_reply(&mut self, id: &str) -> Option<Job> {
-        self.job_replies.remove(id).map(|(job, _)| job)
+    pub(in crate::live) fn take_waiting_job(&mut self, id: JobId) -> Option<Job> {
+        self.waiting.remove(&id).and_then(WaitingJob::into_job)
     }
 
-    pub(in crate::live) fn take_background_reply(&mut self, id: &str) -> Option<Job> {
-        if self.job_replies.get(id).is_some_and(|(_, bg)| *bg) {
-            return self.job_replies.remove(id).map(|(job, _)| job);
+    pub(in crate::live) fn take_background_reply(&mut self, id: JobId) -> Option<Job> {
+        let is_bg = matches!(
+            self.waiting.get(&id),
+            Some(WaitingJob::Export {
+                background: true,
+                ..
+            })
+        );
+        if is_bg {
+            return self.waiting.remove(&id).and_then(WaitingJob::into_job);
         }
         None
     }
 
-    pub(in crate::live) fn push_after_tracks(&mut self, id: String, then: Envelope, job: Job) {
+    pub(in crate::live) fn push_after_tracks(&mut self, id: JobId, then: Envelope, job: Job) {
         self.after_tracks.push((id, then, job));
     }
 
     pub(in crate::live) fn take_after_tracks(
         &mut self,
-        id: Option<&str>,
-    ) -> Option<(String, Envelope, Job)> {
+        id: Option<JobId>,
+    ) -> Option<(JobId, Envelope, Job)> {
         let id = id?;
         let pos = self.after_tracks.iter().position(|a| a.0 == id)?;
         Some(self.after_tracks.remove(pos))
     }
 
-    pub(in crate::live) fn mark_planned(&mut self, id: &str, plan: JobPlan) -> bool {
+    pub(in crate::live) fn mark_planned(&mut self, id: JobId, plan: JobPlan) -> bool {
         if let Some(j) = Arc::make_mut(&mut self.jobs)
             .iter_mut()
             .find(|j| j.id == id)
@@ -320,7 +451,7 @@ impl JobsOwner {
 
     pub(in crate::live) fn record_progress(
         &mut self,
-        id: &str,
+        id: JobId,
         output: usize,
         progress: vidcut_project::export::notes::Progress,
     ) {
@@ -334,7 +465,7 @@ impl JobsOwner {
 
     pub(in crate::live) fn record_note(
         &mut self,
-        id: &str,
+        id: JobId,
         note: vidcut_project::export::notes::Note,
     ) -> bool {
         if let Some(j) = Arc::make_mut(&mut self.jobs)
@@ -347,18 +478,25 @@ impl JobsOwner {
         false
     }
 
-    pub(in crate::live) fn cancel(&mut self, id: &str) -> Result<JobReport> {
-        if let Some(c) = self.job_controls.get(id) {
+    pub(in crate::live) fn is_listed(&self, id: JobId) -> bool {
+        self.jobs.iter().any(|j| j.id == id)
+    }
+
+    pub(in crate::live) fn cancel(&mut self, id: JobId) -> Result<JobReport> {
+        if !self.is_listed(id) {
+            return Err(Error::not_found(format!("no job {id}")));
+        }
+        if let Some(c) = self.job_controls.get(&id) {
             c.cancel();
         }
-        if self.gates.remove(id).is_some() {
+        if self.gates.remove(&id).is_some() {
             self.turns.ended(id);
         }
         self.report(id)
     }
 
-    pub(in crate::live) fn pause(&mut self, id: &str) -> Result<JobReport> {
-        let Some(ctrl) = self.job_controls.get(id) else {
+    pub(in crate::live) fn pause(&mut self, id: JobId) -> Result<JobReport> {
+        let Some(ctrl) = self.job_controls.get(&id) else {
             return Err(Error::not_found(format!("no running job {id}")));
         };
         let Some(exp) = &ctrl.export else {
@@ -378,8 +516,8 @@ impl JobsOwner {
         Ok(j.report())
     }
 
-    pub(in crate::live) fn resume(&mut self, id: &str) -> Result<JobReport> {
-        let Some(ctrl) = self.job_controls.get(id) else {
+    pub(in crate::live) fn resume(&mut self, id: JobId) -> Result<JobReport> {
+        let Some(ctrl) = self.job_controls.get(&id) else {
             return Err(Error::not_found(format!("no running job {id}")));
         };
         let Some(exp) = &ctrl.export else {
@@ -399,8 +537,8 @@ impl JobsOwner {
         Ok(j.report())
     }
 
-    pub(in crate::live) fn rewind_target(&self, id: &str) -> Result<RewindTarget> {
-        let Some(ctrl) = self.job_controls.get(id) else {
+    pub(in crate::live) fn rewind_target(&self, id: JobId) -> Result<RewindTarget> {
+        let Some(ctrl) = self.job_controls.get(&id) else {
             return Err(Error::not_found(format!("no running job {id}")));
         };
         let Some(exp) = &ctrl.export else {
@@ -414,12 +552,12 @@ impl JobsOwner {
 
     pub(in crate::live) fn apply_rewind(
         &mut self,
-        id: &str,
+        id: JobId,
         open_path: &Path,
         snapshot: Project,
         resolved: i64,
     ) -> Result<JobReport> {
-        let Some(ctrl) = self.job_controls.get(id) else {
+        let Some(ctrl) = self.job_controls.get(&id) else {
             return Err(Error::not_found(format!("no running job {id}")));
         };
         let Some(exp) = ctrl.export.clone() else {
@@ -451,19 +589,12 @@ impl JobsOwner {
         Ok(j.report())
     }
 
-    pub(in crate::live) fn end_job(
-        &mut self,
-        id: &str,
-        result: &Result<Response>,
-        hears: &[&str],
-    ) -> EndedJob {
-        self.job_controls.remove(id);
-        self.gates.remove(id);
+    pub(in crate::live) fn end_job(&mut self, id: JobId, result: &Result<Response>) -> EndedJob {
+        self.job_controls.remove(&id);
+        self.gates.remove(&id);
         let next_turn = self.turns.ended(id);
         let hearing_ended = self.jobs.iter().any(|j| {
-            j.id == id
-                && hears.contains(&j.kind)
-                && matches!(j.state, JobState::Queued | JobState::Running)
+            j.id == id && j.kind.hears() && matches!(j.state, JobState::Queued | JobState::Running)
         });
         if hearing_ended {
             self.hearing = self.hearing.saturating_sub(1);
@@ -495,7 +626,7 @@ impl JobsOwner {
         self.jobs.iter().map(JobInfo::report).collect()
     }
 
-    pub(in crate::live) fn report(&self, id: &str) -> Result<JobReport> {
+    pub(in crate::live) fn report(&self, id: JobId) -> Result<JobReport> {
         self.jobs
             .iter()
             .find(|j| j.id == id)
@@ -503,7 +634,7 @@ impl JobsOwner {
             .ok_or_else(|| Error::not_found(format!("no job {id}")))
     }
 
-    pub(in crate::live) fn finished_answer(&self, id: &str) -> Option<Result<Response>> {
+    pub(in crate::live) fn finished_answer(&self, id: JobId) -> Option<Result<Response>> {
         self.jobs
             .iter()
             .find(|j| j.id == id)
@@ -535,7 +666,7 @@ impl JobsOwner {
         for j in self
             .jobs
             .iter()
-            .filter(|j| j.kind == "proxy" && j.unfinished())
+            .filter(|j| j.kind == JobKind::Proxy && j.unfinished())
         {
             match j.params.proxy_generate_media() {
                 Some(Some(list)) => {
@@ -565,26 +696,29 @@ mod tests {
     #[test]
     fn a_second_export_waits_for_the_first() {
         let mut t = Turns::default();
-        assert_eq!((t.ask("j1", true), t.ask("j2", true)), (true, false));
-        assert_eq!(t.ended("j1").as_deref(), Some("j2"));
+        let (j1, j2) = (JobId::new(1), JobId::new(2));
+        assert_eq!((t.ask(j1, true), t.ask(j2, true)), (true, false));
+        assert_eq!(t.ended(j1), Some(j2));
     }
 
     #[test]
     fn an_export_goes_before_a_waiting_proxy() {
         let mut t = Turns::default();
-        t.ask("j1", false);
-        t.ask("j2", false);
-        t.ask("j3", true);
-        assert_eq!(t.ended("j1").as_deref(), Some("j3"));
+        let (j1, j2, j3) = (JobId::new(1), JobId::new(2), JobId::new(3));
+        t.ask(j1, false);
+        t.ask(j2, false);
+        t.ask(j3, true);
+        assert_eq!(t.ended(j1), Some(j3));
     }
 
     #[test]
     fn a_job_cancelled_while_waiting_never_gets_a_turn() {
         let mut t = Turns::default();
-        t.ask("j1", true);
-        t.ask("j2", true);
-        t.ask("j3", true);
-        t.ended("j2");
-        assert_eq!(t.ended("j1").as_deref(), Some("j3"));
+        let (j1, j2, j3) = (JobId::new(1), JobId::new(2), JobId::new(3));
+        t.ask(j1, true);
+        t.ask(j2, true);
+        t.ask(j3, true);
+        t.ended(j2);
+        assert_eq!(t.ended(j1), Some(j3));
     }
 }

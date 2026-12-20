@@ -283,7 +283,7 @@ pub(super) enum Until {
         wrap: fn(Box<vidcut_commands::PlayerStateAnswer>) -> vidcut_commands::WindowAnswer,
     },
     Job {
-        id: String,
+        id: JobId,
     },
     Settled {
         out: PathBuf,

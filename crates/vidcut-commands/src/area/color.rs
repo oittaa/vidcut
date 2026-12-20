@@ -10,6 +10,8 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::{Rational, TimeSpec};
 
+use crate::types::JobKind;
+
 use crate::OneOrMany;
 use crate::area::{Area, push_clip_ref, push_clip_refs, push_follow};
 use crate::types::{
@@ -1324,12 +1326,12 @@ impl Area for ColorCommand {
         matches!(self, Self::GradeMaskTrack { .. })
     }
 
-    fn need_job_meta(&self) -> (&'static str, &'static str) {
+    fn need_job_meta(&self) -> (&'static str, JobKind) {
         match self {
-            Self::GradeMaskTrack { .. } => ("Track Mask", "mask_track"),
-            Self::GradeMaskRetrack { .. } => ("Track Masks", "mask_retrack"),
-            Self::GradeWindowTrackRun { .. } => ("Track Window", "window_track"),
-            _ => ("Analyze", "measure"),
+            Self::GradeMaskTrack { .. } => ("Track Mask", JobKind::MaskTrack),
+            Self::GradeMaskRetrack { .. } => ("Track Masks", JobKind::MaskRetrack),
+            Self::GradeWindowTrackRun { .. } => ("Track Window", JobKind::WindowTrack),
+            _ => ("Analyze", JobKind::Measure),
         }
     }
 }

@@ -4,8 +4,8 @@ use vidcut_project::model::SheetId;
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular::PENCIL_SIMPLE;
 use vidcut_commands::{
-    ExportCommand, OneOrMany, PresetsSave, ProjectCommand, ProjectOpen, Request, TimelineCommand,
-    TimelineRef, TimelineSet, ViewerMode, ViewerSet, WindowCommand,
+    ExportCommand, JobId, OneOrMany, PresetsSave, ProjectCommand, ProjectOpen, Request,
+    TimelineCommand, TimelineRef, TimelineSet, ViewerMode, ViewerSet, WindowCommand,
 };
 use vidcut_project::model::{
     ClipFilter, RenderJob, RenderJobId, RenderRange, RenderStatus, SubtitleTrackRef, TimelineId,
@@ -1068,7 +1068,7 @@ impl Workspace {
             None
         };
         let mut pause_resume: Option<ExportCommand> = None;
-        let mut rewind_id: Option<String> = None;
+        let mut rewind_id: Option<JobId> = None;
         egui::Panel::bottom("render-queue-footer")
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
@@ -1103,14 +1103,13 @@ impl Workspace {
                                     crate::bridge::JobState::Running
                                         if ui.button("Pause").clicked() =>
                                     {
-                                        pause_resume =
-                                            Some(ExportCommand::JobsPause { job: j.id.clone() });
+                                        pause_resume = Some(ExportCommand::JobsPause { job: j.id });
                                     }
                                     crate::bridge::JobState::Paused
                                         if ui.button("Resume").clicked() =>
                                     {
                                         pause_resume =
-                                            Some(ExportCommand::JobsResume { job: j.id.clone() });
+                                            Some(ExportCommand::JobsResume { job: j.id });
                                     }
                                     _ => {}
                                 }
@@ -1121,7 +1120,7 @@ impl Workspace {
                                     )
                                     .clicked()
                                 {
-                                    rewind_id = Some(j.id.clone());
+                                    rewind_id = Some(j.id);
                                 }
                             }
                             stop = ui.button("Stop").clicked();
@@ -1160,9 +1159,7 @@ impl Workspace {
         if stop {
             for j in self.snap.jobs.iter().filter(|j| self.own_render_job(j)) {
                 if j.unfinished() {
-                    self.send_request(Request::Export(ExportCommand::JobsCancel {
-                        job: j.id.clone(),
-                    }));
+                    self.send_request(Request::Export(ExportCommand::JobsCancel { job: j.id }));
                 }
             }
         }
@@ -1683,7 +1680,7 @@ impl Workspace {
                                 vidcut_commands::ExportAnswer::RenderStart(
                                     vidcut_commands::RenderStartAnswer::Started { started, .. },
                                 ),
-                            ) => started.iter().map(|s| s.id.clone()).collect(),
+                            ) => started.iter().map(|s| s.id).collect(),
                             _ => Vec::new(),
                         },
                     })
@@ -1717,7 +1714,7 @@ pub(super) enum QueueStep {
     },
     Starting(Ask),
     Rendering {
-        started: Vec<String>,
+        started: Vec<JobId>,
     },
     Error(String),
 }

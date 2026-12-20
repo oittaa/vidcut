@@ -3,7 +3,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use vidcut_base::Error;
 use vidcut_commands::{ExportCommand, Request, Response};
-pub use vidcut_commands::{JobDetails, JobOutput, JobReport, JobState, ProgressReport};
+pub use vidcut_commands::{
+    JobDetails, JobId, JobKind, JobOutput, JobReport, JobState, ProgressReport,
+};
 use vidcut_project::export::Copied;
 use vidcut_project::export::notes::{Progress, Stage};
 use vidcut_project::model::{RenderJobId, TimelineId};
@@ -17,8 +19,8 @@ pub struct JobPlan {
 
 #[derive(Debug, Clone)]
 pub struct JobInfo {
-    pub id: String,
-    pub kind: &'static str,
+    pub id: JobId,
+    pub kind: JobKind,
     pub title: String,
     pub origin: &'static str,
     pub params: Box<Request>,
@@ -82,7 +84,7 @@ fn now() -> f64 {
 }
 
 impl JobInfo {
-    pub fn new(id: String, origin: &'static str, params: Request) -> Self {
+    pub fn new(id: JobId, origin: &'static str, params: Request) -> Self {
         let (output, per_clip) = match &params {
             Request::Export(ExportCommand::ExportStart(p)) => {
                 (p.output.to_string_lossy().into_owned(), p.per_clip)
@@ -100,7 +102,7 @@ impl JobInfo {
         };
         Self {
             id,
-            kind: "export",
+            kind: JobKind::Export,
             title,
             origin,
             params: Box::new(params),
@@ -135,8 +137,8 @@ impl JobInfo {
     }
 
     pub fn task(
-        id: String,
-        kind: &'static str,
+        id: JobId,
+        kind: JobKind,
         origin: &'static str,
         params: Request,
         title: String,
@@ -288,8 +290,8 @@ impl JobInfo {
 
     pub fn report(&self) -> JobReport {
         JobReport {
-            id: self.id.clone(),
-            kind: self.kind.to_string(),
+            id: self.id,
+            kind: self.kind,
             title: self.title.clone(),
             origin: self.origin.to_string(),
             params: self.params.params_json(),
@@ -400,7 +402,7 @@ mod tests {
 
     #[test]
     fn a_download_fills_its_share() {
-        let mut j = JobInfo::new("j".into(), "gui", dummy_request());
+        let mut j = JobInfo::new(JobId::new(1), "gui", dummy_request());
         j.progressed(
             0,
             Progress::stage(
@@ -415,7 +417,7 @@ mod tests {
 
     #[test]
     fn a_speaker_pass_with_no_count_has_no_share() {
-        let mut j = JobInfo::new("j".into(), "gui", dummy_request());
+        let mut j = JobInfo::new(JobId::new(1), "gui", dummy_request());
         j.progressed(
             0,
             Progress::stage(
@@ -430,7 +432,7 @@ mod tests {
 
     #[test]
     fn waiting_for_a_reply_has_no_share() {
-        let mut j = JobInfo::new("j".into(), "gui", dummy_request());
+        let mut j = JobInfo::new(JobId::new(1), "gui", dummy_request());
         j.progressed(
             0,
             Progress::stage(Stage::Waiting, 80, 80, std::time::Duration::from_secs(5)),
@@ -440,7 +442,7 @@ mod tests {
 
     #[test]
     fn paused_job_stays_unfinished_and_excludes_pause_from_elapsed() {
-        let mut j = JobInfo::new("j".into(), "gui", dummy_request());
+        let mut j = JobInfo::new(JobId::new(1), "gui", dummy_request());
         let t0 = j.clock;
         assert!(j.unfinished());
         j.pause();

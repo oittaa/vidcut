@@ -1,6 +1,6 @@
 use crate::bridge::Model;
 use eframe::egui::{self, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
-use vidcut_commands::{ClipRef, OneOrMany, PictureCommand, PictureReframe, Request};
+use vidcut_commands::{ClipRef, JobKind, OneOrMany, PictureCommand, PictureReframe, Request};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, FindModel, Project, Subject};
 use vidcut_project::motion::Reframed;
@@ -194,7 +194,7 @@ impl Workspace {
         if clips.is_empty() {
             return;
         }
-        let running = (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == "reframe");
+        let running = (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == JobKind::Reframe);
         let mut r = self.viewer.reframing;
         let (mut go, mut aim) = (false, false);
         switched_group(

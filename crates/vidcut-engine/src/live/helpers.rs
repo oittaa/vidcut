@@ -91,20 +91,22 @@ pub(in crate::live) fn need_part(need: &vidcut_edit::editor::Need) -> &'static s
     }
 }
 
-pub(super) fn need_job(
+pub(in crate::live) fn need_job(
     request: &Request,
     project: Option<&Project>,
     sheet_id: &SheetId,
     playhead: Option<i64>,
-) -> (String, &'static str) {
+) -> (String, JobKind) {
     let (target, title, kind) = request.need_job_meta();
     let title = match kind {
-        "find" => {
+        JobKind::Find => {
             let found = project
                 .and_then(|p| vidcut_edit::editor::find_subject(p, sheet_id, target, playhead));
             format!("Find {}", found.unwrap_or_default().many())
         }
-        "proxy" => proxies_title(project.unwrap_or(&Project::new(Default::default())), target),
+        JobKind::Proxy => {
+            proxies_title(project.unwrap_or(&Project::new(Default::default())), target)
+        }
         _ => title.into(),
     };
     (title, kind)
@@ -234,13 +236,10 @@ pub(super) fn selection_answer(
     )
 }
 
-pub(super) fn job_notes(tx: &Sender<Msg>, id: &str) -> vidcut_media::progress::Noting {
-    let (tx, id) = (tx.clone(), id.to_string());
+pub(super) fn job_notes(tx: &Sender<Msg>, id: JobId) -> vidcut_media::progress::Noting {
+    let tx = tx.clone();
     vidcut_media::progress::Noting::set(Arc::new(move |note| {
-        let _ = tx.send(Msg::JobNote {
-            id: id.clone(),
-            note,
-        });
+        let _ = tx.send(Msg::JobNote { id, note });
     }))
 }
 

@@ -10,6 +10,7 @@ use vidcut_settings::preferences::IndexColumn;
 
 use crate::OneOrMany;
 use crate::area::{Area, AutoProxyScope, push_clip_refs};
+use crate::types::JobKind;
 use crate::types::{
     AnyTrackRef, ClipRef, MarkersAdd, MarkersExport, MarkersSet, MulticamClip, MulticamCreate,
     MulticamSmartSwitch, SelectionSet, TimelineBoring, TimelineImport, TimelineIndex, TimelineNew,
@@ -631,12 +632,14 @@ impl Area for TimelineCommand {
         matches!(self, Self::TimelineOpen { .. })
     }
 
-    fn need_job_meta(&self) -> (&'static str, &'static str) {
+    fn need_job_meta(&self) -> (&'static str, JobKind) {
         match self {
-            Self::MulticamSmartSwitch(_) => ("Multicam SmartSwitch", "smart_switch"),
-            Self::MulticamCreate { .. } | Self::MulticamClip { .. } => ("Sync by Sound", "sync"),
-            Self::MulticamLayout { .. } => ("Sync by Sound", "measure"),
-            _ => ("Analyze", "measure"),
+            Self::MulticamSmartSwitch(_) => ("Multicam SmartSwitch", JobKind::SmartSwitch),
+            Self::MulticamCreate { .. } | Self::MulticamClip { .. } => {
+                ("Sync by Sound", JobKind::Sync)
+            }
+            Self::MulticamLayout { .. } => ("Sync by Sound", JobKind::Measure),
+            _ => ("Analyze", JobKind::Measure),
         }
     }
 

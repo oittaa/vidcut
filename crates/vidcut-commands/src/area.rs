@@ -20,7 +20,7 @@ use vidcut_project::model::{ClipId, MediaId, RenderJobId};
 use vidcut_project::time::TimeContext;
 
 use crate::OneOrMany;
-use crate::types::RegisterScope;
+use crate::types::{JobKind, RegisterScope};
 
 pub use color::ColorCommand;
 pub use edit::EditCommand;
@@ -39,8 +39,6 @@ pub enum AutoProxyScope {
     AddedMedia,
     AllMedia,
 }
-
-pub const HEARS_KINDS: [&str; 5] = ["subtitles", "words", "transcript", "word_times", "retime"];
 
 pub(crate) trait Area {
     fn method(&self) -> &'static str;
@@ -95,8 +93,8 @@ pub(crate) trait Area {
         false
     }
 
-    fn need_job_meta(&self) -> (&'static str, &'static str) {
-        ("Analyze", "measure")
+    fn need_job_meta(&self) -> (&'static str, JobKind) {
+        ("Analyze", JobKind::Measure)
     }
 
     fn proxy_generate_media(&self) -> Option<Option<&OneOrMany<MediaId>>> {

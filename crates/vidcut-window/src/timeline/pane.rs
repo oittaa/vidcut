@@ -7,7 +7,7 @@ use eframe::egui;
 use eframe::egui::{Color32, FontId, Pos2, Rect, RichText, Sense, pos2, vec2};
 use std::collections::HashSet;
 use std::sync::Arc;
-use vidcut_commands::{ClipView, EditCommand, EditTool, Page, Request};
+use vidcut_commands::{ClipView, EditCommand, EditTool, JobKind, Page, Request};
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{ClipId, CueId, Project, TrackKind, TrackView};
 use vidcut_project::render_cache::Part;
@@ -668,7 +668,7 @@ impl Workspace {
             let open_path = self.snap.project.as_ref().map(|p| p.path.as_path());
             if drawn.compound_path.is_empty()
                 && let Some(job) = self.snap.jobs.iter().rev().find(|j| {
-                    j.kind == "export"
+                    j.kind == JobKind::Export
                         && j.for_project(open_path)
                         && j.timeline.is_some()
                         && j.timeline == drawn.open_id()

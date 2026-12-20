@@ -1,6 +1,7 @@
 use eframe::egui::{self, Align, Layout};
 use vidcut_commands::{
-    ClipRef, OneOrMany, PictureChange, PictureCommand, PictureStabilize, Request, StabilizationSet,
+    ClipRef, JobKind, OneOrMany, PictureChange, PictureCommand, PictureStabilize, Request,
+    StabilizationSet,
 };
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{
@@ -159,7 +160,8 @@ impl Workspace {
         let Some(first) = clips.first().map(|&id| of(p, sheet_id, id)) else {
             return;
         };
-        let running = (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == "stabilize");
+        let running =
+            (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == JobKind::Stabilize);
         let ready = clips.iter().all(|&id| of(p, sheet_id, id).ready());
         let set = clips.iter().any(|&id| !of(p, sheet_id, id).is_usual());
         let drag = &mut self.inspector.steady;

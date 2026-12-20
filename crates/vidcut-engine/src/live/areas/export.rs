@@ -15,9 +15,10 @@ use super::PreCheck;
 use crate::env::AvEnv;
 use crate::live::handle::{MASKS_FIRST, Until, WAIT_LIMIT};
 use crate::live::helpers::bind_playhead;
-use crate::live::owners;
-use crate::live::{Job, JobInfo, Live, Pieces, Step, TIMELINE};
+use crate::live::owners::jobs::{JobWork, StartJob, WaitingJob};
+use crate::live::{Job, Live, Pieces, Step, TIMELINE};
 use crate::session::Hooks;
+use vidcut_bridge::JobKind;
 
 pub(crate) fn render_list_request(all_projects: bool) -> Request {
     Request::Export(ExportCommand::RenderList { all_projects })
@@ -196,9 +197,7 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
         dry_run: false,
         client: then.client.clone(),
     };
-    let first_pieces = Pieces::default();
-    let Some(measure) = super::color::measuring_mask_retrack(live, &envelope, first_pieces.clone())
-    else {
+    let Some((project, looks)) = super::color::mask_retrack_work(live, &envelope) else {
         return start_after(live, then, job);
     };
     let p = live.project.project();
@@ -217,11 +216,45 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
         dry_run: false,
         said: Some(said),
         notes: Vec::new(),
-        pieces: first_pieces,
+        pieces: Pieces::default(),
     };
-    let title = MASKS_FIRST.into();
-    let id = live.start_encode(first, measure, envelope, title, "mask_retrack");
-    live.jobs.push_after_tracks(id, then, job);
+    let cancel = first.cancel_flag();
+    let progress_tx = first.progress_tx();
+    let origin = first.origin.name();
+    let request = first.request.clone();
+    let open_tag = live.open_tag();
+    let started = live.jobs.start(
+        StartJob {
+            kind: JobKind::MaskRetrack,
+            title: Some(MASKS_FIRST.into()),
+            origin,
+            request,
+            render: None,
+            timeline: None,
+            project_path: None,
+            notes: Vec::new(),
+            cancel,
+            progress_tx,
+            track_hearing: !live.headless,
+            work: JobWork::MaskRetrack {
+                project: Box::new(project),
+                looks,
+            },
+            waiting: Some(WaitingJob::MaskRetrack {
+                job: Box::new(first),
+                envelope: Box::new(envelope),
+                project: open_tag,
+            }),
+        },
+        &live.tx,
+    );
+    if started.hearing_started {
+        live.follow_budget();
+    }
+    if !live.headless {
+        live.dirty = true;
+    }
+    live.jobs.push_after_tracks(started.id, then, job);
 }
 
 pub(in crate::live) fn start_after(live: &mut Live, then: Envelope, job: Job) {
@@ -256,7 +289,6 @@ fn start_export(live: &mut Live, envelope: Envelope, job: Job) {
     };
     let background = params.background || job.reply.is_none();
     params.background = false;
-    let id = live.jobs.next_id();
     let cancel = match (&job.reply, background) {
         (Some(r), false) => r.cancel.clone(),
         _ => Arc::new(AtomicBool::new(false)),
@@ -266,50 +298,62 @@ fn start_export(live: &mut Live, envelope: Envelope, job: Job) {
         .as_ref()
         .filter(|_| !background)
         .map(|r| r.tx.clone());
-    let mut info = JobInfo::new(id.clone(), job.origin.name(), job.request.clone());
     let timeline = project
         .compound_path
         .is_empty()
         .then(|| project.open_id())
         .flatten();
-    info.timeline = timeline;
-    info.project_path = Some(project_path.clone());
-    info.notes = job.notes.clone();
-    let title = info.title.clone();
-    let export_ctrl =
-        owners::jobs::ExportControl::new(cancel.clone(), project_path.clone(), timeline);
-    live.jobs
-        .add_export(info, cancel.clone(), export_ctrl.clone());
+    let origin = job.origin.name();
+    let request = job.request.clone();
+    let notes = job.notes.clone();
+    let (waiting, immediate) = if job.reply.is_some() {
+        (
+            Some(WaitingJob::Export {
+                job: Box::new(job),
+                background,
+            }),
+            None,
+        )
+    } else {
+        (None, Some(job))
+    };
+    let started = live.jobs.start(
+        StartJob {
+            kind: JobKind::Export,
+            title: None,
+            origin,
+            request,
+            render: None,
+            timeline,
+            project_path: Some(project_path.clone()),
+            notes,
+            cancel,
+            progress_tx,
+            track_hearing: !live.headless,
+            work: JobWork::Export {
+                project: Box::new(project),
+                project_path,
+                params: Box::new(params),
+            },
+            waiting,
+        },
+        &live.tx,
+    );
     if !live.headless {
         live.dirty = true;
     }
-    let gate = live.take_turn(&id, true, &title, progress_tx.as_ref());
-    let pieces = job.pieces.clone();
-    if job.reply.is_some() {
-        live.jobs.insert_reply(id.clone(), job, background);
-    } else {
+    if let Some(job) = immediate {
         live.finish(
             job,
             Ok(Response {
                 result: Answer::Export(ExportAnswer::Start(Box::new(ExportStartAnswer::Queued {
-                    job: id.clone(),
+                    job: started.id,
                     notes: Vec::new(),
                 }))),
                 ..Response::default()
             }),
         );
     }
-    live.spawn_export(
-        id,
-        project,
-        project_path,
-        params,
-        cancel,
-        export_ctrl,
-        progress_tx,
-        gate,
-        pieces,
-    );
 }
 
 fn rendering(live: &Live, request: &Request) -> Option<RenderJobId> {
@@ -472,37 +516,36 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
         if busy.contains(&picked.job) {
             continue;
         }
-        let id = live.jobs.next_id();
         let cancel = Arc::new(AtomicBool::new(false));
         let params = Request::Export(ExportCommand::ExportStart(picked.params.clone()));
-        let mut info = JobInfo::new(id.clone(), job.origin.name(), params);
         let timeline = picked.project.open_id();
-        info.render = Some(picked.job);
-        info.timeline = timeline;
-        info.project_path = Some(project_path.clone());
-        info.notes = job.notes.clone();
-        let title = info.title.clone();
-        let export_ctrl =
-            owners::jobs::ExportControl::new(cancel.clone(), project_path.clone(), timeline);
-        live.jobs
-            .add_export(info, cancel.clone(), export_ctrl.clone());
+        let started_job = live.jobs.start(
+            StartJob {
+                kind: JobKind::Export,
+                title: None,
+                origin: job.origin.name(),
+                request: params,
+                render: Some(picked.job),
+                timeline,
+                project_path: Some(project_path.clone()),
+                notes: job.notes.clone(),
+                cancel,
+                progress_tx: None,
+                track_hearing: !live.headless,
+                work: JobWork::Export {
+                    project: Box::new(picked.project),
+                    project_path: project_path.clone(),
+                    params: Box::new(picked.params),
+                },
+                waiting: None,
+            },
+            &live.tx,
+        );
         live.dirty = true;
-        let gate = live.take_turn(&id, true, &title, None);
         started.push(vidcut_commands::StartedRender {
             job: picked.job,
-            id: id.clone(),
+            id: started_job.id,
         });
-        live.spawn_export(
-            id,
-            picked.project,
-            project_path.clone(),
-            picked.params,
-            cancel,
-            export_ctrl,
-            None,
-            gate,
-            Pieces::default(),
-        );
     }
     live.finish(
         job,
@@ -524,39 +567,39 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             ..Response::default()
         })),
         Request::Export(ExportCommand::JobsGet { job }) => {
-            Step::Now(live.job_report(&job).map(|r| Response {
+            Step::Now(live.job_report(job).map(|r| Response {
                 result: Answer::Export(ExportAnswer::JobsGet(Box::new(r))),
                 ..Response::default()
             }))
         }
         Request::Export(ExportCommand::JobsCancel { job }) => {
-            Step::Now(live.jobs.cancel(&job).map(|r| Response {
+            Step::Now(live.jobs.cancel(job).map(|r| Response {
                 result: Answer::Export(ExportAnswer::JobsCancel(Box::new(r))),
                 ..Response::default()
             }))
         }
         Request::Export(ExportCommand::JobsPause { job }) => {
-            let res = live.pause_job(&job);
+            let res = live.pause_job(job);
             Step::Now(res.map(|r| Response {
                 result: Answer::Export(ExportAnswer::JobsPause(Box::new(r))),
                 ..Response::default()
             }))
         }
         Request::Export(ExportCommand::JobsResume { job }) => {
-            let res = live.resume_job(&job);
+            let res = live.resume_job(job);
             Step::Now(res.map(|r| Response {
                 result: Answer::Export(ExportAnswer::JobsResume(Box::new(r))),
                 ..Response::default()
             }))
         }
         Request::Export(ExportCommand::JobsRewind { job, to }) => {
-            let res = live.rewind_job(&job, &to);
+            let res = live.rewind_job(job, &to);
             Step::Now(res.map(|r| Response {
                 result: Answer::Export(ExportAnswer::JobsRewind(Box::new(r))),
                 ..Response::default()
             }))
         }
-        Request::Export(ExportCommand::JobsWait { job, .. }) => match live.job_report(&job) {
+        Request::Export(ExportCommand::JobsWait { job, .. }) => match live.job_report(job) {
             Ok(_) => Step::Wait(Until::Job { id: job }),
             Err(e) => Step::Now(Err(e)),
         },

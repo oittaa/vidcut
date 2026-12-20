@@ -15,6 +15,7 @@ use crate::OneOrMany;
 use crate::area::{
     Area, push_clip_ref, push_clip_refs, push_follow, push_holder_ref, push_holder_refs,
 };
+use crate::types::JobKind;
 use crate::types::{
     ClipRef, CompKey, CompPaste, EffectChange, GeneratorSettings, GeneratorsAdd, HolderRef,
     KeyPicks, KeyframesAdd, KeyframesPick, KeyframesScale, KeyframesSet, LoopType, MotionFind,
@@ -925,14 +926,14 @@ impl Area for PictureCommand {
         matches!(self, Self::PluginsAdd(_))
     }
 
-    fn need_job_meta(&self) -> (&'static str, &'static str) {
+    fn need_job_meta(&self) -> (&'static str, JobKind) {
         match self {
-            Self::MotionFind { .. } => ("", "find"),
-            Self::MotionTrack { .. } => ("Track", "track"),
-            Self::PictureStabilize { .. } => ("Stabilize", "stabilize"),
-            Self::PictureAnalyzeLens { .. } => ("Lens Correction", "lens"),
-            Self::PictureReframe { .. } => ("Smart Reframe", "reframe"),
-            _ => ("Analyze", "measure"),
+            Self::MotionFind { .. } => ("", JobKind::Find),
+            Self::MotionTrack { .. } => ("Track", JobKind::Track),
+            Self::PictureStabilize { .. } => ("Stabilize", JobKind::Stabilize),
+            Self::PictureAnalyzeLens { .. } => ("Lens Correction", JobKind::Lens),
+            Self::PictureReframe { .. } => ("Smart Reframe", JobKind::Reframe),
+            _ => ("Analyze", JobKind::Measure),
         }
     }
 

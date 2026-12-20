@@ -8,8 +8,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::area::{AutoProxyScope, ExportCommand, HEARS_KINDS, ProjectCommand, Request};
-use crate::types::RegisterScope;
+use crate::area::{AutoProxyScope, ExportCommand, ProjectCommand, Request};
+use crate::types::{JobKind, RegisterScope};
 use vidcut_base::{Error, ErrorCode};
 use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId};
 use vidcut_project::time::TimeContext;
@@ -210,7 +210,7 @@ fn strip_location(e: &serde_json::Error) -> String {
 
 fn unreadable(method: &str, e: &serde_json::Error) -> Error {
     let text = strip_location(e);
-    if vidcut_project::model::is_not_found(&text) {
+    if vidcut_project::model::is_not_found(&text) || text.starts_with("no job ") {
         Error::not_found(text)
     } else if text.starts_with("--set ") || text.starts_with("invalid --set:") {
         Error::usage(text)
@@ -478,19 +478,19 @@ impl Request {
         self.area().defers_timeline_refresh()
     }
 
-    pub fn need_job_meta(&self) -> (&Request, &'static str, &'static str) {
+    pub fn need_job_meta(&self) -> (&Request, &'static str, JobKind) {
         if let Self::Project(ProjectCommand::Apply { commands, .. }) = self {
             let mut first_other = None;
             for cmd in commands {
                 let got = cmd.need_job_meta();
-                if HEARS_KINDS.contains(&got.2) {
+                if got.2.hears() {
                     return got;
                 }
-                if first_other.is_none() && got.2 != "measure" {
+                if first_other.is_none() && got.2 != JobKind::Measure {
                     first_other = Some(got);
                 }
             }
-            return first_other.unwrap_or((self, "Analyze", "measure"));
+            return first_other.unwrap_or((self, "Analyze", JobKind::Measure));
         }
         let (title, kind) = self.area().need_job_meta();
         (self, title, kind)
