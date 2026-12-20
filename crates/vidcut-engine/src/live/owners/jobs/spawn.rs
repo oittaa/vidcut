@@ -399,9 +399,10 @@ fn run_work(
         JobWork::CacheRender {
             project,
             path,
+            upscale,
             dry_run,
         } => JobOutcome::Task(crate::live::areas::project::run_cache_render(
-            &project, &path, cancel, dry_run, pieces,
+            &project, &path, upscale, cancel, dry_run, pieces,
         )),
         JobWork::SaveDynamicsPreset {
             name,

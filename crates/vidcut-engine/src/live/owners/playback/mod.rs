@@ -23,7 +23,7 @@ use vidcut_settings::preferences::{PlaybackFiles, Preferences, ShuttleAudio};
 use crate::live::render_work::{RenderAction, RenderCacheWork, RenderProgress, RenderWhole};
 use crate::live::timeline::Heard;
 use crate::live::{FreeTitle, Msg, Presented, SOURCE, TIMELINE, WipeKey};
-use crate::preferences::GpuDecoding;
+use crate::system::GpuDecoding;
 
 pub(in crate::live) struct DropCheck {
     pub(in crate::live) smart: bool,

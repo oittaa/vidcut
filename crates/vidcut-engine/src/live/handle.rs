@@ -123,8 +123,13 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     crate::cache_store::ready();
     let (tx, rx) = channel();
     let pid = std::process::id();
+    let (settings, theme_error) = owners::settings::SettingsOwner::new(&tx);
+    vidcut_storage::cache::set_policy(settings.cache_policy());
+    if config.viewer.is_some() {
+        vidcut_storage::cache::start_background(vidcut_storage::cache::Disk::of);
+    }
     vidcut_play::player::set_budget(match config.viewer {
-        Some(_) => crate::preferences::player_budget(),
+        Some(_) => settings.player_budget(),
         None => vidcut_play::player::Budget::both(0),
     });
     let viewer = config.viewer;
@@ -148,6 +153,9 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
                 let _ = tx.send(Msg::Picture);
                 notify();
             }),
+            settings.gpu_decoding(),
+            settings.audio_device(),
+            settings.shuttle_audio(),
         )
     };
     let instance = config.socket.clone().map(|socket| Instance {
@@ -156,9 +164,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         project: None,
         version: crate::system::build().into(),
     });
-    crate::cache_store::ready();
-    let prefs = crate::preferences::load().unwrap_or_default();
-    let (settings, theme_error) = owners::settings::SettingsOwner::new(&prefs, &tx);
+    let playback =
+        owners::playback::PlaybackOwner::new(player, config.preview_error, settings.prefs());
     let project_owner = owners::project::ProjectOwner::new(config.registers_dir.map(Arc::from));
     let mut live = Live {
         messages: owners::messages::MessagesOwner::new(),
@@ -166,7 +173,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         jobs: owners::jobs::JobsOwner::new(),
         media_facts: owners::media_facts::MediaFactsOwner::new(tx.clone()),
         workspace: owners::workspace::WorkspaceOwner::new(),
-        playback: owners::playback::PlaybackOwner::new(player, config.preview_error, &prefs),
+        playback,
         project: project_owner,
         tx: tx.clone(),
         rx,

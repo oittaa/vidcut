@@ -208,7 +208,13 @@ impl Live {
     }
 }
 
-static LIVE: Mutex<Option<Live>> = Mutex::new(None);
+enum CacheState {
+    Idle,
+    Pending(Policy),
+    Running(Live),
+}
+
+static LIVE: Mutex<CacheState> = Mutex::new(CacheState::Idle);
 
 static DISK: OnceLock<fn(&Path) -> Option<Disk>> = OnceLock::new();
 
@@ -217,7 +223,7 @@ fn free_space() -> Option<Disk> {
         .and_then(|disk| disk(&vidcut_system::dirs::cache()))
 }
 
-fn live() -> MutexGuard<'static, Option<Live>> {
+fn live() -> MutexGuard<'static, CacheState> {
     LIVE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -235,8 +241,10 @@ pub fn start(policy: Policy, disk: fn(&Path) -> Option<Disk>) {
     let mut victims = Vec::new();
     {
         let mut g = live();
-        let live = g.insert(Live { index, policy });
-        if let Some(limit) = live.limit(free) {
+        *g = CacheState::Running(Live { index, policy });
+        if let CacheState::Running(live) = &mut *g
+            && let Some(limit) = live.limit(free)
+        {
             live.index.fit(limit, &mut victims);
         }
     }
@@ -244,24 +252,91 @@ pub fn start(policy: Policy, disk: fn(&Path) -> Option<Disk>) {
     drop_all(left);
 }
 
+pub fn start_background(disk: fn(&Path) -> Option<Disk>) {
+    if DISK.set(disk).is_err() {
+        return;
+    }
+    let _ = vidcut_system::threads::spawn(
+        "vidcut-cache",
+        vidcut_system::threads::Work::Job,
+        move || {
+            let mut policy = match &*live() {
+                CacheState::Pending(p) => p.clone(),
+                CacheState::Idle => return,
+                CacheState::Running(_) => loop {
+                    std::thread::sleep(REBUILD_EVERY);
+                    rebuild();
+                },
+            };
+            loop {
+                let (found, left) = found(&policy);
+                let free = free_space();
+                let mut victims = Vec::new();
+                {
+                    let mut g = live();
+                    match &*g {
+                        CacheState::Pending(latest) if *latest != policy => {
+                            policy = latest.clone();
+                            continue;
+                        }
+                        CacheState::Running(_) => break,
+                        CacheState::Idle | CacheState::Pending(_) => {
+                            *g = CacheState::Running(Live {
+                                index: Index::of(found),
+                                policy,
+                            });
+                            if let CacheState::Running(live) = &mut *g
+                                && let Some(limit) = live.limit(free)
+                            {
+                                live.index.fit(limit, &mut victims);
+                            }
+                        }
+                    }
+                }
+                drop_all(victims);
+                drop_all(left);
+                break;
+            }
+            loop {
+                std::thread::sleep(REBUILD_EVERY);
+                rebuild();
+            }
+        },
+    );
+}
+
 pub fn set_policy(policy: Policy) {
     let free = free_space();
     let mut victims = Vec::new();
-    {
+    let dirs_changed = {
         let mut g = live();
-        let Some(live) = g.as_mut() else {
-            return;
-        };
-        live.policy = policy;
-        if let Some(limit) = live.limit(free) {
-            live.index.fit(limit, &mut victims);
+        match &mut *g {
+            CacheState::Idle | CacheState::Pending(_) => {
+                *g = CacheState::Pending(policy);
+                return;
+            }
+            CacheState::Running(live) => {
+                let changed =
+                    live.policy.proxies != policy.proxies || live.policy.render != policy.render;
+                live.policy = policy;
+                if let Some(limit) = live.limit(free) {
+                    live.index.fit(limit, &mut victims);
+                }
+                changed
+            }
         }
-    }
+    };
     drop_all(victims);
+    if dirs_changed {
+        rebuild();
+    }
 }
 
 pub fn rebuild() {
-    let Some((policy, mark)) = live().as_ref().map(|l| (l.policy.clone(), l.index.writes)) else {
+    let Some((policy, mark)) = (match &*live() {
+        CacheState::Running(l) => Some((l.policy.clone(), l.index.writes)),
+        CacheState::Idle | CacheState::Pending(_) => None,
+    }) else {
         return;
     };
     let (found, left) = found(&policy);
@@ -269,7 +344,7 @@ pub fn rebuild() {
     let mut victims = Vec::new();
     {
         let mut g = live();
-        let Some(live) = g.as_mut() else {
+        let CacheState::Running(live) = &mut *g else {
             return;
         };
         let old = &live.index;
@@ -304,7 +379,7 @@ fn reserve(path: &Path, len: u64) -> Reserved {
     let path = plain(path);
     let free = free_space();
     let mut g = live();
-    let Some(live) = g.as_mut() else {
+    let CacheState::Running(live) = &mut *g else {
         return Reserved::Free;
     };
     if !live.policy.counts(&path) {
@@ -325,7 +400,7 @@ fn reserve(path: &Path, len: u64) -> Reserved {
 }
 
 fn forget(path: &Path) {
-    if let Some(live) = live().as_mut() {
+    if let CacheState::Running(live) = &mut *live() {
         live.index.forget(&plain(path));
     }
 }
@@ -371,7 +446,9 @@ pub fn room(path: &Path) -> Option<u64> {
     let path = plain(path);
     let free = free_space();
     let g = live();
-    let live = g.as_ref()?;
+    let CacheState::Running(live) = &*g else {
+        return None;
+    };
     if !live.policy.counts(&path) {
         return None;
     }
@@ -382,7 +459,7 @@ fn note(path: &Path, len: u64) -> (bool, Vec<PathBuf>) {
     let path = plain(path);
     let mut victims = Vec::new();
     let mut g = live();
-    let Some(live) = g.as_mut() else {
+    let CacheState::Running(live) = &mut *g else {
         return (false, victims);
     };
     if !live.policy.counts(&path) {
@@ -437,9 +514,9 @@ pub fn used(path: &Path) {
 }
 
 pub fn usage(policy: &Policy, disk: Option<Disk>) -> Usage {
-    let (files, bytes) = match live().as_ref() {
-        Some(l) => (l.index.files.len(), l.index.total),
-        None => {
+    let (files, bytes) = match &*live() {
+        CacheState::Running(l) => (l.index.files.len(), l.index.total),
+        CacheState::Idle | CacheState::Pending(_) => {
             let (found, _) = found(policy);
             (found.len(), found.iter().map(|(_, len, _)| len).sum())
         }

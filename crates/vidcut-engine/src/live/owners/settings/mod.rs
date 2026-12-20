@@ -6,19 +6,20 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
+use vidcut_base::{Error, Result};
 use vidcut_bridge::{PlayerId, Timer1Origin};
 use vidcut_commands::TimecodeDisplay;
 use vidcut_project::luts::LutList;
 use vidcut_settings::preferences::{
     Guides, IndexColumnLayout, Preferences, Scopes, ShuttleAudio, SwitchingClips,
 };
-use vidcut_settings::shortcuts::Bindings;
+use vidcut_settings::shortcuts::{Action, Bindings, Combo};
 use vidcut_settings::themes::{ColorsFrom, Theme};
 use vidcut_storage::cache::Policy;
 use vidcut_storage::settings::watch::Watcher;
 
 use crate::live::Msg;
-use preferences::GpuDecoding;
+use crate::system::GpuDecoding;
 
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
 
@@ -79,6 +80,9 @@ pub(in crate::live) struct SettingsSnapshot {
 }
 
 pub(in crate::live) struct SettingsOwner {
+    prefs: Preferences,
+    ignored: Vec<String>,
+    load_error: Option<Error>,
     _preferences: Option<Watcher>,
     _themes: Option<Watcher>,
     omarchy: Option<Watcher>,
@@ -124,7 +128,8 @@ pub(in crate::live) struct SettingsOwner {
 }
 
 impl SettingsOwner {
-    pub(in crate::live) fn new(prefs: &Preferences, tx: &Sender<Msg>) -> (Self, Option<String>) {
+    pub(in crate::live) fn new(tx: &Sender<Msg>) -> (Self, Option<String>) {
+        let (prefs, ignored, load_error) = load_prefs();
         let (theme, theme_error) = chosen_theme(&prefs.appearance.theme);
         let preferences = vidcut_storage::settings::preferences_path();
         let themes = vidcut_storage::settings::themes::dir();
@@ -133,6 +138,7 @@ impl SettingsOwner {
         crate::look::watch(Arc::new(move || {
             let _ = look_changed.send(Msg::PreferencesChanged);
         }));
+        let bindings = Arc::new(preferences::bindings_of(&prefs).unwrap_or_default());
         let mut owner = Self {
             _preferences: watch(&preferences, tx.clone(), || Msg::PreferencesChanged),
             _themes: watch_dir(&themes, tx.clone(), || Msg::PreferencesChanged),
@@ -140,7 +146,7 @@ impl SettingsOwner {
             omarchy_due: None,
             theme: Arc::new(theme),
             theme_error: theme_error.clone(),
-            bindings: Arc::new(crate::preferences::bindings()),
+            bindings,
             layout_locked: prefs.appearance.layout_locked,
             active_layout: prefs.appearance.active_layout.clone(),
             layout_prefs_rev: 0,
@@ -176,13 +182,17 @@ impl SettingsOwner {
             stats: false,
             timecode_display: TimecodeDisplay::Auto,
             timer1_origin: Timer1Origin::default(),
+            prefs,
+            ignored,
+            load_error,
         };
-        owner.watch_omarchy(&prefs.appearance.theme, tx);
+        owner.watch_omarchy(&owner.prefs.appearance.theme.clone(), tx);
         (owner, theme_error)
     }
 
     pub(in crate::live) fn headless() -> Self {
-        let prefs = Preferences::default();
+        let (prefs, ignored, load_error) = load_prefs();
+        let bindings = Arc::new(preferences::bindings_of(&prefs).unwrap_or_default());
         Self {
             _preferences: None,
             _themes: None,
@@ -190,16 +200,16 @@ impl SettingsOwner {
             omarchy_due: None,
             theme: Arc::new(vidcut_settings::themes::default_theme().clone()),
             theme_error: None,
-            bindings: Arc::new(Bindings::default()),
+            bindings,
             layout_locked: prefs.appearance.layout_locked,
-            active_layout: prefs.appearance.active_layout,
+            active_layout: prefs.appearance.active_layout.clone(),
             layout_prefs_rev: 0,
-            index_layout: prefs.index_layout,
-            index_layouts: Arc::new(prefs.index_layouts),
-            lut_folders: Arc::new(prefs.luts.folders),
+            index_layout: prefs.index_layout.clone(),
+            index_layouts: Arc::new(prefs.index_layouts.clone()),
+            lut_folders: Arc::new(prefs.luts.folders.clone()),
             luts: Arc::default(),
             luts_read: 0,
-            fillers: Arc::new(prefs.transcripts.fillers),
+            fillers: Arc::new(prefs.transcripts.fillers.clone()),
             thumbs_on: prefs.thumbnails.disk_cache,
             shuttle_audio: prefs.player.shuttle_audio,
             shuttle_ramp: prefs.player.shuttle_ramp,
@@ -207,7 +217,7 @@ impl SettingsOwner {
             guides: prefs.viewer.guides,
             scopes: prefs.viewer.scopes,
             show_upscale: prefs.viewer.upscale,
-            favorite_effects: Arc::new(prefs.favorite_effects),
+            favorite_effects: Arc::new(prefs.favorite_effects.clone()),
             decompose_on_edit: prefs.editing.decompose_on_edit,
             create_tracks_on_edit: prefs.editing.create_tracks_on_edit,
             automation_glide_ms: prefs.editing.automation_glide_ms,
@@ -226,16 +236,35 @@ impl SettingsOwner {
             stats: false,
             timecode_display: TimecodeDisplay::Auto,
             timer1_origin: Timer1Origin::default(),
+            prefs,
+            ignored,
+            load_error,
         }
     }
 
     pub(in crate::live) fn reload_preferences(&mut self, tx: &Sender<Msg>) -> PrefsReloaded {
-        let cache_policy = crate::preferences::cache_policy();
-        let (prefs, own_layout) =
-            crate::preferences::load_with_own_layout_check().unwrap_or_default();
-        let gpu_decoding = crate::preferences::gpu_decoding();
-        let audio_device =
-            (!prefs.player.audio_device.is_empty()).then(|| prefs.player.audio_device.clone());
+        let (prefs, ignored, own_layout, load_error) =
+            match preferences::load_with_own_layout_check() {
+                Ok((p, ignored, own)) => (p, ignored, own, None),
+                Err(e) => (Preferences::default(), Vec::new(), false, Some(e)),
+            };
+        self.apply_loaded(prefs, ignored, own_layout, load_error, Some(tx))
+    }
+
+    fn apply_loaded(
+        &mut self,
+        prefs: Preferences,
+        ignored: Vec<String>,
+        own_layout: bool,
+        load_error: Option<Error>,
+        tx: Option<&Sender<Msg>>,
+    ) -> PrefsReloaded {
+        self.prefs = prefs.clone();
+        self.ignored = ignored;
+        self.load_error = load_error;
+        let cache_policy = preferences::policy_of(&prefs);
+        let gpu_decoding = GpuDecoding::of(&prefs.gpu);
+        let audio_device = preferences::audio_device_of(&prefs);
         let mut changed = false;
         let mut upscale_changed = false;
         let mut post_roll_changed = false;
@@ -334,7 +363,7 @@ impl SettingsOwner {
             self.disable_thumbnail_refresh = prefs.color.disable_thumbnail_refresh;
             changed = true;
         }
-        let bindings = crate::preferences::bindings();
+        let bindings = preferences::bindings_of(&prefs).unwrap_or_default();
         if *self.bindings != bindings {
             self.bindings = Arc::new(bindings);
             changed = true;
@@ -368,7 +397,13 @@ impl SettingsOwner {
             thumbs_toggled = true;
             changed = true;
         }
-        let theme = self.follow_theme(&prefs.appearance.theme, tx);
+        let theme = match tx {
+            Some(tx) => self.follow_theme(&prefs.appearance.theme, tx),
+            None => ThemeChange {
+                changed: false,
+                notice: None,
+            },
+        };
         changed |= theme.changed;
         PrefsReloaded {
             changed,
@@ -433,7 +468,7 @@ impl SettingsOwner {
         };
         if now >= due {
             self.omarchy_due = None;
-            let name = chosen_name();
+            let name = self.prefs.appearance.theme.clone();
             (None, Some(self.follow_theme(&name, tx)))
         } else {
             (Some(due), None)
@@ -450,35 +485,275 @@ impl SettingsOwner {
             && self.layout_locked != b
         {
             self.layout_locked = b;
+            self.prefs.appearance.layout_locked = b;
             changed = true;
         }
         if let Some(a) = active
             && self.active_layout != a
         {
+            self.prefs.appearance.active_layout = a.clone();
             self.active_layout = a;
             changed = true;
         }
         changed
     }
 
-    pub(in crate::live) fn set_guides(&mut self, guides: Guides) {
-        self.guides = guides;
+    pub(in crate::live) fn prefs(&self) -> &Preferences {
+        &self.prefs
+    }
+
+    pub(in crate::live) fn gpu_decoding(&self) -> GpuDecoding {
+        GpuDecoding::of(&self.prefs.gpu)
+    }
+
+    pub(in crate::live) fn player_budget(&self) -> vidcut_play::player::Budget {
+        preferences::player_budget_of(&self.prefs)
+    }
+
+    pub(in crate::live) fn cache_policy(&self) -> Policy {
+        preferences::policy_of(&self.prefs)
+    }
+
+    pub(in crate::live) fn audio_device(&self) -> Option<String> {
+        preferences::audio_device_of(&self.prefs)
+    }
+
+    pub(in crate::live) fn shuttle_audio(&self) -> ShuttleAudio {
+        self.shuttle_audio
+    }
+
+    pub(in crate::live) fn proxies(&self) -> &vidcut_settings::preferences::Proxies {
+        &self.prefs.proxies
+    }
+
+    pub(in crate::live) fn get_preferences(&self) -> Result<vidcut_commands::PreferencesGetAnswer> {
+        if let Some(e) = &self.load_error {
+            return Err(e.clone());
+        }
+        Ok(preferences::get_of(&self.prefs, &self.ignored))
+    }
+
+    pub(in crate::live) fn set_preferences(
+        &mut self,
+        patch: &vidcut_settings::preferences::PreferencesPatch,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(vidcut_commands::PreferencesAnswer, Option<PrefsReloaded>)> {
+        let (answer, prefs) = preferences::set(patch, dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn reset_preferences(
+        &mut self,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(
+        vidcut_commands::PreferencesResetAnswer,
+        Option<PrefsReloaded>,
+    )> {
+        let (answer, prefs) = preferences::reset(dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn set_guides_cmd(
+        &mut self,
+        patch: &vidcut_settings::preferences::GuidesPatch,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(vidcut_commands::ViewerGuidesAnswer, Option<PrefsReloaded>)> {
+        let (answer, prefs) = preferences::set_guides(patch, dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn set_scopes_cmd(
+        &mut self,
+        patch: &vidcut_settings::preferences::ScopesPatch,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(vidcut_commands::ViewerScopesAnswer, Option<PrefsReloaded>)> {
+        let (answer, prefs) = preferences::set_scopes(patch, dry_run)?;
+        let reloaded = (!dry_run && *patch != Default::default())
+            .then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn set_favorite_effects_cmd(
+        &mut self,
+        add: Option<&str>,
+        remove: Option<&str>,
+        toggle: Option<&str>,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(Vec<String>, Option<PrefsReloaded>)> {
+        let (favorites, prefs) = preferences::set_favorite_effects(add, remove, toggle, dry_run)?;
+        let reloaded = (!dry_run && favorites != *self.favorite_effects)
+            .then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((favorites, reloaded))
+    }
+
+    pub(in crate::live) fn keys_list(
+        &self,
+        key: Option<Combo>,
+    ) -> Result<vidcut_commands::KeysListAnswer> {
+        if let Some(e) = &self.load_error {
+            return Err(e.clone());
+        }
+        preferences::keys_list_of(&self.prefs, key)
+    }
+
+    pub(in crate::live) fn keys_set(
+        &mut self,
+        action: Action,
+        keys: &[Combo],
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(vidcut_commands::KeysChangedAnswer, Option<PrefsReloaded>)> {
+        let (answer, prefs) = preferences::keys_set(action, keys, dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn keys_reset(
+        &mut self,
+        action: Option<Action>,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(vidcut_commands::KeysChangedAnswer, Option<PrefsReloaded>)> {
+        let (answer, prefs) = preferences::keys_reset(action, dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn keys_sets(&self) -> Result<vidcut_commands::KeysSetsAnswer> {
+        if let Some(e) = &self.load_error {
+            return Err(e.clone());
+        }
+        preferences::keys_sets_of(&self.prefs)
+    }
+
+    pub(in crate::live) fn keys_use(
+        &mut self,
+        set: &str,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(vidcut_commands::KeysChangedAnswer, Option<PrefsReloaded>)> {
+        let (answer, prefs) = preferences::keys_use(set, dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn keys_save(
+        &mut self,
+        name: &str,
+        overwrite: bool,
+        keys: Option<&vidcut_settings::shortcuts::Custom>,
+        from: Option<&str>,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(vidcut_commands::KeysSavedAnswer, Option<PrefsReloaded>)> {
+        let (answer, prefs) = preferences::keys_save(name, overwrite, keys, from, dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn keys_delete(
+        &mut self,
+        name: &str,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(vidcut_commands::KeysDeletedAnswer, Option<PrefsReloaded>)> {
+        let (answer, prefs) = preferences::keys_delete(name, dry_run)?;
+        let reloaded = (!dry_run && answer.was_in_force)
+            .then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn keys_export(
+        &self,
+        set: &str,
+        path: &Path,
+        dry_run: bool,
+    ) -> Result<vidcut_commands::KeysExportedAnswer> {
+        preferences::keys_export(set, path, dry_run)
+    }
+
+    pub(in crate::live) fn keys_import(
+        &mut self,
+        path: &Path,
+        name: Option<&str>,
+        overwrite: bool,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(vidcut_commands::KeysImportedAnswer, Option<PrefsReloaded>)> {
+        let (answer, prefs) = preferences::keys_import(path, name, overwrite, dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn index_layouts_list(
+        &self,
+    ) -> Result<vidcut_commands::IndexLayoutsListAnswer> {
+        if let Some(e) = &self.load_error {
+            return Err(e.clone());
+        }
+        Ok(preferences::index_layouts_list_of(&self.prefs))
+    }
+
+    pub(in crate::live) fn index_layouts_save(
+        &mut self,
+        name: &str,
+        columns: &[vidcut_settings::preferences::IndexColumn],
+        widths: &[f32],
+        overwrite: bool,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(
+        vidcut_commands::IndexLayoutsSaveAnswer,
+        Option<PrefsReloaded>,
+    )> {
+        let (answer, prefs) =
+            preferences::index_layouts_save(name, columns, widths, overwrite, dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn index_layouts_use(
+        &mut self,
+        name: Option<&str>,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(
+        vidcut_commands::IndexLayoutsUseAnswer,
+        Option<PrefsReloaded>,
+    )> {
+        let (answer, prefs) = preferences::index_layouts_use(name, dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
+    }
+
+    pub(in crate::live) fn index_layouts_delete(
+        &mut self,
+        name: &str,
+        dry_run: bool,
+        tx: Option<&Sender<Msg>>,
+    ) -> Result<(
+        vidcut_commands::IndexLayoutsDeleteAnswer,
+        Option<PrefsReloaded>,
+    )> {
+        let (answer, prefs) = preferences::index_layouts_delete(name, dry_run)?;
+        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
+        Ok((answer, reloaded))
     }
 
     pub(in crate::live) fn guides(&self) -> Guides {
         self.guides
     }
 
-    pub(in crate::live) fn set_scopes(&mut self, scopes: Scopes) {
-        self.scopes = scopes;
-    }
-
     pub(in crate::live) fn scopes(&self) -> Scopes {
         self.scopes
-    }
-
-    pub(in crate::live) fn set_favorite_effects(&mut self, favorites: &[String]) {
-        self.favorite_effects = Arc::new(favorites.to_vec());
     }
 
     pub(in crate::live) fn set_loudness_absolute(&mut self, absolute: bool) {
@@ -586,10 +861,11 @@ impl SettingsOwner {
     }
 }
 
-fn chosen_name() -> String {
-    crate::preferences::load()
-        .map(|p| p.appearance.theme)
-        .unwrap_or_else(|_| vidcut_settings::themes::DEFAULT.into())
+fn load_prefs() -> (Preferences, Vec<String>, Option<Error>) {
+    match preferences::read_noting_and_apply() {
+        Ok((p, ignored)) => (p, ignored, None),
+        Err(e) => (Preferences::default(), Vec::new(), Some(e)),
+    }
 }
 
 fn chosen_theme(name: &str) -> (Theme, Option<String>) {

@@ -4,7 +4,6 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
-use vidcut_system::threads::Work;
 
 use serde_json::{Value, json};
 use vidcut::cli::{Action, Cli};
@@ -12,7 +11,6 @@ use vidcut::output;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, Response};
 use vidcut_engine::ipc::{self, Route, RouteOptions};
-use vidcut_storage::cache;
 
 fn main() -> ExitCode {
     if std::env::var_os("SVT_LOG").is_none() {
@@ -83,13 +81,6 @@ fn run(cli: &Cli) -> Result<()> {
                 )));
             }
             leave_own_console();
-            let _ = vidcut_system::threads::spawn("vidcut-cache", Work::Job, || {
-                cache::start(vidcut_engine::preferences::cache_policy(), cache::Disk::of);
-                loop {
-                    std::thread::sleep(cache::REBUILD_EVERY);
-                    cache::rebuild();
-                }
-            });
             vidcut::window(project, Box::new(|app, _| app))
         }
         Action::Mcp => vidcut::mcp::serve(

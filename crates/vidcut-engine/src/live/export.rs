@@ -76,12 +76,12 @@ impl Live {
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn follow_budget(&mut self) {
-        vidcut_play::player::set_budget(crate::preferences::player_budget());
+        vidcut_play::player::set_budget(self.settings.player_budget());
     }
 
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     pub(super) fn follow_budget(&mut self) {
-        let mut budget = crate::preferences::player_budget();
+        let mut budget = self.settings.player_budget();
         if self.jobs.is_hearing() {
             budget.video = Some(budget.video.map_or(HEARING_VIDEO, |v| v.min(HEARING_VIDEO)));
         }
@@ -1274,10 +1274,10 @@ impl Live {
         if !p.settings.use_proxies {
             return;
         }
-        let rules = match crate::preferences::load() {
-            Ok(prefs) if prefs.proxies.auto => prefs.proxies,
-            _ => return,
-        };
+        let rules = self.settings.proxies();
+        if !rules.auto {
+            return;
+        }
         let busy = self.proxies_encoding(p);
         let ids: Vec<MediaId> = p
             .pool_media()
