@@ -104,7 +104,7 @@ impl Live {
                 match crate::preferences::set_guides(&patch, envelope.dry_run) {
                     Ok(a) => {
                         if !envelope.dry_run {
-                            self.guides = a.guides;
+                            self.settings.set_guides(a.guides);
                         }
                         Step::Now(Ok(Response {
                             result: vidcut_commands::Answer::Window(
@@ -120,7 +120,7 @@ impl Live {
                 match crate::preferences::set_scopes(&patch, envelope.dry_run) {
                     Ok(a) => {
                         if !envelope.dry_run {
-                            self.scopes = a.scopes;
+                            self.settings.set_scopes(a.scopes);
                         }
                         Step::Now(Ok(Response {
                             result: vidcut_commands::Answer::Window(
@@ -145,7 +145,7 @@ impl Live {
                 ) {
                     Ok(favorites) => {
                         if !envelope.dry_run {
-                            self.favorite_effects = Arc::new(favorites.clone());
+                            self.settings.set_favorite_effects(&favorites);
                         }
                         Step::Now(Ok(Response {
                             result: vidcut_commands::Answer::Picture(
@@ -681,7 +681,7 @@ impl Live {
                     }
                 }
                 if let Some(a) = absolute {
-                    self.loudness_absolute = a;
+                    self.settings.set_loudness_absolute(a);
                 }
                 Step::Now(Ok(
                     self.loudness_response(vidcut_commands::SoundAnswer::LoudnessSet)
@@ -760,7 +760,7 @@ impl Live {
                 )))
             }
             Request::Window(WindowCommand::PlayerStats { show }) => {
-                self.stats = show.unwrap_or(!self.stats);
+                self.settings.toggle_stats(show);
                 Step::Now(Ok(
                     self.state_response_as(vidcut_commands::WindowAnswer::PlayerStats)
                 ))
@@ -1637,7 +1637,11 @@ impl Live {
             Request::Window(WindowCommand::GuiLayoutLock { locked }) => {
                 let (cur_locked, cur_active, cur_modified) = match self.renderer.gui_state() {
                     Some(s) => (s.layout_locked, s.active_layout, s.layout_modified),
-                    None => (self.layout_locked, self.active_layout.clone(), false),
+                    None => (
+                        self.settings.layout_locked(),
+                        self.settings.active_layout().to_owned(),
+                        false,
+                    ),
                 };
                 if envelope.dry_run {
                     let next = locked.unwrap_or(!cur_locked);
@@ -1685,7 +1689,11 @@ impl Live {
                 let layouts = vidcut_storage::settings::layouts::list();
                 let (locked, active, modified) = match self.renderer.gui_state() {
                     Some(s) => (s.layout_locked, s.active_layout, s.layout_modified),
-                    None => (self.layout_locked, self.active_layout.clone(), false),
+                    None => (
+                        self.settings.layout_locked(),
+                        self.settings.active_layout().to_owned(),
+                        false,
+                    ),
                 };
                 Step::Now(Ok(Response {
                     result: vidcut_commands::Answer::Window(
@@ -1776,7 +1784,7 @@ impl Live {
                 let cur_locked = self
                     .renderer
                     .gui_state()
-                    .map_or(self.layout_locked, |s| s.layout_locked);
+                    .map_or(self.settings.layout_locked(), |s| s.layout_locked);
                 if envelope.dry_run {
                     let preset = match vidcut_storage::settings::layouts::load(&name) {
                         Ok(p) => p,
@@ -1839,10 +1847,10 @@ impl Live {
                             "no saved layout {name:?}"
                         ))));
                     }
-                    let cur_active = self
-                        .renderer
-                        .gui_state()
-                        .map_or_else(|| self.active_layout.clone(), |s| s.active_layout);
+                    let cur_active = self.renderer.gui_state().map_or_else(
+                        || self.settings.active_layout().to_owned(),
+                        |s| s.active_layout,
+                    );
                     let was_active = cur_active.to_lowercase() == name.to_lowercase();
                     return Step::Now(Ok(Response {
                         result: vidcut_commands::Answer::Window(
@@ -1900,7 +1908,7 @@ impl Live {
                 let cur_locked = self
                     .renderer
                     .gui_state()
-                    .map_or(self.layout_locked, |s| s.layout_locked);
+                    .map_or(self.settings.layout_locked(), |s| s.layout_locked);
                 if envelope.dry_run {
                     return Step::Now(Ok(Response {
                         result: vidcut_commands::Answer::Window(

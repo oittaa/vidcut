@@ -426,7 +426,7 @@ impl Live {
             let lut_stamp = lut.as_deref().map(vidcut_media::files::lut_stamp);
             let look = vidcut_project::fingerprint::picture_look(&m, lut_stamp.as_deref());
             let pictures = format!("{version}|{look}");
-            if self.thumbs_on
+            if self.settings.thumbs_on()
                 && m.info.video.is_some()
                 && self.thumbs_wanted.get(&m.id) != Some(&pictures)
             {
@@ -712,7 +712,7 @@ impl Live {
     }
 
     pub(super) fn preview_plan(&self, plan: RenderPlan) -> RenderPlan {
-        let plan = shown(plan, self.show_upscale);
+        let plan = shown(plan, self.settings.show_upscale());
         match &self.project {
             Some(open) => timeline::proxied(plan, open.project(), &self.proxy_dir),
             None => plan,
@@ -805,9 +805,9 @@ impl Live {
         let sheet_id = &p.open_sheet();
         self.make_masks(&mut p, sheet_id);
         vidcut_edit::editor::masks_made_only(&mut p);
-        self.dirty |= self.render.plan(&p, sheet_id, self.show_upscale);
+        self.dirty |= self.render.plan(&p, sheet_id, self.settings.show_upscale());
         let roll = match self.playback_post_roll {
-            true => (self.post_roll_secs * p.fps().as_f64()).round() as i64,
+            true => (self.settings.post_roll_secs() * p.fps().as_f64()).round() as i64,
             false => 0,
         };
         let (ducks, tx) = (self.duck_kept.clone(), self.tx.clone());
@@ -876,7 +876,7 @@ impl Live {
         let shown = timeline::Shown {
             end,
             scrolled,
-            upscale: self.show_upscale,
+            upscale: self.settings.show_upscale(),
             cache: self.render.kept(&p),
             proxies: self.proxy_dir.clone(),
             heard,

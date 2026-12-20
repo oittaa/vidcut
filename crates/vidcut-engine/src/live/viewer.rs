@@ -687,13 +687,13 @@ impl Live {
                 return Step::Now(Err(e));
             }
         }
-        let shown = display.unwrap_or(self.timecode_display);
+        let shown = display.unwrap_or_else(|| self.settings.timecode_display());
         let id = PlayerId::of(viewer);
         let playhead = self.player.position(id);
         let zero = if reset_timer1 {
             playhead
         } else {
-            self.timer1_origin.zero(id)
+            self.settings.timer1_zero(id)
         };
         let target = if let Some(text) = &paste {
             let mut view = timecode_view(
@@ -731,17 +731,17 @@ impl Live {
         };
         if reset_timer1 {
             let id = PlayerId::of(self.viewer);
-            self.timer1_origin.reset(id, self.player.position(id));
+            self.settings.reset_timer1(id, self.player.position(id));
         }
         if let Some(display) = display {
-            self.timecode_display = display;
+            self.settings.set_timecode_display(display);
         }
         let Some(mut frame) = target else {
             return self.shown_as(motion, vidcut_commands::WindowAnswer::ViewerSet);
         };
         if reset_timer1 && shown == TimecodeDisplay::Timer1 {
             let id = PlayerId::of(self.viewer);
-            frame = frame - zero + self.timer1_origin.zero(id);
+            frame = frame - zero + self.settings.timer1_zero(id);
         }
         let id = PlayerId::of(self.viewer);
         let motion = self.seek(id, frame, true).or(motion);
@@ -1688,7 +1688,7 @@ impl Live {
         Response {
             result: vidcut_commands::Answer::Sound(which(vidcut_commands::LoudnessAnswer {
                 reading,
-                absolute: self.loudness_absolute,
+                absolute: self.settings.loudness_absolute(),
                 target,
                 scale,
             })),
@@ -1773,8 +1773,8 @@ impl Live {
             self.viewer,
             self.player.position(id),
             self.tape.as_slice(),
-            self.timecode_display,
-            self.timer1_origin.zero(id),
+            self.settings.timecode_display(),
+            self.settings.timer1_zero(id),
             self.source_media,
         ))
         .unwrap_or_else(|| "-".into());
@@ -2060,16 +2060,16 @@ impl Live {
             video_only: self.video_only,
             audio_only: self.audio_only,
             source_tracks: self.source_controls.clone(),
-            timecode_display: self.timecode_display,
+            timecode_display: self.settings.timecode_display(),
             timer1_origin: vidcut_commands::Timer1OriginState {
-                source: self.timer1_origin.source,
-                timeline: self.timer1_origin.timeline,
+                source: self.settings.timer1_origin().source,
+                timeline: self.settings.timer1_origin().timeline,
             },
             timecode,
             stats,
-            stats_shown: self.stats,
-            guides: self.guides,
-            scopes: self.scopes,
+            stats_shown: self.settings.stats(),
+            guides: self.settings.guides(),
+            scopes: self.settings.scopes(),
             two_up,
             clipboard: self.clipboard.clips(),
             keyframe_clipboard: self.clipboard.keys(),
