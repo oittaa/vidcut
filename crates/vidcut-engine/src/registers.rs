@@ -1,12 +1,8 @@
-use std::io::Write;
 use std::path::Path;
 use vidcut_project::model::SheetId;
 
 use vidcut_base::{Error, Result};
-use vidcut_commands::registers::{
-    Register, SLOTS, Slots, check_slot, encode_raw, global_path, parse_raw, slots_from_raw,
-    summaries, unreadable_slots,
-};
+use vidcut_commands::registers::{Register, Slots, check_slot, summaries, unreadable_slots};
 use vidcut_commands::{
     ClipAttribute, ClipRef, EditCommand, Envelope, OneOrMany, PasteKeyTiming, RegisterEntry,
     RegisterScope, RegisterSummary, RegistersClearAnswer, RegistersListAnswer,
@@ -15,40 +11,14 @@ use vidcut_commands::{
 use vidcut_project::Project;
 use vidcut_project::model::ClipId;
 use vidcut_storage::Store;
-
-fn read_raw(path: &Path) -> Result<std::result::Result<[serde_json::Value; SLOTS], String>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Ok(Default::default())),
-        Err(e) => return Err(Error::internal(format!("{}: {e}", path.display()))),
-    };
-    Ok(parse_raw(&text))
-}
+use vidcut_storage::app_db::AppDb;
 
 fn load_global(config_dir: &Path) -> Result<Slots> {
-    Ok(match read_raw(&global_path(config_dir))? {
-        Ok(raw) => slots_from_raw(raw),
-        Err(why) => unreadable_slots(&why),
-    })
+    AppDb::registers_in(config_dir)
 }
 
 fn save_global(config_dir: &Path, slot: u8, reg: Option<&Register>) -> Result<Slots> {
-    let idx = check_slot(slot)?;
-    let path = global_path(config_dir);
-    let failed = |e: &dyn std::fmt::Display| Error::internal(format!("{}: {e}", path.display()));
-    let _held = vidcut_system::temp::lock(&path).map_err(|e| failed(&e))?;
-    let mut raw = read_raw(&path)?.unwrap_or_default();
-    raw[idx] = match reg {
-        Some(r) => serde_json::to_value(r).map_err(|e| Error::internal(e.to_string()))?,
-        None => serde_json::Value::Null,
-    };
-    let json = encode_raw(&raw)?;
-    let (temp, mut file) = vidcut_system::temp::file(&path).map_err(|e| failed(&e))?;
-    file.write_all(&json).map_err(|e| failed(&e))?;
-    file.sync_all().map_err(|e| failed(&e))?;
-    drop(file);
-    temp.keep(&path).map_err(|e| failed(&e))?;
-    Ok(slots_from_raw(raw))
+    AppDb::set_register_in(config_dir, slot, reg)
 }
 
 fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path) -> Result<Slots> {
@@ -253,61 +223,4 @@ pub(crate) fn paste_envelope(
         ripple: rip,
     };
     Ok((next, meta))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use vidcut_commands::registers::Slot;
-    use vidcut_project::time::Rational;
-
-    fn plain(name: &str) -> Register {
-        Register {
-            name: name.into(),
-            clips: Vec::new(),
-            fps: Rational::new(24, 1).unwrap(),
-            attributes: Vec::new(),
-            keyframes: PasteKeyTiming::None,
-            ripple: false,
-            flags: Vec::new(),
-            saved_at: None,
-        }
-    }
-
-    #[test]
-    fn unreadable_global_slot_stays_reported_until_replaced() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            global_path(dir.path()),
-            r#"{"slots": [null, {"name": 7}, null, null, null]}"#,
-        )
-        .unwrap();
-        assert!(matches!(
-            load_global(dir.path()).unwrap()[1],
-            Slot::Unreadable(_)
-        ));
-
-        let saved = save_global(dir.path(), 1, Some(&plain("A"))).unwrap();
-        assert_eq!(saved[0], Slot::Filled(plain("A")));
-        assert!(matches!(saved[1], Slot::Unreadable(_)));
-
-        let cleared = save_global(dir.path(), 2, None).unwrap();
-        assert_eq!(cleared[1], Slot::Empty);
-        assert_eq!(
-            load_global(dir.path()).unwrap()[0],
-            Slot::Filled(plain("A"))
-        );
-    }
-
-    #[test]
-    fn invalid_global_file_reads_unreadable_and_save_replaces_it() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(global_path(dir.path()), "not json").unwrap();
-        let loaded = load_global(dir.path()).unwrap();
-        assert!(loaded.iter().all(|s| matches!(s, Slot::Unreadable(_))));
-
-        let saved = save_global(dir.path(), 3, Some(&plain("B"))).unwrap();
-        assert_eq!(saved[0], Slot::Empty);
-        assert_eq!(saved[2], Slot::Filled(plain("B")));
-    }
 }

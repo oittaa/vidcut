@@ -1,5 +1,4 @@
 use crate::env::AvEnv;
-use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
@@ -93,18 +92,9 @@ impl Live {
     }
 
     pub(super) fn remember_recent(&self, path: &Path) {
-        let file = dirs::state().join("recent.json");
         let canonical = vidcut_system::dirs::canonical(path).unwrap_or(path.to_path_buf());
-        let held = vidcut_system::temp::lock(&file);
-        let mut recent: Vec<PathBuf> = std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        recent.retain(|p| p != &canonical);
-        recent.insert(0, canonical);
-        recent.truncate(10);
-        if held.is_ok() {
-            let _ = vidcut_system::temp::write(&file, json!(recent).to_string().as_bytes());
+        if let Err(e) = vidcut_storage::app_db::AppDb::remember_recent_project(&canonical) {
+            vidcut_log::warn!("recent projects: {e}");
         }
         crate::render_caches::remember(path);
     }
@@ -123,16 +113,17 @@ impl Live {
         let folder = self.render.files().proxies_in(&home);
         self.still_dir = Arc::from(self.render.files().stills_in(&home));
         self.powergrades_dir = Arc::from(env.powergrades_dir());
-        let pg_file = self.powergrades_dir.join("library.json");
-        let stamp = std::fs::metadata(&pg_file)
-            .ok()
-            .map(|m| (m.modified().ok(), m.len()));
+        let stamp = vidcut_storage::app_db::AppDb::powergrades_rev();
         let mut pg_err = None;
-        if self.powergrades_stamp != Some(stamp) {
-            match env.load_powergrades() {
-                Ok(pg) => {
+        let stale = match stamp {
+            Ok(rev) => self.powergrades_stamp != Some(rev),
+            Err(_) => true,
+        };
+        if stale {
+            match env.load_powergrades_with_rev() {
+                Ok((pg, rev)) => {
                     self.powergrades = Arc::new(pg);
-                    self.powergrades_stamp = Some(stamp);
+                    self.powergrades_stamp = Some(rev);
                 }
                 Err(e) => pg_err = Some(e.message),
             }

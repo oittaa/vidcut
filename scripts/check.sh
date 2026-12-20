@@ -937,7 +937,6 @@ fi
 
 step "vidcut-project uses no files, threads or clock"
 # Allowlisted files until their owning step removes them:
-#   voices.rs: step 18
 #   luts.rs (dir only): step 18
 #   plugins.rs: steps 18, 24
 #   catalog.rs, masks.rs: step 19
@@ -952,7 +951,6 @@ project_io=$(
         gsub(/"([^"\\]|\\.)*"/, "", s)
         return s
       }
-      FILENAME == "crates/vidcut-project/src/voices.rs" { next }
       FILENAME == "crates/vidcut-project/src/plugins.rs" { next }
       FILENAME == "crates/vidcut-project/src/catalog.rs" { next }
       FILENAME == "crates/vidcut-project/src/masks.rs" { next }

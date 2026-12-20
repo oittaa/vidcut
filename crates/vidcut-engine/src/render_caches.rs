@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use serde_json::json;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
     CacheClearAnswer, CacheClearRow, CacheListAnswer, CacheListRow, CachedProjectInfo,
@@ -9,19 +8,14 @@ use vidcut_commands::{
 use vidcut_plan::render_cache::{is_cache_file, is_cache_video};
 use vidcut_settings::preferences::PlaybackFiles;
 
-fn known_file() -> PathBuf {
-    vidcut_system::dirs::state().join("projects.json")
-}
-
-fn stored() -> Vec<PathBuf> {
-    std::fs::read_to_string(known_file())
-        .ok()
-        .and_then(|t| serde_json::from_str::<Vec<PathBuf>>(&t).ok())
-        .unwrap_or_default()
-}
-
 fn known() -> Vec<PathBuf> {
-    stored().into_iter().filter(|p| p.is_file()).collect()
+    match vidcut_storage::app_db::AppDb::load_known_projects() {
+        Ok(list) => list.into_iter().filter(|p| p.is_file()).collect(),
+        Err(e) => {
+            vidcut_log::warn!("loading known projects: {e}");
+            Vec::new()
+        }
+    }
 }
 
 pub(crate) fn known_projects() -> Vec<PathBuf> {
@@ -30,19 +24,8 @@ pub(crate) fn known_projects() -> Vec<PathBuf> {
 
 pub(crate) fn remember(project: &Path) {
     let path = canonical(project);
-    if stored().contains(&path) {
-        return;
-    }
-    let file = known_file();
-    let written = vidcut_system::temp::lock(&file).and_then(|_held| {
-        let mut all = stored();
-        if !all.contains(&path) {
-            all.push(path);
-        }
-        vidcut_system::temp::write(&file, json!(all).to_string().as_bytes())
-    });
-    if let Err(e) = written {
-        vidcut_log::warn!("{}: {e}", file.display());
+    if let Err(e) = vidcut_storage::app_db::AppDb::remember_known_project(&path) {
+        vidcut_log::warn!("{}: {e}", vidcut_storage::app_db::path().display());
     }
 }
 

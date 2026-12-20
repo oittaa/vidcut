@@ -74,7 +74,7 @@ pub enum ProjectCommand {
     #[serde(rename = "probe")]
     Probe { path: PathBuf },
     /// List saved attribute registers (`project` stored in the project file and
-    /// `global` stored in `registers.json`). Both scopes return when `scope` is
+    /// `global` stored in `app.db`). Both scopes return when `scope` is
     /// omitted and a project is open.
     #[serde(rename = "registers.list")]
     RegistersList {

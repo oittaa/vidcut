@@ -335,6 +335,7 @@ pub trait System {
     fn audio_outputs(&self, wake: Wake)
     -> Receiver<std::result::Result<Vec<OutputDevice>, String>>;
     fn themes(&self) -> Vec<Listed>;
+    fn recent_projects(&self) -> Vec<PathBuf>;
 }
 
 pub trait Plugins {

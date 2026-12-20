@@ -228,7 +228,7 @@ struct SourceCache {
     multi_tape: bool,
 }
 
-type PgStamp = Option<(Option<std::time::SystemTime>, u64)>;
+type PgStamp = u64;
 
 const PLAYHEADS_KEPT: usize = 64;
 const SOURCE: PlayerId = PlayerId::Source;

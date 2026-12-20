@@ -30,19 +30,12 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
     }
     let dirs = Dirs::here();
     let mut keep: Vec<PathBuf> = Vec::new();
+    let mut skip: Vec<PathBuf> = Vec::new();
+    let app_db = vidcut_storage::app_db::path_in(&dirs.config);
     if !saved {
-        keep.extend(
-            [
-                "presets",
-                "themes",
-                "looks",
-                "LUT",
-                "layouts",
-                "voices.json",
-                "registers.json",
-            ]
-            .map(|d| dirs.config.join(d)),
-        );
+        keep.extend(["presets", "themes", "looks", "LUT", "layouts"].map(|d| dirs.config.join(d)));
+        keep.push(app_db.clone());
+        skip.push(app_db.clone());
     }
     if keep_downloads {
         keep.push(vidcut_system::dirs::models());
@@ -57,13 +50,39 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
         );
     }
     let (dirs, keep) = resolved(dirs, keep);
-    let (removed, kept) = plan(&dirs, &keep)?;
+    let (_, skip) = resolved(
+        Dirs {
+            config: dirs.config.clone(),
+            cache: dirs.cache.clone(),
+            state: dirs.state.clone(),
+        },
+        skip,
+    );
+    let (mut removed, kept) = plan_skipping(&dirs, &keep, &skip)?;
+    let (app_db_rows, mut app_db_err) = if !saved {
+        match vidcut_storage::app_db::AppDb::reset_report(&dirs.config) {
+            Ok(rows) => (rows, None),
+            Err(e) => (Vec::new(), Some(e)),
+        }
+    } else {
+        (Vec::new(), None)
+    };
     if !dry_run {
         vidcut_log::new_file();
         for path in &removed {
             remove(path)?;
         }
+        if !saved && app_db_err.is_none() {
+            app_db_err = vidcut_storage::app_db::AppDb::reset_keep_user_data(&dirs.config).err();
+        }
         vidcut_log::new_file();
+    }
+    if let Some(e) = app_db_err {
+        return Err(e);
+    }
+    let db_path = vidcut_storage::app_db::path_in(&dirs.config);
+    for section in app_db_rows {
+        removed.push(PathBuf::from(format!("{}#{section}", db_path.display())));
     }
     Ok(ResetAnswer { removed, kept })
 }
@@ -78,7 +97,16 @@ fn resolved(dirs: Dirs, keep: Vec<PathBuf>) -> (Dirs, Vec<PathBuf>) {
     (dirs, keep.into_iter().map(real).collect())
 }
 
+#[cfg(test)]
 pub(crate) fn plan(dirs: &Dirs, keep: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    plan_skipping(dirs, keep, &[])
+}
+
+fn plan_skipping(
+    dirs: &Dirs,
+    keep: &[PathBuf],
+    skip_sidecars_of: &[PathBuf],
+) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let roots = [&dirs.config, &dirs.cache, &dirs.state];
     let mut found = (Vec::new(), Vec::new());
     for root in roots {
@@ -87,7 +115,7 @@ pub(crate) fn plan(dirs: &Dirs, keep: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<P
             .filter(|r| **r != root)
             .map(|r| r.as_path())
             .collect();
-        sweep(root, keep, &others, &mut found)?;
+        sweep(root, keep, skip_sidecars_of, &others, &mut found)?;
     }
     Ok(found)
 }
@@ -95,6 +123,7 @@ pub(crate) fn plan(dirs: &Dirs, keep: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<P
 fn sweep(
     dir: &Path,
     keep: &[PathBuf],
+    skip_sidecars_of: &[PathBuf],
     others: &[&Path],
     found: &mut (Vec<PathBuf>, Vec<PathBuf>),
 ) -> Result<()> {
@@ -103,11 +132,19 @@ fn sweep(
             continue;
         }
         let real = vidcut_system::dirs::canonical(&e).ok();
+        if skip_sidecars_of.iter().any(|db| {
+            vidcut_storage::app_db::is_sidecar_of(&e, db)
+                || real
+                    .as_ref()
+                    .is_some_and(|r| vidcut_storage::app_db::is_sidecar_of(r, db))
+        }) {
+            continue;
+        }
         let same = keep.contains(&e) || real.as_ref().is_some_and(|r| keep.contains(r));
         if same {
             found.1.push(e);
         } else if keep.iter().any(|k| k.starts_with(&e)) {
-            sweep(&e, keep, others, found)?;
+            sweep(&e, keep, skip_sidecars_of, others, found)?;
         } else {
             found.0.push(e);
         }

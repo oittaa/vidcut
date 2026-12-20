@@ -166,7 +166,11 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let (theme, theme_error) = chosen_theme(&prefs.appearance.theme);
     let theme = Arc::new(theme);
     let env = AvEnv::new();
-    let powergrades = Arc::new(env.load_powergrades().unwrap_or_default());
+    let (powergrades, powergrades_stamp) = match env.load_powergrades_with_rev() {
+        Ok((pg, rev)) => (pg, Some(rev)),
+        Err(_) => (Default::default(), None),
+    };
+    let powergrades = Arc::new(powergrades);
     let powergrades_dir: Arc<Path> = Arc::from(env.powergrades_dir());
     let registers_dir: Arc<Path> = Arc::from(
         config
@@ -249,7 +253,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         still_dir: Arc::from(Path::new("")),
         powergrades,
         powergrades_dir,
-        powergrades_stamp: None,
+        powergrades_stamp,
         registers_dir,
         missing_watch: missing::MissingWatch::start(tx.clone()),
         thumbs_wanted: HashMap::new(),

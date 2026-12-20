@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -69,36 +68,6 @@ impl KnownVoice {
 pub struct Library {
     #[serde(default)]
     pub voices: Vec<KnownVoice>,
-}
-
-pub fn path() -> PathBuf {
-    vidcut_system::dirs::config().join("voices.json")
-}
-
-pub fn read(path: &Path) -> Result<Library> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Library::default()),
-        Err(e) => return Err(Error::internal(format!("{}: {e}", path.display()))),
-    };
-    serde_json::from_str(&text).map_err(|e| Error::usage(format!("{}: {e}", path.display())))
-}
-
-pub fn change<T>(
-    path: &Path,
-    dry_run: bool,
-    edit: impl FnOnce(&mut Library) -> Result<T>,
-) -> Result<T> {
-    if dry_run {
-        return edit(&mut read(path)?);
-    }
-    let failed = |e: std::io::Error| Error::internal(format!("{}: {e}", path.display()));
-    let _held = vidcut_system::temp::lock(path).map_err(failed)?;
-    let mut lib = read(path)?;
-    let done = edit(&mut lib)?;
-    let text = serde_json::to_string_pretty(&lib).map_err(|e| Error::internal(e.to_string()))?;
-    vidcut_system::temp::write(path, text.as_bytes()).map_err(failed)?;
-    Ok(done)
 }
 
 impl Library {
@@ -860,46 +829,6 @@ mod tests {
         assert_eq!(report.matched.len(), 1);
         assert_eq!(sp.links.get("m2/0/1").map(String::as_str), Some("r1/2"));
         assert_eq!(sp.links.get("m2/0/2"), None);
-    }
-
-    #[test]
-    fn library_enroll_rename_and_remove_round_trip() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("voices.json");
-        let mut lib = read(&file).unwrap();
-        assert!(lib.voices.is_empty());
-        let (v, created) = lib
-            .enroll(
-                None,
-                Some("Alice"),
-                None,
-                VoiceSample {
-                    secs: 3.0,
-                    vector: vec![3.0, 4.0],
-                    source: Some("clip1".into()),
-                },
-                MODEL,
-            )
-            .unwrap();
-        assert!(created);
-        assert_eq!(v.id, "v1");
-        let renamed = lib
-            .rename("v1", Some("Alice Smith"), Some(Some("#00ff00".into())))
-            .unwrap();
-        assert_eq!(renamed.name, "Alice Smith");
-        assert_eq!(renamed.color.as_deref(), Some("#00ff00"));
-        change(&file, false, |saved| {
-            *saved = lib;
-            Ok(())
-        })
-        .unwrap();
-        let back = read(&file).unwrap();
-        assert_eq!(back.voices.len(), 1);
-        assert_eq!(back.voices[0].name, "Alice Smith");
-        let mut back = back;
-        let removed = back.remove("alice smith").unwrap();
-        assert_eq!(removed.id, "v1");
-        assert!(back.voices.is_empty());
     }
 
     #[test]

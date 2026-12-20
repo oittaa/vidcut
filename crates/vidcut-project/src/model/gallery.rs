@@ -56,7 +56,7 @@ pub struct PowerGrades {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stills: Vec<Still>,
     pub next_album: u64,
-    pub(crate) next_still: u64,
+    pub next_still: u64,
 }
 
 impl Default for PowerGrades {

@@ -196,7 +196,7 @@ macro_rules! numbered_two {
                 Self(false, number)
             }
 
-            pub(crate) const fn powergrade_id(number: u64) -> Self {
+            pub const fn powergrade_id(number: u64) -> Self {
                 Self(true, number)
             }
 
@@ -208,7 +208,7 @@ macro_rules! numbered_two {
                 }
             }
 
-            pub(crate) const fn powergrade(self) -> Option<u64> {
+            pub const fn powergrade(self) -> Option<u64> {
                 match self.0 {
                     true => Some(self.1),
                     false => None,
