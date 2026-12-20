@@ -2,7 +2,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
-use notify::Watcher;
 use vidcut_base::Result;
 use vidcut_commands::steps::Steps;
 use vidcut_commands::{Envelope, ProjectCommand, Request, Response};
@@ -11,6 +10,7 @@ use vidcut_project::Project;
 use vidcut_project::model::Settings;
 use vidcut_storage::Store;
 use vidcut_storage::live_file::{LiveFile, Saved, Saving, Written};
+use vidcut_storage::settings::watch::Watcher;
 
 use super::Msg;
 
@@ -203,50 +203,22 @@ pub(super) fn watcher(
     relevant: impl Fn(&Path) -> bool + Send + 'static,
     inbox: Sender<Msg>,
     changed: fn() -> Msg,
-) -> Option<notify::RecommendedWatcher> {
-    notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if let Ok(event) = event
-            && !matches!(event.kind, notify::EventKind::Access(_))
-            && event.paths.iter().any(|p| relevant(p))
-        {
-            let _ = inbox.send(changed());
-        }
+) -> Option<Watcher> {
+    Watcher::matching(relevant, move || {
+        let _ = inbox.send(changed());
     })
-    .ok()
 }
 
-pub(super) fn watch_dir(
-    dir: &Path,
-    inbox: Sender<Msg>,
-    changed: fn() -> Msg,
-) -> Option<notify::RecommendedWatcher> {
-    let mut watcher = watcher(
-        |p| p.extension().is_some_and(|e| e == "toml"),
-        inbox,
-        changed,
-    )?;
-    watcher
-        .watch(dir, notify::RecursiveMode::NonRecursive)
-        .ok()?;
-    Some(watcher)
+pub(super) fn watch_dir(dir: &Path, inbox: Sender<Msg>, changed: fn() -> Msg) -> Option<Watcher> {
+    Watcher::watch_toml_dir(dir, move || {
+        let _ = inbox.send(changed());
+    })
 }
 
-pub(super) fn watch(
-    path: &Path,
-    inbox: Sender<Msg>,
-    changed: fn() -> Msg,
-) -> Option<notify::RecommendedWatcher> {
-    let dir = path.parent()?.to_path_buf();
-    let name = path.file_name()?.to_os_string();
-    let mut watcher = watcher(
-        move |p| p.file_name() == Some(name.as_os_str()),
-        inbox,
-        changed,
-    )?;
-    watcher
-        .watch(&dir, notify::RecursiveMode::NonRecursive)
-        .ok()?;
-    Some(watcher)
+pub(super) fn watch(path: &Path, inbox: Sender<Msg>, changed: fn() -> Msg) -> Option<Watcher> {
+    Watcher::watch_file(path, move || {
+        let _ = inbox.send(changed());
+    })
 }
 
 #[cfg(test)]

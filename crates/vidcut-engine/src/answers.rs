@@ -28,8 +28,8 @@ use vidcut_project::model::{
     Title, TrackClip, TrackId,
 };
 use vidcut_project::transcript::{Asked, Speech};
-use vidcut_settings::layouts;
 use vidcut_settings::looks::{Look, LookKind};
+use vidcut_storage::settings::layouts;
 
 use vidcut_bridge::{Edits, Models, OtioFile};
 

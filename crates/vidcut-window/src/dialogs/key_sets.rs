@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use eframe::egui;
 use egui_phosphor::regular as icon;
 use vidcut_commands::{ProjectCommand, Request};
-use vidcut_settings::key_sets::{self, OWN, same};
+use vidcut_settings::key_sets::{OWN, same};
 use vidcut_settings::shortcuts::{Bindings, Custom};
 
 use crate::dialog;
@@ -95,7 +95,7 @@ impl KeySetsUi {
     }
 
     fn pick(&mut self, in_force: &Bindings, name: &str) {
-        let picked = key_sets::find(&key_sets::dir(), name).and_then(|set| {
+        let picked = vidcut_bridge::ask().key_set(name).and_then(|set| {
             let named = (!same(&set.name, OWN)).then(|| set.name.clone());
             Bindings::in_set(named, &set.keys, &set.keys)
         });

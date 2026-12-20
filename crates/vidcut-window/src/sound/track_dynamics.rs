@@ -576,7 +576,7 @@ impl Workspace {
                 }
             }
         }
-        let users = dynamics_presets::list_user_presets(&dynamics_presets::presets_dir());
+        let users = vidcut_bridge::ask().dynamics_user_presets();
         self.sound.track_dynamics = TrackDynamicsUi {
             open: Some(id),
             users,
@@ -732,14 +732,10 @@ impl Workspace {
                 self.sound.track_dynamics.save_prompt = Some((String::new(), true));
             }
             PresetAction::Delete(preset_name) => {
-                match dynamics_presets::delete_user_preset(
-                    &dynamics_presets::presets_dir(),
-                    &preset_name,
-                    false,
-                ) {
-                    Ok(_) => {
+                match vidcut_bridge::ask().delete_dynamics_preset(&preset_name) {
+                    Ok(()) => {
                         self.sound.track_dynamics.users =
-                            dynamics_presets::list_user_presets(&dynamics_presets::presets_dir());
+                            vidcut_bridge::ask().dynamics_user_presets();
                     }
                     Err(e) => self.say(e.to_string()),
                 }
@@ -754,21 +750,14 @@ impl Workspace {
             };
             match dialog::name_window(ctx, prompt, &mut preset_name, &mut focus, |_, _| {}) {
                 Some(true) => {
-                    let dir = dynamics_presets::presets_dir();
-                    if dynamics_presets::user_preset_exists(&dir, &preset_name) {
+                    if vidcut_bridge::ask().dynamics_preset_exists(&preset_name) {
                         self.sound.track_dynamics.confirm_replace =
                             Some((preset_name.trim().to_string(), d.clone()));
                     } else {
-                        match dynamics_presets::save_user_preset(
-                            &dir,
-                            &preset_name,
-                            &d,
-                            false,
-                            false,
-                        ) {
-                            Ok(_) => {
+                        match vidcut_bridge::ask().save_dynamics_preset(&preset_name, &d, false) {
+                            Ok(()) => {
                                 self.sound.track_dynamics.users =
-                                    dynamics_presets::list_user_presets(&dir);
+                                    vidcut_bridge::ask().dynamics_user_presets();
                             }
                             Err(e) => self.say(e.to_string()),
                         }
@@ -789,10 +778,10 @@ impl Workspace {
                 });
             });
             if replace {
-                let dir = dynamics_presets::presets_dir();
-                match dynamics_presets::save_user_preset(&dir, &replace_name, &snap, true, false) {
-                    Ok(_) => {
-                        self.sound.track_dynamics.users = dynamics_presets::list_user_presets(&dir);
+                match vidcut_bridge::ask().save_dynamics_preset(&replace_name, &snap, true) {
+                    Ok(()) => {
+                        self.sound.track_dynamics.users =
+                            vidcut_bridge::ask().dynamics_user_presets();
                     }
                     Err(e) => self.say(e.to_string()),
                 }

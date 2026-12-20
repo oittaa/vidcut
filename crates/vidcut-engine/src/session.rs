@@ -375,8 +375,13 @@ pub(crate) fn run_with(
                     ));
                 }
             };
-            let (look, path) =
-                crate::looks::save(&looks::dir(), name, &styled, *overwrite, envelope.dry_run)?;
+            let (look, path) = crate::looks::save(
+                &vidcut_storage::settings::looks::dir(),
+                name,
+                &styled,
+                *overwrite,
+                envelope.dry_run,
+            )?;
             picture_answer(vidcut_commands::PictureAnswer::LooksSave(Box::new(
                 vidcut_commands::LooksSaveAnswer {
                     look: listed_look(&look),
@@ -385,7 +390,12 @@ pub(crate) fn run_with(
             )))
         }
         Request::Picture(PictureCommand::LooksDelete { kind, name }) => {
-            let path = crate::looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
+            let path = crate::looks::delete(
+                &vidcut_storage::settings::looks::dir(),
+                *kind,
+                name,
+                envelope.dry_run,
+            )?;
             picture_answer(vidcut_commands::PictureAnswer::LooksDelete(
                 vidcut_commands::LooksDeleteAnswer {
                     deleted: name.trim().to_string(),
@@ -395,11 +405,11 @@ pub(crate) fn run_with(
             ))
         }
         Request::Sound(SoundCommand::DynamicsPresetsList {}) => {
-            let dir = vidcut_settings::dynamics::presets_dir();
+            let dir = vidcut_storage::settings::dynamics::presets_dir();
             Response {
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsList(
                     DynamicsPresetsListAnswer {
-                        presets: vidcut_settings::dynamics::list_all_presets(&dir),
+                        presets: vidcut_storage::settings::dynamics::list_all_presets(&dir),
                         path: dir,
                     },
                 )),
@@ -417,9 +427,10 @@ pub(crate) fn run_with(
                     "dynamics.presets.save needs `track` or `dynamics`",
                 ));
             };
-            let d = vidcut_settings::dynamics::patched_named(set)?;
-            let dir = vidcut_settings::dynamics::presets_dir();
-            let (preset, path) = vidcut_settings::dynamics::save_user_preset(
+            let dir = vidcut_storage::settings::dynamics::presets_dir();
+            let users = vidcut_storage::settings::dynamics::list_user_presets(&dir);
+            let d = vidcut_settings::dynamics::patched_named(set, &users)?;
+            let (preset, path) = vidcut_storage::settings::dynamics::save_user_preset(
                 &dir,
                 name,
                 &d,
@@ -434,8 +445,12 @@ pub(crate) fn run_with(
             }
         }
         Request::Sound(SoundCommand::DynamicsPresetsDelete { name }) => {
-            let dir = vidcut_settings::dynamics::presets_dir();
-            let path = vidcut_settings::dynamics::delete_user_preset(&dir, name, envelope.dry_run)?;
+            let dir = vidcut_storage::settings::dynamics::presets_dir();
+            let path = vidcut_storage::settings::dynamics::delete_user_preset(
+                &dir,
+                name,
+                envelope.dry_run,
+            )?;
             Response {
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsDelete(
                     DynamicsPresetDeletedAnswer {

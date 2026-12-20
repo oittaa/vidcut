@@ -64,7 +64,7 @@ pub use source_overwrite::{Placed, SourceLining, source_overwrite};
 pub(crate) use source_overwrite::{file_start_at, synced_at};
 pub use tracks::{
     TrackProps, add_track, insert_at as insert_track_at, move_track, remove_track, retain_tracks,
-    set_track,
+    set_track, set_track_with,
 };
 pub use transition::{
     Made, cross_fade_joins, dissolve, dissolve_clips, planned as dissolve_sides,

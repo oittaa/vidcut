@@ -3,6 +3,7 @@ pub mod cache_db;
 mod history;
 pub mod live_file;
 mod lock;
+pub mod settings;
 pub mod store;
 
 pub use lock::is_window_owned;

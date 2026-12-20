@@ -5515,7 +5515,6 @@ version = "0.1.0"
 dependencies = [
  "keyring",
  "libc",
- "notify",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "pollster",
@@ -5681,7 +5680,6 @@ dependencies = [
  "toml",
  "vidcut-base",
  "vidcut-project",
- "vidcut-system",
 ]
 
 [[package]]
@@ -5689,6 +5687,7 @@ name = "vidcut-storage"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "notify",
  "rmp-serde",
  "rusqlite",
  "serde",

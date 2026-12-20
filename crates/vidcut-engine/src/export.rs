@@ -5,7 +5,6 @@ use vidcut_project::export::names::{
     DEFAULT_REEL, kept_levels, sanitize, sanitize_reel, sanitize_suffix,
 };
 use vidcut_project::model::{MediaId, SheetId, TimelineId};
-use vidcut_system::dirs;
 
 use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
@@ -48,8 +47,7 @@ use vidcut_project::lookup;
 use vidcut_project::lookup::titles::default_length;
 
 fn read_preset_file_as(path: &Path, name_override: Option<&str>) -> Result<Preset> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
+    let text = vidcut_storage::settings::presets::read_text(path)?;
     parse_toml(&text, path, name_override)
 }
 
@@ -59,16 +57,8 @@ fn read_preset_file(path: &Path) -> Result<Preset> {
 
 pub(crate) fn presets() -> Result<Vec<Preset>> {
     let mut all = builtin_presets();
-    let dir = dirs::config().join("presets");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Ok(all);
-    };
-    let mut files: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
-        .collect();
-    files.sort();
+    let dir = vidcut_storage::settings::presets::dir();
+    let files = vidcut_storage::settings::presets::list_toml_files(&dir);
     let mut users = Vec::with_capacity(files.len());
     for path in files {
         users.push(read_preset_file(&path)?);
@@ -95,11 +85,11 @@ fn preset_file_in(dir: &Path, name: &str) -> PathBuf {
 }
 
 fn user_preset_path(name: &str) -> PathBuf {
-    preset_file_in(&dirs::config().join("presets"), name)
+    preset_file_in(&vidcut_storage::settings::presets::dir(), name)
 }
 
 pub(crate) fn is_user_preset(name: &str) -> bool {
-    user_preset_path(name).exists()
+    vidcut_storage::settings::presets::exists(&user_preset_path(name))
 }
 
 pub(crate) struct PresetSave<'a> {
@@ -151,10 +141,7 @@ pub(crate) fn save_preset(s: &PresetSave<'_>) -> Result<vidcut_commands::PresetF
         return Ok(vidcut_commands::PresetFileAnswer { preset, path });
     }
     let text = format_toml(&preset)?;
-    let dir = path.parent().expect("has a parent");
-    std::fs::create_dir_all(dir).map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-    vidcut_system::temp::write(&path, text.as_bytes())
-        .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
+    vidcut_storage::settings::presets::write_text(&path, &text)?;
     Ok(vidcut_commands::PresetFileAnswer { preset, path })
 }
 
@@ -163,7 +150,7 @@ pub(crate) fn delete_preset(
     dry_run: bool,
 ) -> Result<vidcut_commands::PresetDeletedAnswer> {
     let path = user_preset_path(name);
-    if !path.exists() {
+    if !vidcut_storage::settings::presets::exists(&path) {
         return Err(if builtin_presets().iter().any(|p| p.name == name) {
             Error::invalid(format!("{name:?} is built in and can't be deleted"))
         } else {
@@ -171,8 +158,7 @@ pub(crate) fn delete_preset(
         });
     }
     if !dry_run {
-        std::fs::remove_file(&path)
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
+        vidcut_storage::settings::presets::remove_file(&path)?;
     }
     Ok(vidcut_commands::PresetDeletedAnswer {
         deleted: name.to_string(),
@@ -186,7 +172,7 @@ fn export_preset_from(
     overwrite: bool,
     dry_run: bool,
 ) -> Result<vidcut_commands::PresetFileAnswer> {
-    if path.exists() && !overwrite {
+    if vidcut_storage::settings::presets::exists(path) && !overwrite {
         return Err(Error::invalid(format!(
             "{} exists; pass overwrite to replace it",
             path.display()
@@ -194,12 +180,7 @@ fn export_preset_from(
     }
     let text = format_toml(p)?;
     if !dry_run {
-        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-        }
-        vidcut_system::temp::write(path, text.as_bytes())
-            .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
+        vidcut_storage::settings::presets::write_text(path, &text)?;
     }
     Ok(vidcut_commands::PresetFileAnswer {
         preset: p.clone(),
@@ -241,9 +222,7 @@ fn import_preset_into(
         });
     }
     let text = format_toml(&p)?;
-    std::fs::create_dir_all(dir).map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-    vidcut_system::temp::write(&dest, text.as_bytes())
-        .map_err(|e| Error::usage(format!("{}: {e}", dest.display())))?;
+    vidcut_storage::settings::presets::write_text(&dest, &text)?;
     Ok(vidcut_commands::PresetFileAnswer {
         preset: p,
         path: dest,
@@ -257,7 +236,7 @@ pub(crate) fn import_preset(
     dry_run: bool,
 ) -> Result<vidcut_commands::PresetFileAnswer> {
     import_preset_into(
-        &dirs::config().join("presets"),
+        &vidcut_storage::settings::presets::dir(),
         path,
         name,
         overwrite,

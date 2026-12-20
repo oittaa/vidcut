@@ -7,9 +7,12 @@ use vidcut_project::playback::OutputDevice;
 
 use vidcut_base::Result;
 use vidcut_bridge::{Strips, System, Wake};
+use vidcut_project::model::{BusOrTrack, TrackDynamics};
 use vidcut_project::model::{Project, TimelineSpace};
 use vidcut_project::scopes::Mark;
 use vidcut_project::speech::SpeechService;
+use vidcut_settings::dynamics::DynamicsUserPreset;
+use vidcut_settings::key_sets::KeySet;
 use vidcut_settings::preferences::{Preferences, Scope, Scopes, Thumbnails};
 use vidcut_settings::themes::Listed;
 
@@ -82,7 +85,53 @@ impl System for Answers {
     }
 
     fn themes(&self) -> Vec<Listed> {
-        vidcut_settings::themes::list(&crate::look::current())
+        vidcut_storage::settings::themes::list(&crate::look::current())
+    }
+
+    fn preferences_path(&self) -> std::path::PathBuf {
+        vidcut_storage::settings::preferences_path()
+    }
+
+    fn key_set(&self, name: &str) -> Result<KeySet> {
+        vidcut_storage::settings::key_sets::find(&vidcut_storage::settings::key_sets::dir(), name)
+    }
+
+    fn dynamics_user_presets(&self) -> Vec<DynamicsUserPreset> {
+        vidcut_storage::settings::dynamics::list_user_presets(
+            &vidcut_storage::settings::dynamics::presets_dir(),
+        )
+    }
+
+    fn dynamics_preset_exists(&self, name: &str) -> bool {
+        vidcut_storage::settings::dynamics::user_preset_exists(
+            &vidcut_storage::settings::dynamics::presets_dir(),
+            name,
+        )
+    }
+
+    fn save_dynamics_preset(
+        &self,
+        name: &str,
+        dynamics: &TrackDynamics<BusOrTrack>,
+        overwrite: bool,
+    ) -> Result<()> {
+        vidcut_storage::settings::dynamics::save_user_preset(
+            &vidcut_storage::settings::dynamics::presets_dir(),
+            name,
+            dynamics,
+            overwrite,
+            false,
+        )
+        .map(|_| ())
+    }
+
+    fn delete_dynamics_preset(&self, name: &str) -> Result<()> {
+        vidcut_storage::settings::dynamics::delete_user_preset(
+            &vidcut_storage::settings::dynamics::presets_dir(),
+            name,
+            false,
+        )
+        .map(|_| ())
     }
 
     fn recent_projects(&self) -> Vec<std::path::PathBuf> {

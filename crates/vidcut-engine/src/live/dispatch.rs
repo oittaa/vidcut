@@ -1640,7 +1640,7 @@ impl Live {
                 })
             }
             Request::Window(WindowCommand::GuiLayoutList {}) => {
-                let layouts = vidcut_settings::layouts::list();
+                let layouts = vidcut_storage::settings::layouts::list();
                 let (locked, active, modified) = match self.renderer.gui_state() {
                     Some(s) => (s.layout_locked, s.active_layout, s.layout_modified),
                     None => (self.layout_locked, self.active_layout.clone(), false),
@@ -1665,7 +1665,9 @@ impl Live {
                     Err(e) => return Step::Now(Err(e)),
                 };
                 if envelope.dry_run {
-                    if !overwrite && vidcut_settings::layouts::find_existing(&name).is_some() {
+                    if !overwrite
+                        && vidcut_storage::settings::layouts::find_existing(&name).is_some()
+                    {
                         return Step::Now(Err(Error::conflict(format!(
                             "layout {name:?} already exists"
                         ))));
@@ -1676,7 +1678,7 @@ impl Live {
                                 vidcut_commands::GuiLayoutSaveAnswer {
                                     active: name.clone(),
                                     name,
-                                    layouts: vidcut_settings::layouts::list(),
+                                    layouts: vidcut_storage::settings::layouts::list(),
                                 },
                             ),
                         ),
@@ -1687,11 +1689,17 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    if !overwrite && vidcut_settings::layouts::find_existing(&name).is_some() {
+                    if !overwrite
+                        && vidcut_storage::settings::layouts::find_existing(&name).is_some()
+                    {
                         return Err(Error::conflict(format!("layout {name:?} already exists")));
                     }
                     let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
-                    vidcut_settings::layouts::save(&name, &snap.layout_snapshot, overwrite)?;
+                    vidcut_storage::settings::layouts::save(
+                        &name,
+                        &snap.layout_snapshot,
+                        overwrite,
+                    )?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutSaved {
@@ -1710,7 +1718,7 @@ impl Live {
                                 vidcut_commands::GuiLayoutSaveAnswer {
                                     name,
                                     active: s.active_layout,
-                                    layouts: vidcut_settings::layouts::list(),
+                                    layouts: vidcut_storage::settings::layouts::list(),
                                 },
                             ),
                         ),
@@ -1728,7 +1736,7 @@ impl Live {
                     .gui_state()
                     .map_or(self.layout_locked, |s| s.layout_locked);
                 if envelope.dry_run {
-                    let preset = match vidcut_settings::layouts::load(&name) {
+                    let preset = match vidcut_storage::settings::layouts::load(&name) {
                         Ok(p) => p,
                         Err(e) => return Step::Now(Err(e)),
                     };
@@ -1750,7 +1758,7 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    let preset = vidcut_settings::layouts::load(&name)?;
+                    let preset = vidcut_storage::settings::layouts::load(&name)?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutLoad {
@@ -1784,7 +1792,7 @@ impl Live {
                     Err(e) => return Step::Now(Err(e)),
                 };
                 if envelope.dry_run {
-                    if vidcut_settings::layouts::find_existing(&name).is_none() {
+                    if vidcut_storage::settings::layouts::find_existing(&name).is_none() {
                         return Step::Now(Err(Error::not_found(format!(
                             "no saved layout {name:?}"
                         ))));
@@ -1804,7 +1812,7 @@ impl Live {
                                     } else {
                                         cur_active
                                     },
-                                    layouts: vidcut_settings::layouts::list(),
+                                    layouts: vidcut_storage::settings::layouts::list(),
                                 },
                             ),
                         ),
@@ -1815,12 +1823,12 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    if vidcut_settings::layouts::find_existing(&name).is_none() {
+                    if vidcut_storage::settings::layouts::find_existing(&name).is_none() {
                         return Err(Error::not_found(format!("no saved layout {name:?}")));
                     }
                     let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
                     let was_active = snap.active_layout.to_lowercase() == name.to_lowercase();
-                    vidcut_settings::layouts::delete(&name)?;
+                    vidcut_storage::settings::layouts::delete(&name)?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutDeleted(name.clone())],
@@ -1838,7 +1846,7 @@ impl Live {
                                 vidcut_commands::GuiLayoutDeleteAnswer {
                                     deleted: name,
                                     active: s.active_layout,
-                                    layouts: vidcut_settings::layouts::list(),
+                                    layouts: vidcut_storage::settings::layouts::list(),
                                 },
                             ),
                         ),

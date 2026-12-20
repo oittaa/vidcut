@@ -172,6 +172,16 @@ pub fn set_track(
     id: TrackId,
     props: &TrackProps,
 ) -> Result<()> {
+    set_track_with(p, sheet_id, id, props, &[])
+}
+
+pub fn set_track_with(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: TrackId,
+    props: &TrackProps,
+    users: &[vidcut_settings::dynamics::DynamicsUserPreset],
+) -> Result<()> {
     if let Some(v) = props.volume_db
         && !vidcut_project::fader::FADER.contains(&v)
     {
@@ -196,7 +206,7 @@ pub fn set_track(
     }
     if let Some(Some(set)) = &props.dynamics {
         let old = ti.and_then(|i| p.tracks(sheet_id).at(i).head.dynamics.as_ref());
-        vidcut_settings::dynamics::check(old, set, props.sidechain_source)?;
+        vidcut_settings::dynamics::check(old, set, props.sidechain_source, users)?;
         if let Some(src) = &props.sidechain_source {
             vidcut_project::dynamics::checked_track_source(p.tracks(sheet_id), id, src.as_ref())?;
         }
@@ -292,7 +302,12 @@ pub fn set_track(
         t.dynamics = change
             .as_ref()
             .map(|set| {
-                vidcut_settings::dynamics::patched(t.dynamics.as_ref(), set, props.sidechain_source)
+                vidcut_settings::dynamics::patched(
+                    t.dynamics.as_ref(),
+                    set,
+                    props.sidechain_source,
+                    users,
+                )
             })
             .transpose()?;
     }

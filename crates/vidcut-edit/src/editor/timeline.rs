@@ -1291,7 +1291,7 @@ fn track_set(
     if let Some(o) = outputs {
         ops::buses::set_outputs(p, sheet_id, id, o)?;
     }
-    ops::set_track(p, sheet_id, id, &props)?;
+    ops::set_track_with(p, sheet_id, id, &props, &calc.settings.dynamics_presets)?;
     Ok(TimelineAnswer::TrackSet)
 }
 

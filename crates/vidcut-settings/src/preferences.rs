@@ -1109,10 +1109,6 @@ pub struct CachePatch {
     pub gb: Option<u64>,
 }
 
-pub fn path() -> PathBuf {
-    vidcut_system::dirs::config().join("preferences.toml")
-}
-
 pub fn set_fillers(
     lists: &mut BTreeMap<String, Vec<String>>,
     changes: &BTreeMap<String, Option<Vec<String>>>,

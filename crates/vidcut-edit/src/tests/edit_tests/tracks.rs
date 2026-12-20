@@ -42,6 +42,7 @@ fn effects_order_trim_polarity_and_bus_inserts_round_trip_otio() {
             effects_in: Some(false),
             ..Default::default()
         },
+        &[],
     )
     .unwrap();
     let doc = otio::export(&p, &p.open_sheet(), "test", None, otio::Locations::Absolute).unwrap();

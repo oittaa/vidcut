@@ -168,7 +168,7 @@ impl AvEnv {
         &self,
         kind: vidcut_settings::looks::LookKind,
     ) -> vidcut_settings::looks::Listing {
-        crate::looks::read(&vidcut_settings::looks::dir(), kind)
+        crate::looks::read(&vidcut_storage::settings::looks::dir(), kind)
     }
 
     pub(crate) fn settings_for(
@@ -188,7 +188,15 @@ impl AvEnv {
     fn settings_with(&self, load_plugins: bool) -> vidcut_edit::EditSettings {
         let prefs = crate::preferences::load().unwrap_or_default();
         let base_dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
-        let looks_dir = vidcut_settings::looks::dir();
+        let looks_dir = vidcut_storage::settings::looks::dir();
+        let dynamics_presets_dir = vidcut_storage::settings::dynamics::presets_dir();
+        let dynamics_files =
+            vidcut_storage::settings::dynamics::list_user_preset_files(&dynamics_presets_dir);
+        let dynamics_preset_paths = dynamics_files
+            .iter()
+            .map(|(path, preset)| (preset.name.to_lowercase(), path.clone()))
+            .collect();
+        let dynamics_presets = dynamics_files.into_iter().map(|(_, p)| p).collect();
         let local_stamp = vidcut_project::when::local_time(vidcut_system::time::now_ms())
             .map_or_else(String::new, |t| t.full().replacen(' ', "-", 1));
         let audio_plugins = if load_plugins {
@@ -218,6 +226,9 @@ impl AvEnv {
             proxy_dir: prefs.playback_files.proxies_in(&base_dir),
             stills_dir: prefs.playback_files.stills_in(&base_dir),
             powergrades_dir: vidcut_storage::app_db::powergrades_dir(),
+            dynamics_presets_dir,
+            dynamics_presets,
+            dynamics_preset_paths,
         }
     }
 

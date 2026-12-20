@@ -12,8 +12,8 @@ use vidcut_commands::{Envelope, LayoutPreset, Page};
 use vidcut_engine::live;
 use vidcut_engine::system;
 use vidcut_project::model::{Clip, ClipAudio, MediaId, Project, Track, TrackKind};
-use vidcut_settings::layouts;
 use vidcut_storage::Store;
+use vidcut_storage::settings::layouts;
 
 #[path = "gui_speed/edits.rs"]
 mod edits;

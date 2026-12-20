@@ -95,7 +95,7 @@ pub(super) fn try_edit(
             name,
             color,
         } => plain(bus_add(p, *format, name.as_deref(), color.as_deref())),
-        SoundCommand::BusSet(params) => plain(bus_set(p, sheet_id, params)),
+        SoundCommand::BusSet(params) => plain(bus_set(p, sheet_id, params, settings)),
         SoundCommand::BusRemove { bus } => plain(bus_remove(p, sheet_id, *bus)),
         SoundCommand::SendAdd(params) => plain(send_add(p, sheet_id, params)),
         SoundCommand::SendSet(params) => plain(send_set(p, sheet_id, params)),
@@ -194,7 +194,7 @@ pub(super) fn try_query(
     p: &Project,
     sheet_id: &SheetId,
     request: &Request,
-    calc: &CalcCtx<'_>,
+    calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Option<Ask<(SoundAnswer, TrackNames)>> {
@@ -236,6 +236,7 @@ pub(super) fn try_query(
             dynamics.as_deref(),
             *overwrite,
             dry_run,
+            calc,
         )),
         SoundCommand::DynamicsPresetsList {}
         | SoundCommand::DynamicsPresetsSave { track: None, .. }
@@ -651,6 +652,7 @@ fn bus_set(
     p: &mut Project,
     sheet_id: &SheetId,
     params: &BusSet,
+    settings: &EditSettings,
 ) -> Result<(SoundAnswer, TrackNames)> {
     let BusSet {
         bus,
@@ -684,7 +686,7 @@ fn bus_set(
         sidechain_source,
         color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
     };
-    ops::buses::set(p, sheet_id, *bus, &props)?;
+    ops::buses::set(p, sheet_id, *bus, &props, &settings.dynamics_presets)?;
     Ok((SoundAnswer::BusSet, TrackNames::default()))
 }
 
@@ -1207,6 +1209,7 @@ fn vca_set(p: &mut Project, params: &VcaSet) -> Result<(SoundAnswer, TrackNames)
     Ok((SoundAnswer::VcaSet, TrackNames::default()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dynamics_presets_save(
     p: &Project,
     sheet_id: &SheetId,
@@ -1215,6 +1218,7 @@ fn dynamics_presets_save(
     dynamics: Option<&TrackDynamicsSet>,
     overwrite: bool,
     dry_run: bool,
+    calc: &mut CalcCtx<'_>,
 ) -> Result<(SoundAnswer, TrackNames)> {
     if dynamics.is_some() {
         return Err(Error::usage(
@@ -1243,13 +1247,26 @@ fn dynamics_presets_save(
         TrackOrBusRef::Slot(slot) => track_dynamics(p.tracks(sheet_id).by_slot(*slot))?,
         TrackOrBusRef::Name(_) => track_dynamics(None)?,
     };
-    let (preset, path) = vidcut_settings::dynamics::save_user_preset(
-        &vidcut_settings::dynamics::presets_dir(),
+    let preset = vidcut_settings::dynamics::check_save(
+        &calc.settings.dynamics_presets,
         name,
         &current,
         overwrite,
-        dry_run,
     )?;
+    let path = calc
+        .settings
+        .dynamics_preset_paths
+        .get(&preset.name.to_lowercase())
+        .cloned()
+        .unwrap_or_else(|| {
+            calc.settings
+                .dynamics_presets_dir
+                .join(format!("{}.toml", preset.name))
+        });
+    if !dry_run {
+        let text = vidcut_settings::dynamics::format_toml(&preset)?;
+        calc.write_file(path.clone(), text.into_bytes());
+    }
     Ok((
         SoundAnswer::DynamicsPresetsSave(DynamicsPresetSavedAnswer { preset, path }),
         TrackNames::default(),

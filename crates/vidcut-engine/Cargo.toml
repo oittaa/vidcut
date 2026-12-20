@@ -28,7 +28,6 @@ wgpu.workspace = true
 pollster.workspace = true
 profiling.workspace = true
 libc.workspace = true
-notify.workspace = true
 keyring.workspace = true
 
 [target.'cfg(windows)'.dependencies]
