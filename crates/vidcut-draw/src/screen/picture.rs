@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-use vidcut_project::model::{AlphaMode, Retime, Upscaler};
+use vidcut_project::model::AlphaMode;
+pub use vidcut_project::render_cache::{Made, Making, Upscaled};
 
 use vidcut_media::card::Pixels;
 use vidcut_media::color::{Colors, colors_of};
@@ -100,36 +100,6 @@ pub struct Matted {
     pub picture: Arc<Picture>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub enum Made {
-    Solid([u8; 3]),
-    Generated,
-    Still,
-    Source(Option<i64>),
-    Between {
-        retime: Retime,
-        frames: [Option<i64>; 2],
-        at: f64,
-        took: Duration,
-    },
-    Nearer {
-        retime: Retime,
-        frame: Option<i64>,
-        at: f64,
-    },
-    Smooth {
-        retime: Retime,
-        at: f64,
-        took: Duration,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Upscaled {
-    pub upscaler: Upscaler,
-    pub sizes: Option<[(u32, u32); 2]>,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Origin {
     pub made: Made,
@@ -138,8 +108,6 @@ pub struct Origin {
     pub took: Duration,
     pub cached: Option<Arc<Cached>>,
 }
-
-pub type Making = (Made, Option<Upscaled>);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cached {

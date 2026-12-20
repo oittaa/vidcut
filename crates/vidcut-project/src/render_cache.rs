@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -237,4 +239,42 @@ impl Part {
     pub fn has(&self, frame: i64) -> bool {
         self.cached.iter().any(|&(a, b)| (a..b).contains(&frame))
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Made {
+    Solid([u8; 3]),
+    Generated,
+    Still,
+    Source(Option<i64>),
+    Between {
+        retime: Retime,
+        frames: [Option<i64>; 2],
+        at: f64,
+        took: Duration,
+    },
+    Nearer {
+        retime: Retime,
+        frame: Option<i64>,
+        at: f64,
+    },
+    Smooth {
+        retime: Retime,
+        at: f64,
+        took: Duration,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Upscaled {
+    pub upscaler: Upscaler,
+    pub sizes: Option<[(u32, u32); 2]>,
+}
+
+pub type Making = (Made, Option<Upscaled>);
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MadeRecord {
+    pub written: u64,
+    pub frames: Vec<Vec<Option<Making>>>,
 }

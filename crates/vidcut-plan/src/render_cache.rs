@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use vidcut_project::render_cache::{CacheCodec, Part, ProxyCodec, Reason, RenderCachePrefs};
 
 use sha2::{Digest, Sha256};
@@ -12,7 +12,6 @@ use vidcut_project::model::{
     AlphaMode, ClipCache, CompositeMode, Effect, Grade, Media, MediaFile, Project, RenderCache,
     Upscale, Upscaler,
 };
-use vidcut_system::disk_cache::{KEYS, MADE, MARKS};
 
 pub type Key = [u8; 16];
 
@@ -1179,47 +1178,89 @@ fn segment(plan: &RenderPlan, look: &Look, start: i64, frames: i64) -> RenderPla
     }
 }
 
+pub type ListedMeta = (Vec<(String, Vec<Key>)>, Vec<Key>);
+
+pub trait MetaStore: Send + Sync {
+    fn list(&self, dir: &Path, names: &[String]) -> Result<ListedMeta, String>;
+    fn remove_video(&self, name: &str);
+    fn add_drop(&self, dir: &Path, mark: Key);
+    fn clear_dir(&self, dir: &Path, names: &[String]);
+}
+
+static META_STORE: OnceLock<&'static dyn MetaStore> = OnceLock::new();
+
+pub fn set_meta_store(store: &'static dyn MetaStore) {
+    let _ = META_STORE.set(store);
+}
+
+fn file_name(file: &Path) -> Option<&str> {
+    file.file_name().and_then(|s| s.to_str())
+}
+
 #[derive(Default)]
 pub struct Index {
     frames: HashMap<Key, (Arc<Path>, u32)>,
     files: HashMap<Arc<Path>, Arc<[Key]>>,
+    orphans: Vec<Arc<Path>>,
     marks: HashSet<Key>,
     dir: Option<PathBuf>,
+    meta_failed: bool,
 }
 
 impl Index {
     pub fn scan(dir: &Path) -> Self {
-        Self::listed(dir, |keys| {
-            let _ = std::fs::remove_file(keys);
-            let _ = std::fs::remove_file(keys.with_extension(MADE));
-        })
+        Self::listed(dir)
     }
 
     pub fn read(dir: &Path) -> Self {
-        Self::listed(dir, |_| {})
+        Self::listed(dir)
     }
 
-    fn listed(dir: &Path, mut unusable: impl FnMut(&Path)) -> Self {
+    fn listed(dir: &Path) -> Self {
+        let mut disk: Vec<(PathBuf, String)> = Vec::new();
+        if let Ok(listing) = std::fs::read_dir(dir) {
+            for e in listing.flatten() {
+                let path = e.path();
+                if path.is_file()
+                    && is_cache_video(&path)
+                    && let Some(name) = file_name(&path)
+                {
+                    let name = name.to_string();
+                    disk.push((path, name));
+                }
+            }
+        }
+        let Some(store) = META_STORE.get().copied() else {
+            return Self {
+                dir: Some(dir.to_path_buf()),
+                meta_failed: true,
+                ..Self::default()
+            };
+        };
+        let names: Vec<String> = disk.iter().map(|(_, n)| n.clone()).collect();
+        let (videos, drops) = match store.list(dir, &names) {
+            Ok(data) => data,
+            Err(_) => {
+                return Self {
+                    dir: Some(dir.to_path_buf()),
+                    meta_failed: true,
+                    ..Self::default()
+                };
+            }
+        };
+        let mut by_name: HashMap<String, Vec<Key>> = videos.into_iter().collect();
         let mut index = Self {
-            marks: read_keys(&marks_file(dir))
-                .unwrap_or_default()
-                .into_iter()
-                .collect(),
+            marks: drops.into_iter().collect(),
             dir: Some(dir.to_path_buf()),
             ..Self::default()
         };
-        let Ok(listing) = std::fs::read_dir(dir) else {
-            return index;
-        };
-        for e in listing.flatten() {
-            let path = e.path();
-            if path.extension().is_none_or(|x| x != KEYS) || !is_named_cache(&path) {
-                continue;
-            }
-            let file = path.with_extension(FILE);
-            match (file.is_file(), read_keys(&path)) {
-                (true, Some(keys)) => index.add(&file, &keys),
-                _ => unusable(&path),
+        for (path, name) in disk {
+            if let Some(keys) = by_name.remove(&name)
+                && !keys.is_empty()
+            {
+                index.add(&path, &keys);
+            } else {
+                index.orphans.push(path.into());
             }
         }
         index
@@ -1273,8 +1314,9 @@ impl Index {
             }
         }
         let _ = std::fs::remove_file(file);
-        let _ = std::fs::remove_file(file.with_extension(KEYS));
-        let _ = std::fs::remove_file(file.with_extension(MADE));
+        if let (Some(s), Some(name)) = (META_STORE.get(), file_name(file)) {
+            s.remove_video(name);
+        }
     }
 
     pub fn clear(&mut self) {
@@ -1282,9 +1324,30 @@ impl Index {
         for f in files {
             self.remove(&f);
         }
+        let mut cleared_names = Vec::new();
+        for f in self.orphans.drain(..) {
+            let _ = std::fs::remove_file(&f);
+            if let Some(name) = file_name(&f) {
+                cleared_names.push(name.to_string());
+            }
+        }
+        if let Some(dir) = self.dir.as_deref()
+            && let Ok(listing) = std::fs::read_dir(dir)
+        {
+            for e in listing.flatten() {
+                let path = e.path();
+                if path.is_file()
+                    && is_cache_video(&path)
+                    && let Some(name) = file_name(&path)
+                {
+                    let _ = std::fs::remove_file(&path);
+                    cleared_names.push(name.to_string());
+                }
+            }
+        }
         self.marks.clear();
-        if let Some(dir) = &self.dir {
-            let _ = std::fs::remove_file(marks_file(dir));
+        if let (Some(s), Some(dir)) = (META_STORE.get(), self.dir.as_deref()) {
+            s.clear_dir(dir, &cleared_names);
         }
     }
 
@@ -1292,10 +1355,8 @@ impl Index {
         if !self.marks.insert(mark) {
             return false;
         }
-        if let Some(dir) = &self.dir {
-            let all: Vec<u8> = self.marks.iter().flatten().copied().collect();
-            let _ = std::fs::create_dir_all(dir)
-                .and_then(|()| vidcut_system::temp::write(&marks_file(dir), &all));
+        if let (Some(s), Some(dir)) = (META_STORE.get(), self.dir.as_deref()) {
+            s.add_drop(dir, mark);
         }
         true
     }
@@ -1320,13 +1381,20 @@ impl Index {
     }
 
     pub fn sparing(&self, keep: &std::collections::HashSet<Key>) -> usize {
+        if self.meta_failed {
+            return 0;
+        }
         self.files
             .values()
             .filter(|keys| keys.iter().all(|k| !keep.contains(k)))
             .count()
+            + self.orphans.len()
     }
 
     pub fn keep_only(&mut self, keep: &std::collections::HashSet<Key>) -> usize {
+        if self.meta_failed {
+            return 0;
+        }
         let unused: Vec<Arc<Path>> = self
             .files
             .iter()
@@ -1336,7 +1404,11 @@ impl Index {
         for f in &unused {
             self.remove(f);
         }
-        unused.len()
+        let orphans = self.orphans.len();
+        for f in self.orphans.drain(..) {
+            let _ = std::fs::remove_file(&f);
+        }
+        unused.len() + orphans
     }
 
     pub fn drop_with(&mut self, gone: &std::collections::HashSet<Key>) -> usize {
@@ -1366,23 +1438,6 @@ pub fn name_of(keys: &[Key]) -> String {
     hex(&digest(&[&all]))
 }
 
-fn marks_file(dir: &Path) -> PathBuf {
-    dir.join("drops").with_extension(MARKS)
-}
-
-pub fn write_keys(file: &Path, keys: &[Key]) -> std::io::Result<()> {
-    let all: Vec<u8> = keys.iter().flatten().copied().collect();
-    vidcut_system::temp::write(&file.with_extension(KEYS), &all)
-}
-
-fn read_keys(path: &Path) -> Option<Vec<Key>> {
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.is_empty() || !bytes.len().is_multiple_of(16) {
-        return None;
-    }
-    Some(bytes.as_chunks::<16>().0.to_vec())
-}
-
 pub fn is_cache_file(path: &Path) -> bool {
     part_target(path).is_some_and(|target| is_named_cache(Path::new(target)))
         || is_named_cache(path)
@@ -1393,12 +1448,6 @@ pub fn is_cache_video(path: &Path) -> bool {
 }
 
 fn is_named_cache(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    if name == format!("drops.{MARKS}") {
-        return true;
-    }
     let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
         return false;
     };
@@ -1406,7 +1455,7 @@ fn is_named_cache(path: &Path) -> bool {
         && path
             .extension()
             .and_then(|s| s.to_str())
-            .is_some_and(|ext| ext == FILE || ext == KEYS || ext == MADE)
+            .is_some_and(|ext| ext == FILE)
 }
 
 fn part_target(path: &Path) -> Option<&str> {

@@ -404,6 +404,7 @@ impl Background {
         let tx = self.tx.clone();
         let dir = self.dir();
         let _ = vidcut_system::threads::spawn("vidcut-render-index", Work::Job, move || {
+            crate::cache_store::ready();
             let index = Index::scan(&dir);
             let _ = tx.send(Msg::RenderCache(Event::Scanned(index)));
         });
@@ -573,6 +574,7 @@ impl Background {
 
     fn indexed(&mut self) {
         if self.index != Scan::Done {
+            crate::cache_store::ready();
             *self.kept.lock().index_mut() = Index::scan(&self.dir());
             self.index = Scan::Done;
         }
@@ -580,6 +582,7 @@ impl Background {
 
     fn read_index(&mut self) {
         if self.index != Scan::Done {
+            crate::cache_store::ready();
             *self.kept.lock().index_mut() = Index::read(&self.dir());
         }
     }

@@ -92,12 +92,24 @@ pub(crate) fn videos(dir: &Path) -> usize {
 }
 
 pub(crate) fn empty(dir: &Path) -> usize {
+    crate::cache_store::ready();
     let mut n = 0;
+    let mut names = Vec::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = e.path();
-        if path.is_file() && is_cache_file(&path) && std::fs::remove_file(&path).is_ok() {
-            n += usize::from(is_cache_video(&path));
+        if path.is_file()
+            && is_cache_file(&path)
+            && std::fs::remove_file(&path).is_ok()
+            && is_cache_video(&path)
+        {
+            n += 1;
+            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                names.push(name.to_string());
+            }
         }
+    }
+    if let Err(e) = vidcut_storage::cache_db::CacheDb::render_cache_clear_dir(dir, &names) {
+        vidcut_log::warn!("clearing render cache metadata for {}: {e}", dir.display());
     }
     n
 }
@@ -169,9 +181,6 @@ mod tests {
         let cache = "0123456789abcdef0123456789abcdef";
         let video = dir.path().join(format!("{cache}.mkv"));
         std::fs::write(&video, b"v").unwrap();
-        std::fs::write(dir.path().join(format!("{cache}.keys")), b"k").unwrap();
-        std::fs::write(dir.path().join(format!("{cache}.made")), b"m").unwrap();
-        std::fs::write(dir.path().join("drops.marks"), b"d").unwrap();
         let notes = dir.path().join("notes.txt");
         let proxy = dir.path().join("clip.mkv");
         let part = dir
@@ -185,9 +194,6 @@ mod tests {
         assert_eq!(std::fs::read(&proxy).unwrap(), b"media");
         assert!(!part.exists());
         assert!(!video.exists());
-        assert!(!dir.path().join(format!("{cache}.keys")).exists());
-        assert!(!dir.path().join(format!("{cache}.made")).exists());
-        assert!(!dir.path().join("drops.marks").exists());
     }
 
     #[test]
@@ -195,8 +201,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = "0123456789abcdef0123456789abcdef";
         std::fs::write(dir.path().join(format!("{cache}.mkv")), b"v").unwrap();
-        std::fs::write(dir.path().join(format!("{cache}.keys")), b"k").unwrap();
-        std::fs::write(dir.path().join("drops.marks"), b"dd").unwrap();
         std::fs::write(dir.path().join("notes.txt"), b"keep").unwrap();
         std::fs::write(dir.path().join("clip.mkv"), b"media").unwrap();
         std::fs::write(
@@ -205,6 +209,6 @@ mod tests {
             b"p",
         )
         .unwrap();
-        assert_eq!(measure(dir.path()), (1, 5));
+        assert_eq!(measure(dir.path()), (1, 2));
     }
 }
