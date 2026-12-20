@@ -20,7 +20,7 @@ use vidcut_project::model::{
 use vidcut_project::time::{Keyword, TimeSpec};
 use vidcut_system::threads::Work;
 
-use super::clipboard::Held;
+use super::owners::workspace::clipboard::Held;
 use super::helpers::*;
 use super::player;
 use super::*;

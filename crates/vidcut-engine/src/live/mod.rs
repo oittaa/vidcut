@@ -1,4 +1,3 @@
-mod clipboard;
 mod dispatch;
 pub(crate) mod draw;
 mod drops;
@@ -104,7 +103,7 @@ struct Live {
     title_preview: Option<(ClipId, Title)>,
     selection: Selection,
     pool: PoolView,
-    clipboard: clipboard::Clipboard,
+    clipboard: owners::workspace::clipboard::Clipboard,
     copies: u64,
     powergrades: Arc<vidcut_project::model::PowerGrades>,
     powergrades_dir: Arc<Path>,

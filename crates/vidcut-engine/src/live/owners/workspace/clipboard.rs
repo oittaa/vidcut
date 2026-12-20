@@ -9,7 +9,7 @@ use vidcut_project::model::{CopiedKey, CopiedNode};
 use vidcut_bridge::CopiedClip;
 
 #[derive(Default)]
-pub(super) enum Held {
+pub(in crate::live) enum Held {
     #[default]
     Nothing,
     Clips {
@@ -26,7 +26,7 @@ pub(super) enum Held {
 }
 
 #[derive(Default)]
-pub(super) struct Clipboard {
+pub(in crate::live) struct Clipboard {
     pub held: Held,
     pub node: Option<Copied<CopiedNode>>,
     pub grade: Option<Copied<Grade>>,
