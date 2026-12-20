@@ -306,7 +306,9 @@ impl vidcut_bridge::Cells for Cells {
     ) -> Option<(u32, u32)> {
         let of = Of::Node(clip, node.to_string());
         let kept = self.planned(i, (p, sheet_id), of, || {
-            vidcut_plan::render::node_output(p, sheet_id, clip, node).ok()
+            let mut plan = vidcut_plan::render::node_output(p, sheet_id, clip, node).ok()?;
+            plan.fonts = crate::present_fonts(p);
+            Some(plan)
         })?;
         Some((kept.plan.width, kept.plan.height))
     }
@@ -371,12 +373,13 @@ fn plan(p: &Project, colors: TimelineSpace, piece: &VideoPiece) -> Option<(Rende
             media,
             source_frame,
             ..
-        } => (
-            vidcut_plan::render::tape(p, std::slice::from_ref(media.as_ref()?))
+        } => {
+            let mut plan = vidcut_plan::render::tape(p, std::slice::from_ref(media.as_ref()?))
                 .ok()?
-                .0,
-            *source_frame,
-        ),
+                .0;
+            plan.fonts = crate::present_fonts(p);
+            (plan, *source_frame)
+        }
         _ => (
             RenderPlan {
                 output_lut: None,

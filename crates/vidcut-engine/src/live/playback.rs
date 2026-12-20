@@ -619,6 +619,7 @@ impl Live {
         let Ok((mut plan, _)) = render::flatten_lanes(q, sheet_id, 0, q.end(sheet_id)) else {
             return false;
         };
+        plan.fonts = crate::present_fonts(q);
         let missing = timeline::hear(&mut plan, q, &self.duck_kept);
         let mut plan = self.preview_plan(plan);
         if a.skips.is_none() {
