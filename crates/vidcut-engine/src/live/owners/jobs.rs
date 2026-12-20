@@ -161,6 +161,7 @@ impl JobsOwner {
         id
     }
 
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     pub(in crate::live) fn is_hearing(&self) -> bool {
         self.hearing > 0
     }
