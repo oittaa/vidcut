@@ -48,7 +48,7 @@ impl PluginsUi {
             return;
         }
         if self.catalog.is_none() {
-            let loaded = PluginCatalog::load();
+            let loaded = crate::bridge::ask().plugin_catalog();
             if !loaded.plugins.is_empty() || !loaded.failed.is_empty() {
                 self.catalog = Some(loaded);
             } else {

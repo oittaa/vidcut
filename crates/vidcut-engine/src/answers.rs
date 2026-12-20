@@ -40,6 +40,7 @@ pub(crate) struct Answers;
 impl vidcut_bridge::Ask for Answers {}
 
 pub fn ready() {
+    crate::cache_store::ready();
     vidcut_bridge::answer_with(&Answers);
 }
 

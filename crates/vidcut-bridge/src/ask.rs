@@ -341,6 +341,7 @@ pub trait System {
 }
 
 pub trait Plugins {
+    fn plugin_catalog(&self) -> PluginCatalog;
     fn scan_plugins(
         &self,
         prefs: &AudioPluginPrefs,

@@ -1,7 +1,38 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+pub trait CatalogStore: Send + Sync {
+    fn load(&self) -> PluginCatalog;
+    fn save(&self, catalog: &PluginCatalog);
+}
+
+static STORE: OnceLock<&'static dyn CatalogStore> = OnceLock::new();
+
+pub fn set_store(store: &'static dyn CatalogStore) {
+    let _ = STORE.set(store);
+}
+
+fn load_stored() -> PluginCatalog {
+    match STORE.get() {
+        Some(s) => s.load(),
+        None => {
+            #[cfg(not(test))]
+            vidcut_log::warn!("plugin catalog store is not configured");
+            PluginCatalog::default()
+        }
+    }
+}
+
+fn save_stored(catalog: &PluginCatalog) {
+    let Some(s) = STORE.get() else {
+        #[cfg(not(test))]
+        vidcut_log::warn!("plugin catalog store is not configured");
+        return;
+    };
+    s.save(catalog);
+}
 
 use serde::{Deserialize, Serialize};
 use vidcut_base::lru::Lru;
@@ -122,7 +153,7 @@ pub fn catalog() -> PluginCatalog {
     if let Some(cat) = guard.get(&()) {
         return cat.clone();
     }
-    let loaded = PluginCatalog::load();
+    let loaded = load_stored();
     if !loaded.plugins.is_empty() || !loaded.failed.is_empty() {
         guard.insert((), loaded.clone());
         return loaded;
@@ -202,7 +233,7 @@ fn scan_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
     let previous = if force_rescan {
         PluginCatalog::default()
     } else {
-        PluginCatalog::load()
+        load_stored()
     };
     let prev_scanned: BTreeMap<(PluginFormat, PathBuf), &ScannedFile> = previous
         .scanned
@@ -308,7 +339,7 @@ fn scan_catalog(config: &ScanConfig, force_rescan: bool) -> PluginCatalog {
         plugins,
         failed,
     };
-    let _ = cat.save();
+    save_stored(&cat);
     if let Ok(mut guard) = CATALOG.lock() {
         guard.insert((), cat.clone());
     }

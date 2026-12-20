@@ -2953,7 +2953,7 @@ pub(crate) fn describe(
 }
 
 pub(crate) fn availability(refresh: bool) -> Availability {
-    detected(refresh).in_use()
+    vidcut_play::export::encode::in_use(&detected(refresh))
 }
 
 fn tested_with() -> String {
@@ -2967,30 +2967,26 @@ fn tested_with() -> String {
 
 pub(crate) fn detected(refresh: bool) -> Availability {
     let key = tested_with();
-    let path = dirs::cache().join("encoders.json");
     if !refresh
-        && let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(cached) = serde_json::from_str::<Value>(&text)
-        && cached["key"] == key
-        && let Ok(a) = serde_json::from_value::<Availability>(cached["availability"].clone())
-        && a.covers(&vidcut_play::export::encode::probes())
+        && let Some((cached_key, a)) = vidcut_storage::cache_db::CacheDb::load_encoder_tests()
+        && cached_key == key
+        && vidcut_play::export::encode::covers(&a, &vidcut_play::export::encode::probes())
     {
         return a;
     }
-    let testing = dirs::cache().join("encoders.testing");
-    let crashed = std::fs::read_to_string(&testing)
-        .ok()
-        .and_then(|pid| pid.trim().parse().ok())
+    let crashed = vidcut_storage::cache_db::CacheDb::load_encoder_probing()
         .is_some_and(|pid| !crate::ipc::registry::alive(pid));
-    let dir = std::fs::create_dir_all(dirs::cache()).is_ok();
-    if dir {
-        let _ = vidcut_system::temp::write(&testing, std::process::id().to_string().as_bytes());
+    if let Err(e) =
+        vidcut_storage::cache_db::CacheDb::write_encoder_probing(Some(std::process::id()))
+    {
+        vidcut_log::warn!("recording encoder probe: {e}");
     }
     let a = vidcut_play::export::encode::detect(!crashed);
-    if dir {
-        let text = json!({ "key": key, "availability": a }).to_string();
-        let _ = vidcut_system::temp::write(&path, text.as_bytes());
-        let _ = std::fs::remove_file(&testing);
+    if let Err(e) = vidcut_storage::cache_db::CacheDb::write_encoder_tests(&key, &a) {
+        vidcut_log::warn!("saving encoder tests: {e}");
+        if let Err(pe) = vidcut_storage::cache_db::CacheDb::write_encoder_probing(None) {
+            vidcut_log::warn!("clearing encoder probe: {pe}");
+        }
     }
     a
 }
@@ -3002,21 +2998,11 @@ pub(crate) fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
     let tested = tested_with();
     let gpu = vidcut_media::gpus::in_use().map_or(String::new(), |g| g.id);
     let key = format!("{tested}|{gpu}");
-    let path = dirs::cache().join("plays.json");
-    let mut cached: serde_json::Map<String, Value> = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
     let codecs = vidcut_media::hw::plays_tests();
-    if let Some(entry) = cached.get(&key)
-        && let Some(named) = entry["codecs"].as_array()
-        && codecs
-            .iter()
-            .all(|&c| named.iter().any(|n| n.as_str() == Some(c)))
-        && let Some(found) = entry.get("found")
-        && let Ok(found) = serde_json::from_value(found.clone())
+    if let Some(entry) = vidcut_storage::cache_db::CacheDb::load_decoder_test(&key)
+        && codecs.iter().all(|&c| entry.codecs.iter().any(|n| n == c))
     {
-        return found;
+        return entry.found;
     }
     let found = vidcut_media::hw::GpuDecoder::best().map(|d| {
         let clips = vidcut_system::disk_cache::Kind::DecoderTests.dir();
@@ -3025,10 +3011,12 @@ pub(crate) fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
             .map(|(codec, kind)| (codec.to_string(), kind.label().to_string()))
             .collect::<Vec<_>>()
     });
-    cached.retain(|k, _| k.starts_with(&tested));
-    cached.insert(key, json!({ "found": found, "codecs": codecs }));
-    if std::fs::create_dir_all(dirs::cache()).is_ok() {
-        let _ = vidcut_system::temp::write(&path, Value::Object(cached).to_string().as_bytes());
+    let entry = vidcut_storage::cache_db::DecoderEntry {
+        found: found.clone(),
+        codecs: codecs.iter().map(|c| (*c).to_string()).collect(),
+    };
+    if let Err(e) = vidcut_storage::cache_db::CacheDb::write_decoder_test(&tested, &key, &entry) {
+        vidcut_log::warn!("saving decoder tests: {e}");
     }
     found
 }

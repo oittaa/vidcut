@@ -1,6 +1,7 @@
 #![recursion_limit = "256"]
 
 pub mod answers;
+pub(crate) mod cache_store;
 pub mod env;
 pub(crate) mod export;
 pub mod ipc;

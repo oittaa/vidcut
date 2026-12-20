@@ -893,12 +893,19 @@ fn google_words(text: &str) -> Result<Got> {
     })
 }
 
-fn upload_folder() -> PathBuf {
-    vidcut_system::dirs::cache().join("uploads")
+pub trait ReplyCache: Send + Sync {
+    fn get(&self, key: &str) -> Option<Vec<u8>>;
+    fn put(&self, key: &str, bytes: &[u8]);
 }
 
-pub fn replies_folder() -> PathBuf {
-    vidcut_system::dirs::cache().join("speech-replies")
+static REPLY_CACHE: std::sync::OnceLock<&'static dyn ReplyCache> = std::sync::OnceLock::new();
+
+pub fn set_reply_cache(cache: &'static dyn ReplyCache) {
+    let _ = REPLY_CACHE.set(cache);
+}
+
+fn upload_folder() -> PathBuf {
+    vidcut_system::dirs::cache().join("uploads")
 }
 
 fn sorted(v: &Value) -> Value {
@@ -929,14 +936,22 @@ fn reply_key(service: &str, asking: &Value, channels: usize, audio: &[f32]) -> S
 }
 
 fn kept_reply(key: &str) -> Option<String> {
-    std::fs::read_to_string(replies_folder().join(format!("{key}.json"))).ok()
+    let Some(cache) = REPLY_CACHE.get() else {
+        #[cfg(not(test))]
+        vidcut_log::warn!("speech reply cache is not configured");
+        return None;
+    };
+    let bytes = cache.get(key)?;
+    String::from_utf8(bytes).ok()
 }
 
 fn keep_reply(key: &str, text: &str) {
-    let dir = replies_folder();
-    let _ = std::fs::create_dir_all(&dir).and_then(|()| {
-        vidcut_system::temp::write(&dir.join(format!("{key}.json")), text.as_bytes())
-    });
+    let Some(cache) = REPLY_CACHE.get() else {
+        #[cfg(not(test))]
+        vidcut_log::warn!("speech reply cache is not configured");
+        return;
+    };
+    cache.put(key, text.as_bytes());
 }
 
 #[cfg(test)]
