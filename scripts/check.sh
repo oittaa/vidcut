@@ -1134,6 +1134,91 @@ if [[ -n "$config_state_calls" ]]; then
   exit 1
 fi
 
+step "only storage calls dirs::cache, dirs::models, or uses disk_cache"
+cache_models_calls=$(
+  grep -E '^crates/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '^crates/vidcut-storage/|^crates/vidcut-system/src/dirs\.rs$' \
+    | LC_ALL=C xargs awk '
+      FNR == 1 { in_sys_use = 0; dirs_brace = 0; n_alias = 0; delete aliases }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\([nrt0\047"\\]|x[0-9A-Fa-f][0-9A-Fa-f]|u\{[0-9A-Fa-f_]+\}))\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      function check_line(s, raw, fn, ln,   i, rest, o, c, tmp) {
+        if (s ~ /(^|[^A-Za-z0-9_])dirs::(cache|models|\*)([^A-Za-z0-9_]|$)/) {
+          printf "%s:%d:%s\n", fn, ln, raw
+          return 1
+        }
+        if (s ~ /(^|[^A-Za-z0-9_.])disk_cache::/) {
+          printf "%s:%d:%s\n", fn, ln, raw
+          return 1
+        }
+        for (i = 1; i <= n_alias; i++) {
+          if (s ~ ("(^|[^A-Za-z0-9_])" aliases[i] "::(cache|models|\\*)([^A-Za-z0-9_]|$)")) {
+            printf "%s:%d:%s\n", fn, ln, raw
+            return 1
+          }
+        }
+        if (s ~ /^[ \t]*(#\[[^]]*\][ \t]*)*(pub(\([^)]*\))?[ \t]+)?use[ \t]+/ && s ~ /(^|[^A-Za-z0-9_])(vidcut_system|vidcut_storage|dirs|disk_cache)([^A-Za-z0-9_]|$)/) {
+          in_sys_use = 1
+        }
+        if (in_sys_use) {
+          if (s ~ /(^|[^A-Za-z0-9_])disk_cache([^A-Za-z0-9_]|$)/) {
+            printf "%s:%d:%s\n", fn, ln, raw
+            if (s ~ /;/) { in_sys_use = 0; dirs_brace = 0 }
+            return 1
+          }
+          if (s ~ /(^|[^A-Za-z0-9_])dirs[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*/) {
+            tmp = s
+            while (match(tmp, /(^|[^A-Za-z0-9_])dirs[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*/)) {
+              rest = substr(tmp, RSTART, RLENGTH)
+              sub(/^.*as[ \t]+/, "", rest)
+              aliases[++n_alias] = rest
+              tmp = substr(tmp, RSTART + RLENGTH)
+            }
+          }
+          if (s ~ /(^|[^A-Za-z0-9_])dirs::\{/) {
+            tmp = s
+            sub(/^.*dirs::/, "", tmp)
+            if (tmp ~ /(^|[^A-Za-z0-9_])(cache|models|\*)([^A-Za-z0-9_]|$)/) {
+              printf "%s:%d:%s\n", fn, ln, raw
+              if (s ~ /;/) { in_sys_use = 0; dirs_brace = 0 }
+              return 1
+            }
+            o = gsub(/\{/, "{", tmp)
+            c = gsub(/\}/, "}", tmp)
+            dirs_brace = o - c
+            if (dirs_brace < 0) dirs_brace = 0
+          } else if (dirs_brace > 0) {
+            if (s ~ /(^|[^A-Za-z0-9_])(cache|models|\*)([^A-Za-z0-9_]|$)/) {
+              printf "%s:%d:%s\n", fn, ln, raw
+              if (s ~ /;/) { in_sys_use = 0; dirs_brace = 0 }
+              return 1
+            }
+            tmp = s
+            o = gsub(/\{/, "{", tmp)
+            c = gsub(/\}/, "}", tmp)
+            dirs_brace += o - c
+            if (dirs_brace < 0) dirs_brace = 0
+          }
+          if (s ~ /;/) {
+            in_sys_use = 0
+            dirs_brace = 0
+          }
+        }
+        return 0
+      }
+      {
+        check_line(clean($0), $0, FILENAME, FNR)
+      }'
+)
+if [[ -n "$cache_models_calls" ]]; then
+  echo "only vidcut-storage and vidcut-system/src/dirs.rs may call dirs::cache, dirs::models, or use disk_cache:" >&2
+  printf '%s\n' "$cache_models_calls" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "vidcut-settings uses no files, threads or clock"
 settings_io=$(
   grep -E '^crates/vidcut-settings/src/.*\.rs$' "$tmp_check/rs_files" \
