@@ -489,8 +489,8 @@ pub(crate) fn timeline(
         serde_json::to_string_pretty(&doc).map_err(|e| Error::internal(e.to_string()))? + "\n";
     match format {
         TimelineFormat::Otio => {
-            vidcut_system::temp::write(&params.output, text.as_bytes())
-                .map_err(|e| Error::usage(format!("{}: {e}", params.output.display())))?;
+            vidcut_interop::write_file(&params.output, text.as_bytes())
+                .map_err(|e| Error::usage(e.to_string()))?;
         }
         TimelineFormat::Bundle(kind) => bundle::write(
             kind,
@@ -556,8 +556,8 @@ pub(crate) fn subtitle_notes(files: &[vidcut_interop::subtitles::Beside]) -> Vec
 
 pub(crate) fn write_subtitles(files: &[vidcut_interop::subtitles::Beside]) -> Result<()> {
     for f in files {
-        vidcut_system::temp::write(&f.path, f.text.as_bytes())
-            .map_err(|e| Error::usage(format!("{}: {e}", f.path.display())))?;
+        vidcut_interop::write_file(&f.path, f.text.as_bytes())
+            .map_err(|e| Error::usage(e.to_string()))?;
     }
     Ok(())
 }
@@ -3160,11 +3160,9 @@ pub(crate) fn run(
     let mut reports = Vec::new();
     let mut done = 0usize;
     for (i, o) in prepared.outputs.iter().enumerate() {
-        let paths = std::iter::once(&o.path).chain(o.more.iter().map(|m| &m.path));
-        for dir in paths.filter_map(|p| p.parent().filter(|d| !d.as_os_str().is_empty())) {
-            std::fs::create_dir_all(dir)
-                .map_err(|e| Error::usage(format!("{}: {e}", dir.display())))?;
-        }
+        let paths =
+            std::iter::once(o.path.as_path()).chain(o.more.iter().map(|m| m.path.as_path()));
+        vidcut_play::export::ensure_parent_dirs(paths).map_err(|e| Error::usage(e.to_string()))?;
         let more: Vec<engine::More> = o
             .more
             .iter()

@@ -1629,10 +1629,13 @@ impl Live {
             Work::Interactive,
             Box::new(move |_| {
                 let image = result?;
-                let png = vidcut_media::buffers::png_rgba(image.width, image.height, &image.rgba)
-                    .map_err(|e| Error::internal(e.to_string()))?;
-                vidcut_system::temp::write(&out, &png)
-                    .map_err(|e| Error::usage(format!("{}: {e}", out.display())))?;
+                vidcut_play::export::still::write_rgba_png(
+                    &out,
+                    image.width,
+                    image.height,
+                    &image.rgba,
+                )
+                .map_err(|e| Error::usage(format!("{}: {e}", out.display())))?;
                 Ok(Response {
                     rev,
                     result: vidcut_commands::Answer::Window(

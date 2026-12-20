@@ -272,6 +272,29 @@ pub(crate) fn halves(planes: &[u8], (width, height): (usize, usize)) -> Result<V
     Ok(bytes)
 }
 
+#[cfg(feature = "dev-tools")]
+pub(crate) fn round_trip_still(
+    name: &str,
+    size: (u32, u32),
+    fps: Rational,
+    planes: &[u8],
+) -> Result<Vec<[f32; 4]>> {
+    let temp = std::env::temp_dir().join(format!("vidcut-{name}.exr"));
+    Writer::still(size, fps).write(planes, None, &temp)?;
+    let readback = ::exr::prelude::read_first_rgba_layer_from_file(
+        &temp,
+        |s, _: &::exr::prelude::RgbaChannels| vec![[0.0_f32; 4]; s.0 * s.1],
+        move |buf: &mut Vec<[f32; 4]>,
+              at: ::exr::prelude::Vec2<usize>,
+              (r, g, b, a): (f32, f32, f32, f32)| {
+            buf[at.1 * size.0 as usize + at.0] = [r, g, b, a];
+        },
+    )
+    .map_err(|e| Error::Invalid(format!("reading float EXR round-trip: {e}")))?;
+    let _ = std::fs::remove_file(&temp);
+    Ok(readback.layer_data.channel_data.pixels)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

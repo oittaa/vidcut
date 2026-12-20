@@ -90,6 +90,9 @@ pub fn write_exr(
             planes.extend_from_slice(&data[y * stride..y * stride + row]);
         }
     }
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
     let (temp, file) = vidcut_system::temp::file(path)?;
     drop(file);
     super::openexr::Writer::still((w, h), fps).write(&planes, None, temp.path())?;
@@ -151,7 +154,19 @@ pub fn write_png(
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> Result<()> {
     let bytes = png(piece, fps, sizes, finish, decoder)?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
     vidcut_system::temp::write(path, &bytes)?;
+    Ok(())
+}
+
+pub fn write_rgba_png(out: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
+    let png = vidcut_media::buffers::png_rgba(width, height, rgba)?;
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    vidcut_system::temp::write(out, &png)?;
     Ok(())
 }
 
@@ -191,6 +206,9 @@ fn exr_planes(rgba: &[f32]) -> Vec<u8> {
 }
 
 fn write_exr_planes(w: u32, h: u32, planes: &[u8], path: &Path) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
     let (temp, file) = vidcut_system::temp::file(path)?;
     drop(file);
     let fps = Rational::new(24, 1).unwrap();

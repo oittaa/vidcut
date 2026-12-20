@@ -11,6 +11,17 @@ mod tiff;
 pub mod video;
 pub(crate) mod worker;
 
+pub fn ensure_parent_dirs<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    for dir in paths
+        .into_iter()
+        .filter_map(|p| p.parent().filter(|d| !d.as_os_str().is_empty()))
+    {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| Error::Invalid(format!("{}: {e}", dir.display())))?;
+    }
+    Ok(())
+}
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};

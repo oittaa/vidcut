@@ -36,6 +36,20 @@ pub fn stills_dir(files: &PlaybackFiles, project_dir: Option<&Path>) -> PathBuf 
     base.join(&files.folder).join("stills")
 }
 
+pub fn copy_still(from_dir: &Path, to_dir: &Path, name: &str) -> std::io::Result<()> {
+    let src = from_dir.join(name);
+    let dst = to_dir.join(name);
+    if dst.is_file() || !src.is_file() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to_dir)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", to_dir.display())))?;
+    let bytes = std::fs::read(&src)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", src.display())))?;
+    vidcut_system::temp::write(&dst, &bytes)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", dst.display())))
+}
+
 pub fn render_cache_dir(files: &PlaybackFiles, project_dir: Option<&Path>) -> PathBuf {
     let base = project_dir.map_or_else(vidcut_system::dirs::cache, Path::to_path_buf);
     match files.render_cache.as_os_str().is_empty() {

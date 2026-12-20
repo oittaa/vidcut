@@ -156,10 +156,8 @@ pub(crate) fn render(
             height: h,
         });
     }
-    let png = vidcut_media::buffers::png_rgba(cw as u32, ch as u32, &canvas)
+    vidcut_play::export::still::write_rgba_png(out, cw as u32, ch as u32, &canvas)
         .map_err(|e| crate::export::av_error(&e, ErrorCode::Export, String::new()))?;
-    vidcut_system::temp::write(out, &png)
-        .map_err(|e| Error::new(ErrorCode::Export, format!("{}: {e}", out.display())))?;
     Ok((
         StoryboardRenderAnswer {
             path: out.to_path_buf(),

@@ -1829,6 +1829,7 @@ fn timeline_index(
         };
         if !dry_run {
             calc.write_file(
+                super::calc::FileWriteKind::Interop,
                 out.clone(),
                 ops::index::text(&rows, &columns, sep).into_bytes(),
             );
@@ -2017,7 +2018,7 @@ fn markers_export(
             .clone()
             .unwrap_or_else(|| "Untitled".into());
         let pdf = ops::markers_pdf::render(p, sheet_id, &project_name, &rows, &thumbs, calc.now_ms);
-        calc.write_file(out.clone(), pdf);
+        calc.write_file(super::calc::FileWriteKind::Interop, out.clone(), pdf);
     }
     Ok(TimelineAnswer::MarkersExport(MarkersExportAnswer {
         out: out.clone(),

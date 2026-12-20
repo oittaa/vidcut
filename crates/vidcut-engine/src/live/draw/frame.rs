@@ -111,9 +111,8 @@ impl Frame {
 }
 
 fn write_png(out: &Path, image: &vidcut_project::image::Image) -> Result<()> {
-    let png = vidcut_media::buffers::png_rgba(image.width, image.height, &image.rgba)
-        .map_err(|e| failed(&e.to_string()))?;
-    vidcut_system::temp::write(out, &png).map_err(|e| failed(&e.to_string()))
+    vidcut_play::export::still::write_rgba_png(out, image.width, image.height, &image.rgba)
+        .map_err(|e| failed(&e.to_string()))
 }
 
 pub(crate) fn render(

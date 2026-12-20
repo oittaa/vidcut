@@ -63,8 +63,15 @@ pub fn present_key(m: &Media) -> PresentKey {
     (m.path.clone(), m.size, m.mtime_ns, m.sequence.clone())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileWriteKind {
+    Interop,
+    BrawSidecar,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileWrite {
+    pub kind: FileWriteKind,
     pub path: PathBuf,
     pub bytes: Vec<u8>,
 }
@@ -1529,8 +1536,8 @@ impl CalcCtx<'_> {
         })))
     }
 
-    pub fn write_file(&mut self, path: PathBuf, bytes: Vec<u8>) {
-        self.file_writes.push(FileWrite { path, bytes });
+    pub fn write_file(&mut self, kind: FileWriteKind, path: PathBuf, bytes: Vec<u8>) {
+        self.file_writes.push(FileWrite { kind, path, bytes });
     }
 
     pub fn copy_still(&mut self, from_dir: &Path, to_dir: &Path, name: &str) {

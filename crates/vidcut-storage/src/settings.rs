@@ -34,6 +34,13 @@ pub fn ensure_luts_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
+pub fn ensure_watch_dirs() {
+    if let Some(dir) = preferences_path().parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::create_dir_all(themes_dir());
+}
+
 pub fn preferences_path() -> PathBuf {
     config_dir().join("preferences.toml")
 }
