@@ -125,6 +125,9 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let pid = std::process::id();
     let (settings, theme_error) = owners::settings::SettingsOwner::new(&tx);
     vidcut_storage::cache::set_policy(settings.cache_policy());
+    if config.viewer.is_some() {
+        vidcut_storage::cache::start_background(vidcut_storage::cache::Disk::of);
+    }
     vidcut_play::player::set_budget(match config.viewer {
         Some(_) => settings.player_budget(),
         None => vidcut_play::player::Budget::both(0),

@@ -59,9 +59,11 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             job.pieces
                 .record("settings", || live.settings.get_preferences())
                 .map(|a| {
-                    crate::session::project_answer(vidcut_commands::ProjectAnswer::PreferencesGet(
-                        Box::new(a),
-                    ))
+                    let mut r = crate::session::project_answer(
+                        vidcut_commands::ProjectAnswer::PreferencesGet(Box::new(a)),
+                    );
+                    r.dry_run |= envelope.dry_run;
+                    r
                 }),
         ),
         Request::Project(ProjectCommand::PreferencesSet(patch)) => {
@@ -77,9 +79,11 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 {
                     live.dirty = true;
                 }
-                crate::session::project_answer(vidcut_commands::ProjectAnswer::PreferencesSet(
-                    Box::new(a),
-                ))
+                let mut r = crate::session::project_answer(
+                    vidcut_commands::ProjectAnswer::PreferencesSet(Box::new(a)),
+                );
+                r.dry_run |= envelope.dry_run;
+                r
             }))
         }
         Request::Project(ProjectCommand::PreferencesReset {}) => {
@@ -95,16 +99,21 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 {
                     live.dirty = true;
                 }
-                crate::session::project_answer(vidcut_commands::ProjectAnswer::PreferencesReset(
-                    Box::new(a),
-                ))
+                let mut r = crate::session::project_answer(
+                    vidcut_commands::ProjectAnswer::PreferencesReset(Box::new(a)),
+                );
+                r.dry_run |= envelope.dry_run;
+                r
             }))
         }
         Request::Project(ProjectCommand::KeysList { key }) => Step::Now(
             job.pieces
                 .record("settings", || live.settings.keys_list(key))
                 .map(|a| {
-                    crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysList(a))
+                    let mut r =
+                        crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysList(a));
+                    r.dry_run |= envelope.dry_run;
+                    r
                 }),
         ),
         Request::Project(ProjectCommand::KeysSet { action, keys }) => {
@@ -120,7 +129,11 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 {
                     live.dirty = true;
                 }
-                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysSet(Box::new(a)))
+                let mut r = crate::session::project_answer(
+                    vidcut_commands::ProjectAnswer::KeysSet(Box::new(a)),
+                );
+                r.dry_run |= envelope.dry_run;
+                r
             }))
         }
         Request::Project(ProjectCommand::KeysReset { action }) => {
@@ -136,16 +149,21 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 {
                     live.dirty = true;
                 }
-                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysReset(Box::new(
-                    a,
-                )))
+                let mut r = crate::session::project_answer(
+                    vidcut_commands::ProjectAnswer::KeysReset(Box::new(a)),
+                );
+                r.dry_run |= envelope.dry_run;
+                r
             }))
         }
         Request::Project(ProjectCommand::KeysSets {}) => Step::Now(
             job.pieces
                 .record("settings", || live.settings.keys_sets())
                 .map(|a| {
-                    crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysSets(a))
+                    let mut r =
+                        crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysSets(a));
+                    r.dry_run |= envelope.dry_run;
+                    r
                 }),
         ),
         Request::Project(ProjectCommand::KeysUse { set }) => {
@@ -160,7 +178,11 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 {
                     live.dirty = true;
                 }
-                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysUse(Box::new(a)))
+                let mut r = crate::session::project_answer(
+                    vidcut_commands::ProjectAnswer::KeysUse(Box::new(a)),
+                );
+                r.dry_run |= envelope.dry_run;
+                r
             }))
         }
         Request::Project(ProjectCommand::KeysSave {
@@ -187,7 +209,10 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 {
                     live.dirty = true;
                 }
-                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysSave(a))
+                let mut r =
+                    crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysSave(a));
+                r.dry_run |= envelope.dry_run;
+                r
             }))
         }
         Request::Project(ProjectCommand::KeysDelete { name }) => {
@@ -203,7 +228,10 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 {
                     live.dirty = true;
                 }
-                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysDelete(a))
+                let mut r =
+                    crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysDelete(a));
+                r.dry_run |= envelope.dry_run;
+                r
             }))
         }
         Request::Project(ProjectCommand::KeysExport { set, path }) => Step::Now(
@@ -212,7 +240,11 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     live.settings.keys_export(&set, &path, envelope.dry_run)
                 })
                 .map(|a| {
-                    crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysExport(a))
+                    let mut r = crate::session::project_answer(
+                        vidcut_commands::ProjectAnswer::KeysExport(a),
+                    );
+                    r.dry_run |= envelope.dry_run;
+                    r
                 }),
         ),
         Request::Project(ProjectCommand::KeysImport {
@@ -237,9 +269,11 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 {
                     live.dirty = true;
                 }
-                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysImport(
-                    Box::new(a),
-                ))
+                let mut r = crate::session::project_answer(
+                    vidcut_commands::ProjectAnswer::KeysImport(Box::new(a)),
+                );
+                r.dry_run |= envelope.dry_run;
+                r
             }))
         }
         r if r.is_projectless() => live.run_projectless(Envelope {

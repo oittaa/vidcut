@@ -51,6 +51,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     result: vidcut_commands::Answer::Timeline(
                         vidcut_commands::TimelineAnswer::IndexLayoutsList(Box::new(a)),
                     ),
+                    dry_run: envelope.dry_run,
                     ..Response::default()
                 }),
         ),
@@ -82,6 +83,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     result: vidcut_commands::Answer::Timeline(
                         vidcut_commands::TimelineAnswer::IndexLayoutsSave(Box::new(a)),
                     ),
+                    dry_run: envelope.dry_run,
                     ..Response::default()
                 }
             }))
@@ -103,6 +105,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     result: vidcut_commands::Answer::Timeline(
                         vidcut_commands::TimelineAnswer::IndexLayoutsUse(Box::new(a)),
                     ),
+                    dry_run: envelope.dry_run,
                     ..Response::default()
                 }
             }))
@@ -124,6 +127,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     result: vidcut_commands::Answer::Timeline(
                         vidcut_commands::TimelineAnswer::IndexLayoutsDelete(a),
                     ),
+                    dry_run: envelope.dry_run,
                     ..Response::default()
                 }
             }))
@@ -317,8 +321,4 @@ pub(super) fn run_project_task(
             None,
         )
     })
-}
-
-pub(super) fn run_projectless(_envelope: Envelope, _pieces: &mut LocalPieces) -> Result<Response> {
-    Err(Error::internal("command is not projectless"))
 }

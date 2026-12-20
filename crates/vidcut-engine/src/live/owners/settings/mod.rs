@@ -485,11 +485,13 @@ impl SettingsOwner {
             && self.layout_locked != b
         {
             self.layout_locked = b;
+            self.prefs.appearance.layout_locked = b;
             changed = true;
         }
         if let Some(a) = active
             && self.active_layout != a
         {
+            self.prefs.appearance.active_layout = a.clone();
             self.active_layout = a;
             changed = true;
         }
