@@ -5,8 +5,6 @@ mod drops;
 mod export;
 mod handle;
 mod helpers;
-mod jobs;
-mod missing;
 mod owners;
 mod playback;
 mod player;
@@ -118,14 +116,14 @@ struct Live {
     powergrades: Arc<vidcut_project::model::PowerGrades>,
     powergrades_dir: Arc<Path>,
     powergrades_stamp: Option<PgStamp>,
-    missing_watch: missing::MissingWatch,
+    missing_watch: owners::media_facts::missing::MissingWatch,
     thumbs_wanted: HashMap<MediaId, String>,
     waveforms: Arc<HashMap<MediaId, Arc<vidcut_project::waveform::Waveform>>>,
     waveforms_wanted: HashMap<MediaId, String>,
     workers: Workers,
     jobs: Arc<Vec<JobInfo>>,
-    job_controls: HashMap<String, jobs::JobControl>,
-    turns: jobs::Turns,
+    job_controls: HashMap<String, owners::jobs::JobControl>,
+    turns: owners::jobs::Turns,
     gates: HashMap<String, Sender<()>>,
     job_replies: HashMap<String, (Job, bool)>,
     next_job: u64,

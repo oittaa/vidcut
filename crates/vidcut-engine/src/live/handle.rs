@@ -15,8 +15,6 @@ use vidcut_system::threads::Work;
 
 use super::drops;
 use super::helpers::*;
-use super::jobs;
-use super::missing;
 use super::owners;
 use super::player::Player;
 use super::render_cache;
@@ -233,14 +231,14 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         powergrades_dir,
         powergrades_stamp,
         registers_dir,
-        missing_watch: missing::MissingWatch::start(tx.clone()),
+        missing_watch: owners::media_facts::missing::MissingWatch::start(tx.clone()),
         thumbs_wanted: HashMap::new(),
         waveforms: Arc::new(HashMap::new()),
         waveforms_wanted: HashMap::new(),
         workers: Workers::new(2),
         jobs: Arc::new(Vec::new()),
         job_controls: HashMap::new(),
-        turns: jobs::Turns::default(),
+        turns: owners::jobs::Turns::default(),
         render: render_cache::Background::new(tx.clone(), &prefs),
         drops: drops::Drops::default(),
         gates: HashMap::new(),

@@ -466,13 +466,13 @@ impl Live {
         info.project_path = Some(project_path.clone());
         info.notes = job.notes.clone();
         let title = info.title.clone();
-        let export_ctrl = jobs::ExportControl {
+        let export_ctrl = owners::jobs::ExportControl {
             render: vidcut_media::control::RenderControl::new(cancel.clone()),
             latest_project: Arc::new(std::sync::Mutex::new(None)),
             project_path: project_path.clone(),
             timeline,
         };
-        let control = jobs::JobControl {
+        let control = owners::jobs::JobControl {
             cancel: cancel.clone(),
             export: Some(export_ctrl.clone()),
         };
@@ -635,13 +635,13 @@ impl Live {
             info.project_path = Some(project_path.clone());
             info.notes = job.notes.clone();
             let title = info.title.clone();
-            let export_ctrl = jobs::ExportControl {
+            let export_ctrl = owners::jobs::ExportControl {
                 render: vidcut_media::control::RenderControl::new(cancel.clone()),
                 latest_project: Arc::new(std::sync::Mutex::new(None)),
                 project_path: project_path.clone(),
                 timeline,
             };
-            let control = jobs::JobControl {
+            let control = owners::jobs::JobControl {
                 cancel: cancel.clone(),
                 export: Some(export_ctrl.clone()),
             };
@@ -687,7 +687,7 @@ impl Live {
         project_path: PathBuf,
         params: ExportParams,
         cancel: Arc<AtomicBool>,
-        export_ctrl: jobs::ExportControl,
+        export_ctrl: owners::jobs::ExportControl,
         progress_tx: Option<Sender<ReplyEvent>>,
         gate: Receiver<()>,
     ) {
@@ -758,7 +758,7 @@ impl Live {
         });
     }
 
-    pub(super) fn add_job(&mut self, info: JobInfo, control: jobs::JobControl) {
+    pub(super) fn add_job(&mut self, info: JobInfo, control: owners::jobs::JobControl) {
         self.job_controls.insert(info.id.clone(), control);
         let jobs = Arc::make_mut(&mut self.jobs);
         jobs.push(info);
@@ -815,7 +815,7 @@ impl Live {
             job.request.clone(),
             title.clone(),
         );
-        self.add_job(info, jobs::JobControl::simple(cancel.clone()));
+        self.add_job(info, owners::jobs::JobControl::simple(cancel.clone()));
         let gate = self.take_turn(&id, false, &title, progress.as_ref());
         let tx = self.tx.clone();
         let project = self.open_tag();
@@ -952,7 +952,7 @@ impl Live {
             job.request.clone(),
             title.clone(),
         );
-        self.add_job(info, jobs::JobControl::simple(cancel.clone()));
+        self.add_job(info, owners::jobs::JobControl::simple(cancel.clone()));
         let gate = self.take_turn(&id, false, &title, progress.as_ref());
         inflight.job = Some(job);
         let tx = self.tx.clone();
