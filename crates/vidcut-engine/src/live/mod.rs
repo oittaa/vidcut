@@ -26,6 +26,7 @@ pub(crate) use owners::jobs::spawn as job_spawn;
 use owners::playback::player;
 pub(crate) use owners::playback::speakers;
 use owners::project;
+pub use owners::settings::preferences;
 pub use types::*;
 use vidcut_bridge::*;
 use vidcut_commands::{Client, ClientKind, Envelope, Response};
