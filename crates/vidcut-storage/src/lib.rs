@@ -6,6 +6,7 @@ mod history;
 pub mod live_file;
 mod lock;
 pub mod models;
+pub mod reset;
 pub mod settings;
 pub mod store;
 
