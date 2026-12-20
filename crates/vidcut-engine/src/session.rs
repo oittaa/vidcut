@@ -127,7 +127,7 @@ pub(crate) fn list_looks(kind: Option<looks::LookKind>) -> vidcut_commands::Look
 pub(crate) struct Hooks<'a> {
     pub cancel: &'a Arc<AtomicBool>,
     pub control: Option<Arc<RenderControl>>,
-    pub(crate) latest_project: Option<Arc<std::sync::Mutex<Option<Project>>>>,
+    pub(crate) rewind_project: Option<&'a std::sync::mpsc::Receiver<Project>>,
     pub progress: &'a mut dyn FnMut(usize, usize, &Path, Progress),
 }
 
@@ -315,11 +315,7 @@ pub(crate) fn export_media(
             Ran::Done(reports) => break reports,
             Ran::Rewound(back) => back,
         };
-        let latest = hooks.latest_project.as_ref().and_then(|m| {
-            m.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take()
-        });
+        let latest = hooks.rewind_project.and_then(|rx| rx.try_iter().last());
         match latest.map(|p| Ready::of(&p, &p.open_sheet(), with, hooks.progress, started)) {
             None => {}
             Some(Ok(next)) => ready = next,

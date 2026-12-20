@@ -2977,7 +2977,7 @@ impl Workspace {
         self.help_window(&ctx);
         self.history_frame(&ctx);
         self.luts_frame();
-        self.sound.plugins_frame(&ctx);
+        self.sound.plugins_frame(&self.live, &ctx);
         self.project_windows(sheet_id, &ctx);
         self.timeline_windows(&ctx);
         self.import_window(&ctx);

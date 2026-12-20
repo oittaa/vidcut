@@ -25,23 +25,31 @@ const NATIVE_DEBOUNCE: Duration = Duration::from_millis(250);
 pub(super) struct PluginsUi {
     pub(super) catalog: Option<PluginCatalog>,
     pub(super) prefs: AudioPluginPrefs,
-    pub(super) scanning: Option<Receiver<PluginCatalog>>,
+    pub(super) scanning: Option<crate::export::Ask>,
     prefs_loaded: bool,
 }
 
 impl PluginsUi {
-    pub(super) fn ensure_loaded(&mut self, ctx: &egui::Context) {
+    pub(super) fn ensure_loaded(&mut self, live: &bridge::Bridge, ctx: &egui::Context) {
         if !self.prefs_loaded {
             if let Ok(p) = crate::bridge::ask().preferences() {
                 self.prefs = p.audio_plugins;
             }
             self.prefs_loaded = true;
         }
-        if let Some(rx) = &self.scanning
-            && let Ok(cat) = rx.try_recv()
-        {
-            self.catalog = Some(cat);
+        if let Some(res) = self.scanning.as_ref().and_then(crate::export::Ask::take) {
             self.scanning = None;
+            if let Ok(r) = res
+                && matches!(
+                    r.result,
+                    vidcut_commands::Answer::Picture(
+                        vidcut_commands::PictureAnswer::PluginsRescan(_)
+                    )
+                )
+            {
+                self.reload_prefs();
+            }
+            self.catalog = Some(crate::bridge::ask().plugin_catalog());
         }
         if self.scanning.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -52,7 +60,7 @@ impl PluginsUi {
             if !loaded.plugins.is_empty() || !loaded.failed.is_empty() {
                 self.catalog = Some(loaded);
             } else {
-                self.start_scan(ctx, false);
+                self.start_scan(live, ctx, false);
             }
         }
     }
@@ -64,12 +72,21 @@ impl PluginsUi {
         }
     }
 
-    pub(super) fn start_scan(&mut self, ctx: &egui::Context, clear_failed: bool) {
+    pub(super) fn start_scan(
+        &mut self,
+        live: &bridge::Bridge,
+        ctx: &egui::Context,
+        clear_failed: bool,
+    ) {
         if self.scanning.is_some() {
             return;
         }
         self.reload_prefs();
-        self.scanning = Some(bridge::ask().scan_plugins(&self.prefs, clear_failed, wake(ctx)));
+        self.scanning = Some(crate::export::Ask::send_request(
+            live,
+            ctx,
+            Request::Picture(PictureCommand::PluginsRescan { clear_failed }),
+        ));
     }
 
     pub(super) fn format_enabled(&self, format: PluginFormat) -> bool {
@@ -853,8 +870,8 @@ pub(crate) fn plugin_category_menu(
 }
 
 impl crate::sound::SoundUi {
-    pub(crate) fn plugins_frame(&mut self, ctx: &egui::Context) {
-        self.plugins.ensure_loaded(ctx);
+    pub(crate) fn plugins_frame(&mut self, live: &bridge::Bridge, ctx: &egui::Context) {
+        self.plugins.ensure_loaded(live, ctx);
     }
 
     pub(super) fn open_insert_plugin(

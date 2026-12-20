@@ -1,10 +1,7 @@
-use std::sync::mpsc::{self, Receiver};
 use vidcut_project::model::SheetId;
 
-use vidcut_project::playback::OutputDevice;
-
 use vidcut_base::Result;
-use vidcut_bridge::{Strips, System, Wake};
+use vidcut_bridge::{Strips, System};
 use vidcut_project::model::{Project, TimelineSpace};
 use vidcut_project::scopes::Mark;
 use vidcut_project::speech::SpeechService;
@@ -67,18 +64,6 @@ impl System for Answers {
 
     fn decoder_label(&self, name: &str) -> Option<&'static str> {
         vidcut_media::hw::Kind::named(name).map(|k| k.label())
-    }
-
-    fn audio_outputs(
-        &self,
-        wake: Wake,
-    ) -> Receiver<std::result::Result<Vec<OutputDevice>, String>> {
-        let (tx, rx) = mpsc::channel();
-        crate::live::job_spawn::audio_devices(move || {
-            let _ = tx.send(vidcut_play::player::output_devices().map_err(|e| e.to_string()));
-            wake();
-        });
-        rx
     }
 
     fn themes(&self) -> Vec<Listed> {
