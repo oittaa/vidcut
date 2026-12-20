@@ -127,14 +127,6 @@ impl AvEnv {
         }
     }
 
-    pub(crate) fn clear_transcript_cache(&self) {
-        self.memos
-            .transcripts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-    }
-
     pub(crate) fn proxy_dir(&self) -> PathBuf {
         let files = crate::preferences::load()
             .map(|p| p.playback_files)

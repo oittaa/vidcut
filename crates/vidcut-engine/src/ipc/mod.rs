@@ -43,40 +43,9 @@ pub fn run(
                     path.display()
                 )));
             }
-            if crate::live::areas::runs_headless_now(&envelope.request) {
-                return crate::live::run_headless(project, envelope, cancel, &mut |r| {
-                    progress(&progress_json(r))
-                });
-            }
-            let started = std::time::Instant::now();
-            let name = envelope.request.method();
-            let result = crate::session::run_with(
-                project,
-                envelope,
-                &mut crate::session::Hooks {
-                    cancel,
-                    control: None,
-                    latest_project: None,
-                    progress: &mut |i, n, path, p| {
-                        progress(&json!({
-                            "output": i, "outputs": n, "path": path,
-                            "frames": p.frames, "total": p.total,
-                            "pass": p.pass, "passes": p.passes, "measuring": p.measuring,
-                            "stage": p.stage, "elapsed": p.elapsed.as_secs_f64(),
-                        }))
-                    },
-                },
-            );
-            vidcut_log::command!(vidcut_log::Command {
-                summary: name.clone(),
-                name,
-                origin: "headless".into(),
-                error: result.as_ref().err().map(|e| e.message.clone()),
-                rev: result.as_ref().map_or(0, |r| r.rev),
-                changed: result.as_ref().is_ok_and(|r| !r.changes.is_empty()),
-                took: started.elapsed(),
-            });
-            result
+            crate::live::run_headless(project, envelope, cancel, &mut |r| {
+                progress(&progress_json(r))
+            })
         }
         Route::Instance(instance) => {
             let project = project.and_then(|p| vidcut_system::dirs::canonical(p).ok());

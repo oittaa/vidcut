@@ -13,7 +13,7 @@ use crate::env::AvEnv;
 use crate::live::dispatch::CalcStep;
 use crate::live::helpers::{Measure, no_project, plain};
 use crate::live::{InFlight, Job, Live, Step, TIMELINE};
-use crate::session::{HeadlessCtx, Hooks};
+use crate::session::Hooks;
 
 pub(crate) fn mask_retrack_request(download: bool) -> Request {
     Request::Color(ColorCommand::GradeMaskRetrack { download })
@@ -266,10 +266,6 @@ pub(in crate::live) fn after_edit_after_diff(live: &mut Live, cmd: &ColorCommand
         }
         _ => {}
     }
-}
-
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
-    crate::session::run_calc_fallback(ctx, envelope)
 }
 
 pub(crate) fn headless_render(

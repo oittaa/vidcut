@@ -19,7 +19,7 @@ use crate::live::{
     DynamicTrim, GuiChange, Job, Live, MAX_SPEED, Msg, Origin, PageTime, PlayerId, Screens,
     StackedTimelinesChange, Step, TIMELINE, TRACKER_SCALE_MOST, TrimEditor, WindowChange,
 };
-use crate::session::{HeadlessCtx, Hooks};
+use crate::session::Hooks;
 
 fn resolve_track_ref(
     p: Option<&Project>,
@@ -80,13 +80,6 @@ pub(in crate::live) fn inspector_track_target(
 
 fn set_layout_prefs(locked: Option<bool>, active: Option<String>) -> Result<()> {
     crate::preferences::set_layout(locked, active)
-}
-
-pub(super) fn is_frame_render(cmd: &WindowCommand) -> bool {
-    matches!(
-        cmd,
-        WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_)
-    )
 }
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
@@ -1507,22 +1500,6 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             job,
         ),
     }
-}
-
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
-    let response = match &envelope.request {
-        Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_)) => {
-            let (store, editor) = ctx.read()?;
-            let project = editor.project().clone();
-            let sheet_id = project.open_sheet();
-            let path = store.path().to_path_buf();
-            drop(editor);
-            drop(store);
-            crate::session::render(&project, &sheet_id, &path, &envelope, ctx.hooks)?
-        }
-        _ => crate::session::run_calc_fallback(ctx, envelope)?,
-    };
-    Ok(response)
 }
 
 pub(crate) fn headless_render(

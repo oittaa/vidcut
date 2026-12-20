@@ -10,7 +10,7 @@ use vidcut_project::time::{Rational, TimeSpec};
 
 use crate::live::owners::workspace::PasteClipsOrCues;
 use crate::live::{Job, Live, Step};
-use crate::session::{HeadlessCtx, Hooks};
+use crate::session::Hooks;
 
 pub(crate) fn paste_attributes_request(
     copied: Vec<vidcut_project::model::TrackClip>,
@@ -230,10 +230,6 @@ pub(in crate::live) fn tool_notice(live: &Live, cmd: &EditCommand, r: &Response)
         }
         _ => None,
     }
-}
-
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
-    crate::session::run_calc_fallback(ctx, envelope)
 }
 
 pub(crate) fn headless_render(

@@ -11,7 +11,7 @@ use vidcut_project::time::{Keyword, TimeSpec};
 
 use crate::live::helpers::folder_notice;
 use crate::live::{Job, Live, SOURCE, Step};
-use crate::session::{HeadlessCtx, Hooks};
+use crate::session::Hooks;
 
 pub(crate) fn marks_clear_request(
     media: Option<MediaId>,
@@ -36,10 +36,6 @@ pub(crate) fn proxy_generate_request(ids: Vec<MediaId>) -> Request {
         width: None,
         auto: true,
     })
-}
-
-pub(super) fn is_storyboard_render(cmd: &MediaCommand) -> bool {
-    matches!(cmd, MediaCommand::StoryboardRender(_))
 }
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
@@ -261,22 +257,6 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
             }
         }
         _ => return Err(Error::internal("command is not projectless")),
-    };
-    Ok(response)
-}
-
-pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
-    let response = match &envelope.request {
-        Request::Media(MediaCommand::StoryboardRender(_)) => {
-            let (store, editor) = ctx.read()?;
-            let project = editor.project().clone();
-            let sheet_id = project.open_sheet();
-            let path = store.path().to_path_buf();
-            drop(editor);
-            drop(store);
-            crate::session::render(&project, &sheet_id, &path, &envelope, ctx.hooks)?
-        }
-        _ => crate::session::run_calc_fallback(ctx, envelope)?,
     };
     Ok(response)
 }
