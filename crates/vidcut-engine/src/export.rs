@@ -18,10 +18,7 @@ use vidcut_edit::editor::{media_context, source_context};
 use vidcut_edit::ops::grade_versions;
 use vidcut_interop::otio::{self, Locations};
 use vidcut_plan::render::{self, RenderPlan};
-use vidcut_play::export::audio::Unheard;
 use vidcut_play::export::encode::Availability;
-use vidcut_play::export::renderer::Finish;
-use vidcut_play::export::video::Sizes;
 use vidcut_play::export::{self as engine, Report};
 use vidcut_project::Project;
 use vidcut_project::conform::Rates;
@@ -39,6 +36,9 @@ use vidcut_project::model::{
     TrackView, padded_frame,
 };
 use vidcut_project::time::{TimeContext, TimeSpec};
+use vidcut_render::audio::Unheard;
+use vidcut_render::renderer::Finish;
+use vidcut_render::video::Sizes;
 use vidcut_settings::looks::checked_name;
 use vidcut_settings::presets::{Preset, builtin_presets, format_toml, parse_toml, usual_preset};
 
@@ -1962,7 +1962,7 @@ pub(crate) fn prepare(
         }
         o.named()?;
         if settings.audio.is_some() {
-            for id in vidcut_play::export::audio::unheard_reverbs(&o.plan) {
+            for id in vidcut_render::audio::unheard_reverbs(&o.plan) {
                 let name = match id {
                     Unheard::File(m) => {
                         p.media(m).map_or_else(|| m.to_string(), |m| m.name.clone())

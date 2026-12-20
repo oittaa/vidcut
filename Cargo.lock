@@ -5388,6 +5388,7 @@ dependencies = [
  "vidcut-plan",
  "vidcut-play",
  "vidcut-project",
+ "vidcut-render",
  "vidcut-settings",
  "vidcut-storage",
  "vidcut-system",
@@ -5535,6 +5536,7 @@ dependencies = [
  "vidcut-play",
  "vidcut-plugins",
  "vidcut-project",
+ "vidcut-render",
  "vidcut-settings",
  "vidcut-storage",
  "vidcut-system",
@@ -5633,7 +5635,6 @@ dependencies = [
  "exr",
  "flate2",
  "libc",
- "rustfft",
  "serde",
  "serde_json",
  "tempfile",
@@ -5643,8 +5644,8 @@ dependencies = [
  "vidcut-log",
  "vidcut-media",
  "vidcut-plan",
- "vidcut-plugins",
  "vidcut-project",
+ "vidcut-render",
  "vidcut-settings",
  "vidcut-storage",
  "vidcut-system",
@@ -5683,6 +5684,24 @@ dependencies = [
  "unicode-general-category",
  "unicode-segmentation",
  "vidcut-base",
+]
+
+[[package]]
+name = "vidcut-render"
+version = "0.1.0"
+dependencies = [
+ "rustfft",
+ "serde_json",
+ "tempfile",
+ "vidcut-ai",
+ "vidcut-base",
+ "vidcut-draw",
+ "vidcut-log",
+ "vidcut-media",
+ "vidcut-plan",
+ "vidcut-plugins",
+ "vidcut-project",
+ "vidcut-system",
 ]
 
 [[package]]

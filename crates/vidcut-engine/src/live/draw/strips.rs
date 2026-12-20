@@ -13,12 +13,12 @@ use vidcut_project::fingerprint;
 
 use vidcut_base::lru::Lru;
 use vidcut_plan::render::VideoPiece;
-use vidcut_play::export::renderer::{Finish, FrameReader};
-use vidcut_play::export::video::Sizes;
 use vidcut_project::fingerprint::Origin;
 use vidcut_project::image::Image;
 use vidcut_project::model::{ClipId, Media, MediaId, Project};
 use vidcut_project::time::Rational;
+use vidcut_render::renderer::{Finish, FrameReader};
+use vidcut_render::video::Sizes;
 use vidcut_settings::preferences::Thumbnails;
 
 use crate::system::{GpuDecoding, SharedPrefs};

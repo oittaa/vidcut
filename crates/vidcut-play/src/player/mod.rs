@@ -5,8 +5,6 @@ mod plan;
 mod ring;
 mod scrub;
 pub(crate) mod store;
-mod subtitles;
-pub(crate) mod titles;
 mod video;
 
 use std::collections::BTreeMap;
@@ -25,9 +23,7 @@ pub use output::{
     output_devices,
 };
 pub use plan::{Played, Timeline};
-pub(crate) use plan::{placed_of, scales_of};
-pub(crate) use subtitles::{Canvas, Subtitles};
-pub(crate) use video::picture;
+pub use store::register_title_store;
 
 use clock::{Heard, Markers};
 use plan::Plan;
@@ -73,7 +69,7 @@ pub struct Config {
     pub hardware: bool,
     pub gpu_pictures: vidcut_media::hw::GpuPictures,
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
-    pub audio_plugins: vidcut_plugins::ScanConfig,
+    pub audio_plugins: vidcut_render::ScanConfig,
 }
 
 impl Default for Config {
@@ -85,7 +81,7 @@ impl Default for Config {
             hardware: false,
             gpu_pictures: Vec::new(),
             shuttle_audio: vidcut_project::playback::ShuttleAudio::default(),
-            audio_plugins: vidcut_plugins::ScanConfig::default(),
+            audio_plugins: vidcut_render::ScanConfig::default(),
         }
     }
 }
@@ -153,7 +149,7 @@ pub(crate) struct Control {
     pub(crate) trims_gen: u64,
     pub muted: bool,
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
-    pub audio_plugins: vidcut_plugins::ScanConfig,
+    pub audio_plugins: vidcut_render::ScanConfig,
     scrubbing: bool,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
@@ -251,7 +247,7 @@ pub(crate) struct AudioSnap {
     pub(crate) trims_gen: u64,
     pub muted: bool,
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
-    pub audio_plugins: vidcut_plugins::ScanConfig,
+    pub audio_plugins: vidcut_render::ScanConfig,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
     pub bounds: Option<(i64, i64)>,
@@ -283,7 +279,7 @@ pub(crate) struct Shared {
     heard_epoch: std::sync::atomic::AtomicU64,
     levels: Mutex<std::collections::VecDeque<Level>>,
     loudness: Mutex<Option<LoudnessMeter>>,
-    pub(crate) subtitles: subtitles::Subtitles,
+    pub(crate) subtitles: vidcut_render::subtitles::Subtitles,
     placing: Mutex<Vec<(ClipId, vidcut_project::model::Picture)>>,
     grading: Mutex<Option<vidcut_project::model::Grade>>,
 }
@@ -787,7 +783,7 @@ impl Player {
             heard_epoch: std::sync::atomic::AtomicU64::new(0),
             levels: Mutex::new(std::collections::VecDeque::new()),
             loudness: Mutex::new(None),
-            subtitles: subtitles::Subtitles::default(),
+            subtitles: vidcut_render::subtitles::Subtitles::default(),
             placing: Mutex::new(Vec::new()),
             grading: Mutex::new(None),
         });
@@ -1017,7 +1013,7 @@ impl Player {
             .change(false, |ctl, _, _| ctl.shuttle_audio = mode);
     }
 
-    pub fn set_audio_plugins(&self, plugins: vidcut_plugins::ScanConfig) {
+    pub fn set_audio_plugins(&self, plugins: vidcut_render::ScanConfig) {
         if self.shared.control().audio_plugins == plugins {
             return;
         }
@@ -1112,7 +1108,7 @@ impl Player {
         };
         let grading = lock(&self.shared.grading).clone();
         let timeline_grade = plan.grade_at(pos, grading);
-        let (titles, drawn) = self.shared.subtitles.shown(&plan, pos);
+        let (titles, drawn) = self.shared.subtitles.shown_at(&plan.canvas(), pos);
         let fonts = plan.fonts.clone();
         let picture = self.shared.store.get(&id);
         let landed = lock(&self.shared.landed).clone();
@@ -1193,7 +1189,7 @@ impl Player {
         let (plan, pos) = self.shared.control().prepared.clone()?;
         let picture = self.shared.store.get(&plan.id(pos))?;
         let placing = lock(&self.shared.placing).clone();
-        let (titles, _) = self.shared.subtitles.shown(&plan, pos);
+        let (titles, _) = self.shared.subtitles.shown_at(&plan.canvas(), pos);
         Some(Shown {
             frame: pos,
             picture,

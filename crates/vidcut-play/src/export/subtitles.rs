@@ -1,26 +1,14 @@
 use std::collections::VecDeque;
 
 use serde::Serialize;
-use vidcut_project::model::{Picture, Place, SubtitleStyle};
+use vidcut_project::model::{Place, SubtitleStyle};
 use vidcut_project::subtitles::{Tag, Token, three_letter, tokens, vtt_settings};
 use vidcut_project::time::Rational;
+pub use vidcut_render::subtitles::Cue;
 
 use vidcut_media::decode::ffmpeg_rate;
 use vidcut_media::error::{Context, Error, Result};
 use vidcut_media::ffmpeg::{self, ffi, format};
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Cue {
-    pub start: i64,
-    pub end: i64,
-    pub text: String,
-    pub place: Place,
-    pub words: Vec<i64>,
-    pub word_styles: Vec<Option<SubtitleStyle>>,
-    pub color: Option<String>,
-    pub style: Option<SubtitleStyle>,
-    pub picture: Option<Picture>,
-}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Track {

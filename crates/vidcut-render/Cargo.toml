@@ -1,0 +1,30 @@
+[package]
+name = "vidcut-render"
+description = "vidcut renders completed pictures, sound, titles, subtitles, thumbnails and scopes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+dev-tools = []
+
+[dependencies]
+vidcut-base.workspace = true
+vidcut-system.workspace = true
+vidcut-log.workspace = true
+vidcut-project.workspace = true
+vidcut-plan.workspace = true
+vidcut-media.workspace = true
+vidcut-plugins.workspace = true
+vidcut-ai.workspace = true
+vidcut-draw.workspace = true
+rustfft.workspace = true
+
+[dev-dependencies]
+vidcut-plugins = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

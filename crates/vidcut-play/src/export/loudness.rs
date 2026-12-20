@@ -2,11 +2,11 @@ use vidcut_plan::render::RenderPlan;
 use vidcut_project::analysis::Loudness;
 use vidcut_project::loudness::Meter;
 
-use super::audio::AudioMix;
 use vidcut_media::control::RenderControl;
 use vidcut_media::error::Result;
 use vidcut_media::sound::{DECLICK_MS, loudness_weights};
-use vidcut_plugins::ScanConfig;
+use vidcut_render::ScanConfig;
+use vidcut_render::audio::AudioMix;
 
 pub fn loudness(plan: &RenderPlan, plugins: &ScanConfig) -> Result<Loudness> {
     let tracks = [(plan.bus, plan.channels)];

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vidcut_plan::render::RenderPlan;
@@ -8,7 +8,6 @@ use vidcut_plan::render_cache::{FILE, Key, name_of};
 use vidcut_project::render_cache::{CacheCodec, MadeRecord};
 
 use crate::proxy::{Failed, Origins, ProxyEncoder, encode_plan};
-use vidcut_draw::screen::Cached;
 use vidcut_media::decode::Input;
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg;
@@ -25,7 +24,6 @@ pub trait VideoMetaStore: Send + Sync {
         dir: &Path,
         file_name: &str,
     ) -> std::result::Result<Box<dyn RenderTarget>, String>;
-    fn get_made(&self, name: &str) -> Option<MadeRecord>;
 }
 
 static META_STORE: OnceLock<&'static dyn VideoMetaStore> = OnceLock::new();
@@ -141,21 +139,4 @@ fn made_record(made: Vec<Origins>) -> MadeRecord {
             })
             .collect(),
     }
-}
-
-pub(crate) fn kept(input: &Input) -> Option<Arc<[Arc<Cached>]>> {
-    let Input::File { path, .. } = input else {
-        return None;
-    };
-    if !vidcut_plan::render_cache::is_cache_video(path) {
-        return None;
-    }
-    let name = path.file_name()?.to_str()?;
-    let MadeRecord { written, frames } = META_STORE.get()?.get_made(name)?;
-    Some(
-        frames
-            .into_iter()
-            .map(|layers| Arc::new(Cached { written, layers }))
-            .collect(),
-    )
 }

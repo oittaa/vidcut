@@ -1,7 +1,7 @@
 use super::plan::Plan;
 use super::ring::Ring;
-use crate::export::audio::AudioMix;
 use vidcut_media::error::Result;
+use vidcut_render::audio::AudioMix;
 
 const FADE_MS: u32 = 3;
 

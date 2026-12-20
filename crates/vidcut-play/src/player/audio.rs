@@ -7,12 +7,12 @@ use super::clock::Marker;
 use super::plan::Plan;
 use super::scrub::{Waiting, snippet};
 use super::{AudioSnap, Mode, Shared};
-use crate::export::audio::{AudioMix, Metered};
-use crate::stretch::Stretch;
 use vidcut_media::error::Result;
 use vidcut_media::sound::{DECLICK_MS, loudness_weights};
 use vidcut_plan::render::{RenderPlan, Sound};
 use vidcut_project::playback::StripMeter;
+use vidcut_render::audio::{AudioMix, Metered};
+use vidcut_render::stretch::Stretch;
 use vidcut_system::threads::{self, Work};
 
 const SILENT_WAIT: Duration = Duration::from_secs(1);
@@ -95,7 +95,7 @@ struct Producer {
     trims_gen: Option<u64>,
     muted: bool,
     shuttle_audio: vidcut_project::playback::ShuttleAudio,
-    audio_plugins: vidcut_plugins::ScanConfig,
+    audio_plugins: vidcut_render::ScanConfig,
     looping: Option<(i64, i64)>,
     bounds: Option<(i64, i64)>,
     waiting: Waiting,
@@ -653,7 +653,7 @@ impl Producer {
     }
 }
 
-fn push_blocks(run: &mut Run, blocks: Vec<crate::stretch::Block>, channels: usize) {
+fn push_blocks(run: &mut Run, blocks: Vec<vidcut_render::stretch::Block>, channels: usize) {
     for b in blocks {
         let frames = b.samples.len() / channels;
         let to = b.at + frames as f64 * b.rate;

@@ -37,6 +37,7 @@ windows-sys.workspace = true
 [dev-dependencies]
 vidcut-plan.workspace = true
 vidcut-edit.workspace = true
+vidcut-render.workspace = true
 anyhow.workspace = true
 egui.workspace = true
 tracing.workspace = true

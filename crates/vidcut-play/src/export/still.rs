@@ -3,23 +3,24 @@ use std::path::Path;
 use vidcut_plan::render::VideoPiece;
 use vidcut_project::time::Rational;
 
-use super::video::Sizes;
 use vidcut_media::buffers::encoded;
 use vidcut_media::decode::exr_floats;
 use vidcut_media::error::{Context, Error, Result};
 use vidcut_media::ffmpeg::{self, codec, encoder, format};
+use vidcut_render::renderer::{self, Finish};
+use vidcut_render::video::Sizes;
 
 fn png(
     piece: &VideoPiece,
     fps: Rational,
     sizes: Sizes,
-    finish: super::renderer::Finish<'_>,
+    finish: Finish<'_>,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> Result<Vec<u8>> {
     vidcut_media::cancel::stop()?;
     vidcut_media::init();
     let pixel = format::Pixel::RGB24;
-    let mut frames = super::renderer::frames(fps, sizes, pixel, finish, decoder)?;
+    let mut frames = renderer::frames(fps, sizes, pixel, finish, decoder)?;
     frames.read_piece(piece);
     let frame = frames
         .next_frame()?
@@ -31,14 +32,14 @@ fn float_frame(
     piece: &VideoPiece,
     fps: Rational,
     size: (u32, u32),
-    finish: super::renderer::Finish<'_>,
+    finish: Finish<'_>,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> Result<ffmpeg::frame::Video> {
     vidcut_media::cancel::stop()?;
     vidcut_media::init();
     let pixel = format::Pixel::GBRPF32LE;
     let sizes = Sizes::whole(size);
-    let mut frames = super::renderer::frames(fps, sizes, pixel, finish, decoder)?;
+    let mut frames = renderer::frames(fps, sizes, pixel, finish, decoder)?;
     frames.read_piece(piece);
     frames
         .next_frame()?
@@ -49,7 +50,7 @@ pub fn floats_sized(
     piece: &VideoPiece,
     fps: Rational,
     size: (u32, u32),
-    finish: super::renderer::Finish<'_>,
+    finish: Finish<'_>,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> Result<(u32, u32, Vec<[f32; 3]>)> {
     let frame = float_frame(piece, fps, size, finish, decoder)?;
@@ -76,7 +77,7 @@ pub fn write_exr(
     piece: &VideoPiece,
     fps: Rational,
     size: (u32, u32),
-    finish: super::renderer::Finish<'_>,
+    finish: Finish<'_>,
     path: &Path,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> Result<()> {
@@ -149,7 +150,7 @@ pub fn write_png(
     piece: &VideoPiece,
     fps: Rational,
     sizes: Sizes,
-    finish: super::renderer::Finish<'_>,
+    finish: Finish<'_>,
     path: &Path,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
 ) -> Result<()> {

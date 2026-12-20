@@ -6,7 +6,7 @@ use rustfft::{Fft, FftPlanner};
 use vidcut_project::model::ElasticWave;
 use vidcut_project::playback::ShuttleAudio;
 
-pub(crate) struct Block {
+pub struct Block {
     pub samples: Vec<f32>,
     pub at: f64,
     pub rate: f64,
@@ -97,7 +97,7 @@ impl Vocoder {
     }
 }
 
-pub(crate) struct Stretch {
+pub struct Stretch {
     map: Vec<(f64, f64, f64)>,
     channels: usize,
     window: usize,
@@ -115,7 +115,7 @@ pub(crate) struct Stretch {
 }
 
 impl Stretch {
-    pub(crate) fn for_shuttle_from(
+    pub fn for_shuttle_from(
         start_at: f64,
         speed: f64,
         shuttle: ShuttleAudio,
@@ -130,12 +130,7 @@ impl Stretch {
         }
     }
 
-    pub(crate) fn mapped(
-        map: Vec<(f64, f64, f64)>,
-        wave: ElasticWave,
-        rate: u32,
-        channels: u16,
-    ) -> Self {
+    pub fn mapped(map: Vec<(f64, f64, f64)>, wave: ElasticWave, rate: u32, channels: u16) -> Self {
         let per_second = match wave {
             ElasticWave::GeneralPurpose => 48,
             ElasticWave::Off | ElasticWave::Voice | ElasticWave::Varispeed => 96,
@@ -188,7 +183,7 @@ impl Stretch {
         }
     }
 
-    pub(crate) fn set_speed(&mut self, speed: f64) {
+    pub fn set_speed(&mut self, speed: f64) {
         let out = (self.k * self.hop as i64) as f64;
         let at = self.source(out);
         if let Some(last) = self.map.last_mut()
@@ -219,7 +214,7 @@ impl Stretch {
         self.placed(out).0
     }
 
-    pub(crate) fn reach(&self) -> i64 {
+    pub fn reach(&self) -> i64 {
         match self.mode {
             Mode::Varispeed => {
                 let fastest = self.map.iter().fold(0.0f64, |m, s| m.max(s.2));
@@ -229,7 +224,7 @@ impl Stretch {
         }
     }
 
-    pub(crate) fn lead(&mut self, samples: i64) {
+    pub fn lead(&mut self, samples: i64) {
         for section in &mut self.map {
             section.1 += samples as f64;
         }
@@ -239,7 +234,7 @@ impl Stretch {
         self.source(k as f64 * self.hop as f64).round() as i64
     }
 
-    pub(crate) fn push(&mut self, input: &[f32]) -> Vec<Block> {
+    pub fn push(&mut self, input: &[f32]) -> Vec<Block> {
         let ch = self.channels;
         self.input.extend_from_slice(input);
         self.mono
@@ -251,7 +246,7 @@ impl Stretch {
         out
     }
 
-    pub(crate) fn finish(&mut self) -> Vec<Block> {
+    pub fn finish(&mut self) -> Vec<Block> {
         let mut out = Vec::new();
         let end = self.end();
         while self.ideal(self.k) < end {

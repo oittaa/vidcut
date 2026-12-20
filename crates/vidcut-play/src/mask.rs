@@ -481,7 +481,7 @@ pub fn track(
 }
 
 pub(crate) struct Pictures {
-    frames: crate::export::video::VideoFrames,
+    frames: vidcut_render::video::VideoFrames,
 }
 
 impl Pictures {
@@ -492,11 +492,11 @@ impl Pictures {
     ) -> Result<Self> {
         vidcut_media::cancel::stop()?;
         vidcut_media::init();
-        let size = crate::export::video::Sizes::whole((plan.width, plan.height));
-        let finish = crate::export::renderer::Finish::ungraded(plan);
+        let size = vidcut_render::video::Sizes::whole((plan.width, plan.height));
+        let finish = vidcut_render::renderer::Finish::ungraded(plan);
         let pixel = vidcut_media::ffmpeg::format::Pixel::RGBAF32LE;
-        let mut frames = crate::export::renderer::stream(plan.fps, size, pixel, finish, decoder)?
-            .encode_on(Some(crate::export::video::Handoff::Held));
+        let mut frames = vidcut_render::renderer::stream(plan.fps, size, pixel, finish, decoder)?
+            .encode_on(Some(vidcut_render::video::Handoff::Held));
         frames.read_pieces(&crate::tracking::pieces(plan, from, to));
         Ok(Self { frames })
     }

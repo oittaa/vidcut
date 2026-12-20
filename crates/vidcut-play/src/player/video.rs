@@ -2,18 +2,17 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use vidcut_plan::render::{VideoPiece, WHOLE};
+use vidcut_plan::render::VideoPiece;
 use vidcut_project::time::Rational;
 
 use super::plan::Plan;
 use super::store::Kind;
 use super::{Busy, Mode, Shared, Snap, lock, ms};
-use crate::export::renderer::{at, window};
-use crate::export::video::{Layer, Sizes, VideoFrames};
-use vidcut_draw::screen::{Decoder as Decoding, Over, Picture, Woven};
 use vidcut_media::cancel::is_cancelled;
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg::format;
+use vidcut_render::renderer::{at, window};
+use vidcut_render::video::{Sizes, VideoFrames, picture};
 
 const PAUSED_AHEAD: i64 = 3;
 const FOLLOWED_AHEAD: i64 = 8;
@@ -386,7 +385,7 @@ impl Decoder {
         let store = &self.shared.store;
         let missing = |t: i64| !store.contains(&plan.id(t));
         let focus = snap.focus;
-        if self.shared.subtitles.hold(&plan, focus) {
+        if self.shared.subtitles.hold_at(&plan.canvas(), focus) {
             self.shared.drew_titles();
             return Ok(true);
         }
@@ -604,7 +603,7 @@ impl Decoder {
             return Ok(false);
         }
         vidcut_log::debug!("prepare {t} of the plan played next");
-        self.shared.subtitles.draw(plan, *t);
+        self.shared.subtitles.draw_at(&plan.canvas(), *t);
         let picture = (|| {
             let mut frames = self.new_reader(plan);
             frames.read_pieces(&plan.pieces_from(*t).0);
@@ -802,7 +801,7 @@ impl Decoder {
                     seek_keeps = Some(t - self.chunk() + 1);
                 }
                 let id = plan.id(i);
-                self.shared.subtitles.draw(&plan, i);
+                self.shared.subtitles.draw_at(&plan.canvas(), i);
                 self.shared.store.put(id.clone(), Arc::new(picture));
                 if i == snap.focus {
                     self.shared.landed(snap.plan_gen, id);
@@ -893,58 +892,4 @@ fn after(plan: &Plan, spans: (Span, Span), from: i64, k: i64) -> i64 {
         (None, Some((a, b))) if from < b && t >= b => (b - 1).max(a),
         _ => t,
     })
-}
-
-pub(crate) fn picture(layers: Vec<Layer>) -> Picture {
-    let made = |l: Layer| {
-        let decoder = l
-            .decoding
-            .is_some()
-            .then(|| l.decoder.map_or(Decoding::Cpu, Decoding::Gpu));
-        let frame = l.frame.expect("frames as decoded, black too");
-        let lut = l.lut;
-        let picture = Picture::new(frame, l.rotation, decoder, l.decoding)
-            .with_sampling(l.sampling)
-            .with_origin(l.origin)
-            .with_alpha_mode(l.alpha_mode)
-            .with_alpha_use(l.alpha_use)
-            .with_matte(l.matte)
-            .with_mattes(l.mattes)
-            .with_lut(lut.clone());
-        match l.woven {
-            Some((top_first, before, after)) => {
-                let field = |f: Option<vidcut_media::ffmpeg::frame::Video>| {
-                    f.map(|f| {
-                        let alone = Woven {
-                            top_first,
-                            ..Woven::default()
-                        };
-                        let field = Picture::new(f, l.rotation, None, None)
-                            .with_alpha_mode(l.alpha_mode)
-                            .with_lut(lut.clone());
-                        Arc::new(field.with_woven(alone))
-                    })
-                };
-                picture.with_woven(Woven {
-                    top_first,
-                    second: l.second,
-                    before: field(before),
-                    after: field(after),
-                })
-            }
-            None => picture,
-        }
-    };
-    let mut layers = layers.into_iter();
-    let under = made(layers.next().expect("a frame's picture"));
-    let over = layers
-        .map(|l| {
-            let weight = l.weight.unwrap_or(WHOLE);
-            Over {
-                picture: Arc::new(made(l)),
-                weight,
-            }
-        })
-        .collect();
-    under.with_over(over)
 }

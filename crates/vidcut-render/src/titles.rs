@@ -4,14 +4,14 @@ use vidcut_plan::render::{Placed, Run, ShownTitle};
 use vidcut_project::generators::in_timeline;
 use vidcut_project::model::{Picture, TimelineSpace, Title, TitleLine, TitlePart};
 
-use super::store::{self, TitleKey, TitlePictures};
+use crate::{TitleKey, TitlePictures, keep_titles, title_pictures};
 use vidcut_draw::burn::FontSet;
 use vidcut_draw::screen::TitlePicture;
 use vidcut_media::ffmpeg::{format, frame};
 
-pub(crate) type Key = (Title, (u32, u32), u32, u64);
+pub type Key = (Title, (u32, u32), u32, u64);
 
-pub(crate) type Placing = (Key, TimelineSpace, Option<Run>, bool);
+pub type Placing = (Key, TimelineSpace, Option<Run>, bool);
 
 const PIXEL: usize = 16;
 
@@ -21,17 +21,16 @@ const PLANES: [usize; 4] = [1, 2, 0, 3];
 
 fn pictures(key: &Key, fonts: &FontSet) -> TitlePictures {
     let whole = TitleKey::Title(Box::new(key.clone()));
-    let global = store::global();
-    if let Some(pictures) = global.title_pictures(&whole) {
+    if let Some(pictures) = title_pictures(&whole) {
         return pictures;
     }
     let pictures = drawn(key, fonts);
-    global.keep_titles(whole, pictures.clone());
+    keep_titles(whole, pictures.clone());
     pictures
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Move {
+pub struct Move {
     by: [i32; 2],
     pivot: [f64; 2],
     turn: f64,
@@ -126,7 +125,7 @@ fn bounds(pictures: &TitlePictures, at: &[[i32; 2]]) -> [i32; 4] {
     ]
 }
 
-pub(crate) fn laid(
+pub fn laid(
     shown: &ShownTitle,
     size: (u32, u32),
     colors: TimelineSpace,
@@ -150,7 +149,7 @@ pub(crate) fn laid(
     }
 }
 
-pub(crate) fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Move) -> Placed {
+pub fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Move) -> Placed {
     let (w, h) = (f64::from(size.0), f64::from(size.1));
     let (bw, bh) = (f64::from(made.0), f64::from(made.1));
     let [fx, fy, fw, fh] = vidcut_project::place::fitted(made, (1, 1), 0, size);
@@ -226,10 +225,7 @@ fn read(cell: &[u8; PIXEL]) -> [f32; 4] {
     std::array::from_fn(|c| f32::from_le_bytes(floats[c]))
 }
 
-pub(crate) fn frame(
-    (key, colors, run, within): &Placing,
-    fonts: &FontSet,
-) -> (frame::Video, [i32; 2]) {
+pub fn frame((key, colors, run, within): &Placing, fonts: &FontSet) -> (frame::Video, [i32; 2]) {
     let pictures = pictures(key, fonts);
     let at = places(&pictures, key, *run);
     let [mut x0, mut y0, mut x1, mut y1] = bounds(&pictures, &at);

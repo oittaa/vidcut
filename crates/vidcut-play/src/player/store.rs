@@ -5,38 +5,14 @@ use std::time::Instant;
 use vidcut_base::lru::{ByBytes, Uncapped};
 
 use super::plan::Id;
-use super::{subtitles, titles};
-use vidcut_draw::screen::{Picture, TitlePicture};
+use vidcut_draw::screen::Picture;
 use vidcut_media::error::Result;
 use vidcut_media::memory::{self, GB, Keeper};
+use vidcut_render::{TitleKey, TitlePictures, TitleStore};
 
 const TITLES_PART: usize = 2;
 
 const TITLE_ENTRY_BYTES: usize = 4 << 10;
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(crate) enum TitleKey {
-    Title(Box<titles::Key>),
-    Cues(subtitles::Key),
-}
-
-pub(crate) type TitlePictures = Arc<[Option<Arc<TitlePicture>>]>;
-
-#[derive(Default)]
-pub(crate) struct HeldTitles(Vec<(TitleKey, TitlePictures)>);
-
-impl HeldTitles {
-    pub(crate) fn new(held: Vec<(TitleKey, TitlePictures)>) -> Self {
-        Self(held)
-    }
-
-    pub(crate) fn get(&self, key: &TitleKey) -> Option<TitlePictures> {
-        GLOBAL.title_pictures(key).or_else(|| {
-            let (_, pictures) = self.0.iter().find(|(k, _)| k == key)?;
-            Some(pictures.clone())
-        })
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -140,8 +116,30 @@ impl Keeper for Store {
     }
 }
 
+impl TitleStore for Store {
+    fn title_pictures(&self, key: &TitleKey) -> Option<TitlePictures> {
+        self.lock().titles.get(key).cloned()
+    }
+
+    fn keep_titles(&self, key: TitleKey, pictures: TitlePictures) {
+        let drawn: usize = pictures.iter().flatten().map(|p| p.rgba.len()).sum();
+        let bytes = drawn + TITLE_ENTRY_BYTES;
+        let mut inner = self.lock();
+        inner.titles.insert(key, pictures, bytes);
+        let down = inner.evict(Kind::Memory, None);
+        drop(inner);
+        self.bring_down(down, None);
+    }
+}
+
 pub(crate) fn global() -> &'static Store {
-    &GLOBAL
+    let store = &*GLOBAL;
+    vidcut_render::set_title_store(store);
+    store
+}
+
+pub fn register_title_store() {
+    let _ = global();
 }
 
 pub(crate) struct Share {
@@ -382,20 +380,6 @@ impl Store {
 
     pub(crate) fn wake(&self) {
         self.landed.notify_all();
-    }
-
-    pub(crate) fn title_pictures(&self, key: &TitleKey) -> Option<TitlePictures> {
-        self.lock().titles.get(key).cloned()
-    }
-
-    pub(crate) fn keep_titles(&self, key: TitleKey, pictures: TitlePictures) {
-        let drawn: usize = pictures.iter().flatten().map(|p| p.rgba.len()).sum();
-        let bytes = drawn + TITLE_ENTRY_BYTES;
-        let mut inner = self.lock();
-        inner.titles.insert(key, pictures, bytes);
-        let down = inner.evict(Kind::Memory, None);
-        drop(inner);
-        self.bring_down(down, None);
     }
 
     pub(crate) fn title_bytes(&self) -> usize {

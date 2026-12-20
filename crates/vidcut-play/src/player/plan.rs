@@ -226,7 +226,7 @@ impl Plan {
     pub(crate) fn output_lut(&self) -> &Result<Option<vidcut_draw::screen::Lut>, String> {
         self.output_lut.get_or_init(|| {
             let path = self.head().output_lut.as_deref();
-            let lut = path.map(crate::load_lut).transpose();
+            let lut = path.map(vidcut_render::load_lut).transpose();
             lut.map_err(|e| e.to_string())
         })
     }
@@ -260,7 +260,7 @@ impl Plan {
             None => Pictures::Whole(Part::of(played.plan.clone()).into()),
         };
         Self {
-            fonts: crate::font_set(&played.plan.fonts),
+            fonts: vidcut_render::font_set(&played.plan.fonts),
             samples: played.plan.samples(),
             played,
             luts,
@@ -381,11 +381,11 @@ impl Plan {
     }
 
     pub(crate) fn placed_at(&self, t: i64, preview: &[(ClipId, Picture)]) -> Vec<Vec<Placed>> {
-        self.at(t, |p, k| placed_of(p, k, preview))
+        self.at(t, |p, k| vidcut_render::video::placed_of(p, k, preview))
     }
 
     pub(crate) fn scales_at(&self, t: i64) -> Vec<Option<vidcut_project::model::Sharpness>> {
-        self.at(t, |p, _| scales_of(p))
+        self.at(t, |p, _| vidcut_render::video::scales_of(p))
     }
 
     pub(crate) fn upscales_at(&self, t: i64) -> Vec<vidcut_project::model::Upscale> {
@@ -406,6 +406,16 @@ impl Plan {
 
     pub(crate) fn fill_at(&self, t: i64) -> Fill {
         self.at(t, |piece, _| Fill::of_all(piece))
+    }
+
+    pub(crate) fn canvas(&self) -> vidcut_render::subtitles::Canvas {
+        let size = self.size();
+        vidcut_render::subtitles::Canvas {
+            fps: self.fps().as_f64(),
+            size,
+            timeline: size.1,
+            fonts: self.fonts.clone(),
+        }
     }
 
     pub(crate) fn size(&self) -> (u32, u32) {
@@ -435,19 +445,6 @@ impl Plan {
     pub(crate) fn frame_at_sample(&self, s: i64) -> i64 {
         self.clamp(self.first() + frame_of(self.fps(), s, self.rate()))
     }
-}
-
-pub(crate) fn previewed(placed: &[Placed], preview: &[(ClipId, Picture)]) -> Vec<Placed> {
-    placed
-        .iter()
-        .map(|p| match preview.iter().find(|(c, _)| Some(*c) == p.clip) {
-            Some((_, picture)) => Placed {
-                picture: vidcut_project::model::working(picture.clone()),
-                ..p.clone()
-            },
-            None => p.clone(),
-        })
-        .collect()
 }
 
 fn cut(piece: &VideoPiece, k: i64) -> VideoPiece {
@@ -593,36 +590,6 @@ pub(crate) fn frame_of(fps: Rational, sample: i64, rate: u32) -> i64 {
         frame += 1;
     }
     frame
-}
-
-pub(crate) fn placed_of(
-    piece: &VideoPiece,
-    k: i64,
-    preview: &[(ClipId, Picture)],
-) -> Vec<Vec<Placed>> {
-    piece
-        .layers()
-        .into_iter()
-        .zip(piece.smooths())
-        .map(|((l, _), smooth)| {
-            let mut placed: Vec<Placed> = l.placed().iter().map(|p| p.after(k)).collect();
-            if let Some(smooth) = smooth {
-                smooth.lay(&mut placed);
-            }
-            previewed(&placed, preview)
-        })
-        .collect()
-}
-
-pub(crate) fn scales_of(piece: &VideoPiece) -> Vec<Option<vidcut_project::model::Sharpness>> {
-    piece
-        .layers()
-        .into_iter()
-        .map(|(l, _)| match l {
-            VideoPiece::Source { upscale, .. } => (!upscale.is_off()).then_some(upscale.sharpness),
-            _ => None,
-        })
-        .collect()
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg::format;
 use vidcut_project::image::Image;
 
-use super::video::{Sizes, VideoFrames};
+use crate::video::{Sizes, VideoFrames};
 
 #[derive(Clone, Default)]
 pub struct Finish<'a> {
@@ -83,7 +83,7 @@ impl FrameReader {
 
 const RGBA: format::Pixel = format::Pixel::RGBA;
 
-pub(crate) fn frames(
+pub fn frames(
     fps: Rational,
     sizes: Sizes,
     pixel: format::Pixel,
@@ -93,7 +93,7 @@ pub(crate) fn frames(
     Ok(stream(fps, sizes, pixel, finish, decoder)?.single_frames())
 }
 
-pub(crate) fn stream(
+pub fn stream(
     fps: Rational,
     sizes: Sizes,
     pixel: format::Pixel,
@@ -113,7 +113,7 @@ pub(crate) fn stream(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn window(
+pub fn window(
     frames: &mut VideoFrames,
     piece: &VideoPiece,
     pos: i64,
@@ -153,7 +153,7 @@ pub(crate) fn window(
     Ok(start.max(pos - max + 1).max(floor).max(0))
 }
 
-pub(crate) fn at(piece: &VideoPiece, pos: i64, frames: i64) -> VideoPiece {
+pub fn at(piece: &VideoPiece, pos: i64, frames: i64) -> VideoPiece {
     let mut p = piece.clone();
     match &mut p {
         VideoPiece::Mix { .. } => return piece.part(0, frames),

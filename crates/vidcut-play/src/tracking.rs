@@ -4,11 +4,11 @@ use std::time::Instant;
 use vidcut_plan::render::{RenderPlan, VideoPiece};
 use vidcut_project::analysis::{Follow, Found, Pointed, Tracked};
 
-use crate::export::video::{Sizes, VideoFrames};
 use vidcut_ai::vittrack::{FILE, GRID, Model, SEARCH, TEMPLATE, get_ready};
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg::{format, frame};
 use vidcut_project::export::notes::Progress;
+use vidcut_render::video::{Sizes, VideoFrames};
 
 pub mod lens;
 mod point;
@@ -201,13 +201,13 @@ pub(crate) struct Reader<'a> {
 
 impl Reader<'_> {
     pub(crate) fn run(&self, from: i64, to: i64) -> Result<VideoFrames> {
-        let finish = crate::export::renderer::Finish::ungraded(self.plan);
+        let finish = vidcut_render::renderer::Finish::ungraded(self.plan);
         let (fps, pixel) = (self.plan.fps, self.pixel);
         let sizes = Sizes {
             drawn: self.size,
             timeline: (self.plan.width, self.plan.height),
         };
-        let mut frames = crate::export::renderer::stream(fps, sizes, pixel, finish, self.gpu)?;
+        let mut frames = vidcut_render::renderer::stream(fps, sizes, pixel, finish, self.gpu)?;
         frames.read_pieces(&pieces(self.plan, from, to));
         Ok(frames)
     }

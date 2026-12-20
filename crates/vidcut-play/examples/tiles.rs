@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use vidcut_plan::render::VideoPiece;
-use vidcut_play::export::renderer::{Finish, FrameReader};
-use vidcut_play::export::video::Sizes;
 use vidcut_project::time::Rational;
+use vidcut_render::renderer::{Finish, FrameReader};
+use vidcut_render::video::Sizes;
 
 fn main() {
     let mut args = std::env::args().skip(1);

@@ -907,6 +907,26 @@ pub(crate) struct Upload {
     pub(crate) frames: *mut ffi::AVBufferRef,
 }
 
+pub(crate) fn handoff_of(
+    kind: vidcut_project::export::EncoderChoice,
+    cuda: Option<(
+        vidcut_media::cuda::CudaDevice,
+        vidcut_media::cuda::CudaFrames,
+    )>,
+    upload: Option<&Upload>,
+) -> Result<Option<vidcut_render::video::Handoff>> {
+    Ok(match (cuda, upload) {
+        (Some((device, frames)), _) => Some(vidcut_render::video::Handoff::cuda(device, frames)),
+        (None, Some(up)) if kind == vidcut_project::export::EncoderChoice::VideoToolbox => {
+            // SAFETY: `up.frames` is the encoder's live frames reference.
+            Some(vidcut_render::video::Handoff::surfaces(unsafe {
+                vidcut_media::hw::Frames::of(up.frames)?
+            }))
+        }
+        _ => None,
+    })
+}
+
 // SAFETY: FFmpeg's hardware device and frames contexts are reference-counted and thread-safe.
 unsafe impl Send for Upload {}
 
@@ -1404,7 +1424,7 @@ fn test_encode(enc: &VideoEncoder) -> Result<()> {
         Pass::Only,
     )?;
     let mut sw = frame::Video::new(pixel, w, h);
-    crate::export::video::fill_black(&mut sw)?;
+    vidcut_render::video::fill_black(&mut sw)?;
     let mut packets = 0;
     for i in 0..3 {
         sw.set_pts(Some(i));
