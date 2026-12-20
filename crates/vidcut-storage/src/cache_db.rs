@@ -9,6 +9,7 @@ use vidcut_base::error::{Error, Result};
 use vidcut_project::encoders::Availability;
 use vidcut_project::model::PluginFormat;
 use vidcut_project::plugins::{FailedPlugin, PluginCatalog, PluginInfo, ScannedFile};
+use vidcut_project::render_cache::MadeRecord;
 
 pub const FILE_NAME: &str = "cache.db";
 const APP_ID: i32 = 0x5643_4344;
@@ -61,7 +62,21 @@ CREATE TABLE speech_replies (
     key TEXT PRIMARY KEY,
     bytes BLOB NOT NULL
 );
+CREATE TABLE render_cache_videos (
+    dir TEXT NOT NULL,
+    name TEXT NOT NULL,
+    keys BLOB NOT NULL,
+    made BLOB,
+    PRIMARY KEY (dir, name)
+);
+CREATE TABLE render_cache_drops (
+    dir TEXT NOT NULL,
+    mark BLOB NOT NULL,
+    PRIMARY KEY (dir, mark)
+);
 ";
+
+pub type RenderCacheEntries = (Vec<(String, Vec<[u8; 16]>)>, Vec<[u8; 16]>);
 
 #[derive(Serialize, Deserialize)]
 pub struct DecoderEntry {
@@ -694,6 +709,8 @@ impl CacheDb {
             "plugin_scanned",
             "plugin_extra",
             "plugin_failed",
+            "render_cache_videos",
+            "render_cache_drops",
         ] {
             if has(table)? {
                 removed.push(table.into());
@@ -718,6 +735,8 @@ impl CacheDb {
             "plugin_scanned",
             "plugin_extra",
             "plugin_failed",
+            "render_cache_videos",
+            "render_cache_drops",
         ] {
             tx.execute(&format!("DELETE FROM {table}"), [])
                 .map_err(|e| db_err(&db.path, e))?;
@@ -725,5 +744,152 @@ impl CacheDb {
         tx.commit().map_err(|e| db_err(&db.path, e))?;
         let _ = db.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
         Ok(())
+    }
+
+    fn dir_key(dir: &Path) -> String {
+        let real = vidcut_system::dirs::canonical(dir).unwrap_or_else(|_| dir.to_path_buf());
+        real.to_string_lossy().into_owned()
+    }
+
+    fn decode_keys(bytes: &[u8]) -> Vec<[u8; 16]> {
+        if bytes.is_empty() || !bytes.len().is_multiple_of(16) {
+            return Vec::new();
+        }
+        bytes.as_chunks::<16>().0.to_vec()
+    }
+
+    pub fn render_cache_entries(dir: &Path) -> Result<RenderCacheEntries> {
+        let Some(db) = Self::open_existing(&vidcut_system::dirs::cache())? else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let key = Self::dir_key(dir);
+        let tx = db
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| db_err(&db.path, e))?;
+        let mut videos = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare_cached("SELECT name, keys FROM render_cache_videos WHERE dir = ?1")
+                .map_err(|e| db_err(&db.path, e))?;
+            let rows = stmt
+                .query_map(params![&key], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+                })
+                .map_err(|e| db_err(&db.path, e))?;
+            for row in rows {
+                let (name, raw) = row.map_err(|e| db_err(&db.path, e))?;
+                videos.push((name, Self::decode_keys(&raw)));
+            }
+        }
+        let mut drops = Vec::new();
+        {
+            let mut stmt = tx
+                .prepare_cached("SELECT mark FROM render_cache_drops WHERE dir = ?1")
+                .map_err(|e| db_err(&db.path, e))?;
+            let rows = stmt
+                .query_map(params![&key], |r| r.get::<_, Vec<u8>>(0))
+                .map_err(|e| db_err(&db.path, e))?;
+            for row in rows {
+                let raw = row.map_err(|e| db_err(&db.path, e))?;
+                if let Ok(mark) = <[u8; 16]>::try_from(raw.as_slice()) {
+                    drops.push(mark);
+                }
+            }
+        }
+        tx.commit().map_err(|e| db_err(&db.path, e))?;
+        Ok((videos, drops))
+    }
+
+    pub fn render_cache_put_video(
+        dir: &Path,
+        name: &str,
+        keys: &[[u8; 16]],
+        made: &MadeRecord,
+    ) -> Result<()> {
+        let mut db = Self::open()?;
+        let dir_key = Self::dir_key(dir);
+        let raw_keys: Vec<u8> = keys.iter().flatten().copied().collect();
+        let made_blob = mp_enc(made)?;
+        let tx = db
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&db.path, e))?;
+        tx.execute(
+            "INSERT OR REPLACE INTO render_cache_videos (dir, name, keys, made) VALUES (?1, ?2, ?3, ?4)",
+            params![dir_key, name, raw_keys, made_blob],
+        )
+        .map_err(|e| db_err(&db.path, e))?;
+        tx.commit().map_err(|e| db_err(&db.path, e))
+    }
+
+    pub fn render_cache_made(dir: &Path, name: &str) -> Option<MadeRecord> {
+        let db = Self::open_existing(&vidcut_system::dirs::cache())
+            .ok()
+            .flatten()?;
+        let dir_key = Self::dir_key(dir);
+        let mut stmt = db
+            .conn
+            .prepare_cached("SELECT made FROM render_cache_videos WHERE dir = ?1 AND name = ?2")
+            .ok()?;
+        let mut rows = stmt
+            .query_map(params![dir_key, name], |r| r.get::<_, Option<Vec<u8>>>(0))
+            .ok()?;
+        let bytes = rows.next()?.ok()??;
+        mp_dec(&db.path, &bytes).ok()
+    }
+
+    pub fn render_cache_remove_video(dir: &Path, name: &str) -> Result<()> {
+        let Some(mut db) = Self::open_existing(&vidcut_system::dirs::cache())? else {
+            return Ok(());
+        };
+        let dir_key = Self::dir_key(dir);
+        let tx = db
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&db.path, e))?;
+        tx.execute(
+            "DELETE FROM render_cache_videos WHERE dir = ?1 AND name = ?2",
+            params![dir_key, name],
+        )
+        .map_err(|e| db_err(&db.path, e))?;
+        tx.commit().map_err(|e| db_err(&db.path, e))
+    }
+
+    pub fn render_cache_add_drop(dir: &Path, mark: [u8; 16]) -> Result<()> {
+        let mut db = Self::open()?;
+        let dir_key = Self::dir_key(dir);
+        let tx = db
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&db.path, e))?;
+        tx.execute(
+            "INSERT OR IGNORE INTO render_cache_drops (dir, mark) VALUES (?1, ?2)",
+            params![dir_key, mark.as_slice()],
+        )
+        .map_err(|e| db_err(&db.path, e))?;
+        tx.commit().map_err(|e| db_err(&db.path, e))
+    }
+
+    pub fn render_cache_clear_dir(dir: &Path) -> Result<()> {
+        let Some(mut db) = Self::open_existing(&vidcut_system::dirs::cache())? else {
+            return Ok(());
+        };
+        let dir_key = Self::dir_key(dir);
+        let tx = db
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| db_err(&db.path, e))?;
+        tx.execute(
+            "DELETE FROM render_cache_videos WHERE dir = ?1",
+            params![&dir_key],
+        )
+        .map_err(|e| db_err(&db.path, e))?;
+        tx.execute(
+            "DELETE FROM render_cache_drops WHERE dir = ?1",
+            params![&dir_key],
+        )
+        .map_err(|e| db_err(&db.path, e))?;
+        tx.commit().map_err(|e| db_err(&db.path, e))
     }
 }

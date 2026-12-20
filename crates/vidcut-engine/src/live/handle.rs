@@ -162,6 +162,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         project: None,
         version: crate::system::build().into(),
     });
+    crate::cache_store::ready();
     let prefs = crate::preferences::load().unwrap_or_default();
     let (theme, theme_error) = chosen_theme(&prefs.appearance.theme);
     let theme = Arc::new(theme);

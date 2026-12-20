@@ -1,6 +1,11 @@
+use std::path::Path;
+
 use vidcut_ai::speech_api::ReplyCache;
+use vidcut_plan::render_cache::{Key, MetaStore};
 use vidcut_play::plugins::CatalogStore;
+use vidcut_play::render_cache::VideoMetaStore;
 use vidcut_project::plugins::PluginCatalog;
+use vidcut_project::render_cache::MadeRecord;
 use vidcut_storage::cache_db::CacheDb;
 
 struct DbPluginStore;
@@ -31,10 +36,59 @@ impl ReplyCache for DbReplyCache {
     }
 }
 
+struct DbRenderMeta;
+
+impl MetaStore for DbRenderMeta {
+    fn list(&self, dir: &Path) -> (Vec<(String, Vec<Key>)>, Vec<Key>) {
+        CacheDb::render_cache_entries(dir).unwrap_or_default()
+    }
+
+    fn remove_video(&self, dir: &Path, name: &str) {
+        if let Err(e) = CacheDb::render_cache_remove_video(dir, name) {
+            vidcut_log::warn!("removing render cache row {name}: {e}");
+        }
+    }
+
+    fn add_drop(&self, dir: &Path, mark: Key) {
+        if let Err(e) = CacheDb::render_cache_add_drop(dir, mark) {
+            vidcut_log::warn!("saving render cache drop mark: {e}");
+        }
+    }
+
+    fn clear_dir(&self, dir: &Path) {
+        if let Err(e) = CacheDb::render_cache_clear_dir(dir) {
+            vidcut_log::warn!("clearing render cache metadata for {}: {e}", dir.display());
+        }
+    }
+}
+
+impl VideoMetaStore for DbRenderMeta {
+    fn put_video(
+        &self,
+        dir: &Path,
+        name: &str,
+        keys: &[Key],
+        made: &MadeRecord,
+    ) -> std::io::Result<()> {
+        CacheDb::render_cache_put_video(dir, name, keys, made).map_err(std::io::Error::other)
+    }
+
+    fn remove_video(&self, dir: &Path, name: &str) {
+        MetaStore::remove_video(self, dir, name);
+    }
+
+    fn get_made(&self, dir: &Path, name: &str) -> Option<MadeRecord> {
+        CacheDb::render_cache_made(dir, name)
+    }
+}
+
 static PLUGIN_STORE: DbPluginStore = DbPluginStore;
 static REPLY_CACHE: DbReplyCache = DbReplyCache;
+static RENDER_META: DbRenderMeta = DbRenderMeta;
 
 pub(crate) fn ready() {
     vidcut_play::plugins::set_store(&PLUGIN_STORE);
     vidcut_ai::speech_api::set_reply_cache(&REPLY_CACHE);
+    vidcut_plan::render_cache::set_meta_store(&RENDER_META);
+    vidcut_play::render_cache::set_meta_store(&RENDER_META);
 }

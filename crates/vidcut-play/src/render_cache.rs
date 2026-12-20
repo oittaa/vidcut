@@ -1,18 +1,35 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vidcut_plan::render::RenderPlan;
-use vidcut_plan::render_cache::{FILE, Key, name_of, write_keys};
+use vidcut_plan::render_cache::{FILE, Key, name_of};
 use vidcut_project::render_cache::{CacheCodec, MadeRecord};
-use vidcut_system::disk_cache::{KEYS, MADE};
 
 use crate::proxy::{Failed, Origins, ProxyEncoder, encode_plan};
 use vidcut_draw::screen::Cached;
 use vidcut_media::decode::Input;
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg;
+
+pub trait VideoMetaStore: Send + Sync {
+    fn put_video(
+        &self,
+        dir: &Path,
+        name: &str,
+        keys: &[Key],
+        made: &MadeRecord,
+    ) -> std::io::Result<()>;
+    fn remove_video(&self, dir: &Path, name: &str);
+    fn get_made(&self, dir: &Path, name: &str) -> Option<MadeRecord>;
+}
+
+static META_STORE: OnceLock<&'static dyn VideoMetaStore> = OnceLock::new();
+
+pub fn set_meta_store(store: &'static dyn VideoMetaStore) {
+    let _ = META_STORE.set(store);
+}
 
 const LONG_GOP: [&str; 8] = [
     "h264",
@@ -73,7 +90,8 @@ pub fn write(
     }
     std::fs::create_dir_all(dir)
         .map_err(|e| Error::Invalid(format!("creating {}: {e}", dir.display())))?;
-    let dest = dir.join(format!("{}.{FILE}", name_of(keys)));
+    let file_name = format!("{}.{FILE}", name_of(keys));
+    let dest = dir.join(&file_name);
     let (part, file) = vidcut_system::temp::file(&dest)
         .map_err(|e| Error::Invalid(format!("creating {}: {e}", dest.display())))?;
     drop(file);
@@ -89,16 +107,20 @@ pub fn write(
             Ok((frames, made)) => {
                 part.keep(&dest)
                     .map_err(|e| Error::Invalid(format!("replacing {}: {e}", dest.display())))?;
-                write_keys(&dest, keys)
-                    .and_then(|()| write_made(&dest, made))
-                    .map_err(|e| {
-                        let _ = std::fs::remove_file(&dest);
-                        let _ = std::fs::remove_file(dest.with_extension(KEYS));
-                        Error::Invalid(format!("writing the names of {}: {e}", dest.display()))
-                    })?;
+                let record = made_record(made);
+                if let Some(store) = META_STORE.get()
+                    && let Err(e) = store.put_video(dir, &file_name, keys, &record)
+                {
+                    let _ = std::fs::remove_file(&dest);
+                    return Err(Error::Invalid(format!(
+                        "writing the metadata of {}: {e}",
+                        dest.display()
+                    )));
+                }
                 if !vidcut_system::disk_cache::added(&dest) {
-                    let _ = std::fs::remove_file(dest.with_extension(KEYS));
-                    let _ = std::fs::remove_file(dest.with_extension(MADE));
+                    if let Some(store) = META_STORE.get() {
+                        store.remove_video(dir, &file_name);
+                    }
                     return Err(Error::Invalid(
                         "the disk cache has no room for the render cache".into(),
                     ));
@@ -116,8 +138,8 @@ pub fn write(
     Err(errors.remove(0))
 }
 
-fn write_made(file: &Path, made: Vec<Origins>) -> std::io::Result<()> {
-    let record = MadeRecord {
+fn made_record(made: Vec<Origins>) -> MadeRecord {
+    MadeRecord {
         written: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64),
@@ -130,9 +152,7 @@ fn write_made(file: &Path, made: Vec<Origins>) -> std::io::Result<()> {
                     .collect()
             })
             .collect(),
-    };
-    let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
-    vidcut_system::temp::write(&file.with_extension(MADE), &bytes)
+    }
 }
 
 pub(crate) fn kept(input: &Input) -> Option<Arc<[Arc<Cached>]>> {
@@ -142,8 +162,9 @@ pub(crate) fn kept(input: &Input) -> Option<Arc<[Arc<Cached>]>> {
     if path.extension().is_none_or(|e| e != FILE) {
         return None;
     }
-    let bytes = std::fs::read(path.with_extension(MADE)).ok()?;
-    let MadeRecord { written, frames } = serde_json::from_slice(&bytes).ok()?;
+    let dir = path.parent()?;
+    let name = path.file_name()?.to_str()?;
+    let MadeRecord { written, frames } = META_STORE.get()?.get_made(dir, name)?;
     Some(
         frames
             .into_iter()

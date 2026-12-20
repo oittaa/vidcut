@@ -49,14 +49,6 @@ impl Kind {
         let ext = Path::new(name).extension().map(|e| e.to_string_lossy());
         match self {
             Kind::Analysis => ext.is_some_and(|e| e.starts_with("words")),
-            Kind::Render => ext.is_some_and(|e| {
-                [
-                    crate::disk_cache::KEYS,
-                    crate::disk_cache::MADE,
-                    crate::disk_cache::MARKS,
-                ]
-                .contains(&&*e)
-            }),
             _ => false,
         }
     }
@@ -549,12 +541,6 @@ fn listed(dir: &Path, counts: &dyn Fn(&str) -> bool, found: &mut Found, left: &m
         }
     }
 }
-
-pub const KEYS: &str = "keys";
-
-pub const MADE: &str = "made";
-
-pub const MARKS: &str = "marks";
 
 #[cfg(test)]
 mod tests {
