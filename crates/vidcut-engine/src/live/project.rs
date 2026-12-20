@@ -10,7 +10,6 @@ use vidcut_project::Project;
 use vidcut_project::model::Settings;
 use vidcut_storage::Store;
 use vidcut_storage::live_file::{LiveFile, Saved, Saving, Written};
-use vidcut_storage::settings::watch::Watcher;
 
 use super::Msg;
 
@@ -197,28 +196,6 @@ pub(super) fn unsaved_warning(e: &vidcut_base::Error) -> String {
         "the edit isn't saved ({}); the next edit tries again",
         e.message
     )
-}
-
-pub(super) fn watcher(
-    relevant: impl Fn(&Path) -> bool + Send + 'static,
-    inbox: Sender<Msg>,
-    changed: fn() -> Msg,
-) -> Option<Watcher> {
-    Watcher::matching(relevant, move || {
-        let _ = inbox.send(changed());
-    })
-}
-
-pub(super) fn watch_dir(dir: &Path, inbox: Sender<Msg>, changed: fn() -> Msg) -> Option<Watcher> {
-    Watcher::watch_toml_dir(dir, move || {
-        let _ = inbox.send(changed());
-    })
-}
-
-pub(super) fn watch(path: &Path, inbox: Sender<Msg>, changed: fn() -> Msg) -> Option<Watcher> {
-    Watcher::watch_file(path, move || {
-        let _ = inbox.send(changed());
-    })
 }
 
 #[cfg(test)]

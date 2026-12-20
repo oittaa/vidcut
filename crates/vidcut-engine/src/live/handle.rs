@@ -1,6 +1,6 @@
 use crate::env::AvEnv;
 use crate::ipc::Instance;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -8,9 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vidcut_base::lru::Lru;
 use vidcut_base::{Error, Result};
-use vidcut_commands::{
-    Envelope, ProgressReport, Response, TimecodeDisplay, ViewerFrame, ViewerMode,
-};
+use vidcut_commands::{Envelope, ProgressReport, Response, ViewerFrame, ViewerMode};
 use vidcut_project::model::{Format, Marks, MediaId};
 use vidcut_project::{Project, fingerprint};
 use vidcut_system::threads::Work;
@@ -19,8 +17,8 @@ use super::drops;
 use super::helpers::*;
 use super::jobs;
 use super::missing;
+use super::owners;
 use super::player::Player;
-use super::project;
 use super::render_cache;
 use super::workers::Workers;
 use super::*;
@@ -165,8 +163,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     });
     crate::cache_store::ready();
     let prefs = crate::preferences::load().unwrap_or_default();
-    let (theme, theme_error) = chosen_theme(&prefs.appearance.theme);
-    let theme = Arc::new(theme);
+    let (settings, theme_error) = owners::settings::SettingsOwner::new(&prefs, &tx);
     let env = AvEnv::new();
     let (powergrades, powergrades_stamp) = match env.load_powergrades_with_rev() {
         Ok((pg, rev)) => (pg, Some(rev)),
@@ -180,20 +177,9 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         project: proj_regs,
         global: glob_regs,
     });
-    let preferences = vidcut_storage::settings::preferences_path();
-    let themes = vidcut_storage::settings::themes::dir();
-    vidcut_storage::settings::ensure_watch_dirs();
-    let look_changed = tx.clone();
-    crate::look::watch(std::sync::Arc::new(move || {
-        let _ = look_changed.send(Msg::PreferencesChanged);
-    }));
     let mut live = Live {
-        _preferences: project::watch(&preferences, tx.clone(), || Msg::PreferencesChanged),
-        _themes: project::watch_dir(&themes, tx.clone(), || Msg::PreferencesChanged),
-        omarchy: None,
-        omarchy_due: None,
-        theme,
-        theme_error: theme_error.clone(),
+        messages: owners::messages::MessagesOwner::new(),
+        settings,
         tx: tx.clone(),
         rx,
         published_ready: (false, false),
@@ -237,12 +223,9 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         pool: PoolView::default(),
         clipboard: Default::default(),
         copies: 0,
-        notices: Arc::new(VecDeque::new()),
-        notice_seq: 0,
         thumbs: Arc::new(HashSet::new()),
         missing: Arc::new(HashSet::new()),
         transcribed: Arc::new(HashSet::new()),
-        fillers: Arc::new(prefs.transcripts.fillers.clone()),
         lost_proxies: Arc::new(HashMap::new()),
         proxy_dir: Arc::from(Path::new("")),
         still_dir: Arc::from(Path::new("")),
@@ -252,7 +235,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         registers_dir,
         missing_watch: missing::MissingWatch::start(tx.clone()),
         thumbs_wanted: HashMap::new(),
-        thumbs_on: prefs.thumbnails.disk_cache,
         waveforms: Arc::new(HashMap::new()),
         waveforms_wanted: HashMap::new(),
         workers: Workers::new(2),
@@ -267,10 +249,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         hearing: 0,
         audio_scrubbing: true,
         playback_post_roll: false,
-        shuttle_audio: prefs.player.shuttle_audio,
-        shuttle_ramp: prefs.player.shuttle_ramp,
-        shuttle_step: prefs.player.shuttle_step,
-        loudness_absolute: false,
         looping: false,
         fast_review: false,
         review_speed: None,
@@ -279,41 +257,9 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         edit_only_rev: 0,
         source_controls: vidcut_commands::SourceControls::default(),
         source_controls_rev: 0,
-        layout_locked: prefs.appearance.layout_locked,
-        active_layout: prefs.appearance.active_layout.clone(),
-        layout_prefs_rev: 0,
-        layout_work: None,
-        stats: false,
-        timecode_display: TimecodeDisplay::Auto,
-        timer1_origin: Timer1Origin::default(),
-        guides: prefs.viewer.guides,
-        scopes: prefs.viewer.scopes,
-        favorite_effects: Arc::new(prefs.favorite_effects.clone()),
-        lut_folders: Arc::new(prefs.luts.folders.clone()),
-        luts: Arc::default(),
-        luts_read: 0,
-        show_upscale: prefs.viewer.upscale,
-        decompose_on_edit: prefs.editing.decompose_on_edit,
-        create_tracks_on_edit: prefs.editing.create_tracks_on_edit,
-        automation_glide_ms: prefs.editing.automation_glide_ms,
-        fast_nudge_frames: prefs.editing.fast_nudge_frames,
-        pre_roll_secs: prefs.editing.pre_roll_secs,
-        post_roll_secs: prefs.editing.post_roll_secs,
-        show_playhead_shadow: prefs.editing.show_playhead_shadow,
-        pre_playhead_shadow_frames: prefs.editing.pre_playhead_shadow_frames,
-        post_playhead_shadow_frames: prefs.editing.post_playhead_shadow_frames,
-        trim_editor_single_viewer: prefs.editing.trim_editor_single_viewer,
-        prioritize_in_out_paste: prefs.editing.prioritize_in_out_paste,
-        switching_clips: prefs.color.switching_clips,
-        show_thumbnails: prefs.color.show_thumbnails,
-        disable_thumbnail_refresh: prefs.color.disable_thumbnail_refresh,
-        bindings: Arc::new(crate::preferences::bindings()),
-        index_layout: prefs.index_layout.clone(),
-        index_layouts: Arc::new(prefs.index_layouts.clone()),
         masks_making: false,
         after_tracks: Vec::new(),
         masks_failed: Lru::new(),
-        audio_noticed: None,
         registers,
         playing: false,
         waits: Vec::new(),
@@ -327,8 +273,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         preview_wanted: None,
         previews: None,
         past: Default::default(),
-        flash: None,
-        flash_seq: 0,
         duck_measuring: HashSet::new(),
         duck_failed: HashSet::new(),
         duck_kept: Default::default(),
@@ -340,7 +284,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         heard: None,
         source_cache: None,
     };
-    live.watch_omarchy(&prefs.appearance.theme);
     let shared = Arc::new(Mutex::new(Arc::new(live.snapshot())));
     let thread_shared = shared.clone();
     let project = config.project;
@@ -498,8 +441,6 @@ pub(super) const MASK_FAILS_KEPT: usize = 4096;
 
 pub(super) const DUCK_KEPT: usize = 512;
 
-pub(super) const NOTICE_CAP: usize = 20;
-
 pub(super) fn media_version(m: &vidcut_project::model::Media) -> String {
     format!(
         "{}|{}|{}|{}",
@@ -543,25 +484,4 @@ pub(super) fn make_thumbs(
     }
     .map_err(|e| e.to_string())?;
     Ok(!images.is_empty() && crate::thumbcache::store_thumbs(&origin, &variant, &images, &times))
-}
-
-pub(super) fn chosen_name() -> String {
-    crate::preferences::load()
-        .map(|p| p.appearance.theme)
-        .unwrap_or_else(|_| vidcut_settings::themes::DEFAULT.into())
-}
-
-pub(super) fn chosen_theme(name: &str) -> (vidcut_settings::themes::Theme, Option<String>) {
-    let look = crate::look::current();
-    match vidcut_storage::settings::themes::load(name, &look) {
-        Ok(t) => (t, None),
-        Err(e) => (
-            vidcut_storage::settings::themes::load(vidcut_settings::themes::DEFAULT, &look)
-                .unwrap_or_else(|_| vidcut_settings::themes::default_theme().clone()),
-            Some(format!(
-                "The theme {name} doesn't load, so the default one shows. {}",
-                e.message
-            )),
-        ),
-    }
 }

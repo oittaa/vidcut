@@ -7,6 +7,7 @@ mod handle;
 mod helpers;
 mod jobs;
 mod missing;
+mod owners;
 mod playback;
 mod player;
 mod project;
@@ -21,9 +22,9 @@ mod window;
 mod workers;
 use dispatch::CalcStep;
 use handle::{
-    DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, MASKS_FIRST, NOTICE_CAP, POSITIONS_KEPT, Preview, Shown,
-    SourceContent, Until, WAIT_LIMIT, Wait, chosen_name, chosen_theme, make_thumbs, media_version,
-    nested_timeline_marks, start_previews, timeline_marks,
+    DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, MASKS_FIRST, POSITIONS_KEPT, Preview, Shown,
+    SourceContent, Until, WAIT_LIMIT, Wait, make_thumbs, media_version, nested_timeline_marks,
+    start_previews, timeline_marks,
 };
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;
@@ -34,8 +35,7 @@ use project::OpenProject;
 pub use types::*;
 use vidcut_bridge::*;
 use vidcut_commands::{
-    Client, ClientKind, Envelope, ExportCommand, Request, Response, TimecodeDisplay, ViewerFrame,
-    ViewerMode,
+    Client, ClientKind, Envelope, ExportCommand, Request, Response, ViewerFrame, ViewerMode,
 };
 use vidcut_project::model::{MediaId, SheetId, SheetKey, TimelineId};
 use vidcut_system::threads::Work;
@@ -45,7 +45,7 @@ use workers::Workers;
 use crate::env::AvEnv;
 use crate::ipc;
 use crate::ipc::Instance;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -58,9 +58,6 @@ use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::model::{ClipId, Title};
-use vidcut_storage::cache;
-
-const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
 
 const HEARS: [&str; 5] = ["subtitles", "words", "transcript", "word_times", "retime"];
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
@@ -69,12 +66,8 @@ const HEARING_VIDEO: usize = 1 << 30;
 struct Live {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    _preferences: Option<vidcut_storage::settings::watch::Watcher>,
-    _themes: Option<vidcut_storage::settings::watch::Watcher>,
-    omarchy: Option<vidcut_storage::settings::watch::Watcher>,
-    omarchy_due: Option<Instant>,
-    theme: Arc<vidcut_settings::themes::Theme>,
-    theme_error: Option<String>,
+    messages: owners::messages::MessagesOwner,
+    settings: owners::settings::SettingsOwner,
     published_ready: (bool, bool),
     notify: Arc<dyn Fn() + Send + Sync>,
     renderer: Arc<dyn Renderer>,
@@ -116,12 +109,9 @@ struct Live {
     pool: PoolView,
     clipboard: clipboard::Clipboard,
     copies: u64,
-    notices: Arc<VecDeque<Notice>>,
-    notice_seq: u64,
     thumbs: Arc<HashSet<MediaId>>,
     missing: Arc<HashSet<MediaId>>,
     transcribed: Arc<HashSet<MediaId>>,
-    fillers: Arc<std::collections::BTreeMap<String, Vec<String>>>,
     lost_proxies: Arc<HashMap<MediaId, PathBuf>>,
     proxy_dir: Arc<Path>,
     still_dir: Arc<Path>,
@@ -130,7 +120,6 @@ struct Live {
     powergrades_stamp: Option<PgStamp>,
     missing_watch: missing::MissingWatch,
     thumbs_wanted: HashMap<MediaId, String>,
-    thumbs_on: bool,
     waveforms: Arc<HashMap<MediaId, Arc<vidcut_project::waveform::Waveform>>>,
     waveforms_wanted: HashMap<MediaId, String>,
     workers: Workers,
@@ -143,10 +132,6 @@ struct Live {
     hearing: usize,
     audio_scrubbing: bool,
     playback_post_roll: bool,
-    shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
-    shuttle_ramp: bool,
-    shuttle_step: f64,
-    loudness_absolute: bool,
     looping: bool,
     fast_review: bool,
     review_speed: Option<f64>,
@@ -155,42 +140,9 @@ struct Live {
     edit_only_rev: u64,
     source_controls: vidcut_commands::SourceControls,
     source_controls_rev: u64,
-    layout_locked: bool,
-    active_layout: String,
-    layout_prefs_rev: u64,
-    layout_work: Option<Sender<Box<dyn FnOnce() + Send>>>,
-    stats: bool,
-    timecode_display: TimecodeDisplay,
-    timer1_origin: Timer1Origin,
-    guides: vidcut_settings::preferences::Guides,
-    scopes: vidcut_settings::preferences::Scopes,
-    favorite_effects: Arc<Vec<String>>,
-    lut_folders: Arc<Vec<PathBuf>>,
-    luts: Arc<vidcut_project::luts::LutList>,
-    luts_read: u64,
-    show_upscale: bool,
-    decompose_on_edit: bool,
-    create_tracks_on_edit: bool,
-    automation_glide_ms: u32,
-    fast_nudge_frames: u32,
-    pre_roll_secs: f64,
-    post_roll_secs: f64,
-    show_playhead_shadow: bool,
-    pre_playhead_shadow_frames: u32,
-    post_playhead_shadow_frames: u32,
-    trim_editor_single_viewer: bool,
-    prioritize_in_out_paste: bool,
-    switching_clips: vidcut_settings::preferences::SwitchingClips,
-    show_thumbnails: bool,
-    disable_thumbnail_refresh: bool,
-    bindings: Arc<vidcut_settings::shortcuts::Bindings>,
-    index_layout: Option<String>,
-    index_layouts:
-        Arc<std::collections::BTreeMap<String, vidcut_settings::preferences::IndexColumnLayout>>,
     masks_making: bool,
     after_tracks: Vec<(String, Envelope, Job)>,
     masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
-    audio_noticed: Option<String>,
     playing: bool,
     waits: Vec<Wait>,
     next_capture: u64,
@@ -203,8 +155,6 @@ struct Live {
     preview_wanted: Option<(PreviewAt, u64)>,
     previews: Option<Sender<Preview>>,
     past: vidcut_edit::past::Past,
-    flash: Option<Arc<Flash>>,
-    flash_seq: u64,
     duck_measuring: HashSet<Unmeasured>,
     duck_failed: HashSet<Unmeasured>,
     duck_kept: timeline::DuckKept,
@@ -278,7 +228,7 @@ impl Live {
 
     pub(super) fn shutdown(&mut self) {
         self.render.stop();
-        self.layout_work = None;
+        self.settings.stop_layout_work();
         for c in self.job_controls.values() {
             c.cancel();
         }
@@ -654,170 +604,37 @@ impl Live {
                 }
             }
             Msg::LayoutUpdated { locked, active } => {
-                if let Some(b) = locked
-                    && self.layout_locked != b
-                {
-                    self.layout_locked = b;
-                    changed = true;
-                }
-                if let Some(a) = active
-                    && self.active_layout != a
-                {
-                    self.active_layout = a;
-                    changed = true;
-                }
+                changed = self.settings.update_layout(locked, active);
             }
             Msg::PreferencesChanged => {
-                cache::set_policy(crate::preferences::cache_policy());
-                let (prefs, own_layout) =
-                    crate::preferences::load_with_own_layout_check().unwrap_or_default();
-                changed = self
+                let reloaded = self.settings.reload_preferences(&self.tx);
+                changed = self.player.follow_decoding(reloaded.gpu_decoding);
+                changed |= self.player.follow_audio(reloaded.audio_device);
+                changed |= self
                     .player
-                    .follow_decoding(crate::preferences::gpu_decoding());
-                let audio_device = (!prefs.player.audio_device.is_empty())
-                    .then(|| prefs.player.audio_device.clone());
-                changed |= self.player.follow_audio(audio_device);
-                changed |= self.player.follow_shuttle_audio(prefs.player.shuttle_audio);
-                if self.shuttle_audio != prefs.player.shuttle_audio {
-                    self.shuttle_audio = prefs.player.shuttle_audio;
-                    changed = true;
-                }
-                if self.shuttle_ramp != prefs.player.shuttle_ramp {
-                    self.shuttle_ramp = prefs.player.shuttle_ramp;
-                    changed = true;
-                }
-                if self.shuttle_step != prefs.player.shuttle_step {
-                    self.shuttle_step = prefs.player.shuttle_step;
-                    changed = true;
-                }
-                if *self.fillers != prefs.transcripts.fillers {
-                    self.fillers = Arc::new(prefs.transcripts.fillers.clone());
-                    changed = true;
-                }
-                if self.guides != prefs.viewer.guides {
-                    self.guides = prefs.viewer.guides;
-                    changed = true;
-                }
-                if self.scopes != prefs.viewer.scopes {
-                    self.scopes = prefs.viewer.scopes;
-                    changed = true;
-                }
-                if *self.favorite_effects != prefs.favorite_effects {
-                    self.favorite_effects = Arc::new(prefs.favorite_effects.clone());
-                    changed = true;
-                }
-                if *self.lut_folders != prefs.luts.folders {
-                    self.lut_folders = Arc::new(prefs.luts.folders.clone());
-                    changed = true;
-                }
-                if self.show_upscale != prefs.viewer.upscale {
-                    self.show_upscale = prefs.viewer.upscale;
+                    .follow_shuttle_audio(reloaded.prefs.player.shuttle_audio);
+                changed |= reloaded.changed;
+                if reloaded.upscale_changed {
                     self.schedule_timeline();
                     self.refresh_source();
-                    changed = true;
                 }
-                if self.decompose_on_edit != prefs.editing.decompose_on_edit {
-                    self.decompose_on_edit = prefs.editing.decompose_on_edit;
-                    changed = true;
-                }
-                if self.create_tracks_on_edit != prefs.editing.create_tracks_on_edit {
-                    self.create_tracks_on_edit = prefs.editing.create_tracks_on_edit;
-                    changed = true;
-                }
-                if self.automation_glide_ms != prefs.editing.automation_glide_ms {
-                    self.automation_glide_ms = prefs.editing.automation_glide_ms;
-                    changed = true;
-                }
-                if self.fast_nudge_frames != prefs.editing.fast_nudge_frames {
-                    self.fast_nudge_frames = prefs.editing.fast_nudge_frames;
-                    changed = true;
-                }
-                if self.pre_roll_secs != prefs.editing.pre_roll_secs {
-                    self.pre_roll_secs = prefs.editing.pre_roll_secs;
-                    changed = true;
-                }
-                if self.post_roll_secs != prefs.editing.post_roll_secs {
-                    self.post_roll_secs = prefs.editing.post_roll_secs;
-                    if self.playback_post_roll {
-                        self.schedule_timeline();
-                    }
-                    changed = true;
-                }
-                if self.show_playhead_shadow != prefs.editing.show_playhead_shadow {
-                    self.show_playhead_shadow = prefs.editing.show_playhead_shadow;
-                    changed = true;
-                }
-                if self.pre_playhead_shadow_frames != prefs.editing.pre_playhead_shadow_frames {
-                    self.pre_playhead_shadow_frames = prefs.editing.pre_playhead_shadow_frames;
-                    changed = true;
-                }
-                if self.post_playhead_shadow_frames != prefs.editing.post_playhead_shadow_frames {
-                    self.post_playhead_shadow_frames = prefs.editing.post_playhead_shadow_frames;
-                    changed = true;
-                }
-                if self.trim_editor_single_viewer != prefs.editing.trim_editor_single_viewer {
-                    self.trim_editor_single_viewer = prefs.editing.trim_editor_single_viewer;
-                    changed = true;
-                }
-                if self.prioritize_in_out_paste != prefs.editing.prioritize_in_out_paste {
-                    self.prioritize_in_out_paste = prefs.editing.prioritize_in_out_paste;
-                    changed = true;
-                }
-                if self.switching_clips != prefs.color.switching_clips {
-                    self.switching_clips = prefs.color.switching_clips;
-                    changed = true;
-                }
-                if self.show_thumbnails != prefs.color.show_thumbnails {
-                    self.show_thumbnails = prefs.color.show_thumbnails;
-                    changed = true;
-                }
-                if self.disable_thumbnail_refresh != prefs.color.disable_thumbnail_refresh {
-                    self.disable_thumbnail_refresh = prefs.color.disable_thumbnail_refresh;
-                    changed = true;
+                if reloaded.post_roll_changed && self.playback_post_roll {
+                    self.schedule_timeline();
                 }
                 if !self.masks_failed.is_empty() {
                     self.masks_failed.clear();
                     self.schedule_timeline();
                 }
-                let bindings = crate::preferences::bindings();
-                if *self.bindings != bindings {
-                    self.bindings = Arc::new(bindings);
-                    changed = true;
-                }
-                if self.index_layout != prefs.index_layout {
-                    self.index_layout = prefs.index_layout.clone();
-                    changed = true;
-                }
-                if !own_layout {
-                    let mut layout_pref_changed = false;
-                    if self.layout_locked != prefs.appearance.layout_locked {
-                        self.layout_locked = prefs.appearance.layout_locked;
-                        layout_pref_changed = true;
-                        changed = true;
-                    }
-                    if self.active_layout != prefs.appearance.active_layout {
-                        self.active_layout = prefs.appearance.active_layout.clone();
-                        layout_pref_changed = true;
-                        changed = true;
-                    }
-                    if layout_pref_changed {
-                        self.layout_prefs_rev += 1;
-                    }
-                }
-                if *self.index_layouts != prefs.index_layouts {
-                    self.index_layouts = Arc::new(prefs.index_layouts.clone());
-                    changed = true;
-                }
-                if self.thumbs_on != prefs.thumbnails.disk_cache {
-                    self.thumbs_on = prefs.thumbnails.disk_cache;
+                if reloaded.thumbs_toggled {
                     self.thumbs = Arc::new(HashSet::new());
                     self.thumbs_wanted.clear();
                     self.check_media();
-                    changed = true;
                 }
                 self.follow_budget();
-                self.follow_theme(&prefs.appearance.theme);
-                if self.render.follow(&prefs) {
+                if let Some(e) = reloaded.theme_notice {
+                    self.notice(e, true);
+                }
+                if self.render.follow(&reloaded.prefs) {
                     self.recount_render_cache();
                 }
                 if self.project.is_some() && self.proxy_folder() != *self.proxy_dir {
@@ -826,7 +643,7 @@ impl Live {
             }
             Msg::OmarchyChanged => {
                 changed = false;
-                self.omarchy_due = Some(Instant::now() + OMARCHY_SETTLES);
+                self.settings.schedule_omarchy(Instant::now());
             }
             Msg::Previewed { at, rev, result } => changed = self.previewed(at, rev, result),
             Msg::Saved => {
@@ -980,13 +797,16 @@ impl Live {
         if self.timeline_due {
             self.refresh_timeline(None);
         }
-        if let Some(due) = self.omarchy_due {
-            if now >= due {
-                self.omarchy_due = None;
-                let name = chosen_name();
-                self.follow_theme(&name);
-            } else {
-                soonest(due);
+        let (omarchy_due, theme) = self.settings.tick_omarchy(now, &self.tx);
+        if let Some(due) = omarchy_due {
+            soonest(due);
+        }
+        if let Some(theme) = theme {
+            if theme.changed {
+                self.dirty = true;
+            }
+            if let Some(e) = theme.notice {
+                self.notice(e, true);
             }
         }
         self.present_due();
@@ -1007,11 +827,8 @@ impl Live {
             soonest(now + Duration::from_millis(10));
         }
         let audio = self.player.audio_notice();
-        if audio != self.audio_noticed {
-            if let Some(n) = &audio {
-                self.notice(n.clone(), true);
-            }
-            self.audio_noticed = audio;
+        if self.messages.sync_audio_notice(audio) {
+            self.dirty = true;
         }
         self.sync_tape_selection();
         self.sync_camera();
@@ -1121,6 +938,8 @@ impl Live {
     }
 
     pub(super) fn snapshot(&self) -> Snapshot {
+        let messages = self.messages.snapshot_part();
+        let settings = self.settings.snapshot_part();
         Snapshot {
             seq: self.seq,
             pid: std::process::id(),
@@ -1161,11 +980,11 @@ impl Live {
             node_clipboard: self.clipboard.node.is_some(),
             grade_clipboard: self.clipboard.grade.is_some(),
             window_clipboard: (self.clipboard.window.as_ref()).map(|w| w.shape.kind()),
-            notices: self.notices.clone(),
+            notices: messages.notices,
             thumbs: self.thumbs.clone(),
             missing: self.missing.clone(),
             transcribed: self.transcribed.clone(),
-            fillers: self.fillers.clone(),
+            fillers: settings.fillers,
             lost_proxies: self.lost_proxies.clone(),
             render_cache: self.render.line(),
             proxy_dir: self.proxy_dir.clone(),
@@ -1176,11 +995,11 @@ impl Live {
             jobs: self.jobs.clone(),
             audio_scrubbing: self.audio_scrubbing,
             playback_post_roll: self.playback_post_roll,
-            shuttle_audio: self.shuttle_audio,
-            shuttle_ramp: self.shuttle_ramp,
-            shuttle_step: self.shuttle_step,
+            shuttle_audio: settings.shuttle_audio,
+            shuttle_ramp: settings.shuttle_ramp,
+            shuttle_step: settings.shuttle_step,
             loudness: self.player.loudness().clone(),
-            loudness_absolute: self.loudness_absolute,
+            loudness_absolute: settings.loudness_absolute,
             looping: self.looping,
             fast_review: self.fast_review,
             video_only: self.video_only,
@@ -1188,40 +1007,40 @@ impl Live {
             edit_only_rev: self.edit_only_rev,
             source_controls: self.source_controls.clone(),
             source_controls_rev: self.source_controls_rev,
-            stats: self.stats,
-            timecode_display: self.timecode_display,
-            timer1_origin: self.timer1_origin,
-            guides: self.guides,
-            scopes: self.scopes,
-            favorite_effects: self.favorite_effects.clone(),
-            lut_folders: self.lut_folders.clone(),
-            luts: self.luts.clone(),
-            luts_read: self.luts_read,
-            show_upscale: self.show_upscale,
-            decompose_on_edit: self.decompose_on_edit,
-            create_tracks_on_edit: self.create_tracks_on_edit,
-            automation_glide_ms: self.automation_glide_ms,
-            fast_nudge_frames: self.fast_nudge_frames,
-            pre_roll_secs: self.pre_roll_secs,
-            post_roll_secs: self.post_roll_secs,
-            show_playhead_shadow: self.show_playhead_shadow,
-            pre_playhead_shadow_frames: self.pre_playhead_shadow_frames,
-            post_playhead_shadow_frames: self.post_playhead_shadow_frames,
-            trim_editor_single_viewer: self.trim_editor_single_viewer,
-            prioritize_in_out_paste: self.prioritize_in_out_paste,
-            switching_clips: self.switching_clips,
-            show_thumbnails: self.show_thumbnails,
-            disable_thumbnail_refresh: self.disable_thumbnail_refresh,
-            bindings: self.bindings.clone(),
-            index_layout: self.index_layout.clone(),
-            index_layouts: self.index_layouts.clone(),
+            stats: settings.stats,
+            timecode_display: settings.timecode_display,
+            timer1_origin: settings.timer1_origin,
+            guides: settings.guides,
+            scopes: settings.scopes,
+            favorite_effects: settings.favorite_effects,
+            lut_folders: settings.lut_folders,
+            luts: settings.luts,
+            luts_read: settings.luts_read,
+            show_upscale: settings.show_upscale,
+            decompose_on_edit: settings.decompose_on_edit,
+            create_tracks_on_edit: settings.create_tracks_on_edit,
+            automation_glide_ms: settings.automation_glide_ms,
+            fast_nudge_frames: settings.fast_nudge_frames,
+            pre_roll_secs: settings.pre_roll_secs,
+            post_roll_secs: settings.post_roll_secs,
+            show_playhead_shadow: settings.show_playhead_shadow,
+            pre_playhead_shadow_frames: settings.pre_playhead_shadow_frames,
+            post_playhead_shadow_frames: settings.post_playhead_shadow_frames,
+            trim_editor_single_viewer: settings.trim_editor_single_viewer,
+            prioritize_in_out_paste: settings.prioritize_in_out_paste,
+            switching_clips: settings.switching_clips,
+            show_thumbnails: settings.show_thumbnails,
+            disable_thumbnail_refresh: settings.disable_thumbnail_refresh,
+            bindings: settings.bindings,
+            index_layout: settings.index_layout,
+            index_layouts: settings.index_layouts,
             preview_error: self.preview_error.clone(),
-            theme: self.theme.clone(),
-            layout_locked: self.layout_locked,
-            active_layout: self.active_layout.clone(),
-            layout_prefs_rev: self.layout_prefs_rev,
+            theme: settings.theme,
+            layout_locked: settings.layout_locked,
+            active_layout: settings.active_layout,
+            layout_prefs_rev: settings.layout_prefs_rev,
             history_preview: self.history_preview.clone(),
-            flash: self.flash.clone(),
+            flash: messages.flash,
             registers: self.registers.clone(),
         }
     }
@@ -1280,55 +1099,8 @@ impl Live {
         (self.notify)();
     }
 
-    pub(super) fn follow_theme(&mut self, name: &str) {
-        let (theme, error) = chosen_theme(name);
-        if *self.theme != theme {
-            self.theme = Arc::new(theme);
-            self.dirty = true;
-        }
-        if error != self.theme_error {
-            self.theme_error = error.clone();
-            if let Some(e) = error {
-                self.notice(e, true);
-            }
-        }
-        self.watch_omarchy(name);
-    }
-
-    pub(super) fn watch_omarchy(&mut self, name: &str) {
-        let wanted = vidcut_storage::settings::themes::colors_from(name, &crate::look::current());
-        if wanted != Some(vidcut_settings::themes::ColorsFrom::Omarchy) {
-            self.omarchy = None;
-            return;
-        }
-        if self.omarchy.is_none() {
-            self.omarchy = project::watcher(
-                vidcut_storage::settings::themes::omarchy_relevant,
-                self.tx.clone(),
-                || Msg::OmarchyChanged,
-            );
-        }
-        let Some(watcher) = &mut self.omarchy else {
-            return;
-        };
-        let (dir, whole) = vidcut_storage::settings::themes::omarchy_watched();
-        watcher.retarget(&dir, whole);
-    }
-
     pub(super) fn notice(&mut self, text: String, error: bool) {
-        if error {
-            vidcut_log::error!("{text}");
-        }
-        self.notice_seq += 1;
-        let notices = Arc::make_mut(&mut self.notices);
-        notices.push_back(Notice {
-            seq: self.notice_seq,
-            text,
-            error,
-        });
-        while notices.len() > NOTICE_CAP {
-            notices.pop_front();
-        }
+        self.messages.notice(text, error);
         self.dirty = true;
     }
 
@@ -1346,25 +1118,9 @@ impl Live {
         &mut self,
         task: impl FnOnce() -> Result<Response> + Send + 'static,
     ) -> Step {
-        let worker = self.layout_work.get_or_insert_with(|| {
-            let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
-            let _ = vidcut_system::threads::spawn("vidcut-layout", Work::Interactive, move || {
-                while let Ok(job) = rx.recv() {
-                    job();
-                }
-            });
-            tx
-        });
-        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-        if worker
-            .send(Box::new(move || {
-                let _ = reply_tx.send(task());
-            }))
-            .is_err()
-        {
-            self.layout_work = None;
+        let Some(reply_rx) = self.settings.start_layout_task(Box::new(task)) else {
             return Step::Now(Err(Error::internal("layout worker stopped")));
-        }
+        };
         Step::Task(
             Work::Interactive,
             Box::new(move |_| {

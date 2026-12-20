@@ -1358,14 +1358,15 @@ impl Live {
 
     pub(super) fn answered(&mut self, job: Job, result: Result<Response>) {
         if matches!(job.request, Request::Project(ProjectCommand::LutsList {})) {
-            if let Ok(r) = &result
-                && let vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::LutsList(
-                    list,
-                )) = &r.result
-            {
-                self.luts = Arc::new(list.clone());
-            }
-            self.luts_read += 1;
+            let list = match &result {
+                Ok(Response {
+                    result:
+                        vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::LutsList(list)),
+                    ..
+                }) => Some(list),
+                _ => None,
+            };
+            self.settings.record_luts(list);
             self.check_media();
             self.schedule_timeline();
             self.player.reread_luts();
@@ -1595,13 +1596,7 @@ impl Live {
             many => format!("{verb} {} steps", many.len()),
         };
         self.notice(text, false);
-        self.flash_seq += 1;
-        self.flash = Some(Arc::new(Flash {
-            seq: self.flash_seq,
-            rev: r.rev,
-            clips: clips.clone(),
-            spans: spans.clone(),
-        }));
+        self.messages.flash(r.rev, clips.clone(), spans.clone());
     }
 
     pub(super) fn tool_notice(&mut self, job: &Job, result: &Result<Response>) {
