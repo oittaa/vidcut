@@ -202,9 +202,9 @@ dep_err=$(
       may["vidcut-log"] = ""
       may["vidcut-base"] = ""
       may["vidcut-system"] = "base|log"
-      may["vidcut-project"] = "base|log|system" # system: step 19
+      may["vidcut-project"] = "base|log|system" # system: step 24
       may["vidcut-settings"] = "base|log|project"
-      may["vidcut-plan"] = "base|log|project|system" # system: step 19
+      may["vidcut-plan"] = "base|log|project"
       may["vidcut-commands"] = "base|log|project|settings"
       may["vidcut-edit"] = "base|log|project|settings|commands"
       may["vidcut-interop"] = "base|log|system|project"
@@ -938,7 +938,6 @@ fi
 step "vidcut-project uses no files, threads or clock"
 # Allowlisted files until their owning step removes them:
 #   plugins.rs: step 24
-#   catalog.rs, masks.rs: step 19
 # playback.rs holds an Instant field only (never reads a clock; step 25).
 project_io=$(
   grep -E '^crates/vidcut-project/src/.*\.rs$' "$tmp_check/rs_files" \
@@ -951,8 +950,6 @@ project_io=$(
         return s
       }
       FILENAME == "crates/vidcut-project/src/plugins.rs" { next }
-      FILENAME == "crates/vidcut-project/src/catalog.rs" { next }
-      FILENAME == "crates/vidcut-project/src/masks.rs" { next }
       /^[ \t]*#\[cfg\(test\)\]/ {
         line = $0
         sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
@@ -1278,6 +1275,215 @@ settings_io=$(
 if [[ -n "$settings_io" ]]; then
   echo "vidcut-settings must not use files, threads, clock, or vidcut_system:" >&2
   printf '%s\n' "$settings_io" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "only owning parts create, write, move or delete files"
+# Allowlisted owners and remaining exceptions:
+#   vidcut-play/src/{export/,proxy.rs,render_cache.rs}: step 25
+#   developer .npy dumps: vidcut-media/src/npy.rs, vidcut-ai/src/interpolate.rs,
+#     vidcut-ai/src/subjects.rs, vidcut-ai/src/upscale/flashvsr.rs, vidcut-play/src/mask.rs
+file_writes=$(
+  grep -E '^crates/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '/(examples|tests|benches)/|/(build|tests|[a-z0-9_]+_tests)\.rs$' \
+    | grep -v -E '^crates/(vidcut-storage|vidcut-interop|vidcut-log|vidcut-system)/' \
+    | grep -v -E '^crates/vidcut-engine/src/ipc/' \
+    | grep -v -E '^crates/vidcut-play/src/(export/|proxy\.rs$|render_cache\.rs$)' \
+    | grep -v -E '^crates/vidcut-media/src/decode/braw\.rs$' \
+    | grep -v -E '^crates/(vidcut-media/src/npy\.rs|vidcut-ai/src/interpolate\.rs|vidcut-ai/src/subjects\.rs|vidcut-ai/src/upscale/flashvsr\.rs|vidcut-play/src/mask\.rs)$' \
+    | LC_ALL=C xargs awk '
+      FNR == 1 {
+        pending = 0; in_test = 0; depth = 0; started = 0; line = ""
+        in_std_use = 0; in_fs_use = 0; fs_brace = 0; in_sys_use = 0; sys_brace = 0
+        n_fs = 0; delete fs_alias
+        n_temp = 0; delete temp_alias
+        n_oo = 0; delete oo_alias
+        oo_stmt = 0
+      }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\([nrt0\047"\\]|x[0-9A-Fa-f][0-9A-Fa-f]|u\{[0-9A-Fa-f_]+\}))\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      function record_aliases(s, target, arr,   tmp, rest, cnt) {
+        cnt = 0
+        tmp = s
+        while (match(tmp, "(^|[^A-Za-z0-9_])" target "[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*")) {
+          rest = substr(tmp, RSTART, RLENGTH)
+          sub(/^.*as[ \t]+/, "", rest)
+          if (target == "fs") { fs_alias[++n_fs] = rest }
+          else if (target == "temp") { temp_alias[++n_temp] = rest }
+          else if (target == "OpenOptions") { oo_alias[++n_oo] = rest }
+          tmp = substr(tmp, RSTART + RLENGTH)
+          cnt++
+        }
+        return cnt
+      }
+      /^[ \t]*#\[cfg\(test\)\]/ {
+        line = $0
+        sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
+        pending = 1
+        if (line == "") next
+      }
+      pending {
+        line = (line != "") ? line : $0
+        if (line ~ /^[ \t]*#\[/) { line = ""; next }
+        s = clean(line); line = ""
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(use|mod)[ \t]+.*;[ \t]*$/) {
+          pending = 0
+          next
+        }
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) {
+          started = 1; in_test = 1; pending = 0; depth = o - c
+          if (depth <= 0) { in_test = 0; started = 0 }
+        } else if (s ~ /;[ \t]*$/) {
+          pending = 0
+        }
+        next
+      }
+      in_test {
+        s = clean($0)
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) started = 1
+        depth += o - c
+        if (started && depth <= 0) { in_test = 0; started = 0 }
+        next
+      }
+      {
+        s = clean($0)
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+/) {
+          if (s ~ /(^|[^A-Za-z0-9_])std::/) in_std_use = 1
+          if (s ~ /(^|[^A-Za-z0-9_])(std::fs|fs::)/) in_fs_use = 1
+          if (s ~ /(^|[^A-Za-z0-9_])vidcut_system::/) in_sys_use = 1
+        }
+        bad = 0
+        mut = "(write|remove_file|remove_dir|remove_dir_all|rename|copy|create_dir|create_dir_all|hard_link|soft_link|set_permissions|DirBuilder)"
+        if (s ~ ("(^|[^A-Za-z0-9_])(std::)?fs::" mut "([^A-Za-z0-9_]|$)") ||
+            s ~ /(^|[^A-Za-z0-9_])(std::fs::)?(File::create|File::create_new)([^A-Za-z0-9_]|$)/ ||
+            s ~ /(^|[^A-Za-z0-9_])(DirBuilder|symlink|symlink_file|symlink_dir)([^A-Za-z0-9_]|$)/ ||
+            s ~ /(^|[^A-Za-z0-9_])vidcut_system::temp([^A-Za-z0-9_]|$)/ ||
+            s ~ /(^|[^A-Za-z0-9_])(std::fs::\*|vidcut_system::\*)/) {
+          bad = 1
+        }
+        for (i = 1; i <= n_fs; i++) {
+          if (s ~ ("(^|[^A-Za-z0-9_])" fs_alias[i] "::" mut "([^A-Za-z0-9_]|$)") ||
+              s ~ ("(^|[^A-Za-z0-9_])" fs_alias[i] "::(File::create|File::create_new|\\*)([^A-Za-z0-9_]|$)")) bad = 1
+        }
+        for (i = 1; i <= n_temp; i++) {
+          if (s ~ ("(^|[^A-Za-z0-9_])" temp_alias[i] "::")) bad = 1
+        }
+        if (s ~ /(^|[^A-Za-z0-9_])OpenOptions::new\(/) oo_stmt = 1
+        for (i = 1; i <= n_oo; i++) {
+          if (s ~ ("(^|[^A-Za-z0-9_])" oo_alias[i] "::new\\(")) oo_stmt = 1
+        }
+        if (oo_stmt) {
+          if (s ~ /\.(write|append|create|create_new|truncate)\(/) bad = 1
+          if (s ~ /;/) oo_stmt = 0
+        }
+        if (in_std_use || in_fs_use || in_sys_use) {
+          if (in_std_use) {
+            record_aliases(s, "fs", fs_alias)
+            record_aliases(s, "OpenOptions", oo_alias)
+            if (s ~ /(^|[^A-Za-z0-9_])fs::\{/) {
+              tmp = s; sub(/^.*fs::/, "", tmp)
+              if (tmp ~ ("(^|[^A-Za-z0-9_])(" mut "|\\*)([^A-Za-z0-9_]|$)")) bad = 1
+              o = gsub(/\{/, "{", tmp); c = gsub(/\}/, "}", tmp)
+              fs_brace = o - c; if (fs_brace < 0) fs_brace = 0
+            } else if (fs_brace > 0) {
+              if (s ~ ("(^|[^A-Za-z0-9_])(" mut "|\\*)([^A-Za-z0-9_]|$)")) bad = 1
+              tmp = s; o = gsub(/\{/, "{", tmp); c = gsub(/\}/, "}", tmp)
+              fs_brace += o - c; if (fs_brace < 0) fs_brace = 0
+            }
+          }
+          if (in_fs_use) {
+            record_aliases(s, "OpenOptions", oo_alias)
+            if (s ~ ("(^|[^A-Za-z0-9_])" mut "([^A-Za-z0-9_]|$)") ||
+                s ~ /(^|[^A-Za-z0-9_])fs::\*/) {
+              bad = 1
+            }
+          }
+          if (in_sys_use) {
+            record_aliases(s, "temp", temp_alias)
+            if (s ~ /(^|[^A-Za-z0-9_])(temp|\*)([^A-Za-z0-9_]|$)/) bad = 1
+          }
+          if (s ~ /;/) {
+            in_std_use = 0; in_fs_use = 0; fs_brace = 0; in_sys_use = 0; sys_brace = 0
+          }
+        }
+        if (bad) printf "%s:%d:%s\n", FILENAME, FNR, $0
+      }'
+)
+if [[ -n "$file_writes" ]]; then
+  echo "only owning parts may create, write, move or delete files:" >&2
+  printf '%s\n' "$file_writes" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "vidcut-base, vidcut-commands and vidcut-plan use no files, threads or clock"
+# Line-scoped exception:
+#   crates/vidcut-commands/src/protocol.rs schema thread (# step 28)
+pure_io=$(
+  grep -E '^crates/(vidcut-base|vidcut-commands|vidcut-plan)/src/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '^crates/[^/]+/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
+    | LC_ALL=C xargs awk '
+      FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; in_std_use = 0; line = "" }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\([nrt0\047"\\]|x[0-9A-Fa-f][0-9A-Fa-f]|u\{[0-9A-Fa-f_]+\}))\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      /^[ \t]*#\[cfg\(test\)\]/ {
+        line = $0
+        sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
+        pending = 1
+        if (line == "") next
+      }
+      pending {
+        line = (line != "") ? line : $0
+        if (line ~ /^[ \t]*#\[/) { line = ""; next }
+        s = clean(line); line = ""
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(use|mod)[ \t]+.*;[ \t]*$/) {
+          pending = 0
+          next
+        }
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) {
+          started = 1; in_test = 1; pending = 0; depth = o - c
+          if (depth <= 0) { in_test = 0; started = 0 }
+        } else if (s ~ /;[ \t]*$/) {
+          pending = 0
+        }
+        next
+      }
+      in_test {
+        s = clean($0)
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) started = 1
+        depth += o - c
+        if (started && depth <= 0) { in_test = 0; started = 0 }
+        next
+      }
+      FILENAME == "crates/vidcut-commands/src/protocol.rs" && $0 ~ /^[ \t]*std::thread::Builder::new\(\)[ \t]*$/ { next }
+      {
+        s = clean($0)
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+std::/) in_std_use = 1
+        if (s ~ /(^|[^A-Za-z0-9_])(std::fs|std::thread|SystemTime|Instant::now|vidcut_system)([^A-Za-z0-9_]|$)/ ||
+            (in_std_use && s ~ /(^|[^A-Za-z0-9_])(fs|thread)([^A-Za-z0-9_]|$)/) ||
+            s ~ /\.(is_file|is_dir|exists|try_exists|metadata|symlink_metadata|is_symlink|read_dir|read_link|canonicalize)\(/ ||
+            s ~ /(^|[^A-Za-z0-9_])Path::(exists|try_exists|is_file|is_dir|metadata|symlink_metadata|is_symlink|read_dir|read_link|canonicalize)\(/) {
+          printf "%s:%d:%s\n", FILENAME, FNR, $0
+        }
+        if (in_std_use && s ~ /;/) in_std_use = 0
+      }'
+)
+if [[ -n "$pure_io" ]]; then
+  echo "vidcut-base, vidcut-commands and vidcut-plan must not use files, threads, clock, or vidcut_system:" >&2
+  printf '%s\n' "$pure_io" | sed 's/^/  /' >&2
   exit 1
 fi
 

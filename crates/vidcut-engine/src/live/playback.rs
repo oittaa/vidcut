@@ -869,6 +869,7 @@ impl Live {
             return None;
         }
         let mut head = render::framed(&p, (0, end + heard.tail));
+        head.fonts = crate::present_fonts(&p);
         head.colors = (self.project_snap.as_ref())
             .map_or_else(|| render::timeline_colors(&p, sheet_id), |s| s.colors);
         let shown = timeline::Shown {

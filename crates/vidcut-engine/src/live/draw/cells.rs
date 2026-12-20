@@ -289,7 +289,10 @@ impl vidcut_bridge::Cells for Cells {
         look: CellLook,
     ) -> CellFrame {
         match vidcut_plan::render::flatten_video_in_colors(p, sheet_id, at, at + 1, look.colors) {
-            Ok(plan) => self.draw(i, &plan, at, look, &Draws::Placed),
+            Ok(mut plan) => {
+                plan.fonts = crate::present_fonts(p);
+                self.draw(i, &plan, at, look, &Draws::Placed)
+            }
             Err(_) => CellFrame::default(),
         }
     }
@@ -328,7 +331,9 @@ impl vidcut_bridge::Cells for Cells {
         look: CellLook,
     ) -> CellFrame {
         let planned = self.planned(i, (p, sheet_id), Of::Frame(at), || {
-            vidcut_plan::render::flatten_video(p, sheet_id, at, at + 1).ok()
+            let mut plan = vidcut_plan::render::flatten_video(p, sheet_id, at, at + 1).ok()?;
+            plan.fonts = crate::present_fonts(p);
+            Some(plan)
         });
         if planned.is_none() {
             return CellFrame::default();

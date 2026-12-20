@@ -101,7 +101,8 @@ impl Kept {
 type Planned = (Arc<RenderPlan>, BTreeMap<PathBuf, String>);
 
 fn planned(project: &Project, sheet_id: &SheetId, upscale: bool) -> vidcut_base::Result<Planned> {
-    let plan = vidcut_plan::render::flatten_video(project, sheet_id, 0, project.end(sheet_id))?;
+    let mut plan = vidcut_plan::render::flatten_video(project, sheet_id, 0, project.end(sheet_id))?;
+    plan.fonts = crate::present_fonts(project);
     let plan = super::shown(plan, upscale);
     let luts = vidcut_media::files::lut_stamps(plan.lut_files());
     Ok((plan.into(), luts))

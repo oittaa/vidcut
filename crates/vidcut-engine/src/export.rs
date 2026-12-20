@@ -1793,6 +1793,7 @@ pub(crate) fn prepare(
                     ),
                 };
                 let mut plan = render::flatten_clip_with(&one, sheet_id, id, clip_opts)?;
+                plan.fonts = crate::present_fonts(&one);
                 if flat_clip {
                     plan.timeline_grade = None;
                 }
@@ -1882,7 +1883,8 @@ pub(crate) fn prepare(
             return Err(Error::invalid("no clips in the export range"));
         }
     } else {
-        let plan = render::flatten_led(&proj, sheet_id, a, b)?;
+        let mut plan = render::flatten_led(&proj, sheet_id, a, b)?;
+        plan.fonts = crate::present_fonts(&proj);
         let from = a - plan.lead;
         let heard = |c: &Timed<&Clip>| {
             c.start < b && (c.end() > a || (c.audio.is_some() && c.end() > from))
