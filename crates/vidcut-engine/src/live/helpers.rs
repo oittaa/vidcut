@@ -232,7 +232,10 @@ pub(super) fn selection_answer(
 pub(super) fn job_notes(tx: &Sender<Msg>, id: JobId) -> vidcut_media::progress::Noting {
     let tx = tx.clone();
     vidcut_media::progress::Noting::set(Arc::new(move |note| {
-        let _ = tx.send(Msg::JobNote { id, note });
+        let _ = tx.send(Msg::JobUpdate {
+            id,
+            update: Box::new(JobUpdate::Note(note)),
+        });
     }))
 }
 

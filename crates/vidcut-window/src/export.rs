@@ -3197,7 +3197,18 @@ fn job_method(j: &JobInfo) -> Option<&'static str> {
         | JobKind::Command
         | JobKind::GuiChange
         | JobKind::ProjectMake
-        | JobKind::Layout => None,
+        | JobKind::Layout
+        | JobKind::Masks
+        | JobKind::Ducking
+        | JobKind::Colors
+        | JobKind::HistoryCompact
+        | JobKind::HistoryPreview
+        | JobKind::Thumbnails
+        | JobKind::Waveforms
+        | JobKind::RenderPlan
+        | JobKind::RenderIndex
+        | JobKind::RenderCache
+        | JobKind::Wipe => None,
     }
 }
 

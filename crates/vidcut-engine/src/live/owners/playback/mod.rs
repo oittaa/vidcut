@@ -10,8 +10,9 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use vidcut_base::Result;
-use vidcut_bridge::{Capture, PlayerId, PlayerSnap};
+use vidcut_bridge::{Capture, JobId, PlayerId, PlayerSnap};
 use vidcut_plan::render::RenderPlan;
+use vidcut_plan::render_cache::Index;
 use vidcut_project::Project;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::model::{BusId, ClipId, Grade, Picture, SheetId, Title, TrackId};
@@ -19,8 +20,9 @@ use vidcut_project::playback::{LoudnessMeter, SubtitleView};
 use vidcut_project::render_cache::Part;
 use vidcut_settings::preferences::{PlaybackFiles, Preferences, ShuttleAudio};
 
+use crate::live::render_work::{RenderAction, RenderCacheWork, RenderProgress, RenderWhole};
 use crate::live::timeline::Heard;
-use crate::live::{FreeTitle, Msg, Presented, SOURCE, TIMELINE};
+use crate::live::{FreeTitle, Msg, Presented, SOURCE, TIMELINE, WipeKey};
 use crate::preferences::GpuDecoding;
 
 pub(in crate::live) struct DropCheck {
@@ -66,9 +68,7 @@ impl PlaybackOwner {
     pub(in crate::live) fn new(
         player: player::Player,
         preview_error: Option<String>,
-        tx: Sender<Msg>,
         prefs: &Preferences,
-        spawners: render_cache::RenderSpawners,
     ) -> Self {
         Self {
             player: Some(player),
@@ -85,7 +85,7 @@ impl PlaybackOwner {
             title_preview: None,
             heard: None,
             preview_error,
-            render: Some(render_cache::Background::new(tx, prefs, spawners)),
+            render: Some(render_cache::Background::new(prefs)),
             drops: drops::Drops::default(),
         }
     }
@@ -560,10 +560,16 @@ impl PlaybackOwner {
         self.preview_error.as_deref()
     }
 
-    pub(in crate::live) fn render_stop(&mut self) {
-        if let Some(render) = &mut self.render {
-            render.stop();
+    pub(in crate::live) fn wipe_loaded(&self, key: WipeKey, loaded: Option<(u32, u32, Vec<f32>)>) {
+        if let Some(viewer) = self.player.as_ref().and_then(player::Player::viewer) {
+            viewer.wipe_loaded(key, loaded);
         }
+    }
+
+    pub(in crate::live) fn render_stop(&mut self) -> Option<JobId> {
+        self.render
+            .as_mut()
+            .and_then(render_cache::Background::stop_now)
     }
 
     pub(in crate::live) fn render_touch(&mut self) {
@@ -572,8 +578,68 @@ impl PlaybackOwner {
         }
     }
 
-    pub(in crate::live) fn render_event(&mut self, event: render_cache::Event) -> bool {
-        self.render.as_mut().is_some_and(|r| r.event(event))
+    pub(in crate::live) fn render_take_actions(
+        &mut self,
+    ) -> (Vec<RenderAction>, Option<Box<RenderCacheWork>>) {
+        self.render.as_mut().map_or_else(
+            || (Vec::new(), None),
+            render_cache::Background::take_actions,
+        )
+    }
+
+    pub(in crate::live) fn render_set_job(&mut self, id: JobId) {
+        if let Some(render) = &mut self.render {
+            render.set_running(id);
+        }
+    }
+
+    pub(in crate::live) fn render_scanned(&mut self, index: Index) -> bool {
+        self.render.as_mut().is_some_and(|r| r.on_scanned(index))
+    }
+
+    pub(in crate::live) fn render_planned(
+        &mut self,
+        edits: u64,
+        whole: Option<RenderWhole>,
+        cache: vidcut_plan::render_cache::Cache,
+    ) -> bool {
+        self.render
+            .as_mut()
+            .is_some_and(|r| r.on_planned(edits, whole, cache))
+    }
+
+    pub(in crate::live) fn render_progress(
+        &mut self,
+        id: JobId,
+        dir: &Path,
+        step: RenderProgress,
+    ) -> bool {
+        self.render
+            .as_mut()
+            .is_some_and(|r| r.on_progress(id, dir, step))
+    }
+
+    pub(in crate::live) fn render_ended(
+        &mut self,
+        id: JobId,
+        done: bool,
+        error: Option<String>,
+    ) -> bool {
+        self.render
+            .as_mut()
+            .is_some_and(|r| r.on_ended(id, done, error))
+    }
+
+    pub(in crate::live) fn render_plan_failed(&mut self) {
+        if let Some(render) = &mut self.render {
+            render.on_plan_failed();
+        }
+    }
+
+    pub(in crate::live) fn render_index_failed(&mut self) {
+        if let Some(render) = &mut self.render {
+            render.on_index_failed();
+        }
     }
 
     pub(in crate::live) fn render_open(&mut self, project_file: &Path) {

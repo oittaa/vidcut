@@ -128,6 +128,9 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         None => vidcut_play::player::Budget::both(0),
     });
     let viewer = config.viewer;
+    if let Some(v) = &viewer {
+        v.attach_engine(tx.clone());
+    }
     let notify: Arc<dyn Fn() + Send + Sync> = {
         let (viewer, notify) = (viewer.clone(), config.notify);
         Arc::new(move || {
@@ -156,30 +159,14 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     crate::cache_store::ready();
     let prefs = crate::preferences::load().unwrap_or_default();
     let (settings, theme_error) = owners::settings::SettingsOwner::new(&prefs, &tx);
-    let project_owner = owners::project::ProjectOwner::new(
-        config.registers_dir.map(Arc::from),
-        owners::jobs::spawn::colors,
-    );
+    let project_owner = owners::project::ProjectOwner::new(config.registers_dir.map(Arc::from));
     let mut live = Live {
         messages: owners::messages::MessagesOwner::new(),
         settings,
         jobs: owners::jobs::JobsOwner::new(),
-        media_facts: owners::media_facts::MediaFactsOwner::new(
-            tx.clone(),
-            owners::jobs::spawn::workers(2),
-        ),
+        media_facts: owners::media_facts::MediaFactsOwner::new(tx.clone()),
         workspace: owners::workspace::WorkspaceOwner::new(),
-        playback: owners::playback::PlaybackOwner::new(
-            player,
-            config.preview_error,
-            tx.clone(),
-            &prefs,
-            owners::playback::render_cache::RenderSpawners {
-                plan: owners::jobs::spawn::render_plan,
-                index: owners::jobs::spawn::render_index,
-                cache: owners::jobs::spawn::render_cache,
-            },
-        ),
+        playback: owners::playback::PlaybackOwner::new(player, config.preview_error, &prefs),
         project: project_owner,
         tx: tx.clone(),
         rx,
@@ -216,14 +203,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     })
     .expect("spawning the session thread");
     (Handle { tx, shared }, thread)
-}
-
-pub(in crate::live) struct Preview {
-    pub(in crate::live) store: vidcut_storage::Store,
-    pub(in crate::live) saving: vidcut_storage::live_file::Saving,
-    pub(in crate::live) project: Project,
-    pub(in crate::live) at: PreviewAt,
-    pub(in crate::live) rev: u64,
 }
 
 pub(super) fn timeline_marks(

@@ -101,6 +101,7 @@ pub enum JobQueue {
     Immediate,
     Main { export_priority: bool },
     Layout,
+    MediaPool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +140,17 @@ pub enum JobKind {
     GuiChange,
     ProjectMake,
     Layout,
+    Masks,
+    Ducking,
+    Colors,
+    HistoryCompact,
+    HistoryPreview,
+    Thumbnails,
+    Waveforms,
+    RenderPlan,
+    RenderIndex,
+    RenderCache,
+    Wipe,
 }
 
 impl JobKind {
@@ -191,6 +203,28 @@ impl JobKind {
                 listed: false,
                 cancellable: false,
             },
+            Self::Thumbnails | Self::Waveforms => JobRules {
+                queue: JobQueue::MediaPool,
+                listed: false,
+                cancellable: false,
+            },
+            Self::RenderCache => JobRules {
+                queue: JobQueue::Immediate,
+                listed: false,
+                cancellable: true,
+            },
+            Self::Masks
+            | Self::Ducking
+            | Self::Colors
+            | Self::HistoryCompact
+            | Self::HistoryPreview
+            | Self::RenderPlan
+            | Self::RenderIndex
+            | Self::Wipe => JobRules {
+                queue: JobQueue::Immediate,
+                listed: false,
+                cancellable: false,
+            },
         }
     }
 
@@ -229,6 +263,17 @@ impl JobKind {
             Self::GuiChange => "gui_change",
             Self::ProjectMake => "project_make",
             Self::Layout => "layout",
+            Self::Masks => "masks",
+            Self::Ducking => "ducking",
+            Self::Colors => "colors",
+            Self::HistoryCompact => "history_compact",
+            Self::HistoryPreview => "history_preview",
+            Self::Thumbnails => "thumbnails",
+            Self::Waveforms => "waveforms",
+            Self::RenderPlan => "render_plan",
+            Self::RenderIndex => "render_index",
+            Self::RenderCache => "render_cache",
+            Self::Wipe => "wipe",
         }
     }
 }

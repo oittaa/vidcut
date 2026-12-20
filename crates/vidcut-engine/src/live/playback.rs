@@ -39,6 +39,7 @@ impl Live {
         }
         let open_path = self.project.install(opening);
         self.playback.render_open(&open_path);
+        self.flush_render_actions();
         let proxies = AvEnv::for_project(&open_path).proxy_dir();
         if let Some(p) = self.project.project() {
             for m in &p.media {
@@ -67,11 +68,12 @@ impl Live {
 
     pub(super) fn project_changed(&mut self, change: ProjectChange) {
         let sheet_id = &self.sheet();
-        let Some(updated) = self.project.refresh(&change, sheet_id, &self.tx) else {
+        let Some(updated) = self.project.refresh(&change, sheet_id) else {
             self.media_facts.clear_watch();
             self.workspace.clear_playheads();
             return;
         };
+        self.start_color_work();
         let home = updated.path.parent();
         let Some(files) = self.playback.render_files() else {
             return;
@@ -137,7 +139,9 @@ impl Live {
     }
 
     pub(super) fn colored(&mut self, of: &Arc<Project>, colors: TimelineSpace) {
-        if self.project.colored(of, colors, &self.tx) {
+        let changed = self.project.colored(of, colors);
+        self.start_color_work();
+        if changed {
             self.schedule_preview();
             self.refresh_source();
         }
@@ -187,6 +191,9 @@ impl Live {
 
     pub(super) fn check_media(&mut self) {
         self.refresh_transcribed(false);
+        if self.headless {
+            return;
+        }
         let Some(p) = self.project.project() else {
             return;
         };
@@ -200,51 +207,38 @@ impl Live {
             let lut_stamp = lut.as_deref().map(vidcut_media::files::lut_stamp);
             let look = vidcut_project::fingerprint::picture_look(&m, lut_stamp.as_deref());
             let pictures = format!("{version}|{look}");
-            if self.settings.thumbs_on() && m.info.video.is_some() {
-                let (tx, id, media) = (self.tx.clone(), m.id, m.clone());
-                let wanted = pictures.clone();
-                self.media_facts.request_thumbs(m.id, pictures, move || {
-                    let _ = tx.send(Msg::Thumbs {
-                        media: id,
-                        wanted,
-                        result: make_thumbs(&media, (lut.as_deref(), &look)),
-                    });
-                });
+            if self.settings.thumbs_on()
+                && m.info.video.is_some()
+                && self.media_facts.want_thumbs(m.id, pictures.clone())
+            {
+                self.jobs.start_background(
+                    JobKind::Thumbnails,
+                    owners::jobs::JobWork::Thumbnails {
+                        media: Box::new(m.clone()),
+                        lut,
+                        look,
+                        wanted: pictures,
+                    },
+                    &self.tx,
+                );
             }
             let sound = format!("{version}|{channels}ch");
-            if !m.info.audio.is_empty() {
-                let (tx, id, path) = (self.tx.clone(), m.id, m.path.clone());
-                let streams = m.info.audio.len();
-                let wanted = sound.clone();
+            if !m.info.audio.is_empty() && self.media_facts.want_waveform(m.id, sound.clone()) {
                 let origin = fingerprint::media_origin(&m);
                 let key = format!("peaks-{channels}ch");
-                self.media_facts.request_waveform(m.id, sound, move || {
-                    let cached = cache::waveforms::read(&origin, &key).and_then(|b| {
-                        vidcut_project::waveform::Waveform::from_bytes(origin.check(&b)?)
-                    });
-                    let result = match cached {
-                        Some(w) => Ok(w),
-                        None => vidcut_media::waveform::waveform(&path, 0, WAVEFORM_RATE, channels)
-                            .map(|mut w| {
-                                w.sources =
-                                    vidcut_media::waveform::sources(&path, streams, WAVEFORM_RATE);
-                                w
-                            })
-                            .map_err(|e| e.to_string())
-                            .inspect(|w| {
-                                let _ = cache::waveforms::write(
-                                    &origin,
-                                    &key,
-                                    &origin.stamp(&w.to_bytes()),
-                                );
-                            }),
-                    };
-                    let _ = tx.send(Msg::Waveform {
-                        media: id,
-                        wanted,
-                        result,
-                    });
-                });
+                self.jobs.start_background(
+                    JobKind::Waveforms,
+                    owners::jobs::JobWork::Waveforms {
+                        media: m.id,
+                        path: m.path.clone(),
+                        streams: m.info.audio.len(),
+                        channels,
+                        origin,
+                        key,
+                        wanted: sound,
+                    },
+                    &self.tx,
+                );
             }
         }
     }
@@ -420,26 +414,15 @@ impl Live {
             return;
         }
         self.media_facts.set_masks_making(true);
-        let tx = self.tx.clone();
-        let project = p.clone();
-        owners::jobs::spawn::masks(move || {
-            let env = AvEnv::new();
-            let mut failed = Vec::new();
-            let mut error = None;
-            for need in &clicks {
-                if let Err(e) = crate::env::mask_made(&project, &env, need) {
-                    error.get_or_insert(e.message);
-                    failed.extend(need.subjects.iter().map(|(v, _)| v.clone()));
-                }
-            }
-            for need in &tracks {
-                if let Err(e) = crate::env::mask_tracked(&project, &env, need) {
-                    error.get_or_insert(e.message);
-                    failed.extend(need.names.iter().map(|(_, _, v)| v.clone()));
-                }
-            }
-            let _ = tx.send(Msg::MasksMade { failed, error });
-        });
+        self.jobs.start_background(
+            JobKind::Masks,
+            owners::jobs::JobWork::Masks {
+                project: Box::new(p.clone()),
+                clicks,
+                tracks,
+            },
+            &self.tx,
+        );
     }
 
     pub(super) fn measure_ducking(&mut self, missing: Vec<Unmeasured>) {
@@ -455,27 +438,14 @@ impl Live {
             return;
         }
         self.media_facts.mark_duck_measuring(&missing);
-        let tx = self.tx.clone();
-        owners::jobs::spawn::measure_job(move || {
-            let mut failed = None;
-            let mut failed_ids = Vec::new();
-            let mut kept = Vec::new();
-            for (u, m) in &wanted {
-                match crate::env::measure_duck(m, u.stream, u.detect, false) {
-                    Ok(one) => kept.push(one),
-                    Err(e) => {
-                        failed.get_or_insert(e.message);
-                        failed_ids.push(u.clone());
-                    }
-                }
-            }
-            let _ = tx.send(Msg::DuckHeard {
+        self.jobs.start_background(
+            JobKind::Ducking,
+            owners::jobs::JobWork::Ducking {
                 measured: missing,
-                kept,
-                failed,
-                failed_ids,
-            });
-        });
+                wanted,
+            },
+            &self.tx,
+        );
     }
 
     pub(super) fn preview_plan(&self, plan: RenderPlan) -> RenderPlan {
@@ -497,8 +467,18 @@ impl Live {
         let p = self.project.project().ok_or_else(no_project)?;
         let playhead = Some(self.playback.position(TIMELINE));
         let deleted = match (what, clips) {
-            (CacheDelete::All, None) => self.playback.render_delete_all(dry_run),
-            (CacheDelete::Unused, None) => self.playback.render_delete_unused(p, sheet_id, dry_run),
+            (CacheDelete::All, None) => {
+                if !dry_run && let Some(id) = self.playback.render_stop() {
+                    self.jobs.cancel_unlisted(id);
+                }
+                self.playback.render_delete_all(dry_run)
+            }
+            (CacheDelete::Unused, None) => {
+                if !dry_run && let Some(id) = self.playback.render_stop() {
+                    self.jobs.cancel_unlisted(id);
+                }
+                self.playback.render_delete_unused(p, sheet_id, dry_run)
+            }
             (CacheDelete::Clips, Some(refs)) => {
                 let mut ranges = Vec::new();
                 for r in refs.to_vec() {
@@ -506,6 +486,9 @@ impl Live {
                     if let Some(c) = p.clip(sheet_id, id) {
                         ranges.push((c.start, c.end(), Some(p.files_played([c.clip]))));
                     }
+                }
+                if !dry_run && let Some(id) = self.playback.render_stop() {
+                    self.jobs.cancel_unlisted(id);
                 }
                 self.playback
                     .render_delete_frames(p, sheet_id, &ranges, dry_run)
@@ -517,6 +500,7 @@ impl Live {
                 return Err(Error::usage("clips go with cache.delete clips only"));
             }
         };
+        self.flush_render_actions();
         if !dry_run {
             self.schedule_timeline();
         }
@@ -533,7 +517,11 @@ impl Live {
 
     pub(super) fn cache_clear(&mut self, projects: &[PathBuf], dry_run: bool) -> Result<Response> {
         let has_project = self.project.is_open();
+        if !dry_run && let Some(id) = self.playback.render_stop() {
+            self.jobs.cancel_unlisted(id);
+        }
         let cleared = self.playback.render_clear(projects, has_project, dry_run)?;
+        self.flush_render_actions();
         if has_project && !dry_run {
             self.schedule_timeline();
         }
@@ -552,6 +540,7 @@ impl Live {
 
     pub(super) fn recount_render_cache(&mut self) {
         self.playback.render_recount();
+        self.flush_render_actions();
     }
 
     pub(super) fn schedule_preview(&mut self) {
@@ -569,6 +558,7 @@ impl Live {
         self.dirty |= self
             .playback
             .render_plan(&p, sheet_id, self.settings.show_upscale());
+        self.flush_render_actions();
         let roll = match self.playback.playback_post_roll() {
             true => (self.settings.post_roll_secs() * p.fps().as_f64()).round() as i64,
             false => 0,
@@ -638,11 +628,13 @@ impl Live {
             .project
             .snap()
             .map_or_else(|| render::timeline_colors(&p, sheet_id), |s| s.colors);
+        let cache = self.playback.render_kept(&p);
+        self.flush_render_actions();
         let shown = timeline::Shown {
             end,
             scrolled,
             upscale: self.settings.show_upscale(),
-            cache: self.playback.render_kept(&p),
+            cache,
             proxies: self.media_facts.proxy_dir(),
             heard,
             head: head.clone(),

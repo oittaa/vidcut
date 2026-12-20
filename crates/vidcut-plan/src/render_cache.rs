@@ -622,7 +622,7 @@ fn hex(key: &Key) -> String {
 
 const KEYS_BYTES: usize = 64 << 20;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct PieceKeys {
     pieces: ByBytes<Key, Arc<[Key]>>,
 }
@@ -647,6 +647,34 @@ pub struct Cache {
 }
 
 impl Cache {
+    pub fn snapshot(&self) -> Self {
+        Self {
+            keys: self.keys.clone(),
+            index: self.index.clone(),
+            blocked: self.blocked.clone(),
+        }
+    }
+
+    pub fn snapshot_for_plan(&self) -> Self {
+        Self {
+            keys: self.keys.clone(),
+            index: self.index.clone(),
+            blocked: HashSet::new(),
+        }
+    }
+
+    pub fn merge_keys(&mut self, other: Cache) {
+        for (memo, keys) in other.keys.pieces.iter() {
+            if !self.keys.pieces.contains(memo) {
+                self.keys.insert(*memo, keys.clone());
+            }
+        }
+    }
+
+    pub fn into_index(self) -> Index {
+        self.index
+    }
+
     pub fn index(&self) -> &Index {
         &self.index
     }
@@ -1212,7 +1240,7 @@ fn file_name(file: &Path) -> Option<&str> {
     file.file_name().and_then(|s| s.to_str())
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Index {
     frames: HashMap<Key, (Arc<Path>, u32)>,
     files: HashMap<Arc<Path>, Arc<[Key]>>,
@@ -1307,7 +1335,7 @@ impl Index {
         self.frames.len()
     }
 
-    pub fn remove(&mut self, file: &Path) {
+    pub fn forget(&mut self, file: &Path) {
         let Some(keys) = self.files.remove(file) else {
             return;
         };
@@ -1316,6 +1344,10 @@ impl Index {
                 self.frames.remove(k);
             }
         }
+    }
+
+    pub fn remove(&mut self, file: &Path) {
+        self.forget(file);
         if let Some(s) = META_STORE.get() {
             s.remove_video_file(file);
             if let Some(name) = file_name(file) {
