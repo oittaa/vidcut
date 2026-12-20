@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use vidcut_base::{Error, Result};
 use vidcut_bridge::{JobInfo, JobPlan, JobReport, JobState, ProgressReport, ReplyEvent};
-use vidcut_commands::{Envelope, ExportCommand, Request, Response};
+use vidcut_commands::{Envelope, Response};
 use vidcut_media::control::RenderControl;
 use vidcut_project::Project;
 use vidcut_project::model::{RenderJobId, TimelineId};
@@ -471,10 +471,7 @@ impl JobsOwner {
             .find(|j| j.id == id)
             .map(|j| {
                 let took = j.ended(result);
-                let output = match j.params.as_ref() {
-                    Request::Export(ExportCommand::ExportStart(p)) => Some(p.output.clone()),
-                    _ => None,
-                };
+                let output = j.params.export_output().map(std::path::Path::to_path_buf);
                 EndedSummary {
                     kind: j.kind,
                     title: j.title.clone(),
@@ -538,11 +535,8 @@ impl JobsOwner {
             .iter()
             .filter(|j| j.kind == "proxy" && j.unfinished())
         {
-            match j.params.as_ref() {
-                Request::Media(vidcut_commands::MediaCommand::ProxyGenerate {
-                    media: Some(list),
-                    ..
-                }) => {
+            match j.params.proxy_generate_media() {
+                Some(Some(list)) => {
                     ids.extend(
                         list.to_vec()
                             .into_iter()

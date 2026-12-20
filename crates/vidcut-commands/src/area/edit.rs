@@ -1039,4 +1039,12 @@ impl Area for EditCommand {
             _ => {}
         }
     }
+
+    fn uses_audio_plugins(&self) -> bool {
+        match self {
+            Self::InsertAdd(a) => a.effect == vidcut_project::model::InsertEffect::Plugin,
+            Self::InsertSet(s) => s.effect == Some(vidcut_project::model::InsertEffect::Plugin),
+            _ => false,
+        }
+    }
 }

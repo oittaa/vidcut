@@ -460,4 +460,31 @@ impl Area for SoundCommand {
                 | Self::DynamicsPresetsDelete { .. }
         )
     }
+
+    fn uses_dynamics_presets(&self) -> bool {
+        match self {
+            Self::BusSet(p) => p
+                .dynamics
+                .as_ref()
+                .and_then(|d| d.as_deref())
+                .is_some_and(|d| d.user_preset.is_some()),
+            _ => false,
+        }
+    }
+
+    fn need_job_meta(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::SpeakersMatch(_) => ("Match Speakers", "voices"),
+            _ => ("Analyze", "measure"),
+        }
+    }
+
+    fn is_quiet_log(&self, is_gui_origin: bool, _dry_run: bool) -> bool {
+        matches!(self, Self::LoudnessGet {})
+            || (is_gui_origin && matches!(self, Self::MixerPreview { .. }))
+    }
+
+    fn is_speakers_match(&self) -> bool {
+        matches!(self, Self::SpeakersMatch(_))
+    }
 }

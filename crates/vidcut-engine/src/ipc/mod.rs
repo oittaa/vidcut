@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
-use vidcut_commands::{Envelope, ProjectCommand, RegisterScope, Request};
+use vidcut_commands::{Envelope, RegisterScope, Request};
 
 pub use registry::Instance;
 
@@ -87,17 +87,13 @@ pub fn run(
 }
 
 pub fn route(project: Option<&Path>, options: &RouteOptions, request: &Request) -> Result<Route> {
-    if let Request::Project(ProjectCommand::CacheClear { projects }) = request
+    if let Some(projects) = request.cache_clear_projects()
         && !options.headless
     {
         return clear_route(&projects.to_vec(), options);
     }
     if !options.headless
-        && let Some(scope) = match request {
-            Request::Project(ProjectCommand::RegistersList { scope }) => Some(*scope),
-            Request::Project(ProjectCommand::RegistersClear { scope, .. }) => Some(Some(*scope)),
-            _ => None,
-        }
+        && let Some(scope) = request.registers_route_scope()
     {
         return registers_route(project, options, scope);
     }

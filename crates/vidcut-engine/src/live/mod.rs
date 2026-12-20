@@ -1,3 +1,4 @@
+pub(crate) mod areas;
 mod dispatch;
 pub(crate) mod draw;
 mod export;
@@ -15,8 +16,8 @@ mod window;
 mod workers;
 use dispatch::CalcStep;
 use handle::{
-    DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, MASKS_FIRST, POSITIONS_KEPT, Shown, SourceContent,
-    Until, WAIT_LIMIT, Wait, make_thumbs, media_version, nested_timeline_marks, timeline_marks,
+    DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, POSITIONS_KEPT, Shown, SourceContent, Until, WAIT_LIMIT,
+    Wait, make_thumbs, media_version, nested_timeline_marks, timeline_marks,
 };
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;
@@ -26,12 +27,11 @@ pub(crate) use owners::playback::speakers;
 use owners::project;
 pub use types::*;
 use vidcut_bridge::*;
-use vidcut_commands::{Client, ClientKind, Envelope, ExportCommand, Request, Response};
+use vidcut_commands::{Client, ClientKind, Envelope, Response};
 use vidcut_project::model::{MediaId, SheetId, TimelineId};
 use vidcut_system::threads::Work;
 pub use window::for_window;
 
-use crate::env::AvEnv;
 use crate::ipc;
 use crate::ipc::Instance;
 use std::path::PathBuf;
@@ -42,7 +42,6 @@ use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
 use vidcut_project::Project;
 
-const HEARS: [&str; 5] = ["subtitles", "words", "transcript", "word_times", "retime"];
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 const HEARING_VIDEO: usize = 1 << 30;
 
@@ -297,7 +296,7 @@ impl Live {
                                     match tracked {
                                         Ok(note) => {
                                             job.notes.extend(note);
-                                            self.start_after(then, job);
+                                            areas::export::start_after(self, then, job);
                                         }
                                         Err(e) => self.finish(job, Err(e)),
                                     }
@@ -341,7 +340,7 @@ impl Live {
                     match tracked {
                         Ok(note) => {
                             job.notes.extend(note);
-                            self.start_after(then, job);
+                            areas::export::start_after(self, then, job);
                         }
                         Err(e) => self.finish(job, Err(e)),
                     }
@@ -391,7 +390,7 @@ impl Live {
                                     match tracked {
                                         Ok(note) => {
                                             job.notes.extend(note);
-                                            self.start_after(then, job);
+                                            areas::export::start_after(self, then, job);
                                         }
                                         Err(e) => self.finish(job, Err(e)),
                                     }
@@ -973,72 +972,9 @@ impl Live {
         {
             return self.finish(job, Err(e));
         }
-        if let Some(first) = self.masks_first(&envelope) {
-            return self.track_first(first, envelope, job);
-        }
-        if let Request::Export(ExportCommand::ExportStart(params)) = &envelope.request
-            && !vidcut_project::export::is_otio(&params.output)
-        {
-            return self.start_export(envelope, job);
-        }
-        if let Request::Export(ExportCommand::RenderStart { .. }) = &envelope.request {
-            return self.start_queue(envelope, job);
-        }
-        if let Some(busy) = self.rendering(&envelope.request) {
-            return self.finish(
-                job,
-                Err(Error::invalid(format!("{busy} renders now; stop it first"))),
-            );
-        }
-        if let Request::Export(
-            ExportCommand::RenderAdd(params) | ExportCommand::RenderUpdate { export: params, .. },
-        ) = &envelope.request
-            && let (Some(project), Some(path)) =
-                (self.project.project(), self.project.open_path_ref())
-        {
-            let proxies = AvEnv::for_project(path).proxy_dir();
-            let updated = crate::queue::updated(&envelope.request);
-            let files = match crate::queue::existing(project, updated, params, &proxies) {
-                Ok(f) => f,
-                Err(e) => return self.finish(job, Err(e)),
-            };
-            if envelope.dry_run {
-                let res = match &envelope.request {
-                    Request::Export(ExportCommand::RenderAdd(_)) => {
-                        vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::RenderAdd(
-                            vidcut_commands::RenderAddAnswer::Existing { existing: files },
-                        ))
-                    }
-                    _ => vidcut_commands::Answer::Export(
-                        vidcut_commands::ExportAnswer::RenderUpdate(
-                            vidcut_commands::RenderUpdateAnswer::Existing { existing: files },
-                        ),
-                    ),
-                };
-                return self.finish(
-                    job,
-                    Ok(Response {
-                        result: res,
-                        dry_run: true,
-                        ..Response::default()
-                    }),
-                );
-            }
-            if let Err(e) = crate::queue::refuse_existing(&files) {
-                return self.finish(job, Err(e));
-            }
-        }
-        let limit = match &envelope.request {
-            Request::Export(ExportCommand::JobsWait { timeout, .. }) => {
-                match timeout.map(|t| Duration::try_from_secs_f64(t.max(0.0))) {
-                    None => None,
-                    Some(Ok(d)) => Some(d),
-                    Some(Err(_)) => {
-                        return self.finish(job, Err(Error::usage("timeout: invalid seconds")));
-                    }
-                }
-            }
-            _ => Some(WAIT_LIMIT),
+        let (envelope, job, limit) = match areas::pre_check(self, envelope, job) {
+            areas::PreCheck::Handled => return,
+            areas::PreCheck::Proceed(envelope, job, limit) => (*envelope, *job, limit),
         };
         let result = self.dispatch(envelope, &job);
         match result {

@@ -1,0 +1,292 @@
+use std::path::Path;
+use vidcut_base::{Error, Result};
+use vidcut_commands::{
+    Answer, DynamicsPresetDeletedAnswer, DynamicsPresetSavedAnswer, DynamicsPresetsListAnswer,
+    Envelope, Request, Response, SoundAnswer, SoundCommand,
+};
+use vidcut_project::Project;
+use vidcut_project::model::SheetId;
+use vidcut_system::threads::Work;
+
+use crate::live::{Job, Live, Step};
+use crate::session::{HeadlessCtx, Hooks};
+
+pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
+    match envelope.request {
+        Request::Sound(SoundCommand::DynamicsPresetsSave {
+            name,
+            track: Some(target),
+            dynamics,
+            overwrite,
+        }) => {
+            if dynamics.is_some() {
+                return Step::Now(Err(Error::usage(
+                    "dynamics.presets.save takes `track` or `dynamics`, not both",
+                )));
+            }
+            let Some(p) = live.project.project() else {
+                return Step::Now(Err(Error::usage("no project open")));
+            };
+            let sheet_id = p.open_sheet();
+            let current = match vidcut_edit::editor::track_dynamics(p, &sheet_id, &target) {
+                Ok(d) => d,
+                Err(e) => return Step::Now(Err(e)),
+            };
+            let dry_run = envelope.dry_run;
+            Step::Task(
+                Work::Interactive,
+                Box::new(move |_| {
+                    let dir = vidcut_storage::settings::dynamics::presets_dir();
+                    let (preset, path) = vidcut_storage::settings::dynamics::save_user_preset(
+                        &dir, &name, &current, overwrite, dry_run,
+                    )?;
+                    Ok(Response {
+                        result: vidcut_commands::Answer::Sound(
+                            vidcut_commands::SoundAnswer::DynamicsPresetsSave(
+                                vidcut_commands::DynamicsPresetSavedAnswer { preset, path },
+                            ),
+                        ),
+                        dry_run,
+                        ..Response::default()
+                    })
+                }),
+            )
+        }
+        r if r.is_projectless() => live.projectless_task(Envelope {
+            request: r,
+            ..envelope
+        }),
+        Request::Sound(SoundCommand::MixerPreview { strip, volume_db }) => {
+            let sheet_id = &live.sheet();
+            use vidcut_commands::StripRef;
+            use vidcut_project::model::Strip;
+            let heard = match &strip {
+                StripRef::Id(Strip::Bus(id)) => live.playback.preview_bus(*id, volume_db),
+                StripRef::Id(Strip::Vca(id)) => live.preview_vca(*id, volume_db),
+                StripRef::Id(Strip::Track(id)) => match live
+                    .project
+                    .project()
+                    .and_then(|p| p.tracks(sheet_id).by_id(*id))
+                    .map(|t| t.id)
+                {
+                    Some(id) => live.playback.preview_fader(id, volume_db),
+                    None => live.playback.timeline_playing().then_some(false),
+                },
+                StripRef::Slot(slot) => match live
+                    .project
+                    .project()
+                    .and_then(|p| p.tracks(sheet_id).by_slot(*slot))
+                    .map(|t| t.id)
+                {
+                    Some(id) => live.playback.preview_fader(id, volume_db),
+                    None => live.playback.timeline_playing().then_some(false),
+                },
+                StripRef::Name(_) => live.playback.timeline_playing().then_some(false),
+            };
+            match heard {
+                None => Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Sound(
+                        vidcut_commands::SoundAnswer::MixerPreview(
+                            vidcut_commands::MixerPreviewAnswer { live: false },
+                        ),
+                    ),
+                    ..Response::default()
+                })),
+                Some(true) => Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Sound(
+                        vidcut_commands::SoundAnswer::MixerPreview(
+                            vidcut_commands::MixerPreviewAnswer { live: true },
+                        ),
+                    ),
+                    ..Response::default()
+                })),
+                Some(false) => match &strip {
+                    StripRef::Id(Strip::Bus(id)) => Step::Now(Err(Error::not_found(format!(
+                        "the timeline has no bus {id}"
+                    )))),
+                    StripRef::Id(Strip::Vca(id)) => {
+                        Step::Now(Err(Error::not_found(format!("the timeline has no {id}"))))
+                    }
+                    StripRef::Id(Strip::Track(id)) => {
+                        let label = live
+                            .project
+                            .project()
+                            .and_then(|p| p.tracks(sheet_id).place_of(*id))
+                            .unwrap_or_else(|| id.to_string());
+                        Step::Now(Err(Error::media(format!(
+                            "{label} has no sound in the timeline's mix"
+                        ))))
+                    }
+                    StripRef::Slot(slot) => Step::Now(Err(Error::media(format!(
+                        "{slot} has no sound in the timeline's mix"
+                    )))),
+                    StripRef::Name(name) => Step::Now(Err(Error::media(format!(
+                        "{name} has no sound in the timeline's mix"
+                    )))),
+                },
+            }
+        }
+        Request::Sound(SoundCommand::LoudnessGet {}) => Step::Now(Ok(
+            live.loudness_response(vidcut_commands::SoundAnswer::LoudnessGet)
+        )),
+        Request::Sound(SoundCommand::LoudnessSet { running, absolute }) => {
+            if let Some(on) = running {
+                live.playback.set_loudness_running(on);
+            }
+            if let Some(a) = absolute {
+                live.settings.set_loudness_absolute(a);
+            }
+            Step::Now(Ok(
+                live.loudness_response(vidcut_commands::SoundAnswer::LoudnessSet)
+            ))
+        }
+        Request::Sound(SoundCommand::LoudnessReset {}) => {
+            live.playback.reset_loudness();
+            Step::Now(Ok(
+                live.loudness_response(vidcut_commands::SoundAnswer::LoudnessReset)
+            ))
+        }
+        request => live.default_step(
+            Envelope {
+                request,
+                ..envelope
+            },
+            job,
+        ),
+    }
+}
+
+pub(in crate::live) fn bind_envelope(live: &Live, cmd: &mut SoundCommand) -> Result<()> {
+    if let SoundCommand::AutomationPaste(vidcut_commands::AutomationPaste {
+        automation, fps, ..
+    }) = cmd
+        && automation.is_none()
+    {
+        let Some((got, got_fps)) = live.workspace.paste_automation() else {
+            return Err(Error::usage("the clipboard has no automation"));
+        };
+        *automation = got;
+        *fps = got_fps;
+    }
+    Ok(())
+}
+
+pub(in crate::live) fn after_edit_after_diff(live: &mut Live, cmd: &SoundCommand, r: &Response) {
+    match cmd {
+        SoundCommand::AutomationCopy { .. } | SoundCommand::AutomationCut { .. } => {
+            if let vidcut_commands::Answer::Sound(
+                vidcut_commands::SoundAnswer::AutomationCopy(a)
+                | vidcut_commands::SoundAnswer::AutomationCut(a),
+            ) = &r.result
+            {
+                live.workspace.set_copied_automation(
+                    a.track,
+                    vidcut_project::model::Copied::new(a.automation.clone(), a.fps),
+                );
+            }
+        }
+        SoundCommand::AutomationRecord { .. } if !r.dry_run => {
+            live.playback.clear_previews();
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+    let response = match &envelope.request {
+        Request::Sound(SoundCommand::DynamicsPresetsList {}) => {
+            let dir = vidcut_storage::settings::dynamics::presets_dir();
+            Response {
+                result: Answer::Sound(SoundAnswer::DynamicsPresetsList(
+                    DynamicsPresetsListAnswer {
+                        presets: vidcut_storage::settings::dynamics::list_all_presets(&dir),
+                        path: dir,
+                    },
+                )),
+                ..Response::default()
+            }
+        }
+        Request::Sound(SoundCommand::DynamicsPresetsSave {
+            name,
+            track,
+            dynamics,
+            overwrite,
+        }) => {
+            let dir = vidcut_storage::settings::dynamics::presets_dir();
+            let (preset, path) = match (track.as_ref(), dynamics.as_deref()) {
+                (Some(target), None) => {
+                    let (_, editor) = ctx.read()?;
+                    let d = vidcut_edit::editor::track_dynamics(
+                        editor.project(),
+                        &editor.project().open_sheet(),
+                        target,
+                    )?;
+                    vidcut_storage::settings::dynamics::save_user_preset(
+                        &dir,
+                        name,
+                        &d,
+                        *overwrite,
+                        envelope.dry_run,
+                    )?
+                }
+                (None, Some(set)) => {
+                    let users = vidcut_storage::settings::dynamics::list_user_presets(&dir);
+                    let d = vidcut_settings::dynamics::patched_named(set, &users)?;
+                    vidcut_storage::settings::dynamics::save_user_preset(
+                        &dir,
+                        name,
+                        &d,
+                        *overwrite,
+                        envelope.dry_run,
+                    )?
+                }
+                (Some(_), Some(_)) => {
+                    return Err(Error::usage(
+                        "dynamics.presets.save takes `track` or `dynamics`, not both",
+                    ));
+                }
+                (None, None) => {
+                    return Err(Error::usage(
+                        "dynamics.presets.save needs `track` or `dynamics`",
+                    ));
+                }
+            };
+            Response {
+                result: Answer::Sound(SoundAnswer::DynamicsPresetsSave(
+                    DynamicsPresetSavedAnswer { preset, path },
+                )),
+                dry_run: envelope.dry_run,
+                ..Response::default()
+            }
+        }
+        Request::Sound(SoundCommand::DynamicsPresetsDelete { name }) => {
+            let dir = vidcut_storage::settings::dynamics::presets_dir();
+            let path = vidcut_storage::settings::dynamics::delete_user_preset(
+                &dir,
+                name,
+                envelope.dry_run,
+            )?;
+            Response {
+                result: Answer::Sound(SoundAnswer::DynamicsPresetsDelete(
+                    DynamicsPresetDeletedAnswer {
+                        deleted: name.trim().to_string(),
+                        path,
+                    },
+                )),
+                ..Response::default()
+            }
+        }
+        _ => crate::session::run_calc_fallback(ctx, envelope)?,
+    };
+    Ok(response)
+}
+
+pub(crate) fn headless_render(
+    project: &Project,
+    path: &Path,
+    envelope: &Envelope,
+    _sheet_id: &SheetId,
+    _hooks: &mut Hooks<'_>,
+) -> Result<Response> {
+    crate::session::render_fallback(project, path, envelope)
+}

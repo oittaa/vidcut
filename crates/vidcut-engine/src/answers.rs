@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
-    ColorCommand, FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request,
+    FrameRange, GeneratorSettings, GradeAdd, IndexFilter, LayoutPreset, Request,
 };
 use vidcut_edit::editor;
 use vidcut_edit::{multicam, ops};
@@ -87,7 +87,7 @@ impl Edits for Answers {
         command: &Request,
         at: i64,
     ) -> Option<Size> {
-        if let Request::Color(ColorCommand::GradeMaskTrack { .. }) = command {
+        if command.is_mask_track() {
             let tracks = editor::mask_track_looks(p, sheet_id, command, Some(at));
             return tracks.first().map(|l| l.size);
         }

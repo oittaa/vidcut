@@ -920,4 +920,23 @@ impl Area for PictureCommand {
             _ => {}
         }
     }
+
+    fn uses_audio_plugins(&self) -> bool {
+        matches!(self, Self::PluginsAdd(_))
+    }
+
+    fn need_job_meta(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::MotionFind { .. } => ("", "find"),
+            Self::MotionTrack { .. } => ("Track", "track"),
+            Self::PictureStabilize { .. } => ("Stabilize", "stabilize"),
+            Self::PictureAnalyzeLens { .. } => ("Lens Correction", "lens"),
+            Self::PictureReframe { .. } => ("Smart Reframe", "reframe"),
+            _ => ("Analyze", "measure"),
+        }
+    }
+
+    fn is_quiet_log(&self, is_gui_origin: bool, _dry_run: bool) -> bool {
+        is_gui_origin && matches!(self, Self::LooksList { .. })
+    }
 }

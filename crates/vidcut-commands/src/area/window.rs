@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::ClipId;
-use vidcut_project::time::TimeSpec;
+use vidcut_project::time::{Keyword, TimeContext, TimeSpec};
 
 use crate::area::{Area, push_clip_ref};
 use crate::types::{
@@ -777,6 +777,49 @@ impl Area for WindowCommand {
                 clip: Some(clip), ..
             } => push_clip_ref(clip, out),
             _ => {}
+        }
+    }
+
+    fn defers_timeline_refresh(&self) -> bool {
+        matches!(self, Self::PlayerSeek { .. } | Self::PlayerStep { .. })
+    }
+
+    fn watches_cancel(&self) -> bool {
+        matches!(self, Self::FrameRender(_) | Self::FrameScope(_))
+    }
+
+    fn is_quiet_log(&self, is_gui_origin: bool, _dry_run: bool) -> bool {
+        matches!(
+            self,
+            Self::PlayerState {}
+                | Self::GuiLog { .. }
+                | Self::GuiState {}
+                | Self::PlayerPlay { smooth: true, .. }
+                | Self::PlayerSeek { fast: true, .. }
+                | Self::GuiPageTime { fast: true, .. }
+        ) || (is_gui_origin && matches!(self, Self::PlayerBounds { .. }))
+    }
+
+    fn bind_playhead(&mut self, context: &TimeContext) {
+        let at = match self {
+            Self::FrameRender(FrameRender {
+                at,
+                media: None,
+                generator: None,
+                ..
+            })
+            | Self::FrameScope(FrameScope { at, .. }) => Some(at),
+            _ => None,
+        };
+        if let Some(at) = at
+            && let Some(playhead) = context.playhead
+            && matches!(
+                at,
+                TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
+            )
+            && let Ok(f) = context.resolve_from(at, playhead)
+        {
+            *at = TimeSpec::Frames(f);
         }
     }
 }

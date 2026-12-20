@@ -1,15 +1,15 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use vidcut_project::model::MediaId;
 use vidcut_project::model::{ClipId, MarkPart, MarkerId, SyncGroupId};
-use vidcut_project::time::{DurationSpec, RangeSpec, TimeSpec};
+use vidcut_project::time::{DurationSpec, Keyword, RangeSpec, TimeContext, TimeSpec};
 use vidcut_settings::preferences::IndexColumn;
 
 use crate::OneOrMany;
-use crate::area::{Area, push_clip_refs};
+use crate::area::{Area, AutoProxyScope, push_clip_refs};
 use crate::types::{
     AnyTrackRef, ClipRef, MarkersAdd, MarkersExport, MarkersSet, MulticamClip, MulticamCreate,
     MulticamSmartSwitch, SelectionSet, TimelineBoring, TimelineImport, TimelineIndex, TimelineNew,
@@ -591,6 +591,89 @@ impl Area for TimelineCommand {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn uses_dynamics_presets(&self) -> bool {
+        match self {
+            Self::TrackSet(p) => p
+                .dynamics
+                .as_ref()
+                .and_then(|d| d.as_deref())
+                .is_some_and(|d| d.user_preset.is_some()),
+            _ => false,
+        }
+    }
+
+    fn has_otioz_import(&self) -> bool {
+        matches!(
+            self,
+            Self::TimelineImport(TimelineImport {
+                path: Some(path),
+                ..
+            }) if vidcut_project::lookup::timelines::is_otioz(path)
+        )
+    }
+
+    fn otioz_imports<'a>(&'a self, out: &mut Vec<(&'a Path, Option<&'a Path>)>) {
+        if let Self::TimelineImport(TimelineImport {
+            path: Some(path),
+            unpack,
+            ..
+        }) = self
+            && vidcut_project::lookup::timelines::is_otioz(path)
+        {
+            out.push((path.as_path(), unpack.as_deref()));
+        }
+    }
+
+    fn opens_timeline(&self) -> bool {
+        matches!(self, Self::TimelineOpen { .. })
+    }
+
+    fn need_job_meta(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::MulticamSmartSwitch(_) => ("Multicam SmartSwitch", "smart_switch"),
+            Self::MulticamCreate { .. } | Self::MulticamClip { .. } => ("Sync by Sound", "sync"),
+            Self::MulticamLayout { .. } => ("Sync by Sound", "measure"),
+            _ => ("Analyze", "measure"),
+        }
+    }
+
+    fn is_background_work(&self) -> bool {
+        matches!(self, Self::MarkersExport { .. })
+    }
+
+    fn is_quiet_log(&self, _is_gui_origin: bool, _dry_run: bool) -> bool {
+        matches!(self, Self::SelectionGet {})
+    }
+
+    fn auto_proxy_scope(&self) -> AutoProxyScope {
+        match self {
+            Self::TimelineImport { .. } => AutoProxyScope::AddedMedia,
+            _ => AutoProxyScope::None,
+        }
+    }
+
+    fn bind_playhead(&mut self, context: &TimeContext) {
+        if let Self::MulticamSmartSwitch(MulticamSmartSwitch { clips, at, .. }) = self
+            && clips.is_empty()
+            && let Some(playhead) = context.playhead
+        {
+            match at {
+                None => *at = Some(TimeSpec::Frames(playhead)),
+                Some(spec)
+                    if matches!(
+                        spec,
+                        TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
+                    ) =>
+                {
+                    if let Ok(f) = context.resolve_from(spec, playhead) {
+                        *spec = TimeSpec::Frames(f);
+                    }
+                }
+                Some(_) => {}
+            }
         }
     }
 }

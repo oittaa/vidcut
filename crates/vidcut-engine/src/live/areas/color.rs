@@ -1,0 +1,273 @@
+use std::path::Path;
+use vidcut_base::Result;
+use vidcut_commands::{
+    Answer, ClipRef, ColorAnswer, ColorCommand, Envelope, GradeCopyAnswer, Request, Response,
+};
+use vidcut_project::Project;
+use vidcut_project::grade::GradeLevel;
+use vidcut_project::model::{ApplyKeys, Copied, SheetId};
+use vidcut_project::time::TimeSpec;
+use vidcut_system::threads::Work;
+
+use crate::env::AvEnv;
+use crate::live::dispatch::CalcStep;
+use crate::live::helpers::{Measure, no_project, plain};
+use crate::live::{InFlight, Job, Live, Step, TIMELINE};
+use crate::session::{HeadlessCtx, Hooks};
+
+pub(crate) fn mask_retrack_request(download: bool) -> Request {
+    Request::Color(ColorCommand::GradeMaskRetrack { download })
+}
+
+pub(in crate::live) fn measuring_gallery_grab(live: &Live, envelope: &Envelope) -> Option<Measure> {
+    let sheet_id = &live.sheet();
+    let p = live.project.project()?;
+    let playhead = Some(live.playback.position(TIMELINE));
+    let looks = vidcut_edit::editor::still_looks(p, sheet_id, &envelope.request, playhead);
+    if looks.is_empty() {
+        return None;
+    }
+    let path = live.project.open_path()?;
+    let project = p.clone();
+    Some(plain(move || {
+        let env = AvEnv::for_project(&path);
+        for plan in &looks {
+            env.still(&project, plan, false)?;
+        }
+        Ok(())
+    }))
+}
+
+pub(in crate::live) fn measuring_mask_retrack(live: &Live, envelope: &Envelope) -> Option<Measure> {
+    let Request::Color(ColorCommand::GradeMaskRetrack { download }) = &envelope.request else {
+        return None;
+    };
+    let sheet_id = &live.sheet();
+    let p = live.project.project()?;
+    let (_, looks) = vidcut_edit::editor::mask_retrack_looks(p, sheet_id, *download);
+    if looks.is_empty() {
+        return None;
+    }
+    let project = p.clone();
+    Some(plain(move || {
+        let env = AvEnv::new();
+        for need in &looks {
+            crate::env::mask_tracked(&project, &env, need)?;
+        }
+        Ok(())
+    }))
+}
+
+pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
+    match &envelope.request {
+        Request::Color(ColorCommand::GalleryGrab { .. }) if !envelope.dry_run => {
+            match measuring_gallery_grab(live, &envelope) {
+                Some(measure) => {
+                    let playhead = Some(live.playback.position(TIMELINE));
+                    Step::Measure(measure, Box::new(envelope), playhead)
+                }
+                None => Step::Now(live.edit(envelope, job.origin)),
+            }
+        }
+        Request::Color(ColorCommand::GradeWindowTrackRun { .. }) if !envelope.dry_run => {
+            let envelope = tracker_bound(live, envelope);
+            let Some(tag) = live.open_tag() else {
+                return Step::Now(Err(no_project()));
+            };
+            let playhead = live.playback.position(TIMELINE);
+            let inflight = InFlight {
+                job: None,
+                origin: job.origin,
+                envelope,
+                now_ms: vidcut_system::time::now_ms(),
+                project: Some(tag),
+                playhead: Some(playhead),
+                known: vidcut_edit::editor::KnownValues::default(),
+                fetched_steps: std::collections::HashSet::new(),
+                encode_id: None,
+                handed: None,
+                heard_only: false,
+            };
+            match live.calc_outcome(inflight) {
+                CalcStep::Done(_, res) => Step::Now(*res),
+                CalcStep::Need(need, next) => Step::Need(need, next),
+            }
+        }
+        Request::Color(ColorCommand::GalleryExport { .. }) => {
+            let (Some(project), Some(path)) =
+                (live.project.project().cloned(), live.project.open_path())
+            else {
+                return Step::Now(Err(no_project()));
+            };
+            let mut envelope = envelope;
+            if let Request::Color(ColorCommand::GalleryExport(vidcut_commands::GalleryExport {
+                stills,
+                album,
+                ..
+            })) = &mut envelope.request
+                && stills.as_ref().is_none_or(|s| s.to_vec().is_empty())
+                && album.is_none()
+            {
+                *album = live.renderer.gui_state().and_then(|s| s.album);
+            }
+            Step::Task(
+                Work::Job,
+                Box::new(move |_| {
+                    let env = AvEnv::for_project(&path);
+                    let settings = env.settings_for(&envelope.request);
+                    crate::env::apply_sync(
+                        &mut vidcut_edit::Editor::new(project, Default::default()),
+                        envelope,
+                        &settings,
+                        &env,
+                        None,
+                    )
+                }),
+            )
+        }
+        _ => live.default_step(envelope, job),
+    }
+}
+
+fn tracker_bound(live: &Live, mut envelope: Envelope) -> Envelope {
+    let sheet_id = &live.sheet();
+    let Request::Color(ColorCommand::GradeWindowTrackRun(vidcut_commands::GradeWindowTrackRun {
+        clip,
+        at,
+        finds,
+        ..
+    })) = &mut envelope.request
+    else {
+        return envelope;
+    };
+    if finds.is_none() {
+        *finds = live.renderer.gui_state().map(|s| s.tracker_finds);
+    }
+    let Some(p) = live.project.project() else {
+        return envelope;
+    };
+    let playhead = Some(live.playback.position(TIMELINE));
+    if let Some(r) = clip
+        && let Ok(id) = vidcut_edit::editor::resolve_clip(p, sheet_id, r, playhead)
+    {
+        *r = ClipRef::Id(id);
+    }
+    let frame = match at {
+        Some(spec) => p.time_context(sheet_id, playhead).resolve(spec).ok(),
+        None => playhead,
+    };
+    if let Some(f) = frame {
+        *at = Some(TimeSpec::Frames(f));
+    }
+    envelope
+}
+
+pub(in crate::live) fn bind_envelope(
+    live: &Live,
+    cmd: &mut ColorCommand,
+    playhead: i64,
+) -> Result<()> {
+    match cmd {
+        ColorCommand::GalleryApply(vidcut_commands::GalleryApply {
+            clips,
+            grade: GradeLevel::Clip,
+            keyframes,
+            ..
+        })
+        | ColorCommand::GalleryMemoryApply(vidcut_commands::GalleryMemoryApply {
+            clips,
+            grade: GradeLevel::Clip,
+            keyframes,
+            ..
+        }) if clips.is_none() && *keyframes != Some(ApplyKeys::CurrentFrame) => {
+            *clips = Some(live.color_targets(playhead)?);
+        }
+        ColorCommand::GalleryMemoryLoad {
+            clips,
+            grade: GradeLevel::Clip,
+            ..
+        } if clips.is_none() => {
+            *clips = Some(live.color_targets(playhead)?);
+        }
+        ColorCommand::GalleryGrab {
+            album,
+            memory: None,
+            ..
+        }
+        | ColorCommand::GalleryMemoryToStill { album, .. }
+        | ColorCommand::GalleryImport { album, .. }
+            if album.is_none() =>
+        {
+            *album = live.renderer.gui_state().and_then(|s| s.album);
+        }
+        ColorCommand::GradePaste { settings, fps, .. } if settings.is_none() => {
+            let Some((got, got_fps)) = live.workspace.paste_node() else {
+                return Err(vidcut_base::Error::usage("the clipboard has no node"));
+            };
+            *settings = got;
+            *fps = got_fps;
+        }
+        ColorCommand::GradeApply(vidcut_commands::GradeApply {
+            from: None,
+            prior: None,
+            grade,
+            fps,
+            ..
+        }) if grade.is_none() => {
+            let Some((got, got_fps)) = live.workspace.paste_grade() else {
+                return Err(vidcut_base::Error::usage("the clipboard has no grade"));
+            };
+            *grade = got;
+            *fps = got_fps;
+        }
+        ColorCommand::GradeWindowPaste(vidcut_commands::GradeWindowPaste { settings, .. })
+            if settings.is_none() =>
+        {
+            let Some(got) = live.workspace.paste_window() else {
+                return Err(vidcut_base::Error::usage("the clipboard has no window"));
+            };
+            *settings = Some(got);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(in crate::live) fn after_edit_after_diff(live: &mut Live, cmd: &ColorCommand, r: &Response) {
+    match cmd {
+        ColorCommand::GradeCopy { .. } => {
+            if let Answer::Color(ColorAnswer::GradeCopy(copied)) = &r.result {
+                match &**copied {
+                    GradeCopyAnswer::Node { settings, fps } => {
+                        live.workspace
+                            .set_copied_node(Copied::new((**settings).clone(), *fps));
+                    }
+                    GradeCopyAnswer::Grade { grade, fps, .. } => {
+                        live.workspace
+                            .set_copied_grade(Copied::new(grade.clone(), *fps));
+                    }
+                }
+            }
+        }
+        ColorCommand::GradeWindowCopy { .. } => {
+            if let Answer::Color(ColorAnswer::GradeWindowCopy(w)) = &r.result {
+                live.workspace.set_copied_window(w.settings.clone());
+            }
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+    crate::session::run_calc_fallback(ctx, envelope)
+}
+
+pub(crate) fn headless_render(
+    project: &Project,
+    path: &Path,
+    envelope: &Envelope,
+    _sheet_id: &SheetId,
+    _hooks: &mut Hooks<'_>,
+) -> Result<Response> {
+    crate::session::render_fallback(project, path, envelope)
+}

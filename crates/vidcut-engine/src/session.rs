@@ -7,12 +7,8 @@ use vidcut_system::threads::Work;
 use serde_json::{Value, json};
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{
-    Answer, ColorAnswer, ColorCommand, DynamicsPresetDeletedAnswer, DynamicsPresetSavedAnswer,
-    DynamicsPresetsListAnswer, Envelope, ExportAnswer, ExportCommand, ExportMediaResult,
-    ExportNote, ExportPlanAnswer, ExportStartAnswer, ExportTimelinePlan, ExportTimelineResult,
-    MediaCommand, PictureCommand, ProjectCommand, RegisterScope, RenderAddAnswer,
-    RenderStartAnswer, RenderUpdateAnswer, RenderedJob, Request, Response, SoundAnswer,
-    SoundCommand, TimelineCommand, WindowCommand,
+    Answer, ColorAnswer, Envelope, ExportAnswer, ExportMediaResult, ExportNote, ExportStartAnswer,
+    ExportTimelineResult, RenderStartAnswer, RenderedJob, Request, Response,
 };
 use vidcut_edit::Editor;
 use vidcut_media::control::RenderControl;
@@ -27,9 +23,8 @@ use crate::env::AvEnv;
 use vidcut_bridge::{JobDetails, JobOutput, JobPlan};
 
 use crate::export;
-use vidcut_project::lookup;
 
-fn models_list() -> vidcut_commands::ModelsListAnswer {
+pub(crate) fn models_list() -> vidcut_commands::ModelsListAnswer {
     use vidcut_project::catalog;
     let dir = vidcut_storage::models::dir();
     let models = catalog::ALL
@@ -49,7 +44,7 @@ fn models_list() -> vidcut_commands::ModelsListAnswer {
     }
 }
 
-fn models_check(id: &str, download: bool) -> Result<vidcut_commands::ModelsCheckAnswer> {
+pub(crate) fn models_check(id: &str, download: bool) -> Result<vidcut_commands::ModelsCheckAnswer> {
     use vidcut_project::catalog;
     crate::cache_store::ready();
     let model = catalog::find(id).ok_or_else(|| {
@@ -91,7 +86,7 @@ fn models_check(id: &str, download: bool) -> Result<vidcut_commands::ModelsCheck
     })
 }
 
-fn listed_look(look: &looks::Look) -> vidcut_commands::ListedLook {
+pub(crate) fn listed_look(look: &looks::Look) -> vidcut_commands::ListedLook {
     let description = (!look.description.is_empty()).then(|| look.description.to_string());
     let (subtitles, titles) = match &look.styled {
         looks::Styled::Subtitles(s) => (Some(s.clone()), None),
@@ -107,7 +102,7 @@ fn listed_look(look: &looks::Look) -> vidcut_commands::ListedLook {
     }
 }
 
-fn list_looks(kind: Option<looks::LookKind>) -> vidcut_commands::LooksListAnswer {
+pub(crate) fn list_looks(kind: Option<looks::LookKind>) -> vidcut_commands::LooksListAnswer {
     let (mut found, mut refused) = (Vec::new(), Vec::new());
     for k in kind.map_or(looks::LookKind::ALL.to_vec(), |k| vec![k]) {
         let listing = vidcut_edit::ops::looks::all(AvEnv::new().looks_listing(k), k);
@@ -151,6 +146,82 @@ pub(crate) fn run(project: Option<&Path>, envelope: Envelope) -> Result<Response
     )
 }
 
+pub(crate) struct HeadlessCtx<'a, 'h> {
+    pub(crate) project: Option<&'a Path>,
+    pub(crate) envelope: &'a Envelope,
+    pub(crate) rev: std::cell::Cell<u64>,
+    pub(crate) hooks: &'a mut Hooks<'h>,
+}
+
+impl HeadlessCtx<'_, '_> {
+    pub(crate) fn open(&self) -> Result<Store> {
+        let path = self
+            .project
+            .ok_or_else(|| Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT"))?;
+        let store = Store::open(path)?;
+        self.rev.set(store.rev()?);
+        self.envelope.check_rev(self.rev.get())?;
+        Ok(store)
+    }
+
+    pub(crate) fn read(&self) -> Result<(Store, Editor)> {
+        let path = self
+            .project
+            .ok_or_else(|| Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT"))?;
+        let store = Store::open(path)?;
+        let editor = crate::project_file::load_project_editor(&store)?;
+        self.rev.set(editor.project().rev);
+        self.envelope.check_rev(self.rev.get())?;
+        Ok((store, editor))
+    }
+}
+
+pub(crate) fn run_calc_fallback(
+    ctx: &mut HeadlessCtx<'_, '_>,
+    envelope: Envelope,
+) -> Result<Response> {
+    let store = ctx.open()?;
+    let env = AvEnv::for_project(store.path());
+    let unpacked = if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
+        let copy = crate::project_file::load_project_editor(&store)?;
+        let mut check = envelope.clone();
+        check.request.check_and_normalize()?;
+        check.check_rev(copy.project().rev)?;
+        Some(crate::env::unpack_otioz_tracked(&env, &check.request)?)
+    } else {
+        None
+    };
+    let resp = run_calc(&store, envelope, &env, ctx.hooks)?;
+    if let Some(u) = unpacked
+        && !resp.dry_run
+    {
+        u.commit();
+    }
+    Ok(resp)
+}
+
+pub(crate) fn render_fallback(
+    project: &Project,
+    path: &Path,
+    envelope: &Envelope,
+) -> Result<Response> {
+    if envelope.request.is_mutation() {
+        return Err(Error::internal(format!(
+            "{} changes the project; it cannot run on the render copy",
+            envelope.request.method()
+        )));
+    }
+    let env = AvEnv::for_project(path);
+    let settings = env.settings_for(&envelope.request);
+    crate::env::apply_sync(
+        &mut Editor::new(project.clone(), Default::default()),
+        envelope.clone(),
+        &settings,
+        &env,
+        None,
+    )
+}
+
 pub(crate) fn run_with(
     project: Option<&Path>,
     envelope: Envelope,
@@ -159,24 +230,6 @@ pub(crate) fn run_with(
     crate::cache_store::ready();
     let mut envelope = envelope.normalized();
     envelope.request.check_and_normalize()?;
-    let rev = std::cell::Cell::new(0);
-    let open = || -> Result<Store> {
-        let path = project
-            .ok_or_else(|| Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT"))?;
-        let store = Store::open(path)?;
-        rev.set(store.rev()?);
-        envelope.check_rev(rev.get())?;
-        Ok(store)
-    };
-    let read = || -> Result<(Store, Editor)> {
-        let path = project
-            .ok_or_else(|| Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT"))?;
-        let store = Store::open(path)?;
-        let editor = crate::project_file::load_project_editor(&store)?;
-        rev.set(editor.project().rev);
-        envelope.check_rev(rev.get())?;
-        Ok((store, editor))
-    };
     if envelope.request.is_live() {
         return Err(Error::no_instance(format!(
             "{} controls a running vidcut GUI, and none is reachable; start one with \
@@ -185,774 +238,32 @@ pub(crate) fn run_with(
         )));
     }
     let dry_run = envelope.dry_run;
-    let mut response = match &envelope.request {
-        Request::Project(ProjectCommand::Schema { method }) => project_answer(
-            vidcut_commands::ProjectAnswer::Schema(schema(method.as_deref())?),
-        ),
-        Request::Project(ProjectCommand::Doctor {}) => {
-            project_answer(vidcut_commands::ProjectAnswer::Doctor(Box::new(doctor())))
-        }
-        Request::Project(ProjectCommand::Reset {
-            saved,
-            keep_downloads,
-        }) => project_answer(vidcut_commands::ProjectAnswer::Reset(crate::reset::run(
-            *saved,
-            *keep_downloads,
-            envelope.dry_run,
-        )?)),
-        Request::Project(ProjectCommand::ProjectCreate(vidcut_commands::ProjectCreate {
-            path,
-            from,
-            fps,
-            width,
-            height,
-            sample_rate,
-            channels,
-            drop_frame,
-        })) => {
-            let format = Format {
-                fps: fps.clone(),
-                size: size(*width, *height)?,
-                drop_frame: *drop_frame,
-                sample_rate: *sample_rate,
-                channels: *channels,
-            };
-            if let Some(from) = from {
-                let (project, path, warnings) =
-                    create_from_otio(path, from, &format, envelope.dry_run)?;
-                project_answer(vidcut_commands::ProjectAnswer::Create(Box::new(
-                    vidcut_commands::ProjectCreateAnswer {
-                        project: path,
-                        settings: project.settings,
-                        warnings,
-                    },
-                )))
-            } else {
-                let settings = format.settings()?;
-                let path = if envelope.dry_run {
-                    path.clone()
-                } else {
-                    Store::create(path, &vidcut_project::Project::new(settings.clone()))?
-                        .path()
-                        .to_path_buf()
-                };
-                project_answer(vidcut_commands::ProjectAnswer::Create(Box::new(
-                    vidcut_commands::ProjectCreateAnswer {
-                        project: path,
-                        settings,
-                        warnings: Vec::new(),
-                    },
-                )))
-            }
-        }
-        Request::Project(ProjectCommand::PresetsList {}) => {
-            let (available, gpu) = (
-                export::availability(false),
-                crate::preferences::gpu_acceleration(),
-            );
-            let presets = export::presets()?
-                .into_iter()
-                .map(|p| vidcut_commands::ListedPreset {
-                    unavailable: export::unavailable(&p.settings, &available, gpu),
-                    user: export::is_user_preset(&p.name),
-                    container: p.settings.container,
-                    name: p.name,
-                    title: p.title,
-                    description: p.description,
-                    quick_export: p.quick_export,
-                    family: p.family,
-                    turns: p.turns,
-                    settings: p.settings,
-                })
-                .collect();
-            project_answer(vidcut_commands::ProjectAnswer::PresetsList(presets))
-        }
-        Request::Project(ProjectCommand::PresetsGet { name }) => {
-            let p = export::presets()?
-                .into_iter()
-                .find(|p| &p.name == name)
-                .ok_or_else(|| Error::not_found(format!("no preset {name:?}")))?;
-            project_answer(vidcut_commands::ProjectAnswer::PresetsGet(Box::new(p)))
-        }
-        Request::Project(ProjectCommand::PresetsSave(vidcut_commands::PresetsSave {
-            name,
-            title,
-            description,
-            quick_export,
-            settings,
-            from,
-            set,
-            overwrite,
-        })) => project_answer(vidcut_commands::ProjectAnswer::PresetsSave(Box::new(
-            export::save_preset(&export::PresetSave {
-                name,
-                title: title.as_deref(),
-                description: description.as_deref(),
-                quick_export: *quick_export,
-                settings: settings.as_ref(),
-                from: from.as_deref(),
-                set,
-                overwrite: *overwrite,
-                dry_run: envelope.dry_run,
-            })?,
-        ))),
-        Request::Project(ProjectCommand::PresetsDelete { name }) => {
-            project_answer(vidcut_commands::ProjectAnswer::PresetsDelete(
-                export::delete_preset(name, envelope.dry_run)?,
-            ))
-        }
-        Request::Project(ProjectCommand::PresetsExport {
-            name,
-            path,
-            overwrite,
-        }) => project_answer(vidcut_commands::ProjectAnswer::PresetsExport(Box::new(
-            export::export_preset(name, path, *overwrite, envelope.dry_run)?,
-        ))),
-        Request::Project(ProjectCommand::PresetsImport {
-            path,
-            name,
-            overwrite,
-        }) => project_answer(vidcut_commands::ProjectAnswer::PresetsImport(Box::new(
-            export::import_preset(path, name.as_deref(), *overwrite, envelope.dry_run)?,
-        ))),
-        Request::Picture(PictureCommand::LooksList { kind }) => picture_answer(
-            vidcut_commands::PictureAnswer::LooksList(Box::new(list_looks(*kind))),
-        ),
-        Request::Project(ProjectCommand::LutsList {}) => {
-            let folders = crate::preferences::load()?.luts.folders;
-            project_answer(vidcut_commands::ProjectAnswer::LutsList(
-                vidcut_media::files::read_luts(&vidcut_storage::settings::luts_dir(), &folders),
-            ))
-        }
-        Request::Picture(PictureCommand::PluginsList { format, all }) => {
-            crate::cache_store::ready();
-            let prefs = crate::preferences::load()?;
-            let cat = vidcut_play::plugins::catalog();
-            picture_answer(vidcut_commands::PictureAnswer::PluginsList(Box::new(
-                describe_plugins(&cat, &prefs.audio_plugins, *format, *all),
-            )))
-        }
-        Request::Picture(PictureCommand::PluginsParams { plugin, format }) => {
-            crate::cache_store::ready();
-            let prefs = crate::preferences::load()?;
-            let cat = vidcut_play::plugins::catalog();
-            let Some(info) = cat.find_by_query(plugin, *format) else {
-                return Err(Error::not_found(format!("no audio plugin {plugin}")));
-            };
-            let category = info
-                .effective_category(&prefs.audio_plugins.categories)
-                .to_string();
-            let status = cat.status(&info.id, &prefs.audio_plugins.disabled);
-            picture_answer(vidcut_commands::PictureAnswer::PluginsParams(Box::new(
-                vidcut_commands::PluginsParamsAnswer {
-                    id: info.id.clone(),
-                    name: info.name.clone(),
-                    vendor: info.vendor.clone(),
-                    format: info.format,
-                    category,
-                    status,
-                    path: info.path.clone(),
-                    has_editor: info.has_editor,
-                    params: info.parameters.clone(),
-                },
-            )))
-        }
-        Request::Picture(PictureCommand::PluginsRescan { clear_failed }) => {
-            crate::cache_store::ready();
-            let prefs = crate::preferences::load()?;
-            let cfg = crate::preferences::audio_plugin_scan_config(&prefs);
-            let cat = vidcut_play::plugins::refresh_catalog(&cfg, *clear_failed);
-            picture_answer(vidcut_commands::PictureAnswer::PluginsRescan(Box::new(
-                describe_plugins(&cat, &prefs.audio_plugins, None, true),
-            )))
-        }
-        Request::Picture(PictureCommand::LooksSave {
-            name,
-            subtitles,
-            titles,
-            overwrite,
-        }) => {
-            let styled = match (subtitles, titles) {
-                (Some(s), None) => looks::Styled::Subtitles(s.clone()),
-                (None, Some(t)) => looks::Styled::Titles((**t).clone()),
-                _ => {
-                    return Err(Error::usage(
-                        "looks.save needs exactly one of `subtitles` and `titles`",
-                    ));
-                }
-            };
-            let (look, path) = crate::looks::save(
-                &vidcut_storage::settings::looks::dir(),
-                name,
-                &styled,
-                *overwrite,
-                envelope.dry_run,
-            )?;
-            picture_answer(vidcut_commands::PictureAnswer::LooksSave(Box::new(
-                vidcut_commands::LooksSaveAnswer {
-                    look: listed_look(&look),
-                    path,
-                },
-            )))
-        }
-        Request::Picture(PictureCommand::LooksDelete { kind, name }) => {
-            let path = crate::looks::delete(
-                &vidcut_storage::settings::looks::dir(),
-                *kind,
-                name,
-                envelope.dry_run,
-            )?;
-            picture_answer(vidcut_commands::PictureAnswer::LooksDelete(
-                vidcut_commands::LooksDeleteAnswer {
-                    deleted: name.trim().to_string(),
-                    kind: *kind,
-                    path,
-                },
-            ))
-        }
-        Request::Sound(SoundCommand::DynamicsPresetsList {}) => {
-            let dir = vidcut_storage::settings::dynamics::presets_dir();
-            Response {
-                result: Answer::Sound(SoundAnswer::DynamicsPresetsList(
-                    DynamicsPresetsListAnswer {
-                        presets: vidcut_storage::settings::dynamics::list_all_presets(&dir),
-                        path: dir,
-                    },
-                )),
-                ..Response::default()
-            }
-        }
-        Request::Sound(SoundCommand::DynamicsPresetsSave {
-            name,
-            track,
-            dynamics,
-            overwrite,
-        }) => {
-            let dir = vidcut_storage::settings::dynamics::presets_dir();
-            let (preset, path) = match (track.as_ref(), dynamics.as_deref()) {
-                (Some(target), None) => {
-                    let (_, editor) = read()?;
-                    let d = vidcut_edit::editor::track_dynamics(
-                        editor.project(),
-                        &editor.project().open_sheet(),
-                        target,
-                    )?;
-                    vidcut_storage::settings::dynamics::save_user_preset(
-                        &dir,
-                        name,
-                        &d,
-                        *overwrite,
-                        envelope.dry_run,
-                    )?
-                }
-                (None, Some(set)) => {
-                    let users = vidcut_storage::settings::dynamics::list_user_presets(&dir);
-                    let d = vidcut_settings::dynamics::patched_named(set, &users)?;
-                    vidcut_storage::settings::dynamics::save_user_preset(
-                        &dir,
-                        name,
-                        &d,
-                        *overwrite,
-                        envelope.dry_run,
-                    )?
-                }
-                (Some(_), Some(_)) => {
-                    return Err(Error::usage(
-                        "dynamics.presets.save takes `track` or `dynamics`, not both",
-                    ));
-                }
-                (None, None) => {
-                    return Err(Error::usage(
-                        "dynamics.presets.save needs `track` or `dynamics`",
-                    ));
-                }
-            };
-            Response {
-                result: Answer::Sound(SoundAnswer::DynamicsPresetsSave(
-                    DynamicsPresetSavedAnswer { preset, path },
-                )),
-                dry_run: envelope.dry_run,
-                ..Response::default()
-            }
-        }
-        Request::Sound(SoundCommand::DynamicsPresetsDelete { name }) => {
-            let dir = vidcut_storage::settings::dynamics::presets_dir();
-            let path = vidcut_storage::settings::dynamics::delete_user_preset(
-                &dir,
-                name,
-                envelope.dry_run,
-            )?;
-            Response {
-                result: Answer::Sound(SoundAnswer::DynamicsPresetsDelete(
-                    DynamicsPresetDeletedAnswer {
-                        deleted: name.trim().to_string(),
-                        path,
-                    },
-                )),
-                ..Response::default()
-            }
-        }
-        Request::Media(MediaCommand::VoicesList {}) => {
-            let path = vidcut_storage::app_db::path();
-            let lib = vidcut_storage::app_db::AppDb::load_voices()?;
-            let voices = lib
-                .voices
-                .iter()
-                .map(vidcut_commands::KnownVoiceInfo::of)
-                .collect();
-            Response {
-                result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::VoicesList(
-                    vidcut_commands::VoicesListAnswer { path, voices },
-                )),
-                ..Response::default()
-            }
-        }
-        Request::Media(MediaCommand::VoicesRename { voice, name, color }) => {
-            let color_patch = match color.as_deref().map(str::trim) {
-                None => None,
-                Some("") => Some(None),
-                Some(c) => Some(Some(
-                    lookup::subtitles::checked_color(Some(c), "voice's")?.unwrap_or_default(),
-                )),
-            };
-            let path = vidcut_storage::app_db::path();
-            let updated = vidcut_storage::app_db::AppDb::change_voices(envelope.dry_run, |lib| {
-                lib.rename(voice, name.as_deref(), color_patch)
-            })?;
-            Response {
-                result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::VoicesRename(
-                    vidcut_commands::VoicesRenameAnswer {
-                        voice: vidcut_commands::KnownVoiceInfo::of(&updated),
-                        path,
-                    },
-                )),
-                ..Response::default()
-            }
-        }
-        Request::Media(MediaCommand::VoicesRemove { voice }) => {
-            let path = vidcut_storage::app_db::path();
-            let removed = vidcut_storage::app_db::AppDb::change_voices(envelope.dry_run, |lib| {
-                lib.remove(voice)
-            })?;
-            Response {
-                result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::VoicesRemove(
-                    vidcut_commands::VoicesRemoveAnswer {
-                        removed: vidcut_commands::KnownVoiceInfo::of(&removed),
-                        path,
-                    },
-                )),
-                ..Response::default()
-            }
-        }
-        Request::Project(ProjectCommand::RegistersList { scope }) => {
-            let store = match scope {
-                Some(RegisterScope::Global) => None,
-                Some(RegisterScope::Project) => Some(open()?),
-                None => project.map(|_| open()).transpose()?,
-            };
-            project_answer(vidcut_commands::ProjectAnswer::RegistersList(
-                crate::registers::list(store.as_ref(), *scope, None)?,
-            ))
-        }
-        Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
-            slot,
-            scope,
-            clip,
-            name,
-            attributes,
-            keyframes,
-            ripple,
-        })) => {
-            let (store, editor) = read()?;
-            let Some(clip_ref) = clip.as_ref() else {
-                return Err(Error::usage("headless registers.save requires `clip`"));
-            };
-            let clip_id = vidcut_edit::editor::resolve_clip(
-                editor.project(),
-                &editor.project().open_sheet(),
-                clip_ref,
-                None,
-            )?;
-            let (reply, _) = crate::registers::save(
-                Some(&store),
-                editor.project(),
-                &editor.project().open_sheet(),
-                None,
-                *slot,
-                *scope,
-                clip_id,
-                name.clone(),
-                attributes.clone(),
-                keyframes.unwrap_or_default(),
-                ripple.unwrap_or(false),
-                envelope.dry_run,
-            )?;
-            let mut r = project_answer(vidcut_commands::ProjectAnswer::RegistersSave(reply));
-            r.dry_run = envelope.dry_run;
-            r
-        }
-        Request::Project(ProjectCommand::RegistersPaste(vidcut_commands::RegistersPaste {
-            slot,
-            scope,
-            clips,
-            attributes,
-            keyframes,
-            ripple,
-        })) => {
-            let store = open()?;
-            let env = AvEnv::for_project(store.path());
-            let (next, meta) = crate::registers::paste_envelope(
-                Some(&store),
-                None,
-                (envelope.if_rev, envelope.dry_run, envelope.client),
-                *slot,
-                *scope,
-                clips.clone(),
-                attributes.as_deref(),
-                *keyframes,
-                *ripple,
-            )?;
-            let settings = env.settings_for(&next.request);
-            let mut resp = crate::project_file::transact(&store, |editor| {
-                crate::env::apply_sync(editor, next, &settings, &env, None)
-            })?;
-            resp.result = vidcut_commands::Answer::Project(
-                vidcut_commands::ProjectAnswer::RegistersPaste(meta),
-            );
-            resp
-        }
-        Request::Project(ProjectCommand::RegistersClear { slot, scope }) => {
-            let store = match scope {
-                RegisterScope::Project => Some(open()?),
-                RegisterScope::Global => None,
-            };
-            let (reply, _) =
-                crate::registers::clear(store.as_ref(), None, *slot, *scope, envelope.dry_run)?;
-            let mut r = project_answer(vidcut_commands::ProjectAnswer::RegistersClear(reply));
-            r.dry_run = envelope.dry_run;
-            r
-        }
-        Request::Project(ProjectCommand::EncodersList { refresh }) => {
-            let detected = export::detected(*refresh);
-            let ans = export::encoders_list_answer(
-                &detected,
-                &vidcut_play::export::encode::in_use(&detected),
-                crate::preferences::gpu_acceleration(),
-            );
-            project_answer(vidcut_commands::ProjectAnswer::EncodersList(Box::new(ans)))
-        }
-        Request::Project(ProjectCommand::DecodersList {}) => {
-            let decoders = vidcut_media::hw::decoders(&crate::cache_store::DECODER_TESTS)
-                .into_iter()
-                .map(|d| vidcut_commands::DecoderStatusInfo {
-                    decoder: d.decoder,
-                    kind: d.kind.to_string(),
-                    codec: d.codec.to_string(),
-                    ok: d.ok,
-                    error: d.error,
-                })
-                .collect();
-            project_answer(vidcut_commands::ProjectAnswer::DecodersList(
-                vidcut_commands::DecodersListAnswer { decoders },
-            ))
-        }
-        Request::Project(ProjectCommand::ModelsList {}) => {
-            project_answer(vidcut_commands::ProjectAnswer::ModelsList(models_list()))
-        }
-        Request::Project(ProjectCommand::ModelsCheck { model, download }) => project_answer(
-            vidcut_commands::ProjectAnswer::ModelsCheck(Box::new(models_check(model, *download)?)),
-        ),
-        Request::Project(ProjectCommand::PreferencesGet {}) => project_answer(
-            vidcut_commands::ProjectAnswer::PreferencesGet(Box::new(crate::preferences::get()?)),
-        ),
-        Request::Project(ProjectCommand::CacheList {}) => project_answer(
-            vidcut_commands::ProjectAnswer::CacheList(crate::render_caches::list()?),
-        ),
-        Request::Project(ProjectCommand::CacheClear { projects }) => {
-            project_answer(vidcut_commands::ProjectAnswer::CacheClear(
-                crate::render_caches::clear(&projects.to_vec(), envelope.dry_run, |_| None)?,
-            ))
-        }
-        Request::Project(ProjectCommand::KeysList { key }) => project_answer(
-            vidcut_commands::ProjectAnswer::KeysList(crate::preferences::keys_list(*key)?),
-        ),
-        Request::Project(ProjectCommand::KeysSet { action, keys }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysSet(Box::new(
-                crate::preferences::keys_set(*action, keys, envelope.dry_run)?,
-            )))
-        }
-        Request::Project(ProjectCommand::KeysReset { action }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysReset(Box::new(
-                crate::preferences::keys_reset(*action, envelope.dry_run)?,
-            )))
-        }
-        Request::Project(ProjectCommand::KeysSets {}) => project_answer(
-            vidcut_commands::ProjectAnswer::KeysSets(crate::preferences::keys_sets()?),
-        ),
-        Request::Project(ProjectCommand::KeysUse { set }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysUse(Box::new(
-                crate::preferences::keys_use(set, envelope.dry_run)?,
-            )))
-        }
-        Request::Project(ProjectCommand::KeysSave {
-            name,
-            overwrite,
-            keys,
-            from,
-        }) => project_answer(vidcut_commands::ProjectAnswer::KeysSave(
-            crate::preferences::keys_save(
-                name,
-                *overwrite,
-                keys.as_ref(),
-                from.as_deref(),
-                envelope.dry_run,
-            )?,
-        )),
-        Request::Project(ProjectCommand::KeysDelete { name }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysDelete(
-                crate::preferences::keys_delete(name, envelope.dry_run)?,
-            ))
-        }
-        Request::Project(ProjectCommand::KeysExport { set, path }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysExport(
-                crate::preferences::keys_export(set, path, envelope.dry_run)?,
-            ))
-        }
-        Request::Project(ProjectCommand::KeysImport {
-            path,
-            name,
-            overwrite,
-        }) => project_answer(vidcut_commands::ProjectAnswer::KeysImport(Box::new(
-            crate::preferences::keys_import(path, name.as_deref(), *overwrite, envelope.dry_run)?,
-        ))),
-        Request::Timeline(TimelineCommand::IndexLayoutsList {}) => Response {
-            result: vidcut_commands::Answer::Timeline(
-                vidcut_commands::TimelineAnswer::IndexLayoutsList(Box::new(
-                    crate::preferences::index_layouts_list()?,
-                )),
-            ),
-            ..Response::default()
-        },
-        Request::Timeline(TimelineCommand::IndexLayoutsSave {
-            name,
-            columns,
-            widths,
-            overwrite,
-        }) => Response {
-            result: vidcut_commands::Answer::Timeline(
-                vidcut_commands::TimelineAnswer::IndexLayoutsSave(Box::new(
-                    crate::preferences::index_layouts_save(
-                        name,
-                        columns,
-                        widths,
-                        *overwrite,
-                        envelope.dry_run,
-                    )?,
-                )),
-            ),
-            ..Response::default()
-        },
-        Request::Timeline(TimelineCommand::IndexLayoutsUse { name }) => Response {
-            result: vidcut_commands::Answer::Timeline(
-                vidcut_commands::TimelineAnswer::IndexLayoutsUse(Box::new(
-                    crate::preferences::index_layouts_use(name.as_deref(), envelope.dry_run)?,
-                )),
-            ),
-            ..Response::default()
-        },
-        Request::Timeline(TimelineCommand::IndexLayoutsDelete { name }) => Response {
-            result: vidcut_commands::Answer::Timeline(
-                vidcut_commands::TimelineAnswer::IndexLayoutsDelete(
-                    crate::preferences::index_layouts_delete(name, envelope.dry_run)?,
-                ),
-            ),
-            ..Response::default()
-        },
-        Request::Project(ProjectCommand::ServicesSetKey { service, key }) => {
-            project_answer(vidcut_commands::ProjectAnswer::ServicesSetKey(
-                crate::services::set_key(*service, key.as_deref(), envelope.dry_run)?,
-            ))
-        }
-        Request::Project(ProjectCommand::ServicesRemoveKey { service }) => {
-            project_answer(vidcut_commands::ProjectAnswer::ServicesRemoveKey(
-                crate::services::remove_key(*service, envelope.dry_run)?,
-            ))
-        }
-        Request::Project(ProjectCommand::PreferencesSet(patch)) => {
-            project_answer(vidcut_commands::ProjectAnswer::PreferencesSet(Box::new(
-                crate::preferences::set(patch, envelope.dry_run)?,
-            )))
-        }
-        Request::Project(ProjectCommand::PreferencesReset {}) => {
-            project_answer(vidcut_commands::ProjectAnswer::PreferencesReset(Box::new(
-                crate::preferences::reset(envelope.dry_run)?,
-            )))
-        }
-        Request::Picture(PictureCommand::EffectsFavorites {
-            add,
-            remove,
-            toggle,
-        }) => picture_answer(vidcut_commands::PictureAnswer::EffectsFavorites(
-            vidcut_commands::EffectsFavoritesAnswer {
-                favorites: crate::preferences::set_favorite_effects(
-                    add.as_deref(),
-                    remove.as_deref(),
-                    toggle.as_deref(),
-                    envelope.dry_run,
-                )?,
-            },
-        )),
-        Request::Window(WindowCommand::ViewerGuides(patch)) => {
-            let a = crate::preferences::set_guides(patch, envelope.dry_run)?;
-            Response {
-                result: Answer::Window(vidcut_commands::WindowAnswer::ViewerGuides(a)),
-                ..Response::default()
-            }
-        }
-        Request::Window(WindowCommand::ViewerScopes(patch)) => {
-            let a = crate::preferences::set_scopes(patch, envelope.dry_run)?;
-            Response {
-                result: Answer::Window(vidcut_commands::WindowAnswer::ViewerScopes(a)),
-                ..Response::default()
-            }
-        }
-        Request::Export(ExportCommand::RenderStart {
-            jobs,
-            again,
-            replace,
-        }) => {
-            let opened = read()?;
-            let jobs = jobs.as_ref().map(|j| j.to_vec());
-            render_queue(opened, jobs.as_deref(), *again, *replace, dry_run, hooks)?
-        }
-        Request::Export(ExportCommand::ExportStart(params)) if params.background => {
-            return Err(Error::no_instance(
-                "background exports run in a vidcut GUI (they would stop with this \
-                 process); start one with `vidcut -p FILE`, or export without background",
-            ));
-        }
-        Request::Export(ExportCommand::ExportStart(params)) => {
-            let (store, editor) = read()?;
-            let proxies = AvEnv::for_project(store.path()).proxy_dir();
-            let exports = std::iter::once((editor.project(), params));
-            let first = match dry_run {
-                true => None,
-                false => masks_first(
-                    editor.project(),
-                    &editor.project().open_sheet(),
-                    &proxies,
-                    exports,
-                ),
-            };
-            let tracked = first.is_some();
-            let note = tracked_first(&store, first, hooks)?;
-            let editor = match tracked {
-                true => crate::project_file::load_project_editor(&store)?,
-                false => editor,
-            };
-            let project = editor.project().clone();
-            let sheet_id = project.open_sheet();
-            let path = store.path().to_path_buf();
-            drop(editor);
-            drop(store);
-            let mut r = render(&project, &sheet_id, &path, &envelope, hooks)?;
-            noted(&mut r, note);
-            r
-        }
-        Request::Export(
-            ExportCommand::ExportPlan(_) | ExportCommand::RenderList { all_projects: true },
-        )
-        | Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
-        | Request::Media(MediaCommand::StoryboardRender(_)) => {
-            let (store, editor) = read()?;
-            let project = editor.project().clone();
-            let sheet_id = project.open_sheet();
-            let path = store.path().to_path_buf();
-            drop(editor);
-            drop(store);
-            render(&project, &sheet_id, &path, &envelope, hooks)?
-        }
-        Request::Project(ProjectCommand::CacheRender {}) => {
-            let (store, editor) = read()?;
-            let project = editor.project().clone();
-            let path = store.path().to_path_buf();
-            drop(editor);
-            drop(store);
-            project_answer(vidcut_commands::ProjectAnswer::CacheRender(Box::new(
-                crate::live::render_cache(
-                    (&project, &path),
-                    hooks.cancel.clone(),
-                    envelope.dry_run,
-                )?,
-            )))
-        }
-        Request::Export(
-            ExportCommand::RenderAdd(params) | ExportCommand::RenderUpdate { export: params, .. },
-        ) => {
-            let (store, editor) = read()?;
-            let env = AvEnv::for_project(store.path());
-            let job = crate::queue::updated(&envelope.request);
-            let files = crate::queue::existing(editor.project(), job, params, &env.proxy_dir())?;
-            if envelope.dry_run {
-                let result = match &envelope.request {
-                    Request::Export(ExportCommand::RenderUpdate { .. }) => {
-                        Answer::Export(ExportAnswer::RenderUpdate(RenderUpdateAnswer::Existing {
-                            existing: files,
-                        }))
-                    }
-                    _ => Answer::Export(ExportAnswer::RenderAdd(RenderAddAnswer::Existing {
-                        existing: files,
-                    })),
-                };
-                Response {
-                    result,
-                    ..Response::default()
-                }
-            } else {
-                crate::queue::refuse_existing(&files)?;
-                let settings = env.settings_for(&envelope.request);
-                crate::project_file::transact(&store, |editor| {
-                    crate::env::apply_sync(editor, envelope, &settings, &env, None)
-                })?
-            }
-        }
-        Request::Project(ProjectCommand::Probe { .. }) => {
-            let mut editor = vidcut_edit::Editor::new(
-                vidcut_project::Project::new(Default::default()),
-                Default::default(),
-            );
-            let env = AvEnv::new();
-            let settings = env.settings_for(&envelope.request);
-            crate::env::apply_sync(&mut editor, envelope, &settings, &env, None)?
-        }
-        _ => {
-            let store = open()?;
-            let env = AvEnv::for_project(store.path());
-            let unpacked = if !envelope.dry_run && crate::env::has_otioz_import(&envelope.request) {
-                let copy = crate::project_file::load_project_editor(&store)?;
-                let mut check = envelope.clone();
-                check.request.check_and_normalize()?;
-                check.check_rev(copy.project().rev)?;
-                Some(crate::env::unpack_otioz_tracked(&env, &check.request)?)
-            } else {
-                None
-            };
-            let resp = run_calc(&store, envelope, &env, hooks)?;
-            if let Some(u) = unpacked
-                && !resp.dry_run
-            {
-                u.commit();
-            }
-            resp
-        }
+    let check_envelope = envelope.clone();
+    let mut ctx = HeadlessCtx {
+        project,
+        envelope: &check_envelope,
+        rev: std::cell::Cell::new(0),
+        hooks,
     };
-    response.rev = response.rev.max(rev.get());
+    let mut response = match &envelope.request {
+        Request::Project(_) => crate::live::areas::project::headless(&mut ctx, envelope)?,
+        Request::Media(_) => crate::live::areas::media::headless(&mut ctx, envelope)?,
+        Request::Timeline(_) => crate::live::areas::timeline::headless(&mut ctx, envelope)?,
+        Request::Edit(_) => crate::live::areas::edit::headless(&mut ctx, envelope)?,
+        Request::Picture(_) => crate::live::areas::picture::headless(&mut ctx, envelope)?,
+        Request::Color(_) => crate::live::areas::color::headless(&mut ctx, envelope)?,
+        Request::Sound(_) => crate::live::areas::sound::headless(&mut ctx, envelope)?,
+        Request::Subtitles(_) => crate::live::areas::subtitles::headless(&mut ctx, envelope)?,
+        Request::Window(_) => crate::live::areas::window::headless(&mut ctx, envelope)?,
+        Request::Export(_) => crate::live::areas::export::headless(&mut ctx, envelope)?,
+    };
+    response.rev = response.rev.max(ctx.rev.get());
     response.via = "headless".into();
     response.dry_run |= dry_run;
     Ok(response)
 }
 
-fn render_queue(
+pub(crate) fn render_queue(
     (store, mut editor): (Store, Editor),
     jobs: Option<&[RenderJobId]>,
     again: Option<bool>,
@@ -1004,11 +315,11 @@ fn render_queue(
             &mut |_| Ok(()),
         );
         let status = crate::queue::status(&result, clock.elapsed().as_secs_f64());
-        let ended = Envelope::new(Request::Export(ExportCommand::RenderEnded {
-            job: picked.job,
-            status: status.clone(),
+        let ended = Envelope::new(crate::live::areas::export::render_ended_request(
+            picked.job,
+            status.clone(),
             rendered_clips,
-        }));
+        ));
         match save_render_ended(&path, ended, &env) {
             Ok(next) => rev = next,
             Err(e) if failed.is_none() => {
@@ -1096,10 +407,10 @@ pub(crate) fn masks_first<'a>(
     }
     let download = download?;
     let (frames, _) = vidcut_edit::editor::mask_retrack_looks(p, sheet_id, download);
-    (frames > 0).then_some(Request::Color(ColorCommand::GradeMaskRetrack { download }))
+    (frames > 0).then(|| crate::live::areas::color::mask_retrack_request(download))
 }
 
-fn tracked_first(
+pub(crate) fn tracked_first(
     store: &Store,
     first: Option<Request>,
     hooks: &mut Hooks<'_>,
@@ -1183,18 +494,7 @@ fn run_calc(
     env: &AvEnv,
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
-    if matches!(
-        &envelope.request,
-        Request::Project(
-            ProjectCommand::HistoryUndo(_)
-                | ProjectCommand::HistoryRedo(_)
-                | ProjectCommand::HistoryGo { .. }
-                | ProjectCommand::HistoryMark { .. }
-                | ProjectCommand::HistoryUnmark { .. }
-                | ProjectCommand::HistoryRestore { .. }
-                | ProjectCommand::HistoryGet { .. }
-        ) | Request::Export(ExportCommand::RenderEnded { .. })
-    ) {
+    if envelope.request.applies_directly() {
         let settings = env.settings_for(&envelope.request);
         return crate::project_file::transact(store, |editor| {
             crate::env::apply_sync(editor, envelope, &settings, env, None)
@@ -1333,200 +633,35 @@ pub(crate) fn render(
         return Err(Error::new(ErrorCode::Cancelled, "cancelled"));
     }
     let mut r = match &envelope.request {
-        Request::Export(ExportCommand::ExportPlan(params))
-            if export::timeline_format(&params.output).is_some() =>
-        {
-            let name = export::timeline_name(project, path);
-            let planned = export::timeline(project, sheet_id, &name, params, None, None)?;
-            Response {
-                result: Answer::Export(ExportAnswer::Plan(Box::new(ExportPlanAnswer::Timeline(
-                    ExportTimelinePlan {
-                        preset: None,
-                        format: planned.format,
-                        outputs: vec![planned.output],
-                        notes: planned.notes,
-                    },
-                )))),
-                ..Response::default()
-            }
+        Request::Project(_) => {
+            crate::live::areas::project::headless_render(project, path, envelope, sheet_id, hooks)?
         }
-        Request::Export(ExportCommand::ExportStart(params))
-            if export::timeline_format(&params.output).is_some() =>
-        {
-            export_media(
-                project,
-                sheet_id,
-                path,
-                params,
-                hooks,
-                &mut Vec::new(),
-                &mut |_| Ok(()),
-            )?
+        Request::Media(_) => {
+            crate::live::areas::media::headless_render(project, path, envelope, sheet_id, hooks)?
         }
-        Request::Export(ExportCommand::ExportPlan(params)) => {
-            let mut prepared = export::prepare(
-                project,
-                sheet_id,
-                params,
-                None,
-                &AvEnv::for_project(path).proxy_dir(),
-            )?;
-            let gpu = crate::preferences::gpu_acceleration();
-            export::as_preferred(&mut prepared, gpu);
-            let available = match gpu && prepared.settings.video.is_some() {
-                true => export::availability(false),
-                false => Default::default(),
-            };
-            export::choose_colors(&mut prepared, project, sheet_id, &available, None)?;
-            let subtitles = export::subtitles_beside(project, sheet_id, &prepared, params)?;
-            let mut plan = export::describe(&prepared, project, sheet_id, &available);
-            plan.auto = export::auto_picks(&prepared, project, &available, gpu);
-            if !subtitles.is_empty() {
-                plan.subtitles = export::subtitle_files(&subtitles);
-            }
-            plan.notes.extend(export::subtitle_notes(&subtitles));
-            if let Err(e) = export::refuse_written_twice(params) {
-                plan.notes.push(ExportNote {
-                    code: "written_twice".to_string(),
-                    message: e.message,
-                    set: Vec::new(),
-                });
-            }
-            Response {
-                result: Answer::Export(ExportAnswer::Plan(Box::new(ExportPlanAnswer::Media(
-                    Box::new(plan),
-                )))),
-                ..Response::default()
-            }
+        Request::Timeline(_) => {
+            crate::live::areas::timeline::headless_render(project, path, envelope, sheet_id, hooks)?
         }
-        Request::Export(ExportCommand::ExportStart(params)) => export_media(
-            project,
-            sheet_id,
-            path,
-            params,
-            hooks,
-            &mut Vec::new(),
-            &mut |_| Ok(()),
+        Request::Edit(_) => {
+            crate::live::areas::edit::headless_render(project, path, envelope, sheet_id, hooks)?
+        }
+        Request::Picture(_) => {
+            crate::live::areas::picture::headless_render(project, path, envelope, sheet_id, hooks)?
+        }
+        Request::Color(_) => {
+            crate::live::areas::color::headless_render(project, path, envelope, sheet_id, hooks)?
+        }
+        Request::Sound(_) => {
+            crate::live::areas::sound::headless_render(project, path, envelope, sheet_id, hooks)?
+        }
+        Request::Subtitles(_) => crate::live::areas::subtitles::headless_render(
+            project, path, envelope, sheet_id, hooks,
         )?,
-        Request::Export(ExportCommand::RenderList { all_projects: true }) => Response {
-            result: Answer::Export(ExportAnswer::RenderList(crate::queue::list_all(
-                project, path,
-            ))),
-            ..Response::default()
-        },
-        Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
-            at,
-            out,
-            media,
-            generator,
-            settings,
-            width,
-            viewer: true,
-        })) => {
-            if media.is_some() {
-                return Err(Error::invalid(
-                    "the viewer draws the timeline: leave out media",
-                ));
-            }
-            if vidcut_edit::ops::generators::source_of(*generator, settings)?.is_some() {
-                return Err(Error::invalid(
-                    "the viewer draws the timeline: leave out generator",
-                ));
-            }
-            let p = masks_made(project, sheet_id, path)?;
-            let a = crate::live::draw::render(&p, sheet_id, at, out, *width, None)?;
-            Response {
-                result: Answer::Window(vidcut_commands::WindowAnswer::FrameRender(Box::new(a))),
-                ..Response::default()
-            }
+        Request::Window(_) => {
+            crate::live::areas::window::headless_render(project, path, envelope, sheet_id, hooks)?
         }
-        Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
-            at,
-            out,
-            media,
-            generator,
-            settings,
-            width,
-            viewer: false,
-        })) => {
-            let generator = vidcut_edit::ops::generators::source_of(*generator, settings)?;
-            let p = masks_made(project, sheet_id, path)?;
-            let a = export::frame(
-                &p,
-                sheet_id,
-                at,
-                out,
-                *media,
-                generator.as_ref(),
-                *width,
-                None,
-            )?;
-            Response {
-                result: Answer::Window(vidcut_commands::WindowAnswer::FrameRender(Box::new(a))),
-                ..Response::default()
-            }
-        }
-        Request::Window(WindowCommand::FrameScope(vidcut_commands::FrameScope {
-            at,
-            out,
-            scope,
-            width,
-            height,
-        })) => {
-            let a = crate::live::draw::scope(
-                &masks_made(project, sheet_id, path)?,
-                sheet_id,
-                at,
-                out,
-                *scope,
-                (*width, *height),
-            )?;
-            Response {
-                result: Answer::Window(vidcut_commands::WindowAnswer::FrameScope(Box::new(a))),
-                ..Response::default()
-            }
-        }
-        Request::Media(MediaCommand::StoryboardRender(vidcut_commands::StoryboardRender {
-            out,
-            columns,
-            width,
-            every,
-            range,
-        })) => {
-            let (rendered, track_names) = crate::storyboard::render(
-                project,
-                sheet_id,
-                out,
-                *columns,
-                *width,
-                every.as_ref(),
-                range.as_ref(),
-                None,
-            )?;
-            Response {
-                result: vidcut_commands::Answer::Media(
-                    vidcut_commands::MediaAnswer::StoryboardRender(rendered),
-                ),
-                track_names,
-                ..Response::default()
-            }
-        }
-        _ => {
-            if envelope.request.is_mutation() {
-                return Err(Error::internal(format!(
-                    "{} changes the project; it cannot run on the render copy",
-                    envelope.request.method()
-                )));
-            }
-            let env = AvEnv::for_project(path);
-            let settings = env.settings_for(&envelope.request);
-            crate::env::apply_sync(
-                &mut Editor::new(project.clone(), Default::default()),
-                envelope.clone(),
-                &settings,
-                &env,
-                None,
-            )?
+        Request::Export(_) => {
+            crate::live::areas::export::headless_render(project, path, envelope, sheet_id, hooks)?
         }
     };
     r.rev = project.rev;
@@ -1820,7 +955,7 @@ fn masks_remade(
     Ok(())
 }
 
-fn masks_made(project: &Project, sheet_id: &SheetId, path: &Path) -> Result<Project> {
+pub(crate) fn masks_made(project: &Project, sheet_id: &SheetId, path: &Path) -> Result<Project> {
     let env = AvEnv::for_project(path);
     let mut p = project.clone();
     vidcut_edit::editor::masks_refreshed(&mut p, sheet_id);
@@ -1829,18 +964,7 @@ fn masks_made(project: &Project, sheet_id: &SheetId, path: &Path) -> Result<Proj
 }
 
 fn watches_cancel(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::Window(WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_))
-            | Request::Media(
-                MediaCommand::StoryboardRender(_)
-                    | MediaCommand::AnalyzeSilence(_)
-                    | MediaCommand::AnalyzeScenes(_)
-                    | MediaCommand::AnalyzeBlack(_)
-                    | MediaCommand::AnalyzeLoudness { .. }
-                    | MediaCommand::AnalyzeDucking { .. }
-            )
-    )
+    request.watches_cancel()
 }
 
 pub(crate) fn create_from_otio(
@@ -1853,13 +977,8 @@ pub(crate) fn create_from_otio(
         return Err(Error::invalid(format!("{} already exists", path.display())));
     }
     let env = AvEnv::for_project(path);
-    let (project, warnings) = crate::env::project_from_otio_sync(
-        from,
-        format,
-        !dry_run,
-        &env,
-        &env.settings_for(&Request::Project(ProjectCommand::Doctor {})),
-    )?;
+    let (project, warnings) =
+        crate::env::project_from_otio_sync(from, format, !dry_run, &env, &env.default_settings())?;
     let path = if dry_run {
         path.to_path_buf()
     } else {
@@ -1876,21 +995,21 @@ pub(crate) fn size(width: Option<u32>, height: Option<u32>) -> Result<Option<(u3
     }
 }
 
-fn project_answer(result: vidcut_commands::ProjectAnswer) -> Response {
+pub(crate) fn project_answer(result: vidcut_commands::ProjectAnswer) -> Response {
     Response {
         result: vidcut_commands::Answer::Project(result),
         ..Response::default()
     }
 }
 
-fn picture_answer(result: vidcut_commands::PictureAnswer) -> Response {
+pub(crate) fn picture_answer(result: vidcut_commands::PictureAnswer) -> Response {
     Response {
         result: vidcut_commands::Answer::Picture(result),
         ..Response::default()
     }
 }
 
-fn describe_plugins(
+pub(crate) fn describe_plugins(
     cat: &vidcut_project::plugins::PluginCatalog,
     prefs: &vidcut_settings::preferences::AudioPluginPrefs,
     format: Option<vidcut_project::model::PluginFormat>,

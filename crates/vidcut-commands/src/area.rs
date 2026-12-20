@@ -10,13 +10,17 @@ mod timeline;
 mod window;
 
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use vidcut_project::model::ClipId;
+use vidcut_project::model::{ClipId, MediaId, RenderJobId};
+use vidcut_project::time::TimeContext;
+
+use crate::OneOrMany;
+use crate::types::RegisterScope;
 
 pub use color::ColorCommand;
 pub use edit::EditCommand;
@@ -28,6 +32,15 @@ pub use sound::SoundCommand;
 pub use subtitles::SubtitlesCommand;
 pub use timeline::TimelineCommand;
 pub use window::WindowCommand;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoProxyScope {
+    None,
+    AddedMedia,
+    AllMedia,
+}
+
+pub const HEARS_KINDS: [&str; 5] = ["subtitles", "words", "transcript", "word_times", "retime"];
 
 pub(crate) trait Area {
     fn method(&self) -> &'static str;
@@ -44,11 +57,111 @@ pub(crate) trait Area {
         false
     }
 
+    fn is_mask_track(&self) -> bool {
+        false
+    }
+
+    fn uses_dynamics_presets(&self) -> bool {
+        false
+    }
+
+    fn uses_audio_plugins(&self) -> bool {
+        false
+    }
+
+    fn has_otioz_import(&self) -> bool {
+        false
+    }
+
+    fn otioz_imports<'a>(&'a self, _out: &mut Vec<(&'a Path, Option<&'a Path>)>) {}
+
+    fn applies_directly(&self) -> bool {
+        false
+    }
+
+    fn reads_history(&self) -> bool {
+        false
+    }
+
+    fn opens_timeline(&self) -> bool {
+        false
+    }
+
+    fn opens_project(&self) -> bool {
+        false
+    }
+
+    fn defers_timeline_refresh(&self) -> bool {
+        false
+    }
+
+    fn need_job_meta(&self) -> (&'static str, &'static str) {
+        ("Analyze", "measure")
+    }
+
+    fn proxy_generate_media(&self) -> Option<Option<&OneOrMany<MediaId>>> {
+        None
+    }
+
+    fn export_output(&self) -> Option<&Path> {
+        None
+    }
+
+    fn cache_clear_projects(&self) -> Option<&OneOrMany<PathBuf>> {
+        None
+    }
+
+    fn registers_route_scope(&self) -> Option<Option<RegisterScope>> {
+        None
+    }
+
+    fn render_update_job(&self) -> Option<RenderJobId> {
+        None
+    }
+
+    fn watches_cancel(&self) -> bool {
+        false
+    }
+
+    fn is_background_work(&self) -> bool {
+        false
+    }
+
+    fn is_quiet_log(&self, _is_gui_origin: bool, _dry_run: bool) -> bool {
+        false
+    }
+
+    fn auto_proxy_scope(&self) -> AutoProxyScope {
+        AutoProxyScope::None
+    }
+
+    fn is_speakers_match(&self) -> bool {
+        false
+    }
+
+    fn bind_playhead(&mut self, _context: &TimeContext) {}
+
     fn paths_mut(&mut self) -> Vec<&mut PathBuf> {
         Vec::new()
     }
 
     fn clip_ids(&self, _out: &mut Vec<ClipId>) {}
+}
+
+pub(crate) fn bind_cue(cue: &mut crate::types::CueRef, context: &TimeContext) {
+    let crate::types::CueRef::At(on) = cue else {
+        return;
+    };
+    if let Some(playhead) = context.playhead
+        && matches!(
+            on.at,
+            vidcut_project::time::TimeSpec::Keyword(vidcut_project::time::Keyword::Playhead)
+                | vidcut_project::time::TimeSpec::Relative(..)
+        )
+        && let Ok(f) = context.resolve_from(&on.at, playhead)
+    {
+        on.at = vidcut_project::time::TimeSpec::Frames(f);
+    }
 }
 
 pub(crate) fn push_clip_ref(clip: &crate::types::ClipRef, out: &mut Vec<ClipId>) {

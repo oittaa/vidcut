@@ -1,0 +1,318 @@
+use std::path::Path;
+use vidcut_base::{Error, Result};
+use vidcut_commands::{Envelope, PictureCommand, Request, Response};
+use vidcut_project::Project;
+use vidcut_project::model::SheetId;
+use vidcut_project::time::{Keyword, TimeSpec};
+use vidcut_settings::looks;
+
+use crate::live::dispatch::CalcStep;
+use crate::live::helpers::no_project;
+use crate::live::{InFlight, Job, Live, Step, TIMELINE};
+use crate::session::{HeadlessCtx, Hooks};
+
+pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
+    match envelope.request {
+        Request::Picture(PictureCommand::EffectsFavorites {
+            add,
+            remove,
+            toggle,
+        }) => {
+            match crate::preferences::set_favorite_effects(
+                add.as_deref(),
+                remove.as_deref(),
+                toggle.as_deref(),
+                envelope.dry_run,
+            ) {
+                Ok(favorites) => {
+                    if !envelope.dry_run {
+                        live.settings.set_favorite_effects(&favorites);
+                    }
+                    Step::Now(Ok(Response {
+                        result: vidcut_commands::Answer::Picture(
+                            vidcut_commands::PictureAnswer::EffectsFavorites(
+                                vidcut_commands::EffectsFavoritesAnswer { favorites },
+                            ),
+                        ),
+                        ..Response::default()
+                    }))
+                }
+                Err(e) => Step::Now(Err(e)),
+            }
+        }
+        r if r.is_projectless() => live.projectless_task(Envelope {
+            request: r,
+            ..envelope
+        }),
+        request @ Request::Picture(PictureCommand::PictureAnalyzeLens { .. })
+            if !envelope.dry_run =>
+        {
+            let sheet_id = &live.sheet();
+            let mut envelope = Envelope {
+                request,
+                ..envelope
+            };
+            let playhead = live.playback.position(TIMELINE);
+            if let Request::Picture(PictureCommand::PictureAnalyzeLens { at, .. }) =
+                &mut envelope.request
+            {
+                match at {
+                    None => *at = Some(TimeSpec::Frames(playhead)),
+                    Some(spec)
+                        if matches!(
+                            spec,
+                            TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
+                        ) =>
+                    {
+                        if let Some(p) = live.project.project()
+                            && let Ok(f) = p
+                                .time_context(sheet_id, Some(playhead))
+                                .resolve_from(spec, playhead)
+                        {
+                            *spec = TimeSpec::Frames(f);
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+            let Some(tag) = live.open_tag() else {
+                return Step::Now(Err(no_project()));
+            };
+            let inflight = InFlight {
+                job: None,
+                origin: job.origin,
+                envelope,
+                now_ms: vidcut_system::time::now_ms(),
+                project: Some(tag),
+                playhead: Some(playhead),
+                known: vidcut_edit::editor::KnownValues::default(),
+                fetched_steps: std::collections::HashSet::new(),
+                encode_id: None,
+                handed: None,
+                heard_only: false,
+            };
+            match live.calc_outcome(inflight) {
+                CalcStep::Done(_, res) => Step::Now(*res),
+                CalcStep::Need(need, next) => Step::Need(need, next),
+            }
+        }
+        request => live.default_step(
+            Envelope {
+                request,
+                ..envelope
+            },
+            job,
+        ),
+    }
+}
+
+pub(in crate::live) fn bind_envelope(live: &Live, cmd: &mut PictureCommand) -> Result<()> {
+    if let PictureCommand::KeyframesPaste { keyframes, fps, .. } = cmd
+        && keyframes.is_none()
+    {
+        let Some((got, got_fps)) = live.workspace.paste_keys() else {
+            return Err(Error::usage("the clipboard has no keyframes"));
+        };
+        *keyframes = got;
+        *fps = got_fps;
+    }
+    Ok(())
+}
+
+pub(in crate::live) fn after_edit_after_diff(live: &mut Live, cmd: &PictureCommand, r: &Response) {
+    if matches!(
+        cmd,
+        PictureCommand::KeyframesCopy { .. } | PictureCommand::KeyframesCut { .. }
+    ) && let vidcut_commands::Answer::Picture(
+        vidcut_commands::PictureAnswer::KeyframesCopy(a)
+        | vidcut_commands::PictureAnswer::KeyframesCut(a),
+    ) = &r.result
+    {
+        live.workspace
+            .set_copied_keys(vidcut_project::model::Copied::new(
+                a.keyframes.clone(),
+                a.fps,
+            ));
+    }
+}
+
+pub(in crate::live) fn tool_notice(cmd: &PictureCommand, r: &Response) -> Option<String> {
+    match cmd {
+        PictureCommand::MotionFind { .. } => {
+            let vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::MotionFind(a)) =
+                &r.result
+            else {
+                return None;
+            };
+            let many = a.subject.many();
+            Some(match a.patterns.len() {
+                0 => format!("Find {many}: none found"),
+                n => format!("Find {many}: {n} found"),
+            })
+        }
+        PictureCommand::MotionTrack { .. } => {
+            let vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::MotionTrack(a)) =
+                &r.result
+            else {
+                return None;
+            };
+            let frames = a.last.unwrap_or(0) - a.first.unwrap_or(0) + 1;
+            Some(match a.backward == "stopped" || a.forward == "stopped" {
+                true => format!("Track: {frames} frames, then stopped"),
+                false => format!("Track: {frames} frames"),
+            })
+        }
+        PictureCommand::PictureStabilize { .. } => {
+            let vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::PictureStabilize(
+                a,
+            )) = &r.result
+            else {
+                return None;
+            };
+            let zoom = a.zoom * 100.0;
+            Some(format!("Stabilize: {} frames, zoom {zoom:.0}%", a.frames))
+        }
+        PictureCommand::PictureAnalyzeLens { .. } => {
+            let vidcut_commands::Answer::Picture(
+                vidcut_commands::PictureAnswer::PictureAnalyzeLens(a),
+            ) = &r.result
+            else {
+                return None;
+            };
+            Some(match a.clips.as_slice() {
+                [one] => format!("Lens Correction: {:.3}", one.distortion),
+                many => format!("Lens Correction: {} clips", many.len()),
+            })
+        }
+        PictureCommand::PictureReframe { .. } => {
+            let vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::PictureReframe(a)) =
+                &r.result
+            else {
+                return None;
+            };
+            let keys: usize = a.clips.iter().map(|c| c.keys).sum();
+            Some(format!("Smart Reframe: {keys} keyframes"))
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
+    let response = match &envelope.request {
+        Request::Picture(PictureCommand::LooksList { kind }) => crate::session::picture_answer(
+            vidcut_commands::PictureAnswer::LooksList(Box::new(crate::session::list_looks(*kind))),
+        ),
+        Request::Picture(PictureCommand::PluginsList { format, all }) => {
+            crate::cache_store::ready();
+            let prefs = crate::preferences::load()?;
+            let cat = vidcut_play::plugins::catalog();
+            crate::session::picture_answer(vidcut_commands::PictureAnswer::PluginsList(Box::new(
+                crate::session::describe_plugins(&cat, &prefs.audio_plugins, *format, *all),
+            )))
+        }
+        Request::Picture(PictureCommand::PluginsParams { plugin, format }) => {
+            crate::cache_store::ready();
+            let prefs = crate::preferences::load()?;
+            let cat = vidcut_play::plugins::catalog();
+            let Some(info) = cat.find_by_query(plugin, *format) else {
+                return Err(Error::not_found(format!("no audio plugin {plugin}")));
+            };
+            let category = info
+                .effective_category(&prefs.audio_plugins.categories)
+                .to_string();
+            let status = cat.status(&info.id, &prefs.audio_plugins.disabled);
+            crate::session::picture_answer(vidcut_commands::PictureAnswer::PluginsParams(Box::new(
+                vidcut_commands::PluginsParamsAnswer {
+                    id: info.id.clone(),
+                    name: info.name.clone(),
+                    vendor: info.vendor.clone(),
+                    format: info.format,
+                    category,
+                    status,
+                    path: info.path.clone(),
+                    has_editor: info.has_editor,
+                    params: info.parameters.clone(),
+                },
+            )))
+        }
+        Request::Picture(PictureCommand::PluginsRescan { clear_failed }) => {
+            crate::cache_store::ready();
+            let prefs = crate::preferences::load()?;
+            let cfg = crate::preferences::audio_plugin_scan_config(&prefs);
+            let cat = vidcut_play::plugins::refresh_catalog(&cfg, *clear_failed);
+            crate::session::picture_answer(vidcut_commands::PictureAnswer::PluginsRescan(Box::new(
+                crate::session::describe_plugins(&cat, &prefs.audio_plugins, None, true),
+            )))
+        }
+        Request::Picture(PictureCommand::LooksSave {
+            name,
+            subtitles,
+            titles,
+            overwrite,
+        }) => {
+            let styled = match (subtitles, titles) {
+                (Some(s), None) => looks::Styled::Subtitles(s.clone()),
+                (None, Some(t)) => looks::Styled::Titles((**t).clone()),
+                _ => {
+                    return Err(Error::usage(
+                        "looks.save needs exactly one of `subtitles` and `titles`",
+                    ));
+                }
+            };
+            let (look, path) = crate::looks::save(
+                &vidcut_storage::settings::looks::dir(),
+                name,
+                &styled,
+                *overwrite,
+                envelope.dry_run,
+            )?;
+            crate::session::picture_answer(vidcut_commands::PictureAnswer::LooksSave(Box::new(
+                vidcut_commands::LooksSaveAnswer {
+                    look: crate::session::listed_look(&look),
+                    path,
+                },
+            )))
+        }
+        Request::Picture(PictureCommand::LooksDelete { kind, name }) => {
+            let path = crate::looks::delete(
+                &vidcut_storage::settings::looks::dir(),
+                *kind,
+                name,
+                envelope.dry_run,
+            )?;
+            crate::session::picture_answer(vidcut_commands::PictureAnswer::LooksDelete(
+                vidcut_commands::LooksDeleteAnswer {
+                    deleted: name.trim().to_string(),
+                    kind: *kind,
+                    path,
+                },
+            ))
+        }
+        Request::Picture(PictureCommand::EffectsFavorites {
+            add,
+            remove,
+            toggle,
+        }) => crate::session::picture_answer(vidcut_commands::PictureAnswer::EffectsFavorites(
+            vidcut_commands::EffectsFavoritesAnswer {
+                favorites: crate::preferences::set_favorite_effects(
+                    add.as_deref(),
+                    remove.as_deref(),
+                    toggle.as_deref(),
+                    envelope.dry_run,
+                )?,
+            },
+        )),
+        _ => crate::session::run_calc_fallback(ctx, envelope)?,
+    };
+    Ok(response)
+}
+
+pub(crate) fn headless_render(
+    project: &Project,
+    path: &Path,
+    envelope: &Envelope,
+    _sheet_id: &SheetId,
+    _hooks: &mut Hooks<'_>,
+) -> Result<Response> {
+    crate::session::render_fallback(project, path, envelope)
+}

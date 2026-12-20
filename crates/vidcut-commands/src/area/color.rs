@@ -1319,4 +1319,17 @@ impl Area for ColorCommand {
             _ => {}
         }
     }
+
+    fn is_mask_track(&self) -> bool {
+        matches!(self, Self::GradeMaskTrack { .. })
+    }
+
+    fn need_job_meta(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::GradeMaskTrack { .. } => ("Track Mask", "mask_track"),
+            Self::GradeMaskRetrack { .. } => ("Track Masks", "mask_retrack"),
+            Self::GradeWindowTrackRun { .. } => ("Track Window", "window_track"),
+            _ => ("Analyze", "measure"),
+        }
+    }
 }

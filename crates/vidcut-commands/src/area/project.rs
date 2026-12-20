@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use vidcut_project::model::ClipId;
 use vidcut_project::speech::SpeechService;
 
-use crate::area::{Area, push_clip_ref, push_clip_refs};
+use crate::area::{Area, AutoProxyScope, push_clip_ref, push_clip_refs};
 use crate::types::{
     CacheDelete, ClipRef, HistoryRedo, HistoryUndo, PresetsSave, ProjectCreate, ProjectOpen,
     ProjectSet, RegisterScope, RegistersPaste, RegistersSave,
@@ -632,6 +632,109 @@ impl Area for ProjectCommand {
                 }
             }
             _ => {}
+        }
+    }
+
+    fn uses_dynamics_presets(&self) -> bool {
+        match self {
+            Self::Apply { commands, .. } => commands.iter().any(Request::uses_dynamics_presets),
+            _ => false,
+        }
+    }
+
+    fn uses_audio_plugins(&self) -> bool {
+        match self {
+            Self::Apply { commands, .. } => commands.iter().any(Request::uses_audio_plugins),
+            _ => false,
+        }
+    }
+
+    fn has_otioz_import(&self) -> bool {
+        match self {
+            Self::Apply { commands, .. } => commands.iter().any(Request::has_otioz_import),
+            _ => false,
+        }
+    }
+
+    fn otioz_imports<'a>(&'a self, out: &mut Vec<(&'a Path, Option<&'a Path>)>) {
+        if let Self::Apply { commands, .. } = self {
+            for cmd in commands {
+                cmd.area().otioz_imports(out);
+            }
+        }
+    }
+
+    fn applies_directly(&self) -> bool {
+        matches!(
+            self,
+            Self::HistoryUndo(_)
+                | Self::HistoryRedo(_)
+                | Self::HistoryGo { .. }
+                | Self::HistoryMark { .. }
+                | Self::HistoryUnmark { .. }
+                | Self::HistoryRestore { .. }
+                | Self::HistoryGet { .. }
+        )
+    }
+
+    fn reads_history(&self) -> bool {
+        matches!(self, Self::HistoryGet { .. })
+    }
+
+    fn opens_timeline(&self) -> bool {
+        match self {
+            Self::Apply { commands, .. } => commands.iter().any(Request::opens_timeline),
+            _ => false,
+        }
+    }
+
+    fn opens_project(&self) -> bool {
+        matches!(self, Self::ProjectOpen(_))
+    }
+
+    fn defers_timeline_refresh(&self) -> bool {
+        matches!(self, Self::ProjectOpen(_))
+    }
+
+    fn cache_clear_projects(&self) -> Option<&OneOrMany<PathBuf>> {
+        match self {
+            Self::CacheClear { projects } => Some(projects),
+            _ => None,
+        }
+    }
+
+    fn registers_route_scope(&self) -> Option<Option<RegisterScope>> {
+        match self {
+            Self::RegistersList { scope } => Some(*scope),
+            Self::RegistersClear { scope, .. } => Some(Some(*scope)),
+            _ => None,
+        }
+    }
+
+    fn is_quiet_log(&self, is_gui_origin: bool, _dry_run: bool) -> bool {
+        is_gui_origin
+            && matches!(
+                self,
+                Self::PresetsList {}
+                    | Self::PresetsGet { .. }
+                    | Self::LutsList {}
+                    | Self::EncodersList { .. }
+                    | Self::PreferencesGet {}
+            )
+    }
+
+    fn auto_proxy_scope(&self) -> AutoProxyScope {
+        match self {
+            Self::Apply { .. } => AutoProxyScope::AddedMedia,
+            Self::ProjectSet(s) if s.use_proxies == Some(true) => AutoProxyScope::AllMedia,
+            _ => AutoProxyScope::None,
+        }
+    }
+
+    fn is_speakers_match(&self) -> bool {
+        match self {
+            Self::Apply { commands, .. } => commands.iter().any(Request::is_speakers_match),
+            _ => false,
         }
     }
 }
