@@ -10,10 +10,9 @@ use vidcut_commands::{Envelope, Request, Response};
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::image::Image;
-use vidcut_project::model::TimelineSpace;
+use vidcut_project::model::{MediaId, TimelineSpace};
 
 use super::draw::ViewerHandle;
-use super::owners::playback::render_cache;
 
 pub(crate) type Presented = Box<dyn FnOnce(Option<i64>) + Send>;
 
@@ -134,6 +133,58 @@ pub(crate) struct InFlight {
     pub(super) pieces: Pieces,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct OfflineKey {
+    pub(crate) media: MediaId,
+    pub(crate) mtime_ns: i64,
+    pub(crate) frame: i64,
+    pub(crate) size: (u32, u32),
+    pub(crate) colors: TimelineSpace,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) enum WipeKey {
+    Still(PathBuf),
+    Frame(OfflineKey),
+}
+
+pub(crate) enum WipeRequest {
+    Still {
+        key: WipeKey,
+        path: PathBuf,
+    },
+    Frame {
+        key: WipeKey,
+        piece: Box<vidcut_plan::render::VideoPiece>,
+        fps: vidcut_project::time::Rational,
+        size: (u32, u32),
+        colors: TimelineSpace,
+        filter: vidcut_project::model::ResizeFilter,
+    },
+}
+
+pub(in crate::live) struct HistoryPreviewWork {
+    pub(in crate::live) store: vidcut_storage::Store,
+    pub(in crate::live) saving: vidcut_storage::live_file::Saving,
+    pub(in crate::live) project: Project,
+    pub(in crate::live) at: PreviewAt,
+    pub(in crate::live) rev: u64,
+    pub(in crate::live) past: vidcut_edit::past::Past,
+}
+
+pub(crate) enum JobUpdate {
+    Planned(JobPlan),
+    Progress {
+        output: usize,
+        progress: vidcut_project::export::notes::Progress,
+    },
+    Note(vidcut_project::export::notes::Note),
+    RenderCache {
+        dir: PathBuf,
+        step: super::render_work::RenderProgress,
+    },
+}
+
 pub(crate) enum Msg {
     Missing {
         media: HashSet<vidcut_project::model::MediaId>,
@@ -154,52 +205,15 @@ pub(crate) enum Msg {
         id: u64,
         result: Result<Image>,
     },
-    MasksMade {
-        failed: Vec<String>,
-        error: Option<String>,
-    },
-    Colors(Arc<Project>, TimelineSpace),
     SoundFailed(String),
     DuckWanted(Vec<Unmeasured>),
-    DuckHeard {
-        measured: Vec<Unmeasured>,
-        kept: Vec<(
-            crate::env::MeasureKey,
-            vidcut_plan::render::ducking::Measured,
-        )>,
-        failed: Option<String>,
-        failed_ids: Vec<Unmeasured>,
-    },
+    WipeWanted(Box<WipeRequest>),
     Saved,
     PreferencesChanged,
     OmarchyChanged,
-    Previewed {
-        at: PreviewAt,
-        rev: u64,
-        result: Result<Arc<Project>>,
-    },
-    Thumbs {
-        media: vidcut_project::model::MediaId,
-        wanted: String,
-        result: std::result::Result<bool, String>,
-    },
-    Waveform {
-        media: vidcut_project::model::MediaId,
-        wanted: String,
-        result: std::result::Result<vidcut_project::waveform::Waveform, String>,
-    },
-    JobPlanned {
+    JobUpdate {
         id: JobId,
-        plan: JobPlan,
-    },
-    JobProgress {
-        id: JobId,
-        output: usize,
-        progress: vidcut_project::export::notes::Progress,
-    },
-    JobNote {
-        id: JobId,
-        note: vidcut_project::export::notes::Note,
+        update: Box<JobUpdate>,
     },
     JobFinished {
         id: JobId,
@@ -207,6 +221,5 @@ pub(crate) enum Msg {
         pieces: Vec<vidcut_log::Piece>,
     },
     Preview(Box<Preview>),
-    RenderCache(render_cache::Event),
     Shutdown,
 }

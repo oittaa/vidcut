@@ -9,23 +9,28 @@ use std::time::Duration;
 
 use vidcut_base::{Error, Result};
 use vidcut_bridge::{
-    GuiState, JobId, JobInfo, JobKind, JobPlan, JobReport, JobState, ProgressReport, Renderer,
-    ReplyEvent, Selection,
+    GuiState, JobId, JobInfo, JobKind, JobPlan, JobReport, JobState, PreviewAt, ProgressReport,
+    Renderer, ReplyEvent, Selection,
 };
 use vidcut_commands::{
     Envelope, ExportNote, GuiStateAnswer, JobQueue, PlayerStateAnswer, Request, Response,
     TrackNames, WindowAnswer,
 };
 use vidcut_media::control::RenderControl;
+use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::export::ExportParams;
 use vidcut_project::image::Image;
 use vidcut_project::model::{
-    ClipId, Format, RenderJobId, Settings, TimelineId, TrackDynamics, TrackId,
+    ClipId, Format, MediaId, RenderJobId, Settings, TimelineId, TimelineSpace, TrackDynamics,
+    TrackId,
 };
 use vidcut_system::threads::Work;
 
-use crate::live::{InFlight, JOBS_KEPT, Job, Msg, job_answer};
+use crate::live::render_work::{RenderCacheWork, RenderPlanWork, RenderWhole};
+use crate::live::{
+    HistoryPreviewWork, InFlight, JOBS_KEPT, Job, Msg, WipeKey, WipeRequest, job_answer,
+};
 
 pub(in crate::live) enum LayoutOp {
     Lock { locked: Option<bool> },
@@ -120,6 +125,39 @@ pub(in crate::live) enum JobWork {
         renderer: Arc<dyn Renderer>,
         op: LayoutOp,
     },
+    Masks {
+        project: Box<Project>,
+        clicks: Vec<vidcut_edit::editor::MaskNeed>,
+        tracks: Vec<vidcut_edit::editor::TrackNeed>,
+    },
+    Ducking {
+        measured: Vec<Unmeasured>,
+        wanted: Vec<(Unmeasured, vidcut_project::model::Media)>,
+    },
+    Colors(Arc<Project>),
+    HistoryCompact(Arc<vidcut_storage::Store>),
+    HistoryPreview(Box<HistoryPreviewWork>),
+    Thumbnails {
+        media: Box<vidcut_project::model::Media>,
+        lut: Option<PathBuf>,
+        look: String,
+        wanted: String,
+    },
+    Waveforms {
+        media: MediaId,
+        path: PathBuf,
+        streams: usize,
+        channels: u16,
+        origin: vidcut_project::fingerprint::Origin,
+        key: String,
+        wanted: String,
+    },
+    RenderPlan(Box<RenderPlanWork>),
+    RenderIndex {
+        dir: PathBuf,
+    },
+    RenderCache(Box<RenderCacheWork>),
+    Wipe(Box<WipeRequest>),
 }
 
 pub(crate) enum JobOutcome {
@@ -140,6 +178,53 @@ pub(crate) enum JobOutcome {
     Layout {
         result: Result<Response>,
         update: Option<(Option<bool>, Option<String>)>,
+    },
+    Masks {
+        failed: Vec<String>,
+        error: Option<String>,
+    },
+    Ducking {
+        measured: Vec<Unmeasured>,
+        kept: Vec<(
+            crate::env::MeasureKey,
+            vidcut_plan::render::ducking::Measured,
+        )>,
+        failed: Option<String>,
+        failed_ids: Vec<Unmeasured>,
+    },
+    Colors {
+        project: Arc<Project>,
+        colors: TimelineSpace,
+    },
+    HistoryCompact,
+    HistoryPreview {
+        at: PreviewAt,
+        rev: u64,
+        result: Result<Arc<Project>>,
+        past: Box<vidcut_edit::past::Past>,
+    },
+    Thumbs {
+        media: MediaId,
+        wanted: String,
+        result: std::result::Result<bool, String>,
+    },
+    Waveform {
+        media: MediaId,
+        wanted: String,
+        result: std::result::Result<Box<vidcut_project::waveform::Waveform>, String>,
+    },
+    RenderPlan {
+        edits: u64,
+        whole: Option<Box<RenderWhole>>,
+    },
+    RenderIndex(Box<vidcut_plan::render_cache::Index>),
+    RenderCache {
+        done: bool,
+        error: Option<String>,
+    },
+    Wipe {
+        key: WipeKey,
+        result: Result<(u32, u32, Vec<f32>)>,
     },
 }
 
@@ -301,16 +386,31 @@ impl JobControl {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Turns {
-    current: Option<JobId>,
+    limit: usize,
+    active: Vec<JobId>,
     waiting: Vec<(JobId, bool)>,
 }
 
+impl Default for Turns {
+    fn default() -> Self {
+        Self::with_limit(1)
+    }
+}
+
 impl Turns {
+    fn with_limit(limit: usize) -> Self {
+        Self {
+            limit: limit.max(1),
+            active: Vec::new(),
+            waiting: Vec::new(),
+        }
+    }
+
     fn ask(&mut self, id: JobId, export: bool) -> bool {
-        if self.current.is_none() {
-            self.current = Some(id);
+        if self.active.len() < self.limit {
+            self.active.push(id);
             return true;
         }
         let at = match export {
@@ -324,12 +424,24 @@ impl Turns {
 
     fn ended(&mut self, id: JobId) -> Option<JobId> {
         self.waiting.retain(|(w, _)| *w != id);
-        if self.current != Some(id) {
+        let pos = self.active.iter().position(|a| *a == id)?;
+        self.active.remove(pos);
+        if self.waiting.is_empty() || self.active.len() >= self.limit {
             return None;
         }
-        self.current = (!self.waiting.is_empty()).then(|| self.waiting.remove(0).0);
-        self.current
+        let next = self.waiting.remove(0).0;
+        self.active.push(next);
+        Some(next)
     }
+
+    fn clear_waiting(&mut self) {
+        self.waiting.clear();
+    }
+}
+
+struct QueuedStart {
+    work: JobWork,
+    cancel: Arc<AtomicBool>,
 }
 
 pub(in crate::live) struct JobsOwner {
@@ -337,6 +449,8 @@ pub(in crate::live) struct JobsOwner {
     job_controls: HashMap<JobId, JobControl>,
     turns: Turns,
     layout_turns: Turns,
+    media_turns: Turns,
+    queued_work: HashMap<JobId, QueuedStart>,
     gates: HashMap<JobId, Sender<()>>,
     waiting: HashMap<JobId, WaitingJob>,
     next_job: u64,
@@ -351,6 +465,8 @@ impl JobsOwner {
             job_controls: HashMap::new(),
             turns: Turns::default(),
             layout_turns: Turns::default(),
+            media_turns: Turns::with_limit(2),
+            queued_work: HashMap::new(),
             gates: HashMap::new(),
             waiting: HashMap::new(),
             next_job: 1,
@@ -422,6 +538,25 @@ impl JobsOwner {
                 Some(self.take_turn(id, export_priority, &title, spec.progress_tx.as_ref()))
             }
             JobQueue::Layout => Some(self.take_layout_turn(id)),
+            JobQueue::MediaPool => {
+                if !self.media_turns.ask(id, false) {
+                    self.queued_work.insert(
+                        id,
+                        QueuedStart {
+                            work: spec.work,
+                            cancel: spec.cancel,
+                        },
+                    );
+                    if let Some(waiting) = spec.waiting {
+                        self.waiting.insert(id, waiting);
+                    }
+                    return StartedJob {
+                        id,
+                        hearing_started,
+                    };
+                }
+                None
+            }
             JobQueue::Immediate => None,
         };
         if let Some(waiting) = spec.waiting {
@@ -472,6 +607,33 @@ impl JobsOwner {
         .id
     }
 
+    pub(in crate::live) fn start_background(
+        &mut self,
+        kind: JobKind,
+        work: JobWork,
+        tx: &Sender<Msg>,
+    ) -> JobId {
+        self.start(
+            StartJob {
+                kind,
+                title: None,
+                origin: "",
+                request: None,
+                render: None,
+                timeline: None,
+                project_path: None,
+                notes: Vec::new(),
+                cancel: Arc::new(AtomicBool::new(false)),
+                progress_tx: None,
+                track_hearing: false,
+                work,
+                waiting: None,
+            },
+            tx,
+        )
+        .id
+    }
+
     pub(in crate::live) fn has_active(&self) -> bool {
         !self.job_controls.is_empty()
     }
@@ -485,15 +647,33 @@ impl JobsOwner {
             c.cancel();
         }
         self.gates.clear();
+        self.queued_work.clear();
+        self.media_turns.clear_waiting();
     }
 
-    pub(in crate::live) fn finish_unlisted(&mut self, id: JobId) {
+    pub(in crate::live) fn cancel_unlisted(&mut self, id: JobId) {
+        if let Some(c) = self.job_controls.get(&id) {
+            c.cancel();
+        }
+        self.queued_work.remove(&id);
+        self.media_turns.ended(id);
+        self.gates.remove(&id);
+        self.turns.ended(id);
+        self.layout_turns.ended(id);
+    }
+
+    pub(in crate::live) fn finish_unlisted(&mut self, id: JobId, tx: &Sender<Msg>) {
         self.job_controls.remove(&id);
         self.gates.remove(&id);
         if let Some(next) = self.layout_turns.ended(id)
             && let Some(go) = self.gates.remove(&next)
         {
             let _ = go.send(());
+        }
+        if let Some(next) = self.media_turns.ended(id)
+            && let Some(q) = self.queued_work.remove(&next)
+        {
+            spawn::start_work(next, q.work, q.cancel, None, None, None, tx.clone());
         }
     }
 

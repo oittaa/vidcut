@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use vidcut_base::{Error, Result};
@@ -11,10 +11,8 @@ use vidcut_system::threads::Work;
 
 use super::{CreatedProject, ExportControl, JobOutcome, JobWork};
 use crate::env::{AvEnv, Handed};
-use crate::live::handle::Preview;
 use crate::live::helpers::{cancelled, job_notes, need_part};
-use crate::live::workers::Workers;
-use crate::live::{LocalPieces, Msg};
+use crate::live::{JobUpdate, LocalPieces, Msg, WipeRequest};
 
 pub(crate) fn plugin_scan(f: impl FnOnce() + Send + 'static) {
     let _ = vidcut_system::threads::spawn("vidcut-plugin-scan", Work::Interactive, f);
@@ -22,12 +20,6 @@ pub(crate) fn plugin_scan(f: impl FnOnce() + Send + 'static) {
 
 pub(crate) fn audio_devices(f: impl FnOnce() + Send + 'static) {
     let _ = vidcut_system::threads::spawn("vidcut-audio-devices", Work::Interactive, f);
-}
-
-pub(crate) fn wipe(
-    f: impl FnOnce() + Send + 'static,
-) -> std::io::Result<std::thread::JoinHandle<()>> {
-    vidcut_system::threads::spawn("vidcut-wipe", Work::Job, f)
 }
 
 pub(super) fn start_work(
@@ -57,6 +49,18 @@ pub(super) fn start_work(
         | JobWork::GalleryExport { .. }
         | JobWork::CacheRender { .. } => ("vidcut-task".to_string(), Work::Job),
         JobWork::Layout { .. } => ("vidcut-layout".to_string(), Work::Interactive),
+        JobWork::Masks { .. } => ("vidcut-masks".to_string(), Work::Job),
+        JobWork::Ducking { .. } => ("vidcut-measure".to_string(), Work::Job),
+        JobWork::Colors(_) => ("vidcut-colors".to_string(), Work::Job),
+        JobWork::HistoryCompact(_) => ("vidcut-history".to_string(), Work::Job),
+        JobWork::HistoryPreview(_) => ("vidcut-preview".to_string(), Work::Interactive),
+        JobWork::Thumbnails { .. } | JobWork::Waveforms { .. } => {
+            ("vidcut-worker".to_string(), Work::Job)
+        }
+        JobWork::RenderPlan(_) => ("vidcut-render-plan".to_string(), Work::Job),
+        JobWork::RenderIndex { .. } => ("vidcut-render-index".to_string(), Work::Job),
+        JobWork::RenderCache(_) => ("vidcut-render-cache".to_string(), Work::Job),
+        JobWork::Wipe(_) => ("vidcut-wipe".to_string(), Work::Job),
     };
     let _ = vidcut_system::threads::spawn(name, priority, move || {
         let mut pieces = LocalPieces::default();
@@ -103,10 +107,12 @@ fn run_work(
                         return;
                     }
                     last = Instant::now();
-                    let _ = tx.send(Msg::JobProgress {
+                    let _ = tx.send(Msg::JobUpdate {
                         id,
-                        output: i,
-                        progress: p,
+                        update: Box::new(JobUpdate::Progress {
+                            output: i,
+                            progress: p,
+                        }),
                     });
                     if let Some(ptx) = &progress_tx {
                         let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
@@ -142,7 +148,10 @@ fn run_work(
                     },
                     &mut rendered_clips,
                     &mut |plan| {
-                        let _ = tx.send(Msg::JobPlanned { id, plan });
+                        let _ = tx.send(Msg::JobUpdate {
+                            id,
+                            update: Box::new(JobUpdate::Planned(plan)),
+                        });
                         if let Some(gate) = &gate {
                             let _ = gate.recv();
                         }
@@ -400,6 +409,224 @@ fn run_work(
             let (result, update) = crate::live::areas::window::run_layout(&*renderer, op, pieces);
             JobOutcome::Layout { result, update }
         }
+        JobWork::Masks {
+            project,
+            clicks,
+            tracks,
+        } => {
+            let (failed, error) = pieces.record("analysis", || {
+                let env = AvEnv::new();
+                let mut failed = Vec::new();
+                let mut error = None;
+                for need in &clicks {
+                    if let Err(e) = crate::env::mask_made(&project, &env, need) {
+                        error.get_or_insert(e.message);
+                        failed.extend(need.subjects.iter().map(|(v, _)| v.clone()));
+                    }
+                }
+                for need in &tracks {
+                    if let Err(e) = crate::env::mask_tracked(&project, &env, need) {
+                        error.get_or_insert(e.message);
+                        failed.extend(need.names.iter().map(|(_, _, v)| v.clone()));
+                    }
+                }
+                (failed, error)
+            });
+            JobOutcome::Masks { failed, error }
+        }
+        JobWork::Ducking { measured, wanted } => {
+            let (kept, failed, failed_ids) = pieces.record("analysis", || {
+                let mut failed = None;
+                let mut failed_ids = Vec::new();
+                let mut kept = Vec::new();
+                for (u, m) in &wanted {
+                    match crate::env::measure_duck(m, u.stream, u.detect, false) {
+                        Ok(one) => kept.push(one),
+                        Err(e) => {
+                            failed.get_or_insert(e.message);
+                            failed_ids.push(u.clone());
+                        }
+                    }
+                }
+                (kept, failed, failed_ids)
+            });
+            JobOutcome::Ducking {
+                measured,
+                kept,
+                failed,
+                failed_ids,
+            }
+        }
+        JobWork::Colors(project) => {
+            let colors = pieces.record("plan", || {
+                vidcut_plan::render::timeline_colors(&project, &project.open_sheet())
+            });
+            JobOutcome::Colors { project, colors }
+        }
+        JobWork::HistoryCompact(store) => {
+            pieces.record("storage", || {
+                let _ = store.compact();
+            });
+            JobOutcome::HistoryCompact
+        }
+        JobWork::HistoryPreview(work) => {
+            let crate::live::HistoryPreviewWork {
+                store,
+                saving,
+                project,
+                at,
+                rev,
+                mut past,
+            } = *work;
+            let result = pieces.record("storage", || match (saving.wait(), at) {
+                (false, _) => Err(Error::internal("the last edit isn't saved")),
+                (true, PreviewAt::Step(step)) => store.history().and_then(|(db, meta)| {
+                    past.project_at(&vidcut_edit::Editor::on_db(project, db, &meta), step)
+                }),
+                (true, PreviewAt::Version(ver_id, k)) => store.history().and_then(|(db, meta)| {
+                    past.version_at(&vidcut_edit::Editor::on_db(project, db, &meta), ver_id, k)
+                }),
+            });
+            JobOutcome::HistoryPreview {
+                at,
+                rev,
+                result,
+                past: Box::new(past),
+            }
+        }
+        JobWork::Thumbnails {
+            media,
+            lut,
+            look,
+            wanted,
+        } => {
+            let result = pieces.record("media", || {
+                crate::live::make_thumbs(&media, (lut.as_deref(), &look))
+            });
+            JobOutcome::Thumbs {
+                media: media.id,
+                wanted,
+                result,
+            }
+        }
+        JobWork::Waveforms {
+            media,
+            path,
+            streams,
+            channels,
+            origin,
+            key,
+            wanted,
+        } => {
+            let result = pieces.record("media", || {
+                let cached = vidcut_storage::cache::waveforms::read(&origin, &key).and_then(|b| {
+                    vidcut_project::waveform::Waveform::from_bytes(origin.check(&b)?)
+                });
+                match cached {
+                    Some(w) => Ok(w),
+                    None => vidcut_media::waveform::waveform(
+                        &path,
+                        0,
+                        vidcut_bridge::WAVEFORM_RATE,
+                        channels,
+                    )
+                    .map(|mut w| {
+                        w.sources = vidcut_media::waveform::sources(
+                            &path,
+                            streams,
+                            vidcut_bridge::WAVEFORM_RATE,
+                        );
+                        w
+                    })
+                    .map_err(|e| e.to_string())
+                    .inspect(|w| {
+                        let _ = vidcut_storage::cache::waveforms::write(
+                            &origin,
+                            &key,
+                            &origin.stamp(&w.to_bytes()),
+                        );
+                    }),
+                }
+            });
+            JobOutcome::Waveform {
+                media,
+                wanted,
+                result: result.map(Box::new),
+            }
+        }
+        JobWork::RenderPlan(work) => {
+            let (edits, whole) =
+                pieces.record("plan", || crate::live::render_work::run_plan(*work));
+            JobOutcome::RenderPlan {
+                edits,
+                whole: whole.map(Box::new),
+            }
+        }
+        JobWork::RenderIndex { dir } => {
+            let index = pieces.record("storage", || crate::live::render_work::scan_index(&dir));
+            JobOutcome::RenderIndex(Box::new(index))
+        }
+        JobWork::RenderCache(work) => {
+            let dir = work.dir.clone();
+            let mut work = *work;
+            let res = pieces.record("export", || {
+                crate::live::render_work::run_cache(&mut work, &cancel, &mut |step| {
+                    let _ = tx.send(Msg::JobUpdate {
+                        id,
+                        update: Box::new(JobUpdate::RenderCache {
+                            dir: dir.clone(),
+                            step,
+                        }),
+                    });
+                })
+            });
+            let (done, error) = match res {
+                Ok(done) => (done, None),
+                Err(e) => (false, Some(e)),
+            };
+            JobOutcome::RenderCache { done, error }
+        }
+        JobWork::Wipe(req) => match *req {
+            WipeRequest::Still { key, path } => {
+                let result = pieces.record("media", || {
+                    vidcut_media::decode::exr_floats(&path).map_err(|e| Error::media(e.to_string()))
+                });
+                JobOutcome::Wipe { key, result }
+            }
+            WipeRequest::Frame {
+                key,
+                piece,
+                fps,
+                size,
+                colors,
+                filter,
+            } => {
+                let result = pieces.record("export", || {
+                    let decoder = crate::preferences::gpu_decoding().own_decoder();
+                    let finish = vidcut_play::export::renderer::Finish {
+                        colors,
+                        filter,
+                        ..Default::default()
+                    };
+                    vidcut_play::export::still::floats_sized(
+                        &piece,
+                        fps,
+                        size,
+                        finish,
+                        decoder.as_ref(),
+                    )
+                    .map_err(|e| Error::media(e.to_string()))
+                    .map(|(w, h, rgb)| {
+                        let mut rgba = Vec::with_capacity(rgb.len() * 4);
+                        for [r, g, b] in rgb {
+                            rgba.extend_from_slice(&[r, g, b, 1.0]);
+                        }
+                        (w, h, rgba)
+                    })
+                });
+                JobOutcome::Wipe { key, result }
+            }
+        },
     }
 }
 
@@ -430,10 +657,12 @@ fn listed_progress(
             }
             last = Instant::now();
             stage = p.stage;
-            let _ = tx.send(Msg::JobProgress {
+            let _ = tx.send(Msg::JobUpdate {
                 id,
-                output,
-                progress: p,
+                update: Box::new(JobUpdate::Progress {
+                    output,
+                    progress: p,
+                }),
             });
             if let Some(ptx) = &progress {
                 let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
@@ -454,91 +683,6 @@ fn listed_progress(
             }
         },
     ))
-}
-
-pub(in crate::live) fn measure_job(f: impl FnOnce() + Send + 'static) {
-    let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Job, f);
-}
-
-pub(in crate::live) fn masks(f: impl FnOnce() + Send + 'static) {
-    let _ = vidcut_system::threads::spawn("vidcut-masks", Work::Job, f);
-}
-
-pub(in crate::live) fn previews(
-    inbox: Sender<Msg>,
-    notify: Arc<dyn Fn() + Send + Sync>,
-) -> Option<Sender<Preview>> {
-    let (tx, rx) = channel::<Preview>();
-    vidcut_system::threads::spawn("vidcut-preview", Work::Interactive, move || {
-        let mut past = vidcut_edit::past::Past::default();
-        while let Ok(mut job) = rx.recv() {
-            std::thread::sleep(Duration::from_millis(30));
-            while let Ok(newer) = rx.try_recv() {
-                job = newer;
-            }
-            let result = match (job.saving.wait(), job.at) {
-                (false, _) => Err(Error::internal("the last edit isn't saved")),
-                (true, PreviewAt::Step(step)) => job.store.history().and_then(|(db, meta)| {
-                    past.project_at(&vidcut_edit::Editor::on_db(job.project, db, &meta), step)
-                }),
-                (true, PreviewAt::Version(id, k)) => job.store.history().and_then(|(db, meta)| {
-                    past.version_at(&vidcut_edit::Editor::on_db(job.project, db, &meta), id, k)
-                }),
-            };
-            let done = Msg::Previewed {
-                at: job.at,
-                rev: job.rev,
-                result,
-            };
-            if inbox.send(done).is_err() {
-                return;
-            }
-            notify();
-        }
-    })
-    .ok()?;
-    Some(tx)
-}
-
-pub(in crate::live) fn workers(threads: usize) -> Workers {
-    let (tx, rx) = channel::<Box<dyn FnOnce() + Send>>();
-    let rx = Arc::new(Mutex::new(rx));
-    for i in 0..threads.max(1) {
-        let rx = rx.clone();
-        let _ = vidcut_system::threads::spawn(format!("vidcut-worker-{i}"), Work::Job, move || {
-            loop {
-                let job = match rx.lock() {
-                    Ok(r) => r.recv(),
-                    Err(_) => return,
-                };
-                match job {
-                    Ok(job) => job(),
-                    Err(_) => return,
-                }
-            }
-        });
-    }
-    Workers::from_sender(tx)
-}
-
-pub(in crate::live) fn colors(job: Box<dyn FnOnce() + Send>) -> bool {
-    vidcut_system::threads::spawn("vidcut-colors", Work::Job, job).is_ok()
-}
-
-pub(in crate::live) fn history_compact(store: Arc<vidcut_storage::Store>) {
-    let _ = vidcut_system::threads::spawn("vidcut-history", Work::Job, move || store.compact());
-}
-
-pub(in crate::live) fn render_plan(job: Box<dyn FnOnce() + Send>) -> bool {
-    vidcut_system::threads::spawn("vidcut-render-plan", Work::Job, job).is_ok()
-}
-
-pub(in crate::live) fn render_index(job: Box<dyn FnOnce() + Send>) -> bool {
-    vidcut_system::threads::spawn("vidcut-render-index", Work::Job, job).is_ok()
-}
-
-pub(in crate::live) fn render_cache(job: Box<dyn FnOnce() + Send>) -> bool {
-    vidcut_system::threads::spawn("vidcut-render-cache", Work::Job, job).is_ok()
 }
 
 pub(crate) fn storyboard_chunks<T: Sync, R: Send, F>(

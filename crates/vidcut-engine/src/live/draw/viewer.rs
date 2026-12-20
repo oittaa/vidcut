@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -10,8 +10,8 @@ use vidcut_project::image::Image;
 use vidcut_system::threads::Work;
 
 use super::{Cells, SyncSound};
-use crate::live::Presented;
 use crate::live::stats;
+use crate::live::{Msg, OfflineKey, Presented, WipeKey, WipeRequest};
 use vidcut_base::lru::{ByBytes, Lru};
 use vidcut_base::{Error, ErrorCode};
 use vidcut_commands::ViewerBackground;
@@ -21,7 +21,6 @@ use vidcut_draw::screen::{
 use vidcut_media::card::Gate;
 use vidcut_media::hw::GpuPictures;
 use vidcut_plan::render::{Placed, VideoPiece};
-use vidcut_play::export::renderer::Finish;
 use vidcut_play::player::Player;
 use vidcut_project::model::{GroupRow, MediaId, Project, TimelineSpace};
 use vidcut_project::playback;
@@ -34,25 +33,12 @@ enum Task {
     Capture(Capture),
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct OfflineKey {
-    media: MediaId,
-    mtime_ns: i64,
-    frame: i64,
-    size: (u32, u32),
-    colors: TimelineSpace,
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum WipeKey {
-    Still(PathBuf),
-    Frame(OfflineKey),
-}
-
 #[derive(Default)]
 struct State {
     tasks: Vec<Task>,
     engine: Option<Engine>,
+    engine_tx: Option<Sender<Msg>>,
+    loaded_wipes: Vec<LoadedWipe>,
     wanted: Wanted,
     drawn: Drawn,
     lut_why: Option<String>,
@@ -202,6 +188,14 @@ impl ViewerHandle {
         self.shared.change(|s| s.engine = engine);
     }
 
+    pub(crate) fn attach_engine(&self, tx: Sender<Msg>) {
+        self.shared.change(|s| s.engine_tx = Some(tx));
+    }
+
+    pub(crate) fn wipe_loaded(&self, key: WipeKey, loaded: Option<(u32, u32, Vec<f32>)>) {
+        self.shared.change(|s| s.loaded_wipes.push((key, loaded)));
+    }
+
     pub(crate) fn present(&self, done: Presented) {
         self.shared.change(|s| s.tasks.push(Task::Present(done)));
     }
@@ -298,32 +292,17 @@ const WIPE_STILLS_BYTES: usize = 128 * 1024 * 1024;
 
 type LoadedWipe = (WipeKey, Option<(u32, u32, Vec<f32>)>);
 
+#[derive(Default)]
 struct WipeStills {
     kept: ByBytes<WipeKey, Arc<WipeStill>>,
     loading: Option<WipeKey>,
     last_frame: Option<(MediaId, Arc<WipeStill>)>,
     black: Option<Arc<WipeStill>>,
-    sender: Sender<LoadedWipe>,
-    results: Receiver<LoadedWipe>,
-}
-
-impl Default for WipeStills {
-    fn default() -> Self {
-        let (sender, results) = channel();
-        Self {
-            kept: ByBytes::default(),
-            loading: None,
-            last_frame: None,
-            black: None,
-            sender,
-            results,
-        }
-    }
 }
 
 impl WipeStills {
-    fn take(&mut self, gpu: &Gpu) {
-        while let Ok((key, loaded)) = self.results.try_recv() {
+    fn take(&mut self, gpu: &Gpu, loaded_wipes: Vec<LoadedWipe>) {
+        for (key, loaded) in loaded_wipes {
             if self.loading.as_ref() == Some(&key) {
                 self.loading = None;
             }
@@ -350,9 +329,8 @@ impl WipeStills {
         &mut self,
         gpu: &Gpu,
         source: &WipeSource,
-        shared: &Arc<Shared>,
+        engine_tx: Option<&Sender<Msg>>,
     ) -> Option<Arc<WipeStill>> {
-        self.take(gpu);
         match source {
             WipeSource::Still(path) => {
                 let key = WipeKey::Still(path.clone());
@@ -363,13 +341,14 @@ impl WipeStills {
                     return None;
                 }
                 self.loading = Some(key.clone());
-                let (path, sender, wake) = (path.clone(), self.sender.clone(), Arc::clone(shared));
-                let started = crate::live::owners::jobs::spawn::wipe(move || {
-                    let decoded = vidcut_media::decode::exr_floats(&path).ok();
-                    let _ = sender.send((key, decoded));
-                    wake.change(|_| {});
+                let sent = engine_tx.is_some_and(|tx| {
+                    tx.send(Msg::WipeWanted(Box::new(WipeRequest::Still {
+                        key,
+                        path: path.clone(),
+                    })))
+                    .is_ok()
                 });
-                if started.is_err() {
+                if !sent {
                     self.loading = None;
                 }
                 None
@@ -396,33 +375,18 @@ impl WipeStills {
                 }
                 if self.loading.is_none() {
                     self.loading = Some(key.clone());
-                    let (f, sender, wake) = (f.clone(), self.sender.clone(), Arc::clone(shared));
-                    let started = crate::live::owners::jobs::spawn::wipe(move || {
-                        let decoder = crate::preferences::gpu_decoding().own_decoder();
-                        let finish = Finish {
+                    let sent = engine_tx.is_some_and(|tx| {
+                        tx.send(Msg::WipeWanted(Box::new(WipeRequest::Frame {
+                            key,
+                            piece: Box::new(piece),
+                            fps: f.project.fps(),
+                            size: f.size,
                             colors: f.colors,
                             filter: f.project.format().resize_filter,
-                            ..Default::default()
-                        };
-                        let decoded = vidcut_play::export::still::floats_sized(
-                            &piece,
-                            f.project.fps(),
-                            f.size,
-                            finish,
-                            decoder.as_ref(),
-                        )
-                        .ok()
-                        .map(|(w, h, rgb)| {
-                            let mut rgba = Vec::with_capacity(rgb.len() * 4);
-                            for [r, g, b] in rgb {
-                                rgba.extend_from_slice(&[r, g, b, 1.0]);
-                            }
-                            (w, h, rgba)
-                        });
-                        let _ = sender.send((key, decoded));
-                        wake.change(|_| {});
+                        })))
+                        .is_ok()
                     });
-                    if started.is_err() {
+                    if !sent {
                         self.loading = None;
                     }
                 }
@@ -445,7 +409,7 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, wake: &dyn Fn()) {
     let mut other_shown = false;
     let mut next: Option<Instant> = None;
     loop {
-        let (tasks, engine, wanted) = {
+        let (tasks, engine, engine_tx, loaded_wipes, wanted) = {
             let mut s = shared.lock();
             while !s.woken && !s.stop {
                 let wait = next.map_or(IDLE, |n| n.saturating_duration_since(Instant::now()));
@@ -465,6 +429,8 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, wake: &dyn Fn()) {
             (
                 std::mem::take(&mut s.tasks),
                 s.engine.clone(),
+                s.engine_tx.clone(),
+                std::mem::take(&mut s.loaded_wipes),
                 s.wanted.clone(),
             )
         };
@@ -487,14 +453,15 @@ fn run(shared: &Arc<Shared>, gpu: &Gpu, wake: &dyn Fn()) {
         if let Some(why) = luts.ask((asked, luts_checked)) {
             shared.lock().lut_why = Some(why);
         }
+        wipes.take(gpu, loaded_wipes);
         let wipe_overlay = wipe.and_then(|(source, params)| {
             wipes
-                .get(gpu, &source, shared)
+                .get(gpu, &source, engine_tx.as_ref())
                 .map(|still| WipeOverlay { still, params })
         });
         let other_wipe_overlay = other_wipe.and_then(|(source, params)| {
             wipes
-                .get(gpu, &source, shared)
+                .get(gpu, &source, engine_tx.as_ref())
                 .map(|still| WipeOverlay { still, params })
         });
         screen.set_wipe(wipe_overlay);

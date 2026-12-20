@@ -6,6 +6,7 @@ mod handle;
 mod helpers;
 mod owners;
 mod playback;
+mod render_work;
 mod stats;
 #[cfg(test)]
 mod tests;
@@ -13,7 +14,6 @@ mod timeline;
 mod types;
 mod viewer;
 mod window;
-mod workers;
 use dispatch::CalcStep;
 use handle::{
     CLIENT_POLL, DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, POSITIONS_KEPT, Shown, SourceContent,
@@ -216,8 +216,50 @@ impl Live {
         self.shutdown();
     }
 
+    pub(super) fn flush_render_actions(&mut self) {
+        let (actions, start_cache) = self.playback.render_take_actions();
+        for action in actions {
+            match action {
+                render_work::RenderAction::Cancel(id) => self.jobs.cancel_unlisted(id),
+                render_work::RenderAction::StartIndex { dir } => {
+                    self.jobs.start_background(
+                        JobKind::RenderIndex,
+                        owners::jobs::JobWork::RenderIndex { dir },
+                        &self.tx,
+                    );
+                }
+                render_work::RenderAction::StartPlan(work) => {
+                    self.jobs.start_background(
+                        JobKind::RenderPlan,
+                        owners::jobs::JobWork::RenderPlan(work),
+                        &self.tx,
+                    );
+                }
+            }
+        }
+        if let Some(work) = start_cache {
+            let id = self.jobs.start_background(
+                JobKind::RenderCache,
+                owners::jobs::JobWork::RenderCache(work),
+                &self.tx,
+            );
+            self.playback.render_set_job(id);
+        }
+    }
+
+    pub(super) fn start_color_work(&mut self) {
+        if let Some(project) = self.project.take_color_work() {
+            self.jobs.start_background(
+                JobKind::Colors,
+                owners::jobs::JobWork::Colors(project),
+                &self.tx,
+            );
+        }
+    }
+
     pub(super) fn shutdown(&mut self) {
         self.playback.render_stop();
+        self.flush_render_actions();
         self.jobs.cancel_all();
         let deadline = Instant::now() + Duration::from_secs(3);
         while self.jobs.has_active() {
@@ -235,14 +277,16 @@ impl Live {
                         rendered_clips,
                     } => self.job_done(id, result, rendered_clips, pieces),
                     _ => {
-                        self.jobs.finish_unlisted(id);
+                        self.jobs.finish_unlisted(id, &self.tx);
                         if let Some(job) = self.jobs.take_waiting_job(id) {
                             reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
                         }
                     }
                 },
-                Ok(Msg::JobPlanned { id, plan }) => {
-                    self.jobs.mark_planned(id, plan);
+                Ok(Msg::JobUpdate { id, update }) => {
+                    if let JobUpdate::Planned(plan) = *update {
+                        self.jobs.mark_planned(id, plan);
+                    }
                 }
                 Ok(_) => {}
                 Err(_) => break,
@@ -313,11 +357,6 @@ impl Live {
                 reply,
             } => self.request(*envelope, origin, project, reply),
             Msg::Preview(p) => changed = self.preview(*p),
-            Msg::RenderCache(e) => {
-                if self.playback.render_event(e) {
-                    self.recount_render_cache();
-                }
-            }
             Msg::Picture => {
                 self.playback.picture_landed();
                 self.present_due();
@@ -328,31 +367,15 @@ impl Live {
                 changed = false;
             }
             Msg::Captured { id, result } => self.captured(id, result),
-            Msg::MasksMade { failed, error } => {
-                self.media_facts.finish_masks(failed);
-                if let Some(e) = error {
-                    self.notice(format!("The Magic Mask isn't made: {e}"), true);
-                }
-                self.schedule_timeline();
-            }
-            Msg::Colors(of, colors) => self.colored(&of, colors),
             Msg::SoundFailed(e) => self.notice(format!("timeline preview: {e}"), true),
             Msg::DuckWanted(missing) => self.measure_ducking(missing),
-            Msg::DuckHeard {
-                measured,
-                kept,
-                failed,
-                failed_ids,
-            } => {
-                let heard = self
-                    .media_facts
-                    .apply_duck_heard(measured, kept, failed, failed_ids);
-                if let Some(e) = heard.notice {
-                    self.notice(format!("Ducking isn't heard: {e}"), true);
-                }
-                if heard.refresh {
-                    self.schedule_timeline();
-                }
+            Msg::WipeWanted(req) => {
+                self.jobs.start_background(
+                    JobKind::Wipe,
+                    owners::jobs::JobWork::Wipe(req),
+                    &self.tx,
+                );
+                changed = false;
             }
             Msg::PreferencesChanged => {
                 let reloaded = self.settings.reload_preferences(&self.tx);
@@ -384,6 +407,7 @@ impl Live {
                 if self.playback.render_follow(&reloaded.prefs) {
                     self.recount_render_cache();
                 }
+                self.flush_render_actions();
                 if self.project.is_open()
                     && self.proxy_folder() != *self.media_facts.proxy_dir_path()
                 {
@@ -394,32 +418,10 @@ impl Live {
                 changed = false;
                 self.settings.schedule_omarchy(Instant::now());
             }
-            Msg::Previewed { at, rev, result } => changed = self.previewed(at, rev, result),
             Msg::Saved => {
                 let saved = self.project.saved();
                 changed = self.saved(saved);
             }
-            Msg::Thumbs { media, wanted, .. } if !self.media_facts.thumb_wanted(media, &wanted) => {
-                changed = false;
-            }
-            Msg::Thumbs { media, result, .. } => match result {
-                Ok(true) => {
-                    self.media_facts.record_thumb(media);
-                }
-                Ok(false) => changed = false,
-                Err(e) => self.notice(format!("thumbnails for {media}: {e}"), true),
-            },
-            Msg::Waveform { media, wanted, .. }
-                if !self.media_facts.waveform_wanted(media, &wanted) =>
-            {
-                changed = false;
-            }
-            Msg::Waveform { media, result, .. } => match result {
-                Ok(w) => {
-                    self.media_facts.record_waveform(media, w);
-                }
-                Err(e) => self.notice(format!("waveform of {media}: {e}"), true),
-            },
             Msg::Missing { media, proxies } => {
                 let fonts: Vec<MediaId> = self
                     .project
@@ -446,25 +448,34 @@ impl Live {
                     self.make_proxies(Some(&update.lost));
                 }
             }
-            Msg::JobPlanned { id, plan } => self.job_planned(id, plan),
-            Msg::JobProgress {
-                id,
-                output,
-                progress,
-            } => self.jobs.record_progress(id, output, progress),
-            Msg::JobNote { id, note } => {
-                if let vidcut_project::export::notes::Note::NotRewound { why } = &note {
-                    self.notice(format!("export {id} isn't rewound: {why}"), true);
+            Msg::JobUpdate { id, update } => match *update {
+                JobUpdate::Planned(plan) => self.job_planned(id, plan),
+                JobUpdate::Progress { output, progress } => {
+                    self.jobs.record_progress(id, output, progress)
                 }
-                if self.jobs.record_note(id, note) {
-                    self.dirty = true;
+                JobUpdate::Note(note) => {
+                    if let vidcut_project::export::notes::Note::NotRewound { why } = &note {
+                        self.notice(format!("export {id} isn't rewound: {why}"), true);
+                    }
+                    if self.jobs.record_note(id, note) {
+                        self.dirty = true;
+                    }
                 }
-            }
+                JobUpdate::RenderCache { dir, step } => {
+                    let recount = self.playback.render_progress(id, &dir, step);
+                    self.flush_render_actions();
+                    if recount {
+                        self.recount_render_cache();
+                    } else {
+                        changed = false;
+                    }
+                }
+            },
             Msg::JobFinished {
                 id,
                 outcome,
                 pieces,
-            } => self.job_finished(id, *outcome, pieces),
+            } => changed = self.job_finished(id, *outcome, pieces),
             Msg::Shutdown => return false,
         }
         self.dirty |= changed;
@@ -543,6 +554,17 @@ impl Live {
         self.sync_camera();
         self.sync_loop();
         self.follow_review();
+        let (preview_due, preview_work) = self.project.take_due_preview(now);
+        if let Some(due) = preview_due {
+            soonest(due);
+        }
+        if let Some(work) = preview_work {
+            self.jobs.start_background(
+                JobKind::HistoryPreview,
+                owners::jobs::JobWork::HistoryPreview(Box::new(work)),
+                &self.tx,
+            );
+        }
         let rev = self.project.rev();
         let project = self.project.project();
         if let Some(due) =
@@ -551,7 +573,9 @@ impl Live {
         {
             soonest(due);
         }
+        self.flush_render_actions();
         self.watch_drops(now);
+        self.flush_render_actions();
         let mut i = 0;
         while i < self.waits.len() {
             if matches!(self.waits[i].until, Until::Settled { .. }) && self.settled() {
@@ -767,7 +791,11 @@ impl Live {
             if Ok(true) == result
                 && let Some(store) = self.project.compact_store()
             {
-                owners::jobs::spawn::history_compact(store);
+                self.jobs.start_background(
+                    JobKind::HistoryCompact,
+                    owners::jobs::JobWork::HistoryCompact(store),
+                    &self.tx,
+                );
             }
         }
         told

@@ -13,7 +13,6 @@ use vidcut_project::waveform::Waveform;
 
 use crate::env::MeasureKey;
 use crate::live::timeline::DuckKept;
-use crate::live::workers::Workers;
 use crate::live::{DuckHeardUpdate, MASK_FAILS_KEPT, Msg, apply_duck_heard};
 
 pub(in crate::live) struct MediaFactsSnapshot {
@@ -43,7 +42,6 @@ pub(in crate::live) struct MediaFactsOwner {
     proxy_dir: Arc<Path>,
     still_dir: Arc<Path>,
     transcribed: Arc<HashSet<MediaId>>,
-    workers: Option<Workers>,
     duck_measuring: HashSet<Unmeasured>,
     duck_failed: HashSet<Unmeasured>,
     duck_kept: DuckKept,
@@ -52,7 +50,7 @@ pub(in crate::live) struct MediaFactsOwner {
 }
 
 impl MediaFactsOwner {
-    pub(in crate::live) fn new(tx: Sender<Msg>, workers: Workers) -> Self {
+    pub(in crate::live) fn new(tx: Sender<Msg>) -> Self {
         Self {
             thumbs: Arc::new(HashSet::new()),
             thumbs_wanted: HashMap::new(),
@@ -64,7 +62,6 @@ impl MediaFactsOwner {
             proxy_dir: Arc::from(Path::new("")),
             still_dir: Arc::from(Path::new("")),
             transcribed: Arc::new(HashSet::new()),
-            workers: Some(workers),
             duck_measuring: HashSet::new(),
             duck_failed: HashSet::new(),
             duck_kept: Default::default(),
@@ -85,7 +82,6 @@ impl MediaFactsOwner {
             proxy_dir: Arc::from(Path::new("")),
             still_dir: Arc::from(Path::new("")),
             transcribed: Arc::new(HashSet::new()),
-            workers: None,
             duck_measuring: HashSet::new(),
             duck_failed: HashSet::new(),
             duck_kept: Default::default(),
@@ -215,22 +211,15 @@ impl MediaFactsOwner {
         }
     }
 
-    pub(in crate::live) fn request_thumbs(
-        &mut self,
-        id: MediaId,
-        wanted: String,
-        job: impl FnOnce() + Send + 'static,
-    ) {
+    pub(in crate::live) fn want_thumbs(&mut self, id: MediaId, wanted: String) -> bool {
         if self.thumbs_wanted.get(&id) == Some(&wanted) {
-            return;
+            return false;
         }
         self.thumbs_wanted.insert(id, wanted);
         if self.thumbs.contains(&id) {
             Arc::make_mut(&mut self.thumbs).remove(&id);
         }
-        if let Some(workers) = &self.workers {
-            workers.run(job);
-        }
+        true
     }
 
     pub(in crate::live) fn thumb_wanted(&self, media: MediaId, wanted: &str) -> bool {
@@ -241,14 +230,9 @@ impl MediaFactsOwner {
         Arc::make_mut(&mut self.thumbs).insert(media);
     }
 
-    pub(in crate::live) fn request_waveform(
-        &mut self,
-        id: MediaId,
-        wanted: String,
-        job: impl FnOnce() + Send + 'static,
-    ) {
+    pub(in crate::live) fn want_waveform(&mut self, id: MediaId, wanted: String) -> bool {
         if self.waveforms_wanted.get(&id) == Some(&wanted) {
-            return;
+            return false;
         }
         self.waveforms_wanted.insert(id, wanted);
         if self.waveforms.contains_key(&id) {
@@ -256,9 +240,7 @@ impl MediaFactsOwner {
             map.remove(&id);
             self.waveforms = Arc::new(map);
         }
-        if let Some(workers) = &self.workers {
-            workers.run(job);
-        }
+        true
     }
 
     pub(in crate::live) fn waveform_wanted(&self, media: MediaId, wanted: &str) -> bool {

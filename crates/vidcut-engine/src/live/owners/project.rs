@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 use vidcut_base::Result;
 use vidcut_bridge::{HistoryPreview, PreviewAt, ProjectSnap, RegistersSnapshot};
@@ -18,11 +19,9 @@ use vidcut_storage::Store;
 use vidcut_storage::live_file::{LiveFile, Saved, Saving, Written};
 
 use crate::env::AvEnv;
-use crate::live::Msg;
-use crate::live::handle::Preview;
+use crate::live::{HistoryPreviewWork, Msg};
 
 type PgStamp = u64;
-type MakePreviews = fn(Sender<Msg>, Arc<dyn Fn() + Send + Sync>) -> Option<Sender<Preview>>;
 
 struct HeadlessProject {
     path: Option<PathBuf>,
@@ -109,11 +108,11 @@ pub(in crate::live) struct ProjectOwner {
     open_epoch: u64,
     history_preview: Option<Arc<HistoryPreview>>,
     preview_wanted: Option<(PreviewAt, u64)>,
-    previews: Option<Sender<Preview>>,
-    past: vidcut_edit::past::Past,
+    preview_pending: Option<(PreviewAt, u64, Instant)>,
+    preview_running: bool,
+    past: Option<vidcut_edit::past::Past>,
     coloring: Option<Arc<Project>>,
     uncolored: Option<Arc<Project>>,
-    spawn_colors: fn(Box<dyn FnOnce() + Send>) -> bool,
     powergrades: Arc<PowerGrades>,
     powergrades_dir: Arc<Path>,
     powergrades_stamp: Option<PgStamp>,
@@ -123,10 +122,7 @@ pub(in crate::live) struct ProjectOwner {
 }
 
 impl ProjectOwner {
-    pub(in crate::live) fn new(
-        registers_dir: Option<Arc<Path>>,
-        spawn_colors: fn(Box<dyn FnOnce() + Send>) -> bool,
-    ) -> Self {
+    pub(in crate::live) fn new(registers_dir: Option<Arc<Path>>) -> Self {
         let env = AvEnv::new();
         let (powergrades, powergrades_stamp) = match env.load_powergrades_with_rev() {
             Ok((pg, rev)) => (pg, Some(rev)),
@@ -140,11 +136,11 @@ impl ProjectOwner {
             open_epoch: 0,
             history_preview: None,
             preview_wanted: None,
-            previews: None,
-            past: Default::default(),
+            preview_pending: None,
+            preview_running: false,
+            past: Some(Default::default()),
             coloring: None,
             uncolored: None,
-            spawn_colors,
             powergrades: Arc::new(powergrades),
             powergrades_dir: Arc::from(env.powergrades_dir()),
             powergrades_stamp,
@@ -164,11 +160,11 @@ impl ProjectOwner {
             open_epoch: 0,
             history_preview: None,
             preview_wanted: None,
-            previews: None,
-            past: Default::default(),
+            preview_pending: None,
+            preview_running: false,
+            past: Some(Default::default()),
             coloring: None,
             uncolored: None,
-            spawn_colors: |_| false,
             powergrades: Arc::default(),
             powergrades_dir: Arc::from(Path::new("")),
             powergrades_stamp: None,
@@ -252,6 +248,7 @@ impl ProjectOwner {
     }
 
     pub(in crate::live) fn close(&mut self) -> Vec<Saved> {
+        self.preview_pending = None;
         let saved = self.open.take().map(|mut open| open.close());
         self.open_epoch = self.open_epoch.wrapping_add(1);
         saved.unwrap_or_default()
@@ -485,7 +482,6 @@ impl ProjectOwner {
         &mut self,
         change: &ProjectChange,
         sheet_id: &SheetId,
-        tx: &Sender<Msg>,
     ) -> Option<ProjectRefresh> {
         let Some(open) = self.open.as_mut() else {
             self.snap = None;
@@ -538,9 +534,10 @@ impl ProjectOwner {
         let was = self.snap.as_ref().filter(|s| s.path == path);
         let prev_colors = was.map(|s| s.colors);
         let before_fps = was.map(|s| s.project.fps());
-        let colors = self.colors_of(sheet_id, &project, prev_colors, tx);
+        let colors = self.colors_of(sheet_id, &project, prev_colors);
         self.history_preview = None;
         self.preview_wanted = None;
+        self.preview_pending = None;
         self.snap = Some(ProjectSnap {
             path: path.clone(),
             colors,
@@ -576,7 +573,6 @@ impl ProjectOwner {
         sheet_id: &SheetId,
         p: &Arc<Project>,
         was: Option<TimelineSpace>,
-        tx: &Sender<Msg>,
     ) -> TimelineSpace {
         self.uncolored = None;
         if was.is_none() {
@@ -589,38 +585,24 @@ impl ProjectOwner {
             return vidcut_plan::render::timeline_colors(p, sheet_id);
         };
         self.uncolored = Some(p.clone());
-        self.color_next(tx);
         was
     }
 
-    fn color_next(&mut self, tx: &Sender<Msg>) {
+    pub(in crate::live) fn take_color_work(&mut self) -> Option<Arc<Project>> {
         if self.coloring.is_some() {
-            return;
+            return None;
         }
-        let Some(p) = self.uncolored.take() else {
-            return;
-        };
-        let (tx, of) = (tx.clone(), p.clone());
-        let job = move || {
-            let colors = vidcut_plan::render::timeline_colors(&of, &of.open_sheet());
-            let _ = tx.send(Msg::Colors(of, colors));
-        };
-        let spawned = (self.spawn_colors)(Box::new(job));
-        self.coloring = spawned.then_some(p);
+        let p = self.uncolored.take()?;
+        self.coloring = Some(p.clone());
+        Some(p)
     }
 
-    pub(in crate::live) fn colored(
-        &mut self,
-        of: &Arc<Project>,
-        colors: TimelineSpace,
-        tx: &Sender<Msg>,
-    ) -> bool {
+    pub(in crate::live) fn colored(&mut self, of: &Arc<Project>, colors: TimelineSpace) -> bool {
         if !(self.coloring.as_ref()).is_some_and(|p| Arc::ptr_eq(p, of)) {
             return false;
         }
         self.coloring = None;
         if self.uncolored.is_some() {
-            self.color_next(tx);
             return false;
         }
         if let Some(snap) = &mut self.snap
@@ -637,15 +619,10 @@ impl ProjectOwner {
         self.coloring.is_some()
     }
 
-    pub(in crate::live) fn preview_step(
-        &mut self,
-        at: Option<PreviewAt>,
-        tx: &Sender<Msg>,
-        notify: &Arc<dyn Fn() + Send + Sync>,
-        make_previews: MakePreviews,
-    ) -> bool {
+    pub(in crate::live) fn preview_step(&mut self, at: Option<PreviewAt>, now: Instant) -> bool {
         let (Some(open), Some(at)) = (&mut self.open, at) else {
             self.preview_wanted = None;
+            self.preview_pending = None;
             return self.history_preview.take().is_some();
         };
         let rev = open.project().rev;
@@ -659,29 +636,48 @@ impl ProjectOwner {
         }
         self.preview_wanted = Some((at, rev));
         if open.save_failed() {
-            let past = &mut self.past;
+            self.preview_pending = None;
+            let past = self.past.get_or_insert_with(Default::default);
             let result = open.read(|editor| match at {
                 PreviewAt::Step(step) => past.project_at(editor, step),
                 PreviewAt::Version(id, k) => past.version_at(editor, id, k),
             });
-            return self.previewed(at, rev, result);
+            return self.previewed(at, rev, result, None);
         }
-        let job = Preview {
+        let due = self
+            .preview_pending
+            .map_or(now + Duration::from_millis(30), |(_, _, d)| d);
+        self.preview_pending = Some((at, rev, due));
+        false
+    }
+
+    pub(in crate::live) fn take_due_preview(
+        &mut self,
+        now: Instant,
+    ) -> (Option<Instant>, Option<HistoryPreviewWork>) {
+        if self.preview_running {
+            return (None, None);
+        }
+        let Some((at, rev, due)) = self.preview_pending else {
+            return (None, None);
+        };
+        if now < due {
+            return (Some(due), None);
+        }
+        self.preview_pending = None;
+        let Some(open) = self.open.as_ref().filter(|o| o.project().rev == rev) else {
+            return (None, None);
+        };
+        self.preview_running = true;
+        let work = HistoryPreviewWork {
             store: (*open.store).clone(),
             saving: open.until_saved(),
             project: open.project().clone(),
             at,
             rev,
+            past: self.past.take().unwrap_or_default(),
         };
-        if self.previews.is_none() {
-            self.previews = make_previews(tx.clone(), notify.clone());
-        }
-        if let Some(previews) = &self.previews
-            && previews.send(job).is_err()
-        {
-            self.previews = None;
-        }
-        false
+        (None, Some(work))
     }
 
     pub(in crate::live) fn previewed(
@@ -689,7 +685,12 @@ impl ProjectOwner {
         at: PreviewAt,
         rev: u64,
         result: Result<Arc<Project>>,
+        past: Option<vidcut_edit::past::Past>,
     ) -> bool {
+        if let Some(p) = past {
+            self.past = Some(p);
+            self.preview_running = false;
+        }
         let now = self.open.as_ref().map(|o| o.project().rev);
         if self.preview_wanted != Some((at, rev)) || now != Some(rev) {
             return false;

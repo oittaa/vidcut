@@ -120,8 +120,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
         }
         Request::Project(ProjectCommand::CacheStatus {}) => match live.project.project() {
             Some(p) => {
-                let Some(status) = live.playback.render_status(p, sheet_id, envelope.dry_run)
-                else {
+                let status = live.playback.render_status(p, sheet_id, envelope.dry_run);
+                live.flush_render_actions();
+                let Some(status) = status else {
                     return Step::Now(Err(Error::internal("no render cache")));
                 };
                 Step::Now(Ok(Response {
@@ -165,6 +166,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                             live.playback.render_now(p, sheet_id, at)
                         }
                     };
+                    live.flush_render_actions();
                     let Some(status) = status else {
                         return Step::Now(Err(Error::internal("no render cache")));
                     };

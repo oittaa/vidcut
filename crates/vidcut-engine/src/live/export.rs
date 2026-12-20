@@ -174,7 +174,7 @@ impl Live {
         id: JobId,
         outcome: JobOutcome,
         pieces: Vec<vidcut_log::Piece>,
-    ) {
+    ) -> bool {
         match outcome {
             JobOutcome::Export {
                 result,
@@ -192,7 +192,7 @@ impl Live {
                         &Err(Error::internal("mask tracking lost its job")),
                         Vec::new(),
                     );
-                    return;
+                    return true;
                 };
                 for p in pieces {
                     job.pieces.push(p.part, p.took);
@@ -258,7 +258,7 @@ impl Live {
                                 }
                             }
                         }
-                        return;
+                        return true;
                     }
                 };
                 let after = self.jobs.take_after_tracks(Some(id));
@@ -286,7 +286,7 @@ impl Live {
                         &Err(Error::internal("background command lost its job")),
                         Vec::new(),
                     );
-                    return;
+                    return true;
                 };
                 for p in pieces {
                     inflight.pieces.push(p.part, p.took);
@@ -361,9 +361,9 @@ impl Live {
                 }
             }
             JobOutcome::EditNeed(result) => {
-                self.jobs.finish_unlisted(id);
+                self.jobs.finish_unlisted(id, &self.tx);
                 let Some(WaitingJob::EditNeed(mut inflight)) = self.jobs.take_waiting(id) else {
-                    return;
+                    return true;
                 };
                 for p in pieces {
                     inflight.pieces.push(p.part, p.took);
@@ -397,7 +397,7 @@ impl Live {
                 }
             }
             JobOutcome::Measured(result) => {
-                self.jobs.finish_unlisted(id);
+                self.jobs.finish_unlisted(id, &self.tx);
                 let Some(WaitingJob::Measure {
                     job,
                     envelope,
@@ -405,7 +405,7 @@ impl Live {
                     playhead,
                 }) = self.jobs.take_waiting(id)
                 else {
-                    return;
+                    return true;
                 };
                 let job = *job;
                 for p in pieces {
@@ -445,16 +445,16 @@ impl Live {
                                 }
                             }
                         }
-                        return;
+                        return true;
                     }
                 };
                 self.finish(job, result);
             }
             JobOutcome::CreatedFromOtio { dry_run, result } => {
-                self.jobs.finish_unlisted(id);
+                self.jobs.finish_unlisted(id, &self.tx);
                 let Some(WaitingJob::CreateFromOtio { job, rev }) = self.jobs.take_waiting(id)
                 else {
-                    return;
+                    return true;
                 };
                 let job = *job;
                 for p in pieces {
@@ -501,9 +501,9 @@ impl Live {
                 }
             }
             JobOutcome::Task(result) => {
-                self.jobs.finish_unlisted(id);
+                self.jobs.finish_unlisted(id, &self.tx);
                 let Some(WaitingJob::Task { job, rev }) = self.jobs.take_waiting(id) else {
-                    return;
+                    return true;
                 };
                 let job = *job;
                 for p in pieces {
@@ -516,10 +516,10 @@ impl Live {
                 self.answered(job, result);
             }
             JobOutcome::GuiState(result) => {
-                self.jobs.finish_unlisted(id);
+                self.jobs.finish_unlisted(id, &self.tx);
                 let Some(WaitingJob::GuiChange { job, rev, reply }) = self.jobs.take_waiting(id)
                 else {
-                    return;
+                    return true;
                 };
                 let job = *job;
                 for p in pieces {
@@ -565,14 +565,14 @@ impl Live {
                 self.answered(job, result);
             }
             JobOutcome::Layout { result, update } => {
-                self.jobs.finish_unlisted(id);
+                self.jobs.finish_unlisted(id, &self.tx);
                 if let Some((locked, active)) = update
                     && self.settings.update_layout(locked, active)
                 {
                     self.dirty = true;
                 }
                 let Some(WaitingJob::Layout { job, rev }) = self.jobs.take_waiting(id) else {
-                    return;
+                    return true;
                 };
                 let job = *job;
                 for p in pieces {
@@ -584,7 +584,124 @@ impl Live {
                 });
                 self.answered(job, result);
             }
+            JobOutcome::Masks { failed, error } => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                self.media_facts.finish_masks(failed);
+                if let Some(e) = error {
+                    self.notice(format!("The Magic Mask isn't made: {e}"), true);
+                }
+                self.schedule_timeline();
+                return true;
+            }
+            JobOutcome::Ducking {
+                measured,
+                kept,
+                failed,
+                failed_ids,
+            } => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                let heard = self
+                    .media_facts
+                    .apply_duck_heard(measured, kept, failed, failed_ids);
+                if let Some(e) = heard.notice {
+                    self.notice(format!("Ducking isn't heard: {e}"), true);
+                }
+                if heard.refresh {
+                    self.schedule_timeline();
+                }
+                return true;
+            }
+            JobOutcome::Colors { project, colors } => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                self.colored(&project, colors);
+                return true;
+            }
+            JobOutcome::HistoryCompact => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                return false;
+            }
+            JobOutcome::HistoryPreview {
+                at,
+                rev,
+                result,
+                past,
+            } => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                return self.previewed(at, rev, result, Some(*past));
+            }
+            JobOutcome::Thumbs {
+                media,
+                wanted,
+                result,
+            } => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                if !self.media_facts.thumb_wanted(media, &wanted) {
+                    return false;
+                }
+                return match result {
+                    Ok(true) => {
+                        self.media_facts.record_thumb(media);
+                        true
+                    }
+                    Ok(false) => false,
+                    Err(e) => {
+                        self.notice(format!("thumbnails for {media}: {e}"), true);
+                        true
+                    }
+                };
+            }
+            JobOutcome::Waveform {
+                media,
+                wanted,
+                result,
+            } => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                if !self.media_facts.waveform_wanted(media, &wanted) {
+                    return false;
+                }
+                return match result {
+                    Ok(w) => {
+                        self.media_facts.record_waveform(media, *w);
+                        true
+                    }
+                    Err(e) => {
+                        self.notice(format!("waveform of {media}: {e}"), true);
+                        true
+                    }
+                };
+            }
+            JobOutcome::RenderPlan { edits, whole } => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                let recount = self.playback.render_planned(edits, whole.map(|w| *w));
+                self.flush_render_actions();
+                if recount {
+                    self.recount_render_cache();
+                }
+                return true;
+            }
+            JobOutcome::RenderIndex(index) => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                if self.playback.render_scanned(*index) {
+                    self.recount_render_cache();
+                }
+                self.flush_render_actions();
+                return true;
+            }
+            JobOutcome::RenderCache { done, error } => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                if self.playback.render_ended(id, done, error) {
+                    self.recount_render_cache();
+                }
+                self.flush_render_actions();
+                return true;
+            }
+            JobOutcome::Wipe { key, result } => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                self.playback.wipe_loaded(key, result.ok());
+                return false;
+            }
         }
+        true
     }
 
     pub(super) fn job_done(
@@ -883,8 +1000,7 @@ impl Live {
     }
 
     pub(super) fn preview_step(&mut self, at: Option<PreviewAt>) -> bool {
-        self.project
-            .preview_step(at, &self.tx, &self.notify, owners::jobs::spawn::previews)
+        self.project.preview_step(at, Instant::now())
     }
 
     pub(super) fn previewed(
@@ -892,8 +1008,9 @@ impl Live {
         at: PreviewAt,
         rev: u64,
         result: Result<Arc<Project>>,
+        past: Option<vidcut_edit::past::Past>,
     ) -> bool {
-        let changed = self.project.previewed(at, rev, result);
+        let changed = self.project.previewed(at, rev, result, past);
         if changed {
             self.dirty = true;
         }
