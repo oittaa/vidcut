@@ -71,9 +71,9 @@ pub fn network() {
 }
 
 pub fn present(dir: &Path, f: &File) -> bool {
-    MODEL_STORE
-        .get()
-        .is_some_and(|s| s.has_file(dir, f.name, f.bytes))
+    store()
+        .expect("model store is not configured")
+        .has_file(dir, f.name, f.bytes)
 }
 
 pub(crate) fn ready(dir: &Path, f: &File, download: bool) -> Result<()> {

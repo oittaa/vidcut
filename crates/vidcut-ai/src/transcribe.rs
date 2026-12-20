@@ -73,15 +73,17 @@ impl Telling {
 
 fn needed_for(dir: &Path, files: &[&File], vad: bool) -> Vec<Need> {
     let mut out = Vec::new();
-    let has_runtime = crate::models::store().is_ok_and(|s| {
-        RUNTIME.is_some_and(|r| s.has_runtime(dir, catalog::TRANSCRIBE_CPP, r.library))
-    });
-    if let Some(r) = RUNTIME.filter(|_| !has_runtime) {
-        out.push(Need {
-            title: "transcribe.cpp's library".into(),
-            bytes: Some(r.bytes),
-            system: false,
-        });
+    if let Some(r) = RUNTIME {
+        let has_runtime = crate::models::store()
+            .expect("model store is not configured")
+            .has_runtime(dir, catalog::TRANSCRIBE_CPP, r.library);
+        if !has_runtime {
+            out.push(Need {
+                title: "transcribe.cpp's library".into(),
+                bytes: Some(r.bytes),
+                system: false,
+            });
+        }
     }
     let wanted = vad
         .then_some(&SILERO_VAD)
