@@ -25,7 +25,11 @@ impl Live {
     pub(in crate::live) fn run_projectless(&self, envelope: Envelope) -> Step {
         Step::Job(
             JobKind::Command,
-            Box::new(JobWork::Projectless(Box::new(envelope))),
+            Box::new(JobWork::Projectless {
+                envelope: Box::new(envelope),
+                prefs: self.settings.prefs_arc(),
+                load_error: self.settings.load_error().cloned(),
+            }),
         )
     }
 
@@ -53,6 +57,7 @@ impl Live {
                 work: Box::new(JobWork::UnpackOtioz {
                     project_path: path,
                     request: Box::new(check.request),
+                    prefs: self.settings.prefs_arc(),
                 }),
                 then: Box::new(envelope),
                 playhead: None,
@@ -107,6 +112,8 @@ impl Live {
                 path,
                 envelope: Box::new(envelope),
                 work,
+                prefs: self.settings.prefs_arc(),
+                load_error: self.settings.load_error().cloned(),
             }),
         )
     }
@@ -230,7 +237,7 @@ impl Live {
         let Some(path) = self.project.open_path() else {
             return Err(self.no_project());
         };
-        let mut env = AvEnv::for_project(&path)
+        let mut env = AvEnv::for_project(&path, self.settings.prefs_arc())
             .with_tracks(handed)
             .following(origin != (Origin::Gui { drag: true }));
         if !self.headless {
@@ -256,7 +263,8 @@ impl Live {
             return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(no_project())));
         };
         let origin = inflight.origin;
-        let mut env = AvEnv::for_project(&path).following(origin != (Origin::Gui { drag: true }));
+        let mut env = AvEnv::for_project(&path, self.settings.prefs_arc())
+            .following(origin != (Origin::Gui { drag: true }));
         if inflight.heard_only {
             env = env.heard_only();
         }

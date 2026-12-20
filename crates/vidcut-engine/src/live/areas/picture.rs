@@ -200,7 +200,12 @@ pub(in crate::live) fn tool_notice(cmd: &PictureCommand, r: &Response) -> Option
     }
 }
 
-pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> Result<Response> {
+pub(super) fn run_projectless(
+    envelope: Envelope,
+    prefs: &vidcut_settings::preferences::Preferences,
+    load_error: Option<&Error>,
+    pieces: &mut LocalPieces,
+) -> Result<Response> {
     let response = match &envelope.request {
         Request::Picture(PictureCommand::LooksList { kind }) => {
             crate::session::picture_answer(vidcut_commands::PictureAnswer::LooksList(Box::new(
@@ -210,7 +215,9 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
         Request::Picture(PictureCommand::PluginsList { format, all }) => {
             let listed = pieces.record("audio_plugins", || -> Result<_> {
                 crate::cache_store::ready();
-                let prefs = crate::preferences::load()?;
+                if let Some(e) = load_error {
+                    return Err(e.clone());
+                }
                 let cat = vidcut_play::plugins::catalog();
                 Ok(crate::session::describe_plugins(
                     &cat,
@@ -226,7 +233,9 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
         Request::Picture(PictureCommand::PluginsParams { plugin, format }) => {
             let answer = pieces.record("audio_plugins", || -> Result<_> {
                 crate::cache_store::ready();
-                let prefs = crate::preferences::load()?;
+                if let Some(e) = load_error {
+                    return Err(e.clone());
+                }
                 let cat = vidcut_play::plugins::catalog();
                 let Some(info) = cat.find_by_query(plugin, *format) else {
                     return Err(Error::not_found(format!("no audio plugin {plugin}")));
@@ -254,8 +263,10 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
         Request::Picture(PictureCommand::PluginsRescan { clear_failed }) => {
             let listed = pieces.record("audio_plugins", || -> Result<_> {
                 crate::cache_store::ready();
-                let prefs = crate::preferences::load()?;
-                let cfg = crate::preferences::audio_plugin_scan_config(&prefs);
+                if let Some(e) = load_error {
+                    return Err(e.clone());
+                }
+                let cfg = crate::system::audio_plugin_scan_config(prefs);
                 let cat = vidcut_play::plugins::refresh_catalog(&cfg, *clear_failed);
                 Ok(crate::session::describe_plugins(
                     &cat,

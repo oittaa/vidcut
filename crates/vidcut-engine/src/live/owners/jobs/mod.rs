@@ -62,47 +62,67 @@ pub(in crate::live) enum JobWork {
         project: Box<Project>,
         project_path: PathBuf,
         params: Box<ExportParams>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
     },
     MaskRetrack {
         project: Box<Project>,
         looks: Vec<vidcut_edit::editor::TrackNeed>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
     },
-    Need(Box<vidcut_edit::editor::Need>),
-    EditNeed(Box<vidcut_edit::editor::Need>),
+    Need {
+        need: Box<vidcut_edit::editor::Need>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
+    },
+    EditNeed {
+        need: Box<vidcut_edit::editor::Need>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
+    },
     UnpackOtioz {
         project_path: PathBuf,
         request: Box<Request>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
     },
     GalleryGrab {
         project: Box<Project>,
         project_path: PathBuf,
         looks: Vec<vidcut_project::measure::PlanSpec>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
     },
     CreateFromOtio {
         target: PathBuf,
         source: PathBuf,
         format: Box<Format>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
         dry_run: bool,
     },
-    Projectless(Box<Envelope>),
+    Projectless {
+        envelope: Box<Envelope>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
+        load_error: Option<Error>,
+    },
     ProjectTask {
         project: Box<Project>,
         path: PathBuf,
         envelope: Box<Envelope>,
         work: Work,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
+        load_error: Option<Error>,
     },
     RenderQueueItem {
         picked: Box<crate::queue::Picked>,
         project_path: PathBuf,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
     },
     GalleryExport {
         project: Box<Project>,
         path: PathBuf,
         envelope: Box<Envelope>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
     },
     CacheRender {
         project: Box<Project>,
         path: PathBuf,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
         upscale: bool,
         dry_run: bool,
     },
@@ -128,10 +148,12 @@ pub(in crate::live) enum JobWork {
         project: Box<Project>,
         clicks: Vec<vidcut_edit::editor::MaskNeed>,
         tracks: Vec<vidcut_edit::editor::TrackNeed>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
     },
     Ducking {
         measured: Vec<Unmeasured>,
         wanted: Vec<(Unmeasured, vidcut_project::model::Media)>,
+        prefs: Arc<vidcut_settings::preferences::Preferences>,
     },
     Colors(Arc<Project>),
     HistoryCompact(Arc<vidcut_storage::Store>),
@@ -141,6 +163,7 @@ pub(in crate::live) enum JobWork {
         lut: Option<PathBuf>,
         look: String,
         wanted: String,
+        gpu_decoding: crate::system::GpuDecoding,
     },
     Waveforms {
         media: MediaId,
@@ -156,7 +179,10 @@ pub(in crate::live) enum JobWork {
         dir: PathBuf,
     },
     RenderCache(Box<RenderCacheWork>),
-    Wipe(Box<WipeRequest>),
+    Wipe {
+        req: Box<WipeRequest>,
+        gpu_decoding: crate::system::GpuDecoding,
+    },
 }
 
 pub(crate) enum JobOutcome {
@@ -182,6 +208,7 @@ pub(crate) enum JobOutcome {
     GuiState(Box<Result<GuiState>>),
     Layout {
         result: Result<Response>,
+        persist: Option<(Option<bool>, Option<String>)>,
         update: Option<(Option<bool>, Option<String>)>,
     },
     Masks {
@@ -325,9 +352,11 @@ impl JobWork {
             | Self::WriteScreenshot { .. }
             | Self::RenderCache(_) => "export",
             Self::MaskRetrack { .. } | Self::Masks { .. } | Self::Ducking { .. } => "analysis",
-            Self::Need(need) | Self::EditNeed(need) => crate::live::helpers::need_part(need),
+            Self::Need { need, .. } | Self::EditNeed { need, .. } => {
+                crate::live::helpers::need_part(need)
+            }
             Self::UnpackOtioz { .. } | Self::CreateFromOtio { .. } => "interop",
-            Self::Projectless(_) | Self::ProjectTask { .. } => "engine",
+            Self::Projectless { .. } | Self::ProjectTask { .. } => "engine",
             Self::SaveDynamicsPreset { .. }
             | Self::HistoryCompact(_)
             | Self::HistoryPreview(_)
@@ -335,7 +364,7 @@ impl JobWork {
             Self::AwaitGui(_) | Self::Layout { .. } => "window",
             Self::Colors(_) | Self::RenderPlan(_) => "plan",
             Self::Thumbnails { .. } | Self::Waveforms { .. } => "media",
-            Self::Wipe(req) => match req.as_ref() {
+            Self::Wipe { req, .. } => match req.as_ref() {
                 WipeRequest::Still { .. } => "media",
                 WipeRequest::Frame { .. } => "export",
             },

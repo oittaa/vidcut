@@ -1,4 +1,4 @@
-pub mod preferences;
+mod preferences;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use vidcut_storage::cache::Policy;
 use vidcut_storage::settings::watch::Watcher;
 
 use crate::live::Msg;
-use crate::system::GpuDecoding;
+use crate::system::{GpuDecoding, SharedPrefs};
 
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
 
@@ -80,9 +80,11 @@ pub(in crate::live) struct SettingsSnapshot {
 }
 
 pub(in crate::live) struct SettingsOwner {
-    prefs: Preferences,
+    prefs: Arc<Preferences>,
     ignored: Vec<String>,
     load_error: Option<Error>,
+    bridge_prefs: Option<SharedPrefs>,
+    last_own_layout: Option<preferences::OwnLayoutWrite>,
     _preferences: Option<Watcher>,
     _themes: Option<Watcher>,
     omarchy: Option<Watcher>,
@@ -128,8 +130,15 @@ pub(in crate::live) struct SettingsOwner {
 }
 
 impl SettingsOwner {
-    pub(in crate::live) fn new(tx: &Sender<Msg>) -> (Self, Option<String>) {
+    pub(in crate::live) fn new(
+        tx: &Sender<Msg>,
+        bridge_prefs: Option<SharedPrefs>,
+    ) -> (Self, Option<String>) {
         let (prefs, ignored, load_error) = load_prefs();
+        let prefs = Arc::new(prefs);
+        if let Some(shared) = &bridge_prefs {
+            shared.set(prefs.clone(), load_error.clone());
+        }
         let (theme, theme_error) = chosen_theme(&prefs.appearance.theme);
         let preferences = vidcut_storage::settings::preferences_path();
         let themes = vidcut_storage::settings::themes::dir();
@@ -185,6 +194,8 @@ impl SettingsOwner {
             prefs,
             ignored,
             load_error,
+            bridge_prefs,
+            last_own_layout: None,
         };
         owner.watch_omarchy(&owner.prefs.appearance.theme.clone(), tx);
         (owner, theme_error)
@@ -192,6 +203,7 @@ impl SettingsOwner {
 
     pub(in crate::live) fn headless() -> Self {
         let (prefs, ignored, load_error) = load_prefs();
+        let prefs = Arc::new(prefs);
         let bindings = Arc::new(preferences::bindings_of(&prefs).unwrap_or_default());
         Self {
             _preferences: None,
@@ -239,12 +251,14 @@ impl SettingsOwner {
             prefs,
             ignored,
             load_error,
+            bridge_prefs: None,
+            last_own_layout: None,
         }
     }
 
     pub(in crate::live) fn reload_preferences(&mut self, tx: &Sender<Msg>) -> PrefsReloaded {
         let (prefs, ignored, own_layout, load_error) =
-            match preferences::load_with_own_layout_check() {
+            match preferences::load_with_own_layout_check(&mut self.last_own_layout) {
                 Ok((p, ignored, own)) => (p, ignored, own, None),
                 Err(e) => (Preferences::default(), Vec::new(), false, Some(e)),
             };
@@ -259,7 +273,11 @@ impl SettingsOwner {
         load_error: Option<Error>,
         tx: Option<&Sender<Msg>>,
     ) -> PrefsReloaded {
-        self.prefs = prefs.clone();
+        let prefs_arc = Arc::new(prefs.clone());
+        if let Some(shared) = &self.bridge_prefs {
+            shared.set(prefs_arc.clone(), load_error.clone());
+        }
+        self.prefs = prefs_arc;
         self.ignored = ignored;
         self.load_error = load_error;
         let cache_policy = preferences::policy_of(&prefs);
@@ -500,6 +518,36 @@ impl SettingsOwner {
         &self.prefs
     }
 
+    pub(in crate::live) fn prefs_arc(&self) -> Arc<Preferences> {
+        self.prefs.clone()
+    }
+
+    pub(in crate::live) fn load_error(&self) -> Option<&Error> {
+        self.load_error.as_ref()
+    }
+
+    pub(in crate::live) fn checked_playback_files(
+        &self,
+    ) -> Result<&vidcut_settings::preferences::PlaybackFiles> {
+        if let Some(e) = &self.load_error {
+            return Err(e.clone());
+        }
+        Ok(&self.prefs.playback_files)
+    }
+
+    pub(in crate::live) fn set_layout(
+        &mut self,
+        locked: Option<bool>,
+        active: Option<String>,
+    ) -> Result<()> {
+        preferences::set_layout(locked, active, &mut self.last_own_layout)
+    }
+
+    pub(crate) fn playback_files_from_disk() -> Result<vidcut_settings::preferences::PlaybackFiles>
+    {
+        preferences::read_playback_files()
+    }
+
     pub(in crate::live) fn gpu_decoding(&self) -> GpuDecoding {
         GpuDecoding::of(&self.prefs.gpu)
     }
@@ -537,7 +585,7 @@ impl SettingsOwner {
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
     ) -> Result<(vidcut_commands::PreferencesAnswer, Option<PrefsReloaded>)> {
-        let (answer, prefs) = preferences::set(patch, dry_run)?;
+        let (answer, prefs) = preferences::set(patch, dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }
@@ -550,7 +598,7 @@ impl SettingsOwner {
         vidcut_commands::PreferencesResetAnswer,
         Option<PrefsReloaded>,
     )> {
-        let (answer, prefs) = preferences::reset(dry_run)?;
+        let (answer, prefs) = preferences::reset(dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }
@@ -561,7 +609,7 @@ impl SettingsOwner {
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
     ) -> Result<(vidcut_commands::ViewerGuidesAnswer, Option<PrefsReloaded>)> {
-        let (answer, prefs) = preferences::set_guides(patch, dry_run)?;
+        let (answer, prefs) = preferences::set_guides(patch, dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }
@@ -572,7 +620,7 @@ impl SettingsOwner {
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
     ) -> Result<(vidcut_commands::ViewerScopesAnswer, Option<PrefsReloaded>)> {
-        let (answer, prefs) = preferences::set_scopes(patch, dry_run)?;
+        let (answer, prefs) = preferences::set_scopes(patch, dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run && *patch != Default::default())
             .then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
@@ -586,7 +634,13 @@ impl SettingsOwner {
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
     ) -> Result<(Vec<String>, Option<PrefsReloaded>)> {
-        let (favorites, prefs) = preferences::set_favorite_effects(add, remove, toggle, dry_run)?;
+        let (favorites, prefs) = preferences::set_favorite_effects(
+            add,
+            remove,
+            toggle,
+            dry_run,
+            &mut self.last_own_layout,
+        )?;
         let reloaded = (!dry_run && favorites != *self.favorite_effects)
             .then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((favorites, reloaded))
@@ -609,7 +663,8 @@ impl SettingsOwner {
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
     ) -> Result<(vidcut_commands::KeysChangedAnswer, Option<PrefsReloaded>)> {
-        let (answer, prefs) = preferences::keys_set(action, keys, dry_run)?;
+        let (answer, prefs) =
+            preferences::keys_set(action, keys, dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }
@@ -620,7 +675,7 @@ impl SettingsOwner {
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
     ) -> Result<(vidcut_commands::KeysChangedAnswer, Option<PrefsReloaded>)> {
-        let (answer, prefs) = preferences::keys_reset(action, dry_run)?;
+        let (answer, prefs) = preferences::keys_reset(action, dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }
@@ -638,7 +693,7 @@ impl SettingsOwner {
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
     ) -> Result<(vidcut_commands::KeysChangedAnswer, Option<PrefsReloaded>)> {
-        let (answer, prefs) = preferences::keys_use(set, dry_run)?;
+        let (answer, prefs) = preferences::keys_use(set, dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }
@@ -652,7 +707,14 @@ impl SettingsOwner {
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
     ) -> Result<(vidcut_commands::KeysSavedAnswer, Option<PrefsReloaded>)> {
-        let (answer, prefs) = preferences::keys_save(name, overwrite, keys, from, dry_run)?;
+        let (answer, prefs) = preferences::keys_save(
+            name,
+            overwrite,
+            keys,
+            from,
+            dry_run,
+            &mut self.last_own_layout,
+        )?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }
@@ -663,7 +725,7 @@ impl SettingsOwner {
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
     ) -> Result<(vidcut_commands::KeysDeletedAnswer, Option<PrefsReloaded>)> {
-        let (answer, prefs) = preferences::keys_delete(name, dry_run)?;
+        let (answer, prefs) = preferences::keys_delete(name, dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run && answer.was_in_force)
             .then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
@@ -686,7 +748,8 @@ impl SettingsOwner {
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
     ) -> Result<(vidcut_commands::KeysImportedAnswer, Option<PrefsReloaded>)> {
-        let (answer, prefs) = preferences::keys_import(path, name, overwrite, dry_run)?;
+        let (answer, prefs) =
+            preferences::keys_import(path, name, overwrite, dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }
@@ -712,8 +775,14 @@ impl SettingsOwner {
         vidcut_commands::IndexLayoutsSaveAnswer,
         Option<PrefsReloaded>,
     )> {
-        let (answer, prefs) =
-            preferences::index_layouts_save(name, columns, widths, overwrite, dry_run)?;
+        let (answer, prefs) = preferences::index_layouts_save(
+            name,
+            columns,
+            widths,
+            overwrite,
+            dry_run,
+            &mut self.last_own_layout,
+        )?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }
@@ -727,7 +796,8 @@ impl SettingsOwner {
         vidcut_commands::IndexLayoutsUseAnswer,
         Option<PrefsReloaded>,
     )> {
-        let (answer, prefs) = preferences::index_layouts_use(name, dry_run)?;
+        let (answer, prefs) =
+            preferences::index_layouts_use(name, dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }
@@ -741,7 +811,8 @@ impl SettingsOwner {
         vidcut_commands::IndexLayoutsDeleteAnswer,
         Option<PrefsReloaded>,
     )> {
-        let (answer, prefs) = preferences::index_layouts_delete(name, dry_run)?;
+        let (answer, prefs) =
+            preferences::index_layouts_delete(name, dry_run, &mut self.last_own_layout)?;
         let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
         Ok((answer, reloaded))
     }

@@ -24,13 +24,13 @@ impl SyncSound {
                 part: 1,
                 audio_scrubbing: false,
                 on_picture: None,
-                hardware: crate::preferences::gpu_decoding().on,
+                hardware: viewer.gpu_decoding().on,
                 gpu_pictures: viewer.gpu_pictures(),
                 ..Config::default()
             };
             Player::new(plan, config, output)
         };
-        let why = match start(plan.clone(), crate::live::speakers()) {
+        let why = match start(plan.clone(), crate::live::speakers(viewer.audio_device())) {
             Ok(player) => return Ok((Box::new(Self { player }), None)),
             Err(e) => e.to_string(),
         };

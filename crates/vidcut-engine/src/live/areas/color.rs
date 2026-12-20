@@ -30,6 +30,7 @@ pub(in crate::live) fn gallery_grab_work(live: &Live, envelope: &Envelope) -> Op
         project: Box::new(p.clone()),
         project_path,
         looks,
+        prefs: live.settings.prefs_arc(),
     })
 }
 
@@ -117,7 +118,13 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             }
             if live.headless {
                 let mut local = LocalPieces::default();
-                let res = run_gallery_export(project, &path, envelope, &mut local);
+                let res = run_gallery_export(
+                    project,
+                    &path,
+                    envelope,
+                    live.settings.prefs_arc(),
+                    &mut local,
+                );
                 for p in local.into_vec() {
                     job.pieces.push(p.part, p.took);
                 }
@@ -129,6 +136,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                         project: Box::new(project),
                         path,
                         envelope: Box::new(envelope),
+                        prefs: live.settings.prefs_arc(),
                     }),
                 )
             }
@@ -141,9 +149,10 @@ pub(in crate::live) fn run_gallery_export(
     project: vidcut_project::Project,
     path: &std::path::Path,
     envelope: Envelope,
+    prefs: std::sync::Arc<vidcut_settings::preferences::Preferences>,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
-    let env = AvEnv::for_project(path);
+    let env = AvEnv::for_project(path, prefs);
     let settings = env.settings_for(&envelope.request);
     pieces.record("export", || {
         crate::env::apply_sync(

@@ -27,7 +27,13 @@ struct Frame {
 }
 
 impl Frame {
-    fn of(p: &Project, sheet_id: &SheetId, at: &TimeSpec, playhead: Option<i64>) -> Result<Self> {
+    fn of(
+        p: &Project,
+        sheet_id: &SheetId,
+        at: &TimeSpec,
+        playhead: Option<i64>,
+        hardware: bool,
+    ) -> Result<Self> {
         let t = p.time_context(sheet_id, playhead).resolve(at)?;
         if t < 0 || t >= p.end(sheet_id).max(1) {
             return Err(Error::invalid(format!(
@@ -50,7 +56,7 @@ impl Frame {
         }
         let config = Config {
             audio_scrubbing: false,
-            hardware: crate::preferences::gpu_decoding().on,
+            hardware,
             gpu_pictures: gpu.gpu_pictures(),
             ..Config::default()
         };
@@ -83,8 +89,7 @@ impl Frame {
         })
     }
 
-    fn draw(&self, screen: &mut Screen, width: u32, height: u32) {
-        let preview = crate::preferences::load().is_ok_and(|p| p.viewer.upscale);
+    fn draw(&self, screen: &mut Screen, width: u32, height: u32, preview: bool) {
         let shown = &self.shown;
         let kernels: Vec<u32> = match preview {
             true => shown
@@ -123,13 +128,14 @@ pub(crate) fn render(
     out: &Path,
     width: Option<u32>,
     playhead: Option<i64>,
+    (hardware, upscale): (bool, bool),
 ) -> Result<vidcut_commands::FrameRenderAnswer> {
-    let frame = Frame::of(p, sheet_id, at, playhead)?;
+    let frame = Frame::of(p, sheet_id, at, playhead, hardware)?;
     let s = &p.settings;
     let w = width.unwrap_or(s.width).max(2);
     let h = ((u64::from(w) * u64::from(s.height) / u64::from(s.width.max(1))) as u32).max(2);
     let mut screen = Screen::new();
-    frame.draw(&mut screen, w, h);
+    frame.draw(&mut screen, w, h, upscale);
     let image = screen
         .read(drawing(&frame.offscreen))
         .ok_or_else(|| failed("the GPU gave no picture back"))?;
@@ -176,17 +182,17 @@ pub(crate) fn scope(
     out: &Path,
     scope: Scope,
     size: (Option<u32>, Option<u32>),
+    (hardware, upscale, prefs): (bool, bool, vidcut_settings::preferences::Scopes),
 ) -> Result<vidcut_commands::FrameScopeAnswer> {
     let size = scope_size(scope, size)?;
-    let frame = Frame::of(p, sheet_id, at, None)?;
+    let frame = Frame::of(p, sheet_id, at, None, hardware)?;
     let gpu = drawing(&frame.offscreen);
     let lut = p.settings.scopes_lut_file().map(crate::load_lut);
     let lut = lut.transpose().map_err(|e| Error::invalid(e.to_string()))?;
     let mut screen = Screen::new();
     screen.set_scopes_lut(lut);
     screen.scoping(true);
-    frame.draw(&mut screen, p.width(), p.height());
-    let prefs = crate::preferences::load()?.viewer.scopes;
+    frame.draw(&mut screen, p.width(), p.height(), upscale);
     screen.scopes(gpu, &[(scope, size)], prefs);
     let image = screen
         .read_scope(gpu, scope)

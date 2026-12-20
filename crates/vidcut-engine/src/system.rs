@@ -84,7 +84,7 @@ pub(crate) fn network(path: &std::path::Path) -> bool {
     vidcut_system::dirs::on_network(path)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct GpuDecoding {
     pub on: bool,
     pub gpu: Option<String>,
@@ -121,6 +121,50 @@ impl GpuDecoding {
             .then(vidcut_media::hw::GpuDecoder::best)
             .flatten()
             .and_then(|d| d.own().ok())
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct SharedPrefs(
+    std::sync::Arc<
+        std::sync::RwLock<(
+            std::sync::Arc<vidcut_settings::preferences::Preferences>,
+            Option<vidcut_base::Error>,
+        )>,
+    >,
+);
+
+impl SharedPrefs {
+    pub(crate) fn set(
+        &self,
+        prefs: std::sync::Arc<vidcut_settings::preferences::Preferences>,
+        err: Option<vidcut_base::Error>,
+    ) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = (prefs, err);
+    }
+
+    pub(crate) fn current(&self) -> std::sync::Arc<vidcut_settings::preferences::Preferences> {
+        self.0.read().unwrap_or_else(|e| e.into_inner()).0.clone()
+    }
+
+    pub(crate) fn result(&self) -> vidcut_base::Result<vidcut_settings::preferences::Preferences> {
+        let guard = self.0.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(e) = &guard.1 {
+            return Err(e.clone());
+        }
+        Ok((*guard.0).clone())
+    }
+}
+
+pub(crate) fn audio_plugin_scan_config(
+    p: &vidcut_settings::preferences::Preferences,
+) -> vidcut_play::plugins::ScanConfig {
+    vidcut_play::plugins::ScanConfig {
+        vst3: p.audio_plugins.vst3,
+        au: p.audio_plugins.au,
+        clap: p.audio_plugins.clap,
+        paths: p.audio_plugins.folders.clone(),
+        disabled: p.audio_plugins.disabled.clone(),
     }
 }
 

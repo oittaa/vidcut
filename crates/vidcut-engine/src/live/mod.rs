@@ -26,7 +26,6 @@ pub(crate) use owners::jobs::spawn as job_spawn;
 use owners::playback::player;
 pub(crate) use owners::playback::speakers;
 use owners::project;
-pub use owners::settings::preferences;
 pub use types::*;
 use vidcut_bridge::*;
 use vidcut_commands::{Client, ClientKind, Envelope, Response};
@@ -74,6 +73,10 @@ impl Renderer for HeadlessRenderer {
     fn capture_window(&self, _: Capture) {}
     fn window(&self, _: WindowChange) {}
     fn quit(&self) {}
+}
+
+pub(crate) fn playback_files_from_disk() -> Result<vidcut_settings::preferences::PlaybackFiles> {
+    owners::settings::SettingsOwner::playback_files_from_disk()
 }
 
 pub(crate) fn run_headless(
@@ -395,7 +398,10 @@ impl Live {
                 self.jobs.start_background(
                     JobKind::Wipe,
                     "playback",
-                    owners::jobs::JobWork::Wipe(req),
+                    owners::jobs::JobWork::Wipe {
+                        req,
+                        gpu_decoding: self.settings.gpu_decoding(),
+                    },
                     &self.tx,
                 );
                 changed = false;
@@ -929,6 +935,8 @@ impl Live {
         reloaded: owners::settings::PrefsReloaded,
     ) -> bool {
         vidcut_storage::cache::set_policy(reloaded.cache_policy);
+        self.playback
+            .set_viewer_settings(reloaded.gpu_decoding.clone(), reloaded.audio_device.clone());
         let mut changed = self.playback.follow_decoding(reloaded.gpu_decoding);
         changed |= self.playback.follow_audio(reloaded.audio_device);
         changed |= self
@@ -990,6 +998,7 @@ mod shutdown_tests {
             notify: Arc::new(|| {}),
             socket: None,
             registers_dir: None,
+            bridge_prefs: None,
         });
         handle.shutdown();
         thread.join().unwrap();

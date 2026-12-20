@@ -29,15 +29,15 @@ pub(super) fn start_work(
     tx: Sender<Msg>,
 ) {
     let (name, priority) = match &work {
-        JobWork::Export { .. } | JobWork::MaskRetrack { .. } | JobWork::Need(_) => {
+        JobWork::Export { .. } | JobWork::MaskRetrack { .. } | JobWork::Need { .. } => {
             (format!("vidcut-{id}"), Work::Job)
         }
-        JobWork::EditNeed(_) => ("vidcut-measure".to_string(), Work::Interactive),
+        JobWork::EditNeed { .. } => ("vidcut-measure".to_string(), Work::Interactive),
         JobWork::UnpackOtioz { .. } | JobWork::GalleryGrab { .. } => {
             ("vidcut-measure".to_string(), Work::Job)
         }
         JobWork::CreateFromOtio { .. } => ("vidcut-make".to_string(), Work::Interactive),
-        JobWork::Projectless(_)
+        JobWork::Projectless { .. }
         | JobWork::SaveDynamicsPreset { .. }
         | JobWork::WriteScreenshot { .. }
         | JobWork::AwaitGui(_) => ("vidcut-task".to_string(), Work::Interactive),
@@ -57,10 +57,10 @@ pub(super) fn start_work(
         JobWork::RenderPlan(_) => ("vidcut-render-plan".to_string(), Work::Job),
         JobWork::RenderIndex { .. } => ("vidcut-render-index".to_string(), Work::Job),
         JobWork::RenderCache(_) => ("vidcut-render-cache".to_string(), Work::Job),
-        JobWork::Wipe(_) => ("vidcut-wipe".to_string(), Work::Job),
+        JobWork::Wipe { .. } => ("vidcut-wipe".to_string(), Work::Job),
     };
     let failed_target = match &work {
-        JobWork::Wipe(req) => FailedJob::Wipe(req.key()),
+        JobWork::Wipe { req, .. } => FailedJob::Wipe(req.key()),
         JobWork::Thumbnails { media, wanted, .. } => FailedJob::Thumbs {
             media: media.id,
             wanted: wanted.clone(),
@@ -133,6 +133,7 @@ fn run_work(
             project,
             project_path,
             params,
+            prefs,
         } => {
             let _noting = job_notes(tx, id);
             let mut last = Instant::now() - Duration::from_secs(1);
@@ -175,6 +176,7 @@ fn run_work(
                     &project.open_sheet(),
                     &project_path,
                     &params,
+                    &prefs,
                     &mut crate::session::Hooks {
                         cancel: &cancel,
                         control: render_ctrl,
@@ -202,7 +204,11 @@ fn run_work(
                 rendered_clips,
             }
         }
-        JobWork::MaskRetrack { project, looks } => {
+        JobWork::MaskRetrack {
+            project,
+            looks,
+            prefs,
+        } => {
             if let Some(gate) = gate {
                 let _ = gate.recv();
             }
@@ -214,7 +220,7 @@ fn run_work(
                 Err(cancelled())
             } else {
                 pieces.record("analysis", || {
-                    let env = AvEnv::new();
+                    let env = AvEnv::with_prefs(prefs);
                     for need in &looks {
                         crate::env::mask_tracked(&project, &env, need)?;
                     }
@@ -223,7 +229,7 @@ fn run_work(
             };
             JobOutcome::MaskRetrack(result)
         }
-        JobWork::Need(need) => {
+        JobWork::Need { need, prefs } => {
             if let Some(gate) = gate {
                 let _ = gate.recv();
             }
@@ -235,11 +241,11 @@ fn run_work(
                 Err(cancelled())
             } else {
                 let part = need_part(&need);
-                pieces.record(part, || crate::env::fetch_need(*need))
+                pieces.record(part, || crate::env::fetch_need(*need, &prefs))
             };
             JobOutcome::Need(result)
         }
-        JobWork::EditNeed(need) => {
+        JobWork::EditNeed { need, prefs } => {
             let stopped = cancel.load(Ordering::Relaxed);
             let _guard = vidcut_media::cancel::Guard::set(cancel);
             let _report = progress_tx.map(|ptx| {
@@ -267,18 +273,22 @@ fn run_work(
                 Err(cancelled())
             } else {
                 let part = need_part(&need);
-                pieces.record(part, || crate::env::fetch_need(*need))
+                pieces.record(part, || crate::env::fetch_need(*need, &prefs))
             };
             JobOutcome::EditNeed(result)
         }
         JobWork::UnpackOtioz {
             project_path,
             request,
+            prefs,
         } => {
             let _guard = vidcut_media::cancel::Guard::set(cancel);
             let result = pieces.record("interop", || {
-                crate::env::unpack_otioz_tracked(&AvEnv::for_project(&project_path), &request)
-                    .map(crate::env::unpacked_handed)
+                crate::env::unpack_otioz_tracked(
+                    &AvEnv::for_project(&project_path, prefs),
+                    &request,
+                )
+                .map(crate::env::unpacked_handed)
             });
             JobOutcome::Measured(result)
         }
@@ -286,10 +296,11 @@ fn run_work(
             project,
             project_path,
             looks,
+            prefs,
         } => {
             let _guard = vidcut_media::cancel::Guard::set(cancel);
             let result = pieces.record("export", || {
-                let env = AvEnv::for_project(&project_path);
+                let env = AvEnv::for_project(&project_path, prefs);
                 for plan in &looks {
                     env.still(&project, plan, false)?;
                 }
@@ -301,10 +312,11 @@ fn run_work(
             target,
             source,
             format,
+            prefs,
             dry_run,
         } => {
             let result = pieces.record("interop", || {
-                crate::session::create_from_otio(&target, &source, &format, dry_run).map(
+                crate::session::create_from_otio(&target, &source, &format, dry_run, &prefs).map(
                     |(project, path, warnings)| CreatedProject {
                         settings: dry_run.then_some(project.settings),
                         path,
@@ -314,13 +326,22 @@ fn run_work(
             });
             JobOutcome::CreatedFromOtio { dry_run, result }
         }
-        JobWork::Projectless(envelope) => {
-            JobOutcome::Task(crate::live::areas::run_projectless(*envelope, pieces))
-        }
+        JobWork::Projectless {
+            envelope,
+            prefs,
+            load_error,
+        } => JobOutcome::Task(crate::live::areas::run_projectless(
+            *envelope,
+            &prefs,
+            load_error.as_ref(),
+            pieces,
+        )),
         JobWork::ProjectTask {
             project,
             path,
             envelope,
+            prefs,
+            load_error,
             ..
         } => {
             let _guard = vidcut_media::cancel::Guard::set(cancel.clone());
@@ -362,6 +383,8 @@ fn run_work(
                 &path,
                 &envelope,
                 &project.open_sheet(),
+                &prefs,
+                load_error.as_ref(),
                 &mut hooks,
                 pieces,
             )
@@ -374,10 +397,12 @@ fn run_work(
         JobWork::RenderQueueItem {
             picked,
             project_path,
+            prefs,
         } => {
             let (status, rendered_clips, error) = crate::live::areas::export::run_render_queue_item(
                 &picked,
                 &project_path,
+                &prefs,
                 &cancel,
                 progress_tx.as_ref(),
                 pieces,
@@ -393,16 +418,18 @@ fn run_work(
             project,
             path,
             envelope,
+            prefs,
         } => JobOutcome::Task(crate::live::areas::color::run_gallery_export(
-            *project, &path, *envelope, pieces,
+            *project, &path, *envelope, prefs, pieces,
         )),
         JobWork::CacheRender {
             project,
             path,
+            prefs,
             upscale,
             dry_run,
         } => JobOutcome::Task(crate::live::areas::project::run_cache_render(
-            &project, &path, upscale, cancel, dry_run, pieces,
+            &project, &path, &prefs, upscale, cancel, dry_run, pieces,
         )),
         JobWork::SaveDynamicsPreset {
             name,
@@ -455,19 +482,26 @@ fn run_work(
             {
                 return JobOutcome::Layout {
                     result: Err(Error::no_instance("the vidcut GUI closed")),
+                    persist: None,
                     update: None,
                 };
             }
-            let (result, update) = crate::live::areas::window::run_layout(&*renderer, op, pieces);
-            JobOutcome::Layout { result, update }
+            let (result, persist, update) =
+                crate::live::areas::window::run_layout(&*renderer, op, pieces);
+            JobOutcome::Layout {
+                result,
+                persist,
+                update,
+            }
         }
         JobWork::Masks {
             project,
             clicks,
             tracks,
+            prefs,
         } => {
             let (failed, error) = pieces.record("analysis", || {
-                let env = AvEnv::new();
+                let env = AvEnv::with_prefs(prefs);
                 let mut failed = Vec::new();
                 let mut error = None;
                 for need in &clicks {
@@ -486,13 +520,17 @@ fn run_work(
             });
             JobOutcome::Masks { failed, error }
         }
-        JobWork::Ducking { measured, wanted } => {
+        JobWork::Ducking {
+            measured,
+            wanted,
+            prefs,
+        } => {
             let (kept, failed, failed_ids) = pieces.record("analysis", || {
                 let mut failed = None;
                 let mut failed_ids = Vec::new();
                 let mut kept = Vec::new();
                 for (u, m) in &wanted {
-                    match crate::env::measure_duck(m, u.stream, u.detect, false) {
+                    match crate::env::measure_duck(m, u.stream, u.detect, false, &prefs) {
                         Ok(one) => kept.push(one),
                         Err(e) => {
                             failed.get_or_insert(e.message);
@@ -551,9 +589,10 @@ fn run_work(
             lut,
             look,
             wanted,
+            gpu_decoding,
         } => {
             let result = pieces.record("media", || {
-                crate::live::make_thumbs(&media, (lut.as_deref(), &look))
+                crate::live::make_thumbs(&media, (lut.as_deref(), &look), &gpu_decoding)
             });
             JobOutcome::Thumbs {
                 media: media.id,
@@ -639,7 +678,7 @@ fn run_work(
             };
             JobOutcome::RenderCache { done, error }
         }
-        JobWork::Wipe(req) => match *req {
+        JobWork::Wipe { req, gpu_decoding } => match *req {
             WipeRequest::Still { key, path } => {
                 let result = pieces.record("media", || {
                     vidcut_media::decode::exr_floats(&path).map_err(|e| Error::media(e.to_string()))
@@ -655,7 +694,7 @@ fn run_work(
                 filter,
             } => {
                 let result = pieces.record("export", || {
-                    let decoder = crate::preferences::gpu_decoding().own_decoder();
+                    let decoder = gpu_decoding.own_decoder();
                     let finish = vidcut_play::export::renderer::Finish {
                         colors,
                         filter,

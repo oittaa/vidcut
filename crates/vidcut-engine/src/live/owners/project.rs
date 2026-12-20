@@ -123,7 +123,7 @@ pub(in crate::live) struct ProjectOwner {
 
 impl ProjectOwner {
     pub(in crate::live) fn new(registers_dir: Option<Arc<Path>>) -> Self {
-        let env = AvEnv::new();
+        let env = AvEnv::with_prefs(Arc::default());
         let (powergrades, powergrades_stamp) = match env.load_powergrades_with_rev() {
             Ok((pg, rev)) => (pg, Some(rev)),
             Err(_) => (Default::default(), None),
@@ -488,7 +488,7 @@ impl ProjectOwner {
             return None;
         };
         let path = open.store.path().to_path_buf();
-        let env = AvEnv::for_project(&path);
+        let env = AvEnv::for_project(&path, Arc::default());
         self.powergrades_dir = Arc::from(env.powergrades_dir());
         let stamp = vidcut_storage::app_db::AppDb::powergrades_rev();
         let mut errors = Vec::new();
@@ -1119,7 +1119,7 @@ mod tests {
     fn reload_rejects_external_writer_while_open() {
         let dir = tempfile::tempdir().unwrap();
         let open = opened(dir.path());
-        let env = crate::env::AvEnv::for_project(open.store.path());
+        let env = crate::env::AvEnv::for_project(open.store.path(), Arc::default());
         let ext = Store::open(open.store.path()).unwrap();
         let add_b =
             Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "b"}}))
@@ -1138,7 +1138,7 @@ mod tests {
     fn close_releases_history_handle_so_replace_succeeds() {
         let dir = tempfile::tempdir().unwrap();
         let mut open = opened(dir.path());
-        let env = crate::env::AvEnv::for_project(open.store.path());
+        let env = crate::env::AvEnv::for_project(open.store.path(), Arc::default());
         let add =
             Envelope::from_json(serde_json::json!({"method": "bins.add", "params": {"path": "a"}}))
                 .unwrap();

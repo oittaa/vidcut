@@ -207,6 +207,7 @@ fn make(project: &Path) -> Result<String> {
         notify: Arc::new(|| {}),
         socket: None,
         registers_dir: None,
+        bridge_prefs: None,
     });
     call(&live, "media.add", json!({ "paths": files }))?;
     let mut p = live.snapshot().project().context("no project")?.clone();

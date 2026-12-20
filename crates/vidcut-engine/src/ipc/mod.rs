@@ -172,7 +172,8 @@ fn clear_route(projects: &[PathBuf], options: &RouteOptions) -> Result<Route> {
     if let Some(which) = &options.instance {
         return find_explicit(which).map(Route::Instance);
     }
-    let shares = crate::render_caches::sharing(projects)?;
+    let files = crate::live::playback_files_from_disk()?;
+    let shares = crate::render_caches::sharing(projects, &files);
     let users: Vec<Instance> = registry::list()
         .into_iter()
         .filter(|i| i.project.as_deref().is_some_and(&shares))

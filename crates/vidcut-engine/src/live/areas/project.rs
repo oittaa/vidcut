@@ -274,6 +274,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                         target,
                         source: path,
                         format: Box::new(format),
+                        prefs: live.settings.prefs_arc(),
                         dry_run: envelope.dry_run,
                     }),
                 );
@@ -340,6 +341,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     Box::new(JobWork::CacheRender {
                         project: Box::new(project),
                         path,
+                        prefs: live.settings.prefs_arc(),
                         upscale: live.settings.show_upscale(),
                         dry_run: envelope.dry_run,
                     }),
@@ -606,13 +608,14 @@ pub(in crate::live) fn tool_notice(cmd: &ProjectCommand, r: &Response) -> Option
 pub(in crate::live) fn run_cache_render(
     project: &vidcut_project::Project,
     path: &std::path::Path,
+    prefs: &vidcut_settings::preferences::Preferences,
     upscale: bool,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     dry_run: bool,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
     let status = pieces.record("export", || {
-        crate::live::render_cache((project, path), upscale, cancel, dry_run)
+        crate::live::render_cache((project, path), prefs, upscale, cancel, dry_run)
     })?;
     Ok(Response {
         result: vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::CacheRender(
@@ -623,7 +626,12 @@ pub(in crate::live) fn run_cache_render(
     })
 }
 
-pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> Result<Response> {
+pub(super) fn run_projectless(
+    envelope: Envelope,
+    prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
+    load_error: Option<&Error>,
+    pieces: &mut LocalPieces,
+) -> Result<Response> {
     let project_answer = crate::session::project_answer;
     let response = match &envelope.request {
         Request::Project(ProjectCommand::Schema { method }) => {
@@ -638,11 +646,13 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
         Request::Project(ProjectCommand::Reset {
             saved,
             keep_downloads,
-        }) => project_answer(vidcut_commands::ProjectAnswer::Reset(
-            pieces.record("storage", || {
-                crate::reset::run(*saved, *keep_downloads, envelope.dry_run)
-            })?,
-        )),
+        }) => project_answer(vidcut_commands::ProjectAnswer::Reset(pieces.record(
+            "storage",
+            || {
+                let playback_files = load_error.is_none().then_some(&prefs.playback_files);
+                crate::reset::run(*saved, *keep_downloads, envelope.dry_run, playback_files)
+            },
+        )?)),
         Request::Project(ProjectCommand::ProjectCreate(vidcut_commands::ProjectCreate {
             path,
             from,
@@ -662,7 +672,7 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
             };
             if let Some(from) = from {
                 let (project, path, warnings) = pieces.record("interop", || {
-                    crate::session::create_from_otio(path, from, &format, envelope.dry_run)
+                    crate::session::create_from_otio(path, from, &format, envelope.dry_run, prefs)
                 })?;
                 project_answer(vidcut_commands::ProjectAnswer::Create(Box::new(
                     vidcut_commands::ProjectCreateAnswer {
@@ -692,10 +702,7 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
         }
         Request::Project(ProjectCommand::PresetsList {}) => {
             let presets = pieces.record("export", || -> Result<_> {
-                let (available, gpu) = (
-                    crate::export::availability(false),
-                    crate::preferences::gpu_acceleration(),
-                );
+                let (available, gpu) = (crate::export::availability(false), prefs.gpu.acceleration);
                 Ok(crate::export::presets()?
                     .into_iter()
                     .map(|p| vidcut_commands::ListedPreset {
@@ -772,10 +779,12 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
         ))),
         Request::Project(ProjectCommand::LutsList {}) => {
             let luts = pieces.record("media", || -> Result<_> {
-                let folders = crate::preferences::load()?.luts.folders;
+                if let Some(e) = load_error {
+                    return Err(e.clone());
+                }
                 Ok(vidcut_media::files::read_luts(
                     &vidcut_storage::settings::luts_dir(),
-                    &folders,
+                    &prefs.luts.folders,
                 ))
             })?;
             project_answer(vidcut_commands::ProjectAnswer::LutsList(luts))
@@ -786,7 +795,7 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
                 crate::export::encoders_list_answer(
                     &detected,
                     &vidcut_play::export::encode::in_use(&detected),
-                    crate::preferences::gpu_acceleration(),
+                    prefs.gpu.acceleration,
                 )
             });
             project_answer(vidcut_commands::ProjectAnswer::EncodersList(Box::new(ans)))
@@ -813,16 +822,19 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
                 pieces.record("storage", crate::session::models_list),
             ))
         }
-        Request::Project(ProjectCommand::ModelsCheck { model, download }) => {
-            project_answer(vidcut_commands::ProjectAnswer::ModelsCheck(Box::new(
-                pieces.record("ai", || crate::session::models_check(model, *download))?,
-            )))
-        }
-        Request::Project(ProjectCommand::CacheList {}) => {
-            project_answer(vidcut_commands::ProjectAnswer::CacheList(
-                pieces.record("storage", crate::render_caches::list)?,
-            ))
-        }
+        Request::Project(ProjectCommand::ModelsCheck { model, download }) => project_answer(
+            vidcut_commands::ProjectAnswer::ModelsCheck(Box::new(pieces.record("ai", || {
+                crate::session::models_check(model, *download, prefs.gpu.acceleration)
+            })?)),
+        ),
+        Request::Project(ProjectCommand::CacheList {}) => project_answer(
+            vidcut_commands::ProjectAnswer::CacheList(pieces.record("storage", || {
+                if let Some(e) = load_error {
+                    return Err(e.clone());
+                }
+                Ok(crate::render_caches::list(&prefs.playback_files))
+            })?),
+        ),
         Request::Project(ProjectCommand::ServicesSetKey { service, key }) => project_answer(
             vidcut_commands::ProjectAnswer::ServicesSetKey(pieces.record("storage", || {
                 crate::services::set_key(*service, key.as_deref(), envelope.dry_run)
@@ -838,7 +850,7 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
                 vidcut_project::Project::new(Default::default()),
                 Default::default(),
             );
-            let env = AvEnv::new();
+            let env = AvEnv::with_prefs(prefs.clone());
             let settings = env.settings_for(&envelope.request);
             pieces.record("media", || {
                 crate::env::apply_sync(&mut editor, envelope, &settings, &env, None)

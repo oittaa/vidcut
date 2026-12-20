@@ -25,6 +25,7 @@ pub struct Config {
     pub notify: Arc<dyn Fn() + Send + Sync>,
     pub socket: Option<PathBuf>,
     pub registers_dir: Option<PathBuf>,
+    pub bridge_prefs: Option<crate::system::SharedPrefs>,
 }
 
 pub(crate) struct Reply {

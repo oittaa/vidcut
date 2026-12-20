@@ -446,6 +446,7 @@ fn start_nested_live(
         notify: Arc::new(|| {}),
         socket: None,
         registers_dir: Some(dir.path().join("registers")),
+        bridge_prefs: None,
     });
     (handle, thread, t1, t2)
 }
@@ -622,6 +623,7 @@ fn layout_updated_updates_snapshot_without_bumping_layout_prefs_rev() {
             id: JobId::new(0),
             outcome: Box::new(owners::jobs::JobOutcome::Layout {
                 result: Ok(Response::default()),
+                persist: None,
                 update: Some((Some(true), Some("PresetB".into()))),
             }),
             pieces: Vec::new(),

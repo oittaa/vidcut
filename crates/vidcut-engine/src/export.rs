@@ -2022,7 +2022,7 @@ fn piece_meta(p: &Project, piece: &render::VideoPiece) -> PieceMeta {
         })
 }
 
-fn fill_hdr_metadata(p: &mut Project, ids: &[MediaId]) {
+fn fill_hdr_metadata(p: &mut Project, ids: &[MediaId], decoding: &crate::system::GpuDecoding) {
     let mut decoder = None;
     for &id in ids {
         let Some(m) = p.media.get_mut(id) else {
@@ -2039,8 +2039,7 @@ fn fill_hdr_metadata(p: &mut Project, ids: &[MediaId]) {
         if !bare || m.sequence.is_some() || !m.color_space.is_tagged() {
             continue;
         }
-        let decoder =
-            decoder.get_or_insert_with(|| crate::preferences::gpu_decoding().own_decoder());
+        let decoder = decoder.get_or_insert_with(|| decoding.own_decoder());
         if let Some(probed) = vidcut_media::probe::probe(&m.path, decoder.as_ref())
             .ok()
             .and_then(|i| i.video)
@@ -2065,15 +2064,16 @@ pub(crate) fn choose_colors(
     sheet_id: &SheetId,
     available: &Availability,
     measure: Option<Measuring<'_>>,
+    decoding: &crate::system::GpuDecoding,
 ) -> Result<()> {
     let lights = Lights::default();
-    let todo = choose_once(prepared, p, available, &lights, false);
+    let todo = choose_once(prepared, p, available, &lights, false, decoding);
     let Some(mut m) = measure else {
         return Ok(());
     };
     if !todo.is_empty() {
         measure_spans(&todo, &lights, &mut m)?;
-        choose_once(prepared, p, available, &lights, true);
+        choose_once(prepared, p, available, &lights, true, decoding);
     }
     measure_outputs(prepared, p, sheet_id, available, &mut m)
 }
@@ -2218,7 +2218,11 @@ fn measure_outputs(
     Ok(())
 }
 
-fn filled_project(prepared: &Prepared, p: &Project) -> Project {
+fn filled_project(
+    prepared: &Prepared,
+    p: &Project,
+    decoding: &crate::system::GpuDecoding,
+) -> Project {
     let ids: Vec<MediaId> = prepared
         .outputs
         .iter()
@@ -2235,7 +2239,7 @@ fn filled_project(prepared: &Prepared, p: &Project) -> Project {
         })
         .collect();
     let mut filled = p.clone();
-    fill_hdr_metadata(&mut filled, &ids);
+    fill_hdr_metadata(&mut filled, &ids, decoding);
     filled
 }
 
@@ -2338,9 +2342,10 @@ pub(crate) fn auto_picks(
     p: &Project,
     available: &Availability,
     gpu: bool,
+    decoding: &crate::system::GpuDecoding,
 ) -> Option<AutoPicks> {
     prepared.settings.video.as_ref()?;
-    let filled = filled_project(prepared, p);
+    let filled = filled_project(prepared, p, decoding);
     let lights = Lights::default();
     let mut kinds = engine::probed_kinds(None);
     let mut files = engine::probed_files(None);
@@ -2443,8 +2448,9 @@ fn choose_once(
     available: &Availability,
     lights: &Lights,
     measured: bool,
+    decoding: &crate::system::GpuDecoding,
 ) -> Vec<Span> {
-    let filled = filled_project(prepared, p);
+    let filled = filled_project(prepared, p, decoding);
     let mut kinds = engine::probed_kinds(None);
     let mut files = engine::probed_files(None);
     let mut probed = Probed {
@@ -3257,6 +3263,7 @@ pub(crate) fn frame(
     generator: Option<&Generator>,
     width: Option<u32>,
     playhead: Option<i64>,
+    decoding: &crate::system::GpuDecoding,
 ) -> Result<vidcut_commands::FrameRenderAnswer> {
     let fps = p.fps();
     let (piece, (w, h), frame, colors, lut, grade, filter) = match (media, generator) {
@@ -3341,7 +3348,7 @@ pub(crate) fn frame(
         ),
         None => (w, h),
     };
-    let decoder = crate::preferences::gpu_decoding().own_decoder();
+    let decoder = decoding.own_decoder();
     let size = (w.max(2), h.max(2));
     let grade = grade.map(|g| g.at(frame as f64).into_owned());
     let finish = Finish {
@@ -3368,11 +3375,15 @@ pub(crate) fn frame(
     })
 }
 
-pub(crate) fn still(plan: &RenderPlan, out: &Path) -> Result<()> {
+pub(crate) fn still(
+    plan: &RenderPlan,
+    out: &Path,
+    decoding: &crate::system::GpuDecoding,
+) -> Result<()> {
     let piece =
         (plan.video.first()).ok_or_else(|| Error::invalid("there is no picture at the frame"))?;
     let frame = plan.range.0;
-    let decoder = crate::preferences::gpu_decoding().own_decoder();
+    let decoder = decoding.own_decoder();
     let grade = (plan.timeline_grade.as_ref()).map(|g| g.at(frame as f64).into_owned());
     let finish = Finish {
         lut: plan.output_lut.as_deref(),
@@ -3607,6 +3618,7 @@ mod tests {
             &p.open_sheet(),
             &Default::default(),
             None,
+            &crate::system::GpuDecoding::default(),
         )
         .unwrap();
         assert_eq!(
@@ -4162,13 +4174,27 @@ mod tests {
             let mut p = proxy_project(false, false, true);
             p.settings.timeline_colors = space;
             let mut prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
-            let todo = choose_once(&mut prepared, &p, &Default::default(), &lights, false);
+            let todo = choose_once(
+                &mut prepared,
+                &p,
+                &Default::default(),
+                &lights,
+                false,
+                &crate::system::GpuDecoding::default(),
+            );
             assert!(todo.is_empty(), "{space:?}: {todo:?}");
         }
         let mut p = proxy_project(false, false, true);
         p.settings.timeline_colors = TimelineColors::Pq;
         let mut prepared = prepare(&p, &p.open_sheet(), &params, None, &dir.0).unwrap();
-        let todo = choose_once(&mut prepared, &p, &Default::default(), &lights, false);
+        let todo = choose_once(
+            &mut prepared,
+            &p,
+            &Default::default(),
+            &lights,
+            false,
+            &crate::system::GpuDecoding::default(),
+        );
         assert_eq!(todo.len(), 1);
     }
 

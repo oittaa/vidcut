@@ -18,7 +18,7 @@ impl System for Answers {
     }
 
     fn preferences(&self) -> Result<Preferences> {
-        crate::preferences::load()
+        self.prefs.result()
     }
 
     fn speech_key(&self, service: SpeechService) -> Option<&'static str> {
@@ -30,7 +30,7 @@ impl System for Answers {
     }
 
     fn strips(&self, prefs: &Thumbnails) -> Box<dyn Strips> {
-        Box::new(crate::live::draw::Strips::new(prefs))
+        Box::new(crate::live::draw::Strips::new(prefs, self.prefs.clone()))
     }
 
     fn scope_marks(

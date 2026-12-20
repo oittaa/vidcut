@@ -1933,6 +1933,64 @@ if [[ -n "$engine_thread_err" ]]; then
   exit 1
 fi
 
+step "only the settings owner reads or parses preferences"
+prefs_read_err=$(
+  grep -E '^crates/.*/src/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '^(crates/vidcut-engine/src/live/owners/settings/|crates/vidcut-storage/src/settings/preferences\.rs$|crates/vidcut-settings/src/preferences\.rs$)' \
+    | grep -v -E '^crates/[^/]+/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
+    | LC_ALL=C xargs awk '
+      FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; line = "" }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\([nrt0\047"\\]|x[0-9A-Fa-f][0-9A-Fa-f]|u\{[0-9A-Fa-f_]+\}))\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      /^[ \t]*#\[cfg\(test\)\]/ {
+        line = $0
+        sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
+        pending = 1
+        if (line == "") next
+      }
+      pending {
+        line = (line != "") ? line : $0
+        if (line ~ /^[ \t]*#\[/) { line = ""; next }
+        s = clean(line); line = ""
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(use|mod)[ \t]+.*;[ \t]*$/) {
+          pending = 0
+          next
+        }
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) {
+          started = 1; in_test = 1; pending = 0; depth = o - c
+          if (depth <= 0) { in_test = 0; started = 0 }
+        } else if (s ~ /;[ \t]*$/) {
+          pending = 0
+        }
+        next
+      }
+      in_test {
+        s = clean($0)
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) started = 1
+        depth += o - c
+        if (started && depth <= 0) { in_test = 0; started = 0 }
+        next
+      }
+      {
+        s = clean($0)
+        if (s ~ /(^|[^A-Za-z0-9_])(crate::preferences|vidcut_engine::preferences|owners::settings::preferences|prefs_storage::read_text|preferences::read_text|preferences::parse_toml)([^A-Za-z0-9_]|$)/) {
+          printf "%s:%d:%s\n", FILENAME, FNR, $0
+        }
+      }'
+)
+if [[ -n "$prefs_read_err" ]]; then
+  echo "preferences read or parsed outside the settings owner:" >&2
+  printf '%s\n' "$prefs_read_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "docs: names and links"
 scripts/check-docs.sh
 

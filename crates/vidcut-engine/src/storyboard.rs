@@ -42,6 +42,7 @@ pub(crate) fn render(
     every: Option<&TimeSpec>,
     range: Option<&RangeSpec>,
     playhead: Option<i64>,
+    decoding: &crate::system::GpuDecoding,
 ) -> Result<(StoryboardRenderAnswer, TrackNames)> {
     let ctx = p.time_context(sheet_id, playhead);
     let (a, b) = match range {
@@ -117,7 +118,7 @@ pub(crate) fn render(
         drawn: (w as u32, h as u32),
         timeline: (p.width(), p.height()),
     };
-    let pictures = pictures(&cells, p.fps(), sizes, &finish)?;
+    let pictures = pictures(&cells, p.fps(), sizes, &finish, decoding)?;
     let mut canvas: Vec<u8> = BACKGROUND.repeat(cw * ch);
     let mut out_cells = Vec::new();
     let mut names = TrackNames::default();
@@ -177,8 +178,8 @@ fn pictures(
     fps: Rational,
     sizes: Sizes,
     finish: &Finish<'_>,
+    decoding: &crate::system::GpuDecoding,
 ) -> Result<Vec<Vec<u8>>> {
-    let decoding = crate::preferences::gpu_decoding();
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
     let chunk = cells.len().div_ceil(threads);
     crate::live::job_spawn::storyboard_chunks(cells, chunk, |part| {

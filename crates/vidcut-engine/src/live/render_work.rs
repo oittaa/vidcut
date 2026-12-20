@@ -46,6 +46,8 @@ pub(in crate::live) struct RenderCacheWork {
     pub(in crate::live) prefs: RenderCachePrefs,
     pub(in crate::live) proxies: Proxies,
     pub(in crate::live) decodes: Arc<HashMap<PathBuf, bool>>,
+    pub(in crate::live) gpu_decoding: crate::system::GpuDecoding,
+    pub(in crate::live) gpu_acceleration: bool,
     pub(in crate::live) look: Look,
     pub(in crate::live) dir: PathBuf,
     pub(in crate::live) from: i64,
@@ -184,12 +186,11 @@ pub(in crate::live) fn run_cache(
     if !gone.is_empty() {
         on_step(RenderProgress::Deleted(gone));
     }
-    let gpu = crate::preferences::gpu_decoding().own_decoder();
+    let gpu = work.gpu_decoding.own_decoder();
     let mut decodes = (*work.decodes).clone();
     if find_slow(&work.project, gpu.as_ref(), &mut decodes) {
         on_step(RenderProgress::Slow(decodes.clone()));
     }
-    let prefs = crate::preferences::load().unwrap_or_default();
     let proxies = work
         .project
         .settings
@@ -197,8 +198,8 @@ pub(in crate::live) fn run_cache(
         .then_some(work.proxies.codec);
     let encoders = crate::env::cache_encoders(
         &[(work.prefs.codec, proxies)],
-        prefs.gpu.acceleration,
-        prefs.gpu.acceleration && prefs.gpu.decoding,
+        work.gpu_acceleration,
+        work.gpu_decoding.on,
     )
     .concat();
     let project = &*work.project;

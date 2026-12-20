@@ -312,11 +312,12 @@ pub(super) fn shown(mut plan: RenderPlan, upscale: bool) -> RenderPlan {
 
 pub(crate) fn render_cache(
     project: (&Project, &Path),
+    prefs: &vidcut_settings::preferences::Preferences,
     upscale: bool,
     cancel: Arc<AtomicBool>,
     dry_run: bool,
 ) -> Result<vidcut_commands::CacheStatusAnswer> {
-    owners::playback::render_cache::render_all(project, upscale, cancel, dry_run)
+    owners::playback::render_cache::render_all(project, prefs, upscale, cancel, dry_run)
 }
 
 pub(super) fn cancelled() -> Error {

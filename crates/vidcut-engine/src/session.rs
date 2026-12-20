@@ -43,7 +43,11 @@ pub(crate) fn models_list() -> vidcut_commands::ModelsListAnswer {
     }
 }
 
-pub(crate) fn models_check(id: &str, download: bool) -> Result<vidcut_commands::ModelsCheckAnswer> {
+pub(crate) fn models_check(
+    id: &str,
+    download: bool,
+    gpu: bool,
+) -> Result<vidcut_commands::ModelsCheckAnswer> {
     use vidcut_project::catalog;
     crate::cache_store::ready();
     let model = catalog::find(id).ok_or_else(|| {
@@ -59,7 +63,6 @@ pub(crate) fn models_check(id: &str, download: bool) -> Result<vidcut_commands::
         )));
     }
     let dir = vidcut_storage::models::dir();
-    let gpu = crate::preferences::gpu_acceleration();
     let inspected = vidcut_ai::models::inspect(model, &dir, download, gpu)
         .map_err(|e| export::av_error(&e, ErrorCode::Media, String::new()))?;
     let found = &inspected.found;
@@ -104,7 +107,8 @@ pub(crate) fn listed_look(look: &looks::Look) -> vidcut_commands::ListedLook {
 pub(crate) fn list_looks(kind: Option<looks::LookKind>) -> vidcut_commands::LooksListAnswer {
     let (mut found, mut refused) = (Vec::new(), Vec::new());
     for k in kind.map_or(looks::LookKind::ALL.to_vec(), |k| vec![k]) {
-        let listing = vidcut_edit::ops::looks::all(AvEnv::new().looks_listing(k), k);
+        let listing =
+            vidcut_edit::ops::looks::all(AvEnv::with_prefs(Arc::default()).looks_listing(k), k);
         found.extend(listing.looks.iter().map(listed_look));
         refused.extend(
             listing
@@ -223,11 +227,13 @@ pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>)
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn export_media(
     p: &Project,
     sheet_id: &SheetId,
     path: &Path,
     params: &vidcut_project::export::ExportParams,
+    prefs: &Arc<vidcut_settings::preferences::Preferences>,
     hooks: &mut Hooks<'_>,
     rendered_clips: &mut Vec<ClipId>,
     started: &mut dyn FnMut(JobPlan) -> Result<()>,
@@ -286,7 +292,8 @@ pub(crate) fn export_media(
     export::refuse_written_twice(params)?;
     let control =
         (hooks.control.clone()).unwrap_or_else(|| RenderControl::new(hooks.cancel.clone()));
-    let decoder = crate::preferences::gpu_decoding().own_decoder();
+    let decoding = crate::system::GpuDecoding::of(&prefs.gpu);
+    let decoder = decoding.own_decoder();
     let told = Arc::new(std::sync::Mutex::new(JobDetails::default()));
     let (kept, before) = (told.clone(), vidcut_media::progress::notes());
     let _noting = vidcut_media::progress::Noting::set(Arc::new(move |note| {
@@ -298,7 +305,7 @@ pub(crate) fn export_media(
         }
     }));
     let with = (path, params, decoder.as_ref(), &*control);
-    let mut ready = Ready::of(p, sheet_id, with, hooks.progress, started)?;
+    let mut ready = Ready::of(p, sheet_id, with, prefs, hooks.progress, started)?;
     let mut unfinished = None;
     let reports = loop {
         let count = ready.prepared.outputs.len();
@@ -316,7 +323,7 @@ pub(crate) fn export_media(
             Ran::Rewound(back) => back,
         };
         let latest = hooks.rewind_project.and_then(|rx| rx.try_iter().last());
-        match latest.map(|p| Ready::of(&p, &p.open_sheet(), with, hooks.progress, started)) {
+        match latest.map(|p| Ready::of(&p, &p.open_sheet(), with, prefs, hooks.progress, started)) {
             None => {}
             Some(Ok(next)) => ready = next,
             Some(Err(e)) if control.is_cancelled() => return Err(e),
@@ -377,11 +384,12 @@ impl Ready {
             Option<&vidcut_media::hw::GpuDecoder>,
             &RenderControl,
         ),
+        prefs: &Arc<vidcut_settings::preferences::Preferences>,
         progress: &mut dyn FnMut(usize, usize, &Path, Progress),
         started: &mut dyn FnMut(JobPlan) -> Result<()>,
     ) -> Result<Self> {
         let go_on = || control.wait_if_paused().map_err(export::from_av);
-        let env = AvEnv::for_project(path);
+        let env = AvEnv::for_project(path, prefs.clone());
         let mut p = p.clone();
         if let Some(first) = masks_first(
             &p,
@@ -428,7 +436,7 @@ impl Ready {
                 Ok(())
             })?;
         }
-        export::as_preferred(&mut prepared, crate::preferences::gpu_acceleration());
+        export::as_preferred(&mut prepared, prefs.gpu.acceleration);
         let available = if export::needs_gpu_info(&prepared) {
             export::availability(false)
         } else {
@@ -476,6 +484,7 @@ impl Ready {
                 control,
                 progress,
             }),
+            &crate::system::GpuDecoding::of(&prefs.gpu),
         )?;
         Ok(Self {
             prepared,
@@ -506,8 +515,13 @@ fn masks_remade(
     Ok(())
 }
 
-pub(crate) fn masks_made(project: &Project, sheet_id: &SheetId, path: &Path) -> Result<Project> {
-    let env = AvEnv::for_project(path);
+pub(crate) fn masks_made(
+    project: &Project,
+    sheet_id: &SheetId,
+    path: &Path,
+    prefs: &Arc<vidcut_settings::preferences::Preferences>,
+) -> Result<Project> {
+    let env = AvEnv::for_project(path, prefs.clone());
     let mut p = project.clone();
     vidcut_edit::editor::masks_refreshed(&mut p, sheet_id);
     masks_remade(&p, sheet_id, &env, false, &|| Ok(()))?;
@@ -519,11 +533,12 @@ pub(crate) fn create_from_otio(
     from: &Path,
     format: &Format,
     dry_run: bool,
+    prefs: &Arc<vidcut_settings::preferences::Preferences>,
 ) -> Result<(Project, PathBuf, Vec<String>)> {
     if path.exists() {
         return Err(Error::invalid(format!("{} already exists", path.display())));
     }
-    let env = AvEnv::for_project(path);
+    let env = AvEnv::for_project(path, prefs.clone());
     let (project, warnings) =
         crate::env::project_from_otio_sync(from, format, !dry_run, &env, &env.default_settings())?;
     let path = if dry_run {

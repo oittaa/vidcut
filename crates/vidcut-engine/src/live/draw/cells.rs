@@ -129,7 +129,7 @@ impl Cells {
                 part: self.part,
                 audio_scrubbing: false,
                 on_picture: Some(self.wake.clone()),
-                hardware: crate::preferences::gpu_decoding().on,
+                hardware: self.viewer.gpu_decoding().on,
                 gpu_pictures: self.viewer.gpu_pictures(),
                 ..Config::default()
             };
