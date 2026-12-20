@@ -8,7 +8,13 @@ use super::Answers;
 
 impl SavedState for Answers {
     fn window_placement(&self, name: &str) -> Option<WindowPlacement> {
-        AppDb::load_window_placement(name).unwrap_or(None)
+        match AppDb::load_window_placement(name) {
+            Ok(v) => v,
+            Err(e) => {
+                vidcut_log::warn!("loading window placement {name}: {e}");
+                None
+            }
+        }
     }
 
     fn save_window_placement(&self, name: &str, placement: &WindowPlacement) {
@@ -18,7 +24,13 @@ impl SavedState for Answers {
     }
 
     fn folders(&self) -> SavedFolders {
-        AppDb::load_folders().unwrap_or_default()
+        match AppDb::load_folders() {
+            Ok(v) => v,
+            Err(e) => {
+                vidcut_log::warn!("loading folders: {e}");
+                SavedFolders::default()
+            }
+        }
     }
 
     fn save_folders(&self, folders: &SavedFolders) {
@@ -28,7 +40,13 @@ impl SavedState for Answers {
     }
 
     fn pool_options(&self) -> PoolOptions {
-        AppDb::load_pool_options().unwrap_or_default()
+        match AppDb::load_pool_options() {
+            Ok(v) => v,
+            Err(e) => {
+                vidcut_log::warn!("loading pool options: {e}");
+                PoolOptions::default()
+            }
+        }
     }
 
     fn save_pool_options(&self, options: &PoolOptions) {
@@ -38,7 +56,13 @@ impl SavedState for Answers {
     }
 
     fn mixer_options(&self) -> MixerOptions {
-        AppDb::load_mixer_options().unwrap_or_default()
+        match AppDb::load_mixer_options() {
+            Ok(v) => v,
+            Err(e) => {
+                vidcut_log::warn!("loading mixer options: {e}");
+                MixerOptions::default()
+            }
+        }
     }
 
     fn save_mixer_options(&self, options: &MixerOptions) {
@@ -48,7 +72,13 @@ impl SavedState for Answers {
     }
 
     fn window_state(&self) -> WindowState {
-        AppDb::load_window_state().unwrap_or_default()
+        match AppDb::load_window_state() {
+            Ok(v) => v,
+            Err(e) => {
+                vidcut_log::warn!("loading window state: {e}");
+                WindowState::default()
+            }
+        }
     }
 
     fn save_viewer_background(&self, background: ViewerBackground) {
