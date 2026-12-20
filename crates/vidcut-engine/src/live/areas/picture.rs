@@ -1,15 +1,11 @@
-use std::path::Path;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, PictureCommand, Request, Response};
-use vidcut_project::Project;
-use vidcut_project::model::SheetId;
 use vidcut_project::time::{Keyword, TimeSpec};
 use vidcut_settings::looks;
 
 use crate::live::dispatch::CalcStep;
 use crate::live::helpers::no_project;
-use crate::live::{InFlight, Job, Live, Step, TIMELINE};
-use crate::session::Hooks;
+use crate::live::{InFlight, Job, Live, Pieces, Step, TIMELINE};
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match envelope.request {
@@ -18,12 +14,14 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             remove,
             toggle,
         }) => {
-            match crate::preferences::set_favorite_effects(
-                add.as_deref(),
-                remove.as_deref(),
-                toggle.as_deref(),
-                envelope.dry_run,
-            ) {
+            match job.pieces.record("settings", || {
+                crate::preferences::set_favorite_effects(
+                    add.as_deref(),
+                    remove.as_deref(),
+                    toggle.as_deref(),
+                    envelope.dry_run,
+                )
+            }) {
                 Ok(favorites) => {
                     if !envelope.dry_run {
                         live.settings.set_favorite_effects(&favorites);
@@ -46,7 +44,8 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 request: r,
                 ..envelope
             };
-            live.run_projectless(dry_run, move || run_projectless(env))
+            let pieces = job.pieces.clone();
+            live.run_projectless(dry_run, move || run_projectless(env, &pieces))
         }
         request @ Request::Picture(PictureCommand::PictureAnalyzeLens { .. })
             if !live.headless && !envelope.dry_run =>
@@ -94,6 +93,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 encode_id: None,
                 handed: None,
                 heard_only: false,
+                pieces: job.pieces.clone(),
             };
             match live.calc_outcome(inflight) {
                 CalcStep::Done(_, res) => Step::Now(*res),
@@ -201,32 +201,42 @@ pub(in crate::live) fn tool_notice(cmd: &PictureCommand, r: &Response) -> Option
     }
 }
 
-fn run_projectless(envelope: Envelope) -> Result<Response> {
+fn run_projectless(envelope: Envelope, pieces: &Pieces) -> Result<Response> {
     let response = match &envelope.request {
-        Request::Picture(PictureCommand::LooksList { kind }) => crate::session::picture_answer(
-            vidcut_commands::PictureAnswer::LooksList(Box::new(crate::session::list_looks(*kind))),
-        ),
+        Request::Picture(PictureCommand::LooksList { kind }) => {
+            crate::session::picture_answer(vidcut_commands::PictureAnswer::LooksList(Box::new(
+                pieces.record("settings", || crate::session::list_looks(*kind)),
+            )))
+        }
         Request::Picture(PictureCommand::PluginsList { format, all }) => {
-            crate::cache_store::ready();
-            let prefs = crate::preferences::load()?;
-            let cat = vidcut_play::plugins::catalog();
+            let listed = pieces.record("audio_plugins", || -> Result<_> {
+                crate::cache_store::ready();
+                let prefs = crate::preferences::load()?;
+                let cat = vidcut_play::plugins::catalog();
+                Ok(crate::session::describe_plugins(
+                    &cat,
+                    &prefs.audio_plugins,
+                    *format,
+                    *all,
+                ))
+            })?;
             crate::session::picture_answer(vidcut_commands::PictureAnswer::PluginsList(Box::new(
-                crate::session::describe_plugins(&cat, &prefs.audio_plugins, *format, *all),
+                listed,
             )))
         }
         Request::Picture(PictureCommand::PluginsParams { plugin, format }) => {
-            crate::cache_store::ready();
-            let prefs = crate::preferences::load()?;
-            let cat = vidcut_play::plugins::catalog();
-            let Some(info) = cat.find_by_query(plugin, *format) else {
-                return Err(Error::not_found(format!("no audio plugin {plugin}")));
-            };
-            let category = info
-                .effective_category(&prefs.audio_plugins.categories)
-                .to_string();
-            let status = cat.status(&info.id, &prefs.audio_plugins.disabled);
-            crate::session::picture_answer(vidcut_commands::PictureAnswer::PluginsParams(Box::new(
-                vidcut_commands::PluginsParamsAnswer {
+            let answer = pieces.record("audio_plugins", || -> Result<_> {
+                crate::cache_store::ready();
+                let prefs = crate::preferences::load()?;
+                let cat = vidcut_play::plugins::catalog();
+                let Some(info) = cat.find_by_query(plugin, *format) else {
+                    return Err(Error::not_found(format!("no audio plugin {plugin}")));
+                };
+                let category = info
+                    .effective_category(&prefs.audio_plugins.categories)
+                    .to_string();
+                let status = cat.status(&info.id, &prefs.audio_plugins.disabled);
+                Ok(vidcut_commands::PluginsParamsAnswer {
                     id: info.id.clone(),
                     name: info.name.clone(),
                     vendor: info.vendor.clone(),
@@ -236,16 +246,27 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
                     path: info.path.clone(),
                     has_editor: info.has_editor,
                     params: info.parameters.clone(),
-                },
+                })
+            })?;
+            crate::session::picture_answer(vidcut_commands::PictureAnswer::PluginsParams(Box::new(
+                answer,
             )))
         }
         Request::Picture(PictureCommand::PluginsRescan { clear_failed }) => {
-            crate::cache_store::ready();
-            let prefs = crate::preferences::load()?;
-            let cfg = crate::preferences::audio_plugin_scan_config(&prefs);
-            let cat = vidcut_play::plugins::refresh_catalog(&cfg, *clear_failed);
+            let listed = pieces.record("audio_plugins", || -> Result<_> {
+                crate::cache_store::ready();
+                let prefs = crate::preferences::load()?;
+                let cfg = crate::preferences::audio_plugin_scan_config(&prefs);
+                let cat = vidcut_play::plugins::refresh_catalog(&cfg, *clear_failed);
+                Ok(crate::session::describe_plugins(
+                    &cat,
+                    &prefs.audio_plugins,
+                    None,
+                    true,
+                ))
+            })?;
             crate::session::picture_answer(vidcut_commands::PictureAnswer::PluginsRescan(Box::new(
-                crate::session::describe_plugins(&cat, &prefs.audio_plugins, None, true),
+                listed,
             )))
         }
         Request::Picture(PictureCommand::LooksSave {
@@ -263,13 +284,15 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
                     ));
                 }
             };
-            let (look, path) = crate::looks::save(
-                &vidcut_storage::settings::looks::dir(),
-                name,
-                &styled,
-                *overwrite,
-                envelope.dry_run,
-            )?;
+            let (look, path) = pieces.record("settings", || {
+                crate::looks::save(
+                    &vidcut_storage::settings::looks::dir(),
+                    name,
+                    &styled,
+                    *overwrite,
+                    envelope.dry_run,
+                )
+            })?;
             crate::session::picture_answer(vidcut_commands::PictureAnswer::LooksSave(Box::new(
                 vidcut_commands::LooksSaveAnswer {
                     look: crate::session::listed_look(&look),
@@ -278,12 +301,14 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
             )))
         }
         Request::Picture(PictureCommand::LooksDelete { kind, name }) => {
-            let path = crate::looks::delete(
-                &vidcut_storage::settings::looks::dir(),
-                *kind,
-                name,
-                envelope.dry_run,
-            )?;
+            let path = pieces.record("settings", || {
+                crate::looks::delete(
+                    &vidcut_storage::settings::looks::dir(),
+                    *kind,
+                    name,
+                    envelope.dry_run,
+                )
+            })?;
             crate::session::picture_answer(vidcut_commands::PictureAnswer::LooksDelete(
                 vidcut_commands::LooksDeleteAnswer {
                     deleted: name.trim().to_string(),
@@ -295,14 +320,4 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
         _ => return Err(Error::internal("command is not projectless")),
     };
     Ok(response)
-}
-
-pub(crate) fn headless_render(
-    project: &Project,
-    path: &Path,
-    envelope: &Envelope,
-    _sheet_id: &SheetId,
-    _hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    crate::session::render_fallback(project, path, envelope)
 }

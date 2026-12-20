@@ -1,15 +1,12 @@
-use std::path::Path;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, OneOrMany, Request, Response, TimelineCommand};
 use vidcut_edit::editor::resolve_track_there;
-use vidcut_project::Project;
 use vidcut_project::lookup;
-use vidcut_project::model::{SheetId, TimelineId};
+use vidcut_project::model::TimelineId;
 use vidcut_project::time::TimeSpec;
 
 use crate::live::helpers::{no_project, selection_answer, track_places};
-use crate::live::{GuiChange, Job, Live, SOURCE, Step, TIMELINE};
-use crate::session::Hooks;
+use crate::live::{GuiChange, Job, Live, Pieces, SOURCE, Step, TIMELINE};
 
 pub(crate) fn list_request() -> Request {
     Request::Timeline(TimelineCommand::TimelineList {})
@@ -52,7 +49,8 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 request: r,
                 ..envelope
             };
-            live.run_projectless(dry_run, move || run_projectless(env))
+            let pieces = job.pieces.clone();
+            live.run_projectless(dry_run, move || run_projectless(env, &pieces))
         }
         Request::Timeline(TimelineCommand::SelectionGet {}) => {
             let state = live.renderer.gui_state();
@@ -170,13 +168,27 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 )
             })
         }
-        request @ Request::Timeline(TimelineCommand::MarkersExport { .. }) => live.project_task(
-            Envelope {
-                request,
-                ..envelope
-            },
-            job,
-        ),
+        request @ Request::Timeline(TimelineCommand::MarkersExport { .. }) => live
+            .project_task_with(
+                Envelope {
+                    request,
+                    ..envelope
+                },
+                job,
+                |project, path, envelope, _sheet_id, _hooks, pieces| {
+                    let env = crate::env::AvEnv::for_project(path);
+                    let settings = env.settings_for(&envelope.request);
+                    pieces.record("interop", || {
+                        crate::env::apply_sync(
+                            &mut vidcut_edit::Editor::new(project.clone(), Default::default()),
+                            envelope.clone(),
+                            &settings,
+                            &env,
+                            None,
+                        )
+                    })
+                },
+            ),
         request @ Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
             duck: Some(Some(_)),
             ..
@@ -188,6 +200,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     ..envelope
                 },
                 job.origin,
+                &job.pieces,
             )
         }
         request => live.default_step(
@@ -229,12 +242,12 @@ pub(in crate::live) fn tool_notice(cmd: &TimelineCommand, r: &Response) -> Optio
     frame_rate_notice(retimed.dropped_clips, retimed.dropped_transitions)
 }
 
-fn run_projectless(envelope: Envelope) -> Result<Response> {
+fn run_projectless(envelope: Envelope, pieces: &Pieces) -> Result<Response> {
     let response = match &envelope.request {
         Request::Timeline(TimelineCommand::IndexLayoutsList {}) => Response {
             result: vidcut_commands::Answer::Timeline(
                 vidcut_commands::TimelineAnswer::IndexLayoutsList(Box::new(
-                    crate::preferences::index_layouts_list()?,
+                    pieces.record("settings", crate::preferences::index_layouts_list)?,
                 )),
             ),
             ..Response::default()
@@ -246,22 +259,27 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
             overwrite,
         }) => Response {
             result: vidcut_commands::Answer::Timeline(
-                vidcut_commands::TimelineAnswer::IndexLayoutsSave(Box::new(
-                    crate::preferences::index_layouts_save(
-                        name,
-                        columns,
-                        widths,
-                        *overwrite,
-                        envelope.dry_run,
-                    )?,
-                )),
+                vidcut_commands::TimelineAnswer::IndexLayoutsSave(Box::new(pieces.record(
+                    "settings",
+                    || {
+                        crate::preferences::index_layouts_save(
+                            name,
+                            columns,
+                            widths,
+                            *overwrite,
+                            envelope.dry_run,
+                        )
+                    },
+                )?)),
             ),
             ..Response::default()
         },
         Request::Timeline(TimelineCommand::IndexLayoutsUse { name }) => Response {
             result: vidcut_commands::Answer::Timeline(
                 vidcut_commands::TimelineAnswer::IndexLayoutsUse(Box::new(
-                    crate::preferences::index_layouts_use(name.as_deref(), envelope.dry_run)?,
+                    pieces.record("settings", || {
+                        crate::preferences::index_layouts_use(name.as_deref(), envelope.dry_run)
+                    })?,
                 )),
             ),
             ..Response::default()
@@ -269,7 +287,9 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
         Request::Timeline(TimelineCommand::IndexLayoutsDelete { name }) => Response {
             result: vidcut_commands::Answer::Timeline(
                 vidcut_commands::TimelineAnswer::IndexLayoutsDelete(
-                    crate::preferences::index_layouts_delete(name, envelope.dry_run)?,
+                    pieces.record("settings", || {
+                        crate::preferences::index_layouts_delete(name, envelope.dry_run)
+                    })?,
                 ),
             ),
             ..Response::default()
@@ -277,14 +297,4 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
         _ => return Err(Error::internal("command is not projectless")),
     };
     Ok(response)
-}
-
-pub(crate) fn headless_render(
-    project: &Project,
-    path: &Path,
-    envelope: &Envelope,
-    _sheet_id: &SheetId,
-    _hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    crate::session::render_fallback(project, path, envelope)
 }

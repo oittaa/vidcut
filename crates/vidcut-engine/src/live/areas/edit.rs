@@ -1,16 +1,13 @@
-use std::path::Path;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
     ClipAttribute, ClipRef, EditCommand, Envelope, OneOrMany, PasteKeyTiming, Request, Response,
     TrimEdge,
 };
-use vidcut_project::Project;
-use vidcut_project::model::{ClipId, Copied, Edge, SheetId};
+use vidcut_project::model::{ClipId, Copied, Edge};
 use vidcut_project::time::{Rational, TimeSpec};
 
 use crate::live::owners::workspace::PasteClipsOrCues;
 use crate::live::{Job, Live, Step};
-use crate::session::Hooks;
 
 pub(crate) fn paste_attributes_request(
     copied: Vec<vidcut_project::model::TrackClip>,
@@ -230,14 +227,4 @@ pub(in crate::live) fn tool_notice(live: &Live, cmd: &EditCommand, r: &Response)
         }
         _ => None,
     }
-}
-
-pub(crate) fn headless_render(
-    project: &Project,
-    path: &Path,
-    envelope: &Envelope,
-    _sheet_id: &SheetId,
-    _hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    crate::session::render_fallback(project, path, envelope)
 }

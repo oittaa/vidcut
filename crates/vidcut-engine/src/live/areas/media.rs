@@ -1,17 +1,14 @@
-use std::path::Path;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
     Envelope, MediaCommand, OneOrMany, PoolMode, Request, Response, TimelineRef,
 };
 use vidcut_edit::editor::{compound_context, media_context};
-use vidcut_project::Project;
 use vidcut_project::lookup;
-use vidcut_project::model::{MediaId, SheetId};
+use vidcut_project::model::MediaId;
 use vidcut_project::time::{Keyword, TimeSpec};
 
 use crate::live::helpers::folder_notice;
-use crate::live::{Job, Live, SOURCE, Step};
-use crate::session::Hooks;
+use crate::live::{Job, Live, Pieces, SOURCE, Step};
 
 pub(crate) fn marks_clear_request(
     media: Option<MediaId>,
@@ -46,7 +43,8 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 request: r,
                 ..envelope
             };
-            live.run_projectless(dry_run, move || run_projectless(env))
+            let pieces = job.pieces.clone();
+            live.run_projectless(dry_run, move || run_projectless(env, &pieces))
         }
         Request::Media(MediaCommand::PoolSet(vidcut_commands::PoolSet {
             bin,
@@ -85,12 +83,45 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 ..Response::default()
             }))
         }
-        request @ Request::Media(MediaCommand::StoryboardRender { .. }) => live.project_task(
+        request @ Request::Media(MediaCommand::StoryboardRender { .. }) => live.project_task_with(
             Envelope {
                 request,
                 ..envelope
             },
             job,
+            |project, _path, envelope, sheet_id, _hooks, pieces| {
+                let Request::Media(MediaCommand::StoryboardRender(
+                    vidcut_commands::StoryboardRender {
+                        out,
+                        columns,
+                        width,
+                        every,
+                        range,
+                    },
+                )) = &envelope.request
+                else {
+                    unreachable!("checked by dispatch")
+                };
+                let (rendered, track_names) = pieces.record("renderer", || {
+                    crate::storyboard::render(
+                        project,
+                        sheet_id,
+                        out,
+                        *columns,
+                        *width,
+                        every.as_ref(),
+                        range.as_ref(),
+                        None,
+                    )
+                })?;
+                Ok(Response {
+                    result: vidcut_commands::Answer::Media(
+                        vidcut_commands::MediaAnswer::StoryboardRender(rendered),
+                    ),
+                    track_names,
+                    ..Response::default()
+                })
+            },
         ),
         request @ Request::Media(MediaCommand::MediaTranscriptsRemove { .. }) => {
             if live.headless {
@@ -102,12 +133,13 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     job,
                 );
             }
-            let result = live.edit(
+            let result = live.edit_recorded(
                 Envelope {
                     request,
                     ..envelope
                 },
                 job.origin,
+                &job.pieces,
             );
             live.refresh_transcribed(true);
             Step::Now(result)
@@ -211,11 +243,15 @@ pub(in crate::live) fn tool_notice(cmd: &MediaCommand, r: &Response) -> Option<S
     None
 }
 
-fn run_projectless(envelope: Envelope) -> Result<Response> {
+fn run_projectless(envelope: Envelope, pieces: &Pieces) -> Result<Response> {
     let response = match &envelope.request {
         Request::Media(MediaCommand::VoicesList {}) => {
-            let path = vidcut_storage::app_db::path();
-            let lib = vidcut_storage::app_db::AppDb::load_voices()?;
+            let (path, lib) = pieces.record("storage", || {
+                Ok::<_, Error>((
+                    vidcut_storage::app_db::path(),
+                    vidcut_storage::app_db::AppDb::load_voices()?,
+                ))
+            })?;
             let voices = lib
                 .voices
                 .iter()
@@ -236,9 +272,13 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
                     lookup::subtitles::checked_color(Some(c), "voice's")?.unwrap_or_default(),
                 )),
             };
-            let path = vidcut_storage::app_db::path();
-            let updated = vidcut_storage::app_db::AppDb::change_voices(envelope.dry_run, |lib| {
-                lib.rename(voice, name.as_deref(), color_patch)
+            let (path, updated) = pieces.record("storage", || {
+                let path = vidcut_storage::app_db::path();
+                let updated =
+                    vidcut_storage::app_db::AppDb::change_voices(envelope.dry_run, |lib| {
+                        lib.rename(voice, name.as_deref(), color_patch)
+                    })?;
+                Ok::<_, Error>((path, updated))
             })?;
             Response {
                 result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::VoicesRename(
@@ -251,9 +291,13 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
             }
         }
         Request::Media(MediaCommand::VoicesRemove { voice }) => {
-            let path = vidcut_storage::app_db::path();
-            let removed = vidcut_storage::app_db::AppDb::change_voices(envelope.dry_run, |lib| {
-                lib.remove(voice)
+            let (path, removed) = pieces.record("storage", || {
+                let path = vidcut_storage::app_db::path();
+                let removed =
+                    vidcut_storage::app_db::AppDb::change_voices(envelope.dry_run, |lib| {
+                        lib.remove(voice)
+                    })?;
+                Ok::<_, Error>((path, removed))
             })?;
             Response {
                 result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::VoicesRemove(
@@ -268,41 +312,4 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
         _ => return Err(Error::internal("command is not projectless")),
     };
     Ok(response)
-}
-
-pub(crate) fn headless_render(
-    project: &Project,
-    path: &Path,
-    envelope: &Envelope,
-    sheet_id: &SheetId,
-    _hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    match &envelope.request {
-        Request::Media(MediaCommand::StoryboardRender(vidcut_commands::StoryboardRender {
-            out,
-            columns,
-            width,
-            every,
-            range,
-        })) => {
-            let (rendered, track_names) = crate::storyboard::render(
-                project,
-                sheet_id,
-                out,
-                *columns,
-                *width,
-                every.as_ref(),
-                range.as_ref(),
-                None,
-            )?;
-            Ok(Response {
-                result: vidcut_commands::Answer::Media(
-                    vidcut_commands::MediaAnswer::StoryboardRender(rendered),
-                ),
-                track_names,
-                ..Response::default()
-            })
-        }
-        _ => crate::session::render_fallback(project, path, envelope),
-    }
 }

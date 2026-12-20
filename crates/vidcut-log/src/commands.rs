@@ -5,6 +5,12 @@ use std::time::{Duration, SystemTime};
 pub const COMMANDS_KEPT: usize = 500;
 
 #[derive(Debug, Clone)]
+pub struct Piece {
+    pub part: &'static str,
+    pub took: Duration,
+}
+
+#[derive(Debug, Clone)]
 pub struct Command {
     pub name: String,
     pub origin: String,
@@ -13,6 +19,25 @@ pub struct Command {
     pub rev: u64,
     pub changed: bool,
     pub took: Duration,
+    pub pieces: Vec<Piece>,
+}
+
+#[doc(hidden)]
+pub fn format_pieces(pieces: &[Piece]) -> Option<String> {
+    if pieces.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for (i, p) in pieces.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(p.part);
+        out.push(':');
+        out.push_str(&p.took.as_nanos().to_string());
+        out.push_str("ns");
+    }
+    Some(out)
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +81,7 @@ pub fn commands_after(seq: u64) -> Vec<Kept> {
 macro_rules! command {
     ($command:expr) => {{
         let command: $crate::Command = $command;
+        let pieces = $crate::format_pieces(&command.pieces);
         $crate::info!(
             command = %command.name,
             origin = %command.origin,
@@ -63,6 +89,7 @@ macro_rules! command {
             rev = command.rev,
             changed = command.changed,
             nanos = command.took.as_nanos(),
+            pieces = pieces.as_deref(),
             "{}",
             command.summary
         );
@@ -70,11 +97,13 @@ macro_rules! command {
     }};
     (quiet: $command:expr) => {{
         let command: $crate::Command = $command;
+        let pieces = $crate::format_pieces(&command.pieces);
         $crate::debug!(
             command = %command.name,
             origin = %command.origin,
             error = command.error.as_deref(),
             nanos = command.took.as_nanos(),
+            pieces = pieces.as_deref(),
             "{}",
             command.summary
         );

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use vidcut_project::model::SheetId;
 
 use serde_json::{Value, json};
@@ -131,28 +131,6 @@ pub(crate) struct Hooks<'a> {
     pub progress: &'a mut dyn FnMut(usize, usize, &Path, Progress),
 }
 
-pub(crate) fn render_fallback(
-    project: &Project,
-    path: &Path,
-    envelope: &Envelope,
-) -> Result<Response> {
-    if envelope.request.is_mutation() {
-        return Err(Error::internal(format!(
-            "{} changes the project; it cannot run on the render copy",
-            envelope.request.method()
-        )));
-    }
-    let env = AvEnv::for_project(path);
-    let settings = env.settings_for(&envelope.request);
-    crate::env::apply_sync(
-        &mut Editor::new(project.clone(), Default::default()),
-        envelope.clone(),
-        &settings,
-        &env,
-        None,
-    )
-}
-
 fn owner_of(path: &Path) -> Option<crate::ipc::Instance> {
     let want = vidcut_system::dirs::canonical(path).ok()?;
     crate::ipc::registry::list()
@@ -243,53 +221,6 @@ pub(crate) fn noted(r: &mut Response, note: Option<vidcut_commands::ExportNote>)
         )) => notes.insert(0, note),
         _ => {}
     }
-}
-
-pub(crate) fn render(
-    project: &Project,
-    sheet_id: &SheetId,
-    path: &Path,
-    envelope: &Envelope,
-    hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    let _guard = vidcut_media::cancel::Guard::set(hooks.cancel.clone());
-    if watches_cancel(&envelope.request) && hooks.cancel.load(Ordering::Relaxed) {
-        return Err(Error::new(ErrorCode::Cancelled, "cancelled"));
-    }
-    let mut r = match &envelope.request {
-        Request::Project(_) => {
-            crate::live::areas::project::headless_render(project, path, envelope, sheet_id, hooks)?
-        }
-        Request::Media(_) => {
-            crate::live::areas::media::headless_render(project, path, envelope, sheet_id, hooks)?
-        }
-        Request::Timeline(_) => {
-            crate::live::areas::timeline::headless_render(project, path, envelope, sheet_id, hooks)?
-        }
-        Request::Edit(_) => {
-            crate::live::areas::edit::headless_render(project, path, envelope, sheet_id, hooks)?
-        }
-        Request::Picture(_) => {
-            crate::live::areas::picture::headless_render(project, path, envelope, sheet_id, hooks)?
-        }
-        Request::Color(_) => {
-            crate::live::areas::color::headless_render(project, path, envelope, sheet_id, hooks)?
-        }
-        Request::Sound(_) => {
-            crate::live::areas::sound::headless_render(project, path, envelope, sheet_id, hooks)?
-        }
-        Request::Subtitles(_) => crate::live::areas::subtitles::headless_render(
-            project, path, envelope, sheet_id, hooks,
-        )?,
-        Request::Window(_) => {
-            crate::live::areas::window::headless_render(project, path, envelope, sheet_id, hooks)?
-        }
-        Request::Export(_) => {
-            crate::live::areas::export::headless_render(project, path, envelope, sheet_id, hooks)?
-        }
-    };
-    r.rev = project.rev;
-    Ok(r)
 }
 
 pub(crate) fn export_media(
@@ -585,10 +516,6 @@ pub(crate) fn masks_made(project: &Project, sheet_id: &SheetId, path: &Path) -> 
     vidcut_edit::editor::masks_refreshed(&mut p, sheet_id);
     masks_remade(&p, sheet_id, &env, false, &|| Ok(()))?;
     Ok(p)
-}
-
-fn watches_cancel(request: &Request) -> bool {
-    request.watches_cancel()
 }
 
 pub(crate) fn create_from_otio(

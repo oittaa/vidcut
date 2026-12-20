@@ -164,7 +164,7 @@ impl Live {
         }
     }
 
-    pub(super) fn open_camera(&mut self) -> Result<()> {
+    pub(super) fn open_camera(&mut self, pieces: &Pieces) -> Result<()> {
         let Some(media) = self.workspace.source_media() else {
             return Ok(());
         };
@@ -191,7 +191,7 @@ impl Live {
             || (want.mark_out.is_none() && have.mark_out.is_some());
         if dropped {
             let clear = super::areas::media::marks_clear_request(Some(media), None, None);
-            self.edit(Envelope::new(clear), Origin::Session)?;
+            self.edit_recorded(Envelope::new(clear), Origin::Session, pieces)?;
         }
         if !want.is_empty() {
             let set = super::areas::media::marks_set_request(vidcut_commands::MediaMarksSet {
@@ -200,7 +200,7 @@ impl Live {
                 out: want.mark_out.map(TimeSpec::Frames),
                 ..Default::default()
             });
-            self.edit(Envelope::new(set), Origin::Session)?;
+            self.edit_recorded(Envelope::new(set), Origin::Session, pieces)?;
         }
         Ok(())
     }
@@ -210,6 +210,7 @@ impl Live {
         mark_in: Option<&TimeSpec>,
         out: Option<&TimeSpec>,
         duration: Option<&DurationSpec>,
+        pieces: &Pieces,
     ) -> Result<Response> {
         if !self.has_viewer_marks() {
             return Err(Error::usage(
@@ -224,7 +225,7 @@ impl Live {
                 duration: duration.cloned(),
                 ..Default::default()
             });
-            let mut done = self.edit(Envelope::new(set), Origin::Session)?;
+            let mut done = self.edit_recorded(Envelope::new(set), Origin::Session, pieces)?;
             if let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaMarksSet(m)) =
                 done.result
             {
@@ -242,7 +243,7 @@ impl Live {
                 duration: duration.cloned(),
                 ..Default::default()
             });
-            let mut done = self.edit(Envelope::new(set), Origin::Session)?;
+            let mut done = self.edit_recorded(Envelope::new(set), Origin::Session, pieces)?;
             if let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaMarksSet(m)) =
                 done.result
             {
@@ -270,6 +271,7 @@ impl Live {
         t: &vidcut_bridge::TimelineSource,
         (mark_in, out, duration): (Option<&TimeSpec>, Option<&TimeSpec>, Option<&DurationSpec>),
         (ripple, slip, alone): (bool, bool, bool),
+        pieces: &Pieces,
     ) -> Result<Response> {
         let sheet_id = &self.sheet();
         if slip && ripple {
@@ -421,7 +423,7 @@ impl Live {
             1 => commands.remove(0),
             _ => super::areas::project::apply_request(commands, None),
         };
-        let mut done = self.edit(Envelope::new(request), Origin::Session)?;
+        let mut done = self.edit_recorded(Envelope::new(request), Origin::Session, pieces)?;
         let marks = self
             .workspace
             .source_timeline()
@@ -481,6 +483,7 @@ impl Live {
         self.workspace.open_timeline_clip()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn viewer_set(
         &mut self,
         mode: Option<ViewerMode>,
@@ -489,6 +492,7 @@ impl Live {
         paste: Option<String>,
         angle: Option<MediaId>,
         alone: Option<bool>,
+        pieces: &Pieces,
     ) -> Step {
         let sheet_id = &self.sheet();
         if mode.is_none()
@@ -519,7 +523,7 @@ impl Live {
             self.workspace
                 .set_multi_alone(alone.unwrap_or(self.workspace.multi_alone() && mode.is_none()));
             if alone == Some(true)
-                && let Err(e) = self.open_camera()
+                && let Err(e) = self.open_camera(pieces)
             {
                 return Step::Now(Err(e));
             }
@@ -758,7 +762,7 @@ impl Live {
         Ok(motion)
     }
 
-    pub(super) fn swap_timeline_source(&mut self) -> Result<Option<u64>> {
+    pub(super) fn swap_timeline_source(&mut self, pieces: &Pieces) -> Result<Option<u64>> {
         let p = self.project.project().ok_or_else(no_project)?;
         let src_tid = self
             .workspace
@@ -787,9 +791,10 @@ impl Live {
             .insert_playhead(vidcut_project::model::SheetKey::from(src_tid), src_pos);
         self.workspace
             .set_source_position(Shown::Timeline(open_tid), tl_pos);
-        self.edit(
+        self.edit_recorded(
             Envelope::new(super::areas::timeline::open_request(src_tid)),
             Origin::Session,
+            pieces,
         )?;
         self.workspace.complete_timeline_swap(open_tid);
         let src_loaded = self.refresh_source();
@@ -849,11 +854,12 @@ impl Live {
         &mut self,
         clip: Option<&ClipRef>,
         inner: bool,
+        pieces: &Pieces,
     ) -> Result<Option<u64>> {
         let sheet_id = &self.sheet();
         if clip.is_none() && self.workspace.viewer() != ViewerMode::Timeline {
             return match inner {
-                true => self.match_inside(),
+                true => self.match_inside(pieces),
                 false => self.match_to_timeline(),
             };
         }
@@ -883,7 +889,7 @@ impl Live {
             let shown = self.set_viewer(ViewerMode::SourceClip);
             return Ok(self.seek(SOURCE, at, true).or(shown));
         }
-        self.show_match(source)
+        self.show_match(source, pieces)
     }
 
     fn open_source_compound<'a>(&self, p: &'a Project) -> Option<Played<'a>> {
@@ -897,16 +903,20 @@ impl Live {
             })
     }
 
-    pub(super) fn match_inside(&mut self) -> Result<Option<u64>> {
+    pub(super) fn match_inside(&mut self, pieces: &Pieces) -> Result<Option<u64>> {
         let p = self.project.project().ok_or_else(no_project)?;
         let k = self.open_source_compound(p).ok_or_else(|| {
             Error::usage("Match Frame to Source Clip needs a compound clip or timeline")
         })?;
         let source = match_frame::inside(p, k, self.playback.position(SOURCE))?;
-        self.show_match(source)
+        self.show_match(source, pieces)
     }
 
-    pub(super) fn show_match(&mut self, source: match_frame::Source) -> Result<Option<u64>> {
+    pub(super) fn show_match(
+        &mut self,
+        source: match_frame::Source,
+        pieces: &Pieces,
+    ) -> Result<Option<u64>> {
         let p = self.project.project().ok_or_else(no_project)?;
         let held = match source.opens {
             Opens::Compound(k) => p.pooled_compound(k).map(|k| k.contents().marks),
@@ -930,7 +940,7 @@ impl Live {
                 out: source.marks.mark_out.map(TimeSpec::Frames),
                 ..Default::default()
             });
-            self.edit(Envelope::new(set), Origin::Session)?;
+            self.edit_recorded(Envelope::new(set), Origin::Session, pieces)?;
         }
         let at = TimeSpec::Frames(source.frame);
         match source.opens {

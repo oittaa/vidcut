@@ -1,15 +1,11 @@
-use std::path::Path;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
     Answer, DynamicsPresetDeletedAnswer, DynamicsPresetSavedAnswer, DynamicsPresetsListAnswer,
     Envelope, Request, Response, SoundAnswer, SoundCommand,
 };
-use vidcut_project::Project;
-use vidcut_project::model::SheetId;
 use vidcut_system::threads::Work;
 
-use crate::live::{Job, Live, Step};
-use crate::session::Hooks;
+use crate::live::{Job, Live, Pieces, Step};
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match envelope.request {
@@ -23,7 +19,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 )));
             }
             if live.headless
-                && let Err(e) = live.project.load_headless(&envelope)
+                && let Err(e) = job
+                    .pieces
+                    .record("storage", || live.project.load_headless(&envelope))
             {
                 return Step::Now(Err(e));
             }
@@ -44,16 +42,21 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 }));
             };
             let sheet_id = p.open_sheet();
-            let current = match vidcut_edit::editor::track_dynamics(p, &sheet_id, &target) {
+            let current = match job.pieces.record("editor", || {
+                vidcut_edit::editor::track_dynamics(p, &sheet_id, &target)
+            }) {
                 Ok(d) => d,
                 Err(e) => return Step::Now(Err(e)),
             };
             let dry_run = envelope.dry_run;
+            let pieces = job.pieces.clone();
             let run = move || {
-                let dir = vidcut_storage::settings::dynamics::presets_dir();
-                let (preset, path) = vidcut_storage::settings::dynamics::save_user_preset(
-                    &dir, &name, &current, overwrite, dry_run,
-                )?;
+                let (preset, path) = pieces.record("storage", || {
+                    let dir = vidcut_storage::settings::dynamics::presets_dir();
+                    vidcut_storage::settings::dynamics::save_user_preset(
+                        &dir, &name, &current, overwrite, dry_run,
+                    )
+                })?;
                 Ok(Response {
                     result: vidcut_commands::Answer::Sound(
                         vidcut_commands::SoundAnswer::DynamicsPresetsSave(
@@ -76,7 +79,8 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 request: r,
                 ..envelope
             };
-            live.run_projectless(dry_run, move || run_projectless(env))
+            let pieces = job.pieces.clone();
+            live.run_projectless(dry_run, move || run_projectless(env, &pieces))
         }
         Request::Sound(SoundCommand::MixerPreview { strip, volume_db }) => {
             let sheet_id = &live.sheet();
@@ -214,16 +218,17 @@ pub(in crate::live) fn after_edit_after_diff(live: &mut Live, cmd: &SoundCommand
     }
 }
 
-fn run_projectless(envelope: Envelope) -> Result<Response> {
+fn run_projectless(envelope: Envelope, pieces: &Pieces) -> Result<Response> {
     let response = match &envelope.request {
         Request::Sound(SoundCommand::DynamicsPresetsList {}) => {
-            let dir = vidcut_storage::settings::dynamics::presets_dir();
+            let (presets, path) = pieces.record("storage", || {
+                let dir = vidcut_storage::settings::dynamics::presets_dir();
+                let presets = vidcut_storage::settings::dynamics::list_all_presets(&dir);
+                (presets, dir)
+            });
             Response {
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsList(
-                    DynamicsPresetsListAnswer {
-                        presets: vidcut_storage::settings::dynamics::list_all_presets(&dir),
-                        path: dir,
-                    },
+                    DynamicsPresetsListAnswer { presets, path },
                 )),
                 ..Response::default()
             }
@@ -234,21 +239,23 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
             dynamics,
             overwrite,
         }) => {
-            let dir = vidcut_storage::settings::dynamics::presets_dir();
             let Some(set) = dynamics.as_deref() else {
                 return Err(Error::usage(
                     "dynamics.presets.save needs `track` or `dynamics`",
                 ));
             };
-            let users = vidcut_storage::settings::dynamics::list_user_presets(&dir);
-            let d = vidcut_settings::dynamics::patched_named(set, &users)?;
-            let (preset, path) = vidcut_storage::settings::dynamics::save_user_preset(
-                &dir,
-                name,
-                &d,
-                *overwrite,
-                envelope.dry_run,
-            )?;
+            let (preset, path) = pieces.record("storage", || -> Result<_> {
+                let dir = vidcut_storage::settings::dynamics::presets_dir();
+                let users = vidcut_storage::settings::dynamics::list_user_presets(&dir);
+                let d = vidcut_settings::dynamics::patched_named(set, &users)?;
+                vidcut_storage::settings::dynamics::save_user_preset(
+                    &dir,
+                    name,
+                    &d,
+                    *overwrite,
+                    envelope.dry_run,
+                )
+            })?;
             Response {
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsSave(
                     DynamicsPresetSavedAnswer { preset, path },
@@ -258,12 +265,10 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
             }
         }
         Request::Sound(SoundCommand::DynamicsPresetsDelete { name }) => {
-            let dir = vidcut_storage::settings::dynamics::presets_dir();
-            let path = vidcut_storage::settings::dynamics::delete_user_preset(
-                &dir,
-                name,
-                envelope.dry_run,
-            )?;
+            let path = pieces.record("storage", || {
+                let dir = vidcut_storage::settings::dynamics::presets_dir();
+                vidcut_storage::settings::dynamics::delete_user_preset(&dir, name, envelope.dry_run)
+            })?;
             Response {
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsDelete(
                     DynamicsPresetDeletedAnswer {
@@ -277,14 +282,4 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
         _ => return Err(Error::internal("command is not projectless")),
     };
     Ok(response)
-}
-
-pub(crate) fn headless_render(
-    project: &Project,
-    path: &Path,
-    envelope: &Envelope,
-    _sheet_id: &SheetId,
-    _hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    crate::session::render_fallback(project, path, envelope)
 }

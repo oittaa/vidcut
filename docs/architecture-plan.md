@@ -287,7 +287,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | 19 | Cached files, proxies and AI models in one location | no | done |
 | | **The engine** | | |
 | 20 | Each item of the app's state has an owner | no | done |
-| 21 | One method to run a command | no | open |
+| 21 | One method to run a command | no | done |
 | 22 | One method to run slow work | no | open |
 | 23 | Parts get their settings and do not read them | no | open |
 | | **Picture and sound** | | |
@@ -746,11 +746,11 @@ Checks:
 
 Before this step, a command runs through one function of 2,059 lines when the window is open. It runs through a different function of 635 lines when the window is not open. Many commands have code in the two functions.
 
-- [ ] The engine is the same with and without a window.
-- [ ] The code for each command is in one location, in the file of its area.
-- [ ] A command that cannot run without the window tells this when there is no window. This step does not change that.
-- [ ] If a vidcut process has the project open, the command line sends the command to that process. This step does not change that.
-- [ ] The log also gives the name of the part that did each piece of a command. It also gives the time from the start to the end of that piece.
+- [x] The engine is the same with and without a window.
+- [x] The code for each command is in one location, in the file of its area.
+- [x] A command that cannot run without the window tells this when there is no window. This step does not change that.
+- [x] If a vidcut process has the project open, the command line sends the command to that process. This step does not change that.
+- [x] The log also gives the name of the part that did each piece of a command. It also gives the time from the start to the end of that piece.
 
 Checks:
 

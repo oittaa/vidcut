@@ -1752,6 +1752,91 @@ if [[ -n "$engine_diff_err" ]]; then
   exit 1
 fi
 
+step "each command has one file in vidcut-engine"
+missing_area_files=""
+for area in color edit export media picture project sound subtitles timeline window; do
+  f="crates/vidcut-engine/src/live/areas/${area}.rs"
+  if [[ ! -f "$f" ]]; then
+    missing_area_files="${missing_area_files}${f}"$'\n'
+  fi
+done
+if [[ -n "$missing_area_files" ]]; then
+  echo "missing engine area file(s):" >&2
+  printf '%s' "$missing_area_files" | sed 's/^/  /' >&2
+  exit 1
+fi
+engine_cmd_err=$(
+  grep -E '^crates/vidcut-engine/src/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '^crates/vidcut-engine/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
+    | LC_ALL=C xargs awk '
+      BEGIN {
+        n_areas = split("Color Edit Export Media Picture Project Sound Subtitles Timeline Window", areas, " ")
+      }
+      FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; line = "" }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\([nrt0\047"\\]|x[0-9A-Fa-f][0-9A-Fa-f]|u\{[0-9A-Fa-f_]+\}))\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      /^[ \t]*#\[cfg\(test\)\]/ {
+        line = $0
+        sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
+        pending = 1
+        if (line == "") next
+      }
+      pending {
+        line = (line != "") ? line : $0
+        if (line ~ /^[ \t]*#\[/) { line = ""; next }
+        s = clean(line); line = ""
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(use|mod)[ \t]+.*;[ \t]*$/) {
+          pending = 0
+          next
+        }
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) {
+          started = 1; in_test = 1; pending = 0; depth = o - c
+          if (depth <= 0) { in_test = 0; started = 0 }
+        } else if (s ~ /;[ \t]*$/) {
+          pending = 0
+        }
+        next
+      }
+      in_test {
+        s = clean($0)
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) started = 1
+        depth += o - c
+        if (started && depth <= 0) { in_test = 0; started = 0 }
+        next
+      }
+      {
+        s = clean($0)
+        for (i = 1; i <= n_areas; i++) {
+          a = areas[i]
+          lower = tolower(a)
+          expected = "crates/vidcut-engine/src/live/areas/" lower ".rs"
+          cmd_re = "(^|[^A-Za-z0-9_])" a "Command([^A-Za-z0-9_]|$)"
+          if (s ~ cmd_re && FILENAME != expected) {
+            printf "%s:%d: references %sCommand outside %s: %s\n", FILENAME, FNR, a, expected, $0
+          }
+          req_re = "(^|[^A-Za-z0-9_])Request::" a "([^A-Za-z0-9_]|$)"
+          if (s ~ req_re && FILENAME != expected && FILENAME != "crates/vidcut-engine/src/live/areas/mod.rs") {
+            printf "%s:%d: matches Request::%s outside %s: %s\n", FILENAME, FNR, a, expected, $0
+          }
+        }
+        if (s ~ /(^|[^A-Za-z0-9_])vidcut_commands(::[A-Za-z0-9_]+)*::\*/) {
+          printf "%s:%d: wildcard import from vidcut_commands: %s\n", FILENAME, FNR, $0
+        }
+      }'
+)
+if [[ -n "$engine_cmd_err" ]]; then
+  echo "engine command referenced outside its area file:" >&2
+  printf '%s\n' "$engine_cmd_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "docs: names and links"
 scripts/check-docs.sh
 

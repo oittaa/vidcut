@@ -43,7 +43,9 @@ impl Live {
     pub(in crate::live) fn default_step(&mut self, envelope: Envelope, job: &Job) -> Step {
         if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run {
             if self.headless
-                && let Err(e) = self.project.load_headless(&envelope)
+                && let Err(e) = job
+                    .pieces
+                    .record("storage", || self.project.load_headless(&envelope))
             {
                 return Step::Now(Err(e));
             }
@@ -58,13 +60,16 @@ impl Live {
             {
                 return Step::Now(Err(e));
             }
+            let pieces = job.pieces.clone();
             let unpack_bundle = move || {
-                crate::env::unpack_otioz_tracked(&AvEnv::for_project(&path), &check.request)
-                    .map(crate::env::unpacked_handed)
+                pieces.record("interop", || {
+                    crate::env::unpack_otioz_tracked(&AvEnv::for_project(&path), &check.request)
+                        .map(crate::env::unpacked_handed)
+                })
             };
             return Step::Measure(Box::new(unpack_bundle), Box::new(envelope), None);
         }
-        self.start_calc(envelope, job.origin)
+        self.start_calc(envelope, job.origin, &job.pieces)
     }
 
     pub(super) fn shown_as(
@@ -82,9 +87,25 @@ impl Live {
         }
     }
 
-    pub(super) fn project_task(&mut self, envelope: Envelope, _job: &Job) -> Step {
+    pub(super) fn project_task_with(
+        &mut self,
+        envelope: Envelope,
+        job: &Job,
+        runner: impl FnOnce(
+            &Project,
+            &Path,
+            &Envelope,
+            &SheetId,
+            &mut crate::session::Hooks<'_>,
+            &Pieces,
+        ) -> Result<Response>
+        + Send
+        + 'static,
+    ) -> Step {
         if self.headless
-            && let Err(e) = self.project.load_headless(&envelope)
+            && let Err(e) = job
+                .pieces
+                .record("storage", || self.project.load_headless(&envelope))
         {
             return Step::Now(Err(e));
         }
@@ -104,6 +125,7 @@ impl Live {
         } else {
             Work::Interactive
         };
+        let pieces = job.pieces.clone();
         Step::Task(
             work,
             Box::new(move |progress| {
@@ -111,6 +133,12 @@ impl Live {
                     .as_ref()
                     .map(|(_, c)| c.clone())
                     .unwrap_or_default();
+                let _guard = vidcut_media::cancel::Guard::set(cancel_flag.clone());
+                if envelope.request.watches_cancel()
+                    && cancel_flag.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    return Err(Error::new(vidcut_base::ErrorCode::Cancelled, "cancelled"));
+                }
                 let mut last = Instant::now() - Duration::from_secs(1);
                 let mut report =
                     |i: usize, n: usize, out: &Path, p: vidcut_project::export::notes::Progress| {
@@ -135,18 +163,22 @@ impl Live {
                             }));
                         }
                     };
-                crate::session::render(
+                let mut hooks = crate::session::Hooks {
+                    cancel: &cancel_flag,
+                    control: None,
+                    latest_project: None,
+                    progress: &mut report,
+                };
+                let mut r = runner(
                     &project,
-                    &project.open_sheet(),
                     &path,
                     &envelope,
-                    &mut crate::session::Hooks {
-                        cancel: &cancel_flag,
-                        control: None,
-                        latest_project: None,
-                        progress: &mut report,
-                    },
-                )
+                    &project.open_sheet(),
+                    &mut hooks,
+                    &pieces,
+                )?;
+                r.rev = project.rev;
+                Ok(r)
             }),
         )
     }
@@ -157,7 +189,13 @@ impl Live {
 
     pub(super) fn edit(&mut self, envelope: Envelope, origin: Origin) -> Result<Response> {
         let playhead = (!self.headless).then(|| self.playback.position(TIMELINE));
-        self.edit_at(envelope, origin, playhead, Handed::new())
+        self.edit_at(
+            envelope,
+            origin,
+            playhead,
+            Handed::new(),
+            &Pieces::default(),
+        )
     }
 
     pub(in crate::live) fn color_targets(&self, playhead: i64) -> Result<OneOrMany<ClipRef>> {
@@ -195,12 +233,17 @@ impl Live {
         }))
     }
 
-    pub(super) fn start_calc(&mut self, envelope: Envelope, origin: Origin) -> Step {
+    pub(super) fn start_calc(
+        &mut self,
+        envelope: Envelope,
+        origin: Origin,
+        pieces: &Pieces,
+    ) -> Step {
         if envelope.request.applies_directly() {
-            return Step::Now(self.edit(envelope, origin));
+            return Step::Now(self.edit_recorded(envelope, origin, pieces));
         }
         if self.headless
-            && let Err(e) = self.project.load_headless(&envelope)
+            && let Err(e) = pieces.record("storage", || self.project.load_headless(&envelope))
         {
             return Step::Now(Err(e));
         }
@@ -227,11 +270,22 @@ impl Live {
             encode_id: None,
             handed: None,
             heard_only: false,
+            pieces: pieces.clone(),
         };
         match self.calc_outcome(inflight) {
             CalcStep::Done(_, res) => Step::Now(*res),
             CalcStep::Need(need, next) => Step::Need(need, next),
         }
+    }
+
+    pub(super) fn edit_recorded(
+        &mut self,
+        envelope: Envelope,
+        origin: Origin,
+        pieces: &Pieces,
+    ) -> Result<Response> {
+        let playhead = (!self.headless).then(|| self.playback.position(TIMELINE));
+        self.edit_at(envelope, origin, playhead, Handed::new(), pieces)
     }
 
     pub(super) fn edit_at(
@@ -240,6 +294,7 @@ impl Live {
         origin: Origin,
         playhead: Option<i64>,
         handed: Handed,
+        pieces: &Pieces,
     ) -> Result<Response> {
         let envelope = match playhead {
             Some(at) => self.bind_envelope(envelope, at)?,
@@ -256,7 +311,10 @@ impl Live {
         }
         let request = envelope.request.clone();
         let settings = env.settings_for(&request);
-        let (result, diff) = self.project.apply(envelope, &settings, &env, playhead);
+        let part = if self.headless { "storage" } else { "editor" };
+        let (result, diff) = pieces.record(part, || {
+            self.project.apply(envelope, &settings, &env, playhead)
+        });
         self.after_edit(&request, origin, &result, diff);
         result
     }
@@ -282,19 +340,24 @@ impl Live {
         let mutation = request.is_mutation();
         let settings = env.settings_for(&request);
         loop {
-            let calc = self.project.calculate(
-                inflight.envelope.clone(),
-                inflight.now_ms,
-                &settings,
-                &inflight.known,
-                inflight.playhead,
-            );
+            let calc = inflight.pieces.record("editor", || {
+                self.project.calculate(
+                    inflight.envelope.clone(),
+                    inflight.now_ms,
+                    &settings,
+                    &inflight.known,
+                    inflight.playhead,
+                )
+            });
             match calc {
                 Err(e) => {
                     return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
                 }
                 Ok(vidcut_edit::editor::EditOutcome::Need(need)) if !need.is_async() => {
-                    if let Err(e) = crate::env::fetch_sync_need(need, &env, &mut inflight.known) {
+                    let part = need_part(&need);
+                    if let Err(e) = inflight.pieces.record(part, || {
+                        crate::env::fetch_sync_need(need, &env, &mut inflight.known)
+                    }) {
                         return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(e)));
                     }
                 }
@@ -327,25 +390,30 @@ impl Live {
                     };
                     let dry_run = inflight.envelope.dry_run;
                     if !mutation || !out.commits() {
-                        let result = if !dry_run {
-                            crate::env::apply_file_effects(&env, &file_effects)
-                                .map(|()| out.response)
-                        } else {
-                            Ok(out.response)
+                        let result = match file_effects_part(&file_effects) {
+                            Some(part) if !dry_run => inflight
+                                .pieces
+                                .record(part, || {
+                                    crate::env::apply_file_effects(&env, &file_effects)
+                                })
+                                .map(|()| out.response),
+                            _ => Ok(out.response),
                         };
                         self.after_edit(&request, origin, &result, None);
                         return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                     }
                     let (result, diff) = if self.headless {
-                        let res = self.project.commit_headless(project::HeadlessCommit {
-                            output: out,
-                            envelope: &inflight.envelope,
-                            now_ms: inflight.now_ms,
-                            settings: &settings,
-                            known: &mut inflight.known,
-                            env: &env,
-                            file_effects: &file_effects,
-                            dry_run,
+                        let res = inflight.pieces.record("storage", || {
+                            self.project.commit_headless(project::HeadlessCommit {
+                                output: out,
+                                envelope: &inflight.envelope,
+                                now_ms: inflight.now_ms,
+                                settings: &settings,
+                                known: &mut inflight.known,
+                                env: &env,
+                                file_effects: &file_effects,
+                                dry_run,
+                            })
                         });
                         (res, None)
                     } else {
@@ -354,14 +422,16 @@ impl Live {
                             .powergrades
                             .as_ref()
                             .and_then(|r| r.as_ref().ok());
-                        self.project.commit_with(*out, mutation, |pg| {
-                            crate::env::commit_effects(
-                                &env,
-                                pg,
-                                expected_pg,
-                                &file_effects,
-                                dry_run,
-                            )
+                        inflight.pieces.record("storage", || {
+                            self.project.commit_with(*out, mutation, |pg| {
+                                crate::env::commit_effects(
+                                    &env,
+                                    pg,
+                                    expected_pg,
+                                    &file_effects,
+                                    dry_run,
+                                )
+                            })
                         })
                     };
                     if result.is_ok() && !dry_run {
@@ -414,4 +484,27 @@ impl Live {
 pub(super) enum CalcStep {
     Done(Option<Box<Job>>, Box<Result<Response>>),
     Need(Box<vidcut_edit::editor::Need>, Box<InFlight>),
+}
+
+fn file_effects_part(e: &vidcut_edit::editor::EditEffects) -> Option<&'static str> {
+    if e.file_writes.is_empty()
+        && e.render_stills.is_empty()
+        && e.import_stills.is_empty()
+        && e.copy_stills.is_empty()
+        && e.export_stills.is_empty()
+        && e.write_sidecars.is_empty()
+        && e.remove_transcripts.is_empty()
+        && e.mask_puts.is_empty()
+        && e.remove_proxies.is_empty()
+        && e.save_voices.is_empty()
+    {
+        return None;
+    }
+    if !e.file_writes.is_empty() || !e.write_sidecars.is_empty() {
+        Some("interop")
+    } else if !e.render_stills.is_empty() || !e.export_stills.is_empty() {
+        Some("export")
+    } else {
+        Some("storage")
+    }
 }

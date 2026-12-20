@@ -8,8 +8,7 @@ use vidcut_commands::{
     ExportTimelinePlan, RenderAddAnswer, RenderStartAnswer, RenderUpdateAnswer, RenderedJob,
     Request, Response,
 };
-use vidcut_project::Project;
-use vidcut_project::model::{ClipId, RenderJobId, RenderStatus, SheetId};
+use vidcut_project::model::{ClipId, RenderJobId, RenderStatus};
 use vidcut_system::threads::Work;
 
 use super::PreCheck;
@@ -17,7 +16,7 @@ use crate::env::AvEnv;
 use crate::live::handle::{MASKS_FIRST, Until, WAIT_LIMIT};
 use crate::live::helpers::bind_playhead;
 use crate::live::owners;
-use crate::live::{Job, JobInfo, Live, Step, TIMELINE};
+use crate::live::{Job, JobInfo, Live, Pieces, Step, TIMELINE};
 use crate::session::Hooks;
 
 pub(crate) fn render_list_request(all_projects: bool) -> Request {
@@ -58,7 +57,9 @@ pub(in crate::live) fn pre_check(live: &mut Live, envelope: Envelope, job: Job) 
                     | ExportCommand::RenderAdd(_)
                     | ExportCommand::RenderUpdate { .. }
             )
-        ) && let Err(e) = live.project.load_headless(&envelope)
+        ) && let Err(e) = job
+            .pieces
+            .record("storage", || live.project.load_headless(&envelope))
         {
             live.finish(job, Err(e));
             return PreCheck::Handled;
@@ -195,7 +196,9 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
         dry_run: false,
         client: then.client.clone(),
     };
-    let Some(measure) = super::color::measuring_mask_retrack(live, &envelope) else {
+    let first_pieces = Pieces::default();
+    let Some(measure) = super::color::measuring_mask_retrack(live, &envelope, first_pieces.clone())
+    else {
         return start_after(live, then, job);
     };
     let p = live.project.project();
@@ -214,6 +217,7 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
         dry_run: false,
         said: Some(said),
         notes: Vec::new(),
+        pieces: first_pieces,
     };
     let title = MASKS_FIRST.into();
     let id = live.start_encode(first, measure, envelope, title, "mask_retrack");
@@ -222,7 +226,9 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
 
 pub(in crate::live) fn start_after(live: &mut Live, then: Envelope, job: Job) {
     if live.headless
-        && let Err(e) = live.project.reload_headless()
+        && let Err(e) = job
+            .pieces
+            .record("storage", || live.project.reload_headless())
     {
         return live.finish(job, Err(e));
     }
@@ -278,6 +284,7 @@ fn start_export(live: &mut Live, envelope: Envelope, job: Job) {
         live.dirty = true;
     }
     let gate = live.take_turn(&id, true, &title, progress_tx.as_ref());
+    let pieces = job.pieces.clone();
     if job.reply.is_some() {
         live.jobs.insert_reply(id.clone(), job, background);
     } else {
@@ -301,6 +308,7 @@ fn start_export(live: &mut Live, envelope: Envelope, job: Job) {
         export_ctrl,
         progress_tx,
         gate,
+        pieces,
     );
 }
 
@@ -354,6 +362,7 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
     let project_path = path.to_path_buf();
     if live.headless {
         let mut rev = p.rev;
+        let pieces = job.pieces.clone();
         live.spawn_task(
             Job { rev: None, ..job },
             Work::Job,
@@ -403,22 +412,26 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
                     }
                     let clock = Instant::now();
                     let mut rendered_clips = Vec::new();
-                    let result = crate::session::export_media(
-                        &picked.project,
-                        &picked.project.open_sheet(),
-                        &project_path,
-                        &picked.params,
-                        &mut hooks,
-                        &mut rendered_clips,
-                        &mut |_| Ok(()),
-                    );
+                    let result = pieces.record("export", || {
+                        crate::session::export_media(
+                            &picked.project,
+                            &picked.project.open_sheet(),
+                            &project_path,
+                            &picked.params,
+                            &mut hooks,
+                            &mut rendered_clips,
+                            &mut |_| Ok(()),
+                        )
+                    });
                     let status = crate::queue::status(&result, clock.elapsed().as_secs_f64());
                     let ended = Envelope::new(render_ended_request(
                         picked.job,
                         status.clone(),
                         rendered_clips,
                     ));
-                    match crate::session::save_render_ended(&project_path, ended, &env) {
+                    match pieces.record("storage", || {
+                        crate::session::save_render_ended(&project_path, ended, &env)
+                    }) {
                         Ok(next) => rev = next,
                         Err(e) if failed.is_none() => {
                             failed =
@@ -488,6 +501,7 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
             export_ctrl,
             None,
             gate,
+            Pieces::default(),
         );
     }
     live.finish(
@@ -550,12 +564,120 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             ExportCommand::ExportStart(_)
             | ExportCommand::ExportPlan(_)
             | ExportCommand::RenderList { all_projects: true },
-        ) => live.project_task(
+        ) => live.project_task_with(
             Envelope {
                 request,
                 ..envelope
             },
             job,
+            |project, path, envelope, sheet_id, hooks, pieces| {
+                let r = match &envelope.request {
+                    Request::Export(ExportCommand::ExportPlan(params))
+                        if crate::export::timeline_format(&params.output).is_some() =>
+                    {
+                        let planned = pieces.record("interop", || {
+                            let name = crate::export::timeline_name(project, path);
+                            crate::export::timeline(project, sheet_id, &name, params, None, None)
+                        })?;
+                        Response {
+                            result: Answer::Export(ExportAnswer::Plan(Box::new(
+                                ExportPlanAnswer::Timeline(ExportTimelinePlan {
+                                    preset: None,
+                                    format: planned.format,
+                                    outputs: vec![planned.output],
+                                    notes: planned.notes,
+                                }),
+                            ))),
+                            ..Response::default()
+                        }
+                    }
+                    Request::Export(ExportCommand::ExportStart(params))
+                        if crate::export::timeline_format(&params.output).is_some() =>
+                    {
+                        pieces.record("interop", || {
+                            crate::session::export_media(
+                                project,
+                                sheet_id,
+                                path,
+                                params,
+                                hooks,
+                                &mut Vec::new(),
+                                &mut |_| Ok(()),
+                            )
+                        })?
+                    }
+                    Request::Export(ExportCommand::ExportPlan(params)) => {
+                        let plan = pieces.record("export", || -> Result<_> {
+                            let mut prepared = crate::export::prepare(
+                                project,
+                                sheet_id,
+                                params,
+                                None,
+                                &AvEnv::for_project(path).proxy_dir(),
+                            )?;
+                            let gpu = crate::preferences::gpu_acceleration();
+                            crate::export::as_preferred(&mut prepared, gpu);
+                            let available = match gpu && prepared.settings.video.is_some() {
+                                true => crate::export::availability(false),
+                                false => Default::default(),
+                            };
+                            crate::export::choose_colors(
+                                &mut prepared,
+                                project,
+                                sheet_id,
+                                &available,
+                                None,
+                            )?;
+                            let subtitles = crate::export::subtitles_beside(
+                                project, sheet_id, &prepared, params,
+                            )?;
+                            let mut plan =
+                                crate::export::describe(&prepared, project, sheet_id, &available);
+                            plan.auto =
+                                crate::export::auto_picks(&prepared, project, &available, gpu);
+                            if !subtitles.is_empty() {
+                                plan.subtitles = crate::export::subtitle_files(&subtitles);
+                            }
+                            plan.notes.extend(crate::export::subtitle_notes(&subtitles));
+                            if let Err(e) = crate::export::refuse_written_twice(params) {
+                                plan.notes.push(ExportNote {
+                                    code: "written_twice".to_string(),
+                                    message: e.message,
+                                    set: Vec::new(),
+                                });
+                            }
+                            Ok(plan)
+                        })?;
+                        Response {
+                            result: Answer::Export(ExportAnswer::Plan(Box::new(
+                                ExportPlanAnswer::Media(Box::new(plan)),
+                            ))),
+                            ..Response::default()
+                        }
+                    }
+                    Request::Export(ExportCommand::ExportStart(params)) => {
+                        pieces.record("export", || {
+                            crate::session::export_media(
+                                project,
+                                sheet_id,
+                                path,
+                                params,
+                                hooks,
+                                &mut Vec::new(),
+                                &mut |_| Ok(()),
+                            )
+                        })?
+                    }
+                    Request::Export(ExportCommand::RenderList { all_projects: true }) => Response {
+                        result: Answer::Export(ExportAnswer::RenderList(
+                            pieces.record("storage", || crate::queue::list_all(project, path)),
+                        )),
+                        ..Response::default()
+                    },
+                    _ => unreachable!("checked by dispatch"),
+                };
+                Ok(r)
+            },
         ),
         request => live.default_step(
             Envelope {
@@ -565,98 +687,4 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             job,
         ),
     }
-}
-
-pub(crate) fn headless_render(
-    project: &Project,
-    path: &Path,
-    envelope: &Envelope,
-    sheet_id: &SheetId,
-    hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    let r = match &envelope.request {
-        Request::Export(ExportCommand::ExportPlan(params))
-            if crate::export::timeline_format(&params.output).is_some() =>
-        {
-            let name = crate::export::timeline_name(project, path);
-            let planned = crate::export::timeline(project, sheet_id, &name, params, None, None)?;
-            Response {
-                result: Answer::Export(ExportAnswer::Plan(Box::new(ExportPlanAnswer::Timeline(
-                    ExportTimelinePlan {
-                        preset: None,
-                        format: planned.format,
-                        outputs: vec![planned.output],
-                        notes: planned.notes,
-                    },
-                )))),
-                ..Response::default()
-            }
-        }
-        Request::Export(ExportCommand::ExportStart(params))
-            if crate::export::timeline_format(&params.output).is_some() =>
-        {
-            crate::session::export_media(
-                project,
-                sheet_id,
-                path,
-                params,
-                hooks,
-                &mut Vec::new(),
-                &mut |_| Ok(()),
-            )?
-        }
-        Request::Export(ExportCommand::ExportPlan(params)) => {
-            let mut prepared = crate::export::prepare(
-                project,
-                sheet_id,
-                params,
-                None,
-                &AvEnv::for_project(path).proxy_dir(),
-            )?;
-            let gpu = crate::preferences::gpu_acceleration();
-            crate::export::as_preferred(&mut prepared, gpu);
-            let available = match gpu && prepared.settings.video.is_some() {
-                true => crate::export::availability(false),
-                false => Default::default(),
-            };
-            crate::export::choose_colors(&mut prepared, project, sheet_id, &available, None)?;
-            let subtitles = crate::export::subtitles_beside(project, sheet_id, &prepared, params)?;
-            let mut plan = crate::export::describe(&prepared, project, sheet_id, &available);
-            plan.auto = crate::export::auto_picks(&prepared, project, &available, gpu);
-            if !subtitles.is_empty() {
-                plan.subtitles = crate::export::subtitle_files(&subtitles);
-            }
-            plan.notes.extend(crate::export::subtitle_notes(&subtitles));
-            if let Err(e) = crate::export::refuse_written_twice(params) {
-                plan.notes.push(ExportNote {
-                    code: "written_twice".to_string(),
-                    message: e.message,
-                    set: Vec::new(),
-                });
-            }
-            Response {
-                result: Answer::Export(ExportAnswer::Plan(Box::new(ExportPlanAnswer::Media(
-                    Box::new(plan),
-                )))),
-                ..Response::default()
-            }
-        }
-        Request::Export(ExportCommand::ExportStart(params)) => crate::session::export_media(
-            project,
-            sheet_id,
-            path,
-            params,
-            hooks,
-            &mut Vec::new(),
-            &mut |_| Ok(()),
-        )?,
-        Request::Export(ExportCommand::RenderList { all_projects: true }) => Response {
-            result: Answer::Export(ExportAnswer::RenderList(crate::queue::list_all(
-                project, path,
-            ))),
-            ..Response::default()
-        },
-        _ => crate::session::render_fallback(project, path, envelope)?,
-    };
-    Ok(r)
 }

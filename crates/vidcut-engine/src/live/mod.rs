@@ -337,7 +337,8 @@ impl Live {
             Msg::TaskDone { job, result } => self.answered(job, *result),
             Msg::Made { job, result } => {
                 let result = result.and_then(|(path, warnings)| {
-                    self.open_project(&path, None)?;
+                    job.pieces
+                        .record("storage", || self.open_project(&path, None))?;
                     let (mut state, track_names) = self.state_answer();
                     state.warnings = Some(warnings);
                     Ok(Response {
@@ -373,6 +374,7 @@ impl Live {
                             .then(|| playhead.unwrap_or_else(|| self.playback.position(TIMELINE)));
                         let inflight = InFlight {
                             origin: job.origin,
+                            pieces: job.pieces.clone(),
                             job: Some(job),
                             envelope,
                             now_ms: vidcut_system::time::now_ms(),
@@ -1077,6 +1079,7 @@ impl Live {
             dry_run: envelope.dry_run,
             said,
             notes: Vec::new(),
+            pieces: Pieces::default(),
         };
         if let Some(expected) = expected {
             let open = self.project.open_path_ref();

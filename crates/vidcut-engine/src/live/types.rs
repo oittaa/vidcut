@@ -41,6 +41,34 @@ pub(super) struct Answering {
     pub(super) save: Option<u64>,
 }
 
+#[derive(Clone, Default)]
+pub(in crate::live) struct Pieces(Arc<std::sync::Mutex<Vec<vidcut_log::Piece>>>);
+
+impl Pieces {
+    pub(in crate::live) fn record<T>(&self, part: &'static str, f: impl FnOnce() -> T) -> T {
+        let started = std::time::Instant::now();
+        let out = f();
+        self.push(part, started.elapsed());
+        out
+    }
+
+    pub(in crate::live) fn push(&self, part: &'static str, took: std::time::Duration) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(vidcut_log::Piece { part, took });
+    }
+
+    pub(in crate::live) fn take(&self) -> Vec<vidcut_log::Piece> {
+        std::mem::take(
+            &mut *self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
+    }
+}
+
 pub(crate) struct Job {
     pub(super) started: std::time::Instant,
     pub(super) request: Request,
@@ -54,6 +82,7 @@ pub(crate) struct Job {
     pub(super) dry_run: bool,
     pub(super) said: Option<String>,
     pub(super) notes: Vec<vidcut_commands::ExportNote>,
+    pub(super) pieces: Pieces,
 }
 
 impl Job {
@@ -85,6 +114,7 @@ pub(crate) struct InFlight {
     pub(super) encode_id: Option<String>,
     pub(super) handed: Option<crate::env::Handed>,
     pub(super) heard_only: bool,
+    pub(super) pieces: Pieces,
 }
 
 pub(crate) enum Msg {

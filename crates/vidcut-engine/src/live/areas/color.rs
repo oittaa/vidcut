@@ -1,25 +1,26 @@
-use std::path::Path;
 use vidcut_base::Result;
 use vidcut_commands::{
     Answer, ClipRef, ColorAnswer, ColorCommand, Envelope, GradeCopyAnswer, Request, Response,
 };
-use vidcut_project::Project;
 use vidcut_project::grade::GradeLevel;
-use vidcut_project::model::{ApplyKeys, Copied, SheetId};
+use vidcut_project::model::{ApplyKeys, Copied};
 use vidcut_project::time::TimeSpec;
 use vidcut_system::threads::Work;
 
 use crate::env::AvEnv;
 use crate::live::dispatch::CalcStep;
 use crate::live::helpers::{Measure, no_project, plain};
-use crate::live::{InFlight, Job, Live, Step, TIMELINE};
-use crate::session::Hooks;
+use crate::live::{InFlight, Job, Live, Pieces, Step, TIMELINE};
 
 pub(crate) fn mask_retrack_request(download: bool) -> Request {
     Request::Color(ColorCommand::GradeMaskRetrack { download })
 }
 
-pub(in crate::live) fn measuring_gallery_grab(live: &Live, envelope: &Envelope) -> Option<Measure> {
+pub(in crate::live) fn measuring_gallery_grab(
+    live: &Live,
+    envelope: &Envelope,
+    pieces: Pieces,
+) -> Option<Measure> {
     let sheet_id = &live.sheet();
     let p = live.project.project()?;
     let playhead = Some(live.playback.position(TIMELINE));
@@ -30,15 +31,21 @@ pub(in crate::live) fn measuring_gallery_grab(live: &Live, envelope: &Envelope) 
     let path = live.project.open_path()?;
     let project = p.clone();
     Some(plain(move || {
-        let env = AvEnv::for_project(&path);
-        for plan in &looks {
-            env.still(&project, plan, false)?;
-        }
-        Ok(())
+        pieces.record("export", || {
+            let env = AvEnv::for_project(&path);
+            for plan in &looks {
+                env.still(&project, plan, false)?;
+            }
+            Ok(())
+        })
     }))
 }
 
-pub(in crate::live) fn measuring_mask_retrack(live: &Live, envelope: &Envelope) -> Option<Measure> {
+pub(in crate::live) fn measuring_mask_retrack(
+    live: &Live,
+    envelope: &Envelope,
+    pieces: Pieces,
+) -> Option<Measure> {
     let Request::Color(ColorCommand::GradeMaskRetrack { download }) = &envelope.request else {
         return None;
     };
@@ -50,23 +57,25 @@ pub(in crate::live) fn measuring_mask_retrack(live: &Live, envelope: &Envelope) 
     }
     let project = p.clone();
     Some(plain(move || {
-        let env = AvEnv::new();
-        for need in &looks {
-            crate::env::mask_tracked(&project, &env, need)?;
-        }
-        Ok(())
+        pieces.record("analysis", || {
+            let env = AvEnv::new();
+            for need in &looks {
+                crate::env::mask_tracked(&project, &env, need)?;
+            }
+            Ok(())
+        })
     }))
 }
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match &envelope.request {
         Request::Color(ColorCommand::GalleryGrab { .. }) if !live.headless && !envelope.dry_run => {
-            match measuring_gallery_grab(live, &envelope) {
+            match measuring_gallery_grab(live, &envelope, job.pieces.clone()) {
                 Some(measure) => {
                     let playhead = Some(live.playback.position(TIMELINE));
                     Step::Measure(measure, Box::new(envelope), playhead)
                 }
-                None => Step::Now(live.edit(envelope, job.origin)),
+                None => Step::Now(live.edit_recorded(envelope, job.origin, &job.pieces)),
             }
         }
         Request::Color(ColorCommand::GradeWindowTrackRun { .. })
@@ -89,6 +98,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 encode_id: None,
                 handed: None,
                 heard_only: false,
+                pieces: job.pieces.clone(),
             };
             match live.calc_outcome(inflight) {
                 CalcStep::Done(_, res) => Step::Now(*res),
@@ -97,7 +107,9 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
         }
         Request::Color(ColorCommand::GalleryExport { .. }) => {
             if live.headless
-                && let Err(e) = live.project.load_headless(&envelope)
+                && let Err(e) = job
+                    .pieces
+                    .record("storage", || live.project.load_headless(&envelope))
             {
                 return Step::Now(Err(e));
             }
@@ -118,16 +130,19 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             {
                 *album = live.renderer.gui_state().and_then(|s| s.album);
             }
+            let pieces = job.pieces.clone();
             let run = move || {
                 let env = AvEnv::for_project(&path);
                 let settings = env.settings_for(&envelope.request);
-                crate::env::apply_sync(
-                    &mut vidcut_edit::Editor::new(project, Default::default()),
-                    envelope,
-                    &settings,
-                    &env,
-                    None,
-                )
+                pieces.record("export", || {
+                    crate::env::apply_sync(
+                        &mut vidcut_edit::Editor::new(project, Default::default()),
+                        envelope,
+                        &settings,
+                        &env,
+                        None,
+                    )
+                })
             };
             if live.headless {
                 Step::Now(run())
@@ -266,14 +281,4 @@ pub(in crate::live) fn after_edit_after_diff(live: &mut Live, cmd: &ColorCommand
         }
         _ => {}
     }
-}
-
-pub(crate) fn headless_render(
-    project: &Project,
-    path: &Path,
-    envelope: &Envelope,
-    _sheet_id: &SheetId,
-    _hooks: &mut Hooks<'_>,
-) -> Result<Response> {
-    crate::session::render_fallback(project, path, envelope)
 }
