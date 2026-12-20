@@ -5,7 +5,6 @@ mod handle;
 mod helpers;
 mod owners;
 mod playback;
-mod project;
 mod stats;
 #[cfg(test)]
 mod tests;
@@ -16,16 +15,15 @@ mod window;
 mod workers;
 use dispatch::CalcStep;
 use handle::{
-    DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, MASKS_FIRST, POSITIONS_KEPT, Preview, Shown,
-    SourceContent, Until, WAIT_LIMIT, Wait, make_thumbs, media_version, nested_timeline_marks,
-    start_previews, timeline_marks,
+    DUCK_KEPT, JOBS_KEPT, MASK_FAILS_KEPT, MASKS_FIRST, POSITIONS_KEPT, Shown, SourceContent,
+    Until, WAIT_LIMIT, Wait, make_thumbs, media_version, nested_timeline_marks, timeline_marks,
 };
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;
 use helpers::*;
 use owners::playback::player;
 pub(crate) use owners::playback::speakers;
-use project::OpenProject;
+use owners::project;
 pub use types::*;
 use vidcut_bridge::*;
 use vidcut_commands::{Client, ClientKind, Envelope, ExportCommand, Request, Response};
@@ -36,7 +34,7 @@ pub use window::for_window;
 use crate::env::AvEnv;
 use crate::ipc;
 use crate::ipc::Instance;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -57,39 +55,24 @@ struct Live {
     media_facts: owners::media_facts::MediaFactsOwner,
     workspace: owners::workspace::WorkspaceOwner,
     playback: owners::playback::PlaybackOwner,
+    project: owners::project::ProjectOwner,
     published_ready: (bool, bool),
     notify: Arc<dyn Fn() + Send + Sync>,
     renderer: Arc<dyn Renderer>,
     instance: Option<Instance>,
-    project: Option<OpenProject>,
-    project_snap: Option<ProjectSnap>,
-    powergrades: Arc<vidcut_project::model::PowerGrades>,
-    powergrades_dir: Arc<Path>,
-    powergrades_stamp: Option<PgStamp>,
     waits: Vec<Wait>,
     next_capture: u64,
     seq: u64,
     dirty: bool,
     answers: Vec<Answering>,
-    history_preview: Option<Arc<HistoryPreview>>,
-    preview_wanted: Option<(PreviewAt, u64)>,
-    previews: Option<Sender<Preview>>,
-    past: vidcut_edit::past::Past,
-    coloring: Option<Arc<Project>>,
-    uncolored: Option<Arc<Project>>,
-    open_epoch: u64,
-    registers: Arc<RegistersSnapshot>,
-    registers_dir: Option<Arc<Path>>,
 }
-
-type PgStamp = u64;
 
 const SOURCE: PlayerId = PlayerId::Source;
 const TIMELINE: PlayerId = PlayerId::Timeline;
 
 impl Live {
     fn sheet(&self) -> SheetId {
-        (self.project.as_ref()).map_or(SheetId::Draft, |o| o.project().open_sheet())
+        self.project.open_sheet()
     }
 
     pub(super) fn run(&mut self, shared: &Mutex<Arc<Snapshot>>) {
@@ -281,7 +264,7 @@ impl Live {
                 let (job, result) = match measured {
                     Err(e) => (job, Err(e)),
                     Ok(handed) => {
-                        let rev = self.project.as_ref().map(|p| p.project().rev);
+                        let rev = self.project.rev();
                         let job = Job { rev, ..job };
                         let at = playhead.unwrap_or_else(|| self.playback.position(TIMELINE));
                         let inflight = InFlight {
@@ -379,7 +362,7 @@ impl Live {
                             self.job_ended(id, &res, Vec::new());
                         }
                         if let Some(job) = inflight.job {
-                            let rev = self.project.as_ref().map(|p| p.project().rev);
+                            let rev = self.project.rev();
                             self.finish(Job { rev, ..job }, res);
                         }
                         self.refresh_transcribed(encode_id.is_some());
@@ -400,7 +383,7 @@ impl Live {
                                     self.job_ended(id, &res, Vec::new());
                                 }
                                 if let Some(job) = job {
-                                    let rev = self.project.as_ref().map(|p| p.project().rev);
+                                    let rev = self.project.rev();
                                     self.finish(Job { rev, ..*job }, *res);
                                 }
                                 self.refresh_transcribed(encode_id.is_some());
@@ -496,10 +479,10 @@ impl Live {
                 if self.playback.render_follow(&reloaded.prefs) {
                     self.recount_render_cache();
                 }
-                if self.project.is_some()
+                if self.project.is_open()
                     && self.proxy_folder() != *self.media_facts.proxy_dir_path()
                 {
-                    self.project_changed(None);
+                    self.project_changed(project::ProjectChange::ProxyDirChanged);
                 }
             }
             Msg::OmarchyChanged => {
@@ -508,8 +491,8 @@ impl Live {
             }
             Msg::Previewed { at, rev, result } => changed = self.previewed(at, rev, result),
             Msg::Saved => {
-                let saved = self.project.as_mut().map(OpenProject::saved);
-                changed = self.saved(saved.unwrap_or_default());
+                let saved = self.project.saved();
+                changed = self.saved(saved);
             }
             Msg::Thumbs { media, wanted, .. } if !self.media_facts.thumb_wanted(media, &wanted) => {
                 changed = false;
@@ -535,28 +518,21 @@ impl Live {
             Msg::Missing { media, proxies } => {
                 let fonts: Vec<MediaId> = self
                     .project
-                    .as_ref()
-                    .map(|o| {
-                        o.project()
-                            .pool_media()
+                    .project()
+                    .map(|p| {
+                        p.pool_media()
                             .filter(|m| m.is_font())
                             .map(|m| m.id)
                             .collect()
                     })
                     .unwrap_or_default();
                 let update = self.media_facts.apply_missing(media, proxies, &fonts);
-                if update.font_changed
-                    && let Some(open) = &self.project
-                    && let Some(snap) = &mut self.project_snap
-                {
-                    snap.fonts = crate::present_fonts(open.project()).into();
-                    self.schedule_timeline();
-                    self.refresh_source();
-                } else if update.proxies_changed
-                    && self
-                        .project
-                        .as_ref()
-                        .is_some_and(|o| o.project().settings.use_proxies)
+                if (update.font_changed && self.project.update_snap_fonts())
+                    || (update.proxies_changed
+                        && self
+                            .project
+                            .project()
+                            .is_some_and(|p| p.settings.use_proxies))
                 {
                     self.schedule_timeline();
                     self.refresh_source();
@@ -591,12 +567,12 @@ impl Live {
     }
 
     pub(super) fn watch_drops(&mut self, now: Instant) {
-        let settings = self.project.as_ref().map(|o| &o.project().settings);
+        let project = self.project.project();
+        let settings = project.map(|p| &p.settings);
         let smart =
             settings.is_some_and(|s| s.render_cache == vidcut_project::model::RenderCache::Smart);
         let fps = settings.map_or(0.0, |s| s.fps.as_f64());
         let timeline = PlayerId::of(self.workspace.viewer()) == TIMELINE;
-        let project = self.project.as_ref().map(OpenProject::project);
         if self.playback.watch_drops(
             now,
             owners::playback::DropCheck {
@@ -662,8 +638,8 @@ impl Live {
         self.sync_camera();
         self.sync_loop();
         self.follow_review();
-        let rev = self.project.as_ref().map(|o| o.project().rev);
-        let project = self.project.as_ref().map(OpenProject::project);
+        let rev = self.project.rev();
+        let project = self.project.project();
         if let Some(due) = self
             .playback
             .render_tick(now, rev, self.jobs.has_active(), project)
@@ -761,11 +737,12 @@ impl Live {
         let media_facts = self.media_facts.snapshot_part();
         let workspace = self.workspace.snapshot_part();
         let playback = self.playback.snapshot_part();
+        let project = self.project.snapshot_part();
         Snapshot {
             seq: self.seq,
             pid: std::process::id(),
             socket: self.instance.as_ref().map(|i| i.socket.clone()),
-            project: self.project_snap.clone(),
+            project: project.project,
             viewer: workspace.viewer,
             viewer_frame: workspace.viewer_frame,
             last_source: workspace.last_source,
@@ -804,8 +781,8 @@ impl Live {
             render_cache: playback.render_cache,
             proxy_dir: media_facts.proxy_dir,
             still_dir: media_facts.still_dir,
-            powergrades: self.powergrades.clone(),
-            powergrades_dir: self.powergrades_dir.clone(),
+            powergrades: project.powergrades,
+            powergrades_dir: project.powergrades_dir,
             waveforms: media_facts.waveforms,
             jobs: jobs.jobs,
             audio_scrubbing: playback.audio_scrubbing,
@@ -854,16 +831,15 @@ impl Live {
             layout_locked: settings.layout_locked,
             active_layout: settings.active_layout,
             layout_prefs_rev: settings.layout_prefs_rev,
-            history_preview: self.history_preview.clone(),
+            history_preview: project.history_preview,
             flash: messages.flash,
-            registers: self.registers.clone(),
+            registers: project.registers,
         }
     }
 
     pub(super) fn close_project(&mut self) {
-        let saved = self.project.take().map(|mut open| open.close());
-        self.open_epoch = self.open_epoch.wrapping_add(1);
-        self.saved(saved.unwrap_or_default());
+        let saved = self.project.close();
+        self.saved(saved);
     }
 
     fn saved(&mut self, saved: Vec<vidcut_storage::live_file::Saved>) -> bool {
@@ -883,20 +859,15 @@ impl Live {
                 self.notice(warning, true);
                 told = true;
             }
-            if let (Ok(true), Some(open)) = (result, &self.project) {
-                open.compact();
+            if Ok(true) == result {
+                self.project.compact();
             }
         }
         told
     }
 
     pub(super) fn refresh_registers(&mut self) {
-        let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
-        let (project, global) =
-            crate::registers::load_summaries(store, self.registers_dir.as_deref());
-        let next = RegistersSnapshot { project, global };
-        if *self.registers != next {
-            self.registers = Arc::new(next);
+        if self.project.refresh_registers() {
             self.dirty = true;
         }
     }
@@ -967,7 +938,7 @@ impl Live {
             let method = envelope.request.method();
             return self.rejected(started, &method, origin, reply, e);
         }
-        let before = self.project.as_ref().map(|o| o.project());
+        let before = self.project.project();
         let said = envelope
             .request
             .is_mutation()
@@ -983,7 +954,7 @@ impl Live {
             notes: Vec::new(),
         };
         if let Some(expected) = expected {
-            let open = self.project.as_ref().map(|p| p.store.path());
+            let open = self.project.open_path_ref();
             let want = vidcut_system::dirs::canonical(&expected).unwrap_or(expected.clone());
             if open != Some(want.as_path()) {
                 return self.finish(
@@ -996,8 +967,8 @@ impl Live {
                 );
             }
         }
-        if let Some(open) = &self.project
-            && let Err(e) = envelope.check_rev(open.project().rev)
+        if let Some(rev) = self.project.rev()
+            && let Err(e) = envelope.check_rev(rev)
         {
             return self.finish(job, Err(e));
         }
@@ -1021,11 +992,12 @@ impl Live {
         if let Request::Export(
             ExportCommand::RenderAdd(params) | ExportCommand::RenderUpdate { export: params, .. },
         ) = &envelope.request
-            && let Some(open) = &self.project
+            && let (Some(project), Some(path)) =
+                (self.project.project(), self.project.open_path_ref())
         {
-            let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
+            let proxies = AvEnv::for_project(path).proxy_dir();
             let updated = crate::queue::updated(&envelope.request);
-            let files = match crate::queue::existing(open.project(), updated, params, &proxies) {
+            let files = match crate::queue::existing(project, updated, params, &proxies) {
                 Ok(f) => f,
                 Err(e) => return self.finish(job, Err(e)),
             };

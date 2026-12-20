@@ -6,8 +6,7 @@ use vidcut_base::{Error, Result};
 use vidcut_commands::{
     Answer, ClipRef, ColorAnswer, ColorCommand, EditCommand, Envelope, ExportCommand,
     GradeCopyAnswer, GuiPanel, MediaCommand, OneOrMany, PictureCommand, PoolMode, ProjectCommand,
-    RegisterScope, Request, Response, ScreenshotTarget, SoundCommand, TimelineCommand, ViewerMode,
-    WindowCommand,
+    Request, Response, ScreenshotTarget, SoundCommand, TimelineCommand, ViewerMode, WindowCommand,
 };
 use vidcut_edit::editor::{
     compound_context, media_context, moved_to, resolve_bus_or_track, resolve_track,
@@ -173,15 +172,14 @@ impl Live {
                         "dynamics.presets.save takes `track` or `dynamics`, not both",
                     )));
                 }
-                let Some(open) = &self.project else {
+                let Some(p) = self.project.project() else {
                     return Step::Now(Err(Error::usage("no project open")));
                 };
-                let sheet_id = open.project().open_sheet();
-                let current =
-                    match vidcut_edit::editor::track_dynamics(open.project(), &sheet_id, &target) {
-                        Ok(d) => d,
-                        Err(e) => return Step::Now(Err(e)),
-                    };
+                let sheet_id = p.open_sheet();
+                let current = match vidcut_edit::editor::track_dynamics(p, &sheet_id, &target) {
+                    Ok(d) => d,
+                    Err(e) => return Step::Now(Err(e)),
+                };
                 let dry_run = envelope.dry_run;
                 Step::Task(
                     Work::Interactive,
@@ -204,36 +202,20 @@ impl Live {
             }
             Request::Project(ProjectCommand::RegistersList { scope }) => {
                 self.refresh_registers();
-                let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
-                Step::Now(
-                    crate::registers::list(store, scope, self.registers_dir.as_deref()).map(|a| {
-                        Response {
-                            result: vidcut_commands::Answer::Project(
-                                vidcut_commands::ProjectAnswer::RegistersList(a),
-                            ),
-                            ..Response::default()
-                        }
-                    }),
-                )
+                Step::Now(self.project.registers_list(scope).map(|a| Response {
+                    result: vidcut_commands::Answer::Project(
+                        vidcut_commands::ProjectAnswer::RegistersList(a),
+                    ),
+                    ..Response::default()
+                }))
             }
             Request::Project(ProjectCommand::RegistersClear { slot, scope }) => {
-                let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
-                let (reply, updated) = match crate::registers::clear(
-                    store,
-                    self.registers_dir.as_deref(),
-                    slot,
-                    scope,
-                    envelope.dry_run,
-                ) {
-                    Ok(res) => res,
-                    Err(e) => return Step::Now(Err(e)),
-                };
-                if let Some(list) = updated {
-                    let regs = Arc::make_mut(&mut self.registers);
-                    match scope {
-                        RegisterScope::Project => regs.project = list,
-                        RegisterScope::Global => regs.global = list,
-                    }
+                let (reply, updated) =
+                    match self.project.registers_clear(slot, scope, envelope.dry_run) {
+                        Ok(res) => res,
+                        Err(e) => return Step::Now(Err(e)),
+                    };
+                if updated {
                     self.dirty = true;
                 }
                 Step::Now(Ok(Response {
@@ -311,7 +293,7 @@ impl Live {
                         .map(|()| {
                             let (state, track_names) = self.state_answer();
                             Response {
-                                rev: self.project.as_ref().map_or(0, |p| p.project().rev),
+                                rev: self.project.rev().unwrap_or(0),
                                 result: vidcut_commands::Answer::Project(
                                     vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
                                         vidcut_commands::ProjectOpenAnswer::State(Box::new(state)),
@@ -599,8 +581,8 @@ impl Live {
                     StripRef::Id(Strip::Track(id)) => {
                         match self
                             .project
-                            .as_ref()
-                            .and_then(|o| o.project().tracks(sheet_id).by_id(*id))
+                            .project()
+                            .and_then(|p| p.tracks(sheet_id).by_id(*id))
                             .map(|t| t.id)
                         {
                             Some(id) => self.playback.preview_fader(id, volume_db),
@@ -610,8 +592,8 @@ impl Live {
                     StripRef::Slot(slot) => {
                         match self
                             .project
-                            .as_ref()
-                            .and_then(|o| o.project().tracks(sheet_id).by_slot(*slot))
+                            .project()
+                            .and_then(|p| p.tracks(sheet_id).by_slot(*slot))
                             .map(|t| t.id)
                         {
                             Some(id) => self.playback.preview_fader(id, volume_db),
@@ -647,8 +629,8 @@ impl Live {
                         StripRef::Id(Strip::Track(id)) => {
                             let label = self
                                 .project
-                                .as_ref()
-                                .and_then(|o| o.project().tracks(sheet_id).place_of(*id))
+                                .project()
+                                .and_then(|p| p.tracks(sheet_id).place_of(*id))
                                 .unwrap_or_else(|| id.to_string());
                             Step::Now(Err(Error::media(format!(
                                 "{label} has no sound in the timeline's mix"
@@ -750,11 +732,9 @@ impl Live {
                     self.state_response_as(vidcut_commands::WindowAnswer::PlayerStats)
                 ))
             }
-            Request::Project(ProjectCommand::CacheStatus {}) => match &self.project {
-                Some(open) => {
-                    let status =
-                        self.playback
-                            .render_status(open.project(), sheet_id, envelope.dry_run);
+            Request::Project(ProjectCommand::CacheStatus {}) => match self.project.project() {
+                Some(p) => {
+                    let status = self.playback.render_status(p, sheet_id, envelope.dry_run);
                     Step::Now(Ok(Response {
                         result: vidcut_commands::Answer::Project(
                             vidcut_commands::ProjectAnswer::CacheStatus(Box::new(status)),
@@ -765,13 +745,13 @@ impl Live {
                 }
                 None => Step::Now(Err(no_project())),
             },
-            Request::Project(ProjectCommand::CacheRender {}) => match &self.project {
-                Some(open) => {
+            Request::Project(ProjectCommand::CacheRender {}) => match self.project.project() {
+                Some(p) => {
                     let status = match envelope.dry_run {
-                        true => self.playback.render_status(open.project(), sheet_id, true),
+                        true => self.playback.render_status(p, sheet_id, true),
                         false => {
                             let at = self.playback.position(TIMELINE);
-                            self.playback.render_now(open.project(), sheet_id, at)
+                            self.playback.render_now(p, sheet_id, at)
                         }
                     };
                     Step::Now(Ok(Response {
@@ -807,11 +787,8 @@ impl Live {
                     || descending.is_some()
                     || view.is_some_and(|v| cards(v) != cards(self.workspace.pool().view));
                 if let Some(b) = &bin {
-                    let known = b.is_empty()
-                        || self
-                            .project
-                            .as_ref()
-                            .is_some_and(|o| o.project().bins.contains(b));
+                    let known =
+                        b.is_empty() || self.project.project().is_some_and(|p| p.bins.contains(b));
                     if !known {
                         return Step::Now(Err(Error::not_found(format!("no bin {b:?}"))));
                     }
@@ -836,7 +813,7 @@ impl Live {
             }
             Request::Timeline(TimelineCommand::SelectionGet {}) => {
                 let state = self.renderer.gui_state();
-                let tracks = track_places(self.project.as_ref(), sheet_id);
+                let tracks = track_places(self.project.project(), sheet_id);
                 let (sel, track_names) =
                     selection_answer(self.workspace.selection(), state.as_ref(), &tracks);
                 Step::Now(Ok(Response {
@@ -866,11 +843,10 @@ impl Live {
                 }
                 match (edit, track) {
                     (Some(at), track) => {
-                        let open = match self.project.as_ref() {
-                            Some(o) => o,
+                        let p = match self.project.project() {
+                            Some(p) => p,
                             None => return Step::Now(Err(no_project())),
                         };
-                        let p = open.project();
                         let track_id = match track {
                             Some(name) => match resolve_track_there(p, sheet_id, &name) {
                                 Ok(id) => id,
@@ -928,7 +904,7 @@ impl Live {
                 {
                     return Step::Now(Err(e));
                 }
-                let tracks = track_places(self.project.as_ref(), sheet_id);
+                let tracks = track_places(self.project.project(), sheet_id);
                 if changes.is_empty() {
                     let state = self.renderer.gui_state();
                     let (sel, track_names) =
@@ -1053,11 +1029,7 @@ impl Live {
                 panel: GuiPanel::Inspector,
                 track,
                 ..
-            })) => match inspector_track_target(
-                self.project.as_ref().map(|o| o.project()),
-                sheet_id,
-                track,
-            ) {
+            })) => match inspector_track_target(self.project.project(), sheet_id, track) {
                 Ok(target) => self.gui_state_change(
                     vec![GuiChange::InspectTrack(target)],
                     vidcut_commands::WindowAnswer::GuiShow,
@@ -1069,11 +1041,7 @@ impl Live {
                 track,
                 ..
             })) => match track {
-                Some(t) => match resolve_track_ref(
-                    self.project.as_ref().map(|o| o.project()),
-                    sheet_id,
-                    &t,
-                ) {
+                Some(t) => match resolve_track_ref(self.project.project(), sheet_id, &t) {
                     Ok(id) => self.gui_state_change(
                         vec![GuiChange::Equalizer(id)],
                         vidcut_commands::WindowAnswer::GuiShow,
@@ -1087,11 +1055,7 @@ impl Live {
                 track,
                 ..
             })) => match track {
-                Some(t) => match resolve_bus_or_track_ref(
-                    self.project.as_ref().map(|o| o.project()),
-                    sheet_id,
-                    &t,
-                ) {
+                Some(t) => match resolve_bus_or_track_ref(self.project.project(), sheet_id, &t) {
                     Ok(id) => self.gui_state_change(
                         vec![GuiChange::Dynamics(id)],
                         vidcut_commands::WindowAnswer::GuiShow,
@@ -1107,11 +1071,7 @@ impl Live {
                 track,
                 ..
             })) => match track {
-                Some(t) => match resolve_track_ref(
-                    self.project.as_ref().map(|o| o.project()),
-                    sheet_id,
-                    &t,
-                ) {
+                Some(t) => match resolve_track_ref(self.project.project(), sheet_id, &t) {
                     Ok(id) => self.gui_state_change(
                         vec![GuiChange::PathSettings(id)],
                         vidcut_commands::WindowAnswer::GuiShow,
@@ -1125,7 +1085,7 @@ impl Live {
                 track,
                 ..
             })) => match track {
-                Some(t) => match self.project.as_ref().map(|o| o.project()) {
+                Some(t) => match self.project.project() {
                     Some(p) if !p.compound_path.is_empty() => {
                         Step::Now(Err(Error::invalid("Close the compound clip first")))
                     }
@@ -1144,11 +1104,7 @@ impl Live {
                 track,
                 ..
             })) => match track {
-                Some(t) => match resolve_bus_or_track_ref(
-                    self.project.as_ref().map(|o| o.project()),
-                    sheet_id,
-                    &t,
-                ) {
+                Some(t) => match resolve_bus_or_track_ref(self.project.project(), sheet_id, &t) {
                     Ok(id) => self.gui_state_change(
                         vec![GuiChange::Pan(id)],
                         vidcut_commands::WindowAnswer::GuiShow,
@@ -1162,11 +1118,7 @@ impl Live {
                 track,
                 ..
             })) => match track {
-                Some(t) => match resolve_track_ref(
-                    self.project.as_ref().map(|o| o.project()),
-                    sheet_id,
-                    &t,
-                ) {
+                Some(t) => match resolve_track_ref(self.project.project(), sheet_id, &t) {
                     Ok(id) => self.gui_state_change(
                         vec![GuiChange::Leveler(id)],
                         vidcut_commands::WindowAnswer::GuiShow,
@@ -1183,11 +1135,7 @@ impl Live {
                 ..
             })) => match (track, insert) {
                 (Some(t), Some(n)) => {
-                    match resolve_bus_or_track_ref(
-                        self.project.as_ref().map(|o| o.project()),
-                        sheet_id,
-                        &t,
-                    ) {
+                    match resolve_bus_or_track_ref(self.project.project(), sheet_id, &t) {
                         Ok(id) => self.gui_state_change(
                             vec![GuiChange::Insert(id, n, native)],
                             vidcut_commands::WindowAnswer::GuiShow,
@@ -1235,11 +1183,7 @@ impl Live {
                     .into_iter()
                     .map(|(k, v)| {
                         Ok((
-                            resolve_track_or_vca_ref(
-                                self.project.as_ref().map(|o| o.project()),
-                                sheet_id,
-                                &k,
-                            )?,
+                            resolve_track_or_vca_ref(self.project.project(), sheet_id, &k)?,
                             v,
                         ))
                     })
@@ -1522,8 +1466,8 @@ impl Live {
             Request::Window(WindowCommand::GuiTarget { track }) => {
                 let Some(id) = self
                     .project
-                    .as_ref()
-                    .and_then(|o| resolve_track_there(o.project(), sheet_id, &track).ok())
+                    .project()
+                    .and_then(|p| resolve_track_there(p, sheet_id, &track).ok())
                 else {
                     return Step::Now(Err(Error::not_found(format!("there is no {track}"))));
                 };
@@ -1541,8 +1485,7 @@ impl Live {
                     .map(|(name, h)| {
                         let p = self
                             .project
-                            .as_ref()
-                            .map(|o| o.project())
+                            .project()
                             .ok_or_else(|| Error::not_found(format!("no track {name}")))?;
                         Ok((resolve_track(p, sheet_id, &name)?, h))
                     })
@@ -1928,7 +1871,7 @@ impl Live {
                 })
             }
             Request::Window(WindowCommand::GuiInspectorPin { clip, pinned }) => {
-                let p = self.project.as_ref().map(|o| o.project());
+                let p = self.project.project();
                 let cur = self
                     .renderer
                     .gui_state()
@@ -2040,18 +1983,13 @@ impl Live {
                 keyframes,
                 ripple,
             })) => {
-                let Some(open) = &self.project else {
+                let Some(p) = self.project.project() else {
                     return Step::Now(Err(no_project()));
                 };
                 let playhead = Some(self.playback.position(TIMELINE));
                 let clip_id = match clip {
                     Some(cref) => {
-                        match vidcut_edit::editor::resolve_clip(
-                            open.project(),
-                            sheet_id,
-                            &cref,
-                            playhead,
-                        ) {
+                        match vidcut_edit::editor::resolve_clip(p, sheet_id, &cref, playhead) {
                             Ok(id) => id,
                             Err(e) => return Step::Now(Err(e)),
                         }
@@ -2061,7 +1999,7 @@ impl Live {
                         .selection()
                         .clips
                         .iter()
-                        .find(|&&id| open.project().clip(sheet_id, id).is_some_and(|c| c.video))
+                        .find(|&&id| p.clip(sheet_id, id).is_some_and(|c| c.video))
                         .or(self.workspace.selection().clips.first())
                         .copied()
                     {
@@ -2071,29 +2009,24 @@ impl Live {
                         }
                     },
                 };
-                let (reply, updated) = match crate::registers::save(
-                    Some(open.store_between_saves()),
-                    open.project(),
-                    sheet_id,
-                    self.registers_dir.as_deref(),
-                    slot,
-                    scope,
-                    clip_id,
-                    name,
-                    attributes,
-                    keyframes.unwrap_or_default(),
-                    ripple.unwrap_or(false),
-                    envelope.dry_run,
-                ) {
-                    Ok(res) => res,
-                    Err(e) => return Step::Now(Err(e)),
-                };
-                if let Some(list) = updated {
-                    let regs = Arc::make_mut(&mut self.registers);
-                    match scope {
-                        RegisterScope::Project => regs.project = list,
-                        RegisterScope::Global => regs.global = list,
-                    }
+                let (reply, updated) =
+                    match self
+                        .project
+                        .registers_save(super::owners::project::RegisterSaveArgs {
+                            sheet_id: *sheet_id,
+                            slot,
+                            scope,
+                            clip_id,
+                            name,
+                            attributes,
+                            keyframes: keyframes.unwrap_or_default(),
+                            ripple: ripple.unwrap_or(false),
+                            dry_run: envelope.dry_run,
+                        }) {
+                        Ok(res) => res,
+                        Err(e) => return Step::Now(Err(e)),
+                    };
+                if updated {
                     self.dirty = true;
                 }
                 Step::Now(Ok(Response {
@@ -2112,17 +2045,16 @@ impl Live {
                 keyframes,
                 ripple,
             })) => {
-                let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
-                let (next, meta) = match crate::registers::paste_envelope(
-                    store,
-                    self.registers_dir.as_deref(),
-                    (envelope.if_rev, envelope.dry_run, envelope.client),
-                    slot,
-                    scope,
-                    clips,
-                    attributes.as_deref(),
-                    keyframes,
-                    ripple,
+                let (next, meta) = match self.project.registers_paste_envelope(
+                    super::owners::project::RegisterPasteArgs {
+                        meta: (envelope.if_rev, envelope.dry_run, envelope.client),
+                        slot,
+                        scope,
+                        clips,
+                        attributes: attributes.as_deref(),
+                        keyframes,
+                        ripple,
+                    },
                 ) {
                     Ok(res) => res,
                     Err(e) => return Step::Now(Err(e)),
@@ -2152,11 +2084,10 @@ impl Live {
                         ..Response::default()
                     }));
                 }
-                let open = match self.project.as_ref() {
-                    Some(o) => o,
+                let p = match self.project.project() {
+                    Some(p) => p,
                     None => return Step::Now(Err(no_project())),
                 };
-                let p = open.project();
                 let (track_id, track_name) = match track {
                     Some(r) => match resolve_track_there(p, sheet_id, &r) {
                         Ok(id) => (
@@ -2312,18 +2243,17 @@ impl Live {
                 self.start_calc(envelope, job.origin)
             }
             _ if crate::env::has_otioz_import(&envelope.request) && !envelope.dry_run => {
-                let Some(open) = &self.project else {
+                let (Some(rev), Some(path)) = (self.project.rev(), self.project.open_path()) else {
                     return Step::Now(Err(no_project()));
                 };
                 let mut check = envelope.clone();
                 if let Err(e) = check
                     .request
                     .check_and_normalize()
-                    .and_then(|()| check.check_rev(open.project().rev))
+                    .and_then(|()| check.check_rev(rev))
                 {
                     return Step::Now(Err(e));
                 }
-                let path = open.store.path().to_path_buf();
                 let unpack_bundle = move || {
                     crate::env::unpack_otioz_tracked(&AvEnv::for_project(&path), &check.request)
                         .map(crate::env::unpacked_handed)
@@ -2377,9 +2307,8 @@ impl Live {
                                 TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
                             ) =>
                         {
-                            if let Some(open) = &self.project
-                                && let Ok(f) = open
-                                    .project()
+                            if let Some(p) = self.project.project()
+                                && let Ok(f) = p
                                     .time_context(sheet_id, Some(playhead))
                                     .resolve_from(spec, playhead)
                             {
@@ -2411,7 +2340,9 @@ impl Live {
                 }
             }
             Request::Color(ColorCommand::GalleryExport { .. }) => {
-                let Some(open) = &self.project else {
+                let (Some(project), Some(path)) =
+                    (self.project.project().cloned(), self.project.open_path())
+                else {
                     return Step::Now(Err(no_project()));
                 };
                 let mut envelope = envelope;
@@ -2425,7 +2356,6 @@ impl Live {
                 {
                     *album = self.renderer.gui_state().and_then(|s| s.album);
                 }
-                let (project, path) = (open.project().clone(), open.store.path().to_path_buf());
                 Step::Task(
                     Work::Job,
                     Box::new(move |_| {
@@ -2467,14 +2397,11 @@ impl Live {
 
     pub(super) fn project_task(&mut self, envelope: Envelope, _job: &Job) -> Step {
         let sheet_id = &self.sheet();
-        let Some(open) = &self.project else {
+        let (Some(p), Some(path)) = (self.project.project(), self.project.open_path()) else {
             return Step::Now(Err(no_project()));
         };
-        let project = open.project().clone();
-        let path = open.store.path().to_path_buf();
-        let context = open
-            .project()
-            .time_context(sheet_id, Some(self.playback.position(TIMELINE)));
+        let project = p.clone();
+        let context = p.time_context(sheet_id, Some(self.playback.position(TIMELINE)));
         let envelope = bind_playhead(envelope, &context);
         let work = match envelope.request {
             Request::Media(
@@ -2542,7 +2469,7 @@ impl Live {
 
     pub(super) fn color_targets(&self, playhead: i64) -> Result<OneOrMany<ClipRef>> {
         let sheet_id = &self.sheet();
-        let p = self.project.as_ref().ok_or_else(no_project)?.project();
+        let p = self.project.project().ok_or_else(no_project)?;
         let mut targets = self.workspace.selection().thumbnails.clone();
         if let Some(at) = lookup::gallery::color_clip(p, sheet_id, playhead)
             && !targets.contains(&at)
@@ -2555,14 +2482,14 @@ impl Live {
 
     fn clip_of(&self, r: &ClipRef) -> Result<ClipId> {
         let sheet_id = &self.sheet();
-        let p = self.project.as_ref().ok_or_else(no_project)?.project();
+        let p = self.project.project().ok_or_else(no_project)?;
         vidcut_edit::editor::resolve_clip(p, sheet_id, r, Some(self.playback.position(TIMELINE)))
     }
 
     fn copied(&mut self, clips: &Copied<Vec<TrackClip>>) -> Option<Arc<CopiedClip>> {
         let clips = clips.raw();
         let first = &clips.first()?.clip;
-        let p = self.project.as_ref()?.project();
+        let p = self.project.project()?;
         let copy = self.workspace.next_copy();
         let source = vidcut_edit::ops::attributes::source(clips);
         Some(Arc::new(CopiedClip {
@@ -2585,7 +2512,7 @@ impl Live {
         if finds.is_none() {
             *finds = self.renderer.gui_state().map(|s| s.tracker_finds);
         }
-        let Some(p) = self.project.as_ref().map(|o| o.project()) else {
+        let Some(p) = self.project.project() else {
             return envelope;
         };
         let playhead = Some(self.playback.position(TIMELINE));
@@ -2654,20 +2581,19 @@ impl Live {
         handed: Handed,
     ) -> Result<Response> {
         let envelope = self.bind_envelope(envelope, playhead)?;
-        let env = self
-            .project
-            .as_ref()
-            .map(|open| AvEnv::for_project(open.store.path()).heard_only())
-            .unwrap_or_default()
-            .with_tracks(handed)
-            .following(origin != (Origin::Gui { drag: true }));
-        let Some(open) = self.project.as_mut() else {
+        let Some(path) = self.project.open_path() else {
             return Err(no_project());
         };
+        let env = AvEnv::for_project(&path)
+            .heard_only()
+            .with_tracks(handed)
+            .following(origin != (Origin::Gui { drag: true }));
         let request = envelope.request.clone();
         let settings = env.settings_for(&request);
-        let (result, changed) = open.apply(envelope, &settings, &env, Some(playhead));
-        self.after_edit(&request, origin, &result, changed);
+        let (result, diff) = self
+            .project
+            .apply(envelope, &settings, &env, Some(playhead));
+        self.after_edit(&request, origin, &result, diff);
         result
     }
 
@@ -2803,7 +2729,7 @@ impl Live {
                 if timeline.is_some() && at.is_none() =>
             {
                 let shown = timeline.as_ref().and_then(|q| {
-                    let p = self.project.as_ref()?.project();
+                    let p = self.project.project()?;
                     let id = lookup::timelines::find(p, q).ok()?;
                     (self.open_source_timeline() == Some(id)).then_some(id)
                 });
@@ -2820,12 +2746,12 @@ impl Live {
                 ..
             })) => {
                 let shown_compound = compound.as_ref().and_then(|q| {
-                    let p = self.project.as_ref()?.project();
+                    let p = self.project.project()?;
                     let id = vidcut_edit::ops::compound::pooled_id(p, q).ok()?;
                     (self.open_compound() == Some(id)).then_some(id)
                 });
                 let shown_timeline = timeline.as_ref().and_then(|q| {
-                    let p = self.project.as_ref()?.project();
+                    let p = self.project.project()?;
                     let id = lookup::timelines::find(p, q).ok()?;
                     (self.open_source_timeline() == Some(id)).then_some(id)
                 });
@@ -2843,8 +2769,7 @@ impl Live {
                             TimeSpec::Keyword(Keyword::Playhead) | TimeSpec::Relative(..)
                         )
                     {
-                        let resolved = self.project.as_ref().and_then(|p| {
-                            let p = p.project();
+                        let resolved = self.project.project().and_then(|p| {
                             let c = match (shown_compound, shown_timeline) {
                                 (Some(id), _) => compound_context(
                                     p,
@@ -2871,12 +2796,11 @@ impl Live {
     }
 
     pub(super) fn calc_outcome(&mut self, mut inflight: InFlight) -> CalcStep {
-        let Some(open) = self.project.as_mut() else {
+        let Some(path) = self.project.open_path() else {
             return CalcStep::Done(inflight.job.map(Box::new), Box::new(Err(no_project())));
         };
         let origin = inflight.origin;
-        let mut env =
-            AvEnv::for_project(open.store.path()).following(origin != (Origin::Gui { drag: true }));
+        let mut env = AvEnv::for_project(&path).following(origin != (Origin::Gui { drag: true }));
         if inflight.heard_only {
             env = env.heard_only();
         }
@@ -2887,7 +2811,7 @@ impl Live {
         let mutation = request.is_mutation();
         let settings = env.settings_for(&request);
         loop {
-            let calc = open.editor.calculate(
+            let calc = self.project.calculate(
                 inflight.envelope.clone(),
                 inflight.now_ms,
                 &settings,
@@ -2938,7 +2862,7 @@ impl Live {
                         } else {
                             Ok(out.response)
                         };
-                        self.after_edit(&request, origin, &result, false);
+                        self.after_edit(&request, origin, &result, None);
                         return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                     }
                     let expected_pg = inflight
@@ -2946,13 +2870,13 @@ impl Live {
                         .powergrades
                         .as_ref()
                         .and_then(|r| r.as_ref().ok());
-                    let (result, changed) = open.commit_with(*out, mutation, |pg| {
+                    let (result, diff) = self.project.commit_with(*out, mutation, |pg| {
                         crate::env::commit_effects(&env, pg, expected_pg, &file_effects, dry_run)
                     });
                     if result.is_ok() && !dry_run {
                         env.commit_unpacked();
                     }
-                    self.after_edit(&request, origin, &result, changed);
+                    self.after_edit(&request, origin, &result, diff);
                     return CalcStep::Done(inflight.job.map(Box::new), Box::new(result));
                 }
             }
@@ -2964,8 +2888,9 @@ impl Live {
         request: &Request,
         origin: Origin,
         result: &Result<Response>,
-        changed: bool,
+        diff: Option<Box<vidcut_commands::project_diff::ProjectDiff>>,
     ) {
+        let changed = diff.is_some();
         if changed
             && matches!(
                 request,
@@ -2997,8 +2922,8 @@ impl Live {
         {
             self.refresh_source();
         }
-        if changed {
-            self.project_changed(result.as_ref().ok());
+        if let Some(diff) = diff {
+            self.project_changed(super::owners::project::ProjectChange::Edited(diff));
         }
         if let Ok(r) = &result {
             if !r.dry_run && request_opens_timeline(request) {
@@ -3156,14 +3081,10 @@ impl Live {
                     _ => None,
                 },
                 _ if origin == (Origin::Gui { drag: true }) => None,
-                _ => self.project.as_ref().and_then(|o| {
-                    moved_to(
-                        request,
-                        &r.result_public_json(),
-                        o.project(),
-                        &o.project().open_sheet(),
-                    )
-                }),
+                _ => self
+                    .project
+                    .project()
+                    .and_then(|p| moved_to(request, &r.result_public_json(), p, &p.open_sheet())),
             };
             if !r.dry_run
                 && let Some(at) = to

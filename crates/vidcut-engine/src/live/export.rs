@@ -26,7 +26,7 @@ use vidcut_project::lookup;
 impl Live {
     pub(super) fn measuring(&self, envelope: &Envelope) -> Option<Measure> {
         let sheet_id = &self.sheet();
-        let p = self.project.as_ref()?.project();
+        let p = self.project.project()?;
         let playhead = Some(self.playback.position(TIMELINE));
         if let Request::Picture(PictureCommand::MotionFind { .. })
         | Request::Edit(EditCommand::EditCloseUp { .. }) = &envelope.request
@@ -75,7 +75,7 @@ impl Live {
             if looks.is_empty() {
                 return None;
             }
-            let path = self.project.as_ref()?.store.path().to_path_buf();
+            let path = self.project.open_path()?;
             let project = p.clone();
             return Some(plain(move || {
                 let env = AvEnv::for_project(&path);
@@ -362,12 +362,12 @@ impl Live {
         if envelope.dry_run || !picture {
             return None;
         }
-        let open = self.project.as_ref()?;
-        let p = open.project();
+        let p = self.project.project()?;
+        let path = self.project.open_path_ref()?;
         if !vidcut_edit::editor::masked(p, sheet_id) {
             return None;
         }
-        let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
+        let proxies = AvEnv::for_project(path).proxy_dir();
         match &envelope.request {
             Request::Export(ExportCommand::ExportStart(_)) => {
                 let context = p.time_context(sheet_id, Some(self.playback.position(TIMELINE)));
@@ -404,7 +404,7 @@ impl Live {
         let Some(measure) = self.measuring(&envelope) else {
             return self.start_after(then, job);
         };
-        let p = self.project.as_ref().map(|o| o.project());
+        let p = self.project.project();
         let said = vidcut_edit::describe::describe(sheet_id, &envelope.request, p);
         let first = Job {
             started: Instant::now(),
@@ -430,14 +430,12 @@ impl Live {
 
     pub(super) fn start_export(&mut self, envelope: Envelope, job: Job) {
         let sheet_id = &self.sheet();
-        let Some(open) = &self.project else {
+        let (Some(p), Some(path)) = (self.project.project(), self.project.open_path_ref()) else {
             return self.finish(job, Err(no_project()));
         };
-        let project = open.project().clone();
-        let project_path = open.store.path().to_path_buf();
-        let context = open
-            .project()
-            .time_context(sheet_id, Some(self.playback.position(TIMELINE)));
+        let project = p.clone();
+        let project_path = path.to_path_buf();
+        let context = p.time_context(sheet_id, Some(self.playback.position(TIMELINE)));
         let Request::Export(ExportCommand::ExportStart(mut params)) =
             bind_playhead(envelope, &context).request
         else {
@@ -508,7 +506,7 @@ impl Live {
         use vidcut_project::automation::Param;
         use vidcut_project::model::{BusId, Vca, VcaId};
         let at = self.playback.position(TIMELINE) as f64;
-        let p = self.project.as_ref()?.project();
+        let p = self.project.project()?;
         let vcas = p.vcas();
         let Some(i) = Vca::position(vcas, id) else {
             return Some(false);
@@ -562,7 +560,7 @@ impl Live {
             Request::Export(ExportCommand::RenderRemove { jobs }) => jobs.to_vec(),
             Request::Export(ExportCommand::RenderUpdate { job, .. }) => vec![*job],
             Request::Export(ExportCommand::RenderClear { all }) => {
-                let p = self.project.as_ref()?.project();
+                let p = self.project.project()?;
                 (p.queue.iter())
                     .filter(|j| *all || matches!(j.status, Some(RenderStatus::Completed { .. })))
                     .map(|j| j.id)
@@ -574,7 +572,7 @@ impl Live {
     }
 
     pub(super) fn start_queue(&mut self, envelope: Envelope, job: Job) {
-        let Some(open) = &self.project else {
+        let (Some(p), Some(path)) = (self.project.project(), self.project.open_path_ref()) else {
             return self.finish(job, Err(no_project()));
         };
         let Request::Export(ExportCommand::RenderStart {
@@ -586,13 +584,12 @@ impl Live {
             unreachable!("checked by the caller");
         };
         let busy: Vec<RenderJobId> = self.jobs.busy_renders();
-        let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
+        let proxies = AvEnv::for_project(path).proxy_dir();
         let jobs = jobs.as_ref().map(|j| j.to_vec());
-        let plan =
-            match crate::queue::plan(open.project(), &proxies, jobs.as_deref(), *again, *replace) {
-                Ok(plan) => plan,
-                Err(e) => return self.finish(job, Err(e)),
-            };
+        let plan = match crate::queue::plan(p, &proxies, jobs.as_deref(), *again, *replace) {
+            Ok(plan) => plan,
+            Err(e) => return self.finish(job, Err(e)),
+        };
         if envelope.dry_run {
             return self.finish(
                 job,
@@ -605,7 +602,7 @@ impl Live {
         if let Err(e) = plan.refuse(*again) {
             return self.finish(job, Err(e));
         }
-        let project_path = open.store.path().to_path_buf();
+        let project_path = path.to_path_buf();
         let mut started = Vec::new();
         for picked in plan.render {
             if busy.contains(&picked.job) {
@@ -893,7 +890,7 @@ impl Live {
         let sheet_id = self.sheet();
         let (title, kind) = need_job(
             &inflight.envelope.request,
-            self.project.as_ref().map(|o| o.project()),
+            self.project.project(),
             &sheet_id,
             inflight.playhead,
         );
@@ -1044,28 +1041,27 @@ impl Live {
     }
 
     pub(super) fn rewind_job(&mut self, id: &str, to: &TimeSpec) -> Result<JobReport> {
-        let open = self.project.as_ref().ok_or_else(no_project)?;
+        let (Some(p), Some(path)) = (self.project.project(), self.project.open_path_ref()) else {
+            return Err(no_project());
+        };
         let target = self.jobs.rewind_target(id)?;
-        if open.store.path() != target.project_path.as_path() {
+        if path != target.project_path.as_path() {
             return Err(Error::invalid(format!(
                 "job {id} belongs to another project; open it before rewinding"
             )));
         }
-        let mut snapshot = lookup::render::top(open.project());
+        let mut snapshot = lookup::render::top(p);
         if let Some(tid) = target.timeline
             && snapshot.open_id() != Some(tid)
         {
             vidcut_edit::ops::timelines::open_id(&mut snapshot, tid)?;
         }
-        let on_same = open.project().compound_path.is_empty()
-            && open.project().open_id() == snapshot.open_id();
+        let on_same = p.compound_path.is_empty() && p.open_id() == snapshot.open_id();
         let playhead = on_same.then(|| self.playback.position(TIMELINE));
         let resolved = snapshot
             .time_context(&snapshot.open_sheet(), playhead)
             .resolve(to)?;
-        let out = self
-            .jobs
-            .apply_rewind(id, open.store.path(), snapshot, resolved)?;
+        let out = self.jobs.apply_rewind(id, path, snapshot, resolved)?;
         self.dirty = true;
         Ok(out)
     }
@@ -1111,9 +1107,8 @@ impl Live {
         let kind = summary.kind;
         if let Some(ended) = queued
             && let Request::Export(ExportCommand::RenderEnded { job, .. }) = &ended
-            && self.project.as_ref().is_some_and(|o| {
-                (o.project().queue.iter())
-                    .any(|q| q.id == *job && Some(&q.export.output) == output.as_ref())
+            && self.project.project().is_some_and(|p| {
+                (p.queue.iter()).any(|q| q.id == *job && Some(&q.export.output) == output.as_ref())
             })
         {
             let _ = self.edit(Envelope::new(ended), Origin::Session);
@@ -1147,7 +1142,7 @@ impl Live {
     }
 
     pub(super) fn rendered_from(&self, job: RenderJobId) -> Option<i64> {
-        let p = self.project.as_ref()?.project();
+        let p = self.project.project()?;
         let q = p.queue.iter().find(|q| q.id == job)?;
         if p.open_id() != Some(q.timeline) {
             return None;
@@ -1163,7 +1158,7 @@ impl Live {
     }
 
     pub(super) fn open_rev(&self) -> u64 {
-        self.project.as_ref().map_or(0, |p| p.project().rev)
+        self.project.rev().unwrap_or(0)
     }
 
     pub(super) fn finish(&mut self, job: Job, result: Result<Response>) {
@@ -1300,11 +1295,15 @@ impl Live {
         self.auto_proxies(&job, &result);
         if let Some(reply) = job.reply {
             let edit = job.said.is_some() && !job.dry_run && matches!(job.origin, Origin::Ipc);
-            let open = self.project.as_ref().filter(|_| edit && result.is_ok());
+            let save = if edit && result.is_ok() {
+                self.project.untold_save()
+            } else {
+                None
+            };
             self.answers.push(Answering {
                 reply,
                 result,
-                save: open.and_then(OpenProject::untold_save),
+                save,
             });
         }
     }
@@ -1312,7 +1311,7 @@ impl Live {
     pub(super) fn summary(&self, job: &Job, result: &Result<Response>) -> String {
         let sheet_id = &self.sheet();
         let said = job.said.clone().unwrap_or_else(|| {
-            let project = self.project.as_ref().map(|o| o.project());
+            let project = self.project.project();
             vidcut_edit::describe::describe(sheet_id, &job.request, project)
         });
         match (&job.request, result.as_ref().ok().map(|r| &r.result)) {
@@ -1333,44 +1332,7 @@ impl Live {
     }
 
     pub(super) fn preview_step(&mut self, at: Option<PreviewAt>) -> bool {
-        let (Some(open), Some(at)) = (&mut self.project, at) else {
-            self.preview_wanted = None;
-            return self.history_preview.take().is_some();
-        };
-        let rev = open.project().rev;
-        if self
-            .history_preview
-            .as_ref()
-            .is_some_and(|p| p.at == at && p.rev == rev)
-            || self.preview_wanted == Some((at, rev))
-        {
-            return false;
-        }
-        self.preview_wanted = Some((at, rev));
-        if open.save_failed() {
-            let past = &mut self.past;
-            let result = open.read(|editor| match at {
-                PreviewAt::Step(step) => past.project_at(editor, step),
-                PreviewAt::Version(id, k) => past.version_at(editor, id, k),
-            });
-            return self.previewed(at, rev, result);
-        }
-        let job = Preview {
-            store: (*open.store).clone(),
-            saving: open.until_saved(),
-            project: open.project().clone(),
-            at,
-            rev,
-        };
-        if self.previews.is_none() {
-            self.previews = start_previews(self.tx.clone(), self.notify.clone());
-        }
-        if let Some(tx) = &self.previews
-            && tx.send(job).is_err()
-        {
-            self.previews = None;
-        }
-        false
+        self.project.preview_step(at, &self.tx, &self.notify)
     }
 
     pub(super) fn previewed(
@@ -1379,16 +1341,11 @@ impl Live {
         rev: u64,
         result: Result<Arc<Project>>,
     ) -> bool {
-        let now = self.project.as_ref().map(|o| o.project().rev);
-        if self.preview_wanted != Some((at, rev)) || now != Some(rev) {
-            return false;
+        let changed = self.project.previewed(at, rev, result);
+        if changed {
+            self.dirty = true;
         }
-        self.preview_wanted = None;
-        self.history_preview = result
-            .ok()
-            .map(|project| Arc::new(HistoryPreview { at, rev, project }));
-        self.dirty = true;
-        true
+        changed
     }
 
     pub(super) fn history_notice(&mut self, job: &Job, result: &Result<Response>) {
@@ -1575,10 +1532,7 @@ impl Live {
                     0 => "Ripple Delete Silence: no silences in the selected clips".to_string(),
                     n => {
                         let secs = a.frames as f64
-                            / self
-                                .project
-                                .as_ref()
-                                .map_or(1.0, |p| p.project().fps().as_f64());
+                            / self.project.project().map_or(1.0, |p| p.fps().as_f64());
                         format!("Ripple Delete Silence: cut {n} silence(s), {secs:.1} s")
                     }
                 }
@@ -1612,16 +1566,15 @@ impl Live {
 
     pub(super) fn proxy_folder(&self) -> PathBuf {
         self.project
-            .as_ref()
-            .map(|open| AvEnv::for_project(open.store.path()).proxy_dir())
+            .open_path_ref()
+            .map(|path| AvEnv::for_project(path).proxy_dir())
             .unwrap_or_default()
     }
 
     pub(super) fn make_proxies(&self, only: Option<&[MediaId]>) {
-        let Some(open) = &self.project else {
+        let Some(p) = self.project.project() else {
             return;
         };
-        let p = open.project();
         if !p.settings.use_proxies {
             return;
         }
