@@ -123,7 +123,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     crate::cache_store::ready();
     let (tx, rx) = channel();
     let pid = std::process::id();
-    let (settings, theme_error) = owners::settings::SettingsOwner::new(&tx);
+    let (settings, theme_error) = owners::settings::SettingsOwner::new(&tx, config.bridge_prefs);
     vidcut_storage::cache::set_policy(settings.cache_policy());
     if config.viewer.is_some() {
         vidcut_storage::cache::start_background(vidcut_storage::cache::Disk::of);
@@ -135,6 +135,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let viewer = config.viewer;
     if let Some(v) = &viewer {
         v.attach_engine(tx.clone());
+        v.set_settings(settings.gpu_decoding(), settings.audio_device());
     }
     let notify: Arc<dyn Fn() + Send + Sync> = {
         let (viewer, notify) = (viewer.clone(), config.notify);
@@ -314,6 +315,7 @@ pub(super) fn media_version(m: &vidcut_project::model::Media) -> String {
 pub(super) fn make_thumbs(
     media: &vidcut_project::model::Media,
     (lut, look): (Option<&Path>, &str),
+    gpu_decoding: &crate::system::GpuDecoding,
 ) -> std::result::Result<bool, String> {
     let origin = fingerprint::media_origin(media);
     let variant = crate::thumbcache::thumbs_variant(media, look);
@@ -328,7 +330,7 @@ pub(super) fn make_thumbs(
         .transpose()
         .map_err(|e| e.to_string())?;
     let input = vidcut_media::decode::Input::of_media(media);
-    let decoder = crate::preferences::gpu_decoding().own_decoder();
+    let decoder = gpu_decoding.own_decoder();
     let decoder = decoder.as_ref();
     let (count, (w, h)) = (crate::thumbcache::THUMBS, crate::thumbcache::THUMB_SIZE);
     let look = (

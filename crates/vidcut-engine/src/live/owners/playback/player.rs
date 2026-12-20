@@ -9,8 +9,8 @@ use crate::live::draw::ViewerHandle;
 use vidcut_bridge::{PlayerId, PlayerSnap};
 use vidcut_project::model::ClipId;
 
-pub(crate) fn speakers() -> Box<dyn AudioOutput> {
-    Box::new(engine::CpalOutput::on(crate::preferences::audio_device()))
+pub(crate) fn speakers(audio_device: Option<String>) -> Box<dyn AudioOutput> {
+    Box::new(engine::CpalOutput::on(audio_device))
 }
 
 const PRESENT_AGAIN: Duration = Duration::from_millis(50);
@@ -109,6 +109,16 @@ impl Player {
                 48_000,
                 vec![1.0, 1.0],
             ))),
+        }
+    }
+
+    pub(super) fn set_viewer_settings(
+        &self,
+        decoding: crate::system::GpuDecoding,
+        audio_device: Option<String>,
+    ) {
+        if let Some(viewer) = &self.viewer {
+            viewer.set_settings(decoding, audio_device);
         }
     }
 
@@ -349,7 +359,7 @@ impl Player {
             shuttle_audio: self.shuttle_audio,
         };
         self.audio_error = None;
-        match engine::Player::new(plan.clone(), config(), speakers()) {
+        match engine::Player::new(plan.clone(), config(), speakers(self.audio_device.clone())) {
             Ok(e) => {
                 self.plays_on = e.plays_on();
                 if let PlaysOn::Missing(id) = &self.plays_on {

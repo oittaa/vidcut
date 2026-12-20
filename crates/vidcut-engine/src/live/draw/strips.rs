@@ -21,7 +21,7 @@ use vidcut_project::model::{ClipId, Media, MediaId, Project};
 use vidcut_project::time::Rational;
 use vidcut_settings::preferences::Thumbnails;
 
-use crate::preferences::GpuDecoding;
+use crate::system::{GpuDecoding, SharedPrefs};
 use crate::thumbcache::{self, TILE_BLOCK};
 use sheets::Pages;
 
@@ -160,6 +160,7 @@ struct Queue {
     ready: Condvar,
     cancel: Arc<AtomicBool>,
     blocks: Mutex<Blocks>,
+    prefs: SharedPrefs,
 }
 
 type Tiles = BTreeMap<(u32, i64), Kept>;
@@ -187,7 +188,7 @@ pub struct Strips {
 }
 
 impl Strips {
-    pub(crate) fn new(prefs: &Thumbnails) -> Self {
+    pub(crate) fn new(prefs: &Thumbnails, app_prefs: SharedPrefs) -> Self {
         let (sender, results) = channel();
         Self {
             kept: HashMap::new(),
@@ -208,6 +209,7 @@ impl Strips {
                 ready: Condvar::new(),
                 cancel: Arc::new(AtomicBool::new(false)),
                 blocks: Mutex::default(),
+                prefs: app_prefs,
             }),
             results,
             sender,
@@ -717,7 +719,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, wake: &dy
         Some(gpu) => FrameReader::decoding_on(gpu),
         None => FrameReader::default(),
     };
-    let mut decoding = crate::preferences::gpu_decoding();
+    let mut decoding = GpuDecoding::of(&queue.prefs.current().gpu);
     let mut reader: Option<FrameReader> = None;
     let mut used = Instant::now();
     let mut unwritten: HashMap<BlockFile, Block> = HashMap::new();
@@ -777,7 +779,7 @@ fn work(n: usize, queue: &Queue, done: &Sender<(TileKey, u64, Image)>, wake: &dy
             continue;
         }
         let picture = from_disk(&job, &queue.blocks, &unwritten).or_else(|| {
-            let now = crate::preferences::gpu_decoding();
+            let now = GpuDecoding::of(&queue.prefs.current().gpu);
             if now != decoding {
                 reader = None;
                 decoding = now;
@@ -958,7 +960,7 @@ mod tests {
 
     #[test]
     fn color_strip_keeps_requesting_missing_fallback_frames_without_caching() {
-        let mut tiles = Strips::new(&Thumbnails { disk_cache: false });
+        let mut tiles = Strips::new(&Thumbnails { disk_cache: false }, SharedPrefs::default());
         let p = Project::new(vidcut_project::model::Settings::default());
         let m: Media = serde_json::from_value(serde_json::json!({
             "id": "m1",
@@ -1021,7 +1023,7 @@ mod tests {
 
     #[test]
     fn forget_and_prune_clear_thumbs_ready() {
-        let mut tiles = Strips::new(&Thumbnails::default());
+        let mut tiles = Strips::new(&Thumbnails::default(), SharedPrefs::default());
         let mut ids = vidcut_project::model::NextIds::first();
         let m1 = ids.alloc_media();
         let m2 = ids.alloc_media();

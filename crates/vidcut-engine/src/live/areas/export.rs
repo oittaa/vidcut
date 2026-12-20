@@ -90,7 +90,7 @@ pub(in crate::live) fn pre_check(live: &mut Live, envelope: Envelope, job: Job) 
     ) = &envelope.request
         && let (Some(project), Some(path)) = (live.project.project(), live.project.open_path_ref())
     {
-        let proxies = AvEnv::for_project(path).proxy_dir();
+        let proxies = AvEnv::for_project(path, live.settings.prefs_arc()).proxy_dir();
         let updated = crate::queue::updated(&envelope.request);
         let files = match crate::queue::existing(project, updated, params, &proxies) {
             Ok(f) => f,
@@ -155,7 +155,7 @@ pub(in crate::live) fn masks_first(live: &Live, envelope: &Envelope) -> Option<R
     if !vidcut_edit::editor::masked(p, sheet_id) {
         return None;
     }
-    let proxies = AvEnv::for_project(path).proxy_dir();
+    let proxies = AvEnv::for_project(path, live.settings.prefs_arc()).proxy_dir();
     match &envelope.request {
         Request::Export(ExportCommand::ExportStart(raw)) => {
             let params = if live.headless {
@@ -240,6 +240,7 @@ fn track_first(live: &mut Live, first: Request, then: Envelope, job: Job) {
             work: JobWork::MaskRetrack {
                 project: Box::new(project),
                 looks,
+                prefs: live.settings.prefs_arc(),
             },
             waiting: Some(WaitingJob::MaskRetrack {
                 job: Box::new(first),
@@ -338,6 +339,7 @@ fn start_export(live: &mut Live, envelope: Envelope, job: Job) {
                 project: Box::new(project),
                 project_path,
                 params: Box::new(params),
+                prefs: live.settings.prefs_arc(),
             },
             waiting,
         },
@@ -389,7 +391,7 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
         unreachable!("checked by the caller");
     };
     let busy: Vec<RenderJobId> = live.jobs.busy_renders();
-    let proxies = AvEnv::for_project(path).proxy_dir();
+    let proxies = AvEnv::for_project(path, live.settings.prefs_arc()).proxy_dir();
     let jobs = jobs.as_ref().map(|j| j.to_vec());
     let plan = match crate::queue::plan(p, &proxies, jobs.as_deref(), *again, *replace) {
         Ok(plan) => plan,
@@ -434,6 +436,7 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
         let work = JobWork::RenderQueueItem {
             picked: Box::new(first),
             project_path: project_path.clone(),
+            prefs: live.settings.prefs_arc(),
         };
         let waiting = WaitingJob::RenderQueueHeadless {
             job: Box::new(Job { rev: None, ..job }),
@@ -475,6 +478,7 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
                     project: Box::new(picked.project),
                     project_path: project_path.clone(),
                     params: Box::new(picked.params),
+                    prefs: live.settings.prefs_arc(),
                 },
                 waiting: None,
             },
@@ -566,6 +570,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
 pub(in crate::live) fn run_render_queue_item(
     picked: &crate::queue::Picked,
     project_path: &Path,
+    prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
     cancel_flag: &Arc<AtomicBool>,
     progress: Option<&std::sync::mpsc::Sender<ReplyEvent>>,
     pieces: &mut LocalPieces,
@@ -608,6 +613,7 @@ pub(in crate::live) fn run_render_queue_item(
             &picked.project.open_sheet(),
             project_path,
             &picked.params,
+            prefs,
             &mut hooks,
             &mut rendered_clips,
             &mut |_| Ok(()),
@@ -617,11 +623,13 @@ pub(in crate::live) fn run_render_queue_item(
     (status, rendered_clips, result.err())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_project_task(
     project: &vidcut_project::Project,
     path: &Path,
     envelope: &Envelope,
     sheet_id: &vidcut_project::model::SheetId,
+    prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
     hooks: &mut Hooks<'_>,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
@@ -654,6 +662,7 @@ pub(super) fn run_project_task(
                     sheet_id,
                     path,
                     params,
+                    prefs,
                     hooks,
                     &mut Vec::new(),
                     &mut |_| Ok(()),
@@ -667,19 +676,28 @@ pub(super) fn run_project_task(
                     sheet_id,
                     params,
                     None,
-                    &AvEnv::for_project(path).proxy_dir(),
+                    &AvEnv::for_project(path, prefs.clone()).proxy_dir(),
                 )?;
-                let gpu = crate::preferences::gpu_acceleration();
+                let gpu = prefs.gpu.acceleration;
+                let decoding = crate::system::GpuDecoding::of(&prefs.gpu);
                 crate::export::as_preferred(&mut prepared, gpu);
                 let available = match gpu && prepared.settings.video.is_some() {
                     true => crate::export::availability(false),
                     false => Default::default(),
                 };
-                crate::export::choose_colors(&mut prepared, project, sheet_id, &available, None)?;
+                crate::export::choose_colors(
+                    &mut prepared,
+                    project,
+                    sheet_id,
+                    &available,
+                    None,
+                    &decoding,
+                )?;
                 let subtitles =
                     crate::export::subtitles_beside(project, sheet_id, &prepared, params)?;
                 let mut plan = crate::export::describe(&prepared, project, sheet_id, &available);
-                plan.auto = crate::export::auto_picks(&prepared, project, &available, gpu);
+                plan.auto =
+                    crate::export::auto_picks(&prepared, project, &available, gpu, &decoding);
                 if !subtitles.is_empty() {
                     plan.subtitles = crate::export::subtitle_files(&subtitles);
                 }
@@ -706,6 +724,7 @@ pub(super) fn run_project_task(
                 sheet_id,
                 path,
                 params,
+                prefs,
                 hooks,
                 &mut Vec::new(),
                 &mut |_| Ok(()),

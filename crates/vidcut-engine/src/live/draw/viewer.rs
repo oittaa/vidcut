@@ -43,6 +43,8 @@ struct State {
     drawn: Drawn,
     lut_why: Option<String>,
     stats: ViewerStats,
+    gpu_decoding: crate::system::GpuDecoding,
+    audio_device: Option<String>,
     woken: bool,
     stop: bool,
 }
@@ -190,6 +192,24 @@ impl ViewerHandle {
 
     pub(crate) fn attach_engine(&self, tx: Sender<Msg>) {
         self.shared.change(|s| s.engine_tx = Some(tx));
+    }
+
+    pub(crate) fn set_settings(
+        &self,
+        gpu_decoding: crate::system::GpuDecoding,
+        audio_device: Option<String>,
+    ) {
+        let mut s = self.shared.lock();
+        s.gpu_decoding = gpu_decoding;
+        s.audio_device = audio_device;
+    }
+
+    pub(crate) fn gpu_decoding(&self) -> crate::system::GpuDecoding {
+        self.shared.lock().gpu_decoding.clone()
+    }
+
+    pub(crate) fn audio_device(&self) -> Option<String> {
+        self.shared.lock().audio_device.clone()
     }
 
     pub(crate) fn wipe_loaded(&self, key: WipeKey, loaded: Option<(u32, u32, Vec<f32>)>) {

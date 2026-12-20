@@ -44,22 +44,24 @@ fn canonical(project: &Path) -> PathBuf {
     vidcut_system::dirs::canonical(project).unwrap_or(project.to_path_buf())
 }
 
-pub(crate) fn sharing(projects: &[PathBuf]) -> Result<impl Fn(&Path) -> bool> {
-    let files = crate::preferences::load()?.playback_files;
+pub(crate) fn sharing(
+    projects: &[PathBuf],
+    files: &PlaybackFiles,
+) -> impl Fn(&Path) -> bool + use<> {
+    let files = files.clone();
     let wanted: BTreeSet<PathBuf> = projects
         .iter()
         .map(|p| folder(&files, &canonical(p)))
         .collect();
-    Ok(move |project: &Path| wanted.contains(&folder(&files, project)))
+    move |project: &Path| wanted.contains(&folder(&files, project))
 }
 
-fn folders(projects: &[PathBuf]) -> Result<Vec<Folder>> {
-    let files = crate::preferences::load()?.playback_files;
+fn folders(projects: &[PathBuf], files: &PlaybackFiles) -> Vec<Folder> {
     let mut by_dir: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     for p in projects {
-        by_dir.entry(folder(&files, p)).or_default().push(p.clone());
+        by_dir.entry(folder(files, p)).or_default().push(p.clone());
     }
-    Ok(by_dir
+    by_dir
         .into_iter()
         .map(|(dir, projects)| {
             let (files, bytes) = measure(&dir);
@@ -70,7 +72,7 @@ fn folders(projects: &[PathBuf]) -> Result<Vec<Folder>> {
                 bytes,
             }
         })
-        .collect())
+        .collect()
 }
 
 fn measure(dir: &Path) -> (usize, u64) {
@@ -104,8 +106,8 @@ fn project_info(path: &Path) -> CachedProjectInfo {
     }
 }
 
-pub(crate) fn list() -> Result<CacheListAnswer> {
-    let rows = folders(&known())?
+pub(crate) fn list(files: &PlaybackFiles) -> CacheListAnswer {
+    let rows = folders(&known(), files)
         .iter()
         .map(|f| CacheListRow {
             folder: f.dir.clone(),
@@ -114,11 +116,12 @@ pub(crate) fn list() -> Result<CacheListAnswer> {
             bytes: f.bytes,
         })
         .collect();
-    Ok(CacheListAnswer { rows })
+    CacheListAnswer { rows }
 }
 
 pub(crate) fn clear(
     projects: &[PathBuf],
+    files: &PlaybackFiles,
     dry_run: bool,
     mut open: impl FnMut(&Path) -> Option<usize>,
 ) -> Result<CacheClearAnswer> {
@@ -129,7 +132,7 @@ pub(crate) fn clear(
         )));
     }
     let projects: Vec<PathBuf> = projects.iter().map(|p| canonical(p)).collect();
-    let cleared = folders(&projects)?
+    let cleared = folders(&projects, files)
         .into_iter()
         .map(|f| {
             let files = match dry_run {

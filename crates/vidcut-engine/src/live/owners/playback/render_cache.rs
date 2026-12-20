@@ -472,6 +472,8 @@ impl Background {
             prefs: self.kept.prefs,
             proxies: self.kept.proxies.clone(),
             decodes: self.kept.decodes.clone(),
+            gpu_decoding: crate::system::GpuDecoding::of(&self.gpu),
+            gpu_acceleration: self.gpu.acceleration,
             look: self.kept.look(project),
             dir: self.dir(),
             from,
@@ -639,12 +641,12 @@ pub(super) type Span = (i64, i64, Option<Vec<MediaId>>);
 
 pub(crate) fn render_all(
     (project, file): (&Project, &Path),
-    show_upscale: bool,
+    prefs: &Preferences,
+    upscale: bool,
     cancel: Arc<AtomicBool>,
     dry_run: bool,
 ) -> vidcut_base::Result<vidcut_commands::CacheStatusAnswer> {
-    let prefs = crate::preferences::load().unwrap_or_default();
-    let mut background = Background::new(&prefs);
+    let mut background = Background::new(prefs);
     background.open(file);
     if !dry_run {
         crate::render_caches::remember(file);
@@ -653,11 +655,11 @@ pub(crate) fn render_all(
     let sheet_id = &project.open_sheet();
     let end = project.end(sheet_id);
     if end > 0 && project.settings.render_cache != Mode::Off {
-        let whole = render_work::planned(project, sheet_id, show_upscale)?;
+        let whole = render_work::planned(project, sheet_id, upscale)?;
         let base = whole.0.clone();
         let start = base.range.0;
         background.base = Some(whole);
-        let gpu = crate::preferences::gpu_decoding().own_decoder();
+        let gpu = crate::system::GpuDecoding::of(&prefs.gpu).own_decoder();
         let mut decodes = HashMap::new();
         render_work::find_slow(project, gpu.as_ref(), &mut decodes);
         background.kept.decodes = Arc::new(decodes);

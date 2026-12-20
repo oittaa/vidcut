@@ -8,7 +8,6 @@ pub mod ipc;
 pub mod live;
 pub(crate) mod look;
 pub(crate) mod looks;
-pub use live::preferences;
 pub mod project_file;
 pub(crate) mod queue;
 pub(crate) mod registers;

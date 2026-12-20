@@ -1,57 +1,30 @@
 use std::fs::File;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
 
 use vidcut_base::{Error, Result};
 use vidcut_settings::key_sets::{OWN, same};
-use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout, Preferences, PreferencesPatch};
+use vidcut_settings::preferences::{
+    IndexColumn, IndexColumnLayout, PlaybackFiles, Preferences, PreferencesPatch,
+};
 use vidcut_settings::shortcuts::{
     Action, Bindings, Combo, Custom, Keys, SHORTCUTS, Shortcut, key_name,
 };
 use vidcut_storage::cache::{self, Policy};
 use vidcut_storage::settings::{key_sets, preferences as prefs_storage, themes};
 
+use crate::system::audio_plugin_scan_config;
 use crate::thumbcache;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct OwnLayoutWrite {
+pub(super) struct OwnLayoutWrite {
     toml: String,
     locked: bool,
     active: String,
 }
 
-static SETTING: Mutex<Option<OwnLayoutWrite>> = Mutex::new(None);
-
-struct Setting {
-    last: MutexGuard<'static, Option<OwnLayoutWrite>>,
-    _file: Option<File>,
-}
-
-fn last_write() -> MutexGuard<'static, Option<OwnLayoutWrite>> {
-    SETTING.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn setting(dry_run: bool) -> Result<Setting> {
-    let last = last_write();
+fn lock_file(dry_run: bool) -> Result<Option<File>> {
     let path = prefs_storage::path();
-    let file = (!dry_run).then(|| prefs_storage::lock(&path)).transpose()?;
-    Ok(Setting { last, _file: file })
-}
-
-pub(crate) fn audio_plugin_scan_config(p: &Preferences) -> vidcut_play::plugins::ScanConfig {
-    vidcut_play::plugins::ScanConfig {
-        vst3: p.audio_plugins.vst3,
-        au: p.audio_plugins.au,
-        clap: p.audio_plugins.clap,
-        paths: p.audio_plugins.folders.clone(),
-        disabled: p.audio_plugins.disabled.clone(),
-    }
-}
-
-pub(crate) fn load() -> Result<Preferences> {
-    let p = read()?;
-    apply_runtime(&p);
-    Ok(p)
+    (!dry_run).then(|| prefs_storage::lock(&path)).transpose()
 }
 
 fn apply_runtime(p: &Preferences) {
@@ -87,13 +60,22 @@ fn load_with_own_layout_check_in(
     Ok((p, ignored, own))
 }
 
-pub(crate) fn load_with_own_layout_check() -> Result<(Preferences, Vec<String>, bool)> {
-    let (p, ignored, own) = {
-        let mut last = last_write();
-        load_with_own_layout_check_in(&prefs_storage::path(), &mut last)?
-    };
+pub(super) fn load_with_own_layout_check(
+    last: &mut Option<OwnLayoutWrite>,
+) -> Result<(Preferences, Vec<String>, bool)> {
+    let (p, ignored, own) = load_with_own_layout_check_in(&prefs_storage::path(), last)?;
     apply_runtime(&p);
     Ok((p, ignored, own))
+}
+
+pub(super) fn read_playback_files() -> Result<PlaybackFiles> {
+    Ok(read()?.playback_files)
+}
+
+fn load_current() -> Result<Preferences> {
+    let p = read()?;
+    apply_runtime(&p);
+    Ok(p)
 }
 
 fn read() -> Result<Preferences> {
@@ -126,10 +108,6 @@ fn read_raw_from(path: &std::path::Path) -> Result<(Preferences, Vec<String>, Op
     Ok((p, ignored, Some(text)))
 }
 
-pub fn cache_policy() -> Policy {
-    policy_of(&read().unwrap_or_default())
-}
-
 pub(super) fn policy_of(p: &Preferences) -> Policy {
     let limit = match p.cache.limit {
         vidcut_settings::preferences::CacheLimit::Percent => cache::Limit::Percent(p.cache.percent),
@@ -142,22 +120,8 @@ pub(super) fn policy_of(p: &Preferences) -> Policy {
     }
 }
 
-pub(crate) fn gpu_acceleration() -> bool {
-    load().map_or(true, |p| p.gpu.acceleration)
-}
-
-pub(crate) fn audio_device() -> Option<String> {
-    load().ok().and_then(|p| audio_device_of(&p))
-}
-
 pub(super) fn audio_device_of(p: &Preferences) -> Option<String> {
     (!p.player.audio_device.is_empty()).then(|| p.player.audio_device.clone())
-}
-
-pub(crate) use crate::system::GpuDecoding;
-
-pub(crate) fn gpu_decoding() -> GpuDecoding {
-    GpuDecoding::of(&load().map(|p| p.gpu).unwrap_or_default())
 }
 
 pub(super) fn player_budget_of(p: &Preferences) -> vidcut_play::player::Budget {
@@ -179,10 +143,11 @@ pub(super) fn get_of(p: &Preferences, ignored: &[String]) -> vidcut_commands::Pr
     }
 }
 
-pub(crate) fn reset(
+pub(super) fn reset(
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::PreferencesResetAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
+    let _file = lock_file(dry_run)?;
     let path = prefs_storage::path();
     let backup = path.exists().then(|| free_backup(&path));
     let p = Preferences::default();
@@ -190,8 +155,8 @@ pub(crate) fn reset(
         if let Some(b) = &backup {
             prefs_storage::backup(&path, b)?;
         }
-        write(&p, &mut held.last)?;
-        *held.last = None;
+        write(&p, last)?;
+        *last = None;
     }
     Ok((
         vidcut_commands::PreferencesResetAnswer {
@@ -210,11 +175,12 @@ fn free_backup(path: &std::path::Path) -> PathBuf {
         .unwrap_or(first)
 }
 
-pub(crate) fn set(
+pub(super) fn set(
     patch: &PreferencesPatch,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::PreferencesAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
+    let _file = lock_file(dry_run)?;
     let mut patch = patch.clone();
     if let Some(theme) = patch.appearance.as_mut().and_then(|a| a.theme.as_mut()) {
         if vidcut_settings::themes::is_file(theme) {
@@ -227,23 +193,24 @@ pub(crate) fn set(
             themes::load(theme, &crate::look::current())?;
         }
     }
-    let p = load()?.patched(&patch)?;
+    let p = load_current()?.patched(&patch)?;
     if !dry_run {
-        write(&p, &mut held.last)?;
+        write(&p, last)?;
     }
     Ok((describe(&p), p))
 }
 
-pub(crate) fn set_guides(
+pub(super) fn set_guides(
     patch: &vidcut_settings::preferences::GuidesPatch,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::ViewerGuidesAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
-    let mut p = load()?;
+    let _file = lock_file(dry_run)?;
+    let mut p = load_current()?;
     p.viewer.guides = p.viewer.guides.applied(patch);
     p.check()?;
     if !dry_run {
-        write(&p, &mut held.last)?;
+        write(&p, last)?;
     }
     Ok((
         vidcut_commands::ViewerGuidesAnswer {
@@ -253,16 +220,17 @@ pub(crate) fn set_guides(
     ))
 }
 
-pub(crate) fn set_scopes(
+pub(super) fn set_scopes(
     patch: &vidcut_settings::preferences::ScopesPatch,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::ViewerScopesAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
-    let mut p = load()?;
+    let _file = lock_file(dry_run)?;
+    let mut p = load_current()?;
     p.viewer.scopes = p.viewer.scopes.patched(patch);
     p.check()?;
     if !dry_run && *patch != Default::default() {
-        write(&p, &mut held.last)?;
+        write(&p, last)?;
     }
     Ok((
         vidcut_commands::ViewerScopesAnswer {
@@ -272,11 +240,12 @@ pub(crate) fn set_scopes(
     ))
 }
 
-pub(crate) fn set_favorite_effects(
+pub(super) fn set_favorite_effects(
     add: Option<&str>,
     remove: Option<&str>,
     toggle: Option<&str>,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(Vec<String>, Preferences)> {
     let count =
         usize::from(add.is_some()) + usize::from(remove.is_some()) + usize::from(toggle.is_some());
@@ -285,8 +254,8 @@ pub(crate) fn set_favorite_effects(
             "effects.favorites takes at most one of `add`, `remove` or `toggle`",
         ));
     }
-    let mut held = setting(dry_run)?;
-    let mut p = load()?;
+    let _file = lock_file(dry_run)?;
+    let mut p = load_current()?;
     let before = p.favorite_effects.clone();
     let trimmed = |raw: &str| -> Result<String> {
         let key = raw.trim().to_string();
@@ -313,7 +282,7 @@ pub(crate) fn set_favorite_effects(
     }
     p.check()?;
     if !dry_run && p.favorite_effects != before {
-        write(&p, &mut held.last)?;
+        write(&p, last)?;
     }
     let favorites = p.favorite_effects.clone();
     Ok((favorites, p))
@@ -418,28 +387,30 @@ fn keys_changed(
     })
 }
 
-pub(crate) fn keys_set(
+pub(super) fn keys_set(
     action: Action,
     keys: &[Combo],
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::KeysChangedAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
-    let mut p = load()?;
+    let _file = lock_file(dry_run)?;
+    let mut p = load_current()?;
     let before = bindings_of(&p)?;
     p.keys = before.set(action, keys)?;
-    let answer = keys_changed(&p, &before, dry_run, &mut held.last)?;
+    let answer = keys_changed(&p, &before, dry_run, last)?;
     Ok((answer, p))
 }
 
-pub(crate) fn keys_reset(
+pub(super) fn keys_reset(
     action: Option<Action>,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::KeysChangedAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
-    let mut p = load()?;
+    let _file = lock_file(dry_run)?;
+    let mut p = load_current()?;
     let before = bindings_of(&p)?;
     p.keys = before.reset(action)?;
-    let answer = keys_changed(&p, &before, dry_run, &mut held.last)?;
+    let answer = keys_changed(&p, &before, dry_run, last)?;
     Ok((answer, p))
 }
 
@@ -487,29 +458,31 @@ fn named_set(name: &str) -> Option<String> {
     (!same(name, OWN)).then(|| name.to_string())
 }
 
-pub(crate) fn keys_use(
+pub(super) fn keys_use(
     set: &str,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::KeysChangedAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
-    let mut p = load()?;
+    let _file = lock_file(dry_run)?;
+    let mut p = load_current()?;
     let before = bindings_of(&p)?;
     let found = key_sets::find(&key_sets::dir(), set)?;
     p.keys = found.keys;
     p.key_set = named_set(&found.name);
-    let answer = keys_changed(&p, &before, dry_run, &mut held.last)?;
+    let answer = keys_changed(&p, &before, dry_run, last)?;
     Ok((answer, p))
 }
 
-pub(crate) fn keys_save(
+pub(super) fn keys_save(
     name: &str,
     overwrite: bool,
     keys: Option<&Custom>,
     from: Option<&str>,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::KeysSavedAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
-    let mut p = load()?;
+    let _file = lock_file(dry_run)?;
+    let mut p = load_current()?;
     let keys = match keys {
         Some(keys) => Bindings::of(keys)?.changes(),
         None => bindings_of(&p)?.changes(),
@@ -528,7 +501,7 @@ pub(crate) fn keys_save(
     p.key_set = Some(set.name.clone());
     p.check()?;
     if !dry_run {
-        write(&p, &mut held.last)?;
+        write(&p, last)?;
     }
     Ok((
         vidcut_commands::KeysSavedAnswer {
@@ -539,19 +512,20 @@ pub(crate) fn keys_save(
     ))
 }
 
-pub(crate) fn keys_delete(
+pub(super) fn keys_delete(
     name: &str,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::KeysDeletedAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
-    let mut p = load()?;
+    let _file = lock_file(dry_run)?;
+    let mut p = load_current()?;
     let path = key_sets::delete(&key_sets::dir(), name, dry_run)?;
     let was_in_force = p.key_set.as_deref().is_some_and(|s| same(s, name));
     if was_in_force {
         p.key_set = None;
         p.keys = Custom::new();
         if !dry_run {
-            write(&p, &mut held.last)?;
+            write(&p, last)?;
         }
     }
     Ok((
@@ -564,7 +538,7 @@ pub(crate) fn keys_delete(
     ))
 }
 
-pub(crate) fn keys_export(
+pub(super) fn keys_export(
     set: &str,
     path: &std::path::Path,
     dry_run: bool,
@@ -576,19 +550,20 @@ pub(crate) fn keys_export(
     })
 }
 
-pub(crate) fn keys_import(
+pub(super) fn keys_import(
     from: &std::path::Path,
     name: Option<&str>,
     overwrite: bool,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::KeysImportedAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
-    let mut p = load()?;
+    let _file = lock_file(dry_run)?;
+    let mut p = load_current()?;
     let before = bindings_of(&p)?;
     let (set, path, read) = key_sets::import(&key_sets::dir(), from, name, overwrite, dry_run)?;
     p.keys = set.keys;
     p.key_set = named_set(&set.name);
-    let inner = keys_changed(&p, &before, dry_run, &mut held.last)?;
+    let inner = keys_changed(&p, &before, dry_run, last)?;
     let conflicts = read
         .conflicts
         .iter()
@@ -618,21 +593,22 @@ pub(super) fn index_layouts_list_of(p: &Preferences) -> vidcut_commands::IndexLa
     }
 }
 
-pub(crate) fn index_layouts_save(
+pub(super) fn index_layouts_save(
     name: &str,
     columns: &[IndexColumn],
     widths: &[f32],
     overwrite: bool,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::IndexLayoutsSaveAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
+    let _file = lock_file(dry_run)?;
     let name = name.trim().to_string();
     let layout = IndexColumnLayout {
         columns: columns.to_vec(),
         widths: widths.to_vec(),
     };
     layout.check(&name)?;
-    let mut p = load()?;
+    let mut p = load_current()?;
     if !overwrite && p.index_layouts.contains_key(&name) {
         return Err(Error::invalid(format!(
             "column layout {name:?} exists; pass overwrite to replace it"
@@ -642,17 +618,18 @@ pub(crate) fn index_layouts_save(
     p.index_layout = Some(name.clone());
     p.check()?;
     if !dry_run {
-        write(&p, &mut held.last)?;
+        write(&p, last)?;
     }
     Ok((vidcut_commands::IndexLayoutsSaveAnswer { name, layout }, p))
 }
 
-pub(crate) fn index_layouts_use(
+pub(super) fn index_layouts_use(
     name: Option<&str>,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::IndexLayoutsUseAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
-    let mut p = load()?;
+    let _file = lock_file(dry_run)?;
+    let mut p = load_current()?;
     let active = name.map(str::trim).filter(|s| !s.is_empty());
     let layout = match active {
         Some(n) => {
@@ -670,7 +647,7 @@ pub(crate) fn index_layouts_use(
         }
     };
     if !dry_run {
-        write(&p, &mut held.last)?;
+        write(&p, last)?;
     }
     Ok((
         vidcut_commands::IndexLayoutsUseAnswer {
@@ -681,13 +658,14 @@ pub(crate) fn index_layouts_use(
     ))
 }
 
-pub(crate) fn index_layouts_delete(
+pub(super) fn index_layouts_delete(
     name: &str,
     dry_run: bool,
+    last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(vidcut_commands::IndexLayoutsDeleteAnswer, Preferences)> {
-    let mut held = setting(dry_run)?;
+    let _file = lock_file(dry_run)?;
     let name = name.trim();
-    let mut p = load()?;
+    let mut p = load_current()?;
     if p.index_layouts.remove(name).is_none() {
         return Err(Error::not_found(format!("no column layout {name:?}")));
     }
@@ -696,7 +674,7 @@ pub(crate) fn index_layouts_delete(
         p.index_layout = None;
     }
     if !dry_run {
-        write(&p, &mut held.last)?;
+        write(&p, last)?;
     }
     Ok((
         vidcut_commands::IndexLayoutsDeleteAnswer {
@@ -735,9 +713,13 @@ fn set_layout_in(
     Ok(())
 }
 
-pub(crate) fn set_layout(locked: Option<bool>, active: Option<String>) -> Result<()> {
-    let mut held = setting(false)?;
-    set_layout_in(&prefs_storage::path(), &mut held.last, locked, active)
+pub(super) fn set_layout(
+    locked: Option<bool>,
+    active: Option<String>,
+    last: &mut Option<OwnLayoutWrite>,
+) -> Result<()> {
+    let _file = lock_file(false)?;
+    set_layout_in(&prefs_storage::path(), last, locked, active)
 }
 
 fn write_in(

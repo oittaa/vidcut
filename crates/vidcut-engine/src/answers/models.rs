@@ -43,7 +43,7 @@ impl AiModels for Answers {
     }
 
     fn masks_on_gpu(&self) -> bool {
-        mask::gpu_checked(crate::preferences::gpu_acceleration()).is_ok()
+        mask::gpu_checked(self.prefs.current().gpu.acceleration).is_ok()
     }
 
     fn find_side(&self, subject: Subject, model: FindModel) -> u32 {

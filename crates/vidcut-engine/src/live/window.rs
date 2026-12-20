@@ -8,7 +8,8 @@ use super::{Config, Origin, start};
 use crate::ipc;
 
 pub fn for_window(project: Option<PathBuf>) -> Start {
-    crate::answers::ready();
+    let bridge_prefs = crate::system::SharedPrefs::default();
+    crate::answers::ready_with(bridge_prefs.clone());
     Box::new(move |card, wake, renderer| {
         let viewer = Viewer::start(card, wake.clone());
         let socket = ipc::registry::socket_path(std::process::id());
@@ -22,6 +23,7 @@ pub fn for_window(project: Option<PathBuf>) -> Start {
             notify: wake,
             socket: Some(socket.clone()),
             registers_dir: None,
+            bridge_prefs: Some(bridge_prefs),
         });
         let asked = engine.clone();
         let served = ipc::server::start(

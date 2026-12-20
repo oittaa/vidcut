@@ -104,7 +104,10 @@ impl Live {
                 JobKind::EditNeed,
                 cancel,
                 progress,
-                JobWork::EditNeed(Box::new(need)),
+                JobWork::EditNeed {
+                    need: Box::new(need),
+                    prefs: self.settings.prefs_arc(),
+                },
                 WaitingJob::EditNeed(Box::new(inflight)),
                 &self.tx,
             );
@@ -139,7 +142,10 @@ impl Live {
                 cancel,
                 progress_tx: progress,
                 track_hearing: !self.headless,
-                work: JobWork::Need(Box::new(need)),
+                work: JobWork::Need {
+                    need: Box::new(need),
+                    prefs: self.settings.prefs_arc(),
+                },
                 waiting: Some(WaitingJob::Need(Box::new(inflight))),
             },
             &self.tx,
@@ -541,7 +547,7 @@ impl Live {
                 for p in pieces {
                     job.pieces.push(p.part, p.took);
                 }
-                let env = AvEnv::for_project(&project_path);
+                let env = AvEnv::for_project(&project_path, self.settings.prefs_arc());
                 let ended = Envelope::new(areas::export::render_ended_request(
                     render_id,
                     status.clone(),
@@ -573,6 +579,7 @@ impl Live {
                     let work = JobWork::RenderQueueItem {
                         picked: Box::new(next),
                         project_path: project_path.clone(),
+                        prefs: self.settings.prefs_arc(),
                     };
                     let waiting = WaitingJob::RenderQueueHeadless {
                         job,
@@ -661,19 +668,37 @@ impl Live {
                 });
                 self.answered(job, result);
             }
-            JobOutcome::Layout { result, update } => {
+            JobOutcome::Layout {
+                mut result,
+                persist,
+                update,
+            } => {
                 self.jobs.finish_unlisted(id, &self.tx);
-                if let Some((locked, active)) = update
-                    && self.settings.update_layout(locked, active)
-                {
-                    self.dirty = true;
-                }
                 let Some(WaitingJob::Layout { job, rev }) = self.jobs.take_waiting(id) else {
+                    if let Some((locked, active)) = update
+                        && self.settings.update_layout(locked, active)
+                    {
+                        self.dirty = true;
+                    }
                     return true;
                 };
                 let job = *job;
                 for p in pieces {
                     job.pieces.push(p.part, p.took);
+                }
+                if result.is_ok()
+                    && let Some((locked, active)) = persist
+                    && let Err(e) = job
+                        .pieces
+                        .record("settings", || self.settings.set_layout(locked, active))
+                {
+                    result = Err(e);
+                }
+                if result.is_ok()
+                    && let Some((locked, active)) = update
+                    && self.settings.update_layout(locked, active)
+                {
+                    self.dirty = true;
                 }
                 let result = result.map(|mut r| {
                     r.rev = if self.headless { r.rev.max(rev) } else { rev };
@@ -1263,7 +1288,7 @@ impl Live {
     pub(super) fn proxy_folder(&self) -> PathBuf {
         self.project
             .open_path_ref()
-            .map(|path| AvEnv::for_project(path).proxy_dir())
+            .map(|path| AvEnv::for_project(path, self.settings.prefs_arc()).proxy_dir())
             .unwrap_or_default()
     }
 

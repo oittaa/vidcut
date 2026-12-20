@@ -40,7 +40,7 @@ impl Live {
         let open_path = self.project.install(opening);
         self.playback.render_open(&open_path);
         self.flush_render_actions();
-        let proxies = AvEnv::for_project(&open_path).proxy_dir();
+        let proxies = AvEnv::for_project(&open_path, self.settings.prefs_arc()).proxy_dir();
         if let Some(p) = self.project.project() {
             for m in &p.media {
                 if let Some(proxy) = &m.proxy {
@@ -219,6 +219,7 @@ impl Live {
                         lut,
                         look,
                         wanted: pictures,
+                        gpu_decoding: self.settings.gpu_decoding(),
                     },
                     &self.tx,
                 );
@@ -423,6 +424,7 @@ impl Live {
                 project: Box::new(p.clone()),
                 clicks,
                 tracks,
+                prefs: self.settings.prefs_arc(),
             },
             &self.tx,
         );
@@ -447,6 +449,7 @@ impl Live {
             owners::jobs::JobWork::Ducking {
                 measured: missing,
                 wanted,
+                prefs: self.settings.prefs_arc(),
             },
             &self.tx,
         );
@@ -524,7 +527,10 @@ impl Live {
         if !dry_run && let Some(id) = self.playback.render_stop() {
             self.jobs.cancel_unlisted(id);
         }
-        let cleared = self.playback.render_clear(projects, has_project, dry_run)?;
+        let files = self.settings.checked_playback_files()?;
+        let cleared = self
+            .playback
+            .render_clear(projects, files, has_project, dry_run)?;
         self.flush_render_actions();
         if has_project && !dry_run {
             self.schedule_timeline();

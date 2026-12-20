@@ -78,10 +78,6 @@ pub(in crate::live) fn inspector_track_target(
     }
 }
 
-fn set_layout_prefs(locked: Option<bool>, active: Option<String>) -> Result<()> {
-    crate::preferences::set_layout(locked, active)
-}
-
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     let sheet_id = &live.sheet();
     match envelope.request {
@@ -1448,14 +1444,15 @@ type LayoutChange = Option<(Option<bool>, Option<String>)>;
 pub(in crate::live) fn run_layout(
     renderer: &dyn crate::live::Renderer,
     op: LayoutOp,
-    pieces: &mut LocalPieces,
-) -> (Result<Response>, LayoutChange) {
+    _pieces: &mut LocalPieces,
+) -> (Result<Response>, LayoutChange, LayoutChange) {
+    let mut persist = None;
     let mut update = None;
     let res = match op {
         LayoutOp::Lock { locked } => (|| {
             let s =
                 crate::live::viewer::gui_roundtrip(renderer, vec![GuiChange::LayoutLock(locked)])?;
-            pieces.record("settings", || set_layout_prefs(Some(s.layout_locked), None))?;
+            persist = Some((Some(s.layout_locked), None));
             update = Some((Some(s.layout_locked), None));
             Ok(Response {
                 result: Answer::Window(WindowAnswer::GuiLayoutLock(
@@ -1470,7 +1467,7 @@ pub(in crate::live) fn run_layout(
         })(),
         LayoutOp::Save { name, overwrite } => (|| {
             if !overwrite
-                && pieces
+                && _pieces
                     .record("settings", || {
                         vidcut_storage::settings::layouts::find_existing(&name)
                     })
@@ -1479,7 +1476,7 @@ pub(in crate::live) fn run_layout(
                 return Err(Error::conflict(format!("layout {name:?} already exists")));
             }
             let snap = crate::live::viewer::gui_roundtrip(renderer, Vec::new())?;
-            pieces.record("settings", || {
+            _pieces.record("settings", || {
                 vidcut_storage::settings::layouts::save(&name, &snap.layout_snapshot, overwrite)
             })?;
             let s = crate::live::viewer::gui_roundtrip(
@@ -1489,9 +1486,9 @@ pub(in crate::live) fn run_layout(
                     preset: Box::new(snap.layout_snapshot),
                 }],
             )?;
-            pieces.record("settings", || set_layout_prefs(None, Some(name.clone())))?;
+            persist = Some((None, Some(name.clone())));
             update = Some((None, Some(s.active_layout.clone())));
-            let layouts = pieces.record("settings", vidcut_storage::settings::layouts::list);
+            let layouts = _pieces.record("settings", vidcut_storage::settings::layouts::list);
             Ok(Response {
                 result: Answer::Window(WindowAnswer::GuiLayoutSave(
                     vidcut_commands::GuiLayoutSaveAnswer {
@@ -1504,7 +1501,7 @@ pub(in crate::live) fn run_layout(
             })
         })(),
         LayoutOp::Load { name } => (|| {
-            let preset = pieces.record("settings", || {
+            let preset = _pieces.record("settings", || {
                 vidcut_storage::settings::layouts::load(&name)
             })?;
             let s = crate::live::viewer::gui_roundtrip(
@@ -1514,7 +1511,7 @@ pub(in crate::live) fn run_layout(
                     preset: Box::new(preset),
                 }],
             )?;
-            pieces.record("settings", || set_layout_prefs(None, Some(name.clone())))?;
+            persist = Some((None, Some(name.clone())));
             update = Some((None, Some(s.active_layout.clone())));
             Ok(Response {
                 result: Answer::Window(WindowAnswer::GuiLayoutLoad(
@@ -1529,7 +1526,7 @@ pub(in crate::live) fn run_layout(
             })
         })(),
         LayoutOp::Delete { name } => (|| {
-            if pieces
+            if _pieces
                 .record("settings", || {
                     vidcut_storage::settings::layouts::find_existing(&name)
                 })
@@ -1539,7 +1536,7 @@ pub(in crate::live) fn run_layout(
             }
             let snap = crate::live::viewer::gui_roundtrip(renderer, Vec::new())?;
             let was_active = snap.active_layout.to_lowercase() == name.to_lowercase();
-            pieces.record("settings", || {
+            _pieces.record("settings", || {
                 vidcut_storage::settings::layouts::delete(&name)
             })?;
             let s = crate::live::viewer::gui_roundtrip(
@@ -1547,10 +1544,10 @@ pub(in crate::live) fn run_layout(
                 vec![GuiChange::LayoutDeleted(name.clone())],
             )?;
             if was_active {
-                pieces.record("settings", || set_layout_prefs(None, Some(String::new())))?;
+                persist = Some((None, Some(String::new())));
             }
             update = Some((None, Some(s.active_layout.clone())));
-            let layouts = pieces.record("settings", vidcut_storage::settings::layouts::list);
+            let layouts = _pieces.record("settings", vidcut_storage::settings::layouts::list);
             Ok(Response {
                 result: Answer::Window(WindowAnswer::GuiLayoutDelete(
                     vidcut_commands::GuiLayoutDeleteAnswer {
@@ -1564,7 +1561,7 @@ pub(in crate::live) fn run_layout(
         })(),
         LayoutOp::Reset => (|| {
             let s = crate::live::viewer::gui_roundtrip(renderer, vec![GuiChange::LayoutReset])?;
-            pieces.record("settings", || set_layout_prefs(None, Some(String::new())))?;
+            persist = Some((None, Some(String::new())));
             update = Some((None, Some(s.active_layout.clone())));
             Ok(Response {
                 result: Answer::Window(WindowAnswer::GuiLayoutReset(
@@ -1578,16 +1575,20 @@ pub(in crate::live) fn run_layout(
             })
         })(),
     };
-    (res, update)
+    (res, persist, update)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_project_task(
     project: &Project,
     path: &std::path::Path,
     envelope: &Envelope,
     sheet_id: &SheetId,
+    prefs: &std::sync::Arc<vidcut_settings::preferences::Preferences>,
+    load_error: Option<&Error>,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
+    let decoding = crate::system::GpuDecoding::of(&prefs.gpu);
     match &envelope.request {
         Request::Window(WindowCommand::FrameRender(vidcut_commands::FrameRender {
             at,
@@ -1609,8 +1610,16 @@ pub(super) fn run_project_task(
                 ));
             }
             let a = pieces.record("renderer", || -> Result<_> {
-                let p = crate::session::masks_made(project, sheet_id, path)?;
-                crate::live::draw::render(&p, sheet_id, at, out, *width, None)
+                let p = crate::session::masks_made(project, sheet_id, path, prefs)?;
+                crate::live::draw::render(
+                    &p,
+                    sheet_id,
+                    at,
+                    out,
+                    *width,
+                    None,
+                    (decoding.on, prefs.viewer.upscale),
+                )
             })?;
             Ok(Response {
                 result: Answer::Window(WindowAnswer::FrameRender(Box::new(a))),
@@ -1628,7 +1637,7 @@ pub(super) fn run_project_task(
         })) => {
             let generator = vidcut_edit::ops::generators::source_of(*generator, settings)?;
             let a = pieces.record("export", || -> Result<_> {
-                let p = crate::session::masks_made(project, sheet_id, path)?;
+                let p = crate::session::masks_made(project, sheet_id, path, prefs)?;
                 crate::export::frame(
                     &p,
                     sheet_id,
@@ -1638,6 +1647,7 @@ pub(super) fn run_project_task(
                     generator.as_ref(),
                     *width,
                     None,
+                    &decoding,
                 )
             })?;
             Ok(Response {
@@ -1653,8 +1663,19 @@ pub(super) fn run_project_task(
             height,
         })) => {
             let a = pieces.record("renderer", || -> Result<_> {
-                let p = crate::session::masks_made(project, sheet_id, path)?;
-                crate::live::draw::scope(&p, sheet_id, at, out, *scope, (*width, *height))
+                let p = crate::session::masks_made(project, sheet_id, path, prefs)?;
+                if let Some(e) = load_error {
+                    return Err(e.clone());
+                }
+                crate::live::draw::scope(
+                    &p,
+                    sheet_id,
+                    at,
+                    out,
+                    *scope,
+                    (*width, *height),
+                    (decoding.on, prefs.viewer.upscale, prefs.viewer.scopes),
+                )
             })?;
             Ok(Response {
                 result: Answer::Window(WindowAnswer::FrameScope(Box::new(a))),

@@ -723,17 +723,28 @@ impl PlaybackOwner {
             .map_or(0, |r| r.delete_frames(project, sheet_id, ranges, dry_run))
     }
 
+    pub(in crate::live) fn set_viewer_settings(
+        &self,
+        decoding: GpuDecoding,
+        audio_device: Option<String>,
+    ) {
+        if let Some(player) = &self.player {
+            player.set_viewer_settings(decoding, audio_device);
+        }
+    }
+
     pub(in crate::live) fn render_clear(
         &mut self,
         projects: &[PathBuf],
+        files: &PlaybackFiles,
         has_project: bool,
         dry_run: bool,
     ) -> Result<vidcut_commands::CacheClearAnswer> {
         let Some(render) = &mut self.render else {
-            return crate::render_caches::clear(projects, dry_run, |_| None);
+            return crate::render_caches::clear(projects, files, dry_run, |_| None);
         };
         let open = has_project.then(|| render.folder());
-        crate::render_caches::clear(projects, dry_run, |dir| {
+        crate::render_caches::clear(projects, files, dry_run, |dir| {
             (open.as_deref() == Some(dir)).then(|| render.delete_all(false))
         })
     }

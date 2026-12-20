@@ -35,24 +35,31 @@ use vidcut_bridge::{Edits, Models, OtioFile};
 
 use crate::env::AvEnv;
 
-pub(crate) struct Answers;
+pub(crate) struct Answers {
+    prefs: crate::system::SharedPrefs,
+}
 
 impl vidcut_bridge::Ask for Answers {}
 
 pub fn ready() {
+    ready_with(crate::system::SharedPrefs::default());
+}
+
+pub(crate) fn ready_with(prefs: crate::system::SharedPrefs) {
     crate::cache_store::ready();
-    vidcut_bridge::answer_with(&Answers);
+    let answers = Box::leak(Box::new(Answers { prefs }));
+    vidcut_bridge::answer_with(answers);
 }
 
 impl Edits for Answers {
     fn preview(&self, p: &mut Project, commands: &[Request]) -> Result<()> {
-        let env = AvEnv::new();
+        let env = AvEnv::with_prefs(self.prefs.current());
         let settings = env.settings_for_all(commands);
         crate::env::preview_sync(p, commands, &settings, &env)
     }
 
     fn outcome(&self, p: &Project, command: &Request) -> Result<Project> {
-        let env = AvEnv::new();
+        let env = AvEnv::with_prefs(self.prefs.current());
         let settings = env.settings_for(command);
         crate::env::outcome_sync(p, command, &settings, &env)
     }
@@ -66,7 +73,7 @@ impl Edits for Answers {
     }
 
     fn models_after(&self, p: &Project, sheet_id: &SheetId, command: &Request) -> Result<Models> {
-        let env = AvEnv::new();
+        let env = AvEnv::with_prefs(self.prefs.current());
         let settings = env.settings_for(command);
         let pg = env.load_powergrades().unwrap_or_default();
         editor::models_after(
@@ -106,20 +113,22 @@ impl Edits for Answers {
     }
 
     fn transcript(&self, m: &Media, stream: u32) -> Option<std::sync::Arc<Speech>> {
-        let kept = AvEnv::new().transcripts(m, stream).ok()?;
+        let kept = AvEnv::with_prefs(self.prefs.current())
+            .transcripts(m, stream)
+            .ok()?;
         let chosen = vidcut_edit::transcripts::read_from(&kept, m, stream)?;
         Some(chosen.speech)
     }
 
     fn transcribed(&self, m: &Media, stream: u32, asked: &Asked) -> bool {
-        let Ok(kept) = AvEnv::new().transcripts(m, stream) else {
+        let Ok(kept) = AvEnv::with_prefs(self.prefs.current()).transcripts(m, stream) else {
             return false;
         };
         vidcut_edit::transcripts::made_from(&kept, m, stream, asked).is_some()
     }
 
     fn otio_file(&self, path: &Path) -> Result<OtioFile> {
-        let file = AvEnv::new().open_timeline(path, None, false)?;
+        let file = AvEnv::with_prefs(self.prefs.current()).open_timeline(path, None, false)?;
         let name = path.file_name().unwrap_or_default().display();
         let doc: Value = serde_json::from_str(&file.text)
             .map_err(|e| Error::invalid(format!("{name} isn't an OTIO file: {e}")))?;
@@ -160,7 +169,11 @@ impl Edits for Answers {
     }
 
     fn looks(&self, kind: LookKind) -> Vec<Look> {
-        ops::looks::all(AvEnv::new().looks_listing(kind), kind).looks
+        ops::looks::all(
+            AvEnv::with_prefs(self.prefs.current()).looks_listing(kind),
+            kind,
+        )
+        .looks
     }
 
     fn sync_rows(
