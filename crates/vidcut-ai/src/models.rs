@@ -171,7 +171,7 @@ pub fn inspect(
         });
     }
     match model.id {
-        "parakeet-ultra" | "qwen3-asr" | "whisper-large-v3" | "silero-vad" | "sortformer"
+        "parakeet-ultra" | "qwen3-asr" | "whisper-large-v3" | "silero-vad" | "nemotron"
         | "moss" => {
             let file = model
                 .files
