@@ -183,7 +183,9 @@ impl ProjectOwner {
         if self.headless.is_some() {
             vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
         } else {
-            vidcut_base::Error::invalid("no project is open")
+            vidcut_base::Error::usage(
+                "no project is open in this vidcut GUI (project.open opens one)",
+            )
         }
     }
 
@@ -789,7 +791,6 @@ impl ProjectOwner {
     pub(in crate::live) fn registers_save(
         &mut self,
         args: RegisterSaveArgs,
-        _envelope: &Envelope,
     ) -> Result<(vidcut_commands::RegistersSaveAnswer, bool)> {
         if let Some(h) = &self.headless {
             let Some((canonical, editor)) = &h.loaded else {

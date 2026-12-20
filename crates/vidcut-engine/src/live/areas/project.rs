@@ -251,34 +251,18 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 },
             };
             let sheet_id = *sheet_id;
-            let check = Envelope {
-                request: Request::Project(ProjectCommand::RegistersSave(
-                    vidcut_commands::RegistersSave {
-                        slot,
-                        scope,
-                        clip: None,
-                        name: None,
-                        attributes: None,
-                        keyframes: None,
-                        ripple: None,
-                    },
-                )),
-                ..envelope
-            };
-            let (reply, updated) = match live.project.registers_save(
-                RegisterSaveArgs {
-                    sheet_id,
-                    slot,
-                    scope,
-                    clip_id,
-                    name,
-                    attributes,
-                    keyframes: keyframes.unwrap_or_default(),
-                    ripple: ripple.unwrap_or(false),
-                    dry_run: check.dry_run,
-                },
-                &check,
-            ) {
+            let dry_run = envelope.dry_run;
+            let (reply, updated) = match live.project.registers_save(RegisterSaveArgs {
+                sheet_id,
+                slot,
+                scope,
+                clip_id,
+                name,
+                attributes,
+                keyframes: keyframes.unwrap_or_default(),
+                ripple: ripple.unwrap_or(false),
+                dry_run,
+            }) {
                 Ok(res) => res,
                 Err(e) => return Step::Now(Err(e)),
             };
@@ -289,7 +273,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 result: vidcut_commands::Answer::Project(
                     vidcut_commands::ProjectAnswer::RegistersSave(reply),
                 ),
-                dry_run: check.dry_run,
+                dry_run,
                 ..Response::default()
             }))
         }
