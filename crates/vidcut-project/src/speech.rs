@@ -41,15 +41,15 @@ crate::patch_struct! {
         download: bool,
         /// Give each word its speaker. On this computer, in English and
         /// Chinese MOSS-Transcribe-Diarize tells them apart, else NVIDIA's
-        /// Sortformer, in each file; with `xai`, one numbering across every
+        /// Nemotron 3, in each file; with `xai`, one numbering across every
         /// file heard; with `google`, the same as far as its limit
         /// (`models.list`), past that this computer's. The project names them
         /// (`speakers.set`).
         #[serde(default)]
         speakers: bool,
         /// With `speakers` on this computer, the model that tells them
-        /// apart: `moss` (English and Chinese), `sortformer` (any
-        /// language, up to 4), or `auto`, by the language (the default).
+        /// apart: `moss` (English and Chinese), `nemotron` (any
+        /// language, up to 8), or `auto`, by the language (the default).
         #[serde(default)]
         speaker_model: SpeakerModel,
         /// With the `xai` or `google` model: send the audio to that company.
@@ -201,13 +201,13 @@ impl SpeechModel {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SpeakerModel {
-    /// MOSS-Transcribe-Diarize in English and Chinese, else Sortformer.
+    /// MOSS-Transcribe-Diarize in English and Chinese, else Nemotron 3.
     #[default]
     Auto,
     /// MOSS-Transcribe-Diarize: English and Chinese, many speakers.
     Moss,
-    /// NVIDIA's Sortformer: any language, fewer speakers (`models.list`).
-    Sortformer,
+    /// NVIDIA's Nemotron 3: any language, up to 8 speakers.
+    Nemotron,
 }
 
 impl SpeakerModel {
@@ -221,7 +221,7 @@ impl SpeakerModel {
         match self {
             Self::Auto => "auto",
             Self::Moss => "moss",
-            Self::Sortformer => "sortformer",
+            Self::Nemotron => "nemotron",
         }
     }
 }

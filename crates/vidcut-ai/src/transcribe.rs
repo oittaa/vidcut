@@ -18,15 +18,15 @@ use vidcut_project::export::notes::{Note, Progress, SpeechNote, Stage};
 
 use vidcut_project::catalog::{self, Measure};
 pub use vidcut_project::catalog::{
-    MOSS_GGUF as MOSS, PARAKEET_ULTRA_GGUF as PARAKEET_ULTRA, QWEN3_ASR_GGUF as QWEN3_ASR, RUNTIME,
-    Runtime, SILERO_VAD_GGUF as SILERO_VAD, SORTFORMER_GGUF as SORTFORMER,
+    MOSS_GGUF as MOSS, NEMOTRON_GGUF as NEMOTRON, PARAKEET_ULTRA_GGUF as PARAKEET_ULTRA,
+    QWEN3_ASR_GGUF as QWEN3_ASR, RUNTIME, Runtime, SILERO_VAD_GGUF as SILERO_VAD,
     WHISPER_LARGE_V3_GGUF as WHISPER_LARGE_V3, file_of, speaker_file, speakers_by,
 };
 
 fn speaker_name(f: &File) -> &'static str {
     match f == &MOSS {
         true => SpeakerModel::Moss.name(),
-        false => SpeakerModel::Sortformer.name(),
+        false => SpeakerModel::Nemotron.name(),
     }
 }
 
@@ -453,7 +453,7 @@ pub(crate) fn speakers_of(
     told.tell(|n| n.speakers_by = Some(speaker_name(picked).into()));
     get_ready(dir, &[picked], false, at.download).map_err(|e| match e {
         Error::Missing(m) if picked == &MOSS => Error::Missing(format!(
-            "{m}; or pick Sortformer under Speakers By (speaker_model: sortformer)"
+            "{m}; or pick Nemotron 3 under Speakers By (speaker_model: nemotron)"
         )),
         e => e,
     })?;
@@ -463,18 +463,18 @@ pub(crate) fn speakers_of(
             .map_err(|e| match e {
                 Error::Invalid(m) if m == CANCELLED => Error::Invalid(m),
                 e => Error::Invalid(format!(
-                    "{} couldn't tell the speakers apart: {e}. Sortformer is a smaller model to \
-                     try: pick it under Speakers By (speaker_model: sortformer)",
+                    "{} couldn't tell the speakers apart: {e}. Nemotron 3 is a smaller model to \
+                     try: pick it under Speakers By (speaker_model: nemotron)",
                     MOSS.title
                 )),
             });
     }
-    let path = dir.join(SORTFORMER.name);
+    let path = dir.join(NEMOTRON.name);
     let total = pcm.len() as i64 * 1000 / i64::from(RATE);
     report(&path, Stage::Speakers, 0, total, started);
     let loaded = load(&path, gpu, warnings)?;
     vidcut_media::cancel::stop()?;
-    let most = catalog::SORTFORMER
+    let most = catalog::NEMOTRON
         .value(Measure::Speakers)
         .map_or(0, |n| n as i32);
     let mut session = loaded.model.diarize_session().map_err(tc_error)?;
@@ -491,11 +491,10 @@ pub(crate) fn speakers_of(
     })
     .collect();
     report(&path, Stage::Speakers, total, total, started);
-    let could = choice == SpeakerModel::Auto && speaker_file(language, SpeakerModel::Auto) == &MOSS;
-    if let Some(w) = full(&turns, most, could) {
+    if let Some(w) = full(&turns, most) {
         warnings.push(w);
     }
-    Ok((turns, SpeakerModel::Sortformer.name()))
+    Ok((turns, SpeakerModel::Nemotron.name()))
 }
 
 fn moss_turns(
@@ -563,23 +562,14 @@ fn telling<T: Send>(
     })
 }
 
-fn full(turns: &[Turn], most: i32, moss_could: bool) -> Option<String> {
+fn full(turns: &[Turn], most: i32) -> Option<String> {
     let mut heard: Vec<u32> = turns.iter().map(|t| t.speaker).collect();
     heard.sort_unstable();
     heard.dedup();
-    let moss = match moss_could {
-        true => format!(
-            ". {} ({}) tells more apart in English and Chinese: transcribe with the language \
-             set to download it",
-            MOSS.title,
-            size(MOSS.bytes)
-        ),
-        false => String::new(),
-    };
     (most > 0 && heard.len() >= most as usize).then(|| {
         format!(
-            "{most} speakers, the most Sortformer tells apart: more people share their numbers; \
-             Same Person As, Separate and Assign To fix them{moss}"
+            "{most} speakers, the most Nemotron 3 tells apart: more people share their numbers; \
+             Same Person As, Separate and Assign To fix them"
         )
     })
 }
@@ -591,6 +581,7 @@ fn vad_model(vad: &Path) -> Result<tc::Model> {
             backend: tc::Backend::Cpu,
             device: None,
             no_mmap: false,
+            metadata_only: false,
         },
     )
     .map_err(tc_error)
@@ -775,6 +766,7 @@ fn load(path: &Path, gpu: bool, warnings: &mut Vec<String>) -> Result<Loaded> {
                         backend,
                         device: Some(device),
                         no_mmap: false,
+                        metadata_only: false,
                     },
                 ) {
                     Ok(model) => {
@@ -797,6 +789,7 @@ fn load(path: &Path, gpu: bool, warnings: &mut Vec<String>) -> Result<Loaded> {
             backend: tc::Backend::Cpu,
             device: None,
             no_mmap: false,
+            metadata_only: false,
         },
     )
     .map_err(tc_error)?;
@@ -1158,12 +1151,12 @@ mod tests {
 
     #[test]
     fn four_speakers_say_more_may_share_numbers() {
-        assert!(full(&[turn(1), turn(2), turn(3), turn(4)], 4, false).is_some());
+        assert!(full(&[turn(1), turn(2), turn(3), turn(4)], 4).is_some());
     }
 
     #[test]
     fn three_speakers_say_nothing() {
-        assert_eq!(full(&[turn(1), turn(2), turn(3), turn(1)], 4, false), None);
+        assert_eq!(full(&[turn(1), turn(2), turn(3), turn(1)], 4), None);
     }
 
     #[test]
@@ -1175,10 +1168,10 @@ mod tests {
     }
 
     #[test]
-    fn finnish_takes_sortformer_for_speakers() {
+    fn finnish_takes_nemotron_for_speakers() {
         assert_eq!(
             super::speaker_file(Some("fi"), Default::default()).name,
-            super::SORTFORMER.name
+            super::NEMOTRON.name
         );
     }
 
