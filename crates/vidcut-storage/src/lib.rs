@@ -1,7 +1,7 @@
 pub mod app_db;
 pub mod cache;
 pub mod cache_db;
-pub mod disk_cache;
+mod disk_cache;
 mod history;
 pub mod live_file;
 mod lock;
