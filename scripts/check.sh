@@ -1497,6 +1497,261 @@ if [[ -n "$pure_io" ]]; then
   exit 1
 fi
 
+step "no engine state owner uses another owner"
+owner_err=$(
+  grep -E '^crates/vidcut-engine/src/live/owners/.+\.rs$' "$tmp_check/rs_files" \
+    | grep -v '^crates/vidcut-engine/src/live/owners/mod\.rs$' \
+    | LC_ALL=C xargs awk '
+      BEGIN {
+        owners_list = "messages settings jobs media_facts workspace playback project"
+        n_all = split(owners_list, all_owners, " ")
+        struct_of["messages"] = "MessagesOwner"
+        struct_of["settings"] = "SettingsOwner"
+        struct_of["jobs"] = "JobsOwner"
+        struct_of["media_facts"] = "MediaFactsOwner"
+        struct_of["workspace"] = "WorkspaceOwner"
+        struct_of["playback"] = "PlaybackOwner"
+        struct_of["project"] = "ProjectOwner"
+      }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\([nrt0\047"\\]|x[0-9A-Fa-f][0-9A-Fa-f]|u\{[0-9A-Fa-f_]+\}))\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      function super_prefix(up,    p, k) {
+        p = "super"
+        for (k = 1; k < up; k++) p = p "::super"
+        return p
+      }
+      function record_owner_aliases(buf, prefix,    rest, re, alias_s, after, d, i, ch, seg, m, toks, tok) {
+        re = "(^|[^A-Za-z0-9_])" prefix "[ \t]+as[ \t]+([A-Za-z_][A-Za-z0-9_]*)"
+        rest = buf
+        while (match(rest, re)) {
+          alias_s = substr(rest, RSTART, RLENGTH)
+          sub(/^.*as[ \t]+/, "", alias_s)
+          bad_ns[alias_s] = 1
+          rest = substr(rest, RSTART + RLENGTH)
+        }
+        re = "(^|[^A-Za-z0-9_])" prefix "::\\{"
+        rest = buf
+        while (match(rest, re)) {
+          after = substr(rest, RSTART + RLENGTH - 1)
+          rest = substr(rest, RSTART + RLENGTH)
+          d = 0; seg = ""
+          for (i = 1; i <= length(after); i++) {
+            ch = substr(after, i, 1)
+            if (ch == "{") { d++; if (d == 1) continue }
+            else if (ch == "}") { d--; if (d == 0) break }
+            if (d == 1) seg = seg ch
+          }
+          m = split(seg, toks, ",")
+          for (i = 1; i <= m; i++) {
+            tok = toks[i]
+            if (match(tok, /(^|[^A-Za-z0-9_])self[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*/)) {
+              alias_s = substr(tok, RSTART, RLENGTH)
+              sub(/^.*as[ \t]+/, "", alias_s)
+              bad_ns[alias_s] = 1
+            }
+          }
+        }
+      }
+      function check_prefix_use(buf, prefix, start_line,    rest, re, after, d, i, ch, seg, tok, m, toks, head) {
+        re = "(^|[^A-Za-z0-9_])" prefix "::"
+        rest = buf
+        while (match(rest, re)) {
+          after = substr(rest, RSTART + RLENGTH)
+          rest = after
+          if (substr(after, 1, 1) == "{") {
+            d = 0; seg = ""
+            for (i = 1; i <= length(after); i++) {
+              ch = substr(after, i, 1)
+              if (ch == "{") { d++; if (d == 1) continue }
+              else if (ch == "}") { d--; if (d == 0) break }
+              if (d == 1) seg = seg ch
+            }
+            if (seg ~ /(^|[^A-Za-z0-9_])\*([^A-Za-z0-9_]|$)/) {
+              printf "%s:%d: imports all sibling owners: %s\n", FILENAME, start_line, buf
+              return 1
+            }
+            m = split(seg, toks, ",")
+            for (i = 1; i <= m; i++) {
+              tok = toks[i]
+              sub(/^[ \t]+/, "", tok)
+              if (match(tok, /^[A-Za-z_][A-Za-z0-9_]*/)) {
+                head = substr(tok, RSTART, RLENGTH)
+                if (head in other_mods) {
+                  printf "%s:%d: uses another owner (%s): %s\n", FILENAME, start_line, head, buf
+                  return 1
+                }
+              }
+            }
+          } else {
+            if (substr(after, 1, 1) == "*") {
+              printf "%s:%d: imports all sibling owners: %s\n", FILENAME, start_line, buf
+              return 1
+            }
+            if (match(after, /^[A-Za-z_][A-Za-z0-9_]*/)) {
+              head = substr(after, RSTART, RLENGTH)
+              if (head in other_mods) {
+                printf "%s:%d: uses another owner (%s): %s\n", FILENAME, start_line, head, buf
+                return 1
+              }
+            }
+          }
+        }
+        return 0
+      }
+      function check_prefixes_in_line(s, ln, is_use,    up, sp, p, a, re, k, n_p, pfx) {
+        if (s ~ other_struct_re) {
+          printf "%s:%d: names another owner struct: %s\n", FILENAME, ln, s
+          return 1
+        }
+        up = base_depth + rel_depth + 1
+        sp = super_prefix(up)
+        n_p = split("owners live::owners crate::live::owners " sp, pfx, " ")
+        for (k = 1; k <= n_p; k++) {
+          p = pfx[k]
+          if (is_use) {
+            record_owner_aliases(s, p)
+            if (check_prefix_use(s, p, ln)) return 1
+          } else {
+            re = "(^|[^A-Za-z0-9_])" p "::(" other_mod_re ")([^A-Za-z0-9_]|$)"
+            if (s ~ re) {
+              printf "%s:%d: uses another owner: %s\n", FILENAME, ln, s
+              return 1
+            }
+          }
+        }
+        for (a in bad_ns) {
+          if (is_use) {
+            if (check_prefix_use(s, a, ln)) return 1
+          } else {
+            re = "(^|[^A-Za-z0-9_])" a "::(" other_mod_re ")([^A-Za-z0-9_]|$)"
+            if (s ~ re) {
+              printf "%s:%d: uses another owner via alias %s: %s\n", FILENAME, ln, a, s
+              return 1
+            }
+          }
+        }
+        return 0
+      }
+      FNR == 1 {
+        delete other_mods; delete bad_ns; delete mod_stack
+        brace = 0; rel_depth = 0; pending_mod = 0
+        in_use = 0; use_buf = ""; use_line = 0
+        rel = FILENAME
+        sub(/^crates\/vidcut-engine\/src\/live\/owners\//, "", rel)
+        owner = rel; sub(/(\/|[.]rs$).*$/, "", owner)
+        base_depth = (rel ~ /\// && rel !~ /^[^\/]+\/mod[.]rs$/) ? 1 : 0
+        other_mod_re = ""; other_struct_re = ""
+        for (i = 1; i <= n_all; i++) {
+          nm = all_owners[i]
+          if (nm != owner) {
+            other_mods[nm] = 1
+            other_mod_re = (other_mod_re == "" ? nm : other_mod_re "|" nm)
+            st = struct_of[nm]
+            other_struct_re = (other_struct_re == "" ? st : other_struct_re "|" st)
+          }
+        }
+        other_struct_re = "(^|[^A-Za-z0-9_])(" other_struct_re ")([^A-Za-z0-9_]|$)"
+      }
+      {
+        s = clean($0)
+        if (!in_use && s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+/) {
+          in_use = 1; use_buf = s; use_line = FNR
+        } else if (in_use) {
+          use_buf = use_buf " " s
+        }
+        if (in_use) {
+          if (s ~ /;/) {
+            gsub(/[ \t]+/, " ", use_buf)
+            sub(/^ /, "", use_buf)
+            check_prefixes_in_line(use_buf, use_line, 1)
+            in_use = 0; use_buf = ""
+          }
+        } else {
+          check_prefixes_in_line(s, FNR, 0)
+        }
+        if (s ~ /(^|[^A-Za-z0-9_])mod[ \t]+[A-Za-z_][A-Za-z0-9_]*/ && s !~ /;/) {
+          pending_mod = 1
+        }
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (pending_mod && o > 0) {
+          rel_depth++
+          mod_stack[rel_depth] = brace
+          pending_mod = 0
+        }
+        brace += o - c
+        while (rel_depth > 0 && brace <= mod_stack[rel_depth]) {
+          delete mod_stack[rel_depth]
+          rel_depth--
+        }
+      }'
+)
+if [[ -n "$owner_err" ]]; then
+  echo "engine state owner references another owner:" >&2
+  printf '%s\n' "$owner_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+step "vidcut-engine does not call project_diff::compare outside tests"
+engine_diff_err=$(
+  grep -E '^crates/vidcut-engine/src/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '^crates/vidcut-engine/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
+    | LC_ALL=C xargs awk '
+      FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; line = "" }
+      function clean(s) {
+        gsub(/\047([^\\\047]|\\([nrt0\047"\\]|x[0-9A-Fa-f][0-9A-Fa-f]|u\{[0-9A-Fa-f_]+\}))\047/, "", s)
+        gsub(/"([^"\\]|\\.)*"/, "", s)
+        return s
+      }
+      /^[ \t]*#\[cfg\(test\)\]/ {
+        line = $0
+        sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
+        pending = 1
+        if (line == "") next
+      }
+      pending {
+        line = (line != "") ? line : $0
+        if (line ~ /^[ \t]*#\[/) { line = ""; next }
+        s = clean(line); line = ""
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(use|mod)[ \t]+.*;[ \t]*$/) {
+          pending = 0
+          next
+        }
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) {
+          started = 1; in_test = 1; pending = 0; depth = o - c
+          if (depth <= 0) { in_test = 0; started = 0 }
+        } else if (s ~ /;[ \t]*$/) {
+          pending = 0
+        }
+        next
+      }
+      in_test {
+        s = clean($0)
+        o = gsub(/\{/, "{", s)
+        c = gsub(/\}/, "}", s)
+        if (o > 0) started = 1
+        depth += o - c
+        if (started && depth <= 0) { in_test = 0; started = 0 }
+        next
+      }
+      {
+        s = clean($0)
+        if (s ~ /(^|[^A-Za-z0-9_])project_diff::compare([^A-Za-z0-9_]|$)/) {
+          printf "%s:%d:%s\n", FILENAME, FNR, $0
+        }
+      }'
+)
+if [[ -n "$engine_diff_err" ]]; then
+  echo "vidcut-engine must not call project_diff::compare outside tests:" >&2
+  printf '%s\n' "$engine_diff_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "docs: names and links"
 scripts/check-docs.sh
 

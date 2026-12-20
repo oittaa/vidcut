@@ -286,7 +286,7 @@ An export does steps 1 and 2 the same. Then it writes the picture to a file.
 | 18 | The files of the app in one location | no | done |
 | 19 | Cached files, proxies and AI models in one location | no | done |
 | | **The engine** | | |
-| 20 | Each item of the app's state has an owner | no | open |
+| 20 | Each item of the app's state has an owner | no | done |
 | 21 | One method to run a command | no | open |
 | 22 | One method to run slow work | no | open |
 | 23 | Parts get their settings and do not read them | no | open |
@@ -733,10 +733,10 @@ Before this step, all the state of the app is one struct, `Live`, with 151 field
 | Settings | Preferences, shortcuts, theme, layouts and LUT folders |
 | Messages | Notices |
 
-- [ ] Each owner is a module with private fields.
-- [ ] An owner changes only its state. It gives back the result, and the engine sends that result to the other owners.
-- [ ] The engine makes the copy that the window shows from the data that each owner gives.
-- [ ] The project owner gives the list of the changes of an edit to playback and to the copy for the window. Playback and that copy do not compare projects.
+- [x] Each owner is a module with private fields.
+- [x] An owner changes only its state. It gives back the result, and the engine sends that result to the other owners.
+- [x] The engine makes the copy that the window shows from the data that each owner gives.
+- [x] The project owner gives the list of the changes of an edit to playback and to the copy for the window. Playback and that copy do not compare projects.
 
 Checks:
 

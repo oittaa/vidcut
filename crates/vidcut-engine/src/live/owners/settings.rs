@@ -13,7 +13,7 @@ use vidcut_settings::preferences::{
 };
 use vidcut_settings::shortcuts::Bindings;
 use vidcut_settings::themes::{ColorsFrom, Theme};
-use vidcut_storage::cache;
+use vidcut_storage::cache::Policy;
 use vidcut_storage::settings::watch::Watcher;
 use vidcut_system::threads::Work;
 
@@ -38,6 +38,7 @@ pub(in crate::live) struct PrefsReloaded {
     pub(in crate::live) prefs: Preferences,
     pub(in crate::live) gpu_decoding: GpuDecoding,
     pub(in crate::live) audio_device: Option<String>,
+    pub(in crate::live) cache_policy: Policy,
 }
 
 pub(in crate::live) struct SettingsSnapshot {
@@ -185,7 +186,7 @@ impl SettingsOwner {
     }
 
     pub(in crate::live) fn reload_preferences(&mut self, tx: &Sender<Msg>) -> PrefsReloaded {
-        cache::set_policy(crate::preferences::cache_policy());
+        let cache_policy = crate::preferences::cache_policy();
         let (prefs, own_layout) =
             crate::preferences::load_with_own_layout_check().unwrap_or_default();
         let gpu_decoding = crate::preferences::gpu_decoding();
@@ -334,6 +335,7 @@ impl SettingsOwner {
             prefs,
             gpu_decoding,
             audio_device,
+            cache_policy,
         }
     }
 

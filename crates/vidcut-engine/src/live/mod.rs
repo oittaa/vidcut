@@ -452,6 +452,7 @@ impl Live {
             }
             Msg::PreferencesChanged => {
                 let reloaded = self.settings.reload_preferences(&self.tx);
+                vidcut_storage::cache::set_policy(reloaded.cache_policy);
                 changed = self.playback.follow_decoding(reloaded.gpu_decoding);
                 changed |= self.playback.follow_audio(reloaded.audio_device);
                 changed |= self
