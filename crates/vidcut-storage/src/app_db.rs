@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -16,12 +18,51 @@ use vidcut_settings::window::{MixerOptions, PoolOptions, SavedFolders, WindowPla
 
 pub const FILE_NAME: &str = "app.db";
 const APP_ID: i32 = 0x5643_4150;
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 const RECENT_LIMIT: usize = 10;
+
+const WINDOW_STATE_SCHEMA: &str = "\
+PRAGMA user_version = 2;
+CREATE TABLE IF NOT EXISTS windows (
+    name TEXT PRIMARY KEY,
+    width REAL,
+    height REAL,
+    maximized INTEGER NOT NULL,
+    win_left INTEGER,
+    win_top INTEGER,
+    win_right INTEGER,
+    win_bottom INTEGER,
+    macos TEXT,
+    pos_x REAL,
+    pos_y REAL
+);
+CREATE TABLE IF NOT EXISTS folders (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    media TEXT,
+    projects TEXT,
+    exports TEXT
+);
+CREATE TABLE IF NOT EXISTS viewer_background (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    body BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pool_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    metadata INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mixer_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    vca INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS timeline_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    body BLOB NOT NULL
+);
+";
 
 const SCHEMA: &str = "\
 PRAGMA application_id = 1447248208;
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 CREATE TABLE registers (
     slot INTEGER PRIMARY KEY CHECK (slot BETWEEN 1 AND 5),
     body BLOB NOT NULL
@@ -60,41 +101,6 @@ CREATE TABLE recent_projects (
 CREATE TABLE known_projects (
     ord INTEGER PRIMARY KEY AUTOINCREMENT,
     path TEXT NOT NULL UNIQUE
-);
-CREATE TABLE windows (
-    name TEXT PRIMARY KEY,
-    width REAL,
-    height REAL,
-    maximized INTEGER NOT NULL,
-    win_left INTEGER,
-    win_top INTEGER,
-    win_right INTEGER,
-    win_bottom INTEGER,
-    macos TEXT,
-    pos_x REAL,
-    pos_y REAL
-);
-CREATE TABLE folders (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    media TEXT,
-    projects TEXT,
-    exports TEXT
-);
-CREATE TABLE viewer_background (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    body BLOB NOT NULL
-);
-CREATE TABLE pool_options (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    metadata INTEGER NOT NULL
-);
-CREATE TABLE mixer_options (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    vca INTEGER NOT NULL
-);
-CREATE TABLE timeline_options (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    body BLOB NOT NULL
 );
 INSERT INTO powergrades_meta (id, next_album, next_still, rev) VALUES (1, 2, 1, 0);
 INSERT INTO powergrade_albums (id, ord, name) VALUES (1, 0, 'PowerGrade 1');
@@ -175,7 +181,7 @@ fn verify_header(conn: &Connection, path: &Path) -> Result<i32> {
     let app_id: i32 = conn
         .query_row("PRAGMA application_id", [], |r| r.get(0))
         .map_err(|e| db_err(path, e))?;
-    if app_id != APP_ID || version != SCHEMA_VERSION {
+    if app_id != APP_ID || (version != 1 && version != SCHEMA_VERSION) {
         return Err(Error::invalid(format!(
             "{} is not a supported vidcut app database (app_id={app_id}, version={version})",
             path.display()
@@ -191,8 +197,16 @@ fn ensure_schema(conn: &mut Connection, path: &Path) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| db_err(path, e))?;
-    if verify_header(&tx, path)? == 0 {
-        tx.execute_batch(SCHEMA).map_err(|e| db_err(path, e))?;
+    match verify_header(&tx, path)? {
+        0 => {
+            tx.execute_batch(SCHEMA).map_err(|e| db_err(path, e))?;
+            tx.execute_batch(WINDOW_STATE_SCHEMA)
+                .map_err(|e| db_err(path, e))?;
+        }
+        1 => tx
+            .execute_batch(WINDOW_STATE_SCHEMA)
+            .map_err(|e| db_err(path, e))?,
+        _ => {}
     }
     tx.commit().map_err(|e| db_err(path, e))
 }
@@ -225,10 +239,12 @@ impl AppDb {
             return Ok(None);
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let conn = Connection::open_with_flags(&path, flags).map_err(|e| db_err(&path, e))?;
+        let mut conn = Connection::open_with_flags(&path, flags).map_err(|e| db_err(&path, e))?;
         configure_conn(&conn, &path).map_err(|e| db_err(&path, e))?;
-        if verify_header(&conn, &path)? == 0 {
-            return Ok(None);
+        match verify_header(&conn, &path)? {
+            0 => return Ok(None),
+            1 => ensure_schema(&mut conn, &path)?,
+            _ => {}
         }
         Ok(Some(Self { conn, path }))
     }
@@ -770,8 +786,29 @@ impl AppDb {
             .unchecked_transaction()
             .map_err(|e| db_err(&db.path, e))?;
         let mut removed = Vec::new();
-        let (pg, _) = Self::read_powergrades_tx(&tx, &db.path)?;
-        if pg != PowerGrades::default() {
+        let count = |sql: &str| -> Result<i64> {
+            tx.query_row(sql, [], |r| r.get::<_, i64>(0))
+                .map_err(|e| db_err(&db.path, e))
+        };
+        let pg_stills = count("SELECT COUNT(*) FROM powergrade_stills")?;
+        let pg_albums = count("SELECT COUNT(*) FROM powergrade_albums")?;
+        let default_album = pg_albums == 1
+            && tx
+                .query_row(
+                    "SELECT id = 1 AND ord = 0 AND name = 'PowerGrade 1' FROM powergrade_albums LIMIT 1",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|e| db_err(&db.path, e))?;
+        let meta = tx
+            .query_row(
+                "SELECT next_album, next_still FROM powergrades_meta WHERE id = 1",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(|e| db_err(&db.path, e))?;
+        if pg_stills > 0 || !default_album || meta != Some((2, 1)) {
             removed.push("powergrades".into());
         }
         let has = |table: &str| -> Result<bool> {
