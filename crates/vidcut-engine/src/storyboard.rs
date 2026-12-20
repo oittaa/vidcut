@@ -1,6 +1,5 @@
 use std::path::Path;
 use vidcut_project::model::SheetId;
-use vidcut_system::threads::Work;
 
 use vidcut_base::{Error, ErrorCode, Result};
 use vidcut_commands::{StoryboardCell, StoryboardRenderAnswer, TrackNames};
@@ -182,46 +181,24 @@ fn pictures(
     let decoding = crate::preferences::gpu_decoding();
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get().min(6));
     let chunk = cells.len().div_ceil(threads);
-    let cancel = vidcut_media::cancel::current();
-    std::thread::scope(|s| {
-        let handles = cells
-            .chunks(chunk)
-            .enumerate()
-            .map(|(i, part)| {
-                let cancel = cancel.clone();
-                let decoding = &decoding;
-                let name = format!("vidcut-story-{i}");
-                vidcut_system::threads::scoped(s, name, Work::current(), move || {
-                    let _guard = cancel.map(vidcut_media::cancel::Guard::set);
-                    let mut reader = match decoding.own_decoder() {
-                        Some(gpu) => FrameReader::decoding_on(gpu),
-                        None => FrameReader::default(),
-                    };
-                    part.iter()
-                        .map(|c| {
-                            let grade = finish.grade.map(|g| g.at(c.frame as f64));
-                            let finish = Finish {
-                                grade: grade.as_deref(),
-                                ..finish.clone()
-                            };
-                            reader
-                                .rgba(&c.piece, fps, sizes, finish)
-                                .map(|image| image.rgba)
-                                .map_err(from_av)
-                        })
-                        .collect::<Result<Vec<_>>>()
-                })
+    crate::live::job_spawn::storyboard_chunks(cells, chunk, |part| {
+        let mut reader = match decoding.own_decoder() {
+            Some(gpu) => FrameReader::decoding_on(gpu),
+            None => FrameReader::default(),
+        };
+        part.iter()
+            .map(|c| {
+                let grade = finish.grade.map(|g| g.at(c.frame as f64));
+                let finish = Finish {
+                    grade: grade.as_deref(),
+                    ..finish.clone()
+                };
+                reader
+                    .rgba(&c.piece, fps, sizes, finish)
+                    .map(|image| image.rgba)
+                    .map_err(from_av)
             })
-            .collect::<std::io::Result<Vec<_>>>()
-            .map_err(|e| Error::internal(format!("starting a storyboard thread: {e}")))?;
-        let mut all = Vec::with_capacity(cells.len());
-        for handle in handles {
-            let part = handle
-                .join()
-                .map_err(|_| Error::internal("a storyboard picture panicked"))??;
-            all.extend(part);
-        }
-        Ok(all)
+            .collect::<Result<Vec<_>>>()
     })
 }
 

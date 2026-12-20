@@ -68,6 +68,7 @@ impl PlaybackOwner {
         preview_error: Option<String>,
         tx: Sender<Msg>,
         prefs: &Preferences,
+        spawners: render_cache::RenderSpawners,
     ) -> Self {
         Self {
             player: Some(player),
@@ -84,7 +85,7 @@ impl PlaybackOwner {
             title_preview: None,
             heard: None,
             preview_error,
-            render: Some(render_cache::Background::new(tx, prefs)),
+            render: Some(render_cache::Background::new(tx, prefs, spawners)),
             drops: drops::Drops::default(),
         }
     }

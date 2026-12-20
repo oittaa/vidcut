@@ -16,13 +16,13 @@ use vidcut_project::model::{ClipId, PowerGrades, Settings, SheetId, TimelineSpac
 use vidcut_project::time::Rational;
 use vidcut_storage::Store;
 use vidcut_storage::live_file::{LiveFile, Saved, Saving, Written};
-use vidcut_system::threads::Work;
 
 use crate::env::AvEnv;
 use crate::live::Msg;
-use crate::live::handle::{Preview, start_previews};
+use crate::live::handle::Preview;
 
 type PgStamp = u64;
+type MakePreviews = fn(Sender<Msg>, Arc<dyn Fn() + Send + Sync>) -> Option<Sender<Preview>>;
 
 struct HeadlessProject {
     path: Option<PathBuf>,
@@ -113,6 +113,7 @@ pub(in crate::live) struct ProjectOwner {
     past: vidcut_edit::past::Past,
     coloring: Option<Arc<Project>>,
     uncolored: Option<Arc<Project>>,
+    spawn_colors: fn(Box<dyn FnOnce() + Send>) -> bool,
     powergrades: Arc<PowerGrades>,
     powergrades_dir: Arc<Path>,
     powergrades_stamp: Option<PgStamp>,
@@ -122,7 +123,10 @@ pub(in crate::live) struct ProjectOwner {
 }
 
 impl ProjectOwner {
-    pub(in crate::live) fn new(registers_dir: Option<Arc<Path>>) -> Self {
+    pub(in crate::live) fn new(
+        registers_dir: Option<Arc<Path>>,
+        spawn_colors: fn(Box<dyn FnOnce() + Send>) -> bool,
+    ) -> Self {
         let env = AvEnv::new();
         let (powergrades, powergrades_stamp) = match env.load_powergrades_with_rev() {
             Ok((pg, rev)) => (pg, Some(rev)),
@@ -140,6 +144,7 @@ impl ProjectOwner {
             past: Default::default(),
             coloring: None,
             uncolored: None,
+            spawn_colors,
             powergrades: Arc::new(powergrades),
             powergrades_dir: Arc::from(env.powergrades_dir()),
             powergrades_stamp,
@@ -163,6 +168,7 @@ impl ProjectOwner {
             past: Default::default(),
             coloring: None,
             uncolored: None,
+            spawn_colors: |_| false,
             powergrades: Arc::default(),
             powergrades_dir: Arc::from(Path::new("")),
             powergrades_stamp: None,
@@ -309,10 +315,8 @@ impl ProjectOwner {
             .unwrap_or_default()
     }
 
-    pub(in crate::live) fn compact(&self) {
-        if let Some(open) = &self.open {
-            open.compact();
-        }
+    pub(in crate::live) fn compact_store(&self) -> Option<Arc<Store>> {
+        self.open.as_ref().map(|o| Arc::clone(&o.store))
     }
 
     pub(in crate::live) fn untold_save(&self) -> Option<u64> {
@@ -601,8 +605,8 @@ impl ProjectOwner {
             let colors = vidcut_plan::render::timeline_colors(&of, &of.open_sheet());
             let _ = tx.send(Msg::Colors(of, colors));
         };
-        let spawned = vidcut_system::threads::spawn("vidcut-colors", Work::Job, job);
-        self.coloring = spawned.is_ok().then_some(p);
+        let spawned = (self.spawn_colors)(Box::new(job));
+        self.coloring = spawned.then_some(p);
     }
 
     pub(in crate::live) fn colored(
@@ -638,6 +642,7 @@ impl ProjectOwner {
         at: Option<PreviewAt>,
         tx: &Sender<Msg>,
         notify: &Arc<dyn Fn() + Send + Sync>,
+        make_previews: MakePreviews,
     ) -> bool {
         let (Some(open), Some(at)) = (&mut self.open, at) else {
             self.preview_wanted = None;
@@ -669,7 +674,7 @@ impl ProjectOwner {
             rev,
         };
         if self.previews.is_none() {
-            self.previews = start_previews(tx.clone(), notify.clone());
+            self.previews = make_previews(tx.clone(), notify.clone());
         }
         if let Some(previews) = &self.previews
             && previews.send(job).is_err()
@@ -1038,11 +1043,6 @@ impl OpenProject {
         let (written, saved) = self.file.saved();
         self.apply_written(written);
         saved
-    }
-
-    fn compact(&self) {
-        let store = Arc::clone(&self.store);
-        let _ = vidcut_system::threads::spawn("vidcut-history", Work::Job, move || store.compact());
     }
 
     fn close(&mut self) -> Vec<Saved> {

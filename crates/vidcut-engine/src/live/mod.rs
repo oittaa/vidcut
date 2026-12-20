@@ -22,6 +22,7 @@ use handle::{
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;
 use helpers::*;
+pub(crate) use owners::jobs::spawn as job_spawn;
 use owners::playback::player;
 pub(crate) use owners::playback::speakers;
 use owners::project;
@@ -970,8 +971,10 @@ impl Live {
                 self.notice(warning, true);
                 told = true;
             }
-            if Ok(true) == result {
-                self.project.compact();
+            if Ok(true) == result
+                && let Some(store) = self.project.compact_store()
+            {
+                owners::jobs::spawn::history_compact(store);
             }
         }
         told
@@ -1015,7 +1018,10 @@ impl Live {
         &mut self,
         task: impl FnOnce() -> Result<Response> + Send + 'static,
     ) -> Step {
-        let Some(reply_rx) = self.settings.start_layout_task(Box::new(task)) else {
+        let Some(reply_rx) = self
+            .settings
+            .start_layout_task(Box::new(task), owners::jobs::spawn::layout_worker)
+        else {
             return Step::Now(Err(Error::internal("layout worker stopped")));
         };
         Step::Task(
@@ -1116,13 +1122,12 @@ impl Live {
             Step::Make(make) => {
                 let tx = self.tx.clone();
                 let job = Job { rev: None, ..job };
-                let _ =
-                    vidcut_system::threads::spawn("vidcut-make", Work::Interactive, move || {
-                        let _ = tx.send(Msg::Made {
-                            job,
-                            result: make(),
-                        });
+                owners::jobs::spawn::make(move || {
+                    let _ = tx.send(Msg::Made {
+                        job,
+                        result: make(),
                     });
+                });
             }
             Step::Measure(measure, then, playhead) => {
                 let tx = self.tx.clone();
@@ -1132,7 +1137,7 @@ impl Live {
                     .as_ref()
                     .map(|r| r.cancel.clone())
                     .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-                let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Job, move || {
+                owners::jobs::spawn::measure_job(move || {
                     let _guard = vidcut_media::cancel::Guard::set(cancel);
                     let result = measure();
                     let _ = tx.send(Msg::Measured {

@@ -15,7 +15,6 @@ use vidcut_settings::shortcuts::Bindings;
 use vidcut_settings::themes::{ColorsFrom, Theme};
 use vidcut_storage::cache::Policy;
 use vidcut_storage::settings::watch::Watcher;
-use vidcut_system::threads::Work;
 
 use crate::live::Msg;
 use crate::preferences::GpuDecoding;
@@ -23,6 +22,7 @@ use crate::preferences::GpuDecoding;
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
 
 type LayoutTask = Box<dyn FnOnce() -> Result<Response> + Send>;
+type SpawnLayoutWorker = fn() -> Sender<Box<dyn FnOnce() + Send>>;
 
 pub(in crate::live) struct ThemeChange {
     pub(in crate::live) changed: bool,
@@ -473,16 +473,9 @@ impl SettingsOwner {
     pub(in crate::live) fn start_layout_task(
         &mut self,
         task: LayoutTask,
+        spawn: SpawnLayoutWorker,
     ) -> Option<Receiver<Result<Response>>> {
-        let worker = self.layout_work.get_or_insert_with(|| {
-            let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
-            let _ = vidcut_system::threads::spawn("vidcut-layout", Work::Interactive, move || {
-                while let Ok(job) = rx.recv() {
-                    job();
-                }
-            });
-            tx
-        });
+        let worker = self.layout_work.get_or_insert_with(spawn);
         let (reply_tx, reply_rx) = std::sync::mpsc::channel();
         if worker
             .send(Box::new(move || {

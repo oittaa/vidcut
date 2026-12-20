@@ -203,7 +203,7 @@ impl Plugins for Answers {
             disabled: prefs.disabled.clone(),
         };
         let (tx, rx) = mpsc::channel();
-        let _ = threads::spawn("vidcut-plugin-scan", Work::Interactive, move || {
+        crate::live::job_spawn::plugin_scan(move || {
             let _ = tx.send(refresh_catalog(&cfg, clear_failed));
             wake();
         });

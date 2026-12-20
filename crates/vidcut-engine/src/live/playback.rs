@@ -11,7 +11,6 @@ use vidcut_project::model::{Media, TimelineSpace};
 use vidcut_project::time::rescale;
 use vidcut_project::{Project, fingerprint};
 use vidcut_storage::cache;
-use vidcut_system::threads::Work;
 
 use super::helpers::*;
 use super::owners::playback::player::skipped_to;
@@ -423,7 +422,7 @@ impl Live {
         self.media_facts.set_masks_making(true);
         let tx = self.tx.clone();
         let project = p.clone();
-        let _ = vidcut_system::threads::spawn("vidcut-masks", Work::Job, move || {
+        owners::jobs::spawn::masks(move || {
             let env = AvEnv::new();
             let mut failed = Vec::new();
             let mut error = None;
@@ -457,7 +456,7 @@ impl Live {
         }
         self.media_facts.mark_duck_measuring(&missing);
         let tx = self.tx.clone();
-        let _ = vidcut_system::threads::spawn("vidcut-measure", Work::Job, move || {
+        owners::jobs::spawn::measure_job(move || {
             let mut failed = None;
             let mut failed_ids = Vec::new();
             let mut kept = Vec::new();

@@ -1,3 +1,5 @@
+pub(crate) mod spawn;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

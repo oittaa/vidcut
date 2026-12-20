@@ -1837,6 +1837,102 @@ if [[ -n "$engine_cmd_err" ]]; then
   exit 1
 fi
 
+step "only the jobs module starts threads in vidcut-engine"
+if [[ ! -f crates/vidcut-engine/src/live/owners/jobs/mod.rs ]]; then
+  echo "missing crates/vidcut-engine/src/live/owners/jobs/mod.rs" >&2
+  exit 1
+fi
+engine_thread_err=$(
+  grep -E '^crates/vidcut-engine/src/.*\.rs$' "$tmp_check/rs_files" \
+    | grep -v -E '^crates/vidcut-engine/src/(.*/)?tests(/|\.rs$)|_tests\.rs$' \
+    | grep -v '^crates/vidcut-engine/src/live/owners/jobs/' \
+    | LC_ALL=C xargs awk '
+      BEGIN {
+        n_allowed = split("vidcut-session vidcut-ipc vidcut-ipc-conn vidcut-cancel vidcut-viewer vidcut-viewer-close vidcut-two-up-close vidcut-tiles- vidcut-look vidcut-missing-media vidcut-plugin-ui", allowed, " ")
+        fname = ""
+        nlines = 0
+      }
+      function save_file(    i, ln, rest, t, o, c, k, win, ok, a, nm) {
+        pending = 0; in_test = 0; depth = 0; started = 0
+        for (i = 1; i <= nlines; i++) {
+          ln = raw[i]
+          if (ln ~ /^[ \t]*#\[cfg\(test\)\]/) {
+            rest = ln
+            sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", rest)
+            pending = 1
+            if (rest == "") continue
+            ln = rest
+          }
+          if (pending) {
+            if (ln ~ /^[ \t]*#\[/) continue
+            if (ln ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(use|mod)[ \t]+.*;[ \t]*$/) {
+              pending = 0
+              continue
+            }
+            o = gsub(/\{/, "{", ln)
+            c = gsub(/\}/, "}", ln)
+            if (o > 0) {
+              started = 1; in_test = 1; pending = 0; depth = o - c
+              if (depth <= 0) { in_test = 0; started = 0 }
+            } else if (ln ~ /;[ \t]*$/) {
+              pending = 0
+            }
+            continue
+          }
+          if (in_test) {
+            t = ln
+            o = gsub(/\{/, "{", t)
+            c = gsub(/\}/, "}", t)
+            if (o > 0) started = 1
+            depth += o - c
+            if (started && depth <= 0) { in_test = 0; started = 0 }
+            continue
+          }
+          if (ln ~ /(^|[^A-Za-z0-9_])use[ \t]+.*threads::.*(spawn|scoped|closing)([^A-Za-z0-9_]|$)/ ||
+              ln ~ /(^|[^A-Za-z0-9_])use[ \t]+.*std::thread::.*(spawn|Builder|scope)([^A-Za-z0-9_]|$)/) {
+            printf "%s:%d: imports thread spawn outside jobs module: %s\n", fname, i, ln
+            continue
+          }
+          if (ln ~ /(^|[^A-Za-z0-9_])threads::(spawn|scoped|closing)([^A-Za-z0-9_]|$)/ ||
+              ln ~ /(^|[^A-Za-z0-9_])(std::)?thread::(spawn|Builder|scope)([^A-Za-z0-9_]|$)/) {
+            win = ""
+            for (k = i; k <= i + 3 && k <= nlines; k++) win = win " " raw[k]
+            ok = 0
+            for (a = 1; a <= n_allowed; a++) {
+              nm = allowed[a]
+              if (nm == "vidcut-tiles-") {
+                if (index(win, "\"" nm) > 0) { ok = 1; break }
+              } else {
+                if (index(win, "\"" nm "\"") > 0) { ok = 1; break }
+              }
+            }
+            if (!ok) {
+              printf "%s:%d: starts thread outside jobs module: %s\n", fname, i, ln
+            }
+          }
+        }
+        delete raw
+        nlines = 0
+      }
+      FNR == 1 {
+        if (fname != "") save_file()
+        fname = FILENAME
+        nlines = 0
+      }
+      {
+        nlines++
+        raw[nlines] = $0
+      }
+      END {
+        if (fname != "") save_file()
+      }'
+)
+if [[ -n "$engine_thread_err" ]]; then
+  echo "thread started outside vidcut-engine jobs module:" >&2
+  printf '%s\n' "$engine_thread_err" | sed 's/^/  /' >&2
+  exit 1
+fi
+
 step "docs: names and links"
 scripts/check-docs.sh
 

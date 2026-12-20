@@ -5,7 +5,6 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use vidcut_project::model::{MediaId, SheetId};
-use vidcut_system::threads::Work;
 
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render_cache::{Cache, Index, Key, Look, Setup};
@@ -118,8 +117,26 @@ struct Wanted {
     edited: bool,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::live) struct RenderSpawners {
+    pub(in crate::live) plan: fn(Box<dyn FnOnce() + Send>) -> bool,
+    pub(in crate::live) index: fn(Box<dyn FnOnce() + Send>) -> bool,
+    pub(in crate::live) cache: fn(Box<dyn FnOnce() + Send>) -> bool,
+}
+
+impl RenderSpawners {
+    fn none() -> Self {
+        Self {
+            plan: |_| false,
+            index: |_| false,
+            cache: |_| false,
+        }
+    }
+}
+
 pub(super) struct Background {
     tx: Sender<Msg>,
+    spawners: RenderSpawners,
     kept: Kept,
     files: PlaybackFiles,
     project_dir: Option<PathBuf>,
@@ -182,9 +199,10 @@ fn find_slow(
 }
 
 impl Background {
-    pub(super) fn new(tx: Sender<Msg>, prefs: &Preferences) -> Self {
+    pub(super) fn new(tx: Sender<Msg>, prefs: &Preferences, spawners: RenderSpawners) -> Self {
         Self {
             tx,
+            spawners,
             kept: Kept {
                 cache: Arc::default(),
                 prefs: prefs.render_cache,
@@ -361,7 +379,7 @@ impl Background {
             });
             let _ = tx.send(Msg::RenderCache(Event::Planned(edits, whole)));
         };
-        self.planning = vidcut_system::threads::spawn("vidcut-render-plan", Work::Job, job).is_ok();
+        self.planning = (self.spawners.plan)(Box::new(job));
     }
 
     fn take(&mut self, whole: Option<Whole>) -> bool {
@@ -400,11 +418,11 @@ impl Background {
         self.index = Scan::Running;
         let tx = self.tx.clone();
         let dir = self.dir();
-        let _ = vidcut_system::threads::spawn("vidcut-render-index", Work::Job, move || {
+        let _ = (self.spawners.index)(Box::new(move || {
             crate::cache_store::ready();
             let index = Index::scan(&dir);
             let _ = tx.send(Msg::RenderCache(Event::Scanned(index)));
-        });
+        }));
     }
 
     pub(super) fn event(&mut self, e: Event) -> bool {
@@ -503,9 +521,7 @@ impl Background {
     fn start(&mut self, project: &Project, base: Arc<RenderPlan>, from: i64) {
         let work = self.work(project, base, from);
         let cancel = work.cancel.clone();
-        if vidcut_system::threads::spawn("vidcut-render-cache", Work::Job, move || work.run())
-            .is_ok()
-        {
+        if (self.spawners.cache)(Box::new(move || work.run())) {
             self.running = Some(cancel);
         }
     }
@@ -673,7 +689,7 @@ pub(crate) fn render_all(
 ) -> vidcut_base::Result<vidcut_commands::CacheStatusAnswer> {
     let prefs = crate::preferences::load().unwrap_or_default();
     let (tx, _rx) = std::sync::mpsc::channel();
-    let mut background = Background::new(tx, &prefs);
+    let mut background = Background::new(tx, &prefs, RenderSpawners::none());
     background.open(file);
     if !dry_run {
         crate::render_caches::remember(file);
@@ -890,7 +906,15 @@ mod tests {
     use vidcut_project::time::Rational;
     use vidcut_settings::preferences::Preferences;
 
-    use super::{Background, Event, Scan, Whole};
+    use super::{Background, Event, RenderSpawners, Scan, Whole};
+
+    fn test_spawners() -> RenderSpawners {
+        RenderSpawners {
+            plan: |_| false,
+            index: |_| false,
+            cache: |_| false,
+        }
+    }
 
     fn plan(frames: i64) -> RenderPlan {
         RenderPlan {
@@ -929,7 +953,7 @@ mod tests {
     #[test]
     fn a_new_plan_ignores_the_render_of_the_old_one() {
         let (tx, _rx) = mpsc::channel();
-        let mut bg = Background::new(tx, &Preferences::default());
+        let mut bg = Background::new(tx, &Preferences::default(), test_spawners());
         bg.index = Scan::Done;
         bg.take(whole(plan(1)));
         let job = Arc::new(AtomicBool::new(false));
@@ -948,7 +972,7 @@ mod tests {
     #[test]
     fn a_stopped_render_keeps_the_error() {
         let (tx, _rx) = mpsc::channel();
-        let mut bg = Background::new(tx, &Preferences::default());
+        let mut bg = Background::new(tx, &Preferences::default(), test_spawners());
         let job = Arc::new(AtomicBool::new(false));
         bg.running = Some(job.clone());
         assert!(bg.event(Event::Problem("the disk cache has no room".into())));
@@ -965,7 +989,7 @@ mod tests {
     #[test]
     fn a_failed_pass_is_not_finished() {
         let (tx, _rx) = mpsc::channel();
-        let mut bg = Background::new(tx, &Preferences::default());
+        let mut bg = Background::new(tx, &Preferences::default(), test_spawners());
         let job = Arc::new(AtomicBool::new(false));
         bg.running = Some(job.clone());
         bg.event(Event::Ended {
@@ -981,7 +1005,7 @@ mod tests {
     #[test]
     fn a_finished_pass_clears_the_error() {
         let (tx, _rx) = mpsc::channel();
-        let mut bg = Background::new(tx, &Preferences::default());
+        let mut bg = Background::new(tx, &Preferences::default(), test_spawners());
         let job = Arc::new(AtomicBool::new(false));
         bg.running = Some(job.clone());
         bg.error = Some("three writes failed".into());
@@ -1000,7 +1024,7 @@ mod tests {
         let mut prefs = Preferences::default();
         prefs.playback_files.render_cache = root.path().to_path_buf();
         let (tx, _rx) = mpsc::channel();
-        let mut bg = Background::new(tx, &prefs);
+        let mut bg = Background::new(tx, &prefs, test_spawners());
         bg.open(std::path::Path::new("/projects/p.vidcut"));
         let file = root.path().join("0123456789abcdef0123456789abcdef.mkv");
         std::fs::write(&file, b"frame").unwrap();
@@ -1011,7 +1035,7 @@ mod tests {
     #[test]
     fn stop_cancels_running_render_cache_job() {
         let (tx, _rx) = mpsc::channel();
-        let mut bg = Background::new(tx, &Preferences::default());
+        let mut bg = Background::new(tx, &Preferences::default(), test_spawners());
         let job = Arc::new(AtomicBool::new(false));
         bg.running = Some(job.clone());
         bg.stop();
