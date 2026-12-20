@@ -27,7 +27,6 @@ use vidcut_project::model::{
     TextPlus, Timed, TimelineId, TimelineSpace, Title, TrackClip, TrackId, Upscaler,
 };
 use vidcut_project::place::{Level, OnFrame};
-use vidcut_project::playback::OutputDevice;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo, PluginParamInfo};
 use vidcut_project::scopes::Mark;
 use vidcut_project::speech::SpeechService;
@@ -37,7 +36,7 @@ use vidcut_project::transcript::{Asked, Speech};
 use vidcut_settings::dynamics::DynamicsUserPreset;
 use vidcut_settings::key_sets::KeySet;
 use vidcut_settings::looks::{Look, LookKind};
-use vidcut_settings::preferences::{AudioPluginPrefs, Preferences, Scope, Scopes, Thumbnails};
+use vidcut_settings::preferences::{Preferences, Scope, Scopes, Thumbnails};
 use vidcut_settings::themes::Listed;
 use vidcut_settings::window::{MixerOptions, PoolOptions, SavedFolders, WindowPlacement};
 
@@ -337,8 +336,6 @@ pub trait System {
     fn pixel_depth(&self, format: &str) -> u8;
     fn pixel_chroma(&self, format: &str) -> Option<String>;
     fn decoder_label(&self, name: &str) -> Option<&'static str>;
-    fn audio_outputs(&self, wake: Wake)
-    -> Receiver<std::result::Result<Vec<OutputDevice>, String>>;
     fn themes(&self) -> Vec<Listed>;
     fn preferences_path(&self) -> PathBuf;
     fn disk_free(&self, path: &Path) -> Option<u64>;
@@ -350,12 +347,6 @@ pub trait System {
 
 pub trait Plugins {
     fn plugin_catalog(&self) -> PluginCatalog;
-    fn scan_plugins(
-        &self,
-        prefs: &AudioPluginPrefs,
-        clear_failed: bool,
-        wake: Wake,
-    ) -> Receiver<PluginCatalog>;
     fn open_plugin(
         &self,
         info: PluginInfo,

@@ -1,10 +1,10 @@
 pub(crate) mod spawn;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use vidcut_base::{Error, Result};
@@ -92,10 +92,9 @@ pub(in crate::live) enum JobWork {
         envelope: Box<Envelope>,
         work: Work,
     },
-    RenderQueueHeadless {
-        plan: Box<crate::queue::Plan>,
+    RenderQueueItem {
+        picked: Box<crate::queue::Picked>,
         project_path: PathBuf,
-        rev: u64,
     },
     GalleryExport {
         project: Box<Project>,
@@ -174,6 +173,12 @@ pub(crate) enum JobOutcome {
         result: Result<CreatedProject>,
     },
     Task(Result<Response>),
+    RenderQueueItem {
+        job: RenderJobId,
+        status: vidcut_project::model::RenderStatus,
+        rendered_clips: Vec<ClipId>,
+        error: Option<Error>,
+    },
     GuiState(Box<Result<GuiState>>),
     Layout {
         result: Result<Response>,
@@ -268,6 +273,15 @@ pub(in crate::live) enum WaitingJob {
         job: Box<Job>,
         rev: u64,
     },
+    RenderQueueHeadless {
+        job: Box<Job>,
+        project_path: PathBuf,
+        rev: u64,
+        remaining: VecDeque<crate::queue::Picked>,
+        skipped: Vec<RenderJobId>,
+        rendered: Vec<vidcut_commands::RenderedJob>,
+        failed: Option<Error>,
+    },
 }
 
 impl WaitingJob {
@@ -279,7 +293,8 @@ impl WaitingJob {
             | Self::CreateFromOtio { job, .. }
             | Self::Task { job, .. }
             | Self::GuiChange { job, .. }
-            | Self::Layout { job, .. } => Some(*job),
+            | Self::Layout { job, .. }
+            | Self::RenderQueueHeadless { job, .. } => Some(*job),
             Self::Need(inflight) | Self::EditNeed(inflight) => inflight.job,
         }
     }
@@ -334,7 +349,7 @@ pub(in crate::live) struct RewindTarget {
 #[derive(Clone)]
 pub(in crate::live) struct ExportControl {
     render: Arc<RenderControl>,
-    latest_project: Arc<Mutex<Option<Project>>>,
+    rewind_tx: Sender<Project>,
     project_path: PathBuf,
     timeline: Option<TimelineId>,
 }
@@ -344,21 +359,21 @@ impl ExportControl {
         cancel: Arc<AtomicBool>,
         project_path: PathBuf,
         timeline: Option<TimelineId>,
-    ) -> Self {
-        Self {
-            render: RenderControl::new(cancel),
-            latest_project: Arc::new(Mutex::new(None)),
-            project_path,
-            timeline,
-        }
+    ) -> (Self, Receiver<Project>) {
+        let (rewind_tx, rewind_rx) = channel();
+        (
+            Self {
+                render: RenderControl::new(cancel),
+                rewind_tx,
+                project_path,
+                timeline,
+            },
+            rewind_rx,
+        )
     }
 
     pub(in crate::live) fn render(&self) -> Arc<RenderControl> {
         self.render.clone()
-    }
-
-    pub(in crate::live) fn latest_project(&self) -> Arc<Mutex<Option<Project>>> {
-        self.latest_project.clone()
     }
 }
 
@@ -517,13 +532,17 @@ impl JobsOwner {
         } else {
             self.next_hidden_id()
         };
-        let export_ctrl = matches!(spec.kind, JobKind::Export).then(|| {
-            ExportControl::new(
-                spec.cancel.clone(),
-                spec.project_path.clone().unwrap_or_default(),
-                spec.timeline,
-            )
-        });
+        let (export_ctrl, rewind_rx) = match spec.kind {
+            JobKind::Export => {
+                let (ctrl, rx) = ExportControl::new(
+                    spec.cancel.clone(),
+                    spec.project_path.clone().unwrap_or_default(),
+                    spec.timeline,
+                );
+                (Some(ctrl), Some(rx))
+            }
+            _ => (None, None),
+        };
         let title = if rules.listed {
             let request = spec.request.expect("listed job requires request");
             let mut info = match spec.kind {
@@ -588,7 +607,8 @@ impl JobsOwner {
             spec.kind,
             spec.work,
             spec.cancel,
-            export_ctrl,
+            export_ctrl.as_ref().map(ExportControl::render),
+            rewind_rx,
             spec.progress_tx,
             gate,
             tx.clone(),
@@ -692,7 +712,17 @@ impl JobsOwner {
         if let Some(next) = self.media_turns.ended(id)
             && let Some(q) = self.queued_work.remove(&next)
         {
-            spawn::start_work(next, q.kind, q.work, q.cancel, None, None, None, tx.clone());
+            spawn::start_work(
+                next,
+                q.kind,
+                q.work,
+                q.cancel,
+                None,
+                None,
+                None,
+                None,
+                tx.clone(),
+            );
         }
     }
 
@@ -962,9 +992,7 @@ impl JobsOwner {
         }
         let span_a = j.range.map_or(0, |(a, _)| a);
         let target_j = (resolved - span_a).clamp(0, j.total.saturating_sub(1));
-        *exp.latest_project
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(snapshot);
+        let _ = exp.rewind_tx.send(snapshot);
         exp.render.request_rewind(target_j);
         j.resume();
         Ok(j.report())

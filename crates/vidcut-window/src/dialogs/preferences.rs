@@ -54,9 +54,7 @@ pub(super) struct PreferencesUi {
     video_memory: String,
     shuttle_step: String,
     audio_outputs: Option<Result<Vec<vidcut_project::playback::OutputDevice>, String>>,
-    listing: Option<
-        std::sync::mpsc::Receiver<Result<Vec<vidcut_project::playback::OutputDevice>, String>>,
-    >,
+    listing: Option<Ask>,
     importing: Option<Picked>,
     choosing_folder: Option<(Folder, Picked)>,
     adding_lut_folder: Option<Picked>,
@@ -569,8 +567,11 @@ impl Workspace {
             ctx,
             Request::Project(ProjectCommand::PreferencesGet {}),
         ));
-        self.dialogs.preferences.listing =
-            Some(bridge::ask().audio_outputs(crate::workspace::wake(ctx)));
+        self.dialogs.preferences.listing = Some(Ask::send_request(
+            &self.live,
+            ctx,
+            Request::Project(ProjectCommand::Doctor {}),
+        ));
     }
 
     pub(crate) fn reread_preferences(&mut self, ctx: &egui::Context) {
@@ -869,9 +870,21 @@ impl Workspace {
                 });
             }
         }
+        let live = self.live.clone();
         let sound_ui = &mut self.sound;
-        if let Some(listed) = ui_state.listing.as_ref().and_then(|r| r.try_recv().ok()) {
-            ui_state.audio_outputs = Some(listed);
+        if let Some(res) = ui_state.listing.as_ref().and_then(Ask::take) {
+            ui_state.audio_outputs = Some(match res {
+                Ok(r) => match r.result {
+                    vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::Doctor(d)) => {
+                        match d.audio_outputs {
+                            vidcut_commands::DevicesValue::Devices(list) => Ok(list),
+                            vidcut_commands::DevicesValue::Error(e) => Err(e),
+                        }
+                    }
+                    _ => Err("unexpected answer for doctor".to_string()),
+                },
+                Err(e) => Err(e.message),
+            });
             ui_state.listing = None;
         }
         let dialogs = self.desk.pickers.clone();
@@ -947,7 +960,13 @@ impl Workspace {
                                     Page::Memory => memory(ui, &state, busy, ui_state, &mut patch),
                                     Page::Sound => sound(ui, &state, busy, ui_state, &mut patch),
                                     Page::AudioPlugins => audio_plugins(
-                                        ui, &state, busy, ui_state, sound_ui, &dialogs, &mut patch,
+                                        ui,
+                                        &state,
+                                        busy,
+                                        ui_state,
+                                        (sound_ui, &live),
+                                        &dialogs,
+                                        &mut patch,
                                     ),
                                     Page::Cache => cache(ui, &state, busy, ui_state, &mut patch),
                                     Page::Services => {
@@ -2000,7 +2019,7 @@ fn audio_plugins(
     state: &Value,
     busy: bool,
     ui_state: &mut PreferencesUi,
-    sound: &mut crate::sound::SoundUi,
+    (sound, live): (&mut crate::sound::SoundUi, &bridge::Bridge),
     dialogs: &std::sync::Arc<dyn crate::export::Dialogs>,
     patch: &mut Option<PreferencesPatch>,
 ) {
@@ -2112,7 +2131,7 @@ fn audio_plugins(
                 .add_enabled(!scanning, egui::Button::new("Rescan"))
                 .clicked()
             {
-                sound.scan_plugins(ui.ctx(), false);
+                sound.scan_plugins(live, ui.ctx(), false);
             }
             let has_failed = sound.plugin_catalog().is_some_and(|c| !c.failed.is_empty());
             if has_failed
@@ -2120,7 +2139,7 @@ fn audio_plugins(
                     .add_enabled(!scanning, egui::Button::new("Retry Failed"))
                     .clicked()
             {
-                sound.scan_plugins(ui.ctx(), true);
+                sound.scan_plugins(live, ui.ctx(), true);
             }
             if scanning {
                 ui.spinner();

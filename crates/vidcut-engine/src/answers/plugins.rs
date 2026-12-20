@@ -6,10 +6,9 @@ use vidcut_system::threads;
 use vidcut_system::threads::Work;
 
 use super::Answers;
-use vidcut_play::plugins::{EditorPoll, HostedPlugin, ScanConfig, refresh_catalog};
+use vidcut_play::plugins::{EditorPoll, HostedPlugin};
 use vidcut_project::model::AudioPlugin;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo, PluginParamInfo};
-use vidcut_settings::preferences::AudioPluginPrefs;
 
 const UI_BLOCK: usize = 512;
 
@@ -187,27 +186,6 @@ impl Plugins for Answers {
                 PluginCatalog::default()
             }
         }
-    }
-
-    fn scan_plugins(
-        &self,
-        prefs: &AudioPluginPrefs,
-        clear_failed: bool,
-        wake: Wake,
-    ) -> Receiver<PluginCatalog> {
-        let cfg = ScanConfig {
-            vst3: prefs.vst3,
-            au: prefs.au,
-            clap: prefs.clap,
-            paths: prefs.folders.clone(),
-            disabled: prefs.disabled.clone(),
-        };
-        let (tx, rx) = mpsc::channel();
-        crate::live::job_spawn::plugin_scan(move || {
-            let _ = tx.send(refresh_catalog(&cfg, clear_failed));
-            wake();
-        });
-        rx
     }
 
     fn open_plugin(

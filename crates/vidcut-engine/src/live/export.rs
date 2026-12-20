@@ -515,6 +515,99 @@ impl Live {
                 });
                 self.answered(job, result);
             }
+            JobOutcome::RenderQueueItem {
+                job: render_id,
+                status,
+                rendered_clips,
+                error,
+            } => {
+                self.jobs.finish_unlisted(id, &self.tx);
+                let Some(WaitingJob::RenderQueueHeadless {
+                    job,
+                    project_path,
+                    mut rev,
+                    mut remaining,
+                    skipped,
+                    mut rendered,
+                    mut failed,
+                }) = self.jobs.take_waiting(id)
+                else {
+                    return true;
+                };
+                for p in pieces {
+                    job.pieces.push(p.part, p.took);
+                }
+                let env = AvEnv::for_project(&project_path);
+                let ended = Envelope::new(areas::export::render_ended_request(
+                    render_id,
+                    status.clone(),
+                    rendered_clips,
+                ));
+                match job.pieces.record("storage", || {
+                    crate::session::save_render_ended(&project_path, ended, &env)
+                }) {
+                    Ok(next) => rev = next,
+                    Err(e) if failed.is_none() => {
+                        failed = Some(Error::new(e.code, format!("{render_id}: {}", e.message)));
+                    }
+                    Err(_) => {}
+                }
+                rendered.push(vidcut_commands::RenderedJob {
+                    job: render_id,
+                    status,
+                });
+                if let Some(e) = error
+                    && failed.is_none()
+                {
+                    failed = Some(Error::new(e.code, format!("{render_id}: {}", e.message)));
+                }
+                if !job.cancel_flag().load(std::sync::atomic::Ordering::Relaxed)
+                    && let Some(next) = remaining.pop_front()
+                {
+                    let cancel = job.cancel_flag();
+                    let progress = job.progress_tx();
+                    let work = JobWork::RenderQueueItem {
+                        picked: Box::new(next),
+                        project_path: project_path.clone(),
+                    };
+                    let waiting = WaitingJob::RenderQueueHeadless {
+                        job,
+                        project_path,
+                        rev,
+                        remaining,
+                        skipped,
+                        rendered,
+                        failed,
+                    };
+                    self.jobs.start_unlisted(
+                        JobKind::Command,
+                        cancel,
+                        progress,
+                        work,
+                        waiting,
+                        &self.tx,
+                    );
+                    return false;
+                }
+                let result = match failed {
+                    Some(e) => Err(e),
+                    None => Ok(Response {
+                        rev,
+                        result: vidcut_commands::Answer::Export(
+                            vidcut_commands::ExportAnswer::RenderStart(
+                                vidcut_commands::RenderStartAnswer::Rendered {
+                                    rendered,
+                                    skipped,
+                                    notes: Vec::new(),
+                                },
+                            ),
+                        ),
+                        ..Response::default()
+                    }),
+                };
+                self.answered(*job, result);
+                return true;
+            }
             JobOutcome::GuiState(result) => {
                 self.jobs.finish_unlisted(id, &self.tx);
                 let Some(WaitingJob::GuiChange { job, rev, reply }) = self.jobs.take_waiting(id)

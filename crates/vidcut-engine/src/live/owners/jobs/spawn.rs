@@ -7,20 +7,14 @@ use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
 use vidcut_bridge::{JobId, JobKind, PreviewAt, ProgressReport, ReplyEvent};
 use vidcut_commands::{Answer, GuiScreenshotAnswer, Response, WindowAnswer};
+use vidcut_media::control::RenderControl;
+use vidcut_project::Project;
 use vidcut_system::threads::Work;
 
-use super::{CreatedProject, ExportControl, JobOutcome, JobWork};
+use super::{CreatedProject, JobOutcome, JobWork};
 use crate::env::{AvEnv, Handed};
 use crate::live::helpers::{cancelled, job_notes, need_part};
 use crate::live::{FailedJob, JobUpdate, LocalPieces, Msg, WipeRequest};
-
-pub(crate) fn plugin_scan(f: impl FnOnce() + Send + 'static) {
-    let _ = vidcut_system::threads::spawn("vidcut-plugin-scan", Work::Interactive, f);
-}
-
-pub(crate) fn audio_devices(f: impl FnOnce() + Send + 'static) {
-    let _ = vidcut_system::threads::spawn("vidcut-audio-devices", Work::Interactive, f);
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start_work(
@@ -28,7 +22,8 @@ pub(super) fn start_work(
     kind: JobKind,
     work: JobWork,
     cancel: Arc<AtomicBool>,
-    export_ctrl: Option<ExportControl>,
+    render_ctrl: Option<Arc<RenderControl>>,
+    rewind_rx: Option<Receiver<Project>>,
     progress_tx: Option<Sender<ReplyEvent>>,
     gate: Option<Receiver<()>>,
     tx: Sender<Msg>,
@@ -47,7 +42,7 @@ pub(super) fn start_work(
         | JobWork::WriteScreenshot { .. }
         | JobWork::AwaitGui(_) => ("vidcut-task".to_string(), Work::Interactive),
         JobWork::ProjectTask { work, .. } => ("vidcut-task".to_string(), *work),
-        JobWork::RenderQueueHeadless { .. }
+        JobWork::RenderQueueItem { .. }
         | JobWork::GalleryExport { .. }
         | JobWork::CacheRender { .. } => ("vidcut-task".to_string(), Work::Job),
         JobWork::Layout { .. } => ("vidcut-layout".to_string(), Work::Interactive),
@@ -86,7 +81,8 @@ pub(super) fn start_work(
                 id,
                 work,
                 cancel,
-                export_ctrl,
+                render_ctrl,
+                rewind_rx,
                 progress_tx,
                 gate,
                 &tx,
@@ -125,7 +121,8 @@ fn run_work(
     id: JobId,
     work: JobWork,
     cancel: Arc<AtomicBool>,
-    export_ctrl: Option<ExportControl>,
+    render_ctrl: Option<Arc<RenderControl>>,
+    rewind_rx: Option<Receiver<Project>>,
     progress_tx: Option<Sender<ReplyEvent>>,
     gate: Option<Receiver<()>>,
     tx: &Sender<Msg>,
@@ -180,8 +177,8 @@ fn run_work(
                     &params,
                     &mut crate::session::Hooks {
                         cancel: &cancel,
-                        control: export_ctrl.as_ref().map(ExportControl::render),
-                        latest_project: export_ctrl.as_ref().map(ExportControl::latest_project),
+                        control: render_ctrl,
+                        rewind_project: rewind_rx.as_ref(),
                         progress: &mut report,
                     },
                     &mut rendered_clips,
@@ -357,7 +354,7 @@ fn run_work(
             let mut hooks = crate::session::Hooks {
                 cancel: &cancel,
                 control: None,
-                latest_project: None,
+                rewind_project: None,
                 progress: &mut report,
             };
             let result = crate::live::areas::run_project_task(
@@ -374,18 +371,24 @@ fn run_work(
             });
             JobOutcome::Task(result)
         }
-        JobWork::RenderQueueHeadless {
-            plan,
+        JobWork::RenderQueueItem {
+            picked,
             project_path,
-            rev,
-        } => JobOutcome::Task(crate::live::areas::export::run_render_queue_headless(
-            &plan,
-            &project_path,
-            rev,
-            &cancel,
-            progress_tx.as_ref(),
-            pieces,
-        )),
+        } => {
+            let (status, rendered_clips, error) = crate::live::areas::export::run_render_queue_item(
+                &picked,
+                &project_path,
+                &cancel,
+                progress_tx.as_ref(),
+                pieces,
+            );
+            JobOutcome::RenderQueueItem {
+                job: picked.job,
+                status,
+                rendered_clips,
+                error,
+            }
+        }
         JobWork::GalleryExport {
             project,
             path,

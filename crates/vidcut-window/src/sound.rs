@@ -118,8 +118,13 @@ impl SoundUi {
         self.plugins.scanning.is_some()
     }
 
-    pub(crate) fn scan_plugins(&mut self, ctx: &egui::Context, clear_failed: bool) {
-        self.plugins.start_scan(ctx, clear_failed);
+    pub(crate) fn scan_plugins(
+        &mut self,
+        live: &crate::bridge::Bridge,
+        ctx: &egui::Context,
+        clear_failed: bool,
+    ) {
+        self.plugins.start_scan(live, ctx, clear_failed);
     }
 
     pub(crate) fn reread_plugins(&mut self) {

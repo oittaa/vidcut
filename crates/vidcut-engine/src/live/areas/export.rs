@@ -5,8 +5,7 @@ use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
     Answer, Envelope, ExportAnswer, ExportCommand, ExportNote, ExportPlanAnswer, ExportStartAnswer,
-    ExportTimelinePlan, RenderAddAnswer, RenderStartAnswer, RenderUpdateAnswer, RenderedJob,
-    Request, Response,
+    ExportTimelinePlan, RenderAddAnswer, RenderStartAnswer, RenderUpdateAnswer, Request, Response,
 };
 use vidcut_project::model::{ClipId, RenderJobId, RenderStatus};
 
@@ -405,12 +404,42 @@ fn start_queue(live: &mut Live, envelope: Envelope, job: Job) {
     let project_path = path.to_path_buf();
     if live.headless {
         let rev = p.rev;
-        let work = JobWork::RenderQueueHeadless {
-            plan: Box::new(plan),
+        let mut remaining = std::collections::VecDeque::from(plan.render);
+        if job.cancel_flag().load(std::sync::atomic::Ordering::Relaxed) || remaining.is_empty() {
+            live.answered(
+                Job { rev: None, ..job },
+                Ok(Response {
+                    rev,
+                    result: Answer::Export(ExportAnswer::RenderStart(
+                        RenderStartAnswer::Rendered {
+                            rendered: Vec::new(),
+                            skipped: plan.skipped,
+                            notes: Vec::new(),
+                        },
+                    )),
+                    ..Response::default()
+                }),
+            );
+            return;
+        }
+        let first = remaining.pop_front().expect("checked non-empty");
+        let cancel = job.cancel_flag();
+        let progress = job.progress_tx();
+        let work = JobWork::RenderQueueItem {
+            picked: Box::new(first),
+            project_path: project_path.clone(),
+        };
+        let waiting = WaitingJob::RenderQueueHeadless {
+            job: Box::new(Job { rev: None, ..job }),
             project_path,
             rev,
+            remaining,
+            skipped: plan.skipped,
+            rendered: Vec::new(),
+            failed: None,
         };
-        live.start_command_job(Job { rev: None, ..job }, JobKind::Command, work);
+        live.jobs
+            .start_unlisted(JobKind::Command, cancel, progress, work, waiting, &live.tx);
         return;
     }
     let mut started = Vec::new();
@@ -526,15 +555,13 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
     }
 }
 
-pub(in crate::live) fn run_render_queue_headless(
-    plan: &crate::queue::Plan,
+pub(in crate::live) fn run_render_queue_item(
+    picked: &crate::queue::Picked,
     project_path: &Path,
-    mut rev: u64,
     cancel_flag: &Arc<AtomicBool>,
     progress: Option<&std::sync::mpsc::Sender<ReplyEvent>>,
     pieces: &mut LocalPieces,
-) -> Result<Response> {
-    let env = AvEnv::for_project(project_path);
+) -> (RenderStatus, Vec<ClipId>, Option<Error>) {
     let mut last = Instant::now() - Duration::from_secs(1);
     let mut report =
         |i: usize, n: usize, out: &Path, p: vidcut_project::export::notes::Progress| {
@@ -562,65 +589,24 @@ pub(in crate::live) fn run_render_queue_headless(
     let mut hooks = Hooks {
         cancel: cancel_flag,
         control: None,
-        latest_project: None,
+        rewind_project: None,
         progress: &mut report,
     };
-    let mut rendered = Vec::new();
-    let mut failed = None;
-    for picked in &plan.render {
-        if hooks.cancel.load(std::sync::atomic::Ordering::Relaxed) {
-            break;
-        }
-        let clock = Instant::now();
-        let mut rendered_clips = Vec::new();
-        let result = pieces.record("export", || {
-            crate::session::export_media(
-                &picked.project,
-                &picked.project.open_sheet(),
-                project_path,
-                &picked.params,
-                &mut hooks,
-                &mut rendered_clips,
-                &mut |_| Ok(()),
-            )
-        });
-        let status = crate::queue::status(&result, clock.elapsed().as_secs_f64());
-        let ended = Envelope::new(render_ended_request(
-            picked.job,
-            status.clone(),
-            rendered_clips,
-        ));
-        match pieces.record("storage", || {
-            crate::session::save_render_ended(project_path, ended, &env)
-        }) {
-            Ok(next) => rev = next,
-            Err(e) if failed.is_none() => {
-                failed = Some(Error::new(e.code, format!("{}: {}", picked.job, e.message)));
-            }
-            Err(_) => {}
-        }
-        rendered.push(RenderedJob {
-            job: picked.job,
-            status,
-        });
-        if let Err(e) = result
-            && failed.is_none()
-        {
-            failed = Some(Error::new(e.code, format!("{}: {}", picked.job, e.message)));
-        }
-    }
-    match failed {
-        Some(e) => Err(e),
-        None => Ok(Response {
-            rev,
-            result: Answer::Export(ExportAnswer::RenderStart(RenderStartAnswer::Rendered {
-                rendered,
-                skipped: plan.skipped.clone(),
-                notes: Vec::new(),
-            })),
-            ..Response::default()
-        }),
-    }
+    let clock = Instant::now();
+    let mut rendered_clips = Vec::new();
+    let result = pieces.record("export", || {
+        crate::session::export_media(
+            &picked.project,
+            &picked.project.open_sheet(),
+            project_path,
+            &picked.params,
+            &mut hooks,
+            &mut rendered_clips,
+            &mut |_| Ok(()),
+        )
+    });
+    let status = crate::queue::status(&result, clock.elapsed().as_secs_f64());
+    (status, rendered_clips, result.err())
 }
 
 pub(super) fn run_project_task(
