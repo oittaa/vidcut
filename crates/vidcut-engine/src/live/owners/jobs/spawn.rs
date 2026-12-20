@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use vidcut_base::{Error, Result};
-use vidcut_bridge::{JobId, PreviewAt, ProgressReport, ReplyEvent};
+use vidcut_bridge::{JobId, JobKind, PreviewAt, ProgressReport, ReplyEvent};
 use vidcut_commands::{Answer, GuiScreenshotAnswer, Response, WindowAnswer};
 use vidcut_system::threads::Work;
 
@@ -30,8 +30,10 @@ pub(crate) fn wipe(
     vidcut_system::threads::spawn("vidcut-wipe", Work::Job, f)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn start_work(
     id: JobId,
+    kind: JobKind,
     work: JobWork,
     cancel: Arc<AtomicBool>,
     export_ctrl: Option<ExportControl>,
@@ -58,24 +60,47 @@ pub(super) fn start_work(
         | JobWork::CacheRender { .. } => ("vidcut-task".to_string(), Work::Job),
         JobWork::Layout { .. } => ("vidcut-layout".to_string(), Work::Interactive),
     };
-    let _ = vidcut_system::threads::spawn(name, priority, move || {
-        let mut pieces = LocalPieces::default();
-        let outcome = run_work(
-            id,
-            work,
-            cancel,
-            export_ctrl,
-            progress_tx,
-            gate,
-            &tx,
-            &mut pieces,
-        );
-        let _ = tx.send(Msg::JobFinished {
+    let tx_err = tx.clone();
+    if let Err(e) = vidcut_system::threads::spawn(name, priority, move || {
+        let tx_panic = tx.clone();
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let mut pieces = LocalPieces::default();
+            let outcome = run_work(
+                id,
+                work,
+                cancel,
+                export_ctrl,
+                progress_tx,
+                gate,
+                &tx,
+                &mut pieces,
+            );
+            (outcome, pieces.into_vec())
+        }));
+        let (outcome, pieces) = ran.unwrap_or_else(|_| {
+            (
+                JobOutcome::Failed {
+                    kind,
+                    error: Error::internal("the job crashed (a vidcut bug)"),
+                },
+                Vec::new(),
+            )
+        });
+        let _ = tx_panic.send(Msg::JobFinished {
             id,
             outcome: Box::new(outcome),
-            pieces: pieces.into_vec(),
+            pieces,
         });
-    });
+    }) {
+        let _ = tx_err.send(Msg::JobFinished {
+            id,
+            outcome: Box::new(JobOutcome::Failed {
+                kind,
+                error: Error::internal(format!("starting a job thread: {e}")),
+            }),
+            pieces: Vec::new(),
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -394,8 +419,13 @@ fn run_work(
         }
         JobWork::AwaitGui(rx) => JobOutcome::GuiState(Box::new(crate::live::viewer::await_gui(rx))),
         JobWork::Layout { renderer, op } => {
-            if let Some(gate) = gate {
-                let _ = gate.recv();
+            if let Some(gate) = gate
+                && gate.recv().is_err()
+            {
+                return JobOutcome::Layout {
+                    result: Err(Error::no_instance("the vidcut GUI closed")),
+                    update: None,
+                };
             }
             let (result, update) = crate::live::areas::window::run_layout(&*renderer, op, pieces);
             JobOutcome::Layout { result, update }

@@ -584,6 +584,23 @@ impl Live {
                 });
                 self.answered(job, result);
             }
+            JobOutcome::Failed { error, .. } => {
+                if self.jobs.is_listed(id) {
+                    let err = error.clone();
+                    self.job_ended(id, &Err(err.clone()), Vec::new());
+                    if let Some(job) = self.jobs.take_waiting_job(id) {
+                        self.finish(job, Err(err.clone()));
+                    }
+                    if let Some((_, _, job)) = self.jobs.take_after_tracks(Some(id)) {
+                        self.finish(job, Err(err));
+                    }
+                } else {
+                    self.jobs.finish_unlisted(id);
+                    if let Some(job) = self.jobs.take_waiting_job(id) {
+                        self.finish(job, Err(error));
+                    }
+                }
+            }
         }
     }
 

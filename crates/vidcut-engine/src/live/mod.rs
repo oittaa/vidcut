@@ -234,6 +234,19 @@ impl Live {
                         result,
                         rendered_clips,
                     } => self.job_done(id, result, rendered_clips, pieces),
+                    owners::jobs::JobOutcome::Failed { error, .. } => {
+                        if self.jobs.is_listed(id) {
+                            self.job_ended(id, &Err(error), Vec::new());
+                        } else {
+                            self.jobs.finish_unlisted(id);
+                        }
+                        if let Some(job) = self.jobs.take_waiting_job(id) {
+                            reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                        }
+                        if let Some((_, _, job)) = self.jobs.take_after_tracks(Some(id)) {
+                            reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                        }
+                    }
                     _ => {
                         self.jobs.finish_unlisted(id);
                         if let Some(job) = self.jobs.take_waiting_job(id) {
