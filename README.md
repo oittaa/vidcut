@@ -97,7 +97,7 @@ Read [AGENTS.md](AGENTS.md) first.
 - The speech models are GGUF files that handy-computer converted:
   - Qwen3-ASR 1.7B, Whisper large-v3 and MOSS-Transcribe-Diarize: Apache-2.0.
   - Parakeet Ultra ([moondream/parakeet-ultra](https://huggingface.co/moondream/parakeet-ultra)): CC BY 4.0.
-  - Sortformer ([nvidia/diar_streaming_sortformer_4spk-v2.1](https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2.1)): NVIDIA Open Model License.
+  - Nemotron 3 Diarization ([nvidia/Nemotron-3-Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)): OpenMDW License 1.1.
 - The models that find things in a picture:
   - YuNet ([opencv/opencv_zoo](https://huggingface.co/opencv/opencv_zoo/tree/main/models/face_detection_yunet)): MIT.
   - RetinaFace ResNet-34 ([yakhyo/retinaface-pytorch](https://github.com/yakhyo/retinaface-pytorch)): MIT.

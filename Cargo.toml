@@ -303,8 +303,8 @@ cpal = "0.18"
 # downloads on first use, on Vulkan (Windows, Linux) or Metal (macOS). Its
 # plain-data types come in transcribe-cpp-types, pure Rust with no build
 # script.
-transcribe-cpp = { version = "=0.5.2", default-features = false }
-transcribe-cpp-sys = { path = "crates/transcribe-cpp-sys", version = "=0.5.2" }
+transcribe-cpp = { version = "=0.6.0", default-features = false }
+transcribe-cpp-sys = { path = "crates/transcribe-cpp-sys", version = "=0.6.0" }
 # Unpacking that library's .tar.gz on first use, with zlib-rs as zip does.
 # MIT or Apache-2.0.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
@@ -313,7 +313,7 @@ flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 exr = "1.74.2"
 tar = { version = "0.4", default-features = false }
 # Project files (.vidcut): SQLite WAL database with integrated undo history. MIT.
-rusqlite = { version = "0.43", features = ["bundled", "fallible_uint"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 
 [patch.crates-io]
 transcribe-cpp-sys = { path = "crates/transcribe-cpp-sys" }

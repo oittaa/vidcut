@@ -664,7 +664,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "models.check",
-        "vidcut models check parakeet-ultra\n  vidcut models check sortformer --download",
+        "vidcut models check parakeet-ultra\n  vidcut models check nemotron --download",
     ),
     (
         "media.marks.set",
