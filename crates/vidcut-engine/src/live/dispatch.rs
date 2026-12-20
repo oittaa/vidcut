@@ -137,8 +137,12 @@ impl Live {
         )
     }
 
+    pub(in crate::live) fn no_project(&self) -> Error {
+        self.project.no_project_error()
+    }
+
     pub(super) fn edit(&mut self, envelope: Envelope, origin: Origin) -> Result<Response> {
-        let playhead = self.playback.position(TIMELINE);
+        let playhead = (!self.headless).then(|| self.playback.position(TIMELINE));
         self.edit_at(envelope, origin, playhead, Handed::new())
     }
 
@@ -181,13 +185,21 @@ impl Live {
         if envelope.request.applies_directly() {
             return Step::Now(self.edit(envelope, origin));
         }
-        let playhead = self.playback.position(TIMELINE);
-        let envelope = match self.bind_envelope(envelope, playhead) {
-            Ok(e) => e,
-            Err(e) => return Step::Now(Err(e)),
+        if self.headless
+            && let Err(e) = self.project.load_headless(&envelope)
+        {
+            return Step::Now(Err(e));
+        }
+        let playhead = (!self.headless).then(|| self.playback.position(TIMELINE));
+        let envelope = match playhead {
+            Some(at) => match self.bind_envelope(envelope, at) {
+                Ok(e) => e,
+                Err(e) => return Step::Now(Err(e)),
+            },
+            None => envelope,
         };
         let Some(tag) = self.open_tag() else {
-            return Step::Now(Err(no_project()));
+            return Step::Now(Err(self.no_project()));
         };
         let inflight = InFlight {
             job: None,
@@ -195,7 +207,7 @@ impl Live {
             envelope,
             now_ms: vidcut_system::time::now_ms(),
             project: Some(tag),
-            playhead: Some(playhead),
+            playhead,
             known: vidcut_edit::editor::KnownValues::default(),
             fetched_steps: std::collections::HashSet::new(),
             encode_id: None,
@@ -212,22 +224,25 @@ impl Live {
         &mut self,
         envelope: Envelope,
         origin: Origin,
-        playhead: i64,
+        playhead: Option<i64>,
         handed: Handed,
     ) -> Result<Response> {
-        let envelope = self.bind_envelope(envelope, playhead)?;
-        let Some(path) = self.project.open_path() else {
-            return Err(no_project());
+        let envelope = match playhead {
+            Some(at) => self.bind_envelope(envelope, at)?,
+            None => envelope,
         };
-        let env = AvEnv::for_project(&path)
-            .heard_only()
+        let Some(path) = self.project.open_path() else {
+            return Err(self.no_project());
+        };
+        let mut env = AvEnv::for_project(&path)
             .with_tracks(handed)
             .following(origin != (Origin::Gui { drag: true }));
+        if !self.headless {
+            env = env.heard_only();
+        }
         let request = envelope.request.clone();
         let settings = env.settings_for(&request);
-        let (result, diff) = self
-            .project
-            .apply(envelope, &settings, &env, Some(playhead));
+        let (result, diff) = self.project.apply(envelope, &settings, &env, playhead);
         self.after_edit(&request, origin, &result, diff);
         result
     }
@@ -332,6 +347,9 @@ impl Live {
         result: &Result<Response>,
         diff: Option<Box<vidcut_commands::project_diff::ProjectDiff>>,
     ) {
+        if self.headless {
+            return;
+        }
         let changed = diff.is_some();
         areas::after_edit_before_diff(self, request, result, changed);
         if let Some(diff) = diff {

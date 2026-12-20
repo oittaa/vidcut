@@ -474,7 +474,9 @@ impl Live {
                             let rev = self.project.rev();
                             self.finish(Job { rev, ..job }, res);
                         }
-                        self.refresh_transcribed(encode_id.is_some());
+                        if !self.headless {
+                            self.refresh_transcribed(encode_id.is_some());
+                        }
                         if let Some((_, _, job)) = after {
                             self.finish(job, Err(err_clone));
                         }
@@ -495,7 +497,9 @@ impl Live {
                                     let rev = self.project.rev();
                                     self.finish(Job { rev, ..*job }, *res);
                                 }
-                                self.refresh_transcribed(encode_id.is_some());
+                                if !self.headless {
+                                    self.refresh_transcribed(encode_id.is_some());
+                                }
                                 if let Some((_, then, mut job)) = after {
                                     match tracked {
                                         Ok(note) => {

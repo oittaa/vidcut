@@ -43,7 +43,7 @@ pub fn run(
                     path.display()
                 )));
             }
-            if envelope.request.is_projectless() || envelope.request.is_live() {
+            if crate::live::areas::runs_headless_now(&envelope.request) {
                 return crate::live::run_headless(project, envelope, cancel, &mut |r| {
                     progress(&progress_json(r))
                 });

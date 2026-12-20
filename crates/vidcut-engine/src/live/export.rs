@@ -177,7 +177,7 @@ impl Live {
         title: String,
         kind: &'static str,
     ) -> String {
-        if vidcut_commands::HEARS_KINDS.contains(&kind) {
+        if !self.headless && vidcut_commands::HEARS_KINDS.contains(&kind) {
             self.jobs.begin_hearing();
             self.follow_budget();
         }
@@ -196,7 +196,9 @@ impl Live {
             title.clone(),
         );
         self.jobs.add_simple(info, cancel.clone());
-        self.dirty = true;
+        if !self.headless {
+            self.dirty = true;
+        }
         let gate = self.take_turn(&id, false, &title, progress.as_ref());
         let tx = self.tx.clone();
         let project = self.open_tag();
@@ -307,7 +309,7 @@ impl Live {
             &sheet_id,
             inflight.playhead,
         );
-        if vidcut_commands::HEARS_KINDS.contains(&kind) {
+        if !self.headless && vidcut_commands::HEARS_KINDS.contains(&kind) {
             self.jobs.begin_hearing();
             self.follow_budget();
         }
@@ -326,7 +328,9 @@ impl Live {
             title.clone(),
         );
         self.jobs.add_simple(info, cancel.clone());
-        self.dirty = true;
+        if !self.headless {
+            self.dirty = true;
+        }
         let gate = self.take_turn(&id, false, &title, progress.as_ref());
         inflight.job = Some(job);
         let tx = self.tx.clone();
@@ -489,9 +493,11 @@ impl Live {
         if let Some(next) = ended.next_turn {
             self.start_turn(&next);
         }
-        self.dirty = true;
-        if ended.hearing_ended {
-            self.follow_budget();
+        if !self.headless {
+            self.dirty = true;
+            if ended.hearing_ended {
+                self.follow_budget();
+            }
         }
         let Some(summary) = ended.summary else {
             return;
@@ -503,6 +509,9 @@ impl Live {
             "{}",
             summary.title
         );
+        if self.headless {
+            return;
+        }
         if summary.kind == "proxy" {
             self.media_facts.look_again();
         }
@@ -581,7 +590,9 @@ impl Live {
         self.answered(
             job,
             result.map(|mut r| {
-                if !self.headless {
+                if self.headless {
+                    r.rev = r.rev.max(rev);
+                } else {
                     r.rev = rev;
                 }
                 r

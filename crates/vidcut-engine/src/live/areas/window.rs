@@ -82,6 +82,13 @@ fn set_layout_prefs(locked: Option<bool>, active: Option<String>) -> Result<()> 
     crate::preferences::set_layout(locked, active)
 }
 
+pub(super) fn is_frame_render(cmd: &WindowCommand) -> bool {
+    matches!(
+        cmd,
+        WindowCommand::FrameRender(_) | WindowCommand::FrameScope(_)
+    )
+}
+
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     let sheet_id = &live.sheet();
     match envelope.request {

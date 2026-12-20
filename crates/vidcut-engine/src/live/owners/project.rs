@@ -24,6 +24,12 @@ use crate::live::handle::{Preview, start_previews};
 
 type PgStamp = u64;
 
+struct HeadlessProject {
+    path: Option<PathBuf>,
+    loaded: Option<(PathBuf, Editor)>,
+    last_rev: Option<u64>,
+}
+
 struct OpenProject {
     store: Arc<Store>,
     editor: Editor,
@@ -100,7 +106,7 @@ pub(in crate::live) struct ProjectOwner {
     powergrades_dir: Arc<Path>,
     powergrades_stamp: Option<PgStamp>,
     registers: Arc<RegistersSnapshot>,
-    headless_path: Option<PathBuf>,
+    headless: Option<HeadlessProject>,
     registers_dir: Option<Arc<Path>>,
 }
 
@@ -130,7 +136,7 @@ impl ProjectOwner {
                 project: proj_regs,
                 global: glob_regs,
             }),
-            headless_path: None,
+            headless: None,
             registers_dir,
         }
     }
@@ -153,14 +159,43 @@ impl ProjectOwner {
                 project: Vec::new(),
                 global: Vec::new(),
             }),
-            headless_path: path,
+            headless: Some(HeadlessProject {
+                path,
+                loaded: None,
+                last_rev: None,
+            }),
             registers_dir: None,
         }
     }
 
-    #[allow(dead_code)]
-    pub(in crate::live) fn headless_path(&self) -> Option<&Path> {
-        self.headless_path.as_deref()
+    pub(in crate::live) fn no_project_error(&self) -> vidcut_base::Error {
+        if self.headless.is_some() {
+            vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
+        } else {
+            vidcut_base::Error::invalid("no project is open")
+        }
+    }
+
+    pub(in crate::live) fn load_headless(&mut self, envelope: &Envelope) -> Result<u64> {
+        let Some(h) = self.headless.as_mut() else {
+            return Ok(self.open.as_ref().map_or(0, |o| o.project().rev));
+        };
+        if let Some((_, editor)) = &h.loaded {
+            return Ok(editor.project().rev);
+        }
+        let path = h.path.as_deref().ok_or_else(|| {
+            vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
+        })?;
+        let store = Store::open(path)?;
+        let editor = crate::project_file::load_project_editor(&store)?;
+        let rev = editor.project().rev;
+        envelope.check_rev(rev)?;
+        let canonical = store.path().to_path_buf();
+        drop(store);
+        h.loaded = Some((canonical, editor));
+        h.last_rev = Some(rev);
+        self.open_epoch = self.open_epoch.wrapping_add(1);
+        Ok(rev)
     }
 
     pub(in crate::live) fn prepare_open(
@@ -189,7 +224,12 @@ impl ProjectOwner {
     }
 
     pub(in crate::live) fn project(&self) -> Option<&Project> {
-        self.open.as_ref().map(OpenProject::project)
+        self.open.as_ref().map(OpenProject::project).or_else(|| {
+            self.headless
+                .as_ref()
+                .and_then(|h| h.loaded.as_ref())
+                .map(|(_, e)| e.project())
+        })
     }
 
     pub(in crate::live) fn snap(&self) -> Option<&ProjectSnap> {
@@ -197,11 +237,18 @@ impl ProjectOwner {
     }
 
     pub(in crate::live) fn open_path(&self) -> Option<PathBuf> {
-        self.open.as_ref().map(|p| p.store.path().to_path_buf())
+        self.open_path_ref().map(Path::to_path_buf)
     }
 
     pub(in crate::live) fn open_path_ref(&self) -> Option<&Path> {
-        self.open.as_ref().map(|p| p.store.path())
+        self.open.as_ref().map(|p| p.store.path()).or_else(|| {
+            self.headless.as_ref().and_then(|h| {
+                h.loaded
+                    .as_ref()
+                    .map(|(p, _)| p.as_path())
+                    .or(h.path.as_deref())
+            })
+        })
     }
 
     pub(in crate::live) fn open_tag(&self) -> Option<(PathBuf, u64)> {
@@ -209,13 +256,18 @@ impl ProjectOwner {
     }
 
     pub(in crate::live) fn open_sheet(&self) -> SheetId {
-        self.open
-            .as_ref()
-            .map_or(SheetId::Draft, |o| o.project().open_sheet())
+        self.project().map_or(SheetId::Draft, Project::open_sheet)
     }
 
     pub(in crate::live) fn rev(&self) -> Option<u64> {
-        self.open.as_ref().map(|p| p.project().rev)
+        self.open.as_ref().map(|p| p.project().rev).or_else(|| {
+            self.headless.as_ref().and_then(|h| {
+                h.loaded
+                    .as_ref()
+                    .map(|(_, e)| e.project().rev)
+                    .or(h.last_rev)
+            })
+        })
     }
 
     pub(in crate::live) fn saved(&mut self) -> Vec<Saved> {
@@ -242,6 +294,32 @@ impl ProjectOwner {
         env: &AvEnv,
         playhead: Option<i64>,
     ) -> (Result<Response>, Option<Box<ProjectDiff>>) {
+        if let Some(h) = &mut self.headless {
+            let Some(path) = h.path.as_deref() else {
+                return (
+                    Err(vidcut_base::Error::usage(
+                        "no project: pass -p FILE or set VIDCUT_PROJECT",
+                    )),
+                    None,
+                );
+            };
+            let result = (|| {
+                let store = Store::open(path)?;
+                let rev = store.rev()?;
+                h.last_rev = Some(rev);
+                envelope.check_rev(rev)?;
+                let res = crate::project_file::transact(&store, |editor| {
+                    crate::env::apply_sync(editor, envelope, settings, env, None)
+                });
+                drop(store);
+                res.map(|mut r| {
+                    r.rev = r.rev.max(rev);
+                    h.last_rev = Some(r.rev);
+                    r
+                })
+            })();
+            return (result, None);
+        }
         let Some(open) = self.open.as_mut() else {
             return (Err(vidcut_base::Error::invalid("no project is open")), None);
         };
@@ -256,6 +334,14 @@ impl ProjectOwner {
         known: &vidcut_edit::editor::KnownValues,
         playhead: Option<i64>,
     ) -> Result<vidcut_edit::editor::EditOutcome> {
+        if let Some(h) = &mut self.headless {
+            let Some((_, editor)) = h.loaded.as_mut() else {
+                return Err(vidcut_base::Error::usage(
+                    "no project: pass -p FILE or set VIDCUT_PROJECT",
+                ));
+            };
+            return editor.calculate(envelope, now_ms, settings, known, playhead);
+        }
         let Some(open) = self.open.as_mut() else {
             return Err(vidcut_base::Error::invalid("no project is open"));
         };
@@ -507,9 +593,36 @@ impl ProjectOwner {
     }
 
     pub(in crate::live) fn registers_list(
-        &self,
+        &mut self,
         scope: Option<RegisterScope>,
+        envelope: &Envelope,
     ) -> Result<vidcut_commands::RegistersListAnswer> {
+        if let Some(h) = &mut self.headless {
+            let store = match scope {
+                Some(RegisterScope::Global) => None,
+                Some(RegisterScope::Project) => {
+                    let path = h.path.as_deref().ok_or_else(|| {
+                        vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
+                    })?;
+                    let store = Store::open(path)?;
+                    let rev = store.rev()?;
+                    h.last_rev = Some(rev);
+                    envelope.check_rev(rev)?;
+                    Some(store)
+                }
+                None => match h.path.as_deref() {
+                    Some(path) => {
+                        let store = Store::open(path)?;
+                        let rev = store.rev()?;
+                        h.last_rev = Some(rev);
+                        envelope.check_rev(rev)?;
+                        Some(store)
+                    }
+                    None => None,
+                },
+            };
+            return crate::registers::list(store.as_ref(), scope, None);
+        }
         let store = self.open.as_ref().map(OpenProject::store_between_saves);
         crate::registers::list(store, scope, self.registers_dir.as_deref())
     }
@@ -518,11 +631,34 @@ impl ProjectOwner {
         &mut self,
         slot: u8,
         scope: RegisterScope,
-        dry_run: bool,
+        envelope: &Envelope,
     ) -> Result<(vidcut_commands::RegistersClearAnswer, bool)> {
+        if let Some(h) = &mut self.headless {
+            let store = match scope {
+                RegisterScope::Project => {
+                    let path = h.path.as_deref().ok_or_else(|| {
+                        vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
+                    })?;
+                    let store = Store::open(path)?;
+                    let rev = store.rev()?;
+                    h.last_rev = Some(rev);
+                    envelope.check_rev(rev)?;
+                    Some(store)
+                }
+                RegisterScope::Global => None,
+            };
+            let (reply, _) =
+                crate::registers::clear(store.as_ref(), None, slot, scope, envelope.dry_run)?;
+            return Ok((reply, false));
+        }
         let store = self.open.as_ref().map(OpenProject::store_between_saves);
-        let (reply, updated) =
-            crate::registers::clear(store, self.registers_dir.as_deref(), slot, scope, dry_run)?;
+        let (reply, updated) = crate::registers::clear(
+            store,
+            self.registers_dir.as_deref(),
+            slot,
+            scope,
+            envelope.dry_run,
+        )?;
         let changed = if let Some(list) = updated {
             let regs = Arc::make_mut(&mut self.registers);
             match scope {
@@ -539,7 +675,31 @@ impl ProjectOwner {
     pub(in crate::live) fn registers_save(
         &mut self,
         args: RegisterSaveArgs,
+        _envelope: &Envelope,
     ) -> Result<(vidcut_commands::RegistersSaveAnswer, bool)> {
+        if let Some(h) = &self.headless {
+            let Some((canonical, editor)) = &h.loaded else {
+                return Err(vidcut_base::Error::usage(
+                    "no project: pass -p FILE or set VIDCUT_PROJECT",
+                ));
+            };
+            let store = Store::open(canonical)?;
+            let (reply, _) = crate::registers::save(
+                Some(&store),
+                editor.project(),
+                &args.sheet_id,
+                None,
+                args.slot,
+                args.scope,
+                args.clip_id,
+                args.name,
+                args.attributes,
+                args.keyframes,
+                args.ripple,
+                args.dry_run,
+            )?;
+            return Ok((reply, false));
+        }
         let Some(open) = &self.open else {
             return Err(vidcut_base::Error::invalid("no project is open"));
         };

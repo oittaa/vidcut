@@ -38,6 +38,10 @@ pub(crate) fn proxy_generate_request(ids: Vec<MediaId>) -> Request {
     })
 }
 
+pub(super) fn is_storyboard_render(cmd: &MediaCommand) -> bool {
+    matches!(cmd, MediaCommand::StoryboardRender(_))
+}
+
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match envelope.request {
         r if r.is_projectless() => {
