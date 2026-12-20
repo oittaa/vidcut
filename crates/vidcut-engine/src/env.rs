@@ -1979,6 +1979,42 @@ pub(crate) enum NeedValue {
 }
 
 impl NeedValue {
+    pub(crate) fn error_message(&self) -> Option<&str> {
+        fn err_msg<T>(r: &Result<T>) -> Option<&str> {
+            r.as_ref().err().map(|e| e.message.as_str())
+        }
+        match self {
+            Self::Transcript { .. } | Self::FileTranscripts { .. } | Self::HeardSpeech { .. } => {
+                None
+            }
+            Self::VoiceSignatures { signatures, .. } => err_msg(signatures),
+            Self::SaveKnownVoice { res, .. } => err_msg(res),
+            Self::VoiceSpanSignature { res, .. } => err_msg(res),
+            Self::Loudness { res, .. } => err_msg(res),
+            Self::DuckingGraph { res, .. } => err_msg(res),
+            Self::MeasureDucking { res, .. } => err_msg(res),
+            Self::SilentParts { res, .. } => err_msg(res),
+            Self::QuietEdges { res, .. } => err_msg(res),
+            Self::SoundMatch { res, .. } => err_msg(res),
+            Self::SmartSwitchEnvelope { res, .. } => err_msg(res),
+            Self::PictureStats { res, .. } => err_msg(res),
+            Self::AutoBalance { res, .. } => err_msg(res),
+            Self::PickedColors { res, .. } => err_msg(res),
+            Self::VoiceIsolation { res, .. } => err_msg(res),
+            Self::AiUpscaler { res, .. } => err_msg(res),
+            Self::Interpolator { res, .. } => err_msg(res),
+            Self::Subjects { res, .. } => err_msg(res),
+            Self::Salience { res, .. } => err_msg(res),
+            Self::Tracked { res, .. } => err_msg(res),
+            Self::Shake { res, .. } => err_msg(res),
+            Self::LensDistortion { res, .. } => err_msg(res),
+            Self::WindowFlow { res, .. } => err_msg(res),
+            Self::SubjectMasks { res, .. } => err_msg(res),
+            Self::SubjectTracks { res, .. } => err_msg(res),
+            Self::GeneratedProxy { res, .. } => err_msg(res),
+        }
+    }
+
     pub(crate) fn insert_into(self, known: &mut vidcut_edit::editor::KnownValues) {
         match self {
             Self::Transcript {

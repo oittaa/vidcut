@@ -419,13 +419,16 @@ fn run_work(
             track_names,
         } => {
             let result = image.and_then(|image| {
-                vidcut_play::export::still::write_rgba_png(
-                    &out,
-                    image.width,
-                    image.height,
-                    &image.rgba,
-                )
-                .map_err(|e| Error::usage(format!("{}: {e}", out.display())))?;
+                pieces
+                    .record("export", || {
+                        vidcut_play::export::still::write_rgba_png(
+                            &out,
+                            image.width,
+                            image.height,
+                            &image.rgba,
+                        )
+                    })
+                    .map_err(|e| Error::usage(format!("{}: {e}", out.display())))?;
                 Ok(Response {
                     rev,
                     result: Answer::Window(WindowAnswer::GuiScreenshot(Box::new(
@@ -442,7 +445,9 @@ fn run_work(
             });
             JobOutcome::Task(result)
         }
-        JobWork::AwaitGui(rx) => JobOutcome::GuiState(Box::new(crate::live::viewer::await_gui(rx))),
+        JobWork::AwaitGui(rx) => JobOutcome::GuiState(Box::new(
+            pieces.record("window", || crate::live::viewer::await_gui(rx)),
+        )),
         JobWork::Layout { renderer, op } => {
             if let Some(gate) = gate
                 && gate.recv().is_err()

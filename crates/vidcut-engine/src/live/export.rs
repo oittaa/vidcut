@@ -120,6 +120,7 @@ impl Live {
         let cancel = job.cancel_flag();
         let progress = job.progress_tx();
         let origin = job.origin.name();
+        let command = Some(inflight.envelope.request.method());
         let request = job.request.clone();
         inflight.job = Some(job);
         inflight.fetched_steps.insert(need.key());
@@ -128,6 +129,8 @@ impl Live {
                 kind,
                 title: Some(title),
                 origin,
+                command,
+                owner: None,
                 request: Some(request),
                 render: None,
                 timeline: None,
@@ -175,6 +178,7 @@ impl Live {
         outcome: JobOutcome,
         pieces: Vec<vidcut_log::Piece>,
     ) -> bool {
+        self.jobs.log_ended(id, &outcome, &pieces);
         match outcome {
             JobOutcome::Export {
                 result,
@@ -936,13 +940,6 @@ impl Live {
         let Some(summary) = ended.summary else {
             return;
         };
-        vidcut_log::info!(
-            job = summary.kind.as_str(),
-            error = result.as_ref().err().map(|e| e.message.as_str()),
-            nanos = summary.took.as_nanos(),
-            "{}",
-            summary.title
-        );
         if self.headless {
             return;
         }

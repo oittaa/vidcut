@@ -213,6 +213,7 @@ impl Live {
             {
                 self.jobs.start_background(
                     JobKind::Thumbnails,
+                    "media_facts",
                     owners::jobs::JobWork::Thumbnails {
                         media: Box::new(m.clone()),
                         lut,
@@ -228,6 +229,7 @@ impl Live {
                 let key = format!("peaks-{channels}ch");
                 self.jobs.start_background(
                     JobKind::Waveforms,
+                    "media_facts",
                     owners::jobs::JobWork::Waveforms {
                         media: m.id,
                         path: m.path.clone(),
@@ -416,6 +418,7 @@ impl Live {
         self.media_facts.set_masks_making(true);
         self.jobs.start_background(
             JobKind::Masks,
+            "media_facts",
             owners::jobs::JobWork::Masks {
                 project: Box::new(p.clone()),
                 clicks,
@@ -440,6 +443,7 @@ impl Live {
         self.media_facts.mark_duck_measuring(&missing);
         self.jobs.start_background(
             JobKind::Ducking,
+            "media_facts",
             owners::jobs::JobWork::Ducking {
                 measured: missing,
                 wanted,
