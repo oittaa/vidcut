@@ -23,8 +23,7 @@ use handle::{
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;
 use helpers::*;
-use owners::playback::{drops, player};
-use owners::playback::player::Player;
+use owners::playback::player;
 pub(crate) use owners::playback::speakers;
 use project::OpenProject;
 pub use types::*;
@@ -44,8 +43,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
 use vidcut_project::Project;
-use vidcut_project::lookup::ClipSpans;
-use vidcut_project::model::{ClipId, Title};
 
 const HEARS: [&str; 5] = ["subtitles", "words", "transcript", "word_times", "retime"];
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
@@ -59,33 +56,21 @@ struct Live {
     jobs: owners::jobs::JobsOwner,
     media_facts: owners::media_facts::MediaFactsOwner,
     workspace: owners::workspace::WorkspaceOwner,
+    playback: owners::playback::PlaybackOwner,
     published_ready: (bool, bool),
     notify: Arc<dyn Fn() + Send + Sync>,
     renderer: Arc<dyn Renderer>,
     instance: Option<Instance>,
     project: Option<OpenProject>,
     project_snap: Option<ProjectSnap>,
-    player: Player,
-    skipping: Option<Vec<ClipSpans>>,
-    free_title: Option<FreeTitle>,
-    free_pictures: Vec<(ClipId, vidcut_project::model::Picture)>,
-    title_preview: Option<(ClipId, Title)>,
     powergrades: Arc<vidcut_project::model::PowerGrades>,
     powergrades_dir: Arc<Path>,
     powergrades_stamp: Option<PgStamp>,
-    audio_scrubbing: bool,
-    playback_post_roll: bool,
-    looping: bool,
-    fast_review: bool,
-    review_speed: Option<f64>,
-    playing: bool,
     waits: Vec<Wait>,
     next_capture: u64,
-    timeline_due: bool,
     seq: u64,
     dirty: bool,
     answers: Vec<Answering>,
-    preview_error: Option<String>,
     history_preview: Option<Arc<HistoryPreview>>,
     preview_wanted: Option<(PreviewAt, u64)>,
     previews: Option<Sender<Preview>>,
@@ -93,11 +78,8 @@ struct Live {
     coloring: Option<Arc<Project>>,
     uncolored: Option<Arc<Project>>,
     open_epoch: u64,
-    heard: Option<Arc<timeline::Heard>>,
     registers: Arc<RegistersSnapshot>,
     registers_dir: Option<Arc<Path>>,
-    render: owners::playback::render_cache::Background,
-    drops: drops::Drops,
 }
 
 type PgStamp = u64;
@@ -149,7 +131,7 @@ impl Live {
     }
 
     pub(super) fn shutdown(&mut self) {
-        self.render.stop();
+        self.playback.render_stop();
         self.settings.stop_layout_work();
         self.jobs.cancel_all();
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -207,32 +189,34 @@ impl Live {
     fn preview(&mut self, preview: vidcut_bridge::Preview) -> bool {
         use vidcut_bridge::Preview;
         if let Preview::Subtitles(view) = preview {
-            self.player.set_subtitles(view);
+            self.playback.set_subtitles(view);
             return false;
         }
-        self.render.touch();
+        self.playback.render_touch();
         match preview {
             Preview::Audition(a) => return self.audition(a),
             Preview::Skip(parts) => return self.set_skipping(parts),
             Preview::History(at) => return self.preview_step(at),
-            Preview::Title(title) if self.title_preview != title => {
-                self.title_preview = title;
-                self.schedule_preview();
-                (self.notify)();
+            Preview::Title(title) => {
+                if self.playback.set_title_preview(title) {
+                    self.schedule_preview();
+                    (self.notify)();
+                }
             }
-            Preview::Pictures(pictures) if self.free_pictures != pictures => {
-                self.player.preview_pictures(pictures.clone());
-                self.free_pictures = pictures;
-                self.schedule_preview();
-                (self.notify)();
+            Preview::Pictures(pictures) => {
+                if self.playback.set_free_pictures(pictures) {
+                    self.schedule_preview();
+                    (self.notify)();
+                }
             }
             Preview::Grade(grade) => {
-                self.player.preview_grade(grade);
+                self.playback.preview_grade(grade);
                 (self.notify)();
             }
-            Preview::FreeTitle(title) if self.free_title != title => {
-                self.free_title = title;
-                self.schedule_preview();
+            Preview::FreeTitle(title) => {
+                if self.playback.set_free_title(title) {
+                    self.schedule_preview();
+                }
             }
             _ => {}
         }
@@ -250,17 +234,17 @@ impl Live {
             } => self.request(envelope, origin, project, reply),
             Msg::Preview(p) => changed = self.preview(p),
             Msg::RenderCache(e) => {
-                if self.render.event(e) {
+                if self.playback.render_event(e) {
                     self.recount_render_cache();
                 }
             }
             Msg::Picture => {
-                self.player.picture_landed();
+                self.playback.picture_landed();
                 self.present_due();
                 changed = self.ready_changed();
             }
             Msg::Presented { motion, frame } => {
-                self.player.presented(motion, frame);
+                self.playback.presented(motion, frame);
                 changed = false;
             }
             Msg::Captured { id, result } => self.captured(id, result),
@@ -299,7 +283,7 @@ impl Live {
                     Ok(handed) => {
                         let rev = self.project.as_ref().map(|p| p.project().rev);
                         let job = Job { rev, ..job };
-                        let at = playhead.unwrap_or_else(|| self.player.position(TIMELINE));
+                        let at = playhead.unwrap_or_else(|| self.playback.position(TIMELINE));
                         let inflight = InFlight {
                             origin: job.origin,
                             job: Some(job),
@@ -485,17 +469,17 @@ impl Live {
             }
             Msg::PreferencesChanged => {
                 let reloaded = self.settings.reload_preferences(&self.tx);
-                changed = self.player.follow_decoding(reloaded.gpu_decoding);
-                changed |= self.player.follow_audio(reloaded.audio_device);
+                changed = self.playback.follow_decoding(reloaded.gpu_decoding);
+                changed |= self.playback.follow_audio(reloaded.audio_device);
                 changed |= self
-                    .player
+                    .playback
                     .follow_shuttle_audio(reloaded.prefs.player.shuttle_audio);
                 changed |= reloaded.changed;
                 if reloaded.upscale_changed {
                     self.schedule_timeline();
                     self.refresh_source();
                 }
-                if reloaded.post_roll_changed && self.playback_post_roll {
+                if reloaded.post_roll_changed && self.playback.playback_post_roll() {
                     self.schedule_timeline();
                 }
                 if self.media_facts.clear_masks_failed() {
@@ -509,7 +493,7 @@ impl Live {
                 if let Some(e) = reloaded.theme_notice {
                     self.notice(e, true);
                 }
-                if self.render.follow(&reloaded.prefs) {
+                if self.playback.render_follow(&reloaded.prefs) {
                     self.recount_render_cache();
                 }
                 if self.project.is_some()
@@ -612,52 +596,35 @@ impl Live {
             settings.is_some_and(|s| s.render_cache == vidcut_project::model::RenderCache::Smart);
         let fps = settings.map_or(0.0, |s| s.fps.as_f64());
         let timeline = PlayerId::of(self.workspace.viewer()) == TIMELINE;
-        let counts = self
-            .player
-            .drop_counts(TIMELINE)
-            .filter(|_| smart && timeline);
-        let quiet = !self.jobs.has_active() && !self.render.rendering() && self.renderer.shown();
-        let (speed, position, counts) = counts.unwrap_or_default();
-        let sample = drops::Sample {
-            counting: speed == 1.0 && quiet,
-            motion: self.player.motion,
-            position,
-            fps,
-            counts,
-        };
-        let Some(stretch) = self.drops.watch(now, &sample) else {
-            return;
-        };
-        let Some(open) = self.project.as_ref() else {
-            return;
-        };
-        if self.render.mark(open.project(), stretch) {
+        let project = self.project.as_ref().map(OpenProject::project);
+        if self.playback.watch_drops(
+            now,
+            owners::playback::DropCheck {
+                smart,
+                timeline,
+                jobs_idle: !self.jobs.has_active(),
+                renderer_shown: self.renderer.shown(),
+                fps,
+            },
+            project,
+        ) {
             self.recount_render_cache();
         }
     }
 
     pub(super) fn present_due(&mut self) {
-        let Some(motion) = self.player.present_due(Instant::now()) else {
-            return;
-        };
-        vidcut_log::debug!(
-            "{:?}: present motion {motion}",
-            PlayerId::of(self.workspace.viewer())
-        );
-        let tx = self.tx.clone();
-        let done: Presented = Box::new(move |frame| {
-            let _ = tx.send(Msg::Presented { motion, frame });
-        });
-        match self.player.viewer() {
-            Some(viewer) => viewer.present(done),
-            None => done(None),
+        if let Some(motion) = self.playback.present_due(Instant::now(), &self.tx) {
+            vidcut_log::debug!(
+                "{:?}: present motion {motion}",
+                PlayerId::of(self.workspace.viewer())
+            );
         }
     }
 
     pub(super) fn tick(&mut self, now: Instant) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut soonest = |t: Instant| next = Some(next.map_or(t, |n| n.min(t)));
-        if self.timeline_due {
+        if self.playback.timeline_due() {
             self.refresh_timeline(None);
         }
         let (omarchy_due, theme) = self.settings.tick_omarchy(now, &self.tx);
@@ -673,23 +640,21 @@ impl Live {
             }
         }
         self.present_due();
-        self.player.bounce();
-        let p = &self.player;
-        if p.shown < p.motion {
+        self.playback.bounce();
+        if self.playback.shown() < self.playback.motion() {
             soonest(now + Duration::from_millis(5));
         }
-        let playing = p.playing();
-        if playing != self.playing {
-            self.playing = playing;
+        let (playing, playing_changed) = self.playback.sync_playing();
+        if playing_changed {
             self.dirty = true;
         }
-        if let Some(d) = p.next_change(now) {
+        if let Some(d) = self.playback.next_change(now) {
             self.dirty = true;
             soonest(now + d.max(Duration::from_millis(2)));
         } else if playing {
             soonest(now + Duration::from_millis(10));
         }
-        let audio = self.player.audio_notice();
+        let audio = self.playback.audio_notice();
         if self.messages.sync_audio_notice(audio) {
             self.dirty = true;
         }
@@ -697,14 +662,12 @@ impl Live {
         self.sync_camera();
         self.sync_loop();
         self.follow_review();
-        let mark = owners::playback::render_cache::Mark {
-            rev: self.project.as_ref().map(|o| o.project().rev),
-            at: self.player.position(TIMELINE),
-            playing,
-            busy: self.jobs.has_active(),
-        };
+        let rev = self.project.as_ref().map(|o| o.project().rev);
         let project = self.project.as_ref().map(OpenProject::project);
-        if let Some(due) = self.render.tick(now, mark, project) {
+        if let Some(due) = self
+            .playback
+            .render_tick(now, rev, self.jobs.has_active(), project)
+        {
             soonest(due);
         }
         self.watch_drops(now);
@@ -724,20 +687,21 @@ impl Live {
             let w = &self.waits[i];
             let outcome = match w.until {
                 Until::Shown { motion, at, wrap } => {
-                    let p = &self.player;
-                    let overtaken = p.target != at;
+                    let target = self.playback.target();
+                    let overtaken = target != at;
                     if overtaken && matches!(w.job.origin, Origin::Gui { .. }) {
                         Some(Ok(self.state_response_as(wrap)))
                     } else if overtaken {
                         Some(Err(Error::conflict(format!(
-                            "another seek moved the viewer to frame {} before frame {at} \
-                             showed",
-                            p.target
+                            "another seek moved the viewer to frame {target} before frame {at} \
+                             showed"
                         ))))
-                    } else if let Some(e) = p.failure() {
+                    } else if let Some(e) = self.playback.failure() {
                         Some(Err(Error::media(format!("preview: {e}"))))
-                    } else if p.shown >= p.motion && p.shown >= motion {
-                        Some(match p.error() {
+                    } else if self.playback.shown() >= self.playback.motion()
+                        && self.playback.shown() >= motion
+                    {
+                        Some(match self.playback.error() {
                             Some(e) => Err(Error::media(format!("preview: {e}"))),
                             None => Ok(self.state_response_as(wrap)),
                         })
@@ -788,11 +752,7 @@ impl Live {
     }
 
     pub(super) fn ready_changed(&self) -> bool {
-        self.published_ready
-            != (
-                self.player.snap(SOURCE).ready,
-                self.player.snap(TIMELINE).ready,
-            )
+        self.published_ready != self.playback.ready_pair()
     }
 
     pub(super) fn snapshot(&self) -> Snapshot {
@@ -801,6 +761,7 @@ impl Live {
         let jobs = self.jobs.snapshot_part();
         let media_facts = self.media_facts.snapshot_part();
         let workspace = self.workspace.snapshot_part();
+        let playback = self.playback.snapshot_part();
         Snapshot {
             seq: self.seq,
             pid: std::process::id(),
@@ -809,8 +770,8 @@ impl Live {
             viewer: workspace.viewer,
             viewer_frame: workspace.viewer_frame,
             last_source: workspace.last_source,
-            source: self.player.snap(SOURCE),
-            timeline: self.player.snap(TIMELINE),
+            source: playback.source,
+            timeline: playback.timeline,
             source_media: workspace.source_media,
             source_generator: workspace.source_generator,
             source_compound: workspace.source_compound,
@@ -841,22 +802,22 @@ impl Live {
             transcribed: media_facts.transcribed,
             fillers: settings.fillers,
             lost_proxies: media_facts.lost_proxies,
-            render_cache: self.render.line(),
+            render_cache: playback.render_cache,
             proxy_dir: media_facts.proxy_dir,
             still_dir: media_facts.still_dir,
             powergrades: self.powergrades.clone(),
             powergrades_dir: self.powergrades_dir.clone(),
             waveforms: media_facts.waveforms,
             jobs: jobs.jobs,
-            audio_scrubbing: self.audio_scrubbing,
-            playback_post_roll: self.playback_post_roll,
+            audio_scrubbing: playback.audio_scrubbing,
+            playback_post_roll: playback.playback_post_roll,
             shuttle_audio: settings.shuttle_audio,
             shuttle_ramp: settings.shuttle_ramp,
             shuttle_step: settings.shuttle_step,
-            loudness: self.player.loudness().clone(),
+            loudness: playback.loudness,
             loudness_absolute: settings.loudness_absolute,
-            looping: self.looping,
-            fast_review: self.fast_review,
+            looping: playback.looping,
+            fast_review: playback.fast_review,
             video_only: workspace.video_only,
             audio_only: workspace.audio_only,
             edit_only_rev: workspace.edit_only_rev,
@@ -889,7 +850,7 @@ impl Live {
             bindings: settings.bindings,
             index_layout: settings.index_layout,
             index_layouts: settings.index_layouts,
-            preview_error: self.preview_error.clone(),
+            preview_error: playback.preview_error,
             theme: settings.theme,
             layout_locked: settings.layout_locked,
             active_layout: settings.active_layout,

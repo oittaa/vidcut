@@ -39,7 +39,7 @@ impl Live {
         if !again {
             self.close_project();
         }
-        self.render.open(open.store.path());
+        self.playback.render_open(open.store.path());
         let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
         for m in &open.project().media {
             if let Some(proxy) = &m.proxy {
@@ -49,14 +49,7 @@ impl Live {
         self.project = Some(open);
         self.open_epoch = self.open_epoch.wrapping_add(1);
         self.workspace.reset_for_project();
-        self.player.unload(SOURCE);
-        self.player.unload(TIMELINE);
-        self.skipping = None;
-        self.player.end_audition();
-        self.free_title = None;
-        self.free_pictures.clear();
-        self.title_preview = None;
-        self.heard = None;
+        self.playback.reset_for_project();
         self.media_facts.reset_for_project();
         self.remember_recent(path);
         self.register();
@@ -83,9 +76,9 @@ impl Live {
         };
         let env = AvEnv::for_project(open.store.path());
         let home = open.store.path().parent();
-        let folder = cache::proxies_dir(self.render.files(), home);
+        let folder = cache::proxies_dir(self.playback.render_files(), home);
         self.media_facts
-            .set_still_dir(cache::stills_dir(self.render.files(), home));
+            .set_still_dir(cache::stills_dir(self.playback.render_files(), home));
         self.powergrades_dir = Arc::from(env.powergrades_dir());
         let stamp = vidcut_storage::app_db::AppDb::powergrades_rev();
         let mut pg_err = None;
@@ -174,7 +167,7 @@ impl Live {
         if !same_media || !same_settings {
             self.check_media();
         }
-        let at = self.player.position(TIMELINE);
+        let at = self.playback.position(TIMELINE);
         self.schedule_timeline();
         if let (Some(was_fps), Some(diff)) = (before_fps, p_diff.as_ref()) {
             self.retimed_playheads(was_fps, p.fps(), diff, at);
@@ -270,7 +263,7 @@ impl Live {
             path,
             p.sheet_key(),
             |t| p.find_timeline(t).is_some(),
-            self.player.position(TIMELINE),
+            self.playback.position(TIMELINE),
         );
         if let Some(at) = seek_to {
             self.seek(TIMELINE, at, false);
@@ -356,31 +349,31 @@ impl Live {
     }
 
     pub(super) fn play_with(&mut self, speed: f64, smooth: bool) {
-        if smooth && self.player.skipping() {
-            self.player.smooth_play(speed);
+        if smooth && self.playback.player_skipping() {
+            self.playback.smooth_play(speed);
             return;
         }
         if !(self.workspace.viewer() == ViewerMode::Timeline && self.play_skipping(speed)) {
-            self.player.play_with(speed, smooth);
+            self.playback.play_with(speed, smooth);
         }
     }
 
     pub(super) fn play_reviewed(&mut self) {
         let rate = self.review_rate();
-        self.review_speed = Some(rate);
+        self.playback.set_review_speed(Some(rate));
         self.play(rate);
     }
 
     pub(super) fn follow_review(&mut self) {
-        let Some(applied) = self.review_speed else {
+        let Some(applied) = self.playback.review_speed() else {
             return;
         };
-        if !self.player.playing() {
+        if !self.playback.playing() {
             return;
         }
         let rate = self.review_rate();
         if (rate - applied).abs() > 0.001 {
-            self.review_speed = Some(rate);
+            self.playback.set_review_speed(Some(rate));
             self.play(rate);
         }
     }
@@ -403,7 +396,7 @@ impl Live {
         let p = open.project();
         match self.workspace.viewer() {
             ViewerMode::Timeline => {
-                let at = self.player.position(TIMELINE);
+                let at = self.playback.position(TIMELINE);
                 p.tracks(sheet_id)
                     .iter()
                     .rev()
@@ -433,7 +426,7 @@ impl Live {
                     .and_then(|id| timeline_source_length(p, id)))
                 .unwrap_or(0),
             ViewerMode::SourceTape | ViewerMode::MultiSource => {
-                let at = self.player.position(SOURCE);
+                let at = self.playback.position(SOURCE);
                 vidcut_bridge::source_entry(self.workspace.viewer(), self.workspace.tape(), at)
                     .map(|e| e.frames.max(0))
                     .unwrap_or(0)
@@ -443,7 +436,7 @@ impl Live {
 
     pub(super) fn play_skipping(&mut self, speed: f64) -> bool {
         let sheet_id = &self.sheet();
-        let (Some(parts), Some(open)) = (&self.skipping, &self.project) else {
+        let (Some(parts), Some(open)) = (self.playback.skipping(), &self.project) else {
             return false;
         };
         let p = open.project();
@@ -452,7 +445,7 @@ impl Live {
             return false;
         }
         let skips = vidcut_edit::ops::removed_time(parts);
-        let at = skipped_to(&skips, self.player.position(TIMELINE));
+        let at = skipped_to(&skips, self.playback.position(TIMELINE));
         self.audition(Some(Audition {
             timeline: Box::new(q),
             at,
@@ -462,22 +455,23 @@ impl Live {
     }
 
     pub(super) fn set_skipping(&mut self, parts: Option<Vec<ClipSpans>>) -> bool {
-        self.skipping = parts;
-        let skipping = self.player.skipping();
-        let starts = self.skipping.is_some()
+        let has_parts = parts.is_some();
+        self.playback.set_skipping(parts);
+        let skipping = self.playback.player_skipping();
+        let starts = has_parts
             && self.workspace.viewer() == ViewerMode::Timeline
-            && !self.player.auditioning();
-        if self.player.playing() && (skipping || starts) {
-            let speed = self.player.snap(TIMELINE).speed;
+            && !self.playback.auditioning();
+        if self.playback.playing() && (skipping || starts) {
+            let speed = self.playback.snap(TIMELINE).speed;
             self.play(speed);
             return true;
         }
-        skipping && self.player.end_audition().is_some()
+        skipping && self.playback.end_audition().is_some()
     }
 
     pub(super) fn audition(&mut self, audition: Option<Audition>) -> bool {
         let Some(a) = audition else {
-            return self.player.end_audition().is_some();
+            return self.playback.end_audition().is_some();
         };
         let q = &a.timeline;
         let sheet_id = &q.open_sheet();
@@ -490,7 +484,10 @@ impl Live {
         if a.skips.is_none() {
             plan.video = vec![render::VideoPiece::black(plan.frames)];
         }
-        let heard = self.player.audition(plan, a.at, a.speed, a.skips).is_some();
+        let heard = self
+            .playback
+            .audition(plan, a.at, a.speed, a.skips)
+            .is_some();
         self.measure_ducking(missing);
         heard
     }
@@ -598,10 +595,10 @@ impl Live {
         let sheet_id = &self.sheet();
         use vidcut_commands::CacheDelete;
         let p = self.project.as_ref().ok_or_else(no_project)?.project();
-        let playhead = Some(self.player.position(TIMELINE));
+        let playhead = Some(self.playback.position(TIMELINE));
         let deleted = match (what, clips) {
-            (CacheDelete::All, None) => self.render.delete_all(dry_run),
-            (CacheDelete::Unused, None) => self.render.delete_unused(p, sheet_id, dry_run),
+            (CacheDelete::All, None) => self.playback.render_delete_all(dry_run),
+            (CacheDelete::Unused, None) => self.playback.render_delete_unused(p, sheet_id, dry_run),
             (CacheDelete::Clips, Some(refs)) => {
                 let mut ranges = Vec::new();
                 for r in refs.to_vec() {
@@ -610,7 +607,8 @@ impl Live {
                         ranges.push((c.start, c.end(), Some(p.files_played([c.clip]))));
                     }
                 }
-                self.render.delete_frames(p, sheet_id, &ranges, dry_run)
+                self.playback
+                    .render_delete_frames(p, sheet_id, &ranges, dry_run)
             }
             (CacheDelete::Clips, None) => {
                 return Err(Error::usage("cache.delete clips needs the clips"));
@@ -634,12 +632,9 @@ impl Live {
     }
 
     pub(super) fn cache_clear(&mut self, projects: &[PathBuf], dry_run: bool) -> Result<Response> {
-        let open = self.project.is_some().then(|| self.render.folder());
-        let render = &mut self.render;
-        let cleared = crate::render_caches::clear(projects, dry_run, |dir| {
-            (open.as_deref() == Some(dir)).then(|| render.delete_all(false))
-        })?;
-        if open.is_some() && !dry_run {
+        let has_project = self.project.is_some();
+        let cleared = self.playback.render_clear(projects, has_project, dry_run)?;
+        if has_project && !dry_run {
             self.schedule_timeline();
         }
         Ok(Response {
@@ -652,52 +647,50 @@ impl Live {
     }
 
     pub(super) fn schedule_timeline(&mut self) {
-        self.heard = None;
-        self.schedule_preview();
+        self.playback.schedule_timeline();
     }
 
     pub(super) fn recount_render_cache(&mut self) {
-        if let Some(heard) = &self.heard {
-            self.render.recount(&heard.project);
-        }
-        self.schedule_preview();
+        self.playback.render_recount();
     }
 
     pub(super) fn schedule_preview(&mut self) {
-        self.timeline_due = true;
+        self.playback.schedule_preview();
     }
 
     fn heard(&mut self) -> Option<Arc<timeline::Heard>> {
-        if let Some(heard) = &self.heard {
-            return Some(heard.clone());
+        if let Some(heard) = self.playback.heard() {
+            return Some(heard);
         }
         let mut p = self.project.as_ref()?.project().clone();
         let sheet_id = &p.open_sheet();
         self.make_masks(&mut p, sheet_id);
         vidcut_edit::editor::masks_made_only(&mut p);
-        self.dirty |= self.render.plan(&p, sheet_id, self.settings.show_upscale());
-        let roll = match self.playback_post_roll {
+        self.dirty |= self
+            .playback
+            .render_plan(&p, sheet_id, self.settings.show_upscale());
+        let roll = match self.playback.playback_post_roll() {
             true => (self.settings.post_roll_secs() * p.fps().as_f64()).round() as i64,
             false => 0,
         };
         let (ducks, tx) = (self.media_facts.duck_kept(), self.tx.clone());
         let heard = Arc::new(timeline::Heard::of(sheet_id, p, roll.max(0) + 1, ducks, tx));
-        self.heard = Some(heard.clone());
+        self.playback.set_heard(heard.clone());
         Some(heard)
     }
 
     pub(super) fn refresh_timeline(&mut self, at: Option<i64>) -> Option<u64> {
-        self.timeline_due = false;
+        self.playback.set_timeline_due(false);
         let mut heard = self.heard()?;
         let mut p = heard.project.clone();
         let sheet = heard.sheet;
         let sheet_id = &sheet;
-        for (id, picture) in &self.free_pictures {
+        for (id, picture) in self.playback.free_pictures() {
             if let Some((t, c)) = p.find_clip(sheet_id, *id) {
                 p.tracks_mut(sheet_id).clip_mut(t, c).picture = picture.clone().stored();
             }
         }
-        if let Some((id, title)) = &self.title_preview
+        if let Some((id, title)) = self.playback.title_preview()
             && let Some((t, c)) = p.find_clip(sheet_id, *id)
             && p.tracks(sheet_id).at(t).clips[c].title().is_some()
         {
@@ -710,7 +703,7 @@ impl Live {
             at,
             fraction,
             gap,
-        }) = &self.free_title
+        }) = self.playback.free_title()
         {
             let len = lookup::titles::default_length(&p);
             let added =
@@ -731,12 +724,12 @@ impl Live {
                 heard = Arc::new(longer);
             }
         }
-        if !self.free_pictures.is_empty() {
+        if !self.playback.free_pictures().is_empty() {
             vidcut_edit::editor::masks_made_only(&mut p);
         }
         let end = heard.end;
         if end == 0 {
-            self.player.unload(TIMELINE);
+            self.playback.unload(TIMELINE);
             return None;
         }
         let mut head = render::framed(&p, (0, end + heard.tail));
@@ -747,12 +740,13 @@ impl Live {
             end,
             scrolled,
             upscale: self.settings.show_upscale(),
-            cache: self.render.kept(&p),
+            cache: self.playback.render_kept(&p),
             proxies: self.media_facts.proxy_dir(),
             heard,
             head: head.clone(),
             project: p,
         };
-        self.player.load(TIMELINE, head, Some(Arc::new(shown)), at)
+        self.playback
+            .load(TIMELINE, head, Some(Arc::new(shown)), at)
     }
 }

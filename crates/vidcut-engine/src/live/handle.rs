@@ -14,7 +14,6 @@ use vidcut_system::threads::Work;
 use super::helpers::*;
 use super::owners;
 use super::owners::playback::player::Player;
-use super::owners::playback::{drops, render_cache};
 use super::*;
 
 #[derive(Clone)]
@@ -177,6 +176,12 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         jobs: owners::jobs::JobsOwner::new(),
         media_facts: owners::media_facts::MediaFactsOwner::new(tx.clone()),
         workspace: owners::workspace::WorkspaceOwner::new(),
+        playback: owners::playback::PlaybackOwner::new(
+            player,
+            config.preview_error,
+            tx.clone(),
+            &prefs,
+        ),
         tx: tx.clone(),
         rx,
         published_ready: (false, false),
@@ -185,31 +190,16 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         instance,
         project: None,
         project_snap: None,
-        player,
-        skipping: None,
-        free_title: None,
-        free_pictures: Vec::new(),
-        title_preview: None,
         powergrades,
         powergrades_dir,
         powergrades_stamp,
         registers_dir,
-        render: render_cache::Background::new(tx.clone(), &prefs),
-        drops: drops::Drops::default(),
-        audio_scrubbing: true,
-        playback_post_roll: false,
-        looping: false,
-        fast_review: false,
-        review_speed: None,
         registers,
-        playing: false,
         waits: Vec::new(),
         next_capture: 1,
-        timeline_due: false,
         seq: 0,
         dirty: true,
         answers: Vec::new(),
-        preview_error: config.preview_error,
         history_preview: None,
         preview_wanted: None,
         previews: None,
@@ -217,7 +207,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         coloring: None,
         uncolored: None,
         open_epoch: 0,
-        heard: None,
     };
     let shared = Arc::new(Mutex::new(Arc::new(live.snapshot())));
     let thread_shared = shared.clone();

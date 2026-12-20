@@ -49,9 +49,9 @@ pub(crate) struct Player {
     format: (u32, u16),
     active: PlayerId,
     contents: [Content; 2],
-    pub target: i64,
-    pub motion: u64,
-    pub shown: u64,
+    target: i64,
+    motion: u64,
+    shown: u64,
     presenting: Option<Presenting>,
     landed: bool,
     auditioning: bool,
@@ -65,7 +65,7 @@ pub(crate) struct Player {
     audio_device: Option<String>,
     shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     plays_on: PlaysOn,
-    pub(crate) audio_error: Option<String>,
+    audio_error: Option<String>,
     subtitles: [Option<vidcut_project::playback::SubtitleView>; 2],
     loudness: vidcut_project::playback::LoudnessMeter,
 }
@@ -111,6 +111,22 @@ impl Player {
                 vec![1.0, 1.0],
             ))),
         }
+    }
+
+    pub(super) fn target(&self) -> i64 {
+        self.target
+    }
+
+    pub(super) fn motion(&self) -> u64 {
+        self.motion
+    }
+
+    pub(super) fn shown(&self) -> u64 {
+        self.shown
+    }
+
+    pub(super) fn audio_error(&self) -> Option<String> {
+        self.audio_error.clone()
     }
 
     pub(crate) fn viewer(&self) -> Option<&ViewerHandle> {
@@ -828,7 +844,7 @@ impl Player {
         self.contents[self.active.index()].error.as_ref()
     }
 
-    pub(crate) fn drop_counts(&self, id: PlayerId) -> Option<(f64, i64, super::drops::Counts)> {
+    pub(super) fn drop_counts(&self, id: PlayerId) -> Option<(f64, i64, super::drops::Counts)> {
         if self.skips.is_some() || self.auditioning {
             return None;
         }

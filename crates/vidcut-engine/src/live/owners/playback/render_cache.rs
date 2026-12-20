@@ -43,7 +43,7 @@ pub(super) struct Mark {
 }
 
 #[derive(Clone)]
-pub(super) struct Kept {
+pub(in crate::live) struct Kept {
     cache: Arc<Mutex<Cache>>,
     prefs: RenderCachePrefs,
     proxies: Proxies,
@@ -92,7 +92,7 @@ impl Kept {
         })
     }
 
-    pub(super) fn apply(&self, plan: &mut RenderPlan, project: &Project) {
+    pub(in crate::live) fn apply(&self, plan: &mut RenderPlan, project: &Project) {
         let of = (project, project.settings.render_cache);
         self.with(of, |setup| self.lock().apply(plan, setup, &Path::is_file));
     }

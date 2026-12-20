@@ -27,7 +27,7 @@ impl Live {
     pub(super) fn measuring(&self, envelope: &Envelope) -> Option<Measure> {
         let sheet_id = &self.sheet();
         let p = self.project.as_ref()?.project();
-        let playhead = Some(self.player.position(TIMELINE));
+        let playhead = Some(self.playback.position(TIMELINE));
         if let Request::Picture(PictureCommand::MotionFind { .. })
         | Request::Edit(EditCommand::EditCloseUp { .. }) = &envelope.request
         {
@@ -370,7 +370,7 @@ impl Live {
         let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
         match &envelope.request {
             Request::Export(ExportCommand::ExportStart(_)) => {
-                let context = p.time_context(sheet_id, Some(self.player.position(TIMELINE)));
+                let context = p.time_context(sheet_id, Some(self.playback.position(TIMELINE)));
                 let Request::Export(ExportCommand::ExportStart(params)) =
                     bind_playhead(envelope.clone(), &context).request
                 else {
@@ -437,7 +437,7 @@ impl Live {
         let project_path = open.store.path().to_path_buf();
         let context = open
             .project()
-            .time_context(sheet_id, Some(self.player.position(TIMELINE)));
+            .time_context(sheet_id, Some(self.playback.position(TIMELINE)));
         let Request::Export(ExportCommand::ExportStart(mut params)) =
             bind_playhead(envelope, &context).request
         else {
@@ -507,7 +507,7 @@ impl Live {
         let sheet_id = &self.sheet();
         use vidcut_project::automation::Param;
         use vidcut_project::model::{BusId, Vca, VcaId};
-        let at = self.player.position(TIMELINE) as f64;
+        let at = self.playback.position(TIMELINE) as f64;
         let p = self.project.as_ref()?.project();
         let vcas = p.vcas();
         let Some(i) = Vca::position(vcas, id) else {
@@ -545,13 +545,13 @@ impl Live {
             })
             .collect();
         for (id, db) in tracks {
-            self.player.preview_fader(id, db)?;
+            self.playback.preview_fader(id, db)?;
         }
         for (id, db) in buses {
             if restored {
-                self.player.clear_bus_preview(id)?;
+                self.playback.clear_bus_preview(id)?;
             } else {
-                self.player.preview_bus(id, db)?;
+                self.playback.preview_bus(id, db)?;
             }
         }
         Some(true)
@@ -1059,7 +1059,7 @@ impl Live {
         }
         let on_same = open.project().compound_path.is_empty()
             && open.project().open_id() == snapshot.open_id();
-        let playhead = on_same.then(|| self.player.position(TIMELINE));
+        let playhead = on_same.then(|| self.playback.position(TIMELINE));
         let resolved = snapshot
             .time_context(&snapshot.open_sheet(), playhead)
             .resolve(to)?;
@@ -1218,7 +1218,7 @@ impl Live {
             self.settings.record_luts(list);
             self.check_media();
             self.schedule_timeline();
-            self.player.reread_luts();
+            self.playback.reread_luts();
         }
         let rev = self.open_rev();
         let result = result.map(|mut r| {

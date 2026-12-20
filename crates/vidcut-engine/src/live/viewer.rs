@@ -51,8 +51,8 @@ impl Live {
             self.stash_source_position();
             self.workspace.clear_source_timeline();
             self.workspace.set_source_content(None);
-            self.player.set_source_subtitles(None);
-            self.player.unload(SOURCE);
+            self.playback.set_source_subtitles(None);
+            self.playback.unload(SOURCE);
             return None;
         };
         if !matches!(
@@ -88,8 +88,8 @@ impl Live {
         };
         let Ok((mut plan, entries)) = made else {
             self.workspace.set_source_content(None);
-            self.player.set_source_subtitles(None);
-            self.player.unload(SOURCE);
+            self.playback.set_source_subtitles(None);
+            self.playback.unload(SOURCE);
             return None;
         };
         plan.fonts = crate::present_fonts(p);
@@ -109,15 +109,15 @@ impl Live {
             }
             _ => None,
         };
-        self.player.set_source_subtitles(source_subs);
+        self.playback.set_source_subtitles(source_subs);
         let plan = self.preview_plan(plan);
         self.workspace.set_source_content(Some(want));
-        self.player.load(SOURCE, plan, None, at)
+        self.playback.load(SOURCE, plan, None, at)
     }
 
     pub(super) fn stash_source_position(&mut self) {
         self.workspace
-            .stash_source_position(self.player.position(SOURCE));
+            .stash_source_position(self.playback.position(SOURCE));
     }
 
     pub(super) fn sync_tape_selection(&mut self) {
@@ -127,7 +127,7 @@ impl Live {
             self.workspace.clear_tape_media();
             return;
         }
-        let under = tape_at(self.workspace.tape(), self.player.position(SOURCE)).map(|e| e.media);
+        let under = tape_at(self.workspace.tape(), self.playback.position(SOURCE)).map(|e| e.media);
         if self.workspace.sync_tape_media(under) {
             self.dirty = true;
         }
@@ -142,7 +142,7 @@ impl Live {
         {
             return;
         }
-        let at = self.player.position(SOURCE);
+        let at = self.playback.position(SOURCE);
         let grid = self.workspace.source_grid().clone();
         let camera = self
             .workspace
@@ -553,7 +553,7 @@ impl Live {
         }
         let shown = display.unwrap_or_else(|| self.settings.timecode_display());
         let id = PlayerId::of(viewer);
-        let playhead = self.player.position(id);
+        let playhead = self.playback.position(id);
         let zero = if reset_timer1 {
             playhead
         } else {
@@ -596,7 +596,7 @@ impl Live {
         };
         if reset_timer1 {
             let id = PlayerId::of(self.workspace.viewer());
-            self.settings.reset_timer1(id, self.player.position(id));
+            self.settings.reset_timer1(id, self.playback.position(id));
         }
         if let Some(display) = display {
             self.settings.set_timecode_display(display);
@@ -647,9 +647,9 @@ impl Live {
             if selected_grid {
                 self.dirty = true;
             }
-            return self.player.show(SOURCE).or(loaded);
+            return self.playback.show(SOURCE).or(loaded);
         }
-        self.player.show(TIMELINE)
+        self.playback.show(TIMELINE)
     }
 
     pub(super) fn load_source(
@@ -672,7 +672,7 @@ impl Live {
         self.stash_source_position();
         self.workspace.show_source_media(media, position);
         let loaded = self.refresh_source();
-        let motion = self.player.show(SOURCE).or(loaded);
+        let motion = self.playback.show(SOURCE).or(loaded);
         Ok(match (motion, position) {
             (Some(m), _) => Some(m),
             (None, Some(pos)) => self.seek(SOURCE, pos, true),
@@ -688,7 +688,7 @@ impl Live {
         let sheet_id = &self.sheet();
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let playhead = self.player.position(TIMELINE);
+        let playhead = self.playback.position(TIMELINE);
         let id = resolve_clip(p, sheet_id, clip, Some(playhead))?;
         let c = p
             .clip(sheet_id, id)
@@ -734,7 +734,7 @@ impl Live {
                 Some(tid),
             );
             let loaded = self.refresh_source();
-            let shown = self.player.show(SOURCE);
+            let shown = self.playback.show(SOURCE);
             let motion = match loaded {
                 Some(m) => Some(m),
                 None => self.seek(SOURCE, position, true).or(shown),
@@ -776,7 +776,7 @@ impl Live {
             None,
         );
         let loaded = self.refresh_source();
-        let shown = self.player.show(SOURCE);
+        let shown = self.playback.show(SOURCE);
         let motion = match loaded {
             Some(m) => Some(m),
             None => self.seek(SOURCE, position, true).or(shown),
@@ -798,8 +798,8 @@ impl Live {
         let open_tid = p
             .open_id()
             .ok_or_else(|| Error::usage("no timeline is open"))?;
-        let src_pos = self.player.position(SOURCE);
-        let tl_pos = self.player.position(TIMELINE);
+        let src_pos = self.playback.position(SOURCE);
+        let tl_pos = self.playback.position(TIMELINE);
         if src_tid == open_tid {
             self.workspace.clear_source_timeline();
             let a = self.seek(TIMELINE, src_pos, false);
@@ -890,7 +890,7 @@ impl Live {
         }
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let playhead = self.player.position(TIMELINE);
+        let playhead = self.playback.position(TIMELINE);
         let id = match clip {
             Some(c) => resolve_clip(p, sheet_id, c, Some(playhead))?,
             None => match_frame::target(p, sheet_id, &self.workspace.selection().clips, playhead)
@@ -935,7 +935,7 @@ impl Live {
         let k = self.open_source_compound(p).ok_or_else(|| {
             Error::usage("Match Frame to Source Clip needs a compound clip or timeline")
         })?;
-        let source = match_frame::inside(p, k, self.player.position(SOURCE))?;
+        let source = match_frame::inside(p, k, self.playback.position(SOURCE))?;
         self.show_match(source)
     }
 
@@ -980,8 +980,8 @@ impl Live {
         let sheet_id = &self.sheet();
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let after = self.player.position(TIMELINE);
-        let at = self.player.position(SOURCE);
+        let after = self.playback.position(TIMELINE);
+        let at = self.playback.position(SOURCE);
         let found = match self.open_source_compound(p) {
             Some(k) => match_frame::compound_on_timeline(p, sheet_id, k, at, after)?,
             None => {
@@ -1030,7 +1030,7 @@ impl Live {
         self.workspace.show_source_compound(id, position);
         self.dirty = true;
         let loaded = self.refresh_source();
-        let motion = self.player.show(SOURCE).or(loaded);
+        let motion = self.playback.show(SOURCE).or(loaded);
         Ok(match (motion, position) {
             (Some(m), _) => Some(m),
             (None, Some(pos)) => self.seek(SOURCE, pos, true),
@@ -1077,7 +1077,7 @@ impl Live {
         self.workspace.show_source_timeline(id, position);
         self.dirty = true;
         let loaded = self.refresh_source();
-        let motion = self.player.show(SOURCE).or(loaded);
+        let motion = self.playback.show(SOURCE).or(loaded);
         Ok(match (motion, position) {
             (Some(m), _) => Some(m),
             (None, Some(pos)) => self.seek(SOURCE, pos, true),
@@ -1113,17 +1113,17 @@ impl Live {
         );
         self.dirty = true;
         let loaded = self.refresh_source();
-        Ok(self.player.show(SOURCE).or(loaded))
+        Ok(self.playback.show(SOURCE).or(loaded))
     }
 
     pub(super) fn seek(&mut self, id: PlayerId, frame: i64, sound: bool) -> Option<u64> {
         if id == TIMELINE
-            && self.timeline_due
+            && self.playback.timeline_due()
             && let Some(motion) = self.refresh_timeline(Some(frame.max(0)))
         {
             return Some(motion);
         }
-        self.player.seek(id, frame, sound)
+        self.playback.seek(id, frame, sound)
     }
 
     pub(super) fn viewer_context(&self) -> Result<TimeContext> {
@@ -1131,9 +1131,11 @@ impl Live {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
         Ok(match self.workspace.viewer() {
-            ViewerMode::Timeline => p.time_context(sheet_id, Some(self.player.position(TIMELINE))),
+            ViewerMode::Timeline => {
+                p.time_context(sheet_id, Some(self.playback.position(TIMELINE)))
+            }
             ViewerMode::SourceClip => {
-                let position = self.player.position(SOURCE);
+                let position = self.playback.position(SOURCE);
                 match (
                     self.workspace.source_media().and_then(|m| p.media(m)),
                     self.open_compound().and_then(|k| p.pooled_compound(k)),
@@ -1177,7 +1179,7 @@ impl Live {
                 }
             }
             ViewerMode::MultiSource => {
-                let position = self.player.position(SOURCE);
+                let position = self.playback.position(SOURCE);
                 let marks = if self.workspace.multi_alone() {
                     vidcut_bridge::source_entry(
                         self.workspace.viewer(),
@@ -1205,7 +1207,7 @@ impl Live {
                 }
             }
             ViewerMode::SourceTape => {
-                let position = self.player.position(SOURCE);
+                let position = self.playback.position(SOURCE);
                 let entry = tape_at(self.workspace.tape(), position);
                 let marks = entry
                     .and_then(|e| Some((e, p.media(e.media)?)))
@@ -1234,8 +1236,8 @@ impl Live {
     }
 
     pub(super) fn sync_loop(&mut self) {
-        let marks = self.looping.then(|| self.loop_marks()).flatten();
-        self.player.set_loop(self.looping, marks);
+        let marks = self.playback.looping().then(|| self.loop_marks()).flatten();
+        self.playback.set_loop(self.playback.looping(), marks);
     }
 
     pub(super) fn loop_marks(&self) -> Option<(i64, i64)> {
@@ -1259,7 +1261,7 @@ impl Live {
     }
 
     pub(super) fn source_frame_of(&self, media: MediaId) -> Option<i64> {
-        let position = self.player.position(SOURCE);
+        let position = self.playback.position(SOURCE);
         match (self.workspace.source_content(), self.workspace.viewer()) {
             (
                 Some(SourceContent::Clip(m) | SourceContent::TimelineClip(m)),
@@ -1292,7 +1294,7 @@ impl Live {
         let sheet_id = &self.sheet();
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
-        let playhead = Some(self.player.position(TIMELINE));
+        let playhead = Some(self.playback.position(TIMELINE));
         let resolve = |refs: Option<OneOrMany<ClipRef>>| {
             refs.map(|c| {
                 c.to_vec()
@@ -1406,7 +1408,7 @@ impl Live {
         let Until::Capture { out, player, .. } = w.until else {
             return;
         };
-        let blank = player.is_some_and(|p| !self.player.is_loaded(p));
+        let blank = player.is_some_and(|p| !self.playback.is_loaded(p));
         let result = result.map(|mut image| {
             if blank {
                 image.rgba.as_chunks_mut::<4>().0.fill([0, 0, 0, 255]);
@@ -1447,8 +1449,9 @@ impl Live {
     }
 
     pub(super) fn settled(&self) -> bool {
-        let p = &self.player;
-        self.coloring.is_none() && (p.shown >= p.motion || p.failure().is_some())
+        self.coloring.is_none()
+            && (self.playback.shown() >= self.playback.motion()
+                || self.playback.failure().is_some())
     }
 
     pub(super) fn capture_viewer(&mut self) -> u64 {
@@ -1458,10 +1461,7 @@ impl Live {
         let done: Capture = Box::new(move |result| {
             let _ = tx.send(Msg::Captured { id, result });
         });
-        match self.player.viewer() {
-            Some(viewer) => viewer.capture(done),
-            None => done(Err(Error::internal("there is no viewer"))),
-        }
+        self.playback.capture(done);
         id
     }
 
@@ -1469,9 +1469,7 @@ impl Live {
         &self,
         which: fn(vidcut_commands::LoudnessAnswer) -> vidcut_commands::SoundAnswer,
     ) -> Response {
-        let reading = (self.player.loudness().lock())
-            .unwrap_or_else(|e| e.into_inner())
-            .reading();
+        let reading = self.playback.loudness_reading();
         let settings = self.project.as_ref().map(|o| &o.project().settings);
         let target = settings.map_or(vidcut_project::loudness::TARGET, |s| s.target_loudness);
         let scale = settings.map(|s| s.loudness_scale).unwrap_or_default();
@@ -1490,7 +1488,7 @@ impl Live {
         let sheet_id = &self.sheet();
         self.project.as_ref().map_or(0, |o| {
             let p = o.project();
-            lookup::multicam::multicam_at(p, sheet_id, self.player.position(TIMELINE))
+            lookup::multicam::multicam_at(p, sheet_id, self.playback.position(TIMELINE))
                 .and_then(|c| lookup::multicam::angle_count(p, &c))
                 .unwrap_or(0)
         })
@@ -1504,7 +1502,7 @@ impl Live {
         let sheet_id = &self.sheet();
         self.project.as_ref().and_then(|o| {
             let p = o.project();
-            lookup::multicam::multicam_at(p, sheet_id, self.player.position(TIMELINE))
+            lookup::multicam::multicam_at(p, sheet_id, self.playback.position(TIMELINE))
                 .and_then(|c| c.compound())
         })
     }
@@ -1546,7 +1544,7 @@ impl Live {
         vidcut_commands::TrackNames,
     ) {
         let sheet_id = &self.sheet();
-        let (late, skipped) = self.player.misses();
+        let (late, skipped) = self.playback.misses();
         let p = self.project.as_ref().map(|o| o.project());
         let viewer = self.workspace.viewer();
         let id = PlayerId::of(viewer);
@@ -1554,7 +1552,7 @@ impl Live {
             sheet_id,
             p,
             viewer,
-            self.player.position(id),
+            self.playback.position(id),
             self.workspace.tape().as_slice(),
             self.settings.timecode_display(),
             self.settings.timer1_zero(id),
@@ -1564,7 +1562,7 @@ impl Live {
         let fps = p.map_or(Rational::new(30, 1).expect("valid"), |p| p.fps());
         let drop = p.is_some_and(|p| p.counts_drop_frame());
         let player_snap = |id: PlayerId, (fps, drop, stc): (Rational, bool, i64)| {
-            let snap = self.player.snap(id);
+            let snap = self.playback.snap(id);
             vidcut_commands::PlayerStateSnap {
                 loaded: snap.loaded,
                 frames: snap.frames,
@@ -1639,7 +1637,7 @@ impl Live {
             }
             .to_string(),
         };
-        let position = self.player.position(SOURCE);
+        let position = self.playback.position(SOURCE);
         let in_clip = |media: MediaId, k: i64| match p.and_then(|p| Some((p, p.media(media)?))) {
             Some((p, m)) => p.clip_frame_at(m, k as f64),
             None => k,
@@ -1785,7 +1783,7 @@ impl Live {
                 passed_over: two_up.passed_over,
             });
         let stats = self
-            .player
+            .playback
             .stats()
             .map(|s| {
                 match self
@@ -1795,7 +1793,7 @@ impl Live {
                 {
                     Some(open) => s.with_cache(
                         open.project().settings.render_cache,
-                        &self.render.line(),
+                        &self.playback.render_line(),
                         vidcut_system::time::now_ms(),
                     ),
                     None => s,
@@ -1834,13 +1832,13 @@ impl Live {
                 view: pool.view,
                 search: pool.search.clone(),
             },
-            muted: self.player.muted(),
-            audio_device: self.player.audio_device().map(str::to_owned),
-            audio_error: self.player.audio_error.clone(),
-            audio_scrubbing: self.audio_scrubbing,
-            post_roll: self.playback_post_roll,
-            looping: self.looping,
-            bounds: self.player.bounds().map(|((from, to), wrap)| {
+            muted: self.playback.muted(),
+            audio_device: self.playback.audio_device().map(str::to_owned),
+            audio_error: self.playback.audio_error(),
+            audio_scrubbing: self.playback.audio_scrubbing(),
+            post_roll: self.playback.playback_post_roll(),
+            looping: self.playback.looping(),
+            bounds: self.playback.bounds().map(|((from, to), wrap)| {
                 vidcut_commands::PlayerBoundsState {
                     from,
                     to,
@@ -1848,7 +1846,7 @@ impl Live {
                     ping_pong: wrap == player::Wrap::PingPong,
                 }
             }),
-            fast_review: self.fast_review,
+            fast_review: self.playback.fast_review(),
             video_only: self.workspace.video_only(),
             audio_only: self.workspace.audio_only(),
             source_tracks: self.workspace.source_controls().clone(),
@@ -1871,8 +1869,8 @@ impl Live {
             window_clipboard: self.workspace.copied_window_kind(),
             cue_clipboard: self.workspace.clipboard_cues(),
             preview: self
-                .preview_error
-                .as_deref()
+                .playback
+                .preview_error()
                 .map_or(vidcut_commands::PreviewStatus::Ok(true), |e| {
                     vidcut_commands::PreviewStatus::Error(e.to_string())
                 }),

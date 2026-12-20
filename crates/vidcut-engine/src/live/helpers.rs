@@ -346,7 +346,7 @@ pub(crate) fn render_cache(
     dry_run: bool,
 ) -> Result<vidcut_commands::CacheStatusAnswer> {
     let upscale = crate::preferences::load().is_ok_and(|p| p.viewer.upscale);
-    render_cache::render_all(project, upscale, cancel, dry_run)
+    owners::playback::render_cache::render_all(project, upscale, cancel, dry_run)
 }
 
 pub(super) fn cancelled() -> Error {
