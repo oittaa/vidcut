@@ -14,15 +14,9 @@ use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg;
 
 pub trait VideoMetaStore: Send + Sync {
-    fn put_video(
-        &self,
-        dir: &Path,
-        name: &str,
-        keys: &[Key],
-        made: &MadeRecord,
-    ) -> std::io::Result<()>;
-    fn remove_video(&self, dir: &Path, name: &str);
-    fn get_made(&self, dir: &Path, name: &str) -> Option<MadeRecord>;
+    fn put_video(&self, name: &str, keys: &[Key], made: &MadeRecord) -> std::io::Result<()>;
+    fn remove_video(&self, name: &str);
+    fn get_made(&self, name: &str) -> Option<MadeRecord>;
 }
 
 static META_STORE: OnceLock<&'static dyn VideoMetaStore> = OnceLock::new();
@@ -109,7 +103,7 @@ pub fn write(
                     .map_err(|e| Error::Invalid(format!("replacing {}: {e}", dest.display())))?;
                 let record = made_record(made);
                 if let Some(store) = META_STORE.get()
-                    && let Err(e) = store.put_video(dir, &file_name, keys, &record)
+                    && let Err(e) = store.put_video(&file_name, keys, &record)
                 {
                     let _ = std::fs::remove_file(&dest);
                     return Err(Error::Invalid(format!(
@@ -119,7 +113,7 @@ pub fn write(
                 }
                 if !vidcut_system::disk_cache::added(&dest) {
                     if let Some(store) = META_STORE.get() {
-                        store.remove_video(dir, &file_name);
+                        store.remove_video(&file_name);
                     }
                     return Err(Error::Invalid(
                         "the disk cache has no room for the render cache".into(),
@@ -162,9 +156,8 @@ pub(crate) fn kept(input: &Input) -> Option<Arc<[Arc<Cached>]>> {
     if path.extension().is_none_or(|e| e != FILE) {
         return None;
     }
-    let dir = path.parent()?;
     let name = path.file_name()?.to_str()?;
-    let MadeRecord { written, frames } = META_STORE.get()?.get_made(dir, name)?;
+    let MadeRecord { written, frames } = META_STORE.get()?.get_made(name)?;
     Some(
         frames
             .into_iter()

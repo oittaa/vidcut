@@ -1178,11 +1178,13 @@ fn segment(plan: &RenderPlan, look: &Look, start: i64, frames: i64) -> RenderPla
     }
 }
 
+pub type ListedMeta = (Vec<(String, Vec<Key>)>, Vec<Key>);
+
 pub trait MetaStore: Send + Sync {
-    fn list(&self, dir: &Path) -> (Vec<(String, Vec<Key>)>, Vec<Key>);
-    fn remove_video(&self, dir: &Path, name: &str);
+    fn list(&self, dir: &Path, names: &[String]) -> Result<ListedMeta, String>;
+    fn remove_video(&self, name: &str);
     fn add_drop(&self, dir: &Path, mark: Key);
-    fn clear_dir(&self, dir: &Path);
+    fn clear_dir(&self, dir: &Path, names: &[String]);
 }
 
 static META_STORE: OnceLock<&'static dyn MetaStore> = OnceLock::new();
@@ -1199,46 +1201,66 @@ fn file_name(file: &Path) -> Option<&str> {
 pub struct Index {
     frames: HashMap<Key, (Arc<Path>, u32)>,
     files: HashMap<Arc<Path>, Arc<[Key]>>,
+    orphans: Vec<Arc<Path>>,
     marks: HashSet<Key>,
     dir: Option<PathBuf>,
+    meta_failed: bool,
 }
 
 impl Index {
     pub fn scan(dir: &Path) -> Self {
-        Self::listed(dir, true)
+        Self::listed(dir)
     }
 
     pub fn read(dir: &Path) -> Self {
-        Self::listed(dir, false)
+        Self::listed(dir)
     }
 
-    fn listed(dir: &Path, prune: bool) -> Self {
-        let store = META_STORE.get().copied();
-        let (videos, drops) = store.map_or_else(|| (Vec::new(), Vec::new()), |s| s.list(dir));
+    fn listed(dir: &Path) -> Self {
+        let mut disk: Vec<(PathBuf, String)> = Vec::new();
+        if let Ok(listing) = std::fs::read_dir(dir) {
+            for e in listing.flatten() {
+                let path = e.path();
+                if path.is_file()
+                    && is_cache_video(&path)
+                    && let Some(name) = file_name(&path)
+                {
+                    let name = name.to_string();
+                    disk.push((path, name));
+                }
+            }
+        }
+        let Some(store) = META_STORE.get().copied() else {
+            return Self {
+                dir: Some(dir.to_path_buf()),
+                meta_failed: true,
+                ..Self::default()
+            };
+        };
+        let names: Vec<String> = disk.iter().map(|(_, n)| n.clone()).collect();
+        let (videos, drops) = match store.list(dir, &names) {
+            Ok(data) => data,
+            Err(_) => {
+                return Self {
+                    dir: Some(dir.to_path_buf()),
+                    meta_failed: true,
+                    ..Self::default()
+                };
+            }
+        };
+        let mut by_name: HashMap<String, Vec<Key>> = videos.into_iter().collect();
         let mut index = Self {
             marks: drops.into_iter().collect(),
             dir: Some(dir.to_path_buf()),
             ..Self::default()
         };
-        let mut known_names = HashSet::new();
-        for (name, keys) in videos {
-            let file = dir.join(&name);
-            if file.is_file() && !keys.is_empty() {
-                known_names.insert(name);
-                index.add(&file, &keys);
-            } else if prune && let Some(s) = store {
-                s.remove_video(dir, &name);
-            }
-        }
-        if prune && let Ok(listing) = std::fs::read_dir(dir) {
-            for e in listing.flatten() {
-                let path = e.path();
-                if is_cache_video(&path)
-                    && let Some(name) = file_name(&path)
-                    && !known_names.contains(name)
-                {
-                    let _ = std::fs::remove_file(&path);
-                }
+        for (path, name) in disk {
+            if let Some(keys) = by_name.remove(&name)
+                && !keys.is_empty()
+            {
+                index.add(&path, &keys);
+            } else {
+                index.orphans.push(path.into());
             }
         }
         index
@@ -1292,10 +1314,8 @@ impl Index {
             }
         }
         let _ = std::fs::remove_file(file);
-        if let (Some(s), Some(dir), Some(name)) =
-            (META_STORE.get(), self.dir.as_deref(), file_name(file))
-        {
-            s.remove_video(dir, name);
+        if let (Some(s), Some(name)) = (META_STORE.get(), file_name(file)) {
+            s.remove_video(name);
         }
     }
 
@@ -1304,9 +1324,30 @@ impl Index {
         for f in files {
             self.remove(&f);
         }
+        let mut cleared_names = Vec::new();
+        for f in self.orphans.drain(..) {
+            let _ = std::fs::remove_file(&f);
+            if let Some(name) = file_name(&f) {
+                cleared_names.push(name.to_string());
+            }
+        }
+        if let Some(dir) = self.dir.as_deref()
+            && let Ok(listing) = std::fs::read_dir(dir)
+        {
+            for e in listing.flatten() {
+                let path = e.path();
+                if path.is_file()
+                    && is_cache_video(&path)
+                    && let Some(name) = file_name(&path)
+                {
+                    let _ = std::fs::remove_file(&path);
+                    cleared_names.push(name.to_string());
+                }
+            }
+        }
         self.marks.clear();
         if let (Some(s), Some(dir)) = (META_STORE.get(), self.dir.as_deref()) {
-            s.clear_dir(dir);
+            s.clear_dir(dir, &cleared_names);
         }
     }
 
@@ -1340,13 +1381,20 @@ impl Index {
     }
 
     pub fn sparing(&self, keep: &std::collections::HashSet<Key>) -> usize {
+        if self.meta_failed {
+            return 0;
+        }
         self.files
             .values()
             .filter(|keys| keys.iter().all(|k| !keep.contains(k)))
             .count()
+            + self.orphans.len()
     }
 
     pub fn keep_only(&mut self, keep: &std::collections::HashSet<Key>) -> usize {
+        if self.meta_failed {
+            return 0;
+        }
         let unused: Vec<Arc<Path>> = self
             .files
             .iter()
@@ -1356,7 +1404,11 @@ impl Index {
         for f in &unused {
             self.remove(f);
         }
-        unused.len()
+        let orphans = self.orphans.len();
+        for f in self.orphans.drain(..) {
+            let _ = std::fs::remove_file(&f);
+        }
+        unused.len() + orphans
     }
 
     pub fn drop_with(&mut self, gone: &std::collections::HashSet<Key>) -> usize {

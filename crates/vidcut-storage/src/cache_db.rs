@@ -13,11 +13,11 @@ use vidcut_project::render_cache::MadeRecord;
 
 pub const FILE_NAME: &str = "cache.db";
 const APP_ID: i32 = 0x5643_4344;
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 const SCHEMA: &str = "\
 PRAGMA application_id = 1447248708;
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 CREATE TABLE encoder_tests (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     key TEXT NOT NULL,
@@ -63,11 +63,9 @@ CREATE TABLE speech_replies (
     bytes BLOB NOT NULL
 );
 CREATE TABLE render_cache_videos (
-    dir TEXT NOT NULL,
-    name TEXT NOT NULL,
+    name TEXT PRIMARY KEY,
     keys BLOB NOT NULL,
-    made BLOB,
-    PRIMARY KEY (dir, name)
+    made BLOB
 );
 CREATE TABLE render_cache_drops (
     dir TEXT NOT NULL,
@@ -687,7 +685,48 @@ impl CacheDb {
             .unwrap_or((0, 0))
     }
 
-    pub fn reset_report(dir: &Path) -> Result<Vec<String>> {
+    fn is_drop_resettable(drop_dir: &str, cache_dir: &Path, keep_dirs: &[PathBuf]) -> bool {
+        let p = Path::new(drop_dir);
+        p.starts_with(cache_dir) && !keep_dirs.iter().any(|k| p.starts_with(k))
+    }
+
+    pub fn has_kept_rows(dir: &Path, keep_downloads: bool, keep_dirs: &[PathBuf]) -> bool {
+        if keep_downloads {
+            return true;
+        }
+        let Ok(Some(db)) = Self::open_existing(dir) else {
+            return false;
+        };
+        let Ok(tx) = db.conn.unchecked_transaction() else {
+            return false;
+        };
+        let has_videos = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM render_cache_videos LIMIT 1)",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .is_ok_and(|n| n != 0);
+        if has_videos {
+            return true;
+        }
+        let canon_cache = Self::dir_key(dir);
+        let cache_path = Path::new(&canon_cache);
+        let Ok(mut stmt) = tx.prepare_cached("SELECT DISTINCT dir FROM render_cache_drops") else {
+            return false;
+        };
+        let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
+            return false;
+        };
+        rows.flatten()
+            .any(|d| !Self::is_drop_resettable(&d, cache_path, keep_dirs))
+    }
+
+    pub fn reset_report(
+        dir: &Path,
+        keep_downloads: bool,
+        keep_dirs: &[PathBuf],
+    ) -> Result<Vec<String>> {
         let Some(db) = Self::open_existing(dir)? else {
             return Ok(Vec::new());
         };
@@ -709,21 +748,49 @@ impl CacheDb {
             "plugin_scanned",
             "plugin_extra",
             "plugin_failed",
-            "render_cache_videos",
-            "render_cache_drops",
         ] {
             if has(table)? {
                 removed.push(table.into());
             }
         }
+        if !keep_downloads && has("speech_replies")? {
+            removed.push("speech_replies".into());
+        }
+        let canon_cache = Self::dir_key(dir);
+        let cache_path = Path::new(&canon_cache);
+        let has_resettable_drops = {
+            let mut stmt = tx
+                .prepare_cached("SELECT DISTINCT dir FROM render_cache_drops")
+                .map_err(|e| db_err(&db.path, e))?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| db_err(&db.path, e))?;
+            let mut hit = false;
+            for row in rows {
+                if Self::is_drop_resettable(
+                    &row.map_err(|e| db_err(&db.path, e))?,
+                    cache_path,
+                    keep_dirs,
+                ) {
+                    hit = true;
+                    break;
+                }
+            }
+            hit
+        };
+        if has_resettable_drops {
+            removed.push("render_cache_drops".into());
+        }
         tx.commit().map_err(|e| db_err(&db.path, e))?;
         Ok(removed)
     }
 
-    pub fn reset_keep_downloads(dir: &Path) -> Result<()> {
+    pub fn reset_keep(dir: &Path, keep_downloads: bool, keep_dirs: &[PathBuf]) -> Result<()> {
         let Some(mut db) = Self::open_existing(dir)? else {
             return Ok(());
         };
+        let canon_cache = Self::dir_key(dir);
+        let cache_path = Path::new(&canon_cache);
         let tx = db
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -735,10 +802,32 @@ impl CacheDb {
             "plugin_scanned",
             "plugin_extra",
             "plugin_failed",
-            "render_cache_videos",
-            "render_cache_drops",
         ] {
             tx.execute(&format!("DELETE FROM {table}"), [])
+                .map_err(|e| db_err(&db.path, e))?;
+        }
+        if !keep_downloads {
+            tx.execute("DELETE FROM speech_replies", [])
+                .map_err(|e| db_err(&db.path, e))?;
+        }
+        let drop_dirs: Vec<String> = {
+            let mut stmt = tx
+                .prepare_cached("SELECT DISTINCT dir FROM render_cache_drops")
+                .map_err(|e| db_err(&db.path, e))?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| db_err(&db.path, e))?;
+            let mut dirs = Vec::new();
+            for row in rows {
+                let d = row.map_err(|e| db_err(&db.path, e))?;
+                if Self::is_drop_resettable(&d, cache_path, keep_dirs) {
+                    dirs.push(d);
+                }
+            }
+            dirs
+        };
+        for d in drop_dirs {
+            tx.execute("DELETE FROM render_cache_drops WHERE dir = ?1", params![d])
                 .map_err(|e| db_err(&db.path, e))?;
         }
         tx.commit().map_err(|e| db_err(&db.path, e))?;
@@ -758,7 +847,7 @@ impl CacheDb {
         bytes.as_chunks::<16>().0.to_vec()
     }
 
-    pub fn render_cache_entries(dir: &Path) -> Result<RenderCacheEntries> {
+    pub fn render_cache_entries(dir: &Path, names: &[String]) -> Result<RenderCacheEntries> {
         let Some(db) = Self::open_existing(&vidcut_system::dirs::cache())? else {
             return Ok((Vec::new(), Vec::new()));
         };
@@ -770,16 +859,16 @@ impl CacheDb {
         let mut videos = Vec::new();
         {
             let mut stmt = tx
-                .prepare_cached("SELECT name, keys FROM render_cache_videos WHERE dir = ?1")
+                .prepare_cached("SELECT keys FROM render_cache_videos WHERE name = ?1")
                 .map_err(|e| db_err(&db.path, e))?;
-            let rows = stmt
-                .query_map(params![&key], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
-                })
-                .map_err(|e| db_err(&db.path, e))?;
-            for row in rows {
-                let (name, raw) = row.map_err(|e| db_err(&db.path, e))?;
-                videos.push((name, Self::decode_keys(&raw)));
+            for name in names {
+                let mut rows = stmt
+                    .query_map(params![name], |r| r.get::<_, Vec<u8>>(0))
+                    .map_err(|e| db_err(&db.path, e))?;
+                if let Some(row) = rows.next() {
+                    let raw = row.map_err(|e| db_err(&db.path, e))?;
+                    videos.push((name.clone(), Self::decode_keys(&raw)));
+                }
             }
         }
         let mut drops = Vec::new();
@@ -801,14 +890,8 @@ impl CacheDb {
         Ok((videos, drops))
     }
 
-    pub fn render_cache_put_video(
-        dir: &Path,
-        name: &str,
-        keys: &[[u8; 16]],
-        made: &MadeRecord,
-    ) -> Result<()> {
+    pub fn render_cache_put_video(name: &str, keys: &[[u8; 16]], made: &MadeRecord) -> Result<()> {
         let mut db = Self::open()?;
-        let dir_key = Self::dir_key(dir);
         let raw_keys: Vec<u8> = keys.iter().flatten().copied().collect();
         let made_blob = mp_enc(made)?;
         let tx = db
@@ -816,41 +899,39 @@ impl CacheDb {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| db_err(&db.path, e))?;
         tx.execute(
-            "INSERT OR REPLACE INTO render_cache_videos (dir, name, keys, made) VALUES (?1, ?2, ?3, ?4)",
-            params![dir_key, name, raw_keys, made_blob],
+            "INSERT OR REPLACE INTO render_cache_videos (name, keys, made) VALUES (?1, ?2, ?3)",
+            params![name, raw_keys, made_blob],
         )
         .map_err(|e| db_err(&db.path, e))?;
         tx.commit().map_err(|e| db_err(&db.path, e))
     }
 
-    pub fn render_cache_made(dir: &Path, name: &str) -> Option<MadeRecord> {
+    pub fn render_cache_made(name: &str) -> Option<MadeRecord> {
         let db = Self::open_existing(&vidcut_system::dirs::cache())
             .ok()
             .flatten()?;
-        let dir_key = Self::dir_key(dir);
         let mut stmt = db
             .conn
-            .prepare_cached("SELECT made FROM render_cache_videos WHERE dir = ?1 AND name = ?2")
+            .prepare_cached("SELECT made FROM render_cache_videos WHERE name = ?1")
             .ok()?;
         let mut rows = stmt
-            .query_map(params![dir_key, name], |r| r.get::<_, Option<Vec<u8>>>(0))
+            .query_map(params![name], |r| r.get::<_, Option<Vec<u8>>>(0))
             .ok()?;
         let bytes = rows.next()?.ok()??;
         mp_dec(&db.path, &bytes).ok()
     }
 
-    pub fn render_cache_remove_video(dir: &Path, name: &str) -> Result<()> {
+    pub fn render_cache_remove_video(name: &str) -> Result<()> {
         let Some(mut db) = Self::open_existing(&vidcut_system::dirs::cache())? else {
             return Ok(());
         };
-        let dir_key = Self::dir_key(dir);
         let tx = db
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| db_err(&db.path, e))?;
         tx.execute(
-            "DELETE FROM render_cache_videos WHERE dir = ?1 AND name = ?2",
-            params![dir_key, name],
+            "DELETE FROM render_cache_videos WHERE name = ?1",
+            params![name],
         )
         .map_err(|e| db_err(&db.path, e))?;
         tx.commit().map_err(|e| db_err(&db.path, e))
@@ -871,7 +952,7 @@ impl CacheDb {
         tx.commit().map_err(|e| db_err(&db.path, e))
     }
 
-    pub fn render_cache_clear_dir(dir: &Path) -> Result<()> {
+    pub fn render_cache_clear_dir(dir: &Path, names: &[String]) -> Result<()> {
         let Some(mut db) = Self::open_existing(&vidcut_system::dirs::cache())? else {
             return Ok(());
         };
@@ -880,11 +961,13 @@ impl CacheDb {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| db_err(&db.path, e))?;
-        tx.execute(
-            "DELETE FROM render_cache_videos WHERE dir = ?1",
-            params![&dir_key],
-        )
-        .map_err(|e| db_err(&db.path, e))?;
+        for name in names {
+            tx.execute(
+                "DELETE FROM render_cache_videos WHERE name = ?1",
+                params![name],
+            )
+            .map_err(|e| db_err(&db.path, e))?;
+        }
         tx.execute(
             "DELETE FROM render_cache_drops WHERE dir = ?1",
             params![&dir_key],

@@ -116,9 +116,13 @@ impl Live {
         let folder = self.render.files().proxies_in(&home);
         self.still_dir = Arc::from(self.render.files().stills_in(&home));
         self.powergrades_dir = Arc::from(env.powergrades_dir());
-        let stamp = vidcut_storage::app_db::AppDb::powergrades_rev().unwrap_or(0);
+        let stamp = vidcut_storage::app_db::AppDb::powergrades_rev();
         let mut pg_err = None;
-        if self.powergrades_stamp != Some(stamp) {
+        let stale = match stamp {
+            Ok(rev) => self.powergrades_stamp != Some(rev),
+            Err(_) => true,
+        };
+        if stale {
             match env.load_powergrades_with_rev() {
                 Ok((pg, rev)) => {
                     self.powergrades = Arc::new(pg);

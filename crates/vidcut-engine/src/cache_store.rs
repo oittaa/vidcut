@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use vidcut_ai::speech_api::ReplyCache;
-use vidcut_plan::render_cache::{Key, MetaStore};
+use vidcut_plan::render_cache::{Key, ListedMeta, MetaStore};
 use vidcut_play::plugins::CatalogStore;
 use vidcut_play::render_cache::VideoMetaStore;
 use vidcut_project::plugins::PluginCatalog;
@@ -39,12 +39,15 @@ impl ReplyCache for DbReplyCache {
 struct DbRenderMeta;
 
 impl MetaStore for DbRenderMeta {
-    fn list(&self, dir: &Path) -> (Vec<(String, Vec<Key>)>, Vec<Key>) {
-        CacheDb::render_cache_entries(dir).unwrap_or_default()
+    fn list(&self, dir: &Path, names: &[String]) -> Result<ListedMeta, String> {
+        CacheDb::render_cache_entries(dir, names).map_err(|e| {
+            vidcut_log::warn!("reading render cache metadata for {}: {e}", dir.display());
+            e.message
+        })
     }
 
-    fn remove_video(&self, dir: &Path, name: &str) {
-        if let Err(e) = CacheDb::render_cache_remove_video(dir, name) {
+    fn remove_video(&self, name: &str) {
+        if let Err(e) = CacheDb::render_cache_remove_video(name) {
             vidcut_log::warn!("removing render cache row {name}: {e}");
         }
     }
@@ -55,30 +58,24 @@ impl MetaStore for DbRenderMeta {
         }
     }
 
-    fn clear_dir(&self, dir: &Path) {
-        if let Err(e) = CacheDb::render_cache_clear_dir(dir) {
+    fn clear_dir(&self, dir: &Path, names: &[String]) {
+        if let Err(e) = CacheDb::render_cache_clear_dir(dir, names) {
             vidcut_log::warn!("clearing render cache metadata for {}: {e}", dir.display());
         }
     }
 }
 
 impl VideoMetaStore for DbRenderMeta {
-    fn put_video(
-        &self,
-        dir: &Path,
-        name: &str,
-        keys: &[Key],
-        made: &MadeRecord,
-    ) -> std::io::Result<()> {
-        CacheDb::render_cache_put_video(dir, name, keys, made).map_err(std::io::Error::other)
+    fn put_video(&self, name: &str, keys: &[Key], made: &MadeRecord) -> std::io::Result<()> {
+        CacheDb::render_cache_put_video(name, keys, made).map_err(std::io::Error::other)
     }
 
-    fn remove_video(&self, dir: &Path, name: &str) {
-        MetaStore::remove_video(self, dir, name);
+    fn remove_video(&self, name: &str) {
+        MetaStore::remove_video(self, name);
     }
 
-    fn get_made(&self, dir: &Path, name: &str) -> Option<MadeRecord> {
-        CacheDb::render_cache_made(dir, name)
+    fn get_made(&self, name: &str) -> Option<MadeRecord> {
+        CacheDb::render_cache_made(name)
     }
 }
 
