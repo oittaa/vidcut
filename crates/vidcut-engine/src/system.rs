@@ -84,6 +84,46 @@ pub(crate) fn network(path: &std::path::Path) -> bool {
     vidcut_system::dirs::on_network(path)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GpuDecoding {
+    pub on: bool,
+    pub gpu: Option<String>,
+}
+
+impl std::fmt::Display for GpuDecoding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.on {
+            "GPU decoding on"
+        } else {
+            "GPU decoding off, the CPU decodes everything"
+        })?;
+        match &self.gpu {
+            Some(id) => {
+                let name = vidcut_media::gpus::find(vidcut_media::gpus::list(), id)
+                    .map_or("", |g| g.name.as_str());
+                write!(f, "; the GPU in use is {name} ({id})")
+            }
+            None => f.write_str("; no GPU is listed here"),
+        }
+    }
+}
+
+impl GpuDecoding {
+    pub(crate) fn of(gpu: &vidcut_settings::preferences::Gpu) -> Self {
+        Self {
+            on: gpu.acceleration && gpu.decoding,
+            gpu: vidcut_media::gpus::in_use().map(|g| g.id),
+        }
+    }
+
+    pub(crate) fn own_decoder(&self) -> Option<vidcut_media::hw::GpuDecoder> {
+        self.on
+            .then(vidcut_media::hw::GpuDecoder::best)
+            .flatten()
+            .and_then(|d| d.own().ok())
+    }
+}
+
 #[cfg(windows)]
 mod windows {
     use windows_sys::Win32::System::Registry::{

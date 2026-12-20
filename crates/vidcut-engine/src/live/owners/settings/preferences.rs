@@ -124,7 +124,7 @@ pub fn cache_policy() -> Policy {
     policy_of(&read().unwrap_or_default())
 }
 
-fn policy_of(p: &Preferences) -> Policy {
+pub(super) fn policy_of(p: &Preferences) -> Policy {
     let limit = match p.cache.limit {
         vidcut_settings::preferences::CacheLimit::Percent => cache::Limit::Percent(p.cache.percent),
         vidcut_settings::preferences::CacheLimit::Gb => cache::Limit::Gb(p.cache.gb),
@@ -141,55 +141,21 @@ pub(crate) fn gpu_acceleration() -> bool {
 }
 
 pub(crate) fn audio_device() -> Option<String> {
-    load()
-        .ok()
-        .map(|p| p.player.audio_device)
-        .filter(|d| !d.is_empty())
+    load().ok().and_then(|p| audio_device_of(&p))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct GpuDecoding {
-    pub on: bool,
-    pub gpu: Option<String>,
+pub(super) fn audio_device_of(p: &Preferences) -> Option<String> {
+    (!p.player.audio_device.is_empty()).then(|| p.player.audio_device.clone())
 }
+
+pub(crate) use crate::system::GpuDecoding;
 
 pub(crate) fn gpu_decoding() -> GpuDecoding {
-    let on = load().map_or(true, |p| p.gpu.acceleration && p.gpu.decoding);
-    GpuDecoding {
-        on,
-        gpu: vidcut_media::gpus::in_use().map(|g| g.id),
-    }
+    GpuDecoding::of(&load().map(|p| p.gpu).unwrap_or_default())
 }
 
-impl std::fmt::Display for GpuDecoding {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(if self.on {
-            "GPU decoding on"
-        } else {
-            "GPU decoding off, the CPU decodes everything"
-        })?;
-        match &self.gpu {
-            Some(id) => {
-                let name = vidcut_media::gpus::find(vidcut_media::gpus::list(), id)
-                    .map_or("", |g| g.name.as_str());
-                write!(f, "; the GPU in use is {name} ({id})")
-            }
-            None => f.write_str("; no GPU is listed here"),
-        }
-    }
-}
-
-impl GpuDecoding {
-    pub(crate) fn own_decoder(&self) -> Option<vidcut_media::hw::GpuDecoder> {
-        self.on
-            .then(vidcut_media::hw::GpuDecoder::best)
-            .flatten()
-            .and_then(|d| d.own().ok())
-    }
-}
-
-pub(crate) fn player_budget() -> vidcut_play::player::Budget {
-    let p = load().map(|p| p.player).unwrap_or_default();
+pub(super) fn player_budget_of(p: &Preferences) -> vidcut_play::player::Budget {
+    let p = &p.player;
     let mb = |n: u64| usize::try_from(n.saturating_mul(1 << 20)).unwrap_or(usize::MAX);
     vidcut_play::player::Budget {
         memory: match p.memory_mb {
@@ -341,14 +307,7 @@ pub(crate) fn set_favorite_effects(
     Ok(p.favorite_effects)
 }
 
-pub(crate) fn bindings() -> Bindings {
-    read()
-        .ok()
-        .and_then(|p| bindings_of(&p).ok())
-        .unwrap_or_default()
-}
-
-fn bindings_of(p: &Preferences) -> Result<Bindings> {
+pub(super) fn bindings_of(p: &Preferences) -> Result<Bindings> {
     let set = match &p.key_set {
         None => Custom::new(),
         Some(name) => {

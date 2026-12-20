@@ -84,7 +84,14 @@ fn run(cli: &Cli) -> Result<()> {
             }
             leave_own_console();
             let _ = vidcut_system::threads::spawn("vidcut-cache", Work::Job, || {
-                cache::start(vidcut_engine::preferences::cache_policy(), cache::Disk::of);
+                cache::start(
+                    cache::Policy {
+                        limit: cache::Limit::Gb(None),
+                        proxies: std::path::PathBuf::new(),
+                        render: std::path::PathBuf::new(),
+                    },
+                    cache::Disk::of,
+                );
                 loop {
                     std::thread::sleep(cache::REBUILD_EVERY);
                     cache::rebuild();

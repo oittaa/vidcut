@@ -15,26 +15,21 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             toggle,
         }) => {
             match job.pieces.record("settings", || {
-                crate::preferences::set_favorite_effects(
+                live.settings.set_favorite_effects_cmd(
                     add.as_deref(),
                     remove.as_deref(),
                     toggle.as_deref(),
                     envelope.dry_run,
                 )
             }) {
-                Ok(favorites) => {
-                    if !envelope.dry_run {
-                        live.settings.set_favorite_effects(&favorites);
-                    }
-                    Step::Now(Ok(Response {
-                        result: vidcut_commands::Answer::Picture(
-                            vidcut_commands::PictureAnswer::EffectsFavorites(
-                                vidcut_commands::EffectsFavoritesAnswer { favorites },
-                            ),
+                Ok(favorites) => Step::Now(Ok(Response {
+                    result: vidcut_commands::Answer::Picture(
+                        vidcut_commands::PictureAnswer::EffectsFavorites(
+                            vidcut_commands::EffectsFavoritesAnswer { favorites },
                         ),
-                        ..Response::default()
-                    }))
-                }
+                    ),
+                    ..Response::default()
+                })),
                 Err(e) => Step::Now(Err(e)),
             }
         }

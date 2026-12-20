@@ -103,6 +103,7 @@ pub(in crate::live) enum JobWork {
     CacheRender {
         project: Box<Project>,
         path: PathBuf,
+        upscale: bool,
         dry_run: bool,
     },
     SaveDynamicsPreset {

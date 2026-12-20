@@ -44,6 +44,70 @@ pub(in crate::live) fn frame_rate_notice(
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     let sheet_id = &live.sheet();
     match envelope.request {
+        Request::Timeline(TimelineCommand::IndexLayoutsList {}) => Step::Now(
+            job.pieces
+                .record("settings", || live.settings.index_layouts_list())
+                .map(|a| Response {
+                    result: vidcut_commands::Answer::Timeline(
+                        vidcut_commands::TimelineAnswer::IndexLayoutsList(Box::new(a)),
+                    ),
+                    ..Response::default()
+                }),
+        ),
+        Request::Timeline(TimelineCommand::IndexLayoutsSave {
+            name,
+            columns,
+            widths,
+            overwrite,
+        }) => {
+            let res = job.pieces.record("settings", || {
+                live.settings.index_layouts_save(
+                    &name,
+                    &columns,
+                    &widths,
+                    overwrite,
+                    envelope.dry_run,
+                )
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| Response {
+                result: vidcut_commands::Answer::Timeline(
+                    vidcut_commands::TimelineAnswer::IndexLayoutsSave(Box::new(a)),
+                ),
+                ..Response::default()
+            }))
+        }
+        Request::Timeline(TimelineCommand::IndexLayoutsUse { name }) => {
+            let res = job.pieces.record("settings", || {
+                live.settings
+                    .index_layouts_use(name.as_deref(), envelope.dry_run)
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| Response {
+                result: vidcut_commands::Answer::Timeline(
+                    vidcut_commands::TimelineAnswer::IndexLayoutsUse(Box::new(a)),
+                ),
+                ..Response::default()
+            }))
+        }
+        Request::Timeline(TimelineCommand::IndexLayoutsDelete { name }) => {
+            let res = job.pieces.record("settings", || {
+                live.settings.index_layouts_delete(&name, envelope.dry_run)
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| Response {
+                result: vidcut_commands::Answer::Timeline(
+                    vidcut_commands::TimelineAnswer::IndexLayoutsDelete(a),
+                ),
+                ..Response::default()
+            }))
+        }
         r if r.is_projectless() => live.run_projectless(Envelope {
             request: r,
             ..envelope
@@ -235,59 +299,6 @@ pub(super) fn run_project_task(
     })
 }
 
-pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> Result<Response> {
-    let response = match &envelope.request {
-        Request::Timeline(TimelineCommand::IndexLayoutsList {}) => Response {
-            result: vidcut_commands::Answer::Timeline(
-                vidcut_commands::TimelineAnswer::IndexLayoutsList(Box::new(
-                    pieces.record("settings", crate::preferences::index_layouts_list)?,
-                )),
-            ),
-            ..Response::default()
-        },
-        Request::Timeline(TimelineCommand::IndexLayoutsSave {
-            name,
-            columns,
-            widths,
-            overwrite,
-        }) => Response {
-            result: vidcut_commands::Answer::Timeline(
-                vidcut_commands::TimelineAnswer::IndexLayoutsSave(Box::new(pieces.record(
-                    "settings",
-                    || {
-                        crate::preferences::index_layouts_save(
-                            name,
-                            columns,
-                            widths,
-                            *overwrite,
-                            envelope.dry_run,
-                        )
-                    },
-                )?)),
-            ),
-            ..Response::default()
-        },
-        Request::Timeline(TimelineCommand::IndexLayoutsUse { name }) => Response {
-            result: vidcut_commands::Answer::Timeline(
-                vidcut_commands::TimelineAnswer::IndexLayoutsUse(Box::new(
-                    pieces.record("settings", || {
-                        crate::preferences::index_layouts_use(name.as_deref(), envelope.dry_run)
-                    })?,
-                )),
-            ),
-            ..Response::default()
-        },
-        Request::Timeline(TimelineCommand::IndexLayoutsDelete { name }) => Response {
-            result: vidcut_commands::Answer::Timeline(
-                vidcut_commands::TimelineAnswer::IndexLayoutsDelete(
-                    pieces.record("settings", || {
-                        crate::preferences::index_layouts_delete(name, envelope.dry_run)
-                    })?,
-                ),
-            ),
-            ..Response::default()
-        },
-        _ => return Err(Error::internal("command is not projectless")),
-    };
-    Ok(response)
+pub(super) fn run_projectless(_envelope: Envelope, _pieces: &mut LocalPieces) -> Result<Response> {
+    Err(Error::internal("command is not projectless"))
 }

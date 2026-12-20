@@ -312,10 +312,10 @@ pub(super) fn shown(mut plan: RenderPlan, upscale: bool) -> RenderPlan {
 
 pub(crate) fn render_cache(
     project: (&Project, &Path),
+    upscale: bool,
     cancel: Arc<AtomicBool>,
     dry_run: bool,
 ) -> Result<vidcut_commands::CacheStatusAnswer> {
-    let upscale = crate::preferences::load().is_ok_and(|p| p.viewer.upscale);
     owners::playback::render_cache::render_all(project, upscale, cancel, dry_run)
 }
 

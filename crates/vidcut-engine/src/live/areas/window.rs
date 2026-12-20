@@ -87,33 +87,23 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
     match envelope.request {
         Request::Window(WindowCommand::ViewerGuides(patch)) => {
             match job.pieces.record("settings", || {
-                crate::preferences::set_guides(&patch, envelope.dry_run)
+                live.settings.set_guides_cmd(&patch, envelope.dry_run)
             }) {
-                Ok(a) => {
-                    if !envelope.dry_run {
-                        live.settings.set_guides(a.guides);
-                    }
-                    Step::Now(Ok(Response {
-                        result: Answer::Window(WindowAnswer::ViewerGuides(a)),
-                        ..Response::default()
-                    }))
-                }
+                Ok(a) => Step::Now(Ok(Response {
+                    result: Answer::Window(WindowAnswer::ViewerGuides(a)),
+                    ..Response::default()
+                })),
                 Err(e) => Step::Now(Err(e)),
             }
         }
         Request::Window(WindowCommand::ViewerScopes(patch)) => {
             match job.pieces.record("settings", || {
-                crate::preferences::set_scopes(&patch, envelope.dry_run)
+                live.settings.set_scopes_cmd(&patch, envelope.dry_run)
             }) {
-                Ok(a) => {
-                    if !envelope.dry_run {
-                        live.settings.set_scopes(a.scopes);
-                    }
-                    Step::Now(Ok(Response {
-                        result: Answer::Window(WindowAnswer::ViewerScopes(a)),
-                        ..Response::default()
-                    }))
-                }
+                Ok(a) => Step::Now(Ok(Response {
+                    result: Answer::Window(WindowAnswer::ViewerScopes(a)),
+                    ..Response::default()
+                })),
                 Err(e) => Step::Now(Err(e)),
             }
         }

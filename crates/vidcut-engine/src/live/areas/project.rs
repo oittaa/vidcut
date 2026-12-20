@@ -55,6 +55,150 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 ..Response::default()
             }))
         }
+        Request::Project(ProjectCommand::PreferencesGet {}) => Step::Now(
+            job.pieces
+                .record("settings", || live.settings.get_preferences())
+                .map(|a| {
+                    crate::session::project_answer(vidcut_commands::ProjectAnswer::PreferencesGet(
+                        Box::new(a),
+                    ))
+                }),
+        ),
+        Request::Project(ProjectCommand::PreferencesSet(patch)) => {
+            let res = job.pieces.record("settings", || {
+                live.settings.set_preferences(&patch, envelope.dry_run)
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| {
+                crate::session::project_answer(vidcut_commands::ProjectAnswer::PreferencesSet(
+                    Box::new(a),
+                ))
+            }))
+        }
+        Request::Project(ProjectCommand::PreferencesReset {}) => {
+            let res = job.pieces.record("settings", || {
+                live.settings.reset_preferences(envelope.dry_run)
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| {
+                crate::session::project_answer(vidcut_commands::ProjectAnswer::PreferencesReset(
+                    Box::new(a),
+                ))
+            }))
+        }
+        Request::Project(ProjectCommand::KeysList { key }) => Step::Now(
+            job.pieces
+                .record("settings", || live.settings.keys_list(key))
+                .map(|a| {
+                    crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysList(a))
+                }),
+        ),
+        Request::Project(ProjectCommand::KeysSet { action, keys }) => {
+            let res = job.pieces.record("settings", || {
+                live.settings.keys_set(action, &keys, envelope.dry_run)
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| {
+                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysSet(Box::new(a)))
+            }))
+        }
+        Request::Project(ProjectCommand::KeysReset { action }) => {
+            let res = job.pieces.record("settings", || {
+                live.settings.keys_reset(action, envelope.dry_run)
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| {
+                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysReset(Box::new(
+                    a,
+                )))
+            }))
+        }
+        Request::Project(ProjectCommand::KeysSets {}) => Step::Now(
+            job.pieces
+                .record("settings", || live.settings.keys_sets())
+                .map(|a| {
+                    crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysSets(a))
+                }),
+        ),
+        Request::Project(ProjectCommand::KeysUse { set }) => {
+            let res = job.pieces.record("settings", || {
+                live.settings.keys_use(&set, envelope.dry_run)
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| {
+                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysUse(Box::new(a)))
+            }))
+        }
+        Request::Project(ProjectCommand::KeysSave {
+            name,
+            overwrite,
+            keys,
+            from,
+        }) => {
+            let res = job.pieces.record("settings", || {
+                live.settings.keys_save(
+                    &name,
+                    overwrite,
+                    keys.as_ref(),
+                    from.as_deref(),
+                    envelope.dry_run,
+                )
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| {
+                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysSave(a))
+            }))
+        }
+        Request::Project(ProjectCommand::KeysDelete { name }) => {
+            let res = job.pieces.record("settings", || {
+                live.settings.keys_delete(&name, envelope.dry_run)
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| {
+                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysDelete(a))
+            }))
+        }
+        Request::Project(ProjectCommand::KeysExport { set, path }) => Step::Now(
+            job.pieces
+                .record("settings", || {
+                    live.settings.keys_export(&set, &path, envelope.dry_run)
+                })
+                .map(|a| {
+                    crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysExport(a))
+                }),
+        ),
+        Request::Project(ProjectCommand::KeysImport {
+            path,
+            name,
+            overwrite,
+        }) => {
+            let res = job.pieces.record("settings", || {
+                live.settings
+                    .keys_import(&path, name.as_deref(), overwrite, envelope.dry_run)
+            });
+            if res.is_ok() && !live.headless && !envelope.dry_run {
+                live.dirty = true;
+            }
+            Step::Now(res.map(|a| {
+                crate::session::project_answer(vidcut_commands::ProjectAnswer::KeysImport(
+                    Box::new(a),
+                ))
+            }))
+        }
         r if r.is_projectless() => live.run_projectless(Envelope {
             request: r,
             ..envelope
@@ -153,6 +297,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     Box::new(JobWork::CacheRender {
                         project: Box::new(project),
                         path,
+                        upscale: live.settings.show_upscale(),
                         dry_run: envelope.dry_run,
                     }),
                 );
@@ -418,12 +563,13 @@ pub(in crate::live) fn tool_notice(cmd: &ProjectCommand, r: &Response) -> Option
 pub(in crate::live) fn run_cache_render(
     project: &vidcut_project::Project,
     path: &std::path::Path,
+    upscale: bool,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     dry_run: bool,
     pieces: &mut LocalPieces,
 ) -> Result<Response> {
     let status = pieces.record("export", || {
-        crate::live::render_cache((project, path), cancel, dry_run)
+        crate::live::render_cache((project, path), upscale, cancel, dry_run)
     })?;
     Ok(Response {
         result: vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::CacheRender(
@@ -629,79 +775,11 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
                 pieces.record("ai", || crate::session::models_check(model, *download))?,
             )))
         }
-        Request::Project(ProjectCommand::PreferencesGet {}) => {
-            project_answer(vidcut_commands::ProjectAnswer::PreferencesGet(Box::new(
-                pieces.record("settings", crate::preferences::get)?,
-            )))
-        }
         Request::Project(ProjectCommand::CacheList {}) => {
             project_answer(vidcut_commands::ProjectAnswer::CacheList(
                 pieces.record("storage", crate::render_caches::list)?,
             ))
         }
-        Request::Project(ProjectCommand::KeysList { key }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysList(
-                pieces.record("settings", || crate::preferences::keys_list(*key))?,
-            ))
-        }
-        Request::Project(ProjectCommand::KeysSet { action, keys }) => project_answer(
-            vidcut_commands::ProjectAnswer::KeysSet(Box::new(pieces.record("settings", || {
-                crate::preferences::keys_set(*action, keys, envelope.dry_run)
-            })?)),
-        ),
-        Request::Project(ProjectCommand::KeysReset { action }) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysReset(Box::new(
-                pieces.record("settings", || {
-                    crate::preferences::keys_reset(*action, envelope.dry_run)
-                })?,
-            )))
-        }
-        Request::Project(ProjectCommand::KeysSets {}) => {
-            project_answer(vidcut_commands::ProjectAnswer::KeysSets(
-                pieces.record("settings", crate::preferences::keys_sets)?,
-            ))
-        }
-        Request::Project(ProjectCommand::KeysUse { set }) => project_answer(
-            vidcut_commands::ProjectAnswer::KeysUse(Box::new(pieces.record("settings", || {
-                crate::preferences::keys_use(set, envelope.dry_run)
-            })?)),
-        ),
-        Request::Project(ProjectCommand::KeysSave {
-            name,
-            overwrite,
-            keys,
-            from,
-        }) => project_answer(vidcut_commands::ProjectAnswer::KeysSave(pieces.record(
-            "settings",
-            || {
-                crate::preferences::keys_save(
-                    name,
-                    *overwrite,
-                    keys.as_ref(),
-                    from.as_deref(),
-                    envelope.dry_run,
-                )
-            },
-        )?)),
-        Request::Project(ProjectCommand::KeysDelete { name }) => project_answer(
-            vidcut_commands::ProjectAnswer::KeysDelete(pieces.record("settings", || {
-                crate::preferences::keys_delete(name, envelope.dry_run)
-            })?),
-        ),
-        Request::Project(ProjectCommand::KeysExport { set, path }) => project_answer(
-            vidcut_commands::ProjectAnswer::KeysExport(pieces.record("settings", || {
-                crate::preferences::keys_export(set, path, envelope.dry_run)
-            })?),
-        ),
-        Request::Project(ProjectCommand::KeysImport {
-            path,
-            name,
-            overwrite,
-        }) => project_answer(vidcut_commands::ProjectAnswer::KeysImport(Box::new(
-            pieces.record("settings", || {
-                crate::preferences::keys_import(path, name.as_deref(), *overwrite, envelope.dry_run)
-            })?,
-        ))),
         Request::Project(ProjectCommand::ServicesSetKey { service, key }) => project_answer(
             vidcut_commands::ProjectAnswer::ServicesSetKey(pieces.record("storage", || {
                 crate::services::set_key(*service, key.as_deref(), envelope.dry_run)
@@ -712,18 +790,6 @@ pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> R
                 crate::services::remove_key(*service, envelope.dry_run)
             })?),
         ),
-        Request::Project(ProjectCommand::PreferencesSet(patch)) => {
-            project_answer(vidcut_commands::ProjectAnswer::PreferencesSet(Box::new(
-                pieces.record("settings", || {
-                    crate::preferences::set(patch, envelope.dry_run)
-                })?,
-            )))
-        }
-        Request::Project(ProjectCommand::PreferencesReset {}) => {
-            project_answer(vidcut_commands::ProjectAnswer::PreferencesReset(Box::new(
-                pieces.record("settings", || crate::preferences::reset(envelope.dry_run))?,
-            )))
-        }
         Request::Project(ProjectCommand::Probe { .. }) => {
             let mut editor = vidcut_edit::Editor::new(
                 vidcut_project::Project::new(Default::default()),

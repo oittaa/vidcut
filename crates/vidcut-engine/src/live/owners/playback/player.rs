@@ -61,7 +61,7 @@ pub(crate) struct Player {
     bouncing: Option<f64>,
     muted: bool,
     scrubbing: bool,
-    decoding: crate::preferences::GpuDecoding,
+    decoding: crate::system::GpuDecoding,
     audio_device: Option<String>,
     shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     plays_on: PlaysOn,
@@ -74,8 +74,10 @@ impl Player {
     pub(crate) fn new(
         viewer: Option<ViewerHandle>,
         on_picture: Arc<dyn Fn() + Send + Sync>,
+        decoding: crate::system::GpuDecoding,
+        audio_device: Option<String>,
+        shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     ) -> Self {
-        let decoding = crate::preferences::gpu_decoding();
         vidcut_log::debug!("the player starts with {decoding}");
         Self {
             viewer,
@@ -98,11 +100,8 @@ impl Player {
             muted: false,
             scrubbing: true,
             decoding,
-            audio_device: crate::preferences::audio_device(),
-            shuttle_audio: crate::preferences::load()
-                .unwrap_or_default()
-                .player
-                .shuttle_audio,
+            audio_device,
+            shuttle_audio,
             plays_on: PlaysOn::Default,
             audio_error: None,
             subtitles: [None, None],
@@ -653,7 +652,7 @@ impl Player {
         }
     }
 
-    pub(crate) fn follow_decoding(&mut self, decoding: crate::preferences::GpuDecoding) -> bool {
+    pub(crate) fn follow_decoding(&mut self, decoding: crate::system::GpuDecoding) -> bool {
         if self.decoding == decoding {
             return false;
         }
