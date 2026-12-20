@@ -267,23 +267,48 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 ..Response::default()
             }))
         }
-        Request::Project(ProjectCommand::RegistersPaste(vidcut_commands::RegistersPaste {
-            slot,
-            scope,
-            clips,
-            attributes,
-            keyframes,
-            ripple,
-        })) => {
-            let (next, meta) = match live.project.registers_paste_envelope(RegisterPasteArgs {
-                meta: (envelope.if_rev, envelope.dry_run, envelope.client),
+        Request::Project(ProjectCommand::RegistersPaste(_)) => {
+            if live.headless
+                && let Err(e) = live.project.load_headless(&envelope)
+            {
+                return Step::Now(Err(e));
+            }
+            let Request::Project(ProjectCommand::RegistersPaste(vidcut_commands::RegistersPaste {
                 slot,
                 scope,
                 clips,
-                attributes: attributes.as_deref(),
+                attributes,
                 keyframes,
                 ripple,
-            }) {
+            })) = envelope.request
+            else {
+                unreachable!()
+            };
+            let check = Envelope {
+                request: Request::Project(ProjectCommand::RegistersPaste(
+                    vidcut_commands::RegistersPaste {
+                        slot,
+                        scope,
+                        clips: vidcut_commands::OneOrMany::Many(Vec::new()),
+                        attributes: None,
+                        keyframes: None,
+                        ripple: None,
+                    },
+                )),
+                ..envelope
+            };
+            let (next, meta) = match live.project.registers_paste_envelope(
+                RegisterPasteArgs {
+                    meta: (check.if_rev, check.dry_run, check.client.clone()),
+                    slot,
+                    scope,
+                    clips,
+                    attributes: attributes.as_deref(),
+                    keyframes,
+                    ripple,
+                },
+                &check,
+            ) {
                 Ok(res) => res,
                 Err(e) => return Step::Now(Err(e)),
             };
@@ -648,39 +673,13 @@ fn run_projectless(envelope: Envelope) -> Result<Response> {
     Ok(response)
 }
 
+pub(super) fn is_cache_render(cmd: &ProjectCommand) -> bool {
+    matches!(cmd, ProjectCommand::CacheRender {})
+}
+
 pub(crate) fn headless(ctx: &mut HeadlessCtx<'_, '_>, envelope: Envelope) -> Result<Response> {
     let project_answer = crate::session::project_answer;
     let response = match &envelope.request {
-        Request::Project(ProjectCommand::RegistersPaste(vidcut_commands::RegistersPaste {
-            slot,
-            scope,
-            clips,
-            attributes,
-            keyframes,
-            ripple,
-        })) => {
-            let store = ctx.open()?;
-            let env = AvEnv::for_project(store.path());
-            let (next, meta) = crate::registers::paste_envelope(
-                Some(&store),
-                None,
-                (envelope.if_rev, envelope.dry_run, envelope.client),
-                *slot,
-                *scope,
-                clips.clone(),
-                attributes.as_deref(),
-                *keyframes,
-                *ripple,
-            )?;
-            let settings = env.settings_for(&next.request);
-            let mut resp = crate::project_file::transact(&store, |editor| {
-                crate::env::apply_sync(editor, next, &settings, &env, None)
-            })?;
-            resp.result = vidcut_commands::Answer::Project(
-                vidcut_commands::ProjectAnswer::RegistersPaste(meta),
-            );
-            resp
-        }
         Request::Project(ProjectCommand::CacheRender {}) => {
             let (store, editor) = ctx.read()?;
             let project = editor.project().clone();

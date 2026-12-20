@@ -70,6 +70,17 @@ pub(in crate::live) struct ProjectRefresh {
     pub(in crate::live) errors: Vec<String>,
 }
 
+pub(in crate::live) struct HeadlessCommit<'a> {
+    pub(in crate::live) output: Box<vidcut_edit::editor::EditOutput>,
+    pub(in crate::live) envelope: &'a Envelope,
+    pub(in crate::live) now_ms: u64,
+    pub(in crate::live) settings: &'a vidcut_edit::EditSettings,
+    pub(in crate::live) known: &'a mut vidcut_edit::editor::KnownValues,
+    pub(in crate::live) env: &'a AvEnv,
+    pub(in crate::live) file_effects: &'a vidcut_edit::editor::EditEffects,
+    pub(in crate::live) dry_run: bool,
+}
+
 pub(in crate::live) struct RegisterSaveArgs {
     pub(in crate::live) sheet_id: SheetId,
     pub(in crate::live) slot: u8,
@@ -359,6 +370,90 @@ impl ProjectOwner {
             return (Err(vidcut_base::Error::invalid("no project is open")), None);
         };
         open.commit_with(output, mutation, after_pg)
+    }
+
+    pub(in crate::live) fn commit_headless(
+        &mut self,
+        args: HeadlessCommit<'_>,
+    ) -> Result<Response> {
+        let Some(h) = self.headless.as_mut() else {
+            return Err(vidcut_base::Error::internal("not in headless mode"));
+        };
+        let Some((canonical, editor)) = h.loaded.as_ref() else {
+            return Err(vidcut_base::Error::usage(
+                "no project: pass -p FILE or set VIDCUT_PROJECT",
+            ));
+        };
+        let canonical = canonical.clone();
+        let base_rev = editor.project().rev;
+        let HeadlessCommit {
+            output,
+            envelope,
+            now_ms,
+            settings,
+            known,
+            env,
+            file_effects,
+            dry_run,
+        } = args;
+        let store = Store::open(&canonical)?;
+        let res = crate::project_file::transact(&store, |fresh| {
+            if fresh.project().rev == base_rev {
+                let expected_pg = known.powergrades.as_ref().and_then(|r| r.as_ref().ok());
+                return fresh.commit_with(*output, |pg| {
+                    crate::env::commit_effects(env, pg, expected_pg, file_effects, dry_run)
+                });
+            }
+            loop {
+                match fresh.calculate(envelope.clone(), now_ms, settings, known, None)? {
+                    vidcut_edit::editor::EditOutcome::Need(need) if !need.is_async() => {
+                        crate::env::fetch_sync_need(need, env, known)?;
+                    }
+                    vidcut_edit::editor::EditOutcome::Need(need) => {
+                        return Err(vidcut_base::Error::conflict(need.conflict_message()));
+                    }
+                    vidcut_edit::editor::EditOutcome::Done(mut again) => {
+                        crate::env::verify_transcripts(&again.effects.used_transcripts)?;
+                        let effects = std::mem::take(&mut again.effects);
+                        again.effects.pg = effects.pg;
+                        let again_effects = vidcut_edit::editor::EditEffects {
+                            used_transcripts: Vec::new(),
+                            pg: None,
+                            file_writes: effects.file_writes,
+                            render_stills: effects.render_stills,
+                            import_stills: effects.import_stills,
+                            copy_stills: effects.copy_stills,
+                            export_stills: effects.export_stills,
+                            write_sidecars: effects.write_sidecars,
+                            remove_transcripts: effects.remove_transcripts,
+                            mask_puts: effects.mask_puts,
+                            remove_proxies: effects.remove_proxies,
+                            save_voices: effects.save_voices,
+                        };
+                        if !again.commits() {
+                            if !dry_run {
+                                crate::env::apply_file_effects(env, &again_effects)?;
+                            }
+                            break Ok(again.response);
+                        }
+                        let expected_pg = known.powergrades.as_ref().and_then(|r| r.as_ref().ok());
+                        break fresh.commit_with(*again, |pg| {
+                            crate::env::commit_effects(
+                                env,
+                                pg,
+                                expected_pg,
+                                &again_effects,
+                                dry_run,
+                            )
+                        });
+                    }
+                }
+            }
+        });
+        drop(store);
+        let resp = res?;
+        h.last_rev = Some(resp.rev);
+        Ok(resp)
     }
 
     pub(in crate::live) fn refresh(
@@ -731,9 +826,30 @@ impl ProjectOwner {
     }
 
     pub(in crate::live) fn registers_paste_envelope(
-        &self,
+        &mut self,
         args: RegisterPasteArgs<'_>,
+        envelope: &Envelope,
     ) -> Result<(Envelope, vidcut_commands::RegistersPasteAnswer)> {
+        if let Some(h) = &mut self.headless {
+            let path = h.path.as_deref().ok_or_else(|| {
+                vidcut_base::Error::usage("no project: pass -p FILE or set VIDCUT_PROJECT")
+            })?;
+            let store = Store::open(path)?;
+            let rev = store.rev()?;
+            h.last_rev = Some(rev);
+            envelope.check_rev(rev)?;
+            return crate::registers::paste_envelope(
+                Some(&store),
+                None,
+                args.meta,
+                args.slot,
+                args.scope,
+                args.clips,
+                args.attributes,
+                args.keyframes,
+                args.ripple,
+            );
+        }
         let store = self.open.as_ref().map(OpenProject::store_between_saves);
         crate::registers::paste_envelope(
             store,

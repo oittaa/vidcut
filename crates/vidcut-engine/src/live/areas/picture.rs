@@ -49,7 +49,7 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             live.run_projectless(dry_run, move || run_projectless(env))
         }
         request @ Request::Picture(PictureCommand::PictureAnalyzeLens { .. })
-            if !envelope.dry_run =>
+            if !live.headless && !envelope.dry_run =>
         {
             let sheet_id = &live.sheet();
             let mut envelope = Envelope {

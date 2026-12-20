@@ -25,13 +25,11 @@ pub(crate) fn runs_headless_now(request: &Request) -> bool {
     if request.is_projectless() || request.is_live() {
         return true;
     }
-    if request.is_mutation() {
-        return false;
-    }
     match request {
         Request::Export(_) => false,
         Request::Window(cmd) => !window::is_frame_render(cmd),
         Request::Media(cmd) => !media::is_storyboard_render(cmd),
+        Request::Project(cmd) => !project::is_cache_render(cmd),
         _ => true,
     }
 }
