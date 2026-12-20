@@ -73,6 +73,7 @@ pub struct Config {
     pub hardware: bool,
     pub gpu_pictures: vidcut_media::hw::GpuPictures,
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
+    pub audio_plugins: crate::plugins::ScanConfig,
 }
 
 impl Default for Config {
@@ -84,6 +85,7 @@ impl Default for Config {
             hardware: false,
             gpu_pictures: Vec::new(),
             shuttle_audio: vidcut_project::playback::ShuttleAudio::default(),
+            audio_plugins: crate::plugins::ScanConfig::default(),
         }
     }
 }
@@ -151,6 +153,7 @@ pub(crate) struct Control {
     pub(crate) trims_gen: u64,
     pub muted: bool,
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
+    pub audio_plugins: crate::plugins::ScanConfig,
     scrubbing: bool,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
@@ -248,6 +251,7 @@ pub(crate) struct AudioSnap {
     pub(crate) trims_gen: u64,
     pub muted: bool,
     pub shuttle_audio: vidcut_project::playback::ShuttleAudio,
+    pub audio_plugins: crate::plugins::ScanConfig,
     pub scrub: Option<(i64, u64)>,
     pub looping: Option<(i64, i64)>,
     pub bounds: Option<(i64, i64)>,
@@ -607,6 +611,7 @@ impl Shared {
             trims_gen: ctl.trims_gen,
             muted: ctl.muted,
             shuttle_audio: ctl.shuttle_audio,
+            audio_plugins: ctl.audio_plugins.clone(),
             scrub: ctl.scrub,
             looping: ctl.looping,
             bounds: ctl.bounds,
@@ -747,6 +752,7 @@ impl Player {
                 trims_gen: 0,
                 muted: false,
                 shuttle_audio: config.shuttle_audio,
+                audio_plugins: config.audio_plugins,
                 scrubbing: config.audio_scrubbing,
                 scrub: None,
                 looping: None,
@@ -1009,6 +1015,14 @@ impl Player {
         }
         self.shared
             .change(false, |ctl, _, _| ctl.shuttle_audio = mode);
+    }
+
+    pub fn set_audio_plugins(&self, plugins: crate::plugins::ScanConfig) {
+        if self.shared.control().audio_plugins == plugins {
+            return;
+        }
+        self.shared
+            .change(false, |ctl, _, _| ctl.audio_plugins = plugins);
     }
 
     pub fn pause(&self) {

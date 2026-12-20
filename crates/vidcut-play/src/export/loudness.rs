@@ -3,13 +3,14 @@ use vidcut_project::analysis::Loudness;
 use vidcut_project::loudness::Meter;
 
 use super::audio::AudioMix;
+use crate::plugins::ScanConfig;
 use vidcut_media::control::RenderControl;
 use vidcut_media::error::Result;
 use vidcut_media::sound::{DECLICK_MS, loudness_weights};
 
-pub fn loudness(plan: &RenderPlan) -> Result<Loudness> {
+pub fn loudness(plan: &RenderPlan, plugins: &ScanConfig) -> Result<Loudness> {
     let tracks = [(plan.bus, plan.channels)];
-    let mut each = tracks_loudness(plan, &tracks, DECLICK_MS, None)?;
+    let mut each = tracks_loudness(plan, &tracks, DECLICK_MS, None, plugins)?;
     Ok(each.swap_remove(0))
 }
 
@@ -23,6 +24,7 @@ pub(crate) fn tracks_loudness(
     tracks: &[(usize, u16)],
     declick_ms: u32,
     control: Option<&RenderControl>,
+    plugins: &ScanConfig,
 ) -> Result<Vec<Loudness>> {
     go_on(control)?;
     vidcut_media::init();
@@ -30,7 +32,7 @@ pub(crate) fn tracks_loudness(
     let total = plan.samples();
     let channels: Vec<u16> = tracks.iter().map(|t| t.1.max(1)).collect();
     let first = channels.first().copied().unwrap_or(1);
-    let mut mix = AudioMix::planned(plan, rate, first, declick_ms);
+    let mut mix = AudioMix::planned(plan, rate, first, declick_ms, plugins);
     let more: Vec<(usize, u16)> = (tracks.iter().zip(&channels).skip(1))
         .map(|(t, &c)| (t.0, c))
         .collect();

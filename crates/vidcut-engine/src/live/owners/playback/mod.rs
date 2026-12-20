@@ -416,6 +416,15 @@ impl PlaybackOwner {
             .is_some_and(|p| p.follow_shuttle_audio(mode))
     }
 
+    pub(in crate::live) fn follow_audio_plugins(
+        &mut self,
+        plugins: vidcut_play::plugins::ScanConfig,
+    ) -> bool {
+        self.player
+            .as_mut()
+            .is_some_and(|p| p.follow_audio_plugins(plugins))
+    }
+
     pub(in crate::live) fn reread_luts(&mut self) {
         if let Some(player) = &mut self.player {
             player.reread_luts();
@@ -727,9 +736,10 @@ impl PlaybackOwner {
         &self,
         decoding: GpuDecoding,
         audio_device: Option<String>,
+        audio_plugins: vidcut_play::plugins::ScanConfig,
     ) {
         if let Some(player) = &self.player {
-            player.set_viewer_settings(decoding, audio_device);
+            player.set_viewer_settings(decoding, audio_device, audio_plugins);
         }
     }
 

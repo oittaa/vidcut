@@ -114,6 +114,7 @@ struct Look {
     lut: Option<vidcut_draw::screen::Lut>,
     matted: bool,
     fonts: FontSet,
+    gpu_decoding: bool,
 }
 
 struct Matte {
@@ -159,6 +160,7 @@ impl Look {
             lut: None,
             matted: false,
             fonts: FontSet::default(),
+            gpu_decoding: true,
         }
     }
 
@@ -182,6 +184,13 @@ impl Look {
 
     fn with_fonts(self, fonts: FontSet) -> Self {
         Self { fonts, ..self }
+    }
+
+    fn with_gpu_decoding(self, gpu_decoding: bool) -> Self {
+        Self {
+            gpu_decoding,
+            ..self
+        }
     }
 
     fn plain(&self, size: (u32, u32)) -> bool {
@@ -1924,6 +1933,10 @@ impl Drawer {
         self
     }
 
+    pub(crate) fn set_gpu_decoding(&mut self, enabled: bool) {
+        self.screen.set_gpu_decoding(enabled);
+    }
+
     fn also(&mut self, more: Vec<MoreOut>) {
         self.more = more
             .into_iter()
@@ -2198,6 +2211,7 @@ fn draw_to(
     let (gpu, screen) = (drawing(&single.on), &mut single.screen);
     let ((w, h), form) = (look.size, look.form);
     screen.set_fonts(&look.fonts);
+    screen.set_gpu_decoding(look.gpu_decoding);
     screen.draw_pending(
         gpu,
         Some(&picture),
@@ -2531,6 +2545,7 @@ impl VideoFrames {
             drawer.screen.set_frame_size(Some(self.timeline_size));
             drawer.screen.set_resize_filter(self.resize_filter);
             drawer.screen.set_fonts(&self.fonts);
+            drawer.screen.set_gpu_decoding(self.decoder.is_some());
             self.max_texture = Some(drawer.on.card.device.limits().max_texture_dimension_2d);
             let (out, reading) = (self.maker.out(), self.maker.reading());
             self.maker = Maker::new(out, drawer.keeps(), reading).holding().drawing();
@@ -3614,7 +3629,9 @@ impl VideoFrames {
         let Some(look) = look else {
             return self.shown(i, s, layer, changed);
         };
-        let look = look.with_fonts(self.fonts.clone());
+        let look = look
+            .with_fonts(self.fonts.clone())
+            .with_gpu_decoding(self.decoder.is_some());
         let look = match has_alpha {
             true => look.with_alpha(*alpha_mode, false),
             false => look,
@@ -3768,7 +3785,8 @@ impl VideoFrames {
             kernel,
             (vidcut_media::card::held::Depth::Float, self.timeline),
         )
-        .with_fonts(self.fonts.clone());
+        .with_fonts(self.fonts.clone())
+        .with_gpu_decoding(self.decoder.is_some());
         let aim = self.aim(s, placed, upscale);
         let timeline = self.timeline;
         let src = &mut self.open[s];

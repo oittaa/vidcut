@@ -12,7 +12,6 @@ use vidcut_settings::shortcuts::{
 use vidcut_storage::cache::{self, Policy};
 use vidcut_storage::settings::{key_sets, preferences as prefs_storage, themes};
 
-use crate::system::audio_plugin_scan_config;
 use crate::thumbcache;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,16 +26,8 @@ fn lock_file(dry_run: bool) -> Result<Option<File>> {
     (!dry_run).then(|| prefs_storage::lock(&path)).transpose()
 }
 
-fn apply_runtime(p: &Preferences) {
-    vidcut_media::gpus::choose(&p.gpu.device);
-    vidcut_media::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
-    vidcut_play::plugins::set_config(audio_plugin_scan_config(p));
-    vidcut_media::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
-}
-
-pub(super) fn read_noting_and_apply() -> Result<(Preferences, Vec<String>)> {
-    let (p, ignored) = read_noting()?;
-    apply_runtime(&p);
+pub(super) fn read_noting() -> Result<(Preferences, Vec<String>)> {
+    let (p, ignored, _) = read_raw()?;
     Ok((p, ignored))
 }
 
@@ -63,9 +54,7 @@ fn load_with_own_layout_check_in(
 pub(super) fn load_with_own_layout_check(
     last: &mut Option<OwnLayoutWrite>,
 ) -> Result<(Preferences, Vec<String>, bool)> {
-    let (p, ignored, own) = load_with_own_layout_check_in(&prefs_storage::path(), last)?;
-    apply_runtime(&p);
-    Ok((p, ignored, own))
+    load_with_own_layout_check_in(&prefs_storage::path(), last)
 }
 
 pub(super) fn read_playback_files() -> Result<PlaybackFiles> {
@@ -73,18 +62,11 @@ pub(super) fn read_playback_files() -> Result<PlaybackFiles> {
 }
 
 fn load_current() -> Result<Preferences> {
-    let p = read()?;
-    apply_runtime(&p);
-    Ok(p)
+    read()
 }
 
 fn read() -> Result<Preferences> {
     read_noting().map(|(p, _)| p)
-}
-
-fn read_noting() -> Result<(Preferences, Vec<String>)> {
-    let (p, ignored, _) = read_raw()?;
-    Ok((p, ignored))
 }
 
 fn read_raw() -> Result<(Preferences, Vec<String>, Option<String>)> {
@@ -146,7 +128,7 @@ pub(super) fn get_of(p: &Preferences, ignored: &[String]) -> vidcut_commands::Pr
 pub(super) fn reset(
     dry_run: bool,
     last: &mut Option<OwnLayoutWrite>,
-) -> Result<(vidcut_commands::PreferencesResetAnswer, Preferences)> {
+) -> Result<(Option<PathBuf>, Preferences)> {
     let _file = lock_file(dry_run)?;
     let path = prefs_storage::path();
     let backup = path.exists().then(|| free_backup(&path));
@@ -158,13 +140,7 @@ pub(super) fn reset(
         write(&p, last)?;
         *last = None;
     }
-    Ok((
-        vidcut_commands::PreferencesResetAnswer {
-            inner: describe(&p),
-            backup,
-        },
-        p,
-    ))
+    Ok((backup, p))
 }
 
 fn free_backup(path: &std::path::Path) -> PathBuf {
@@ -179,7 +155,7 @@ pub(super) fn set(
     patch: &PreferencesPatch,
     dry_run: bool,
     last: &mut Option<OwnLayoutWrite>,
-) -> Result<(vidcut_commands::PreferencesAnswer, Preferences)> {
+) -> Result<Preferences> {
     let _file = lock_file(dry_run)?;
     let mut patch = patch.clone();
     if let Some(theme) = patch.appearance.as_mut().and_then(|a| a.theme.as_mut()) {
@@ -197,7 +173,7 @@ pub(super) fn set(
     if !dry_run {
         write(&p, last)?;
     }
-    Ok((describe(&p), p))
+    Ok(p)
 }
 
 pub(super) fn set_guides(
@@ -743,14 +719,9 @@ fn write_in(
 
 fn write(p: &Preferences, last: &mut Option<OwnLayoutWrite>) -> Result<()> {
     write_in(&prefs_storage::path(), last, p)?;
-    vidcut_media::gpus::choose(&p.gpu.device);
-    vidcut_media::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
-    vidcut_play::plugins::set_config(audio_plugin_scan_config(p));
-    vidcut_media::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
     if !p.thumbnails.disk_cache {
         thumbcache::clear().map_err(|e| Error::internal(e.to_string()))?;
     }
-    cache::set_policy(policy_of(p));
     Ok(())
 }
 
@@ -842,7 +813,7 @@ fn gpu_info(g: &vidcut_media::gpus::Gpu) -> vidcut_commands::GpuInfo {
     }
 }
 
-fn describe(p: &Preferences) -> vidcut_commands::PreferencesAnswer {
+pub(super) fn describe(p: &Preferences) -> vidcut_commands::PreferencesAnswer {
     use vidcut_settings::preferences::{CacheCodec, ProxyCodec};
     let decoding = p.gpu.acceleration && p.gpu.decoding;
     let played = crate::export::plays(decoding);

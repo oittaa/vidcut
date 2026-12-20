@@ -92,15 +92,36 @@ pub(crate) fn run_headless(
 const SOURCE: PlayerId = PlayerId::Source;
 const TIMELINE: PlayerId = PlayerId::Timeline;
 
+pub(in crate::live) fn set_player_budget(budget: vidcut_play::player::Budget) {
+    vidcut_play::player::set_budget(budget);
+}
+
+pub(in crate::live) fn apply_process_settings(
+    prefs: &vidcut_settings::preferences::Preferences,
+    cache_policy: vidcut_storage::cache::Policy,
+    player_budget: vidcut_play::player::Budget,
+) {
+    vidcut_media::gpus::choose(&prefs.gpu.device);
+    vidcut_media::decode::braw::set_sdk_path(&prefs.camera_raw.braw_sdk);
+    vidcut_storage::cache::set_policy(cache_policy);
+    set_player_budget(player_budget);
+}
+
 impl Live {
     fn new_headless(project: Option<PathBuf>) -> Self {
         crate::cache_store::ready();
+        let settings = owners::settings::SettingsOwner::headless();
+        apply_process_settings(
+            settings.prefs(),
+            settings.cache_policy(),
+            vidcut_play::player::Budget::both(0),
+        );
         let (tx, rx) = std::sync::mpsc::channel();
         Self {
             tx,
             rx,
             messages: owners::messages::MessagesOwner::new(),
-            settings: owners::settings::SettingsOwner::headless(),
+            settings,
             jobs: owners::jobs::JobsOwner::new(),
             media_facts: owners::media_facts::MediaFactsOwner::headless(),
             workspace: owners::workspace::WorkspaceOwner::new(),
@@ -930,15 +951,44 @@ impl Live {
         }
     }
 
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(in crate::live) fn effective_player_budget(&self) -> vidcut_play::player::Budget {
+        if self.headless {
+            return vidcut_play::player::Budget::both(0);
+        }
+        self.settings.player_budget()
+    }
+
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    pub(in crate::live) fn effective_player_budget(&self) -> vidcut_play::player::Budget {
+        if self.headless {
+            return vidcut_play::player::Budget::both(0);
+        }
+        let mut budget = self.settings.player_budget();
+        if self.jobs.is_hearing() {
+            budget.video = Some(budget.video.map_or(HEARING_VIDEO, |v| v.min(HEARING_VIDEO)));
+        }
+        budget
+    }
+
     pub(in crate::live) fn apply_preferences(
         &mut self,
         reloaded: owners::settings::PrefsReloaded,
     ) -> bool {
-        vidcut_storage::cache::set_policy(reloaded.cache_policy);
-        self.playback
-            .set_viewer_settings(reloaded.gpu_decoding.clone(), reloaded.audio_device.clone());
-        let mut changed = self.playback.follow_decoding(reloaded.gpu_decoding);
+        apply_process_settings(
+            &reloaded.prefs,
+            reloaded.cache_policy,
+            self.effective_player_budget(),
+        );
+        let gpu_decoding = crate::system::GpuDecoding::of(&reloaded.prefs.gpu);
+        self.playback.set_viewer_settings(
+            gpu_decoding.clone(),
+            reloaded.audio_device.clone(),
+            reloaded.audio_plugins.clone(),
+        );
+        let mut changed = self.playback.follow_decoding(gpu_decoding);
         changed |= self.playback.follow_audio(reloaded.audio_device);
+        changed |= self.playback.follow_audio_plugins(reloaded.audio_plugins);
         changed |= self
             .playback
             .follow_shuttle_audio(reloaded.prefs.player.shuttle_audio);
@@ -957,7 +1007,6 @@ impl Live {
             self.media_facts.clear_thumbs();
             self.check_media();
         }
-        self.follow_budget();
         if let Some(e) = reloaded.theme_notice {
             self.notice(e, true);
         }

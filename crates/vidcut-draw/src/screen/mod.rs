@@ -124,6 +124,7 @@ pub struct Screen {
     resize_filter: vidcut_project::model::ResizeFilter,
     drawn_resize_filter: vidcut_project::model::ResizeFilter,
     fonts: FontSet,
+    software_decode: bool,
     draws: u64,
     plots: scope::Plots,
     scope_wanted: Vec<(Scope, (u32, u32))>,
@@ -222,6 +223,14 @@ impl Screen {
     pub fn set_fonts(&mut self, fonts: &FontSet) {
         if self.fonts != *fonts {
             self.fonts = fonts.clone();
+            self.drawn = None;
+        }
+    }
+
+    pub fn set_gpu_decoding(&mut self, enabled: bool) {
+        let software = !enabled;
+        if self.software_decode != software {
+            self.software_decode = software;
             self.drawn = None;
         }
     }
@@ -366,6 +375,7 @@ impl Screen {
         }
         for slot in &mut self.slots {
             slot.set_fonts(&self.fonts);
+            slot.set_gpu_decoding(!self.software_decode);
         }
         #[cfg(any(target_os = "linux", windows))]
         for (i, slot) in self.slots.iter_mut().enumerate() {
@@ -444,6 +454,7 @@ impl Screen {
             ShotsOf::Timeline => None,
         });
         let clock = std::time::Instant::now();
+        self.blurred.set_gpu_decoding(!self.software_decode);
         self.blurred.sized(gpu, size, in_frame, n, &self.fonts);
         let blurred = &mut self.blurred;
         let binds: Vec<Bound> = layers
@@ -972,6 +983,7 @@ impl Screen {
         full.alpha = alpha;
         full.resize_filter = self.resize_filter;
         full.set_fonts(&self.fonts);
+        full.set_gpu_decoding(!self.software_decode);
         full.timeline_grade = self.timeline_grade.clone();
         full.set_frame_size(Some(whole));
         std::mem::swap(&mut self.shots, &mut full.shots);
@@ -1012,6 +1024,7 @@ impl Screen {
         let from = self.full.as_ref().and_then(|f| f.wide.as_ref());
         let wide = self.wide.as_ref().expect("made above");
         if let Some(from) = from {
+            self.blurred.set_gpu_decoding(!self.software_decode);
             self.blurred.sized(gpu, size, whole, 1, &self.fonts);
             let view = self
                 .blurred

@@ -3155,11 +3155,13 @@ fn completed_clips(prepared: &Prepared, done_outputs: usize) -> Vec<ClipId> {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn run(
     prepared: &Prepared,
     available: &Availability,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     control: &vidcut_media::control::RenderControl,
+    plugins: &vidcut_play::plugins::ScanConfig,
     mut unfinished: Option<Box<engine::Unfinished>>,
     completed: &mut Vec<ClipId>,
     progress: &mut dyn FnMut(usize, &Path, Progress),
@@ -3194,6 +3196,7 @@ pub(crate) fn run(
             &o.subtitles,
             control,
             unfinished.take(),
+            plugins,
             &mut |pr| progress(i, &o.written(), pr),
         );
         let made = match outcome {

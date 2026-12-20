@@ -95,6 +95,7 @@ struct Producer {
     trims_gen: Option<u64>,
     muted: bool,
     shuttle_audio: vidcut_project::playback::ShuttleAudio,
+    audio_plugins: crate::plugins::ScanConfig,
     looping: Option<(i64, i64)>,
     bounds: Option<(i64, i64)>,
     waiting: Waiting,
@@ -110,7 +111,13 @@ pub(crate) fn run(shared: Arc<Shared>) {
     let sound = first.plan.played.sound();
     let plan = &sound.plan;
     let mut p = Producer {
-        mix: AudioMix::planned(plan, plan.sample_rate, plan.channels, DECLICK_MS),
+        mix: AudioMix::planned(
+            plan,
+            plan.sample_rate,
+            plan.channels,
+            DECLICK_MS,
+            &first.audio_plugins,
+        ),
         plan: first.plan.clone(),
         plan_gen: first.plan_gen,
         planning: None,
@@ -118,6 +125,7 @@ pub(crate) fn run(shared: Arc<Shared>) {
         trims_gen: None,
         muted: false,
         shuttle_audio: first.shuttle_audio,
+        audio_plugins: first.audio_plugins.clone(),
         looping: None,
         bounds: None,
         waiting: Waiting::default(),
@@ -209,6 +217,19 @@ impl Producer {
         let shuttle_changed = self.shuttle_audio != snap.shuttle_audio;
         if shuttle_changed {
             self.shuttle_audio = snap.shuttle_audio;
+        }
+        if self.audio_plugins != snap.audio_plugins {
+            let at = self
+                .run
+                .as_ref()
+                .map_or(0, |r| self.read_sample(r.epoch).unwrap_or(r.cursor));
+            self.audio_plugins = snap.audio_plugins.clone();
+            self.trims_gen = None;
+            self.mix
+                .reconfigure_plugins(snap.audio_plugins.clone(), &self.sound.plan, at);
+            if self.run.is_some() {
+                self.restart(at);
+            }
         }
         match snap.mode {
             Mode::Paused { .. } => {

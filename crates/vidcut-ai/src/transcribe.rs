@@ -126,7 +126,7 @@ pub struct Options<'a> {
     pub models: &'a Path,
     pub gpu: bool,
     pub key: Option<String>,
-    pub mix: Mix,
+    pub mix: Mix<'a>,
 }
 
 pub(crate) fn run_id() -> String {
@@ -372,7 +372,7 @@ fn listen(
 
 pub(crate) fn heard_plan(
     plan: &RenderPlan,
-    mix: Mix,
+    mix: Mix<'_>,
     path: &Path,
     started: Instant,
 ) -> Result<Vec<f32>> {
@@ -593,7 +593,7 @@ pub fn voice_activity(
     stream: u32,
     models: &Path,
     download: bool,
-    mix: Mix,
+    mix: Mix<'_>,
 ) -> Result<VoiceActivity> {
     get_ready(models, &[], true, download)?;
     let started = Instant::now();

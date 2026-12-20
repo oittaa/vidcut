@@ -662,6 +662,7 @@ pub(super) struct Worked {
     spare: Spare,
     tiles: Tiles,
     fonts: FontSet,
+    software_decode: bool,
     letters: Letters,
     shrink: [f64; 2],
     frame: [f64; 2],
@@ -691,6 +692,14 @@ impl Worked {
         }
     }
 
+    pub(super) fn set_gpu_decoding(&mut self, enabled: bool) {
+        self.software_decode = !enabled;
+    }
+
+    pub(super) fn gpu_decoding(&self) -> bool {
+        !self.software_decode
+    }
+
     pub(super) fn reset(&mut self) {
         self.storage.reset();
         self.soft.reset();
@@ -705,10 +714,16 @@ pub(super) struct Blurred {
     registers: Vec<Texture>,
     layers: Vec<Option<Texture>>,
     masks: Vec<Option<Texture>>,
+    software_decode: bool,
     worked: Worked,
 }
 
 impl Blurred {
+    pub(super) fn set_gpu_decoding(&mut self, enabled: bool) {
+        self.software_decode = !enabled;
+        self.worked.set_gpu_decoding(enabled);
+    }
+
     pub(super) fn sized(
         &mut self,
         gpu: &Gpu,
@@ -723,6 +738,7 @@ impl Blurred {
             self.sized_scratch = None;
             self.registers.clear();
             self.worked = Worked::default();
+            self.worked.set_gpu_decoding(!self.software_decode);
             self.layers.clear();
             self.masks.clear();
             gpu.clear_bind_caches();

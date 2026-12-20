@@ -592,6 +592,7 @@ pub fn run(
         &none,
         control,
         None,
+        &crate::plugins::ScanConfig::default(),
         progress,
     )?;
     let Ran::Done(mut reports) = ran else {
@@ -749,6 +750,7 @@ pub fn run_controlled(
     subtitles: &Subtitles,
     control: &RenderControl,
     unfinished: Option<Box<Unfinished>>,
+    plugins: &crate::plugins::ScanConfig,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Ran> {
     vidcut_media::init();
@@ -828,6 +830,7 @@ pub fn run_controlled(
         control,
         kept,
         started,
+        plugins,
         &mut paced(settings.render_speed, control, progress),
     )?;
     match outcome {
@@ -1997,6 +2000,7 @@ fn encode(
     control: &RenderControl,
     mut kept: Option<Kept>,
     started: Instant,
+    plugins: &crate::plugins::ScanConfig,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Outcome> {
     let Target {
@@ -2283,12 +2287,14 @@ fn encode(
                 .collect();
             let declick = if settings.declick { DECLICK_MS } else { 0 };
             vidcut_ai::isolate::check(plan)?;
-            let mut mix = AudioMix::planned(plan, plan.sample_rate, heard[0].1, declick);
+            let mut mix = AudioMix::planned(plan, plan.sample_rate, heard[0].1, declick, plugins);
             mix.add_tracks(&heard[1..]);
             mix.skip_lead(plan)?;
             let any_normalized = tracks.iter().any(|t| t.2);
             let measured = match a.loudness.filter(|_| any_normalized) {
-                Some(_) => loudness::tracks_loudness(plan, &heard, declick, Some(control))?,
+                Some(_) => {
+                    loudness::tracks_loudness(plan, &heard, declick, Some(control), plugins)?
+                }
                 None => Vec::new(),
             };
             for (k, (o, &(bus, _))) in outs.iter().zip(&heard).enumerate() {

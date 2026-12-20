@@ -124,18 +124,25 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     let (tx, rx) = channel();
     let pid = std::process::id();
     let (settings, theme_error) = owners::settings::SettingsOwner::new(&tx, config.bridge_prefs);
-    vidcut_storage::cache::set_policy(settings.cache_policy());
+    apply_process_settings(
+        settings.prefs(),
+        settings.cache_policy(),
+        match config.viewer {
+            Some(_) => settings.player_budget(),
+            None => vidcut_play::player::Budget::both(0),
+        },
+    );
     if config.viewer.is_some() {
         vidcut_storage::cache::start_background(vidcut_storage::cache::Disk::of);
     }
-    vidcut_play::player::set_budget(match config.viewer {
-        Some(_) => settings.player_budget(),
-        None => vidcut_play::player::Budget::both(0),
-    });
     let viewer = config.viewer;
     if let Some(v) = &viewer {
         v.attach_engine(tx.clone());
-        v.set_settings(settings.gpu_decoding(), settings.audio_device());
+        v.set_settings(
+            settings.gpu_decoding(),
+            settings.audio_device(),
+            settings.audio_plugin_scan_config(),
+        );
     }
     let notify: Arc<dyn Fn() + Send + Sync> = {
         let (viewer, notify) = (viewer.clone(), config.notify);
@@ -156,6 +163,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             }),
             settings.gpu_decoding(),
             settings.audio_device(),
+            settings.audio_plugin_scan_config(),
             settings.shuttle_audio(),
         )
     };

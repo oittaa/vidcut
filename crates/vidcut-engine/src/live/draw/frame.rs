@@ -21,6 +21,7 @@ fn failed(what: &str) -> Error {
 
 struct Frame {
     at: i64,
+    hardware: bool,
     offscreen: Arc<Offscreen>,
     shown: Shown,
     _player: Player,
@@ -83,6 +84,7 @@ impl Frame {
         };
         Ok(Self {
             at: t,
+            hardware,
             offscreen,
             shown,
             _player: player,
@@ -100,6 +102,7 @@ impl Frame {
             false => Vec::new(),
         };
         screen.set_shown(Some(shown));
+        screen.set_gpu_decoding(self.hardware);
         screen.draw(
             drawing(&self.offscreen),
             Some(&shown.picture),

@@ -309,11 +309,13 @@ pub(crate) fn export_media(
     let mut unfinished = None;
     let reports = loop {
         let count = ready.prepared.outputs.len();
+        let plugins = crate::system::audio_plugin_scan_config(prefs);
         let ran = export::run(
             &ready.prepared,
             &ready.available,
             decoder.as_ref(),
             &control,
+            &plugins,
             unfinished.take(),
             rendered_clips,
             &mut |i, path, pr| (hooks.progress)(i, count, path, pr),

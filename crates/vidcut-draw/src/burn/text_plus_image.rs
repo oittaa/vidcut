@@ -197,6 +197,7 @@ pub(super) fn clip_picture(
     target: i64,
     extend: ClipExtend,
     timeline: TimelineSpace,
+    gpu_decoding: bool,
 ) -> Option<Arc<PictureBuffer>> {
     let stamp = stamp.or_else(|| file_stamp(path))?;
     let meta = probe_meta(path, stamp)?;
@@ -208,7 +209,14 @@ pub(super) fn clip_picture(
     if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return Some(Arc::clone(hit));
     }
-    let decoded = Arc::new(decode_clip_frame(path, stamp, frame_idx, meta, timeline)?);
+    let decoded = Arc::new(decode_clip_frame(
+        path,
+        stamp,
+        frame_idx,
+        meta,
+        timeline,
+        gpu_decoding,
+    )?);
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
     guard.insert(key, Arc::clone(&decoded), decoded.bytes());
     guard.fit(CLIP_IMAGES_BYTES);
@@ -304,8 +312,9 @@ fn decode_clip_frame(
     frame_idx: u64,
     meta: ClipMeta,
     timeline: TimelineSpace,
+    gpu_decoding: bool,
 ) -> Option<PictureBuffer> {
-    let gpu_on = vidcut_media::gpus::decoding();
+    let gpu_on = gpu_decoding;
     let reader_key = (
         path.to_path_buf(),
         stamp.0,

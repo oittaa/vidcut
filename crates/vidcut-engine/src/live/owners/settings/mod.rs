@@ -35,8 +35,8 @@ pub(in crate::live) struct PrefsReloaded {
     pub(in crate::live) post_roll_changed: bool,
     pub(in crate::live) theme_notice: Option<String>,
     pub(in crate::live) prefs: Preferences,
-    pub(in crate::live) gpu_decoding: GpuDecoding,
     pub(in crate::live) audio_device: Option<String>,
+    pub(in crate::live) audio_plugins: vidcut_play::plugins::ScanConfig,
     pub(in crate::live) cache_policy: Policy,
 }
 
@@ -281,8 +281,8 @@ impl SettingsOwner {
         self.ignored = ignored;
         self.load_error = load_error;
         let cache_policy = preferences::policy_of(&prefs);
-        let gpu_decoding = GpuDecoding::of(&prefs.gpu);
         let audio_device = preferences::audio_device_of(&prefs);
+        let audio_plugins = crate::system::audio_plugin_scan_config(&prefs);
         let mut changed = false;
         let mut upscale_changed = false;
         let mut post_roll_changed = false;
@@ -430,8 +430,8 @@ impl SettingsOwner {
             post_roll_changed,
             theme_notice: theme.notice,
             prefs,
-            gpu_decoding,
             audio_device,
+            audio_plugins,
             cache_policy,
         }
     }
@@ -569,6 +569,10 @@ impl SettingsOwner {
         preferences::audio_device_of(&self.prefs)
     }
 
+    pub(in crate::live) fn audio_plugin_scan_config(&self) -> vidcut_play::plugins::ScanConfig {
+        crate::system::audio_plugin_scan_config(&self.prefs)
+    }
+
     pub(in crate::live) fn shuttle_audio(&self) -> ShuttleAudio {
         self.shuttle_audio
     }
@@ -584,28 +588,34 @@ impl SettingsOwner {
         Ok(preferences::get_of(&self.prefs, &self.ignored))
     }
 
+    pub(in crate::live) fn describe(
+        &self,
+        prefs: &Preferences,
+    ) -> vidcut_commands::PreferencesAnswer {
+        preferences::describe(prefs)
+    }
+
     pub(in crate::live) fn set_preferences(
         &mut self,
         patch: &vidcut_settings::preferences::PreferencesPatch,
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
-    ) -> Result<(vidcut_commands::PreferencesAnswer, Option<PrefsReloaded>)> {
-        let (answer, prefs) = preferences::set(patch, dry_run, &mut self.last_own_layout)?;
-        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
-        Ok((answer, reloaded))
+    ) -> Result<(Preferences, Option<PrefsReloaded>)> {
+        let prefs = preferences::set(patch, dry_run, &mut self.last_own_layout)?;
+        let reloaded =
+            (!dry_run).then(|| self.apply_loaded(prefs.clone(), Vec::new(), false, None, tx));
+        Ok((prefs, reloaded))
     }
 
     pub(in crate::live) fn reset_preferences(
         &mut self,
         dry_run: bool,
         tx: Option<&Sender<Msg>>,
-    ) -> Result<(
-        vidcut_commands::PreferencesResetAnswer,
-        Option<PrefsReloaded>,
-    )> {
-        let (answer, prefs) = preferences::reset(dry_run, &mut self.last_own_layout)?;
-        let reloaded = (!dry_run).then(|| self.apply_loaded(prefs, Vec::new(), false, None, tx));
-        Ok((answer, reloaded))
+    ) -> Result<(Option<PathBuf>, Preferences, Option<PrefsReloaded>)> {
+        let (backup, prefs) = preferences::reset(dry_run, &mut self.last_own_layout)?;
+        let reloaded =
+            (!dry_run).then(|| self.apply_loaded(prefs.clone(), Vec::new(), false, None, tx));
+        Ok((backup, prefs, reloaded))
     }
 
     pub(in crate::live) fn set_guides_cmd(
@@ -936,7 +946,7 @@ impl SettingsOwner {
 }
 
 fn load_prefs() -> (Preferences, Vec<String>, Option<Error>) {
-    match preferences::read_noting_and_apply() {
+    match preferences::read_noting() {
         Ok((p, ignored)) => (p, ignored, None),
         Err(e) => (Preferences::default(), Vec::new(), Some(e)),
     }
