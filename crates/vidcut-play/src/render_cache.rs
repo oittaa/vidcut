@@ -3,14 +3,13 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde::{Deserialize, Serialize};
 use vidcut_plan::render::RenderPlan;
 use vidcut_plan::render_cache::{FILE, Key, name_of, write_keys};
-use vidcut_project::render_cache::CacheCodec;
+use vidcut_project::render_cache::{CacheCodec, MadeRecord};
 use vidcut_system::disk_cache::{KEYS, MADE};
 
 use crate::proxy::{Failed, Origins, ProxyEncoder, encode_plan};
-use vidcut_draw::screen::{Cached, Making};
+use vidcut_draw::screen::Cached;
 use vidcut_media::decode::Input;
 use vidcut_media::error::{Error, Result};
 use vidcut_media::ffmpeg;
@@ -117,14 +116,8 @@ pub fn write(
     Err(errors.remove(0))
 }
 
-#[derive(Serialize, Deserialize)]
-struct Record {
-    written: u64,
-    frames: Vec<Vec<Option<Making>>>,
-}
-
 fn write_made(file: &Path, made: Vec<Origins>) -> std::io::Result<()> {
-    let record = Record {
+    let record = MadeRecord {
         written: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64),
@@ -150,7 +143,7 @@ pub(crate) fn kept(input: &Input) -> Option<Arc<[Arc<Cached>]>> {
         return None;
     }
     let bytes = std::fs::read(path.with_extension(MADE)).ok()?;
-    let Record { written, frames } = serde_json::from_slice(&bytes).ok()?;
+    let MadeRecord { written, frames } = serde_json::from_slice(&bytes).ok()?;
     Some(
         frames
             .into_iter()
