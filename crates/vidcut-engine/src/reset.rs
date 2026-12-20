@@ -11,10 +11,11 @@ pub(crate) struct Dirs {
 
 impl Dirs {
     fn here() -> Self {
+        let (config, state) = vidcut_storage::settings::reset_dirs();
         Self {
-            config: vidcut_system::dirs::config(),
+            config,
             cache: vidcut_system::dirs::cache(),
-            state: vidcut_system::dirs::state(),
+            state,
         }
     }
 }

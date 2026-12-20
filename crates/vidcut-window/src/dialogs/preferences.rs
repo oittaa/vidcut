@@ -893,7 +893,7 @@ impl Workspace {
                     ui.add(egui::Label::new(RichText::new(e).color(theme::colors().error)).wrap());
                     ui.horizontal(|ui| {
                         if ui.button("Show in Folder").clicked() {
-                            crate::file_manager::show(&vidcut_settings::preferences::path());
+                            crate::file_manager::show(&crate::bridge::ask().preferences_path());
                         }
                         reset = ui
                             .add_enabled(

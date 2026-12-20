@@ -3,12 +3,12 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use vidcut_base::{Error, Result};
-use vidcut_settings::key_sets::{self, OWN};
+use vidcut_settings::key_sets::{OWN, same};
 use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout, Preferences, PreferencesPatch};
 use vidcut_settings::shortcuts::{
     Action, Bindings, Combo, Custom, Keys, SHORTCUTS, Shortcut, key_name,
 };
-use vidcut_settings::themes;
+use vidcut_storage::settings::{key_sets, preferences as prefs_storage, themes};
 use vidcut_system::dirs;
 use vidcut_system::disk_cache::{self, Policy};
 
@@ -34,11 +34,8 @@ fn last_write() -> MutexGuard<'static, Option<OwnLayoutWrite>> {
 
 fn setting(dry_run: bool) -> Result<Setting> {
     let last = last_write();
-    let path = vidcut_settings::preferences::path();
-    let file = (!dry_run)
-        .then(|| vidcut_system::temp::lock(&path))
-        .transpose()
-        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
+    let path = prefs_storage::path();
+    let file = (!dry_run).then(|| prefs_storage::lock(&path)).transpose()?;
     Ok(Setting { last, _file: file })
 }
 
@@ -88,7 +85,7 @@ fn load_with_own_layout_check_in(
 pub(crate) fn load_with_own_layout_check() -> Result<(Preferences, bool)> {
     let (p, own) = {
         let mut last = last_write();
-        load_with_own_layout_check_in(&vidcut_settings::preferences::path(), &mut last)?
+        load_with_own_layout_check_in(&prefs_storage::path(), &mut last)?
     };
     apply_runtime(&p);
     Ok((p, own))
@@ -104,16 +101,12 @@ fn read_noting() -> Result<(Preferences, Vec<String>)> {
 }
 
 fn read_raw() -> Result<(Preferences, Vec<String>, Option<String>)> {
-    read_raw_from(&vidcut_settings::preferences::path())
+    read_raw_from(&prefs_storage::path())
 }
 
 fn read_raw_from(path: &std::path::Path) -> Result<(Preferences, Vec<String>, Option<String>)> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((Preferences::default(), Vec::new(), None));
-        }
-        Err(e) => return Err(Error::internal(format!("{}: {e}", path.display()))),
+    let Some(text) = prefs_storage::read_text(path)? else {
+        return Ok((Preferences::default(), Vec::new(), None));
     };
     let bad = |e: &dyn std::fmt::Display| {
         Error::usage(format!(
@@ -224,7 +217,7 @@ pub(crate) fn get() -> Result<vidcut_commands::PreferencesGetAnswer> {
 
 pub(crate) fn reset(dry_run: bool) -> Result<vidcut_commands::PreferencesResetAnswer> {
     let mut held = setting(dry_run)?;
-    let path = vidcut_settings::preferences::path();
+    let path = prefs_storage::path();
     let backup = path.exists().then(|| free_backup(&path));
     let p = Preferences::default();
     if !dry_run {
@@ -256,7 +249,7 @@ pub(crate) fn set(
     let mut held = setting(dry_run)?;
     let mut patch = patch.clone();
     if let Some(theme) = patch.appearance.as_mut().and_then(|a| a.theme.as_mut()) {
-        if themes::is_file(theme) {
+        if vidcut_settings::themes::is_file(theme) {
             *theme = themes::import(
                 std::path::Path::new(theme),
                 &crate::look::current(),
@@ -519,7 +512,7 @@ pub(crate) fn keys_sets() -> Result<vidcut_commands::KeysSetsAnswer> {
 }
 
 fn named_set(name: &str) -> Option<String> {
-    (!key_sets::same(name, OWN)).then(|| name.to_string())
+    (!same(name, OWN)).then(|| name.to_string())
 }
 
 pub(crate) fn keys_use(set: &str, dry_run: bool) -> Result<vidcut_commands::KeysChangedAnswer> {
@@ -571,10 +564,7 @@ pub(crate) fn keys_delete(name: &str, dry_run: bool) -> Result<vidcut_commands::
     let mut held = setting(dry_run)?;
     let mut p = load()?;
     let path = key_sets::delete(&key_sets::dir(), name, dry_run)?;
-    let was_in_force = p
-        .key_set
-        .as_deref()
-        .is_some_and(|s| key_sets::same(s, name));
+    let was_in_force = p.key_set.as_deref().is_some_and(|s| same(s, name));
     if was_in_force {
         p.key_set = None;
         p.keys = Custom::new();
@@ -725,12 +715,7 @@ pub(crate) fn index_layouts_delete(
 }
 
 fn write_toml_to(path: &std::path::Path, text: &str) -> Result<()> {
-    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| Error::internal(format!("{}: {e}", path.display())))?;
-    }
-    vidcut_system::temp::write(path, text.as_bytes())
-        .map_err(|e| Error::internal(format!("{}: {e}", path.display())))
+    prefs_storage::write_text(path, text)
 }
 
 fn set_layout_in(
@@ -759,12 +744,7 @@ fn set_layout_in(
 
 pub(crate) fn set_layout(locked: Option<bool>, active: Option<String>) -> Result<()> {
     let mut held = setting(false)?;
-    set_layout_in(
-        &vidcut_settings::preferences::path(),
-        &mut held.last,
-        locked,
-        active,
-    )
+    set_layout_in(&prefs_storage::path(), &mut held.last, locked, active)
 }
 
 fn write_in(
@@ -787,7 +767,7 @@ fn write_in(
 }
 
 fn write(p: &Preferences, last: &mut Option<OwnLayoutWrite>) -> Result<()> {
-    write_in(&vidcut_settings::preferences::path(), last, p)?;
+    write_in(&prefs_storage::path(), last, p)?;
     vidcut_media::gpus::choose(&p.gpu.device);
     vidcut_media::gpus::set_decoding(p.gpu.acceleration && p.gpu.decoding);
     vidcut_play::plugins::set_config(audio_plugin_scan_config(p));
@@ -931,7 +911,7 @@ fn describe(p: &Preferences) -> vidcut_commands::PreferencesAnswer {
         .collect();
     let gpus_list = vidcut_media::gpus::list();
     vidcut_commands::PreferencesAnswer {
-        path: vidcut_settings::preferences::path(),
+        path: prefs_storage::path(),
         preferences: p.clone(),
         themes: themes::list(&crate::look::current()),
         themes_folder: themes::dir(),

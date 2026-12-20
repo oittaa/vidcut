@@ -10,6 +10,8 @@ use vidcut_bridge::{Strips, System, Wake};
 use vidcut_project::model::{Project, TimelineSpace};
 use vidcut_project::scopes::Mark;
 use vidcut_project::speech::SpeechService;
+use vidcut_settings::dynamics::DynamicsUserPreset;
+use vidcut_settings::key_sets::KeySet;
 use vidcut_settings::preferences::{Preferences, Scope, Scopes, Thumbnails};
 use vidcut_settings::themes::Listed;
 
@@ -82,7 +84,25 @@ impl System for Answers {
     }
 
     fn themes(&self) -> Vec<Listed> {
-        vidcut_settings::themes::list(&crate::look::current())
+        vidcut_storage::settings::themes::list(&crate::look::current())
+    }
+
+    fn preferences_path(&self) -> std::path::PathBuf {
+        vidcut_storage::settings::preferences_path()
+    }
+
+    fn ensure_lut_folder(&self) -> Result<std::path::PathBuf> {
+        vidcut_storage::settings::ensure_luts_dir()
+    }
+
+    fn key_set(&self, name: &str) -> Result<KeySet> {
+        vidcut_storage::settings::key_sets::find(&vidcut_storage::settings::key_sets::dir(), name)
+    }
+
+    fn dynamics_user_presets(&self) -> Vec<DynamicsUserPreset> {
+        vidcut_storage::settings::dynamics::list_user_presets(
+            &vidcut_storage::settings::dynamics::presets_dir(),
+        )
     }
 
     fn recent_projects(&self) -> Vec<std::path::PathBuf> {

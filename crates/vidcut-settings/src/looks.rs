@@ -171,10 +171,6 @@ pub struct Listing {
     pub refused: Vec<Refused>,
 }
 
-pub fn dir() -> PathBuf {
-    vidcut_system::dirs::config().join("looks")
-}
-
 fn subtitle(name: &str, description: &'static str, look: SubtitleLook) -> Look {
     Look {
         name: name.into(),

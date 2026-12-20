@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::time::TimeSpec;
+use vidcut_settings::dynamics::DynamicsUserPreset;
 use vidcut_settings::looks::{Listing, LookKind};
 use vidcut_settings::preferences::{ColorPrefs, Editing, IndexColumnLayout, Proxies};
 
@@ -25,6 +26,7 @@ pub struct EditSettings {
     pub proxy_dir: PathBuf,
     pub stills_dir: PathBuf,
     pub powergrades_dir: PathBuf,
+    pub dynamics_presets: Vec<DynamicsUserPreset>,
 }
 
 impl Default for EditSettings {
@@ -48,6 +50,7 @@ impl Default for EditSettings {
             proxy_dir: PathBuf::new(),
             stills_dir: PathBuf::new(),
             powergrades_dir: PathBuf::new(),
+            dynamics_presets: Vec::new(),
         }
     }
 }

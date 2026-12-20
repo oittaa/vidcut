@@ -28,7 +28,6 @@ use handle::{
 pub use handle::{Handle, start};
 pub(crate) use helpers::render_cache;
 use helpers::*;
-use notify::Watcher;
 use player::Player;
 pub(crate) use player::speakers;
 use project::OpenProject;
@@ -70,9 +69,9 @@ const HEARING_VIDEO: usize = 1 << 30;
 struct Live {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    _preferences: Option<notify::RecommendedWatcher>,
-    _themes: Option<notify::RecommendedWatcher>,
-    omarchy: Option<(notify::RecommendedWatcher, Option<PathBuf>)>,
+    _preferences: Option<vidcut_storage::settings::watch::Watcher>,
+    _themes: Option<vidcut_storage::settings::watch::Watcher>,
+    omarchy: Option<vidcut_storage::settings::watch::Watcher>,
     omarchy_due: Option<Instant>,
     theme: Arc<vidcut_settings::themes::Theme>,
     theme_error: Option<String>,
@@ -217,7 +216,7 @@ struct Live {
     heard: Option<Arc<timeline::Heard>>,
     source_cache: Option<SourceCache>,
     registers: Arc<RegistersSnapshot>,
-    registers_dir: Arc<Path>,
+    registers_dir: Option<Arc<Path>>,
     render: render_cache::Background,
     drops: drops::Drops,
 }
@@ -1259,7 +1258,8 @@ impl Live {
 
     pub(super) fn refresh_registers(&mut self) {
         let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
-        let (project, global) = crate::registers::load_summaries(store, &self.registers_dir);
+        let (project, global) =
+            crate::registers::load_summaries(store, self.registers_dir.as_deref());
         let next = RegistersSnapshot { project, global };
         if *self.registers != next {
             self.registers = Arc::new(next);
@@ -1296,33 +1296,23 @@ impl Live {
     }
 
     pub(super) fn watch_omarchy(&mut self, name: &str) {
-        let wanted = vidcut_settings::themes::colors_from(name, &crate::look::current());
+        let wanted = vidcut_storage::settings::themes::colors_from(name, &crate::look::current());
         if wanted != Some(vidcut_settings::themes::ColorsFrom::Omarchy) {
             self.omarchy = None;
             return;
         }
         if self.omarchy.is_none() {
             self.omarchy = project::watcher(
-                vidcut_settings::themes::omarchy::relevant,
+                vidcut_storage::settings::themes::omarchy_relevant,
                 self.tx.clone(),
                 || Msg::OmarchyChanged,
-            )
-            .map(|w| (w, None));
+            );
         }
-        let Some((watcher, armed)) = &mut self.omarchy else {
+        let Some(watcher) = &mut self.omarchy else {
             return;
         };
-        if let Some(dir) = armed.take() {
-            let _ = watcher.unwatch(&dir);
-        }
-        let (dir, whole) = vidcut_settings::themes::omarchy::watched();
-        let mode = match whole {
-            true => notify::RecursiveMode::Recursive,
-            false => notify::RecursiveMode::NonRecursive,
-        };
-        if watcher.watch(&dir, mode).is_ok() {
-            *armed = Some(dir);
-        }
+        let (dir, whole) = vidcut_storage::settings::themes::omarchy_watched();
+        watcher.retarget(&dir, whole);
     }
 
     pub(super) fn notice(&mut self, text: String, error: bool) {

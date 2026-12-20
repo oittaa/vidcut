@@ -16,10 +16,6 @@ pub struct Lut {
     pub path: PathBuf,
 }
 
-pub fn dir() -> PathBuf {
-    vidcut_system::dirs::config().join("LUT")
-}
-
 impl LutList {
     pub fn find(&self, path: &Path) -> Option<&Lut> {
         self.luts.iter().find(|l| l.path == path)

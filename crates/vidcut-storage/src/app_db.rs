@@ -330,9 +330,17 @@ impl AppDb {
         }
     }
 
+    pub fn load_registers() -> Result<Slots> {
+        Self::registers_in(&vidcut_system::dirs::config())
+    }
+
     pub fn set_register_in(dir: &Path, slot: u8, reg: Option<&Register>) -> Result<Slots> {
         check_slot(slot)?;
         Self::open_in(dir)?.set_register(slot, reg)
+    }
+
+    pub fn write_register(slot: u8, reg: Option<&Register>) -> Result<Slots> {
+        Self::set_register_in(&vidcut_system::dirs::config(), slot, reg)
     }
 
     fn read_voices_tx(tx: &Transaction<'_>, path: &Path) -> Result<VoiceLibrary> {

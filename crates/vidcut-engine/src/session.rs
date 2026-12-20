@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use vidcut_project::model::SheetId;
-use vidcut_system::dirs;
 use vidcut_system::threads::Work;
 
 use serde_json::{Value, json};
@@ -316,7 +315,7 @@ pub(crate) fn run_with(
         Request::Project(ProjectCommand::LutsList {}) => {
             let folders = crate::preferences::load()?.luts.folders;
             project_answer(vidcut_commands::ProjectAnswer::LutsList(
-                vidcut_media::files::read_luts(&folders),
+                vidcut_media::files::read_luts(&vidcut_storage::settings::luts_dir(), &folders),
             ))
         }
         Request::Picture(PictureCommand::PluginsList { format, all }) => {
@@ -376,8 +375,13 @@ pub(crate) fn run_with(
                     ));
                 }
             };
-            let (look, path) =
-                crate::looks::save(&looks::dir(), name, &styled, *overwrite, envelope.dry_run)?;
+            let (look, path) = crate::looks::save(
+                &vidcut_storage::settings::looks::dir(),
+                name,
+                &styled,
+                *overwrite,
+                envelope.dry_run,
+            )?;
             picture_answer(vidcut_commands::PictureAnswer::LooksSave(Box::new(
                 vidcut_commands::LooksSaveAnswer {
                     look: listed_look(&look),
@@ -386,7 +390,12 @@ pub(crate) fn run_with(
             )))
         }
         Request::Picture(PictureCommand::LooksDelete { kind, name }) => {
-            let path = crate::looks::delete(&looks::dir(), *kind, name, envelope.dry_run)?;
+            let path = crate::looks::delete(
+                &vidcut_storage::settings::looks::dir(),
+                *kind,
+                name,
+                envelope.dry_run,
+            )?;
             picture_answer(vidcut_commands::PictureAnswer::LooksDelete(
                 vidcut_commands::LooksDeleteAnswer {
                     deleted: name.trim().to_string(),
@@ -396,11 +405,11 @@ pub(crate) fn run_with(
             ))
         }
         Request::Sound(SoundCommand::DynamicsPresetsList {}) => {
-            let dir = vidcut_settings::dynamics::presets_dir();
+            let dir = vidcut_storage::settings::dynamics::presets_dir();
             Response {
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsList(
                     DynamicsPresetsListAnswer {
-                        presets: vidcut_settings::dynamics::list_all_presets(&dir),
+                        presets: vidcut_storage::settings::dynamics::list_all_presets(&dir),
                         path: dir,
                     },
                 )),
@@ -409,34 +418,64 @@ pub(crate) fn run_with(
         }
         Request::Sound(SoundCommand::DynamicsPresetsSave {
             name,
-            track: None,
+            track,
             dynamics,
             overwrite,
         }) => {
-            let Some(set) = dynamics.as_deref() else {
-                return Err(Error::usage(
-                    "dynamics.presets.save needs `track` or `dynamics`",
-                ));
+            let dir = vidcut_storage::settings::dynamics::presets_dir();
+            let (preset, path) = match (track.as_ref(), dynamics.as_deref()) {
+                (Some(target), None) => {
+                    let (_, editor) = read()?;
+                    let d = vidcut_edit::editor::track_dynamics(
+                        editor.project(),
+                        &editor.project().open_sheet(),
+                        target,
+                    )?;
+                    vidcut_storage::settings::dynamics::save_user_preset(
+                        &dir,
+                        name,
+                        &d,
+                        *overwrite,
+                        envelope.dry_run,
+                    )?
+                }
+                (None, Some(set)) => {
+                    let users = vidcut_storage::settings::dynamics::list_user_presets(&dir);
+                    let d = vidcut_settings::dynamics::patched_named(set, &users)?;
+                    vidcut_storage::settings::dynamics::save_user_preset(
+                        &dir,
+                        name,
+                        &d,
+                        *overwrite,
+                        envelope.dry_run,
+                    )?
+                }
+                (Some(_), Some(_)) => {
+                    return Err(Error::usage(
+                        "dynamics.presets.save takes `track` or `dynamics`, not both",
+                    ));
+                }
+                (None, None) => {
+                    return Err(Error::usage(
+                        "dynamics.presets.save needs `track` or `dynamics`",
+                    ));
+                }
             };
-            let d = vidcut_settings::dynamics::patched_named(set)?;
-            let dir = vidcut_settings::dynamics::presets_dir();
-            let (preset, path) = vidcut_settings::dynamics::save_user_preset(
-                &dir,
-                name,
-                &d,
-                *overwrite,
-                envelope.dry_run,
-            )?;
             Response {
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsSave(
                     DynamicsPresetSavedAnswer { preset, path },
                 )),
+                dry_run: envelope.dry_run,
                 ..Response::default()
             }
         }
         Request::Sound(SoundCommand::DynamicsPresetsDelete { name }) => {
-            let dir = vidcut_settings::dynamics::presets_dir();
-            let path = vidcut_settings::dynamics::delete_user_preset(&dir, name, envelope.dry_run)?;
+            let dir = vidcut_storage::settings::dynamics::presets_dir();
+            let path = vidcut_storage::settings::dynamics::delete_user_preset(
+                &dir,
+                name,
+                envelope.dry_run,
+            )?;
             Response {
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsDelete(
                     DynamicsPresetDeletedAnswer {
@@ -506,7 +545,7 @@ pub(crate) fn run_with(
                 None => project.map(|_| open()).transpose()?,
             };
             project_answer(vidcut_commands::ProjectAnswer::RegistersList(
-                crate::registers::list(store.as_ref(), *scope, &vidcut_system::dirs::config())?,
+                crate::registers::list(store.as_ref(), *scope, None)?,
             ))
         }
         Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
@@ -532,7 +571,7 @@ pub(crate) fn run_with(
                 Some(&store),
                 editor.project(),
                 &editor.project().open_sheet(),
-                &vidcut_system::dirs::config(),
+                None,
                 *slot,
                 *scope,
                 clip_id,
@@ -558,7 +597,7 @@ pub(crate) fn run_with(
             let env = AvEnv::for_project(store.path());
             let (next, meta) = crate::registers::paste_envelope(
                 Some(&store),
-                &vidcut_system::dirs::config(),
+                None,
                 (envelope.if_rev, envelope.dry_run, envelope.client),
                 *slot,
                 *scope,
@@ -581,13 +620,8 @@ pub(crate) fn run_with(
                 RegisterScope::Project => Some(open()?),
                 RegisterScope::Global => None,
             };
-            let (reply, _) = crate::registers::clear(
-                store.as_ref(),
-                &vidcut_system::dirs::config(),
-                *slot,
-                *scope,
-                envelope.dry_run,
-            )?;
+            let (reply, _) =
+                crate::registers::clear(store.as_ref(), None, *slot, *scope, envelope.dry_run)?;
             let mut r = project_answer(vidcut_commands::ProjectAnswer::RegistersClear(reply));
             r.dry_run = envelope.dry_run;
             r
@@ -2013,7 +2047,7 @@ pub(crate) fn doctor() -> vidcut_commands::DoctorAnswer {
         audio_outputs,
         gpus,
         display_gpus: display_gpus(),
-        state_dir: dirs::state(),
+        state_dir: vidcut_storage::settings::state_dir(),
         test_data: vidcut_media::testdata::root(),
         macos_frame_processors,
     }

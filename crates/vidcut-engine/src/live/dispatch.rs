@@ -162,15 +162,57 @@ impl Live {
             Request::Project(ProjectCommand::CacheClear { projects }) => {
                 Step::Now(self.cache_clear(&projects.to_vec(), envelope.dry_run))
             }
+            Request::Sound(SoundCommand::DynamicsPresetsSave {
+                name,
+                track: Some(target),
+                dynamics,
+                overwrite,
+            }) => {
+                if dynamics.is_some() {
+                    return Step::Now(Err(Error::usage(
+                        "dynamics.presets.save takes `track` or `dynamics`, not both",
+                    )));
+                }
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(Error::usage("no project open")));
+                };
+                let sheet_id = open.project().open_sheet();
+                let current =
+                    match vidcut_edit::editor::track_dynamics(open.project(), &sheet_id, &target) {
+                        Ok(d) => d,
+                        Err(e) => return Step::Now(Err(e)),
+                    };
+                let dry_run = envelope.dry_run;
+                Step::Task(
+                    Work::Interactive,
+                    Box::new(move |_| {
+                        let dir = vidcut_storage::settings::dynamics::presets_dir();
+                        let (preset, path) = vidcut_storage::settings::dynamics::save_user_preset(
+                            &dir, &name, &current, overwrite, dry_run,
+                        )?;
+                        Ok(Response {
+                            result: vidcut_commands::Answer::Sound(
+                                vidcut_commands::SoundAnswer::DynamicsPresetsSave(
+                                    vidcut_commands::DynamicsPresetSavedAnswer { preset, path },
+                                ),
+                            ),
+                            dry_run,
+                            ..Response::default()
+                        })
+                    }),
+                )
+            }
             Request::Project(ProjectCommand::RegistersList { scope }) => {
                 self.refresh_registers();
                 let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
                 Step::Now(
-                    crate::registers::list(store, scope, &self.registers_dir).map(|a| Response {
-                        result: vidcut_commands::Answer::Project(
-                            vidcut_commands::ProjectAnswer::RegistersList(a),
-                        ),
-                        ..Response::default()
+                    crate::registers::list(store, scope, self.registers_dir.as_deref()).map(|a| {
+                        Response {
+                            result: vidcut_commands::Answer::Project(
+                                vidcut_commands::ProjectAnswer::RegistersList(a),
+                            ),
+                            ..Response::default()
+                        }
                     }),
                 )
             }
@@ -178,7 +220,7 @@ impl Live {
                 let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
                 let (reply, updated) = match crate::registers::clear(
                     store,
-                    &self.registers_dir,
+                    self.registers_dir.as_deref(),
                     slot,
                     scope,
                     envelope.dry_run,
@@ -1640,7 +1682,7 @@ impl Live {
                 })
             }
             Request::Window(WindowCommand::GuiLayoutList {}) => {
-                let layouts = vidcut_settings::layouts::list();
+                let layouts = vidcut_storage::settings::layouts::list();
                 let (locked, active, modified) = match self.renderer.gui_state() {
                     Some(s) => (s.layout_locked, s.active_layout, s.layout_modified),
                     None => (self.layout_locked, self.active_layout.clone(), false),
@@ -1665,7 +1707,9 @@ impl Live {
                     Err(e) => return Step::Now(Err(e)),
                 };
                 if envelope.dry_run {
-                    if !overwrite && vidcut_settings::layouts::find_existing(&name).is_some() {
+                    if !overwrite
+                        && vidcut_storage::settings::layouts::find_existing(&name).is_some()
+                    {
                         return Step::Now(Err(Error::conflict(format!(
                             "layout {name:?} already exists"
                         ))));
@@ -1676,7 +1720,7 @@ impl Live {
                                 vidcut_commands::GuiLayoutSaveAnswer {
                                     active: name.clone(),
                                     name,
-                                    layouts: vidcut_settings::layouts::list(),
+                                    layouts: vidcut_storage::settings::layouts::list(),
                                 },
                             ),
                         ),
@@ -1687,11 +1731,17 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    if !overwrite && vidcut_settings::layouts::find_existing(&name).is_some() {
+                    if !overwrite
+                        && vidcut_storage::settings::layouts::find_existing(&name).is_some()
+                    {
                         return Err(Error::conflict(format!("layout {name:?} already exists")));
                     }
                     let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
-                    vidcut_settings::layouts::save(&name, &snap.layout_snapshot, overwrite)?;
+                    vidcut_storage::settings::layouts::save(
+                        &name,
+                        &snap.layout_snapshot,
+                        overwrite,
+                    )?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutSaved {
@@ -1710,7 +1760,7 @@ impl Live {
                                 vidcut_commands::GuiLayoutSaveAnswer {
                                     name,
                                     active: s.active_layout,
-                                    layouts: vidcut_settings::layouts::list(),
+                                    layouts: vidcut_storage::settings::layouts::list(),
                                 },
                             ),
                         ),
@@ -1728,7 +1778,7 @@ impl Live {
                     .gui_state()
                     .map_or(self.layout_locked, |s| s.layout_locked);
                 if envelope.dry_run {
-                    let preset = match vidcut_settings::layouts::load(&name) {
+                    let preset = match vidcut_storage::settings::layouts::load(&name) {
                         Ok(p) => p,
                         Err(e) => return Step::Now(Err(e)),
                     };
@@ -1750,7 +1800,7 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    let preset = vidcut_settings::layouts::load(&name)?;
+                    let preset = vidcut_storage::settings::layouts::load(&name)?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutLoad {
@@ -1784,7 +1834,7 @@ impl Live {
                     Err(e) => return Step::Now(Err(e)),
                 };
                 if envelope.dry_run {
-                    if vidcut_settings::layouts::find_existing(&name).is_none() {
+                    if vidcut_storage::settings::layouts::find_existing(&name).is_none() {
                         return Step::Now(Err(Error::not_found(format!(
                             "no saved layout {name:?}"
                         ))));
@@ -1804,7 +1854,7 @@ impl Live {
                                     } else {
                                         cur_active
                                     },
-                                    layouts: vidcut_settings::layouts::list(),
+                                    layouts: vidcut_storage::settings::layouts::list(),
                                 },
                             ),
                         ),
@@ -1815,12 +1865,12 @@ impl Live {
                 let renderer = Arc::clone(&self.renderer);
                 let tx = self.tx.clone();
                 self.run_layout_task(move || {
-                    if vidcut_settings::layouts::find_existing(&name).is_none() {
+                    if vidcut_storage::settings::layouts::find_existing(&name).is_none() {
                         return Err(Error::not_found(format!("no saved layout {name:?}")));
                     }
                     let snap = crate::live::viewer::gui_roundtrip(&*renderer, Vec::new())?;
                     let was_active = snap.active_layout.to_lowercase() == name.to_lowercase();
-                    vidcut_settings::layouts::delete(&name)?;
+                    vidcut_storage::settings::layouts::delete(&name)?;
                     let s = crate::live::viewer::gui_roundtrip(
                         &*renderer,
                         vec![GuiChange::LayoutDeleted(name.clone())],
@@ -1838,7 +1888,7 @@ impl Live {
                                 vidcut_commands::GuiLayoutDeleteAnswer {
                                     deleted: name,
                                     active: s.active_layout,
-                                    layouts: vidcut_settings::layouts::list(),
+                                    layouts: vidcut_storage::settings::layouts::list(),
                                 },
                             ),
                         ),
@@ -2037,7 +2087,7 @@ impl Live {
                     Some(open.store_between_saves()),
                     open.project(),
                     sheet_id,
-                    &self.registers_dir,
+                    self.registers_dir.as_deref(),
                     slot,
                     scope,
                     clip_id,
@@ -2077,7 +2127,7 @@ impl Live {
                 let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
                 let (next, meta) = match crate::registers::paste_envelope(
                     store,
-                    &self.registers_dir,
+                    self.registers_dir.as_deref(),
                     (envelope.if_rev, envelope.dry_run, envelope.client),
                     slot,
                     scope,

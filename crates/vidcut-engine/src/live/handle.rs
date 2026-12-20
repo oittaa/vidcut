@@ -174,21 +174,17 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     };
     let powergrades = Arc::new(powergrades);
     let powergrades_dir: Arc<Path> = Arc::from(env.powergrades_dir());
-    let registers_dir: Arc<Path> = Arc::from(
-        config
-            .registers_dir
-            .unwrap_or_else(vidcut_system::dirs::config),
-    );
-    let (proj_regs, glob_regs) = crate::registers::load_summaries(None, &registers_dir);
+    let registers_dir: Option<Arc<Path>> = config.registers_dir.map(Arc::from);
+    let (proj_regs, glob_regs) = crate::registers::load_summaries(None, registers_dir.as_deref());
     let registers = Arc::new(RegistersSnapshot {
         project: proj_regs,
         global: glob_regs,
     });
-    let preferences = vidcut_settings::preferences::path();
+    let preferences = vidcut_storage::settings::preferences_path();
     if let Some(dir) = preferences.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let themes = vidcut_settings::themes::dir();
+    let themes = vidcut_storage::settings::themes::dir();
     let _ = std::fs::create_dir_all(&themes);
     let look_changed = tx.clone();
     crate::look::watch(std::sync::Arc::new(move || {
@@ -560,10 +556,10 @@ pub(super) fn chosen_name() -> String {
 
 pub(super) fn chosen_theme(name: &str) -> (vidcut_settings::themes::Theme, Option<String>) {
     let look = crate::look::current();
-    match vidcut_settings::themes::load(name, &look) {
+    match vidcut_storage::settings::themes::load(name, &look) {
         Ok(t) => (t, None),
         Err(e) => (
-            vidcut_settings::themes::load(vidcut_settings::themes::DEFAULT, &look)
+            vidcut_storage::settings::themes::load(vidcut_settings::themes::DEFAULT, &look)
                 .unwrap_or_else(|_| vidcut_settings::themes::default_theme().clone()),
             Some(format!(
                 "The theme {name} doesn't load, so the default one shows. {}",

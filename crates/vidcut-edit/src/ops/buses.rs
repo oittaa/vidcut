@@ -53,7 +53,13 @@ pub struct BusProps {
     pub color: Option<Option<String>>,
 }
 
-pub fn set(p: &mut Project, sheet_id: &SheetId, id: BusId, props: &BusProps) -> Result<()> {
+pub fn set(
+    p: &mut Project,
+    sheet_id: &SheetId,
+    id: BusId,
+    props: &BusProps,
+    users: &[vidcut_settings::dynamics::DynamicsUserPreset],
+) -> Result<()> {
     if let Some(v) = props.volume_db
         && !vidcut_project::fader::FADER.contains(&v)
     {
@@ -70,6 +76,7 @@ pub fn set(p: &mut Project, sheet_id: &SheetId, id: BusId, props: &BusProps) -> 
             buses[i].dynamics.as_ref(),
             set,
             props.sidechain_source,
+            users,
         )?;
         if let Some(src) = &props.sidechain_source {
             vidcut_project::dynamics::checked_bus_strip(
@@ -127,6 +134,7 @@ pub fn set(p: &mut Project, sheet_id: &SheetId, id: BusId, props: &BusProps) -> 
                     b.dynamics.as_ref(),
                     set,
                     props.sidechain_source,
+                    users,
                 )
             })
             .transpose()?;
@@ -650,7 +658,7 @@ mod tests {
             ..Default::default()
         };
         let p_sheet = &p.open_sheet();
-        assert!(set(&mut p, p_sheet, FIRST_BUS, &props).is_err());
+        assert!(set(&mut p, p_sheet, FIRST_BUS, &props, &[]).is_err());
     }
 
     #[test]
@@ -662,16 +670,17 @@ mod tests {
                 .unwrap();
         let a1 = p.tracks(&p.open_sheet()).id_of_slot(slot).unwrap();
         let p_sheet = &p.open_sheet();
-        assert!(set(&mut p, p_sheet, FIRST_BUS, &sidechain_props(a1.into())).is_ok());
+        assert!(set(&mut p, p_sheet, FIRST_BUS, &sidechain_props(a1.into()), &[]).is_ok());
         let p_sheet = &p.open_sheet();
-        assert!(set(&mut p, p_sheet, FIRST_BUS, &sidechain_props(b2.into())).is_ok());
+        assert!(set(&mut p, p_sheet, FIRST_BUS, &sidechain_props(b2.into()), &[]).is_ok());
         let p_sheet = &p.open_sheet();
         assert!(
             set(
                 &mut p,
                 p_sheet,
                 FIRST_BUS,
-                &sidechain_props(FIRST_BUS.into())
+                &sidechain_props(FIRST_BUS.into()),
+                &[],
             )
             .is_err()
         );
@@ -686,9 +695,9 @@ mod tests {
             ..Default::default()
         };
         let p_sheet = &p.open_sheet();
-        set(&mut p, p_sheet, b2, &route).unwrap();
+        set(&mut p, p_sheet, b2, &route, &[]).unwrap();
         let p_sheet = &p.open_sheet();
-        assert!(set(&mut p, p_sheet, b2, &sidechain_props(FIRST_BUS.into())).is_err());
+        assert!(set(&mut p, p_sheet, b2, &sidechain_props(FIRST_BUS.into()), &[]).is_err());
     }
 
     #[test]
@@ -696,7 +705,7 @@ mod tests {
         let mut p = project();
         let b2 = add(&mut p, None, Some("Sub"), None).unwrap();
         let p_sheet = &p.open_sheet();
-        set(&mut p, p_sheet, FIRST_BUS, &sidechain_props(b2.into())).unwrap();
+        set(&mut p, p_sheet, FIRST_BUS, &sidechain_props(b2.into()), &[]).unwrap();
         let p_sheet = &p.open_sheet();
         remove(&mut p, p_sheet, b2).unwrap();
         let sc = p.bus(FIRST_BUS).unwrap().dynamics.unwrap().sidechain;
@@ -720,6 +729,7 @@ mod tests {
                 color: Some(Some("purple".into())),
                 ..Default::default()
             },
+            &[],
         )
         .unwrap();
         assert_eq!(p.bus(b2).unwrap().color.as_deref(), Some("purple"));
@@ -732,6 +742,7 @@ mod tests {
                 color: Some(None),
                 ..Default::default()
             },
+            &[],
         )
         .unwrap();
         assert_eq!(p.bus(b2).unwrap().color, None);
@@ -749,6 +760,7 @@ mod tests {
                 color: Some(Some("neon".into())),
                 ..Default::default()
             },
+            &[],
         )
         .unwrap_err();
         assert!(err.to_string().contains("orange"));

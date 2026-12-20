@@ -1,8 +1,7 @@
 pub mod omarchy;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
-use vidcut_system::dirs;
 
 use serde::{Deserialize, Serialize};
 use vidcut_base::{Error, Result};
@@ -283,15 +282,11 @@ impl Look {
         },
     };
 }
-pub fn dir() -> PathBuf {
-    dirs::config().join("themes")
+pub fn built_in_names() -> Vec<String> {
+    BUILT_IN.iter().map(|(n, _)| n.to_string()).collect()
 }
 
-fn user_path(name: &str) -> PathBuf {
-    dir().join(format!("{name}.toml"))
-}
-
-fn check_name(name: &str) -> Result<()> {
+pub fn check_name(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && !name.starts_with('.')
         && name
@@ -311,31 +306,7 @@ pub fn default_theme() -> &'static Theme {
     THEME.get_or_init(|| builtin(DEFAULT, &Look::USUAL).expect("the default theme loads"))
 }
 
-pub fn colors_from(name: &str, look: &Look) -> Option<ColorsFrom> {
-    written(name, look).ok()?.colors_from
-}
-
-pub fn load(name: &str, look: &Look) -> Result<Theme> {
-    let mut theme = written(name, look)?;
-    if theme.colors_from == Some(ColorsFrom::Omarchy) {
-        omarchy::apply(&mut theme)?;
-    }
-    Ok(theme)
-}
-
-fn written(name: &str, look: &Look) -> Result<Theme> {
-    check_name(name)?;
-    let path = user_path(name);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
-            parse(&text, name, look).map_err(|e| Error::usage(format!("{}: {e}", path.display())))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => builtin(name, look),
-        Err(e) => Err(Error::usage(format!("{}: {e}", path.display()))),
-    }
-}
-
-fn builtin(name: &str, look: &Look) -> Result<Theme> {
+pub fn builtin(name: &str, look: &Look) -> Result<Theme> {
     let Some((_, text)) = BUILT_IN.iter().find(|(n, _)| *n == name) else {
         return Err(Error::usage(format!(
             "there is no theme called {name:?}. `vidcut preferences get` lists them"
@@ -344,7 +315,7 @@ fn builtin(name: &str, look: &Look) -> Result<Theme> {
     parse(text, name, look).map_err(|e| Error::internal(format!("theme {name}: {e}")))
 }
 
-fn parse(text: &str, name: &str, look: &Look) -> std::result::Result<Theme, String> {
+pub fn parse(text: &str, name: &str, look: &Look) -> std::result::Result<Theme, String> {
     let mut table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
     match table.remove("light_mode") {
         Some(toml::Value::Table(light)) if look.light => merge(&mut table, light),
@@ -398,62 +369,8 @@ pub struct Listed {
     pub error: Option<String>,
 }
 
-pub fn list(look: &Look) -> Vec<Listed> {
-    let mut names: Vec<String> = BUILT_IN.iter().map(|(n, _)| n.to_string()).collect();
-    let mut user: Vec<String> = std::fs::read_dir(dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
-        .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
-        .filter(|n| check_name(n).is_ok() && !names.contains(n))
-        .collect();
-    user.sort();
-    names.extend(user);
-    names
-        .into_iter()
-        .map(|name| {
-            let path = user_path(&name);
-            let path = path.exists().then_some(path);
-            match load(&name, look) {
-                Ok(t) => Listed {
-                    name,
-                    title: t.title,
-                    path,
-                    error: None,
-                },
-                Err(e) => Listed {
-                    title: name.clone(),
-                    name,
-                    path,
-                    error: Some(e.message),
-                },
-            }
-        })
-        .collect()
-}
-
 pub fn is_file(value: &str) -> bool {
     value.ends_with(".toml") || value.contains(['/', '\\'])
-}
-
-pub fn import(path: &Path, look: &Look, dry_run: bool) -> Result<String> {
-    let name = path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    check_name(&name)?;
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-    parse(&text, &name, look).map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-    let to = user_path(&name);
-    if !dry_run && std::fs::canonicalize(path).ok() != std::fs::canonicalize(&to).ok() {
-        std::fs::create_dir_all(dir())
-            .and_then(|()| vidcut_system::temp::write(&to, text.as_bytes()))
-            .map_err(|e| Error::internal(format!("{}: {e}", to.display())))?;
-    }
-    Ok(name)
 }
 
 #[cfg(test)]

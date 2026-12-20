@@ -13,15 +13,25 @@ use vidcut_project::model::ClipId;
 use vidcut_storage::Store;
 use vidcut_storage::app_db::AppDb;
 
-fn load_global(config_dir: &Path) -> Result<Slots> {
-    AppDb::registers_in(config_dir)
+fn load_global(config_dir: Option<&Path>) -> Result<Slots> {
+    match config_dir {
+        Some(dir) => AppDb::registers_in(dir),
+        None => AppDb::load_registers(),
+    }
 }
 
-fn save_global(config_dir: &Path, slot: u8, reg: Option<&Register>) -> Result<Slots> {
-    AppDb::set_register_in(config_dir, slot, reg)
+fn save_global(config_dir: Option<&Path>, slot: u8, reg: Option<&Register>) -> Result<Slots> {
+    match config_dir {
+        Some(dir) => AppDb::set_register_in(dir, slot, reg),
+        None => AppDb::write_register(slot, reg),
+    }
 }
 
-fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path) -> Result<Slots> {
+fn load_slots(
+    store: Option<&Store>,
+    scope: RegisterScope,
+    config_dir: Option<&Path>,
+) -> Result<Slots> {
     match scope {
         RegisterScope::Project => {
             let store =
@@ -34,7 +44,7 @@ fn load_slots(store: Option<&Store>, scope: RegisterScope, config_dir: &Path) ->
 
 pub(crate) fn load_summaries(
     store: Option<&Store>,
-    config_dir: &Path,
+    config_dir: Option<&Path>,
 ) -> (Vec<RegisterSummary>, Vec<RegisterSummary>) {
     let or_unreadable = |r: Result<Slots>| r.unwrap_or_else(|e| unreadable_slots(&e.message));
     let proj = store.map_or_else(Slots::default, |s| or_unreadable(s.registers()));
@@ -67,7 +77,7 @@ fn register_entries(scope: RegisterScope, slots: &Slots) -> Vec<RegisterEntry> {
 pub(crate) fn list(
     store: Option<&Store>,
     scope: Option<RegisterScope>,
-    config_dir: &Path,
+    config_dir: Option<&Path>,
 ) -> Result<RegistersListAnswer> {
     let mut out = RegistersListAnswer::default();
     match scope {
@@ -96,7 +106,7 @@ pub(crate) fn save(
     store: Option<&Store>,
     project: &Project,
     sheet_id: &SheetId,
-    config_dir: &Path,
+    config_dir: Option<&Path>,
     slot: u8,
     scope: RegisterScope,
     clip_id: ClipId,
@@ -145,7 +155,7 @@ pub(crate) fn save(
 
 pub(crate) fn clear(
     store: Option<&Store>,
-    config_dir: &Path,
+    config_dir: Option<&Path>,
     slot: u8,
     scope: RegisterScope,
     dry_run: bool,
@@ -177,7 +187,7 @@ pub(crate) fn clear(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paste_envelope(
     store: Option<&Store>,
-    config_dir: &Path,
+    config_dir: Option<&Path>,
     (if_rev, dry_run, client): (Option<u64>, bool, Option<vidcut_commands::Client>),
     slot: u8,
     scope: RegisterScope,

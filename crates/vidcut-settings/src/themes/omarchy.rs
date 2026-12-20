@@ -1,41 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use vidcut_base::{Error, Result};
-
-use super::{Colors, Rgba, Theme};
+use super::{Colors, Rgba};
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Palette {
+pub struct Palette {
     pub light: bool,
     pub colors: Colors,
 }
 
-fn current() -> PathBuf {
-    vidcut_system::dirs::home().join(".local/state/omarchy/current")
-}
-
-pub(super) fn apply(theme: &mut Theme) -> Result<()> {
-    let current = current();
-    let dir = current.join("theme");
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    let path = dir.join("colors.toml");
-    let painted = std::fs::read_to_string(&path)
-        .map_err(|e| e.to_string())
-        .and_then(|text| palette(&text, dir.join("light.mode").is_file()))
-        .map_err(|e| Error::usage(format!("{}: {e}", path.display())))?;
-    theme.light = painted.light;
-    theme.colors = painted.colors;
-    if let Ok(name) = std::fs::read_to_string(current.join("theme.name"))
-        && !name.trim().is_empty()
-    {
-        theme.title = title(name.trim());
-    }
-    Ok(())
-}
-
-pub(super) fn palette(text: &str, light_marker: bool) -> std::result::Result<Palette, String> {
+pub fn palette(text: &str, light_marker: bool) -> std::result::Result<Palette, String> {
     let table: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
     let needed = |keys: &[&str]| {
         color(&table, keys).ok_or_else(|| format!("{} is missing or isn't #RRGGBB", keys[0]))
@@ -145,7 +118,7 @@ fn bright(c: Rgba) -> bool {
     c.0[..3].iter().map(|&v| u16::from(v)).sum::<u16>() > 382
 }
 
-fn title(name: &str) -> String {
+pub fn title(name: &str) -> String {
     let words: Vec<String> = name
         .split(|c: char| !c.is_alphanumeric())
         .filter_map(|word| {
@@ -161,21 +134,7 @@ fn title(name: &str) -> String {
     }
 }
 
-pub fn watched() -> (PathBuf, bool) {
-    let current = current();
-    if current.is_dir() {
-        return (current, true);
-    }
-    let dir = current
-        .ancestors()
-        .skip(1)
-        .find(|dir| dir.is_dir())
-        .map_or_else(|| current.clone(), Path::to_path_buf);
-    (dir, false)
-}
-
-pub fn relevant(path: &Path) -> bool {
-    let current = current();
+pub fn is_relevant_path(current: &Path, path: &Path) -> bool {
     let theme = current.join("theme");
     current.starts_with(path)
         || path == theme

@@ -34,6 +34,8 @@ use vidcut_project::speech::SpeechService;
 use vidcut_project::subtitles::Shown;
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
+use vidcut_settings::dynamics::DynamicsUserPreset;
+use vidcut_settings::key_sets::KeySet;
 use vidcut_settings::looks::{Look, LookKind};
 use vidcut_settings::preferences::{AudioPluginPrefs, Preferences, Scope, Scopes, Thumbnails};
 use vidcut_settings::themes::Listed;
@@ -337,6 +339,10 @@ pub trait System {
     fn audio_outputs(&self, wake: Wake)
     -> Receiver<std::result::Result<Vec<OutputDevice>, String>>;
     fn themes(&self) -> Vec<Listed>;
+    fn preferences_path(&self) -> PathBuf;
+    fn ensure_lut_folder(&self) -> Result<PathBuf>;
+    fn key_set(&self, name: &str) -> Result<KeySet>;
+    fn dynamics_user_presets(&self) -> Vec<DynamicsUserPreset>;
     fn recent_projects(&self) -> Vec<PathBuf>;
 }
 

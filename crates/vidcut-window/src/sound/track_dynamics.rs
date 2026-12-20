@@ -34,13 +34,14 @@ const METER_STRIP_W: f32 = 132.0;
 const FLOOR_DB: f64 = -60.0;
 const METER_FLOOR_DB: f32 = -50.0;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(super) struct TrackDynamicsUi {
     open: Option<BusOrTrack>,
     draft: Option<Draft<TrackDynamics, BusOrTrack>>,
     users: Vec<DynamicsUserPreset>,
     save_prompt: Option<(String, bool)>,
     confirm_replace: Option<(String, TrackDynamics)>,
+    pending: Option<crate::export::Ask>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -557,6 +558,42 @@ fn sources(p: &Project, sheet_id: &SheetId, id: BusOrTrack) -> SidechainSources 
     SidechainSources { tracks, buses }
 }
 
+fn to_dynamics_set(d: &TrackDynamics) -> TrackDynamicsSet {
+    TrackDynamicsSet {
+        on: Some(d.on),
+        expander: Some(ExpanderSet {
+            on: Some(d.expander.on),
+            gate: Some(d.expander.gate),
+            threshold_db: Some(d.expander.threshold_db),
+            range_db: Some(d.expander.range_db),
+            ratio: Some(d.expander.ratio),
+            attack_ms: Some(d.expander.attack_ms),
+            hold_ms: Some(d.expander.hold_ms),
+            release_ms: Some(d.expander.release_ms),
+        }),
+        compressor: Some(CompressorSet {
+            on: Some(d.compressor.on),
+            threshold_db: Some(d.compressor.threshold_db),
+            ratio: Some(d.compressor.ratio),
+            knee: Some(d.compressor.knee),
+            mix: Some(d.compressor.mix),
+            attack_ms: Some(d.compressor.attack_ms),
+            hold_ms: Some(d.compressor.hold_ms),
+            release_ms: Some(d.compressor.release_ms),
+            makeup_db: None,
+        }),
+        limiter: Some(LimiterSet {
+            on: Some(d.limiter.on),
+            threshold_db: Some(d.limiter.threshold_db),
+            attack_ms: Some(d.limiter.attack_ms),
+            hold_ms: Some(d.limiter.hold_ms),
+            release_ms: Some(d.limiter.release_ms),
+        }),
+        makeup_db: Some(d.makeup_db),
+        ..TrackDynamicsSet::default()
+    }
+}
+
 impl Workspace {
     pub(crate) fn open_track_dynamics(&mut self, id: BusOrTrack) -> Result<(), String> {
         let p = self.project_shared().ok_or("Open a project first")?;
@@ -576,7 +613,7 @@ impl Workspace {
                 }
             }
         }
-        let users = dynamics_presets::list_user_presets(&dynamics_presets::presets_dir());
+        let users = crate::bridge::ask().dynamics_user_presets();
         self.sound.track_dynamics = TrackDynamicsUi {
             open: Some(id),
             users,
@@ -725,6 +762,21 @@ impl Workspace {
                     .clicked();
             });
         });
+        if let Some(res) = self
+            .sound
+            .track_dynamics
+            .pending
+            .as_ref()
+            .and_then(crate::export::Ask::take)
+        {
+            self.sound.track_dynamics.pending = None;
+            match res {
+                Ok(_) => {
+                    self.sound.track_dynamics.users = crate::bridge::ask().dynamics_user_presets();
+                }
+                Err(e) => self.say(e.message),
+            }
+        }
         match preset_action {
             PresetAction::None => {}
             PresetAction::Save => {
@@ -732,17 +784,11 @@ impl Workspace {
                 self.sound.track_dynamics.save_prompt = Some((String::new(), true));
             }
             PresetAction::Delete(preset_name) => {
-                match dynamics_presets::delete_user_preset(
-                    &dynamics_presets::presets_dir(),
-                    &preset_name,
-                    false,
-                ) {
-                    Ok(_) => {
-                        self.sound.track_dynamics.users =
-                            dynamics_presets::list_user_presets(&dynamics_presets::presets_dir());
-                    }
-                    Err(e) => self.say(e.to_string()),
-                }
+                self.sound.track_dynamics.pending = Some(crate::export::Ask::send_request(
+                    &self.live,
+                    ctx,
+                    Request::Sound(SoundCommand::DynamicsPresetsDelete { name: preset_name }),
+                ));
             }
         }
         if let Some((mut preset_name, mut focus)) = self.sound.track_dynamics.save_prompt.take() {
@@ -754,24 +800,27 @@ impl Workspace {
             };
             match dialog::name_window(ctx, prompt, &mut preset_name, &mut focus, |_, _| {}) {
                 Some(true) => {
-                    let dir = dynamics_presets::presets_dir();
-                    if dynamics_presets::user_preset_exists(&dir, &preset_name) {
+                    let want = preset_name.trim().to_lowercase();
+                    let exists = self
+                        .sound
+                        .track_dynamics
+                        .users
+                        .iter()
+                        .any(|p| p.name.to_lowercase() == want);
+                    if exists {
                         self.sound.track_dynamics.confirm_replace =
                             Some((preset_name.trim().to_string(), d.clone()));
                     } else {
-                        match dynamics_presets::save_user_preset(
-                            &dir,
-                            &preset_name,
-                            &d,
-                            false,
-                            false,
-                        ) {
-                            Ok(_) => {
-                                self.sound.track_dynamics.users =
-                                    dynamics_presets::list_user_presets(&dir);
-                            }
-                            Err(e) => self.say(e.to_string()),
-                        }
+                        self.sound.track_dynamics.pending = Some(crate::export::Ask::send_request(
+                            &self.live,
+                            ctx,
+                            Request::Sound(SoundCommand::DynamicsPresetsSave {
+                                name: preset_name,
+                                track: None,
+                                dynamics: Some(Box::new(to_dynamics_set(&d))),
+                                overwrite: false,
+                            }),
+                        ));
                     }
                 }
                 Some(false) => {}
@@ -789,13 +838,16 @@ impl Workspace {
                 });
             });
             if replace {
-                let dir = dynamics_presets::presets_dir();
-                match dynamics_presets::save_user_preset(&dir, &replace_name, &snap, true, false) {
-                    Ok(_) => {
-                        self.sound.track_dynamics.users = dynamics_presets::list_user_presets(&dir);
-                    }
-                    Err(e) => self.say(e.to_string()),
-                }
+                self.sound.track_dynamics.pending = Some(crate::export::Ask::send_request(
+                    &self.live,
+                    ctx,
+                    Request::Sound(SoundCommand::DynamicsPresetsSave {
+                        name: replace_name,
+                        track: None,
+                        dynamics: Some(Box::new(to_dynamics_set(&snap))),
+                        overwrite: true,
+                    }),
+                ));
             } else if keep && !cancel {
                 self.sound.track_dynamics.confirm_replace = Some((replace_name, snap));
             }
