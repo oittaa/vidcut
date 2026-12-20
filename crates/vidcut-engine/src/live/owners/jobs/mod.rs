@@ -9,15 +9,49 @@ use std::time::Duration;
 
 use vidcut_base::{Error, Result};
 use vidcut_bridge::{
-    JobId, JobInfo, JobKind, JobPlan, JobReport, JobState, ProgressReport, ReplyEvent,
+    GuiState, JobId, JobInfo, JobKind, JobPlan, JobReport, JobState, ProgressReport, Renderer,
+    ReplyEvent, Selection,
 };
-use vidcut_commands::{Envelope, ExportNote, Request, Response};
+use vidcut_commands::{
+    Envelope, ExportNote, GuiStateAnswer, JobQueue, PlayerStateAnswer, Request, Response,
+    TrackNames, WindowAnswer,
+};
 use vidcut_media::control::RenderControl;
 use vidcut_project::Project;
 use vidcut_project::export::ExportParams;
-use vidcut_project::model::{ClipId, RenderJobId, TimelineId};
+use vidcut_project::image::Image;
+use vidcut_project::model::{
+    ClipId, Format, RenderJobId, Settings, TimelineId, TrackDynamics, TrackId,
+};
+use vidcut_system::threads::Work;
 
 use crate::live::{InFlight, JOBS_KEPT, Job, Msg, job_answer};
+
+pub(in crate::live) enum LayoutOp {
+    Lock { locked: Option<bool> },
+    Save { name: String, overwrite: bool },
+    Load { name: String },
+    Delete { name: String },
+    Reset,
+}
+
+pub(in crate::live) enum GuiReply {
+    State {
+        wrap: fn(Box<GuiStateAnswer>) -> WindowAnswer,
+        tracks: Vec<(TrackId, String)>,
+    },
+    Selection {
+        selection: Selection,
+        tracks: Vec<(TrackId, String)>,
+    },
+    InspectorPin,
+}
+
+pub(crate) struct CreatedProject {
+    pub(in crate::live) settings: Option<Settings>,
+    pub(in crate::live) path: PathBuf,
+    pub(in crate::live) warnings: Vec<String>,
+}
 
 pub(in crate::live) enum JobWork {
     Export {
@@ -30,6 +64,62 @@ pub(in crate::live) enum JobWork {
         looks: Vec<vidcut_edit::editor::TrackNeed>,
     },
     Need(Box<vidcut_edit::editor::Need>),
+    EditNeed(Box<vidcut_edit::editor::Need>),
+    UnpackOtioz {
+        project_path: PathBuf,
+        request: Box<Request>,
+    },
+    GalleryGrab {
+        project: Box<Project>,
+        project_path: PathBuf,
+        looks: Vec<vidcut_project::measure::PlanSpec>,
+    },
+    CreateFromOtio {
+        target: PathBuf,
+        source: PathBuf,
+        format: Box<Format>,
+        dry_run: bool,
+    },
+    Projectless(Box<Envelope>),
+    ProjectTask {
+        project: Box<Project>,
+        path: PathBuf,
+        envelope: Box<Envelope>,
+        work: Work,
+    },
+    RenderQueueHeadless {
+        plan: Box<crate::queue::Plan>,
+        project_path: PathBuf,
+        rev: u64,
+    },
+    GalleryExport {
+        project: Box<Project>,
+        path: PathBuf,
+        envelope: Box<Envelope>,
+    },
+    CacheRender {
+        project: Box<Project>,
+        path: PathBuf,
+        dry_run: bool,
+    },
+    SaveDynamicsPreset {
+        name: String,
+        current: Box<TrackDynamics>,
+        overwrite: bool,
+        dry_run: bool,
+    },
+    WriteScreenshot {
+        out: PathBuf,
+        image: Result<Image>,
+        rev: u64,
+        state: Box<PlayerStateAnswer>,
+        track_names: TrackNames,
+    },
+    AwaitGui(Receiver<std::result::Result<GuiState, String>>),
+    Layout {
+        renderer: Arc<dyn Renderer>,
+        op: LayoutOp,
+    },
 }
 
 pub(crate) enum JobOutcome {
@@ -39,6 +129,18 @@ pub(crate) enum JobOutcome {
     },
     MaskRetrack(Result<()>),
     Need(Result<crate::env::NeedValue>),
+    EditNeed(Result<crate::env::NeedValue>),
+    Measured(Result<crate::env::Handed>),
+    CreatedFromOtio {
+        dry_run: bool,
+        result: Result<CreatedProject>,
+    },
+    Task(Result<Response>),
+    GuiState(Box<Result<GuiState>>),
+    Layout {
+        result: Result<Response>,
+        update: Option<(Option<bool>, Option<String>)>,
+    },
     Failed {
         #[allow(dead_code)]
         kind: JobKind,
@@ -57,13 +159,43 @@ pub(in crate::live) enum WaitingJob {
         project: Option<(PathBuf, u64)>,
     },
     Need(Box<InFlight>),
+    EditNeed(Box<InFlight>),
+    Measure {
+        job: Box<Job>,
+        envelope: Box<Envelope>,
+        project: Option<(PathBuf, u64)>,
+        playhead: Option<i64>,
+    },
+    CreateFromOtio {
+        job: Box<Job>,
+        rev: u64,
+    },
+    Task {
+        job: Box<Job>,
+        rev: u64,
+    },
+    GuiChange {
+        job: Box<Job>,
+        rev: u64,
+        reply: GuiReply,
+    },
+    Layout {
+        job: Box<Job>,
+        rev: u64,
+    },
 }
 
 impl WaitingJob {
     fn into_job(self) -> Option<Job> {
         match self {
-            Self::Export { job, .. } | Self::MaskRetrack { job, .. } => Some(*job),
-            Self::Need(inflight) => inflight.job,
+            Self::Export { job, .. }
+            | Self::MaskRetrack { job, .. }
+            | Self::Measure { job, .. }
+            | Self::CreateFromOtio { job, .. }
+            | Self::Task { job, .. }
+            | Self::GuiChange { job, .. }
+            | Self::Layout { job, .. } => Some(*job),
+            Self::Need(inflight) | Self::EditNeed(inflight) => inflight.job,
         }
     }
 }
@@ -72,7 +204,7 @@ pub(in crate::live) struct StartJob {
     pub(in crate::live) kind: JobKind,
     pub(in crate::live) title: Option<String>,
     pub(in crate::live) origin: &'static str,
-    pub(in crate::live) request: Request,
+    pub(in crate::live) request: Option<Request>,
     pub(in crate::live) render: Option<RenderJobId>,
     pub(in crate::live) timeline: Option<TimelineId>,
     pub(in crate::live) project_path: Option<PathBuf>,
@@ -209,7 +341,9 @@ pub(in crate::live) struct JobsOwner {
     jobs: Arc<Vec<JobInfo>>,
     job_controls: HashMap<JobId, JobControl>,
     turns: Turns,
+    layout_turns: Turns,
     gates: HashMap<JobId, Sender<()>>,
+    layout_gates: HashMap<JobId, Sender<()>>,
     waiting: HashMap<JobId, WaitingJob>,
     next_job: u64,
     hearing: usize,
@@ -222,7 +356,9 @@ impl JobsOwner {
             jobs: Arc::new(Vec::new()),
             job_controls: HashMap::new(),
             turns: Turns::default(),
+            layout_turns: Turns::default(),
             gates: HashMap::new(),
+            layout_gates: HashMap::new(),
             waiting: HashMap::new(),
             next_job: 1,
             hearing: 0,
@@ -252,28 +388,35 @@ impl JobsOwner {
             self.begin_hearing();
         }
         let id = self.next_id();
-        let mut info = match spec.kind {
-            JobKind::Export => JobInfo::new(id, spec.origin, spec.request),
-            kind => JobInfo::task(
-                id,
-                kind,
-                spec.origin,
-                spec.request,
-                spec.title.unwrap_or_default(),
-            ),
-        };
-        info.render = spec.render;
-        info.timeline = spec.timeline;
-        info.project_path = spec.project_path.clone();
-        info.notes = spec.notes;
-        let title = info.title.clone();
         let export_ctrl = matches!(spec.kind, JobKind::Export).then(|| {
             ExportControl::new(
                 spec.cancel.clone(),
-                spec.project_path.unwrap_or_default(),
+                spec.project_path.clone().unwrap_or_default(),
                 spec.timeline,
             )
         });
+        let title = if rules.listed {
+            let request = spec.request.expect("listed job requires request");
+            let mut info = match spec.kind {
+                JobKind::Export => JobInfo::new(id, spec.origin, request),
+                kind => JobInfo::task(
+                    id,
+                    kind,
+                    spec.origin,
+                    request,
+                    spec.title.unwrap_or_default(),
+                ),
+            };
+            info.render = spec.render;
+            info.timeline = spec.timeline;
+            info.project_path = spec.project_path;
+            info.notes = spec.notes;
+            let title = info.title.clone();
+            self.push_info(info);
+            title
+        } else {
+            spec.title.unwrap_or_default()
+        };
         if rules.cancellable {
             let control = match &export_ctrl {
                 Some(exp) => JobControl::with_export(spec.cancel.clone(), exp.clone()),
@@ -281,15 +424,12 @@ impl JobsOwner {
             };
             self.job_controls.insert(id, control);
         }
-        if rules.listed {
-            self.push_info(info);
-        }
-        let gate = if rules.takes_turn {
-            self.take_turn(id, rules.export_priority, &title, spec.progress_tx.as_ref())
-        } else {
-            let (go, gate) = channel();
-            let _ = go.send(());
-            gate
+        let gate = match rules.queue {
+            JobQueue::Main { export_priority } => {
+                Some(self.take_turn(id, export_priority, &title, spec.progress_tx.as_ref()))
+            }
+            JobQueue::Layout => Some(self.take_layout_turn(id)),
+            JobQueue::Immediate => None,
         };
         if let Some(waiting) = spec.waiting {
             self.waiting.insert(id, waiting);
@@ -310,8 +450,42 @@ impl JobsOwner {
         }
     }
 
+    pub(in crate::live) fn start_unlisted(
+        &mut self,
+        kind: JobKind,
+        cancel: Arc<AtomicBool>,
+        progress_tx: Option<Sender<ReplyEvent>>,
+        work: JobWork,
+        waiting: WaitingJob,
+        tx: &Sender<Msg>,
+    ) -> JobId {
+        self.start(
+            StartJob {
+                kind,
+                title: None,
+                origin: "",
+                request: None,
+                render: None,
+                timeline: None,
+                project_path: None,
+                notes: Vec::new(),
+                cancel,
+                progress_tx,
+                track_hearing: false,
+                work,
+                waiting: Some(waiting),
+            },
+            tx,
+        )
+        .id
+    }
+
     pub(in crate::live) fn has_active(&self) -> bool {
         !self.job_controls.is_empty()
+    }
+
+    pub(in crate::live) fn has_listed_active(&self) -> bool {
+        self.jobs.iter().any(JobInfo::unfinished)
     }
 
     pub(in crate::live) fn cancel_all(&mut self) {
@@ -319,10 +493,18 @@ impl JobsOwner {
             c.cancel();
         }
         self.gates.clear();
+        self.layout_gates.clear();
     }
 
-    pub(in crate::live) fn remove_control(&mut self, id: JobId) {
+    pub(in crate::live) fn finish_unlisted(&mut self, id: JobId) {
         self.job_controls.remove(&id);
+        self.gates.remove(&id);
+        self.layout_gates.remove(&id);
+        if let Some(next) = self.layout_turns.ended(id)
+            && let Some(go) = self.layout_gates.remove(&next)
+        {
+            let _ = go.send(());
+        }
     }
 
     pub(in crate::live) fn drain_shutdown(&mut self) -> Vec<Job> {
@@ -350,6 +532,16 @@ impl JobsOwner {
                 !gone
             });
         }
+    }
+
+    fn take_layout_turn(&mut self, id: JobId) -> Receiver<()> {
+        let (go, gate) = channel();
+        if self.layout_turns.ask(id, false) {
+            let _ = go.send(());
+            return gate;
+        }
+        self.layout_gates.insert(id, go);
+        gate
     }
 
     fn take_turn(

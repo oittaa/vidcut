@@ -8,7 +8,7 @@ use vidcut_project::model::MediaId;
 use vidcut_project::time::{Keyword, TimeSpec};
 
 use crate::live::helpers::folder_notice;
-use crate::live::{Job, Live, Pieces, SOURCE, Step};
+use crate::live::{Job, Live, LocalPieces, SOURCE, Step};
 
 pub(crate) fn marks_clear_request(
     media: Option<MediaId>,
@@ -37,15 +37,10 @@ pub(crate) fn proxy_generate_request(ids: Vec<MediaId>) -> Request {
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match envelope.request {
-        r if r.is_projectless() => {
-            let dry_run = envelope.dry_run;
-            let env = Envelope {
-                request: r,
-                ..envelope
-            };
-            let pieces = job.pieces.clone();
-            live.run_projectless(dry_run, move || run_projectless(env, &pieces))
-        }
+        r if r.is_projectless() => live.run_projectless(Envelope {
+            request: r,
+            ..envelope
+        }),
         Request::Media(MediaCommand::PoolSet(vidcut_commands::PoolSet {
             bin,
             sort,
@@ -83,45 +78,12 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 ..Response::default()
             }))
         }
-        request @ Request::Media(MediaCommand::StoryboardRender { .. }) => live.project_task_with(
+        request @ Request::Media(MediaCommand::StoryboardRender { .. }) => live.project_task(
             Envelope {
                 request,
                 ..envelope
             },
             job,
-            |project, _path, envelope, sheet_id, _hooks, pieces| {
-                let Request::Media(MediaCommand::StoryboardRender(
-                    vidcut_commands::StoryboardRender {
-                        out,
-                        columns,
-                        width,
-                        every,
-                        range,
-                    },
-                )) = &envelope.request
-                else {
-                    unreachable!("checked by dispatch")
-                };
-                let (rendered, track_names) = pieces.record("renderer", || {
-                    crate::storyboard::render(
-                        project,
-                        sheet_id,
-                        out,
-                        *columns,
-                        *width,
-                        every.as_ref(),
-                        range.as_ref(),
-                        None,
-                    )
-                })?;
-                Ok(Response {
-                    result: vidcut_commands::Answer::Media(
-                        vidcut_commands::MediaAnswer::StoryboardRender(rendered),
-                    ),
-                    track_names,
-                    ..Response::default()
-                })
-            },
         ),
         request @ Request::Media(MediaCommand::MediaTranscriptsRemove { .. }) => {
             if live.headless {
@@ -243,7 +205,44 @@ pub(in crate::live) fn tool_notice(cmd: &MediaCommand, r: &Response) -> Option<S
     None
 }
 
-fn run_projectless(envelope: Envelope, pieces: &Pieces) -> Result<Response> {
+pub(super) fn run_project_task(
+    project: &vidcut_project::Project,
+    envelope: &Envelope,
+    sheet_id: &vidcut_project::model::SheetId,
+    pieces: &mut LocalPieces,
+) -> Result<Response> {
+    let Request::Media(MediaCommand::StoryboardRender(vidcut_commands::StoryboardRender {
+        out,
+        columns,
+        width,
+        every,
+        range,
+    })) = &envelope.request
+    else {
+        unreachable!("checked by dispatch")
+    };
+    let (rendered, track_names) = pieces.record("renderer", || {
+        crate::storyboard::render(
+            project,
+            sheet_id,
+            out,
+            *columns,
+            *width,
+            every.as_ref(),
+            range.as_ref(),
+            None,
+        )
+    })?;
+    Ok(Response {
+        result: vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::StoryboardRender(
+            rendered,
+        )),
+        track_names,
+        ..Response::default()
+    })
+}
+
+pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> Result<Response> {
     let response = match &envelope.request {
         Request::Media(MediaCommand::VoicesList {}) => {
             let (path, lib) = pieces.record("storage", || {

@@ -1,11 +1,12 @@
-use crate::env::Handed;
+use crate::live::owners::jobs::{GuiReply, JobWork};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::Receiver;
 use vidcut_base::lru::Uncapped;
 use vidcut_base::{Error, Result};
+use vidcut_bridge::{GuiState, JobKind};
 use vidcut_commands::{Envelope, Request, Response};
 use vidcut_plan::render;
 use vidcut_plan::render::RenderPlan;
@@ -13,21 +14,21 @@ use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::model::{Format, Title};
 use vidcut_project::time::TimeContext;
-use vidcut_system::threads::Work;
 
 use super::owners::project;
 use super::*;
-
-pub(super) type Task =
-    Box<dyn FnOnce(Option<(Sender<ReplyEvent>, Arc<AtomicBool>)>) -> Result<Response> + Send>;
 
 #[allow(clippy::large_enum_variant)]
 pub(super) enum Step {
     Now(Result<Response>),
     Wait(Until),
-    Task(Work, Task),
-    Make(Make),
-    Measure(Measure, Box<Envelope>, Option<i64>),
+    Job(JobKind, Box<JobWork>),
+    GuiChange(Receiver<std::result::Result<GuiState, String>>, GuiReply),
+    Measure {
+        work: Box<JobWork>,
+        then: Box<Envelope>,
+        playhead: Option<i64>,
+    },
     Need(Box<vidcut_edit::editor::Need>, Box<InFlight>),
 }
 
@@ -111,14 +112,6 @@ pub(in crate::live) fn need_job(
     };
     (title, kind)
 }
-
-pub(super) type Measure = Box<dyn FnOnce() -> Result<Handed> + Send>;
-
-pub(super) fn plain(measure: impl FnOnce() -> Result<()> + Send + 'static) -> Measure {
-    Box::new(move || measure().map(|()| Handed::new()))
-}
-
-pub(super) type Make = Box<dyn FnOnce() -> Result<(PathBuf, Vec<String>)> + Send>;
 
 pub(super) fn reply(reply: Option<Reply>, result: Result<Response>) {
     if let Some(r) = reply {

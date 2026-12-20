@@ -97,9 +97,15 @@ impl JsonSchema for JobId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobQueue {
+    Immediate,
+    Main { export_priority: bool },
+    Layout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JobRules {
-    pub takes_turn: bool,
-    pub export_priority: bool,
+    pub queue: JobQueue,
     pub listed: bool,
     pub cancellable: bool,
 }
@@ -127,15 +133,64 @@ pub enum JobKind {
     Reframe,
     Analyze,
     Measure,
+    EditNeed,
+    EditMeasure,
+    Command,
+    GuiChange,
+    ProjectMake,
+    Layout,
 }
 
 impl JobKind {
     pub const fn rules(self) -> JobRules {
-        JobRules {
-            takes_turn: true,
-            export_priority: matches!(self, Self::Export),
-            listed: true,
-            cancellable: true,
+        match self {
+            Self::Export => JobRules {
+                queue: JobQueue::Main {
+                    export_priority: true,
+                },
+                listed: true,
+                cancellable: true,
+            },
+            Self::Proxy
+            | Self::Subtitles
+            | Self::Words
+            | Self::Transcript
+            | Self::Voices
+            | Self::Retime
+            | Self::WordTimes
+            | Self::Sync
+            | Self::SmartSwitch
+            | Self::Find
+            | Self::Track
+            | Self::MaskTrack
+            | Self::MaskRetrack
+            | Self::WindowTrack
+            | Self::Stabilize
+            | Self::Lens
+            | Self::Reframe
+            | Self::Analyze
+            | Self::Measure => JobRules {
+                queue: JobQueue::Main {
+                    export_priority: false,
+                },
+                listed: true,
+                cancellable: true,
+            },
+            Self::EditNeed | Self::EditMeasure | Self::Command => JobRules {
+                queue: JobQueue::Immediate,
+                listed: false,
+                cancellable: true,
+            },
+            Self::GuiChange | Self::ProjectMake => JobRules {
+                queue: JobQueue::Immediate,
+                listed: false,
+                cancellable: false,
+            },
+            Self::Layout => JobRules {
+                queue: JobQueue::Layout,
+                listed: false,
+                cancellable: false,
+            },
         }
     }
 
@@ -168,6 +223,12 @@ impl JobKind {
             Self::Reframe => "reframe",
             Self::Analyze => "analyze",
             Self::Measure => "measure",
+            Self::EditNeed => "edit_need",
+            Self::EditMeasure => "edit_measure",
+            Self::Command => "command",
+            Self::GuiChange => "gui_change",
+            Self::ProjectMake => "project_make",
+            Self::Layout => "layout",
         }
     }
 }

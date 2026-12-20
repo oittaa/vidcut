@@ -618,9 +618,13 @@ fn layout_updated_updates_snapshot_without_bumping_layout_prefs_rev() {
     let rev0 = handle.snapshot().layout_prefs_rev;
     handle
         .tx
-        .send(Msg::LayoutUpdated {
-            locked: Some(true),
-            active: Some("PresetB".into()),
+        .send(Msg::JobFinished {
+            id: JobId::new(0),
+            outcome: Box::new(owners::jobs::JobOutcome::Layout {
+                result: Ok(Response::default()),
+                update: Some((Some(true), Some("PresetB".into()))),
+            }),
+            pieces: Vec::new(),
         })
         .unwrap();
     let _ = call(&handle, "gui.layout.list", json!({}));

@@ -1,12 +1,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use vidcut_base::Result;
 use vidcut_bridge::{PlayerId, Timer1Origin};
-use vidcut_commands::{Response, TimecodeDisplay};
+use vidcut_commands::TimecodeDisplay;
 use vidcut_project::luts::LutList;
 use vidcut_settings::preferences::{
     Guides, IndexColumnLayout, Preferences, Scopes, ShuttleAudio, SwitchingClips,
@@ -20,9 +19,6 @@ use crate::live::Msg;
 use crate::preferences::GpuDecoding;
 
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
-
-type LayoutTask = Box<dyn FnOnce() -> Result<Response> + Send>;
-type SpawnLayoutWorker = fn() -> Sender<Box<dyn FnOnce() + Send>>;
 
 pub(in crate::live) struct ThemeChange {
     pub(in crate::live) changed: bool,
@@ -91,7 +87,6 @@ pub(in crate::live) struct SettingsOwner {
     layout_locked: bool,
     active_layout: String,
     layout_prefs_rev: u64,
-    layout_work: Option<Sender<Box<dyn FnOnce() + Send>>>,
     index_layout: Option<String>,
     index_layouts: Arc<BTreeMap<String, IndexColumnLayout>>,
     lut_folders: Arc<Vec<PathBuf>>,
@@ -147,7 +142,6 @@ impl SettingsOwner {
             layout_locked: prefs.appearance.layout_locked,
             active_layout: prefs.appearance.active_layout.clone(),
             layout_prefs_rev: 0,
-            layout_work: None,
             index_layout: prefs.index_layout.clone(),
             index_layouts: Arc::new(prefs.index_layouts.clone()),
             lut_folders: Arc::new(prefs.luts.folders.clone()),
@@ -198,7 +192,6 @@ impl SettingsOwner {
             layout_locked: prefs.appearance.layout_locked,
             active_layout: prefs.appearance.active_layout,
             layout_prefs_rev: 0,
-            layout_work: None,
             index_layout: prefs.index_layout,
             index_layouts: Arc::new(prefs.index_layouts),
             lut_folders: Arc::new(prefs.luts.folders),
@@ -464,29 +457,6 @@ impl SettingsOwner {
             changed = true;
         }
         changed
-    }
-
-    pub(in crate::live) fn stop_layout_work(&mut self) {
-        self.layout_work = None;
-    }
-
-    pub(in crate::live) fn start_layout_task(
-        &mut self,
-        task: LayoutTask,
-        spawn: SpawnLayoutWorker,
-    ) -> Option<Receiver<Result<Response>>> {
-        let worker = self.layout_work.get_or_insert_with(spawn);
-        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-        if worker
-            .send(Box::new(move || {
-                let _ = reply_tx.send(task());
-            }))
-            .is_err()
-        {
-            self.layout_work = None;
-            return None;
-        }
-        Some(reply_rx)
     }
 
     pub(in crate::live) fn set_guides(&mut self, guides: Guides) {

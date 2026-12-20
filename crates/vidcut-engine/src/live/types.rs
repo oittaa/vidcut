@@ -14,7 +14,6 @@ use vidcut_project::model::TimelineSpace;
 
 use super::draw::ViewerHandle;
 use super::owners::playback::render_cache;
-use crate::env::Handed;
 
 pub(crate) type Presented = Box<dyn FnOnce(Option<i64>) + Send>;
 
@@ -69,6 +68,25 @@ impl Pieces {
     }
 }
 
+#[derive(Default)]
+pub(in crate::live) struct LocalPieces(Vec<vidcut_log::Piece>);
+
+impl LocalPieces {
+    pub(in crate::live) fn record<T>(&mut self, part: &'static str, f: impl FnOnce() -> T) -> T {
+        let started = std::time::Instant::now();
+        let out = f();
+        self.0.push(vidcut_log::Piece {
+            part,
+            took: started.elapsed(),
+        });
+        out
+    }
+
+    pub(in crate::live) fn into_vec(self) -> Vec<vidcut_log::Piece> {
+        self.0
+    }
+}
+
 pub(crate) struct Job {
     pub(super) started: std::time::Instant,
     pub(super) request: Request,
@@ -111,7 +129,6 @@ pub(crate) struct InFlight {
     pub(super) playhead: Option<i64>,
     pub(super) known: vidcut_edit::editor::KnownValues,
     pub(super) fetched_steps: std::collections::HashSet<vidcut_edit::editor::NeedKey>,
-    pub(super) encode_id: Option<JobId>,
     pub(super) handed: Option<crate::env::Handed>,
     pub(super) heard_only: bool,
     pub(super) pieces: Pieces,
@@ -123,7 +140,7 @@ pub(crate) enum Msg {
         proxies: HashMap<vidcut_project::model::MediaId, PathBuf>,
     },
     Request {
-        envelope: Envelope,
+        envelope: Box<Envelope>,
         origin: Origin,
         project: Option<PathBuf>,
         reply: Option<Reply>,
@@ -136,26 +153,6 @@ pub(crate) enum Msg {
     Captured {
         id: u64,
         result: Result<Image>,
-    },
-    TaskDone {
-        job: Job,
-        result: Box<Result<Response>>,
-    },
-    Made {
-        job: Job,
-        result: Result<(PathBuf, Vec<String>)>,
-    },
-    Measured {
-        job: Box<Job>,
-        envelope: Envelope,
-        result: Result<Handed>,
-        encode: Option<JobId>,
-        project: Option<(PathBuf, u64)>,
-        playhead: Option<i64>,
-    },
-    NeedDone {
-        inflight: Box<InFlight>,
-        result: Result<crate::env::NeedValue>,
     },
     MasksMade {
         failed: Vec<String>,
@@ -175,10 +172,6 @@ pub(crate) enum Msg {
     },
     Saved,
     PreferencesChanged,
-    LayoutUpdated {
-        locked: Option<bool>,
-        active: Option<String>,
-    },
     OmarchyChanged,
     Previewed {
         at: PreviewAt,
@@ -213,7 +206,7 @@ pub(crate) enum Msg {
         outcome: Box<super::owners::jobs::JobOutcome>,
         pieces: Vec<vidcut_log::Piece>,
     },
-    Preview(Preview),
+    Preview(Box<Preview>),
     RenderCache(render_cache::Event),
     Shutdown,
 }

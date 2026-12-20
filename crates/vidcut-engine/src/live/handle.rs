@@ -24,7 +24,7 @@ pub struct Handle {
 impl Handle {
     fn send_from(&self, envelope: Envelope, drag: bool, reply: Option<Reply>) {
         let _ = self.tx.send(Msg::Request {
-            envelope,
+            envelope: Box::new(envelope),
             origin: Origin::Gui { drag },
             project: None,
             reply,
@@ -47,7 +47,7 @@ impl Engine for Handle {
         }
         self.tx
             .send(Msg::Request {
-                envelope,
+                envelope: Box::new(envelope),
                 origin,
                 project,
                 reply: Some(Reply {
@@ -97,7 +97,7 @@ impl Engine for Handle {
     }
 
     fn preview(&self, preview: vidcut_bridge::Preview) {
-        let _ = self.tx.send(Msg::Preview(preview));
+        let _ = self.tx.send(Msg::Preview(Box::new(preview)));
     }
 
     fn snapshot(&self) -> Arc<Snapshot> {

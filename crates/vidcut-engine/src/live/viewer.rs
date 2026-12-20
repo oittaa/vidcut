@@ -15,7 +15,6 @@ use vidcut_project::model::{
     ClipId, Generator, GeneratorKind, Marks, MediaId, Played, StillId, TimelineId,
 };
 use vidcut_project::time::{DurationSpec, Rational, TimeContext, TimeSpec, format_timecode};
-use vidcut_system::threads::Work;
 
 use super::helpers::*;
 use super::player;
@@ -1332,35 +1331,16 @@ impl Live {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        self.gui_change_typed(changes, move |s| {
-            let (state, names) = gui_state_answer(s, &tracks);
-            (
-                vidcut_commands::Answer::Window(wrap(Box::new(state))),
-                names,
-            )
-        })
+        self.gui_change(changes, owners::jobs::GuiReply::State { wrap, tracks })
     }
 
-    pub(super) fn gui_change_typed(
+    pub(super) fn gui_change(
         &self,
         changes: Vec<GuiChange>,
-        reply: impl FnOnce(GuiState) -> (vidcut_commands::Answer, vidcut_commands::TrackNames)
-        + Send
-        + 'static,
+        reply: owners::jobs::GuiReply,
     ) -> Step {
         let rx = enqueue_gui(&*self.renderer, changes);
-        Step::Task(
-            Work::Interactive,
-            Box::new(move |_| {
-                let state = await_gui(rx)?;
-                let (result, track_names) = reply(state);
-                Ok(Response {
-                    result,
-                    track_names,
-                    ..Response::default()
-                })
-            }),
-        )
+        Step::GuiChange(rx, reply)
     }
 
     pub(super) fn captured(&mut self, id: u64, result: Result<Image>) {
@@ -1384,34 +1364,16 @@ impl Live {
         });
         let (state, track_names) = self.state_answer();
         let rev = self.project.rev().unwrap_or(0);
-        self.spawn_task(
+        self.start_command_job(
             w.job,
-            Work::Interactive,
-            Box::new(move |_| {
-                let image = result?;
-                vidcut_play::export::still::write_rgba_png(
-                    &out,
-                    image.width,
-                    image.height,
-                    &image.rgba,
-                )
-                .map_err(|e| Error::usage(format!("{}: {e}", out.display())))?;
-                Ok(Response {
-                    rev,
-                    result: vidcut_commands::Answer::Window(
-                        vidcut_commands::WindowAnswer::GuiScreenshot(Box::new(
-                            vidcut_commands::GuiScreenshotAnswer {
-                                path: out,
-                                width: image.width,
-                                height: image.height,
-                                state: Box::new(state),
-                            },
-                        )),
-                    ),
-                    track_names,
-                    ..Response::default()
-                })
-            }),
+            JobKind::Command,
+            owners::jobs::JobWork::WriteScreenshot {
+                out,
+                image: result,
+                rev,
+                state: Box::new(state),
+                track_names,
+            },
         );
     }
 
@@ -2066,7 +2028,7 @@ pub(super) fn enqueue_gui(
     rx
 }
 
-pub(super) fn await_gui(
+pub(in crate::live) fn await_gui(
     rx: std::sync::mpsc::Receiver<std::result::Result<GuiState, String>>,
 ) -> Result<GuiState> {
     match rx.recv_timeout(WAIT_LIMIT) {
