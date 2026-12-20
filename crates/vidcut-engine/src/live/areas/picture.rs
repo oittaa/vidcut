@@ -5,7 +5,7 @@ use vidcut_settings::looks;
 
 use crate::live::dispatch::CalcStep;
 use crate::live::helpers::no_project;
-use crate::live::{InFlight, Job, Live, Pieces, Step, TIMELINE};
+use crate::live::{InFlight, Job, Live, LocalPieces, Step, TIMELINE};
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match envelope.request {
@@ -38,15 +38,10 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 Err(e) => Step::Now(Err(e)),
             }
         }
-        r if r.is_projectless() => {
-            let dry_run = envelope.dry_run;
-            let env = Envelope {
-                request: r,
-                ..envelope
-            };
-            let pieces = job.pieces.clone();
-            live.run_projectless(dry_run, move || run_projectless(env, &pieces))
-        }
+        r if r.is_projectless() => live.run_projectless(Envelope {
+            request: r,
+            ..envelope
+        }),
         request @ Request::Picture(PictureCommand::PictureAnalyzeLens { .. })
             if !live.headless && !envelope.dry_run =>
         {
@@ -90,7 +85,6 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 playhead: Some(playhead),
                 known: vidcut_edit::editor::KnownValues::default(),
                 fetched_steps: std::collections::HashSet::new(),
-                encode_id: None,
                 handed: None,
                 heard_only: false,
                 pieces: job.pieces.clone(),
@@ -201,7 +195,7 @@ pub(in crate::live) fn tool_notice(cmd: &PictureCommand, r: &Response) -> Option
     }
 }
 
-fn run_projectless(envelope: Envelope, pieces: &Pieces) -> Result<Response> {
+pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> Result<Response> {
     let response = match &envelope.request {
         Request::Picture(PictureCommand::LooksList { kind }) => {
             crate::session::picture_answer(vidcut_commands::PictureAnswer::LooksList(Box::new(

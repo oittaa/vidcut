@@ -3190,7 +3190,14 @@ fn job_method(j: &JobInfo) -> Option<&'static str> {
         JobKind::Stabilize => Some("picture.stabilize"),
         JobKind::Lens => Some("picture.analyze_lens"),
         JobKind::Reframe => Some("picture.reframe"),
-        JobKind::Analyze | JobKind::Measure => None,
+        JobKind::Analyze
+        | JobKind::Measure
+        | JobKind::EditNeed
+        | JobKind::EditMeasure
+        | JobKind::Command
+        | JobKind::GuiChange
+        | JobKind::ProjectMake
+        | JobKind::Layout => None,
     }
 }
 

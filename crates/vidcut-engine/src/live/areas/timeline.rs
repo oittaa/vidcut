@@ -6,7 +6,8 @@ use vidcut_project::model::TimelineId;
 use vidcut_project::time::TimeSpec;
 
 use crate::live::helpers::{no_project, selection_answer, track_places};
-use crate::live::{GuiChange, Job, Live, Pieces, SOURCE, Step, TIMELINE};
+use crate::live::owners::jobs::GuiReply;
+use crate::live::{GuiChange, Job, Live, LocalPieces, SOURCE, Step, TIMELINE};
 
 pub(crate) fn list_request() -> Request {
     Request::Timeline(TimelineCommand::TimelineList {})
@@ -43,15 +44,10 @@ pub(in crate::live) fn frame_rate_notice(
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     let sheet_id = &live.sheet();
     match envelope.request {
-        r if r.is_projectless() => {
-            let dry_run = envelope.dry_run;
-            let env = Envelope {
-                request: r,
-                ..envelope
-            };
-            let pieces = job.pieces.clone();
-            live.run_projectless(dry_run, move || run_projectless(env, &pieces))
-        }
+        r if r.is_projectless() => live.run_projectless(Envelope {
+            request: r,
+            ..envelope
+        }),
         Request::Timeline(TimelineCommand::SelectionGet {}) => {
             let state = live.renderer.gui_state();
             let tracks = track_places(live.project.project(), sheet_id);
@@ -158,37 +154,15 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 }));
             }
             let selection = live.workspace.selection().clone();
-            live.gui_change_typed(changes, move |s| {
-                let (sel, names) = selection_answer(&selection, Some(&s), &tracks);
-                (
-                    vidcut_commands::Answer::Timeline(
-                        vidcut_commands::TimelineAnswer::SelectionSet(Box::new(sel)),
-                    ),
-                    names,
-                )
-            })
+            live.gui_change(changes, GuiReply::Selection { selection, tracks })
         }
-        request @ Request::Timeline(TimelineCommand::MarkersExport { .. }) => live
-            .project_task_with(
-                Envelope {
-                    request,
-                    ..envelope
-                },
-                job,
-                |project, path, envelope, _sheet_id, _hooks, pieces| {
-                    let env = crate::env::AvEnv::for_project(path);
-                    let settings = env.settings_for(&envelope.request);
-                    pieces.record("interop", || {
-                        crate::env::apply_sync(
-                            &mut vidcut_edit::Editor::new(project.clone(), Default::default()),
-                            envelope.clone(),
-                            &settings,
-                            &env,
-                            None,
-                        )
-                    })
-                },
-            ),
+        request @ Request::Timeline(TimelineCommand::MarkersExport { .. }) => live.project_task(
+            Envelope {
+                request,
+                ..envelope
+            },
+            job,
+        ),
         request @ Request::Timeline(TimelineCommand::TrackSet(vidcut_commands::TrackSet {
             duck: Some(Some(_)),
             ..
@@ -242,7 +216,26 @@ pub(in crate::live) fn tool_notice(cmd: &TimelineCommand, r: &Response) -> Optio
     frame_rate_notice(retimed.dropped_clips, retimed.dropped_transitions)
 }
 
-fn run_projectless(envelope: Envelope, pieces: &Pieces) -> Result<Response> {
+pub(super) fn run_project_task(
+    project: &vidcut_project::Project,
+    path: &std::path::Path,
+    envelope: &Envelope,
+    pieces: &mut LocalPieces,
+) -> Result<Response> {
+    let env = crate::env::AvEnv::for_project(path);
+    let settings = env.settings_for(&envelope.request);
+    pieces.record("interop", || {
+        crate::env::apply_sync(
+            &mut vidcut_edit::Editor::new(project.clone(), Default::default()),
+            envelope.clone(),
+            &settings,
+            &env,
+            None,
+        )
+    })
+}
+
+pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> Result<Response> {
     let response = match &envelope.request {
         Request::Timeline(TimelineCommand::IndexLayoutsList {}) => Response {
             result: vidcut_commands::Answer::Timeline(

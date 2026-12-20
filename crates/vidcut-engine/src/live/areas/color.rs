@@ -1,26 +1,23 @@
 use vidcut_base::Result;
+use vidcut_bridge::JobKind;
 use vidcut_commands::{
     Answer, ClipRef, ColorAnswer, ColorCommand, Envelope, GradeCopyAnswer, Request, Response,
 };
 use vidcut_project::grade::GradeLevel;
 use vidcut_project::model::{ApplyKeys, Copied};
 use vidcut_project::time::TimeSpec;
-use vidcut_system::threads::Work;
 
 use crate::env::AvEnv;
 use crate::live::dispatch::CalcStep;
-use crate::live::helpers::{Measure, no_project, plain};
-use crate::live::{InFlight, Job, Live, Pieces, Step, TIMELINE};
+use crate::live::helpers::no_project;
+use crate::live::owners::jobs::JobWork;
+use crate::live::{InFlight, Job, Live, LocalPieces, Step, TIMELINE};
 
 pub(crate) fn mask_retrack_request(download: bool) -> Request {
     Request::Color(ColorCommand::GradeMaskRetrack { download })
 }
 
-pub(in crate::live) fn measuring_gallery_grab(
-    live: &Live,
-    envelope: &Envelope,
-    pieces: Pieces,
-) -> Option<Measure> {
+pub(in crate::live) fn gallery_grab_work(live: &Live, envelope: &Envelope) -> Option<JobWork> {
     let sheet_id = &live.sheet();
     let p = live.project.project()?;
     let playhead = Some(live.playback.position(TIMELINE));
@@ -28,17 +25,12 @@ pub(in crate::live) fn measuring_gallery_grab(
     if looks.is_empty() {
         return None;
     }
-    let path = live.project.open_path()?;
-    let project = p.clone();
-    Some(plain(move || {
-        pieces.record("export", || {
-            let env = AvEnv::for_project(&path);
-            for plan in &looks {
-                env.still(&project, plan, false)?;
-            }
-            Ok(())
-        })
-    }))
+    let project_path = live.project.open_path()?;
+    Some(JobWork::GalleryGrab {
+        project: Box::new(p.clone()),
+        project_path,
+        looks,
+    })
 }
 
 pub(in crate::live) fn mask_retrack_work(
@@ -60,10 +52,14 @@ pub(in crate::live) fn mask_retrack_work(
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match &envelope.request {
         Request::Color(ColorCommand::GalleryGrab { .. }) if !live.headless && !envelope.dry_run => {
-            match measuring_gallery_grab(live, &envelope, job.pieces.clone()) {
-                Some(measure) => {
+            match gallery_grab_work(live, &envelope) {
+                Some(work) => {
                     let playhead = Some(live.playback.position(TIMELINE));
-                    Step::Measure(measure, Box::new(envelope), playhead)
+                    Step::Measure {
+                        work: Box::new(work),
+                        then: Box::new(envelope),
+                        playhead,
+                    }
                 }
                 None => Step::Now(live.edit_recorded(envelope, job.origin, &job.pieces)),
             }
@@ -85,7 +81,6 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 playhead: Some(playhead),
                 known: vidcut_edit::editor::KnownValues::default(),
                 fetched_steps: std::collections::HashSet::new(),
-                encode_id: None,
                 handed: None,
                 heard_only: false,
                 pieces: job.pieces.clone(),
@@ -120,28 +115,45 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
             {
                 *album = live.renderer.gui_state().and_then(|s| s.album);
             }
-            let pieces = job.pieces.clone();
-            let run = move || {
-                let env = AvEnv::for_project(&path);
-                let settings = env.settings_for(&envelope.request);
-                pieces.record("export", || {
-                    crate::env::apply_sync(
-                        &mut vidcut_edit::Editor::new(project, Default::default()),
-                        envelope,
-                        &settings,
-                        &env,
-                        None,
-                    )
-                })
-            };
             if live.headless {
-                Step::Now(run())
+                let mut local = LocalPieces::default();
+                let res = run_gallery_export(project, &path, envelope, &mut local);
+                for p in local.into_vec() {
+                    job.pieces.push(p.part, p.took);
+                }
+                Step::Now(res)
             } else {
-                Step::Task(Work::Job, Box::new(move |_| run()))
+                Step::Job(
+                    JobKind::Command,
+                    Box::new(JobWork::GalleryExport {
+                        project: Box::new(project),
+                        path,
+                        envelope: Box::new(envelope),
+                    }),
+                )
             }
         }
         _ => live.default_step(envelope, job),
     }
+}
+
+pub(in crate::live) fn run_gallery_export(
+    project: vidcut_project::Project,
+    path: &std::path::Path,
+    envelope: Envelope,
+    pieces: &mut LocalPieces,
+) -> Result<Response> {
+    let env = AvEnv::for_project(path);
+    let settings = env.settings_for(&envelope.request);
+    pieces.record("export", || {
+        crate::env::apply_sync(
+            &mut vidcut_edit::Editor::new(project, Default::default()),
+            envelope,
+            &settings,
+            &env,
+            None,
+        )
+    })
 }
 
 fn tracker_bound(live: &Live, mut envelope: Envelope) -> Envelope {

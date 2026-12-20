@@ -2,12 +2,13 @@ use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, ProjectCommand, Request, Response};
 use vidcut_project::model::Format;
 use vidcut_storage::store::Store;
-use vidcut_system::threads::Work;
 
 use crate::env::AvEnv;
 use crate::live::helpers::{no_project, to_make};
+use crate::live::owners::jobs::JobWork;
 use crate::live::owners::project::{RegisterPasteArgs, RegisterSaveArgs};
-use crate::live::{Job, Live, Pieces, Step, TIMELINE};
+use crate::live::{Job, Live, LocalPieces, Step, TIMELINE};
+use vidcut_bridge::JobKind;
 
 pub(crate) fn apply_request(commands: Vec<Request>, label: Option<String>) -> Request {
     Request::Project(ProjectCommand::Apply { commands, label })
@@ -54,15 +55,10 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 ..Response::default()
             }))
         }
-        r if r.is_projectless() => {
-            let dry_run = envelope.dry_run;
-            let env = Envelope {
-                request: r,
-                ..envelope
-            };
-            let pieces = job.pieces.clone();
-            live.run_projectless(dry_run, move || run_projectless(env, &pieces))
-        }
+        r if r.is_projectless() => live.run_projectless(Envelope {
+            request: r,
+            ..envelope
+        }),
         Request::Project(ProjectCommand::ProjectOpen(vidcut_commands::ProjectOpen {
             path,
             create,
@@ -85,38 +81,15 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                     Ok(f) => f,
                     Err(e) => return Step::Now(Err(e)),
                 };
-                if envelope.dry_run {
-                    let pieces = job.pieces.clone();
-                    return Step::Task(
-                        Work::Interactive,
-                        Box::new(move |_| {
-                            let (project, path, warnings) = pieces.record("interop", || {
-                                crate::session::create_from_otio(&target, &path, &format, true)
-                            })?;
-                            Ok(Response {
-                                result: vidcut_commands::Answer::Project(
-                                    vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
-                                        vidcut_commands::ProjectOpenAnswer::Created(Box::new(
-                                            vidcut_commands::ProjectCreateAnswer {
-                                                project: path,
-                                                settings: project.settings,
-                                                warnings,
-                                            },
-                                        )),
-                                    )),
-                                ),
-                                ..Response::default()
-                            })
-                        }),
-                    );
-                }
-                let pieces = job.pieces.clone();
-                return Step::Make(Box::new(move || {
-                    pieces.record("interop", || {
-                        crate::session::create_from_otio(&target, &path, &format, false)
-                            .map(|(_, path, warnings)| (path, warnings))
-                    })
-                }));
+                return Step::Job(
+                    JobKind::ProjectMake,
+                    Box::new(JobWork::CreateFromOtio {
+                        target,
+                        source: path,
+                        format: Box::new(format),
+                        dry_run: envelope.dry_run,
+                    }),
+                );
             }
             if save_as.is_some() {
                 return Step::Now(Err(Error::usage(
@@ -174,25 +147,12 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 else {
                     return Step::Now(Err(live.no_project()));
                 };
-                let dry_run = envelope.dry_run;
-                let pieces = job.pieces.clone();
-                return Step::Task(
-                    Work::Job,
-                    Box::new(move |progress| {
-                        let cancel = progress
-                            .as_ref()
-                            .map(|(_, c)| c.clone())
-                            .unwrap_or_default();
-                        let status = pieces.record("export", || {
-                            crate::live::render_cache((&project, &path), cancel, dry_run)
-                        })?;
-                        Ok(Response {
-                            result: vidcut_commands::Answer::Project(
-                                vidcut_commands::ProjectAnswer::CacheRender(Box::new(status)),
-                            ),
-                            dry_run,
-                            ..Response::default()
-                        })
+                return Step::Job(
+                    JobKind::Command,
+                    Box::new(JobWork::CacheRender {
+                        project: Box::new(project),
+                        path,
+                        dry_run: envelope.dry_run,
                     }),
                 );
             }
@@ -453,7 +413,26 @@ pub(in crate::live) fn tool_notice(cmd: &ProjectCommand, r: &Response) -> Option
     super::timeline::frame_rate_notice(retimed.dropped_clips, retimed.dropped_transitions)
 }
 
-fn run_projectless(envelope: Envelope, pieces: &Pieces) -> Result<Response> {
+pub(in crate::live) fn run_cache_render(
+    project: &vidcut_project::Project,
+    path: &std::path::Path,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    dry_run: bool,
+    pieces: &mut LocalPieces,
+) -> Result<Response> {
+    let status = pieces.record("export", || {
+        crate::live::render_cache((project, path), cancel, dry_run)
+    })?;
+    Ok(Response {
+        result: vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::CacheRender(
+            Box::new(status),
+        )),
+        dry_run,
+        ..Response::default()
+    })
+}
+
+pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> Result<Response> {
     let project_answer = crate::session::project_answer;
     let response = match &envelope.request {
         Request::Project(ProjectCommand::Schema { method }) => {

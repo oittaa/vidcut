@@ -9,12 +9,15 @@ pub(crate) mod subtitles;
 pub(crate) mod timeline;
 pub(crate) mod window;
 
+use std::path::Path;
 use std::time::Duration;
-use vidcut_base::Result;
+use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, Request, Response};
+use vidcut_project::Project;
+use vidcut_project::model::SheetId;
 
 use super::handle::WAIT_LIMIT;
-use super::{Job, Live, Step};
+use super::{Job, Live, LocalPieces, Step};
 
 pub(in crate::live) enum PreCheck {
     Handled,
@@ -134,5 +137,41 @@ pub(in crate::live) fn tool_notice(
         Request::Project(cmd) => project::tool_notice(cmd, response),
         Request::Timeline(cmd) => timeline::tool_notice(cmd, response),
         _ => None,
+    }
+}
+
+pub(in crate::live) fn run_projectless(
+    envelope: Envelope,
+    pieces: &mut LocalPieces,
+) -> Result<Response> {
+    let dry_run = envelope.dry_run;
+    let mut r = match &envelope.request {
+        Request::Media(_) => media::run_projectless(envelope, pieces),
+        Request::Picture(_) => picture::run_projectless(envelope, pieces),
+        Request::Project(_) => project::run_projectless(envelope, pieces),
+        Request::Sound(_) => sound::run_projectless(envelope, pieces),
+        Request::Timeline(_) => timeline::run_projectless(envelope, pieces),
+        _ => Err(Error::internal("command is not projectless")),
+    }?;
+    r.dry_run |= dry_run;
+    Ok(r)
+}
+
+pub(in crate::live) fn run_project_task(
+    project: &Project,
+    path: &Path,
+    envelope: &Envelope,
+    sheet_id: &SheetId,
+    hooks: &mut crate::session::Hooks<'_>,
+    pieces: &mut LocalPieces,
+) -> Result<Response> {
+    match &envelope.request {
+        Request::Export(_) => {
+            export::run_project_task(project, path, envelope, sheet_id, hooks, pieces)
+        }
+        Request::Media(_) => media::run_project_task(project, envelope, sheet_id, pieces),
+        Request::Timeline(_) => timeline::run_project_task(project, path, envelope, pieces),
+        Request::Window(_) => window::run_project_task(project, path, envelope, sheet_id, pieces),
+        _ => Err(Error::internal("command is not a project task")),
     }
 }

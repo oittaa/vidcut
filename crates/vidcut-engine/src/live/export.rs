@@ -1,8 +1,8 @@
 use crate::env::{AvEnv, Handed};
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::mpsc::Receiver;
 use std::time::Instant;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, Response};
@@ -10,10 +10,9 @@ use vidcut_project::Project;
 use vidcut_project::lookup;
 use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId};
 use vidcut_project::time::TimeSpec;
-use vidcut_system::threads::Work;
 
 use super::helpers::*;
-use super::owners::jobs::{JobOutcome, JobWork, StartJob, WaitingJob};
+use super::owners::jobs::{GuiReply, JobOutcome, JobWork, StartJob, WaitingJob};
 use super::*;
 
 impl Live {
@@ -100,45 +99,15 @@ impl Live {
             let cancel = job.cancel_flag();
             let progress = self.headless.then(|| job.progress_tx()).flatten();
             inflight.job = Some(job);
-            inflight.encode_id = None;
             inflight.fetched_steps.insert(need.key());
-            let tx = self.tx.clone();
-            let part = need_part(&need);
-            let pieces = inflight.pieces.clone();
-            owners::jobs::spawn::measure_interactive(move || {
-                let stopped = cancel.load(Ordering::Relaxed);
-                let _guard = vidcut_media::cancel::Guard::set(cancel);
-                let _report = progress.map(|ptx| {
-                    vidcut_media::progress::Guard::set(Box::new(
-                        move |out: &Path, p: vidcut_project::export::notes::Progress| {
-                            let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
-                                job: None,
-                                title: None,
-                                queued: None,
-                                output: Some(0),
-                                outputs: Some(1),
-                                path: Some(out.to_path_buf()),
-                                frames: Some(p.frames),
-                                total: Some(p.total),
-                                pass: Some(p.pass),
-                                passes: Some(p.passes),
-                                measuring: Some(p.measuring),
-                                stage: p.stage,
-                                elapsed: Some(p.elapsed.as_secs_f64()),
-                            }));
-                        },
-                    ))
-                });
-                let result = if stopped {
-                    Err(cancelled())
-                } else {
-                    pieces.record(part, || crate::env::fetch_need(need))
-                };
-                let _ = tx.send(Msg::NeedDone {
-                    inflight: Box::new(inflight),
-                    result,
-                });
-            });
+            self.jobs.start_unlisted(
+                JobKind::EditNeed,
+                cancel,
+                progress,
+                JobWork::EditNeed(Box::new(need)),
+                WaitingJob::EditNeed(Box::new(inflight)),
+                &self.tx,
+            );
             return None;
         }
         let sheet_id = self.sheet();
@@ -153,14 +122,13 @@ impl Live {
         let origin = job.origin.name();
         let request = job.request.clone();
         inflight.job = Some(job);
-        inflight.encode_id = None;
         inflight.fetched_steps.insert(need.key());
         let started = self.jobs.start(
             StartJob {
                 kind,
                 title: Some(title),
                 origin,
-                request,
+                request: Some(request),
                 render: None,
                 timeline: None,
                 project_path: None,
@@ -248,7 +216,6 @@ impl Live {
                             playhead: at,
                             known: vidcut_edit::editor::KnownValues::default(),
                             fetched_steps: std::collections::HashSet::new(),
-                            encode_id: Some(id),
                             handed: Some(handed),
                             heard_only: !self.headless,
                         };
@@ -392,6 +359,230 @@ impl Live {
                         }
                     }
                 }
+            }
+            JobOutcome::EditNeed(result) => {
+                self.jobs.finish_unlisted(id);
+                let Some(WaitingJob::EditNeed(mut inflight)) = self.jobs.take_waiting(id) else {
+                    return;
+                };
+                for p in pieces {
+                    inflight.pieces.push(p.part, p.took);
+                }
+                let open = self.open_tag();
+                let value =
+                    result.and_then(|v| still_open(inflight.project.clone(), open).map(|()| v));
+                match value {
+                    Err(e) => {
+                        if let Some(job) = inflight.job {
+                            let rev = self.project.rev();
+                            self.finish(Job { rev, ..job }, Err(e));
+                        }
+                    }
+                    Ok(v) => {
+                        v.insert_into(&mut inflight.known);
+                        match self.calc_outcome(*inflight) {
+                            CalcStep::Done(job, res) => {
+                                if let Some(job) = job {
+                                    let rev = self.project.rev();
+                                    self.finish(Job { rev, ..*job }, *res);
+                                }
+                            }
+                            CalcStep::Need(need, mut next) => {
+                                if let Some(job) = next.job.take() {
+                                    self.start_need(job, *need, *next);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            JobOutcome::Measured(result) => {
+                self.jobs.finish_unlisted(id);
+                let Some(WaitingJob::Measure {
+                    job,
+                    envelope,
+                    project,
+                    playhead,
+                }) = self.jobs.take_waiting(id)
+                else {
+                    return;
+                };
+                let job = *job;
+                for p in pieces {
+                    job.pieces.push(p.part, p.took);
+                }
+                let open = self.open_tag();
+                let measured = result.and_then(|h| still_open(project, open).map(|()| h));
+                let result: Result<Response> = match measured {
+                    Err(e) => Err(e),
+                    Ok(handed) => {
+                        let rev = self.project.rev();
+                        let job = Job { rev, ..job };
+                        let at = (!self.headless)
+                            .then(|| playhead.unwrap_or_else(|| self.playback.position(TIMELINE)));
+                        let inflight = InFlight {
+                            origin: job.origin,
+                            pieces: job.pieces.clone(),
+                            job: Some(job),
+                            envelope: *envelope,
+                            now_ms: vidcut_system::time::now_ms(),
+                            project: self.open_tag(),
+                            playhead: at,
+                            known: vidcut_edit::editor::KnownValues::default(),
+                            fetched_steps: std::collections::HashSet::new(),
+                            handed: Some(handed),
+                            heard_only: !self.headless,
+                        };
+                        match self.calc_outcome(inflight) {
+                            CalcStep::Done(job, res) => {
+                                if let Some(job) = job {
+                                    self.finish(*job, *res);
+                                }
+                            }
+                            CalcStep::Need(need, mut next) => {
+                                if let Some(job) = next.job.take() {
+                                    self.start_need(job, *need, *next);
+                                }
+                            }
+                        }
+                        return;
+                    }
+                };
+                self.finish(job, result);
+            }
+            JobOutcome::CreatedFromOtio { dry_run, result } => {
+                self.jobs.finish_unlisted(id);
+                let Some(WaitingJob::CreateFromOtio { job, rev }) = self.jobs.take_waiting(id)
+                else {
+                    return;
+                };
+                let job = *job;
+                for p in pieces {
+                    job.pieces.push(p.part, p.took);
+                }
+                if dry_run {
+                    let res = result.map(|created| {
+                        let mut r = Response {
+                            result: vidcut_commands::Answer::Project(
+                                vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
+                                    vidcut_commands::ProjectOpenAnswer::Created(Box::new(
+                                        vidcut_commands::ProjectCreateAnswer {
+                                            project: created.path,
+                                            settings: created.settings.unwrap_or_default(),
+                                            warnings: created.warnings,
+                                        },
+                                    )),
+                                )),
+                            ),
+                            ..Response::default()
+                        };
+                        r.rev = if self.headless { r.rev.max(rev) } else { rev };
+                        r
+                    });
+                    self.answered(job, res);
+                } else {
+                    let res = result.and_then(|created| {
+                        job.pieces
+                            .record("storage", || self.open_project(&created.path, None))?;
+                        let (mut state, track_names) = self.state_answer();
+                        state.warnings = Some(created.warnings);
+                        Ok(Response {
+                            rev: self.open_rev(),
+                            result: vidcut_commands::Answer::Project(
+                                vidcut_commands::ProjectAnswer::ProjectOpen(Box::new(
+                                    vidcut_commands::ProjectOpenAnswer::State(Box::new(state)),
+                                )),
+                            ),
+                            track_names,
+                            ..Response::default()
+                        })
+                    });
+                    self.finish(job, res);
+                }
+            }
+            JobOutcome::Task(result) => {
+                self.jobs.finish_unlisted(id);
+                let Some(WaitingJob::Task { job, rev }) = self.jobs.take_waiting(id) else {
+                    return;
+                };
+                let job = *job;
+                for p in pieces {
+                    job.pieces.push(p.part, p.took);
+                }
+                let result = result.map(|mut r| {
+                    r.rev = if self.headless { r.rev.max(rev) } else { rev };
+                    r
+                });
+                self.answered(job, result);
+            }
+            JobOutcome::GuiState(result) => {
+                self.jobs.finish_unlisted(id);
+                let Some(WaitingJob::GuiChange { job, rev, reply }) = self.jobs.take_waiting(id)
+                else {
+                    return;
+                };
+                let job = *job;
+                for p in pieces {
+                    job.pieces.push(p.part, p.took);
+                }
+                let result = (*result).map(|state| {
+                    let (result, track_names) = match reply {
+                        GuiReply::State { wrap, tracks } => {
+                            let (state, names) = viewer::gui_state_answer(state, &tracks);
+                            (
+                                vidcut_commands::Answer::Window(wrap(Box::new(state))),
+                                names,
+                            )
+                        }
+                        GuiReply::Selection { selection, tracks } => {
+                            let (sel, names) = selection_answer(&selection, Some(&state), &tracks);
+                            (
+                                vidcut_commands::Answer::Timeline(
+                                    vidcut_commands::TimelineAnswer::SelectionSet(Box::new(sel)),
+                                ),
+                                names,
+                            )
+                        }
+                        GuiReply::InspectorPin => (
+                            vidcut_commands::Answer::Window(
+                                vidcut_commands::WindowAnswer::GuiInspectorPin(
+                                    vidcut_commands::GuiInspectorPinAnswer {
+                                        pinned: state.pinned_clip.is_some(),
+                                        clip: state.pinned_clip,
+                                    },
+                                ),
+                            ),
+                            vidcut_commands::TrackNames::default(),
+                        ),
+                    };
+                    Response {
+                        rev,
+                        result,
+                        track_names,
+                        ..Response::default()
+                    }
+                });
+                self.answered(job, result);
+            }
+            JobOutcome::Layout { result, update } => {
+                self.jobs.finish_unlisted(id);
+                if let Some((locked, active)) = update
+                    && self.settings.update_layout(locked, active)
+                {
+                    self.dirty = true;
+                }
+                let Some(WaitingJob::Layout { job, rev }) = self.jobs.take_waiting(id) else {
+                    return;
+                };
+                let job = *job;
+                for p in pieces {
+                    job.pieces.push(p.part, p.took);
+                }
+                let result = result.map(|mut r| {
+                    r.rev = if self.headless { r.rev.max(rev) } else { rev };
+                    r
+                });
+                self.answered(job, result);
             }
         }
     }
@@ -833,7 +1024,7 @@ impl Live {
         }
         let envelope = Envelope::new(areas::media::proxy_generate_request(ids));
         let _ = self.tx.send(Msg::Request {
-            envelope,
+            envelope: Box::new(envelope),
             origin: Origin::Session,
             project: None,
             reply: None,
@@ -845,27 +1036,74 @@ impl Live {
         self.jobs.proxies_encoding(&media_ids)
     }
 
-    pub(super) fn spawn_task(&mut self, mut job: Job, work: Work, task: Task) {
-        let tx = self.tx.clone();
-        let reply = job.reply.take();
-        let progress = reply.as_ref().map(|r| (r.tx.clone(), r.cancel.clone()));
+    pub(super) fn start_command_job(&mut self, job: Job, kind: JobKind, work: JobWork) {
+        let cancel = job.cancel_flag();
+        let progress = job.progress_tx();
         let rev = self.open_rev();
-        let headless = self.headless;
-        owners::jobs::spawn::task(work, move || {
-            let result = task(progress).map(|mut r| {
-                if headless {
-                    r.rev = r.rev.max(rev);
-                } else {
-                    r.rev = rev;
-                }
-                r
-            });
-            job.reply = reply;
-            let _ = tx.send(Msg::TaskDone {
-                job,
-                result: Box::new(result),
-            });
-        });
+        let waiting = match kind {
+            JobKind::ProjectMake => WaitingJob::CreateFromOtio {
+                job: Box::new(Job { rev: None, ..job }),
+                rev,
+            },
+            JobKind::Layout => WaitingJob::Layout {
+                job: Box::new(Job { rev: None, ..job }),
+                rev,
+            },
+            _ => WaitingJob::Task {
+                job: Box::new(Job { rev: None, ..job }),
+                rev,
+            },
+        };
+        self.jobs
+            .start_unlisted(kind, cancel, progress, work, waiting, &self.tx);
+    }
+
+    pub(super) fn start_gui_change(
+        &mut self,
+        job: Job,
+        rx: Receiver<std::result::Result<GuiState, String>>,
+        reply: GuiReply,
+    ) {
+        let cancel = job.cancel_flag();
+        let progress = job.progress_tx();
+        let rev = self.open_rev();
+        self.jobs.start_unlisted(
+            JobKind::GuiChange,
+            cancel,
+            progress,
+            JobWork::AwaitGui(rx),
+            WaitingJob::GuiChange {
+                job: Box::new(Job { rev: None, ..job }),
+                rev,
+                reply,
+            },
+            &self.tx,
+        );
+    }
+
+    pub(super) fn start_measure(
+        &mut self,
+        job: Job,
+        work: JobWork,
+        then: Envelope,
+        playhead: Option<i64>,
+    ) {
+        let cancel = job.cancel_flag();
+        let progress = job.progress_tx();
+        let project = self.open_tag();
+        self.jobs.start_unlisted(
+            JobKind::EditMeasure,
+            cancel,
+            progress,
+            work,
+            WaitingJob::Measure {
+                job: Box::new(job),
+                envelope: Box::new(then),
+                project,
+                playhead,
+            },
+            &self.tx,
+        );
     }
 }
 

@@ -1,7 +1,5 @@
 use crate::env::{AvEnv, Handed};
-use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{ClipRef, Envelope, OneOrMany, Request, Response};
 use vidcut_edit::editor::moved_to;
@@ -12,6 +10,7 @@ use vidcut_system::threads::Work;
 #[cfg(test)]
 pub(super) use super::areas::window::inspector_track_target;
 use super::helpers::*;
+use super::owners::jobs::JobWork;
 use super::*;
 
 impl Live {
@@ -23,21 +22,11 @@ impl Live {
         areas::dispatch(self, envelope, job)
     }
 
-    pub(in crate::live) fn run_projectless(
-        &self,
-        dry_run: bool,
-        task: impl FnOnce() -> Result<Response> + Send + 'static,
-    ) -> Step {
-        let run = move || {
-            let mut r = task()?;
-            r.dry_run |= dry_run;
-            Ok(r)
-        };
-        if self.headless {
-            Step::Now(run())
-        } else {
-            Step::Task(Work::Interactive, Box::new(move |_| run()))
-        }
+    pub(in crate::live) fn run_projectless(&self, envelope: Envelope) -> Step {
+        Step::Job(
+            JobKind::Command,
+            Box::new(JobWork::Projectless(Box::new(envelope))),
+        )
     }
 
     pub(in crate::live) fn default_step(&mut self, envelope: Envelope, job: &Job) -> Step {
@@ -60,14 +49,14 @@ impl Live {
             {
                 return Step::Now(Err(e));
             }
-            let pieces = job.pieces.clone();
-            let unpack_bundle = move || {
-                pieces.record("interop", || {
-                    crate::env::unpack_otioz_tracked(&AvEnv::for_project(&path), &check.request)
-                        .map(crate::env::unpacked_handed)
-                })
+            return Step::Measure {
+                work: Box::new(JobWork::UnpackOtioz {
+                    project_path: path,
+                    request: Box::new(check.request),
+                }),
+                then: Box::new(envelope),
+                playhead: None,
             };
-            return Step::Measure(Box::new(unpack_bundle), Box::new(envelope), None);
         }
         self.start_calc(envelope, job.origin, &job.pieces)
     }
@@ -87,21 +76,7 @@ impl Live {
         }
     }
 
-    pub(super) fn project_task_with(
-        &mut self,
-        envelope: Envelope,
-        job: &Job,
-        runner: impl FnOnce(
-            &Project,
-            &Path,
-            &Envelope,
-            &SheetId,
-            &mut crate::session::Hooks<'_>,
-            &Pieces,
-        ) -> Result<Response>
-        + Send
-        + 'static,
-    ) -> Step {
+    pub(super) fn project_task(&mut self, envelope: Envelope, job: &Job) -> Step {
         if self.headless
             && let Err(e) = job
                 .pieces
@@ -125,60 +100,13 @@ impl Live {
         } else {
             Work::Interactive
         };
-        let pieces = job.pieces.clone();
-        Step::Task(
-            work,
-            Box::new(move |progress| {
-                let cancel_flag = progress
-                    .as_ref()
-                    .map(|(_, c)| c.clone())
-                    .unwrap_or_default();
-                let _guard = vidcut_media::cancel::Guard::set(cancel_flag.clone());
-                if envelope.request.watches_cancel()
-                    && cancel_flag.load(std::sync::atomic::Ordering::Relaxed)
-                {
-                    return Err(Error::new(vidcut_base::ErrorCode::Cancelled, "cancelled"));
-                }
-                let mut last = Instant::now() - Duration::from_secs(1);
-                let mut report =
-                    |i: usize, n: usize, out: &Path, p: vidcut_project::export::notes::Progress| {
-                        if let Some((tx, _)) = &progress
-                            && (p.frames == p.total || last.elapsed() >= Duration::from_millis(200))
-                        {
-                            last = Instant::now();
-                            let _ = tx.send(ReplyEvent::Progress(ProgressReport {
-                                job: None,
-                                title: None,
-                                queued: None,
-                                output: Some(i),
-                                outputs: Some(n),
-                                path: Some(out.to_path_buf()),
-                                frames: Some(p.frames),
-                                total: Some(p.total),
-                                pass: Some(p.pass),
-                                passes: Some(p.passes),
-                                measuring: Some(p.measuring),
-                                stage: p.stage,
-                                elapsed: Some(p.elapsed.as_secs_f64()),
-                            }));
-                        }
-                    };
-                let mut hooks = crate::session::Hooks {
-                    cancel: &cancel_flag,
-                    control: None,
-                    latest_project: None,
-                    progress: &mut report,
-                };
-                let mut r = runner(
-                    &project,
-                    &path,
-                    &envelope,
-                    &project.open_sheet(),
-                    &mut hooks,
-                    &pieces,
-                )?;
-                r.rev = project.rev;
-                Ok(r)
+        Step::Job(
+            JobKind::Command,
+            Box::new(JobWork::ProjectTask {
+                project: Box::new(project),
+                path,
+                envelope: Box::new(envelope),
+                work,
             }),
         )
     }
@@ -267,7 +195,6 @@ impl Live {
             playhead,
             known: vidcut_edit::editor::KnownValues::default(),
             fetched_steps: std::collections::HashSet::new(),
-            encode_id: None,
             handed: None,
             heard_only: false,
             pieces: pieces.clone(),

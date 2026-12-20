@@ -1,11 +1,12 @@
 use vidcut_base::{Error, Result};
+use vidcut_bridge::JobKind;
 use vidcut_commands::{
     Answer, DynamicsPresetDeletedAnswer, DynamicsPresetSavedAnswer, DynamicsPresetsListAnswer,
     Envelope, Request, Response, SoundAnswer, SoundCommand,
 };
-use vidcut_system::threads::Work;
 
-use crate::live::{Job, Live, Pieces, Step};
+use crate::live::owners::jobs::JobWork;
+use crate::live::{Job, Live, LocalPieces, Step};
 
 pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) -> Step {
     match envelope.request {
@@ -49,39 +50,29 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 Err(e) => return Step::Now(Err(e)),
             };
             let dry_run = envelope.dry_run;
-            let pieces = job.pieces.clone();
-            let run = move || {
-                let (preset, path) = pieces.record("storage", || {
-                    let dir = vidcut_storage::settings::dynamics::presets_dir();
-                    vidcut_storage::settings::dynamics::save_user_preset(
-                        &dir, &name, &current, overwrite, dry_run,
-                    )
-                })?;
-                Ok(Response {
-                    result: vidcut_commands::Answer::Sound(
-                        vidcut_commands::SoundAnswer::DynamicsPresetsSave(
-                            vidcut_commands::DynamicsPresetSavedAnswer { preset, path },
-                        ),
-                    ),
-                    dry_run,
-                    ..Response::default()
-                })
-            };
             if live.headless {
-                Step::Now(run())
+                let mut local = LocalPieces::default();
+                let res = run_save_dynamics_preset(&name, &current, overwrite, dry_run, &mut local);
+                for p in local.into_vec() {
+                    job.pieces.push(p.part, p.took);
+                }
+                Step::Now(res)
             } else {
-                Step::Task(Work::Interactive, Box::new(move |_| run()))
+                Step::Job(
+                    JobKind::Command,
+                    Box::new(JobWork::SaveDynamicsPreset {
+                        name,
+                        current: Box::new(current),
+                        overwrite,
+                        dry_run,
+                    }),
+                )
             }
         }
-        r if r.is_projectless() => {
-            let dry_run = envelope.dry_run;
-            let env = Envelope {
-                request: r,
-                ..envelope
-            };
-            let pieces = job.pieces.clone();
-            live.run_projectless(dry_run, move || run_projectless(env, &pieces))
-        }
+        r if r.is_projectless() => live.run_projectless(Envelope {
+            request: r,
+            ..envelope
+        }),
         Request::Sound(SoundCommand::MixerPreview { strip, volume_db }) => {
             let sheet_id = &live.sheet();
             use vidcut_commands::StripRef;
@@ -218,7 +209,29 @@ pub(in crate::live) fn after_edit_after_diff(live: &mut Live, cmd: &SoundCommand
     }
 }
 
-fn run_projectless(envelope: Envelope, pieces: &Pieces) -> Result<Response> {
+pub(in crate::live) fn run_save_dynamics_preset(
+    name: &str,
+    current: &vidcut_project::model::TrackDynamics,
+    overwrite: bool,
+    dry_run: bool,
+    pieces: &mut LocalPieces,
+) -> Result<Response> {
+    let (preset, path) = pieces.record("storage", || {
+        let dir = vidcut_storage::settings::dynamics::presets_dir();
+        vidcut_storage::settings::dynamics::save_user_preset(
+            &dir, name, current, overwrite, dry_run,
+        )
+    })?;
+    Ok(Response {
+        result: vidcut_commands::Answer::Sound(vidcut_commands::SoundAnswer::DynamicsPresetsSave(
+            vidcut_commands::DynamicsPresetSavedAnswer { preset, path },
+        )),
+        dry_run,
+        ..Response::default()
+    })
+}
+
+pub(super) fn run_projectless(envelope: Envelope, pieces: &mut LocalPieces) -> Result<Response> {
     let response = match &envelope.request {
         Request::Sound(SoundCommand::DynamicsPresetsList {}) => {
             let (presets, path) = pieces.record("storage", || {
