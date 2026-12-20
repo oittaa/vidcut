@@ -18,7 +18,7 @@ use vidcut_project::model::{Format, Title};
 use vidcut_project::time::{Keyword, TimeContext, TimeSpec};
 use vidcut_system::threads::Work;
 
-use super::project;
+use super::owners::project;
 use super::*;
 
 pub(super) type Task =

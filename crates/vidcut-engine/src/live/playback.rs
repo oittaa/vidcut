@@ -16,7 +16,7 @@ use vidcut_system::threads::Work;
 use super::helpers::*;
 use super::owners::playback::player::skipped_to;
 use super::project;
-use super::project::OpenProject;
+use super::owners::project::OpenProject;
 use super::*;
 use vidcut_project::lookup;
 use vidcut_project::lookup::ClipSpans;

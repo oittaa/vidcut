@@ -5,7 +5,6 @@ mod handle;
 mod helpers;
 mod owners;
 mod playback;
-mod project;
 mod stats;
 #[cfg(test)]
 mod tests;
@@ -25,7 +24,8 @@ pub(crate) use helpers::render_cache;
 use helpers::*;
 use owners::playback::player;
 pub(crate) use owners::playback::speakers;
-use project::OpenProject;
+use owners::project;
+use owners::project::OpenProject;
 pub use types::*;
 use vidcut_bridge::*;
 use vidcut_commands::{Client, ClientKind, Envelope, ExportCommand, Request, Response};

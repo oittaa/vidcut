@@ -11,7 +11,7 @@ use vidcut_project::model::Settings;
 use vidcut_storage::Store;
 use vidcut_storage::live_file::{LiveFile, Saved, Saving, Written};
 
-use super::Msg;
+use crate::live::Msg;
 
 pub(crate) struct OpenProject {
     pub store: Arc<Store>,
