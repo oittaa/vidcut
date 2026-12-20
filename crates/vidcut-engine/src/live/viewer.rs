@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use vidcut_base::{Error, Result};
 use vidcut_commands::{
-    ClipRef, CueRef, EditCommand, Envelope, GeneratorSettings, MediaCommand, OneOrMany,
-    ProjectCommand, Request, Response, TimecodeDisplay, TimelineCommand, TrimEdge, ViewerMode,
+    ClipRef, CueRef, Envelope, GeneratorSettings, OneOrMany, Request, Response, TimecodeDisplay,
+    TrimEdge, ViewerMode,
 };
 use vidcut_edit::editor::{
     compound_context, media_context, resolve_any_clip, resolve_clip, resolve_cue, source_context,
@@ -190,23 +190,16 @@ impl Live {
         let dropped = (want.mark_in.is_none() && have.mark_in.is_some())
             || (want.mark_out.is_none() && have.mark_out.is_some());
         if dropped {
-            let clear = Request::Media(MediaCommand::MediaMarksClear {
-                media: Some(media),
-                compound: None,
-                timeline: None,
-                part: None,
-            });
+            let clear = super::areas::media::marks_clear_request(Some(media), None, None);
             self.edit(Envelope::new(clear), Origin::Session)?;
         }
         if !want.is_empty() {
-            let set = Request::Media(MediaCommand::MediaMarksSet(
-                vidcut_commands::MediaMarksSet {
-                    media: Some(media),
-                    mark_in: want.mark_in.map(TimeSpec::Frames),
-                    out: want.mark_out.map(TimeSpec::Frames),
-                    ..Default::default()
-                },
-            ));
+            let set = super::areas::media::marks_set_request(vidcut_commands::MediaMarksSet {
+                media: Some(media),
+                mark_in: want.mark_in.map(TimeSpec::Frames),
+                out: want.mark_out.map(TimeSpec::Frames),
+                ..Default::default()
+            });
             self.edit(Envelope::new(set), Origin::Session)?;
         }
         Ok(())
@@ -224,15 +217,13 @@ impl Live {
             ));
         }
         if let Some(k) = self.open_compound() {
-            let set = Request::Media(MediaCommand::MediaMarksSet(
-                vidcut_commands::MediaMarksSet {
-                    compound: Some(vidcut_commands::TimelineRef::Id(k)),
-                    mark_in: mark_in.cloned(),
-                    out: out.cloned(),
-                    duration: duration.cloned(),
-                    ..Default::default()
-                },
-            ));
+            let set = super::areas::media::marks_set_request(vidcut_commands::MediaMarksSet {
+                compound: Some(vidcut_commands::TimelineRef::Id(k)),
+                mark_in: mark_in.cloned(),
+                out: out.cloned(),
+                duration: duration.cloned(),
+                ..Default::default()
+            });
             let mut done = self.edit(Envelope::new(set), Origin::Session)?;
             if let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaMarksSet(m)) =
                 done.result
@@ -244,15 +235,13 @@ impl Live {
             return Ok(done);
         }
         if let Some(t) = self.open_source_timeline() {
-            let set = Request::Media(MediaCommand::MediaMarksSet(
-                vidcut_commands::MediaMarksSet {
-                    timeline: Some(vidcut_commands::TimelineRef::Id(t)),
-                    mark_in: mark_in.cloned(),
-                    out: out.cloned(),
-                    duration: duration.cloned(),
-                    ..Default::default()
-                },
-            ));
+            let set = super::areas::media::marks_set_request(vidcut_commands::MediaMarksSet {
+                timeline: Some(vidcut_commands::TimelineRef::Id(t)),
+                mark_in: mark_in.cloned(),
+                out: out.cloned(),
+                duration: duration.cloned(),
+                ..Default::default()
+            });
             let mut done = self.edit(Envelope::new(set), Origin::Session)?;
             if let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaMarksSet(m)) =
                 done.result
@@ -395,25 +384,12 @@ impl Live {
         let head = stop(head, (least, most + tail.unwrap_or(0)));
         let edges = [(Edge::Tail, tail), (Edge::Head, head)];
         let trim = |clip: ClipId, edge, n, with| {
-            Request::Edit(EditCommand::EditTrim(vidcut_commands::EditTrim {
-                by: Some(TimeSpec::Frames(n)),
-                ripple: Some(ripple),
-                alone,
-                across: ripple,
-                with,
-                ..vidcut_commands::EditTrim::new(ClipRef::Id(clip), edge)
-            }))
+            super::areas::edit::trim_request(clip, edge, n, ripple, alone, with)
         };
         let mut commands: Vec<Request> = Vec::new();
         match (slip, ripple, targets.split_first()) {
             (true, ..) => commands.extend(targets.iter().filter_map(|clip| {
-                head.map(|n| {
-                    Request::Edit(EditCommand::EditSlip {
-                        clip: ClipRef::Id(*clip),
-                        by: TimeSpec::Frames(n),
-                        alone,
-                    })
-                })
+                head.map(|n| super::areas::edit::slip_request(*clip, n, alone))
             })),
             (false, true, Some((clip, rest))) => {
                 for &(edge, n) in &edges {
@@ -443,10 +419,7 @@ impl Live {
                 });
             }
             1 => commands.remove(0),
-            _ => Request::Project(ProjectCommand::Apply {
-                commands,
-                label: None,
-            }),
+            _ => super::areas::project::apply_request(commands, None),
         };
         let mut done = self.edit(Envelope::new(request), Origin::Session)?;
         let marks = self
@@ -815,9 +788,7 @@ impl Live {
         self.workspace
             .set_source_position(Shown::Timeline(open_tid), tl_pos);
         self.edit(
-            Envelope::new(Request::Timeline(TimelineCommand::TimelineOpen {
-                timeline: src_tid.into(),
-            })),
+            Envelope::new(super::areas::timeline::open_request(src_tid)),
             Origin::Session,
         )?;
         self.workspace.complete_timeline_swap(open_tid);
@@ -951,16 +922,14 @@ impl Live {
                 Opens::Compound(k) => (None, Some(vidcut_commands::TimelineRef::Id(k)), None),
                 Opens::Timeline(t) => (None, None, Some(vidcut_commands::TimelineRef::Id(t))),
             };
-            let set = Request::Media(MediaCommand::MediaMarksSet(
-                vidcut_commands::MediaMarksSet {
-                    media,
-                    compound,
-                    timeline,
-                    mark_in: source.marks.mark_in.map(TimeSpec::Frames),
-                    out: source.marks.mark_out.map(TimeSpec::Frames),
-                    ..Default::default()
-                },
-            ));
+            let set = super::areas::media::marks_set_request(vidcut_commands::MediaMarksSet {
+                media,
+                compound,
+                timeline,
+                mark_in: source.marks.mark_in.map(TimeSpec::Frames),
+                out: source.marks.mark_out.map(TimeSpec::Frames),
+                ..Default::default()
+            });
             self.edit(Envelope::new(set), Origin::Session)?;
         }
         let at = TimeSpec::Frames(source.frame);

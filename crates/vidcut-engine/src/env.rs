@@ -89,8 +89,6 @@ impl Unpacked {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Hand {
-    Track(Arc<Tracked>),
-    Flow(Arc<WindowFlow>),
     Unpacked(Unpacked),
 }
 
@@ -124,9 +122,8 @@ impl AvEnv {
 
     pub(crate) fn commit_unpacked(&self) {
         for (_, h) in &self.handed {
-            if let Hand::Unpacked(u) = h {
-                u.commit();
-            }
+            let Hand::Unpacked(u) = h;
+            u.commit();
         }
     }
 
@@ -268,18 +265,6 @@ impl AvEnv {
             vidcut_project::fingerprint::digest(region.as_bytes()),
         );
         let key = analysis_of(media, &key);
-        let mut flows = (self.handed.iter()).filter_map(|(k, h)| match h {
-            Hand::Flow(v) => Some((k, v)),
-            Hand::Track(_) | Hand::Unpacked(_) => None,
-        });
-        if let Some((k, v)) = flows.next() {
-            return match *k == key {
-                true => Ok((key, v.clone())),
-                false => Err(Error::invalid(
-                    "the window or the clip changed while it was tracked: track it again",
-                )),
-            };
-        }
         let memo = || {
             self.memos
                 .flows
@@ -645,13 +630,6 @@ impl AvEnv {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
         };
-        let handed = self.handed.iter().find_map(|(k, h)| match h {
-            Hand::Track(v) if *k == key => Some(v.clone()),
-            _ => None,
-        });
-        if let Some(v) = handed {
-            return Ok((key, v));
-        }
         if let Some(v) = memo().get(&key).cloned() {
             return Ok((key, v));
         }
@@ -3139,16 +3117,19 @@ pub(crate) fn unpack_otioz_tracked(
     request: &vidcut_commands::Request,
 ) -> Result<Unpacked> {
     let mut inner = UnpackedInner::default();
-    let res = request.otioz_imports().into_iter().try_for_each(|(path, unpack)| {
-        vidcut_interop::bundle::open_tracked(
-            path,
-            unpack,
-            true,
-            &mut inner.files,
-            &mut inner.dirs,
-        )
-        .map(drop)
-    });
+    let res = request
+        .otioz_imports()
+        .into_iter()
+        .try_for_each(|(path, unpack)| {
+            vidcut_interop::bundle::open_tracked(
+                path,
+                unpack,
+                true,
+                &mut inner.files,
+                &mut inner.dirs,
+            )
+            .map(drop)
+        });
     let unpacked = Unpacked(Arc::new(Mutex::new(inner)));
     res.map(|()| unpacked)
 }

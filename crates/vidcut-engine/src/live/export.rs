@@ -1,4 +1,4 @@
-use crate::env::{AvEnv, Hand};
+use crate::env::AvEnv;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -6,496 +6,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 use vidcut_base::{Error, Result};
-use vidcut_commands::{
-    ClipRef, ColorCommand, EditCommand, Envelope, ExportCommand, MediaCommand, OneOrMany,
-    PictureCommand, ProjectCommand, Request, Response, TimelineCommand,
-};
-use vidcut_edit::editor::resolve_clip;
+use vidcut_commands::{Envelope, Response};
 use vidcut_project::Project;
 use vidcut_project::export::ExportParams;
-use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId, RenderStatus};
-use vidcut_project::speech::Detect;
+use vidcut_project::lookup;
+use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId};
 use vidcut_project::time::TimeSpec;
 use vidcut_system::threads::Work;
 
 use super::helpers::*;
 use super::*;
-use vidcut_project::lookup;
 
 impl Live {
-    pub(super) fn measuring(&self, envelope: &Envelope) -> Option<Measure> {
-        let sheet_id = &self.sheet();
-        let p = self.project.project()?;
-        let playhead = Some(self.playback.position(TIMELINE));
-        if let Request::Picture(PictureCommand::MotionFind { .. })
-        | Request::Edit(EditCommand::EditCloseUp { .. }) = &envelope.request
-        {
-            let mut looks =
-                vidcut_edit::editor::subject_looks(p, sheet_id, &envelope.request, playhead);
-            looks.extend(vidcut_edit::editor::close_up_looks(
-                p,
-                sheet_id,
-                &envelope.request,
-                playhead,
-            ));
-            return Some(plain(move || {
-                for (media, subject, span, download) in &looks {
-                    AvEnv::new().subjects(media, *subject, *span, *download)?;
-                }
-                Ok(())
-            }));
-        }
-        if let Request::Timeline(TimelineCommand::MulticamSmartSwitch { .. }) = &envelope.request {
-            let looks =
-                vidcut_edit::editor::smart_switch_looks(p, sheet_id, &envelope.request, playhead);
-            if looks.envelopes.is_empty() && looks.faces.is_empty() {
-                return None;
-            }
-            return Some(plain(move || {
-                let env = AvEnv::new();
-                for (media, stream, better) in &looks.envelopes {
-                    env.smart_switch_envelope(media, *stream, *better)
-                        .map(drop)?;
-                }
-                for (media, look, download) in &looks.faces {
-                    env.subjects(
-                        media,
-                        vidcut_project::model::Subject::Face,
-                        *look,
-                        *download,
-                    )
-                    .map(drop)?;
-                }
-                Ok(())
-            }));
-        }
-        if let Request::Color(ColorCommand::GalleryGrab { .. }) = &envelope.request {
-            let looks = vidcut_edit::editor::still_looks(p, sheet_id, &envelope.request, playhead);
-            if looks.is_empty() {
-                return None;
-            }
-            let path = self.project.open_path()?;
-            let project = p.clone();
-            return Some(plain(move || {
-                let env = AvEnv::for_project(&path);
-                for plan in &looks {
-                    env.still(&project, plan, false)?;
-                }
-                Ok(())
-            }));
-        }
-        if let Request::Color(ColorCommand::GradeAutoColor { .. }) = &envelope.request {
-            let use_legacy =
-                crate::preferences::load().is_ok_and(|p| p.color.use_legacy_auto_color);
-            let looks = vidcut_edit::editor::auto_color_looks(
-                p,
-                sheet_id,
-                &envelope.request,
-                playhead,
-                use_legacy,
-            );
-            if looks.is_empty() {
-                return None;
-            }
-            let project = p.clone();
-            return Some(plain(move || {
-                for (plan, legacy) in &looks {
-                    AvEnv::new().auto_balance(&project, plan, *legacy)?;
-                }
-                Ok(())
-            }));
-        }
-        if let Request::Color(ColorCommand::GradeQualifierPick(
-            vidcut_commands::GradeQualifierPick { place, places, .. },
-        )) = &envelope.request
-        {
-            let mut pts = Vec::new();
-            if let Some(p0) = place {
-                pts.push(*p0);
-            }
-            pts.extend_from_slice(places);
-            let looks =
-                vidcut_edit::editor::qualifier_pick_looks(p, sheet_id, &envelope.request, playhead);
-            if looks.is_empty() || pts.is_empty() {
-                return None;
-            }
-            let project = p.clone();
-            return Some(plain(move || {
-                for plan in &looks {
-                    AvEnv::new().picked_colors(&project, plan, &pts)?;
-                }
-                Ok(())
-            }));
-        }
-        if let Request::Color(
-            ColorCommand::GradeMaskClick { .. }
-            | ColorCommand::GradeMaskSet { .. }
-            | ColorCommand::GradeMaskClear { .. },
-        ) = &envelope.request
-        {
-            let looks = vidcut_edit::editor::mask_looks(p, sheet_id, &envelope.request, playhead);
-            if looks.is_empty() {
-                return None;
-            }
-            let project = p.clone();
-            return Some(plain(move || {
-                let env = AvEnv::new();
-                for need in &looks {
-                    crate::env::mask_made(&project, &env, need)?;
-                }
-                Ok(())
-            }));
-        }
-        if let Request::Color(ColorCommand::GradeMaskRetrack { download }) = &envelope.request {
-            let (_, looks) = vidcut_edit::editor::mask_retrack_looks(p, sheet_id, *download);
-            if looks.is_empty() {
-                return None;
-            }
-            let project = p.clone();
-            return Some(plain(move || {
-                let env = AvEnv::new();
-                for need in &looks {
-                    crate::env::mask_tracked(&project, &env, need)?;
-                }
-                Ok(())
-            }));
-        }
-        if let Request::Color(ColorCommand::GradeMaskTrack { .. }) = &envelope.request {
-            let looks =
-                vidcut_edit::editor::mask_track_looks(p, sheet_id, &envelope.request, playhead);
-            if looks.is_empty() {
-                return None;
-            }
-            let project = p.clone();
-            return Some(plain(move || {
-                let env = AvEnv::new();
-                for need in &looks {
-                    crate::env::mask_tracked(&project, &env, need)?;
-                }
-                Ok(())
-            }));
-        }
-        if let Request::Picture(PictureCommand::PictureStabilize { .. }) = &envelope.request {
-            let looks =
-                vidcut_edit::editor::stabilize_looks(p, sheet_id, &envelope.request, playhead);
-            if looks.is_empty() {
-                return None;
-            }
-            let project = p.clone();
-            return Some(plain(move || {
-                for (media, plan, look) in &looks {
-                    AvEnv::new().shake(&project, media, plan, *look)?;
-                }
-                Ok(())
-            }));
-        }
-        if let Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) = &envelope.request {
-            let looks = vidcut_edit::editor::lens_looks(p, sheet_id, &envelope.request, playhead);
-            if looks.is_empty() {
-                return None;
-            }
-            let project = p.clone();
-            return Some(plain(move || {
-                for (media, plan, frame) in &looks {
-                    AvEnv::new().lens_distortion(&project, media, plan, *frame)?;
-                }
-                Ok(())
-            }));
-        }
-        if let Request::Picture(PictureCommand::PictureReframe { .. }) = &envelope.request {
-            use vidcut_edit::editor::ReframeLook;
-            let looks =
-                vidcut_edit::editor::reframe_looks(p, sheet_id, &envelope.request, playhead);
-            if looks.is_empty() {
-                return None;
-            }
-            let project = p.clone();
-            return Some(Box::new(move || {
-                let env = AvEnv::new();
-                let mut handed = Vec::new();
-                for look in &looks {
-                    match look {
-                        ReframeLook::Subject((media, subject, span, download)) => {
-                            env.subjects(media, *subject, *span, *download)?;
-                        }
-                        ReframeLook::Salient((media, span, download)) => {
-                            env.salience(media, *span, *download)?;
-                        }
-                        ReframeLook::Track(t) => {
-                            let (media, spec, follow, download) = t.as_ref();
-                            let mut plan = vidcut_plan::render::spec::build(&project, spec)?;
-                            plan.fonts = crate::present_fonts(&project);
-                            let (key, track) =
-                                env.track(media, &plan, follow.clone(), *download)?;
-                            handed.push((key, Hand::Track(track)));
-                        }
-                    }
-                }
-                Ok(handed.into_iter().collect())
-            }));
-        }
-        if let Request::Picture(PictureCommand::MotionTrack { .. }) = &envelope.request {
-            let looks: Vec<_> =
-                vidcut_edit::editor::track_looks(p, sheet_id, &envelope.request, playhead)
-                    .into_iter()
-                    .filter(|(_, spec, _, _)| vidcut_plan::render::spec::build(p, spec).is_ok())
-                    .collect();
-            if looks.is_empty() {
-                return None;
-            }
-            let project = p.clone();
-            return Some(Box::new(move || {
-                let env = AvEnv::new();
-                let found = looks.iter().map(|(media, spec, follow, download)| {
-                    let mut plan = vidcut_plan::render::spec::build(&project, spec)?;
-                    plan.fonts = crate::present_fonts(&project);
-                    let (key, track) = env.track(media, &plan, follow.clone(), *download)?;
-                    Ok((key, Hand::Track(track)))
-                });
-                found.collect()
-            }));
-        }
-        if let Request::Color(ColorCommand::GradeWindowTrackRun { .. }) = &envelope.request {
-            let looks =
-                vidcut_edit::editor::window_track_looks(p, sheet_id, &envelope.request, playhead);
-            if looks.is_empty() {
-                return None;
-            }
-            let project = p.clone();
-            return Some(Box::new(move || {
-                let env = AvEnv::new();
-                let found = looks.iter().map(|(media, spec, look)| {
-                    let mut plan = vidcut_plan::render::spec::build(&project, spec)?;
-                    plan.fonts = crate::present_fonts(&project);
-                    let (key, flow) = env.window_flow(media, &plan, look.clone())?;
-                    Ok((key, Hand::Flow(flow)))
-                });
-                found.collect()
-            }));
-        }
-        let (clips, sound, speech, download) = match &envelope.request {
-            Request::Edit(EditCommand::EditRippleDeleteSilence(
-                vidcut_commands::EditRippleDeleteSilence { parts: Some(_), .. },
-            )) => {
-                return None;
-            }
-            Request::Edit(EditCommand::EditRippleDeleteSilence(
-                vidcut_commands::EditRippleDeleteSilence {
-                    clips,
-                    detect,
-                    download,
-                    ..
-                },
-            )) => (clips.to_vec(), true, *detect == Detect::Speech, *download),
-            Request::Edit(EditCommand::EditDetectSceneCuts(
-                vidcut_commands::EditDetectSceneCuts { clips, .. },
-            )) => (clips.to_vec(), false, false, false),
-            Request::Edit(EditCommand::EditRippleDeleteWords {
-                words, quiet: true, ..
-            }) => {
-                let context = p.time_context(sheet_id, playhead);
-                let spans: Vec<(i64, i64)> = words
-                    .iter()
-                    .filter_map(|w| {
-                        Some((
-                            context.resolve(&w.start).ok()?,
-                            context.resolve(&w.end).ok()?,
-                        ))
-                    })
-                    .collect();
-                let near = p.fps().as_f64().round() as i64;
-                let solo = p.any_solo(sheet_id);
-                let clips = p
-                    .tracks(sheet_id)
-                    .iter()
-                    .filter(|t| p.audible(*t, solo))
-                    .flat_map(vidcut_project::model::TrackView::every_clip)
-                    .filter(|c| {
-                        spans
-                            .iter()
-                            .any(|&(s, e)| c.start <= e + near && c.end() >= s - near)
-                    })
-                    .map(|c| ClipRef::Id(c.id))
-                    .collect();
-                (clips, true, false, false)
-            }
-            _ => return None,
-        };
-        let mut needed = Vec::new();
-        for r in &clips {
-            let c = match r {
-                ClipRef::Id(id) => p.any_clip(sheet_id, *id),
-                ClipRef::At(_) => resolve_clip(p, sheet_id, r, playhead)
-                    .ok()
-                    .and_then(|id| p.clip(sheet_id, id)),
-            };
-            let Some(c) = c else {
-                continue;
-            };
-            if sound {
-                let mix = vidcut_plan::render::sound_of_clip(p, sheet_id, c.id).ok()?;
-                let files = mix.files(p).into_iter();
-                needed.extend(files.map(|(m, stream)| (m.clone(), Some(stream))));
-            } else if let Some(m) = p.clip_media(&c).filter(|m| m.info.video.is_some()) {
-                needed.push((m.clone(), None));
-            }
-        }
-        Some(plain(move || {
-            for (m, stream) in &needed {
-                match stream {
-                    Some(s) if speech => AvEnv::new().voice_activity(m, *s, download).map(drop)?,
-                    Some(s) => AvEnv::new().audio_levels(m, *s).map(drop)?,
-                    None => AvEnv::new().picture_stats(m).map(drop)?,
-                }
-            }
-            Ok(())
-        }))
-    }
-
-    pub(super) fn masks_first(&self, envelope: &Envelope) -> Option<Request> {
-        let sheet_id = &self.sheet();
-        let picture = matches!(
-            envelope.request,
-            Request::Export(ExportCommand::ExportStart(_) | ExportCommand::RenderStart { .. })
-        );
-        if envelope.dry_run || !picture {
-            return None;
-        }
-        let p = self.project.project()?;
-        let path = self.project.open_path_ref()?;
-        if !vidcut_edit::editor::masked(p, sheet_id) {
-            return None;
-        }
-        let proxies = AvEnv::for_project(path).proxy_dir();
-        match &envelope.request {
-            Request::Export(ExportCommand::ExportStart(_)) => {
-                let context = p.time_context(sheet_id, Some(self.playback.position(TIMELINE)));
-                let Request::Export(ExportCommand::ExportStart(params)) =
-                    bind_playhead(envelope.clone(), &context).request
-                else {
-                    return None;
-                };
-                crate::session::masks_first(p, sheet_id, &proxies, std::iter::once((p, &params)))
-            }
-            Request::Export(ExportCommand::RenderStart {
-                jobs,
-                again,
-                replace,
-            }) => {
-                let jobs = jobs.as_ref().map(|j| j.to_vec());
-                let plan = crate::queue::plan(p, &proxies, jobs.as_deref(), *again, *replace);
-                let plan = plan.ok()?;
-                let exports = plan.render.iter().map(|j| (&j.project, &j.params));
-                crate::session::masks_first(p, sheet_id, &proxies, exports)
-            }
-            _ => None,
-        }
-    }
-
-    pub(super) fn track_first(&mut self, first: Request, then: Envelope, job: Job) {
-        let sheet_id = &self.sheet();
-        let envelope = Envelope {
-            request: first,
-            if_rev: None,
-            dry_run: false,
-            client: then.client.clone(),
-        };
-        let Some(measure) = self.measuring(&envelope) else {
-            return self.start_after(then, job);
-        };
-        let p = self.project.project();
-        let said = vidcut_edit::describe::describe(sheet_id, &envelope.request, p);
-        let first = Job {
-            started: Instant::now(),
-            request: envelope.request.clone(),
-            origin: job.origin,
-            reply: None,
-            rev: p.map(|p| p.rev),
-            dry_run: false,
-            said: Some(said),
-            notes: Vec::new(),
-        };
-        let title = MASKS_FIRST.into();
-        let id = self.start_encode(first, measure, envelope, title, "mask_retrack");
-        self.jobs.push_after_tracks(id, then, job);
-    }
-
-    pub(super) fn start_after(&mut self, then: Envelope, job: Job) {
-        match &then.request {
-            Request::Export(ExportCommand::RenderStart { .. }) => self.start_queue(then, job),
-            _ => self.start_export(then, job),
-        }
-    }
-
-    pub(super) fn start_export(&mut self, envelope: Envelope, job: Job) {
-        let sheet_id = &self.sheet();
-        let (Some(p), Some(path)) = (self.project.project(), self.project.open_path_ref()) else {
-            return self.finish(job, Err(no_project()));
-        };
-        let project = p.clone();
-        let project_path = path.to_path_buf();
-        let context = p.time_context(sheet_id, Some(self.playback.position(TIMELINE)));
-        let Request::Export(ExportCommand::ExportStart(mut params)) =
-            bind_playhead(envelope, &context).request
-        else {
-            unreachable!("checked by the caller");
-        };
-        let background = params.background || job.reply.is_none();
-        params.background = false;
-        let id = self.jobs.next_id();
-        let cancel = match (&job.reply, background) {
-            (Some(r), false) => r.cancel.clone(),
-            _ => Arc::new(AtomicBool::new(false)),
-        };
-        let progress_tx = job
-            .reply
-            .as_ref()
-            .filter(|_| !background)
-            .map(|r| r.tx.clone());
-        let mut info = JobInfo::new(id.clone(), job.origin.name(), job.request.clone());
-        let timeline = project
-            .compound_path
-            .is_empty()
-            .then(|| project.open_id())
-            .flatten();
-        info.timeline = timeline;
-        info.project_path = Some(project_path.clone());
-        info.notes = job.notes.clone();
-        let title = info.title.clone();
-        let export_ctrl =
-            owners::jobs::ExportControl::new(cancel.clone(), project_path.clone(), timeline);
-        self.jobs
-            .add_export(info, cancel.clone(), export_ctrl.clone());
-        self.dirty = true;
-        let gate = self.take_turn(&id, true, &title, progress_tx.as_ref());
-        if job.reply.is_some() {
-            self.jobs.insert_reply(id.clone(), job, background);
-        } else {
-            self.finish(
-                job,
-                Ok(Response {
-                    result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Start(
-                        Box::new(vidcut_commands::ExportStartAnswer::Queued {
-                            job: id.clone(),
-                            notes: Vec::new(),
-                        }),
-                    )),
-                    ..Response::default()
-                }),
-            );
-        }
-        self.spawn_export(
-            id,
-            project,
-            project_path,
-            params,
-            cancel,
-            export_ctrl,
-            progress_tx,
-            gate,
-        );
-    }
-
     pub(super) fn preview_vca(
         &mut self,
         id: vidcut_project::model::VcaId,
@@ -552,107 +74,6 @@ impl Live {
             }
         }
         Some(true)
-    }
-
-    pub(super) fn rendering(&self, request: &Request) -> Option<RenderJobId> {
-        let gone = match request {
-            Request::Export(ExportCommand::RenderRemove { jobs }) => jobs.to_vec(),
-            Request::Export(ExportCommand::RenderUpdate { job, .. }) => vec![*job],
-            Request::Export(ExportCommand::RenderClear { all }) => {
-                let p = self.project.project()?;
-                (p.queue.iter())
-                    .filter(|j| *all || matches!(j.status, Some(RenderStatus::Completed { .. })))
-                    .map(|j| j.id)
-                    .collect()
-            }
-            _ => return None,
-        };
-        self.jobs.busy_render(&gone)
-    }
-
-    pub(super) fn start_queue(&mut self, envelope: Envelope, job: Job) {
-        let (Some(p), Some(path)) = (self.project.project(), self.project.open_path_ref()) else {
-            return self.finish(job, Err(no_project()));
-        };
-        let Request::Export(ExportCommand::RenderStart {
-            jobs,
-            again,
-            replace,
-        }) = &envelope.request
-        else {
-            unreachable!("checked by the caller");
-        };
-        let busy: Vec<RenderJobId> = self.jobs.busy_renders();
-        let proxies = AvEnv::for_project(path).proxy_dir();
-        let jobs = jobs.as_ref().map(|j| j.to_vec());
-        let plan = match crate::queue::plan(p, &proxies, jobs.as_deref(), *again, *replace) {
-            Ok(plan) => plan,
-            Err(e) => return self.finish(job, Err(e)),
-        };
-        if envelope.dry_run {
-            return self.finish(
-                job,
-                Ok(Response {
-                    result: vidcut_commands::Answer::Export(plan.dry_run_answer()),
-                    ..Response::default()
-                }),
-            );
-        }
-        if let Err(e) = plan.refuse(*again) {
-            return self.finish(job, Err(e));
-        }
-        let project_path = path.to_path_buf();
-        let mut started = Vec::new();
-        for picked in plan.render {
-            if busy.contains(&picked.job) {
-                continue;
-            }
-            let id = self.jobs.next_id();
-            let cancel = Arc::new(AtomicBool::new(false));
-            let params = Request::Export(ExportCommand::ExportStart(picked.params.clone()));
-            let mut info = JobInfo::new(id.clone(), job.origin.name(), params);
-            let timeline = picked.project.open_id();
-            info.render = Some(picked.job);
-            info.timeline = timeline;
-            info.project_path = Some(project_path.clone());
-            info.notes = job.notes.clone();
-            let title = info.title.clone();
-            let export_ctrl =
-                owners::jobs::ExportControl::new(cancel.clone(), project_path.clone(), timeline);
-            self.jobs
-                .add_export(info, cancel.clone(), export_ctrl.clone());
-            self.dirty = true;
-            let gate = self.take_turn(&id, true, &title, None);
-            started.push(vidcut_commands::StartedRender {
-                job: picked.job,
-                id: id.clone(),
-            });
-            self.spawn_export(
-                id,
-                picked.project,
-                project_path.clone(),
-                picked.params,
-                cancel,
-                export_ctrl,
-                None,
-                gate,
-            );
-        }
-        self.finish(
-            job,
-            Ok(Response {
-                result: vidcut_commands::Answer::Export(
-                    vidcut_commands::ExportAnswer::RenderStart(
-                        vidcut_commands::RenderStartAnswer::Started {
-                            started,
-                            skipped: plan.skipped,
-                            notes: Vec::new(),
-                        },
-                    ),
-                ),
-                ..Response::default()
-            }),
-        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1088,19 +509,21 @@ impl Live {
         let output = summary.output;
         let rendered = summary.render;
         let queued = summary.render.map(|job| {
-            Request::Export(ExportCommand::RenderEnded {
+            (
                 job,
-                status: crate::queue::status(result, summary.elapsed),
-                rendered_clips,
-            })
+                areas::export::render_ended_request(
+                    job,
+                    crate::queue::status(result, summary.elapsed),
+                    rendered_clips,
+                ),
+            )
         });
         let told = summary.origin == (Origin::Gui { drag: false }).name()
             || summary.origin == Origin::Session.name();
         let kind = summary.kind;
-        if let Some(ended) = queued
-            && let Request::Export(ExportCommand::RenderEnded { job, .. }) = &ended
+        if let Some((job, ended)) = queued
             && self.project.project().is_some_and(|p| {
-                (p.queue.iter()).any(|q| q.id == *job && Some(&q.export.output) == output.as_ref())
+                (p.queue.iter()).any(|q| q.id == job && Some(&q.export.output) == output.as_ref())
             })
         {
             let _ = self.edit(Envelope::new(ended), Origin::Session);
@@ -1193,20 +616,7 @@ impl Live {
     }
 
     pub(super) fn answered(&mut self, job: Job, result: Result<Response>) {
-        if matches!(job.request, Request::Project(ProjectCommand::LutsList {})) {
-            let list = match &result {
-                Ok(Response {
-                    result:
-                        vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::LutsList(list)),
-                    ..
-                }) => Some(list),
-                _ => None,
-            };
-            self.settings.record_luts(list);
-            self.check_media();
-            self.schedule_timeline();
-            self.playback.reread_luts();
-        }
+        areas::after_answered(self, &job.request, &result);
         let rev = self.open_rev();
         let result = result.map(|mut r| {
             r.via = format!("gui:{}", std::process::id());
@@ -1268,21 +678,7 @@ impl Live {
             let project = self.project.project();
             vidcut_edit::describe::describe(sheet_id, &job.request, project)
         });
-        match (&job.request, result.as_ref().ok().map(|r| &r.result)) {
-            (
-                Request::Project(ProjectCommand::HistoryUndo(_)),
-                Some(vidcut_commands::Answer::Project(
-                    vidcut_commands::ProjectAnswer::HistoryUndo(a),
-                )),
-            ) => format!("Undo: {}", a.undone.join("; ")),
-            (
-                Request::Project(ProjectCommand::HistoryRedo(_)),
-                Some(vidcut_commands::Answer::Project(
-                    vidcut_commands::ProjectAnswer::HistoryRedo(a),
-                )),
-            ) => format!("Redo: {}", a.redone.join("; ")),
-            _ => said,
-        }
+        areas::summary(&job.request, result, said)
     }
 
     pub(super) fn preview_step(&mut self, at: Option<PreviewAt>) -> bool {
@@ -1366,134 +762,9 @@ impl Live {
         if !matches!(job.origin, Origin::Gui { .. }) || job.dry_run {
             return;
         }
-        let text = match &job.request {
-            Request::Edit(EditCommand::EditDetectSceneCuts { .. }) => {
-                let vidcut_commands::Answer::Edit(
-                    vidcut_commands::EditAnswer::EditDetectSceneCuts(a),
-                ) = &r.result
-                else {
-                    return;
-                };
-                match a.cuts.len() {
-                    0 => "Detect Scene Cuts: no shot changes in the selected clips".to_string(),
-                    1 => "Detect Scene Cuts: split at 1 shot change".to_string(),
-                    n => format!("Detect Scene Cuts: split at {n} shot changes"),
-                }
-            }
-            Request::Picture(PictureCommand::MotionFind { .. }) => {
-                let vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::MotionFind(a)) =
-                    &r.result
-                else {
-                    return;
-                };
-                let many = a.subject.many();
-                match a.patterns.len() {
-                    0 => format!("Find {many}: none found"),
-                    n => format!("Find {many}: {n} found"),
-                }
-            }
-            Request::Picture(PictureCommand::MotionTrack { .. }) => {
-                let vidcut_commands::Answer::Picture(vidcut_commands::PictureAnswer::MotionTrack(
-                    a,
-                )) = &r.result
-                else {
-                    return;
-                };
-                let frames = a.last.unwrap_or(0) - a.first.unwrap_or(0) + 1;
-                match a.backward == "stopped" || a.forward == "stopped" {
-                    true => format!("Track: {frames} frames, then stopped"),
-                    false => format!("Track: {frames} frames"),
-                }
-            }
-            Request::Picture(PictureCommand::PictureStabilize { .. }) => {
-                let vidcut_commands::Answer::Picture(
-                    vidcut_commands::PictureAnswer::PictureStabilize(a),
-                ) = &r.result
-                else {
-                    return;
-                };
-                let zoom = a.zoom * 100.0;
-                format!("Stabilize: {} frames, zoom {zoom:.0}%", a.frames)
-            }
-            Request::Picture(PictureCommand::PictureAnalyzeLens { .. }) => {
-                let vidcut_commands::Answer::Picture(
-                    vidcut_commands::PictureAnswer::PictureAnalyzeLens(a),
-                ) = &r.result
-                else {
-                    return;
-                };
-                match a.clips.as_slice() {
-                    [one] => format!("Lens Correction: {:.3}", one.distortion),
-                    many => format!("Lens Correction: {} clips", many.len()),
-                }
-            }
-            Request::Picture(PictureCommand::PictureReframe { .. }) => {
-                let vidcut_commands::Answer::Picture(
-                    vidcut_commands::PictureAnswer::PictureReframe(a),
-                ) = &r.result
-                else {
-                    return;
-                };
-                let keys: usize = a.clips.iter().map(|c| c.keys).sum();
-                format!("Smart Reframe: {keys} keyframes")
-            }
-            Request::Media(MediaCommand::MediaAddFolder { .. }) => {
-                let vidcut_commands::Answer::Media(vidcut_commands::MediaAnswer::MediaAddFolder(a)) =
-                    &r.result
-                else {
-                    return;
-                };
-                folder_notice(a)
-            }
-            Request::Project(ProjectCommand::ProjectSet(_))
-            | Request::Timeline(TimelineCommand::TimelineSet(_)) => {
-                let (dropped_clips, dropped_transitions) = match &r.result {
-                    vidcut_commands::Answer::Timeline(vidcut_commands::TimelineAnswer::Set(
-                        Some(retimed),
-                    )) => (retimed.dropped_clips, retimed.dropped_transitions),
-                    vidcut_commands::Answer::Timeline(_) => return,
-                    vidcut_commands::Answer::Project(vidcut_commands::ProjectAnswer::Set(
-                        Some(retimed),
-                    )) => (retimed.dropped_clips, retimed.dropped_transitions),
-                    vidcut_commands::Answer::Project(_) => return,
-                    _ => return,
-                };
-                let removed = |n: usize, one: &str| match n {
-                    0 => None,
-                    1 => Some(format!("1 {one}")),
-                    n => Some(format!("{n} {one}s")),
-                };
-                let gone: Vec<String> = [
-                    removed(dropped_clips, "clip"),
-                    removed(dropped_transitions, "transition"),
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
-                if gone.is_empty() {
-                    return;
-                }
-                format!("Frame Rate: removed {}", gone.join(" and "))
-            }
-            Request::Edit(EditCommand::EditRippleDeleteSilence { .. }) => {
-                let vidcut_commands::Answer::Edit(
-                    vidcut_commands::EditAnswer::EditRippleDeleteSilence(a),
-                ) = &r.result
-                else {
-                    return;
-                };
-                match a.removed.len() {
-                    0 => "Ripple Delete Silence: no silences in the selected clips".to_string(),
-                    n => {
-                        let secs = a.frames as f64
-                            / self.project.project().map_or(1.0, |p| p.fps().as_f64());
-                        format!("Ripple Delete Silence: cut {n} silence(s), {secs:.1} s")
-                    }
-                }
-            }
-            _ => return,
-        };
-        self.notice(text, false);
+        if let Some(text) = areas::tool_notice(self, &job.request, r) {
+            self.notice(text, false);
+        }
     }
 
     pub(super) fn auto_proxies(&mut self, job: &Job, result: &Result<Response>) {
@@ -1549,11 +820,7 @@ impl Live {
         if ids.is_empty() {
             return;
         }
-        let envelope = Envelope::new(Request::Media(MediaCommand::ProxyGenerate {
-            media: Some(OneOrMany::Many(ids)),
-            width: None,
-            auto: true,
-        }));
+        let envelope = Envelope::new(areas::media::proxy_generate_request(ids));
         let _ = self.tx.send(Msg::Request {
             envelope,
             origin: Origin::Session,

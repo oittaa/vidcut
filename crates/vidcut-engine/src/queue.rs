@@ -6,8 +6,7 @@ use vidcut_project::model::SheetId;
 use vidcut_base::{Error, Result};
 use vidcut_bridge::ProjectQueue;
 use vidcut_commands::{
-    Answer, Envelope, ExportAnswer, ExportCommand, RenderListAnswer, RenderStartAnswer, Request,
-    TimelineAnswer, TimelineCommand,
+    Answer, Envelope, ExportAnswer, RenderListAnswer, RenderStartAnswer, Request, TimelineAnswer,
 };
 use vidcut_edit::ops::render;
 use vidcut_project::export::ExportParams;
@@ -208,9 +207,7 @@ fn candidate_projects(current: &Path) -> Vec<PathBuf> {
 
 fn query_gui_queue(inst: &crate::ipc::Instance, path: &Path, key: PathBuf) -> Option<ProjectQueue> {
     let timeout = Some(Duration::from_secs(2));
-    let list_req = Envelope::new(Request::Export(ExportCommand::RenderList {
-        all_projects: false,
-    }));
+    let list_req = Envelope::new(crate::live::areas::export::render_list_request(false));
     let list = crate::ipc::client::call_with_timeout(
         &inst.socket,
         &list_req,
@@ -226,7 +223,7 @@ fn query_gui_queue(inst: &crate::ipc::Instance, path: &Path, key: PathBuf) -> Op
     if answer.jobs.is_empty() {
         return None;
     }
-    let tl_req = Envelope::new(Request::Timeline(TimelineCommand::TimelineList {}));
+    let tl_req = Envelope::new(crate::live::areas::timeline::list_request());
     let timelines = crate::ipc::client::call_with_timeout(
         &inst.socket,
         &tl_req,
