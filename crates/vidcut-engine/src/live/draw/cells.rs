@@ -198,6 +198,9 @@ impl Cells {
             }
         };
         let picture = Some(&shown.picture);
+        canvas
+            .screen
+            .set_gpu_decoding(self.viewer.gpu_decoding().on);
         let drawn =
             (canvas.screen).draw(gpu, picture, titles, (placed, &[], colors), width, height);
         if drawn == Drawn::Target {

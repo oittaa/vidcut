@@ -128,7 +128,7 @@ pub(super) fn get_of(p: &Preferences, ignored: &[String]) -> vidcut_commands::Pr
 pub(super) fn reset(
     dry_run: bool,
     last: &mut Option<OwnLayoutWrite>,
-) -> Result<(vidcut_commands::PreferencesResetAnswer, Preferences)> {
+) -> Result<(Option<PathBuf>, Preferences)> {
     let _file = lock_file(dry_run)?;
     let path = prefs_storage::path();
     let backup = path.exists().then(|| free_backup(&path));
@@ -140,13 +140,7 @@ pub(super) fn reset(
         write(&p, last)?;
         *last = None;
     }
-    Ok((
-        vidcut_commands::PreferencesResetAnswer {
-            inner: describe(&p),
-            backup,
-        },
-        p,
-    ))
+    Ok((backup, p))
 }
 
 fn free_backup(path: &std::path::Path) -> PathBuf {
@@ -161,7 +155,7 @@ pub(super) fn set(
     patch: &PreferencesPatch,
     dry_run: bool,
     last: &mut Option<OwnLayoutWrite>,
-) -> Result<(vidcut_commands::PreferencesAnswer, Preferences)> {
+) -> Result<Preferences> {
     let _file = lock_file(dry_run)?;
     let mut patch = patch.clone();
     if let Some(theme) = patch.appearance.as_mut().and_then(|a| a.theme.as_mut()) {
@@ -179,7 +173,7 @@ pub(super) fn set(
     if !dry_run {
         write(&p, last)?;
     }
-    Ok((describe(&p), p))
+    Ok(p)
 }
 
 pub(super) fn set_guides(
@@ -819,7 +813,7 @@ fn gpu_info(g: &vidcut_media::gpus::Gpu) -> vidcut_commands::GpuInfo {
     }
 }
 
-fn describe(p: &Preferences) -> vidcut_commands::PreferencesAnswer {
+pub(super) fn describe(p: &Preferences) -> vidcut_commands::PreferencesAnswer {
     use vidcut_settings::preferences::{CacheCodec, ProxyCodec};
     let decoding = p.gpu.acceleration && p.gpu.decoding;
     let played = crate::export::plays(decoding);

@@ -72,13 +72,19 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 live.settings
                     .set_preferences(&patch, envelope.dry_run, tx.as_ref())
             });
-            Step::Now(res.map(|(a, reloaded)| {
-                if let Some(reloaded) = reloaded
-                    && !live.headless
-                    && live.apply_preferences(reloaded)
-                {
-                    live.dirty = true;
+            Step::Now(res.map(|(prefs, reloaded)| {
+                if let Some(reloaded) = reloaded {
+                    if live.headless {
+                        crate::live::apply_process_settings(
+                            &reloaded.prefs,
+                            reloaded.cache_policy,
+                            live.effective_player_budget(),
+                        );
+                    } else if live.apply_preferences(reloaded) {
+                        live.dirty = true;
+                    }
                 }
+                let a = live.settings.describe(&prefs);
                 let mut r = crate::session::project_answer(
                     vidcut_commands::ProjectAnswer::PreferencesSet(Box::new(a)),
                 );
@@ -92,13 +98,22 @@ pub(in crate::live) fn dispatch(live: &mut Live, envelope: Envelope, job: &Job) 
                 live.settings
                     .reset_preferences(envelope.dry_run, tx.as_ref())
             });
-            Step::Now(res.map(|(a, reloaded)| {
-                if let Some(reloaded) = reloaded
-                    && !live.headless
-                    && live.apply_preferences(reloaded)
-                {
-                    live.dirty = true;
+            Step::Now(res.map(|(backup, prefs, reloaded)| {
+                if let Some(reloaded) = reloaded {
+                    if live.headless {
+                        crate::live::apply_process_settings(
+                            &reloaded.prefs,
+                            reloaded.cache_policy,
+                            live.effective_player_budget(),
+                        );
+                    } else if live.apply_preferences(reloaded) {
+                        live.dirty = true;
+                    }
                 }
+                let a = vidcut_commands::PreferencesResetAnswer {
+                    inner: live.settings.describe(&prefs),
+                    backup,
+                };
                 let mut r = crate::session::project_answer(
                     vidcut_commands::ProjectAnswer::PreferencesReset(Box::new(a)),
                 );

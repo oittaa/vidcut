@@ -2467,6 +2467,9 @@ impl AudioMix {
     ) {
         self.plugins = plugins;
         for lane in &mut self.lanes {
+            if matches!(lane.source, Some(Feed::Mix(_))) {
+                lane.source = None;
+            }
             lane.plugins.clear();
             lane.plugin_format = (0, 0);
         }

@@ -980,12 +980,13 @@ impl Live {
             reloaded.cache_policy,
             self.effective_player_budget(),
         );
+        let gpu_decoding = crate::system::GpuDecoding::of(&reloaded.prefs.gpu);
         self.playback.set_viewer_settings(
-            reloaded.gpu_decoding.clone(),
+            gpu_decoding.clone(),
             reloaded.audio_device.clone(),
             reloaded.audio_plugins.clone(),
         );
-        let mut changed = self.playback.follow_decoding(reloaded.gpu_decoding);
+        let mut changed = self.playback.follow_decoding(gpu_decoding);
         changed |= self.playback.follow_audio(reloaded.audio_device);
         changed |= self.playback.follow_audio_plugins(reloaded.audio_plugins);
         changed |= self

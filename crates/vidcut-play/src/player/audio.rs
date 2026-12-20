@@ -224,6 +224,7 @@ impl Producer {
                 .as_ref()
                 .map_or(0, |r| self.read_sample(r.epoch).unwrap_or(r.cursor));
             self.audio_plugins = snap.audio_plugins.clone();
+            self.trims_gen = None;
             self.mix
                 .reconfigure_plugins(snap.audio_plugins.clone(), &self.sound.plan, at);
             if self.run.is_some() {
