@@ -5,12 +5,12 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
 use vidcut_base::Result;
-use vidcut_bridge::{JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
+use vidcut_bridge::{JobId, JobPlan, Origin, Preview, PreviewAt, Renderer, ReplyEvent};
 use vidcut_commands::{Envelope, Request, Response};
 use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::image::Image;
-use vidcut_project::model::{ClipId, TimelineSpace};
+use vidcut_project::model::TimelineSpace;
 
 use super::draw::ViewerHandle;
 use super::owners::playback::render_cache;
@@ -111,7 +111,7 @@ pub(crate) struct InFlight {
     pub(super) playhead: Option<i64>,
     pub(super) known: vidcut_edit::editor::KnownValues,
     pub(super) fetched_steps: std::collections::HashSet<vidcut_edit::editor::NeedKey>,
-    pub(super) encode_id: Option<String>,
+    pub(super) encode_id: Option<JobId>,
     pub(super) handed: Option<crate::env::Handed>,
     pub(super) heard_only: bool,
     pub(super) pieces: Pieces,
@@ -149,7 +149,7 @@ pub(crate) enum Msg {
         job: Box<Job>,
         envelope: Envelope,
         result: Result<Handed>,
-        encode: Option<String>,
+        encode: Option<JobId>,
         project: Option<(PathBuf, u64)>,
         playhead: Option<i64>,
     },
@@ -196,22 +196,22 @@ pub(crate) enum Msg {
         result: std::result::Result<vidcut_project::waveform::Waveform, String>,
     },
     JobPlanned {
-        id: String,
+        id: JobId,
         plan: JobPlan,
     },
     JobProgress {
-        id: String,
+        id: JobId,
         output: usize,
         progress: vidcut_project::export::notes::Progress,
     },
     JobNote {
-        id: String,
+        id: JobId,
         note: vidcut_project::export::notes::Note,
     },
-    JobDone {
-        id: String,
-        result: Result<Response>,
-        rendered_clips: Vec<ClipId>,
+    JobFinished {
+        id: JobId,
+        outcome: Box<super::owners::jobs::JobOutcome>,
+        pieces: Vec<vidcut_log::Piece>,
     },
     Preview(Preview),
     RenderCache(render_cache::Event),

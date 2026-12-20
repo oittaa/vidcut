@@ -9,6 +9,7 @@ use vidcut_project::time::TimeSpec;
 
 use crate::OneOrMany;
 use crate::area::Area;
+use crate::types::JobId;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "method", content = "params")]
@@ -110,25 +111,25 @@ pub enum ExportCommand {
     #[serde(rename = "jobs.list")]
     JobsList {},
     #[serde(rename = "jobs.get")]
-    JobsGet { job: String },
+    JobsGet { job: JobId },
     /// Cancel a running job; its partial output is removed.
     #[serde(rename = "jobs.cancel")]
-    JobsCancel { job: String },
+    JobsCancel { job: JobId },
     /// Pause a running export job.
     #[serde(rename = "jobs.pause")]
-    JobsPause { job: String },
+    JobsPause { job: JobId },
     /// Resume a paused export job.
     #[serde(rename = "jobs.resume")]
-    JobsResume { job: String },
+    JobsResume { job: JobId },
     /// Rewind a running or paused single-file export job to `to` and re-render
     /// from there using the current timeline. It goes back further when an
     /// earlier picture changed.
     #[serde(rename = "jobs.rewind")]
-    JobsRewind { job: String, to: TimeSpec },
+    JobsRewind { job: JobId, to: TimeSpec },
     /// Wait until a job ends (or `timeout` seconds pass) and return it.
     #[serde(rename = "jobs.wait")]
     JobsWait {
-        job: String,
+        job: JobId,
         #[serde(default)]
         timeout: Option<f64>,
     },

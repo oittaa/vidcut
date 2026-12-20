@@ -29,7 +29,7 @@ use super::folders::Kind;
 use super::theme;
 use super::workspace::{Workspace, dim, escape_cancels};
 use crate::bridge;
-use crate::bridge::{JobInfo, JobState, Origin};
+use crate::bridge::{JobId, JobInfo, JobKind, JobState, Origin};
 use crate::export::export_page::{AddChoice, QueueStep};
 use crate::number::Number;
 
@@ -249,7 +249,7 @@ pub(crate) struct ExportUi {
     renaming: Option<crate::export::export_page::Renaming>,
     starting: Option<Starting>,
     show_jobs: bool,
-    jobs_seen: std::collections::HashMap<String, JobState>,
+    jobs_seen: std::collections::HashMap<JobId, JobState>,
     jobs_glow_until: f64,
     jobs_failed_unseen: bool,
     otio: Option<Otio>,
@@ -2262,7 +2262,7 @@ impl Workspace {
         let mut changed = false;
         let mut failed = false;
         for j in self.snap.jobs.iter() {
-            let was = self.export.jobs_seen.insert(j.id.clone(), j.state);
+            let was = self.export.jobs_seen.insert(j.id, j.state);
             if was != Some(j.state) && (was.is_none() || !j.unfinished()) {
                 changed = true;
                 failed |= j.state == JobState::Failed;
@@ -2905,9 +2905,7 @@ pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: i
         JobState::Queued => {
             ui.label(dim("Waiting for the jobs before it"));
             if ui.button("Cancel").clicked() {
-                send(Request::Export(ExportCommand::JobsCancel {
-                    job: j.id.clone(),
-                }));
+                send(Request::Export(ExportCommand::JobsCancel { job: j.id }));
             }
         }
         JobState::Running => {
@@ -2942,7 +2940,11 @@ pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: i
                         total / 1000
                     )
                 }
-                None if matches!(j.kind, "subtitles" | "words" | "transcript") => {
+                None if matches!(
+                    j.kind,
+                    JobKind::Subtitles | JobKind::Words | JobKind::Transcript
+                ) =>
+                {
                     "preparing…".into()
                 }
                 None => format!(
@@ -2960,26 +2962,22 @@ pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: i
                 ),
             }));
             ui.horizontal(|ui| {
-                if j.kind == "export" {
+                if j.kind == JobKind::Export {
                     if ui.button("Pause").clicked() {
-                        send(Request::Export(ExportCommand::JobsPause {
-                            job: j.id.clone(),
-                        }));
+                        send(Request::Export(ExportCommand::JobsPause { job: j.id }));
                     }
                     if ui
                         .add_enabled(can_rewind, egui::Button::new("Rewind"))
                         .clicked()
                     {
                         send(Request::Export(ExportCommand::JobsRewind {
-                            job: j.id.clone(),
+                            job: j.id,
                             to: TimeSpec::Keyword(Keyword::Playhead),
                         }));
                     }
                 }
                 if ui.button("Cancel").clicked() {
-                    send(Request::Export(ExportCommand::JobsCancel {
-                        job: j.id.clone(),
-                    }));
+                    send(Request::Export(ExportCommand::JobsCancel { job: j.id }));
                 }
             });
         }
@@ -2992,23 +2990,19 @@ pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: i
             );
             ui.horizontal(|ui| {
                 if ui.button("Resume").clicked() {
-                    send(Request::Export(ExportCommand::JobsResume {
-                        job: j.id.clone(),
-                    }));
+                    send(Request::Export(ExportCommand::JobsResume { job: j.id }));
                 }
                 if ui
                     .add_enabled(can_rewind, egui::Button::new("Rewind"))
                     .clicked()
                 {
                     send(Request::Export(ExportCommand::JobsRewind {
-                        job: j.id.clone(),
+                        job: j.id,
                         to: TimeSpec::Keyword(Keyword::Playhead),
                     }));
                 }
                 if ui.button("Cancel").clicked() {
-                    send(Request::Export(ExportCommand::JobsCancel {
-                        job: j.id.clone(),
-                    }));
+                    send(Request::Export(ExportCommand::JobsCancel { job: j.id }));
                 }
             });
         }
@@ -3029,7 +3023,7 @@ pub(super) fn job_view(ui: &mut egui::Ui, j: &JobInfo, can_rewind: bool, send: i
             });
         }
         JobState::Cancelled => {
-            ui.label(dim(if j.kind == "proxy" {
+            ui.label(dim(if j.kind == JobKind::Proxy {
                 "Cancelled; no proxy was recorded"
             } else {
                 "Cancelled; nothing was written"
@@ -3178,25 +3172,25 @@ fn job_notes(j: &JobInfo) -> Vec<&str> {
 
 fn job_method(j: &JobInfo) -> Option<&'static str> {
     match j.kind {
-        "export" => Some("export.start"),
-        "proxy" => Some("proxy.generate"),
-        "subtitles" => Some("subtitles.transcribe"),
-        "words" => Some("analyze.words"),
-        "transcript" => Some("media.transcribe"),
-        "voices" => Some("speakers.match"),
-        "retime" => Some("subtitles.retime"),
-        "word_times" => Some("subtitles.time_words"),
-        "sync" => Some("multicam.create"),
-        "smart_switch" => Some("multicam.smart_switch"),
-        "find" => Some("motion.find"),
-        "track" => Some("motion.track"),
-        "mask_track" => Some("grade.mask.track"),
-        "mask_retrack" => Some("grade.mask.retrack"),
-        "window_track" => Some("grade.window.track.run"),
-        "stabilize" => Some("picture.stabilize"),
-        "lens" => Some("picture.analyze_lens"),
-        "reframe" => Some("picture.reframe"),
-        _ => None,
+        JobKind::Export => Some("export.start"),
+        JobKind::Proxy => Some("proxy.generate"),
+        JobKind::Subtitles => Some("subtitles.transcribe"),
+        JobKind::Words => Some("analyze.words"),
+        JobKind::Transcript => Some("media.transcribe"),
+        JobKind::Voices => Some("speakers.match"),
+        JobKind::Retime => Some("subtitles.retime"),
+        JobKind::WordTimes => Some("subtitles.time_words"),
+        JobKind::Sync => Some("multicam.create"),
+        JobKind::SmartSwitch => Some("multicam.smart_switch"),
+        JobKind::Find => Some("motion.find"),
+        JobKind::Track => Some("motion.track"),
+        JobKind::MaskTrack => Some("grade.mask.track"),
+        JobKind::MaskRetrack => Some("grade.mask.retrack"),
+        JobKind::WindowTrack => Some("grade.window.track.run"),
+        JobKind::Stabilize => Some("picture.stabilize"),
+        JobKind::Lens => Some("picture.analyze_lens"),
+        JobKind::Reframe => Some("picture.reframe"),
+        JobKind::Analyze | JobKind::Measure => None,
     }
 }
 
@@ -5126,14 +5120,14 @@ mod tests {
     }
 
     use super::{auto_label, command_params, decoded_on, detail_rows, details_text, metadata_line};
-    use crate::bridge::JobInfo;
+    use crate::bridge::{JobId, JobInfo};
 
     fn job() -> JobInfo {
         let req =
             vidcut_commands::Envelope::from_rpc("export.start", Some(r#"{"output":"out.mp4"}"#))
                 .unwrap()
                 .request;
-        JobInfo::new("j1".into(), "gui", req)
+        JobInfo::new(JobId::new(1), "gui", req)
     }
 
     fn speech(

@@ -227,29 +227,41 @@ impl Live {
                 .rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             {
-                Ok(Msg::JobDone {
+                Ok(Msg::JobFinished {
                     id,
-                    result,
-                    rendered_clips,
-                }) => self.job_done(id, result, rendered_clips),
+                    outcome,
+                    pieces,
+                }) => match *outcome {
+                    owners::jobs::JobOutcome::Export {
+                        result,
+                        rendered_clips,
+                    } => self.job_done(id, result, rendered_clips, pieces),
+                    owners::jobs::JobOutcome::MaskRetrack(_)
+                    | owners::jobs::JobOutcome::Need(_) => {
+                        self.jobs.remove_control(id);
+                        if let Some(job) = self.jobs.take_waiting_job(id) {
+                            reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+                        }
+                    }
+                },
                 Ok(Msg::Measured {
                     job,
                     encode: Some(id),
                     ..
                 }) => {
-                    self.jobs.remove_control(&id);
+                    self.jobs.remove_control(id);
                     reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
                 }
                 Ok(Msg::NeedDone { inflight, .. }) => {
                     if let Some(id) = inflight.encode_id {
-                        self.jobs.remove_control(&id);
+                        self.jobs.remove_control(id);
                     }
                     if let Some(job) = inflight.job {
                         reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
                     }
                 }
                 Ok(Msg::JobPlanned { id, plan }) => {
-                    self.jobs.mark_planned(&id, plan);
+                    self.jobs.mark_planned(id, plan);
                 }
                 Ok(_) => {}
                 Err(_) => break,
@@ -383,18 +395,18 @@ impl Live {
                             playhead: at,
                             known: vidcut_edit::editor::KnownValues::default(),
                             fetched_steps: std::collections::HashSet::new(),
-                            encode_id: encode.clone(),
+                            encode_id: encode,
                             handed: Some(handed),
                             heard_only: !self.headless,
                         };
                         match self.calc_outcome(inflight) {
                             CalcStep::Done(job, res) => {
-                                let after = self.jobs.take_after_tracks(encode.as_deref());
+                                let after = self.jobs.take_after_tracks(encode);
                                 let tracked = match &*res {
                                     Ok(r) => Ok(crate::session::masks_note(&r.result)),
                                     Err(e) => Err(e.clone()),
                                 };
-                                if let Some(id) = &encode {
+                                if let Some(id) = encode {
                                     self.job_ended(id, &res, Vec::new());
                                 }
                                 if let Some(job) = job {
@@ -411,8 +423,8 @@ impl Live {
                                 }
                             }
                             CalcStep::Need(need, mut next) => {
-                                let after = self.jobs.take_after_tracks(encode.as_deref());
-                                if let Some(id) = &encode {
+                                let after = self.jobs.take_after_tracks(encode);
+                                if let Some(id) = encode {
                                     self.job_ended(id, &Ok(Response::default()), Vec::new());
                                 }
                                 if let Some(job) = next.job.take() {
@@ -434,10 +446,10 @@ impl Live {
                     }
                 };
                 let ended = encode.is_some();
-                if let Some(id) = &encode {
+                if let Some(id) = encode {
                     self.job_ended(id, &result, Vec::new());
                 }
-                let after = self.jobs.take_after_tracks(encode.as_deref());
+                let after = self.jobs.take_after_tracks(encode);
                 let tracked = match &result {
                     Ok(r) => Ok(crate::session::masks_note(&r.result)),
                     Err(e) => Err(e.clone()),
@@ -462,10 +474,10 @@ impl Live {
                     result.and_then(|v| still_open(inflight.project.clone(), open).map(|()| v));
                 match value {
                     Err(e) => {
-                        let after = self.jobs.take_after_tracks(encode_id.as_deref());
+                        let after = self.jobs.take_after_tracks(encode_id);
                         let err_clone = e.clone();
                         let res = Err(e);
-                        if let Some(id) = &encode_id {
+                        if let Some(id) = encode_id {
                             self.job_ended(id, &res, Vec::new());
                         }
                         if let Some(job) = inflight.job {
@@ -483,12 +495,12 @@ impl Live {
                         v.insert_into(&mut inflight.known);
                         match self.calc_outcome(inflight) {
                             CalcStep::Done(job, res) => {
-                                let after = self.jobs.take_after_tracks(encode_id.as_deref());
+                                let after = self.jobs.take_after_tracks(encode_id);
                                 let tracked = match &*res {
                                     Ok(r) => Ok(crate::session::masks_note(&r.result)),
                                     Err(e) => Err(e.clone()),
                                 };
-                                if let Some(id) = &encode_id {
+                                if let Some(id) = encode_id {
                                     self.job_ended(id, &res, Vec::new());
                                 }
                                 if let Some(job) = job {
@@ -509,8 +521,8 @@ impl Live {
                                 }
                             }
                             CalcStep::Need(need, mut next) => {
-                                let after = self.jobs.take_after_tracks(encode_id.as_deref());
-                                if let Some(id) = &encode_id {
+                                let after = self.jobs.take_after_tracks(encode_id);
+                                if let Some(id) = encode_id {
                                     self.job_ended(id, &Ok(Response::default()), Vec::new());
                                 }
                                 let job = next.job.take();
@@ -658,20 +670,20 @@ impl Live {
                 id,
                 output,
                 progress,
-            } => self.jobs.record_progress(&id, output, progress),
+            } => self.jobs.record_progress(id, output, progress),
             Msg::JobNote { id, note } => {
                 if let vidcut_project::export::notes::Note::NotRewound { why } = &note {
                     self.notice(format!("export {id} isn't rewound: {why}"), true);
                 }
-                if self.jobs.record_note(&id, note) {
+                if self.jobs.record_note(id, note) {
                     self.dirty = true;
                 }
             }
-            Msg::JobDone {
+            Msg::JobFinished {
                 id,
-                result,
-                rendered_clips,
-            } => self.job_done(id, result, rendered_clips),
+                outcome,
+                pieces,
+            } => self.job_finished(id, *outcome, pieces),
             Msg::Shutdown => return false,
         }
         self.dirty |= changed;
@@ -798,7 +810,7 @@ impl Live {
                     }
                 }
                 Until::Capture { .. } | Until::Settled { .. } => None,
-                Until::Job { ref id } => self.jobs.finished_answer(id),
+                Until::Job { ref id } => self.jobs.finished_answer(*id),
             };
             let expired = w.deadline.is_some_and(|d| now >= d);
             let outcome = match outcome {
@@ -813,7 +825,7 @@ impl Live {
                     Until::Settled { .. } => Err(Error::internal(
                         "timed out waiting for the viewer to settle",
                     )),
-                    Until::Job { id } => self.job_report(id).map(|r| Response {
+                    Until::Job { id } => self.job_report(*id).map(|r| Response {
                         result: vidcut_commands::Answer::Export(
                             vidcut_commands::ExportAnswer::JobsWait(Box::new(r)),
                         ),

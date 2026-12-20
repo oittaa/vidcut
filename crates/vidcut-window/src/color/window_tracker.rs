@@ -1,7 +1,8 @@
 use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
 use vidcut_commands::{
-    ClipRef, ColorCommand, ExportCommand, GradeWindowTrackRun, Request, WindowCommand,
+    ClipRef, ColorCommand, ExportCommand, GradeWindowTrackRun, JobId, JobKind, Request,
+    WindowCommand,
 };
 use vidcut_project::model::SheetId;
 use vidcut_project::model::{Grade, TrackWay, WindowFind, WindowShape};
@@ -12,7 +13,6 @@ use crate::workspace::Workspace;
 use vidcut_project::lookup::grade::GradeOf;
 use vidcut_settings::shortcuts::Action;
 
-const WINDOW_TRACK: &str = "window_track";
 const FINDS: [&str; 5] = ["Pan", "Tilt", "Zoom", "Rotate", "Perspective 3D"];
 
 pub(super) struct TrackerPalette {
@@ -80,10 +80,10 @@ fn trackable(grade: &Grade, n: u32, i: usize) -> bool {
 }
 
 impl Workspace {
-    fn window_tracks_running(&self) -> Vec<String> {
+    fn window_tracks_running(&self) -> Vec<JobId> {
         let jobs = self.snap.jobs.iter();
-        let tracks = jobs.filter(|j| j.unfinished() && j.kind == WINDOW_TRACK);
-        tracks.map(|j| j.id.clone()).collect()
+        let tracks = jobs.filter(|j| j.unfinished() && j.kind == JobKind::WindowTrack);
+        tracks.map(|j| j.id).collect()
     }
 
     pub(super) fn tracker_body(

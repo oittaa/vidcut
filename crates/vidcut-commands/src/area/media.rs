@@ -10,6 +10,7 @@ use vidcut_project::time::{RangeEnd, RangeSpec, Rational, TimeContext, TimeSpec}
 
 use crate::OneOrMany;
 use crate::area::{Area, AutoProxyScope, push_clip_ref, push_clip_refs};
+use crate::types::JobKind;
 use crate::types::{
     AnalyzeBlack, AnalyzeScenes, AnalyzeSilence, AnalyzeWords, ClipRef, MediaAdd, MediaMarksSet,
     MediaSet, MediaSubclip, MediaWordsSet, PoolSet, SidecarAction, StoryboardRender, TimelineRef,
@@ -578,18 +579,18 @@ impl Area for MediaCommand {
         }
     }
 
-    fn need_job_meta(&self) -> (&'static str, &'static str) {
+    fn need_job_meta(&self) -> (&'static str, JobKind) {
         match self {
-            Self::AnalyzeWords { .. } => ("Words in the speech", "words"),
-            Self::MediaTranscribe { .. } => ("Transcribe Audio", "transcript"),
-            Self::VoicesSave { .. } => ("Save Voice", "voices"),
-            Self::ProxyGenerate { .. } => ("", "proxy"),
+            Self::AnalyzeWords { .. } => ("Words in the speech", JobKind::Words),
+            Self::MediaTranscribe { .. } => ("Transcribe Audio", JobKind::Transcript),
+            Self::VoicesSave { .. } => ("Save Voice", JobKind::Voices),
+            Self::ProxyGenerate { .. } => ("", JobKind::Proxy),
             Self::AnalyzeSilence { .. }
             | Self::AnalyzeScenes { .. }
             | Self::AnalyzeBlack { .. }
             | Self::AnalyzeLoudness { .. }
-            | Self::AnalyzeDucking { .. } => ("Analyze", "analyze"),
-            _ => ("Analyze", "measure"),
+            | Self::AnalyzeDucking { .. } => ("Analyze", JobKind::Analyze),
+            _ => ("Analyze", JobKind::Measure),
         }
     }
 

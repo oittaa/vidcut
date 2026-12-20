@@ -1,13 +1,18 @@
-use std::sync::mpsc::{Sender, channel};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use vidcut_base::{Error, Result};
-use vidcut_bridge::PreviewAt;
+use vidcut_bridge::{JobId, PreviewAt, ProgressReport, ReplyEvent};
 use vidcut_system::threads::Work;
 
+use super::{ExportControl, JobOutcome, JobWork};
+use crate::env::AvEnv;
 use crate::live::Msg;
 use crate::live::handle::Preview;
+use crate::live::helpers::{cancelled, job_notes, need_part};
 use crate::live::workers::Workers;
 
 pub(crate) fn plugin_scan(f: impl FnOnce() + Send + 'static) {
@@ -24,8 +29,204 @@ pub(crate) fn wipe(
     vidcut_system::threads::spawn("vidcut-wipe", Work::Job, f)
 }
 
-pub(in crate::live) fn listed_job(id: &str, f: impl FnOnce() + Send + 'static) {
+pub(in crate::live) fn listed_job(id: JobId, f: impl FnOnce() + Send + 'static) {
     let _ = vidcut_system::threads::spawn(format!("vidcut-{id}"), Work::Job, f);
+}
+
+pub(super) fn start_work(
+    id: JobId,
+    work: JobWork,
+    cancel: Arc<AtomicBool>,
+    export_ctrl: Option<ExportControl>,
+    progress_tx: Option<Sender<ReplyEvent>>,
+    gate: Receiver<()>,
+    tx: Sender<Msg>,
+) {
+    listed_job(id, move || match work {
+        JobWork::Export {
+            project,
+            project_path,
+            params,
+        } => {
+            let _noting = job_notes(&tx, id);
+            let mut last = Instant::now() - Duration::from_secs(1);
+            let mut report =
+                |i: usize, n: usize, out: &Path, p: vidcut_project::export::notes::Progress| {
+                    if p.frames != p.total && last.elapsed() < Duration::from_millis(100) {
+                        return;
+                    }
+                    last = Instant::now();
+                    let _ = tx.send(Msg::JobProgress {
+                        id,
+                        output: i,
+                        progress: p,
+                    });
+                    if let Some(ptx) = &progress_tx {
+                        let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
+                            job: Some(id),
+                            title: None,
+                            queued: None,
+                            output: Some(i),
+                            outputs: Some(n),
+                            path: Some(out.to_path_buf()),
+                            frames: Some(p.frames),
+                            total: Some(p.total),
+                            pass: Some(p.pass),
+                            passes: Some(p.passes),
+                            measuring: Some(p.measuring),
+                            stage: p.stage,
+                            elapsed: Some(p.elapsed.as_secs_f64()),
+                        }));
+                    }
+                };
+            let _guard = vidcut_media::cancel::Guard::set(cancel.clone());
+            let mut rendered_clips = Vec::new();
+            let started = Instant::now();
+            let result = crate::session::export_media(
+                &project,
+                &project.open_sheet(),
+                &project_path,
+                &params,
+                &mut crate::session::Hooks {
+                    cancel: &cancel,
+                    control: export_ctrl.as_ref().map(ExportControl::render),
+                    latest_project: export_ctrl.as_ref().map(ExportControl::latest_project),
+                    progress: &mut report,
+                },
+                &mut rendered_clips,
+                &mut |plan| {
+                    let _ = tx.send(Msg::JobPlanned { id, plan });
+                    let _ = gate.recv();
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(cancelled());
+                    }
+                    Ok(())
+                },
+            );
+            let pieces = vec![vidcut_log::Piece {
+                part: "export",
+                took: started.elapsed(),
+            }];
+            let _ = tx.send(Msg::JobFinished {
+                id,
+                outcome: Box::new(JobOutcome::Export {
+                    result,
+                    rendered_clips,
+                }),
+                pieces,
+            });
+        }
+        JobWork::MaskRetrack { project, looks } => {
+            let _ = gate.recv();
+            let stopped = cancel.load(Ordering::Relaxed);
+            let _guard = vidcut_media::cancel::Guard::set(cancel);
+            let _noting = job_notes(&tx, id);
+            let _report = listed_progress(tx.clone(), id, progress_tx);
+            let (result, pieces) = if stopped {
+                (Err(cancelled()), Vec::new())
+            } else {
+                let started = Instant::now();
+                let res = (|| -> Result<()> {
+                    let env = AvEnv::new();
+                    for need in &looks {
+                        crate::env::mask_tracked(&project, &env, need)?;
+                    }
+                    Ok(())
+                })();
+                (
+                    res,
+                    vec![vidcut_log::Piece {
+                        part: "analysis",
+                        took: started.elapsed(),
+                    }],
+                )
+            };
+            let _ = tx.send(Msg::JobFinished {
+                id,
+                outcome: Box::new(JobOutcome::MaskRetrack(result)),
+                pieces,
+            });
+        }
+        JobWork::Need(need) => {
+            let _ = gate.recv();
+            let stopped = cancel.load(Ordering::Relaxed);
+            let _guard = vidcut_media::cancel::Guard::set(cancel);
+            let _noting = job_notes(&tx, id);
+            let _report = listed_progress(tx.clone(), id, progress_tx);
+            let (result, pieces) = if stopped {
+                (Err(cancelled()), Vec::new())
+            } else {
+                let part = need_part(&need);
+                let started = Instant::now();
+                let res = crate::env::fetch_need(*need);
+                (
+                    res,
+                    vec![vidcut_log::Piece {
+                        part,
+                        took: started.elapsed(),
+                    }],
+                )
+            };
+            let _ = tx.send(Msg::JobFinished {
+                id,
+                outcome: Box::new(JobOutcome::Need(result)),
+                pieces,
+            });
+        }
+    });
+}
+
+fn listed_progress(
+    tx: Sender<Msg>,
+    id: JobId,
+    progress: Option<Sender<ReplyEvent>>,
+) -> vidcut_media::progress::Guard {
+    let mut last = Instant::now() - Duration::from_secs(1);
+    let mut stage = None;
+    let mut file: Option<PathBuf> = None;
+    let mut output = 0;
+    vidcut_media::progress::Guard::set(Box::new(
+        move |out: &Path, p: vidcut_project::export::notes::Progress| {
+            match &file {
+                Some(f) if f == out => {}
+                Some(_) => {
+                    output += 1;
+                    file = Some(out.to_path_buf());
+                }
+                None => file = Some(out.to_path_buf()),
+            }
+            if p.frames != p.total
+                && p.stage == stage
+                && last.elapsed() < Duration::from_millis(100)
+            {
+                return;
+            }
+            last = Instant::now();
+            stage = p.stage;
+            let _ = tx.send(Msg::JobProgress {
+                id,
+                output,
+                progress: p,
+            });
+            if let Some(ptx) = &progress {
+                let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
+                    job: Some(id),
+                    title: None,
+                    queued: None,
+                    output: Some(output),
+                    outputs: None,
+                    path: Some(out.to_path_buf()),
+                    frames: Some(p.frames),
+                    total: Some(p.total),
+                    pass: None,
+                    passes: None,
+                    measuring: None,
+                    stage: p.stage,
+                    elapsed: Some(p.elapsed.as_secs_f64()),
+                }));
+            }
+        },
+    ))
 }
 
 pub(in crate::live) fn measure_interactive(f: impl FnOnce() + Send + 'static) {

@@ -1,20 +1,19 @@
-use crate::env::AvEnv;
+use crate::env::{AvEnv, Handed};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
-use std::time::{Duration, Instant};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, Response};
 use vidcut_project::Project;
-use vidcut_project::export::ExportParams;
 use vidcut_project::lookup;
 use vidcut_project::model::{ChangedId, ClipId, MediaId, RenderJobId};
 use vidcut_project::time::TimeSpec;
 use vidcut_system::threads::Work;
 
 use super::helpers::*;
+use super::owners::jobs::{JobOutcome, JobWork, StartJob, WaitingJob};
 use super::*;
 
 impl Live {
@@ -76,88 +75,6 @@ impl Live {
         Some(true)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn spawn_export(
-        &mut self,
-        id: String,
-        project: Project,
-        project_path: PathBuf,
-        params: ExportParams,
-        cancel: Arc<AtomicBool>,
-        export_ctrl: owners::jobs::ExportControl,
-        progress_tx: Option<Sender<ReplyEvent>>,
-        gate: Receiver<()>,
-        pieces: Pieces,
-    ) {
-        let tx = self.tx.clone();
-        owners::jobs::spawn::listed_job(&id.clone(), move || {
-            let _noting = job_notes(&tx, &id);
-            let mut last = Instant::now() - Duration::from_secs(1);
-            let mut report =
-                |i: usize, n: usize, out: &Path, p: vidcut_project::export::notes::Progress| {
-                    if p.frames != p.total && last.elapsed() < Duration::from_millis(100) {
-                        return;
-                    }
-                    last = Instant::now();
-                    let _ = tx.send(Msg::JobProgress {
-                        id: id.clone(),
-                        output: i,
-                        progress: p,
-                    });
-                    if let Some(ptx) = &progress_tx {
-                        let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
-                            job: Some(id.clone()),
-                            title: None,
-                            queued: None,
-                            output: Some(i),
-                            outputs: Some(n),
-                            path: Some(out.to_path_buf()),
-                            frames: Some(p.frames),
-                            total: Some(p.total),
-                            pass: Some(p.pass),
-                            passes: Some(p.passes),
-                            measuring: Some(p.measuring),
-                            stage: p.stage,
-                            elapsed: Some(p.elapsed.as_secs_f64()),
-                        }));
-                    }
-                };
-            let _guard = vidcut_media::cancel::Guard::set(cancel.clone());
-            let mut rendered_clips = Vec::new();
-            let result = pieces.record("export", || {
-                crate::session::export_media(
-                    &project,
-                    &project.open_sheet(),
-                    &project_path,
-                    &params,
-                    &mut crate::session::Hooks {
-                        cancel: &cancel,
-                        control: Some(export_ctrl.render()),
-                        latest_project: Some(export_ctrl.latest_project()),
-                        progress: &mut report,
-                    },
-                    &mut rendered_clips,
-                    &mut |plan| {
-                        let _ = tx.send(Msg::JobPlanned {
-                            id: id.clone(),
-                            plan,
-                        });
-                        let _ = gate.recv();
-                        if cancel.load(Ordering::Relaxed) {
-                            return Err(cancelled());
-                        }
-                        Ok(())
-                    },
-                )
-            });
-            let _ = tx.send(Msg::JobDone {
-                id,
-                result,
-                rendered_clips,
-            });
-        });
-    }
-
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn follow_budget(&mut self) {
         vidcut_play::player::set_budget(crate::preferences::player_budget());
@@ -172,109 +89,12 @@ impl Live {
         vidcut_play::player::set_budget(budget);
     }
 
-    pub(super) fn start_encode(
-        &mut self,
-        job: Job,
-        encode: Measure,
-        then: Envelope,
-        title: String,
-        kind: &'static str,
-    ) -> String {
-        if !self.headless && vidcut_commands::HEARS_KINDS.contains(&kind) {
-            self.jobs.begin_hearing();
-            self.follow_budget();
-        }
-        let id = self.jobs.next_id();
-        let cancel = job.cancel_flag();
-        let progress = job.progress_tx();
-        let info = JobInfo::task(
-            id.clone(),
-            kind,
-            job.origin.name(),
-            job.request.clone(),
-            title.clone(),
-        );
-        self.jobs.add_simple(info, cancel.clone());
-        if !self.headless {
-            self.dirty = true;
-        }
-        let gate = self.take_turn(&id, false, &title, progress.as_ref());
-        let tx = self.tx.clone();
-        let project = self.open_tag();
-        let started = id.clone();
-        owners::jobs::spawn::listed_job(&id.clone(), move || {
-            let _ = gate.recv();
-            let stopped = cancel.load(Ordering::Relaxed);
-            let _guard = vidcut_media::cancel::Guard::set(cancel);
-            let _noting = job_notes(&tx, &id);
-            let _report = {
-                let (tx, id) = (tx.clone(), id.clone());
-                let mut last = Instant::now() - Duration::from_secs(1);
-                let mut stage = None;
-                let mut file: Option<PathBuf> = None;
-                let mut output = 0;
-                vidcut_media::progress::Guard::set(Box::new(
-                    move |out: &Path, p: vidcut_project::export::notes::Progress| {
-                        match &file {
-                            Some(f) if f == out => {}
-                            Some(_) => {
-                                output += 1;
-                                file = Some(out.to_path_buf());
-                            }
-                            None => file = Some(out.to_path_buf()),
-                        }
-                        if p.frames != p.total
-                            && p.stage == stage
-                            && last.elapsed() < Duration::from_millis(100)
-                        {
-                            return;
-                        }
-                        last = Instant::now();
-                        stage = p.stage;
-                        let _ = tx.send(Msg::JobProgress {
-                            id: id.clone(),
-                            output,
-                            progress: p,
-                        });
-                        if let Some(ptx) = &progress {
-                            let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
-                                job: Some(id.clone()),
-                                title: None,
-                                queued: None,
-                                output: Some(output),
-                                outputs: None,
-                                path: Some(out.to_path_buf()),
-                                frames: Some(p.frames),
-                                total: Some(p.total),
-                                pass: None,
-                                passes: None,
-                                measuring: None,
-                                stage: p.stage,
-                                elapsed: Some(p.elapsed.as_secs_f64()),
-                            }));
-                        }
-                    },
-                ))
-            };
-            let result = if stopped { Err(cancelled()) } else { encode() };
-            let _ = tx.send(Msg::Measured {
-                job: Box::new(job),
-                envelope: then,
-                result,
-                encode: Some(id),
-                project,
-                playhead: None,
-            });
-        });
-        started
-    }
-
     pub(super) fn start_need(
         &mut self,
         job: Job,
         need: vidcut_edit::editor::Need,
         mut inflight: InFlight,
-    ) -> Option<String> {
+    ) -> Option<JobId> {
         let is_speakers_match = inflight.envelope.request.is_speakers_match();
         if !need.is_job() && !is_speakers_match {
             let cancel = job.cancel_flag();
@@ -328,120 +148,50 @@ impl Live {
             &sheet_id,
             inflight.playhead,
         );
-        if !self.headless && vidcut_commands::HEARS_KINDS.contains(&kind) {
-            self.jobs.begin_hearing();
-            self.follow_budget();
-        }
-        let id = self.jobs.next_id();
         let cancel = job.cancel_flag();
         let progress = job.progress_tx();
-        let info = JobInfo::task(
-            id.clone(),
-            kind,
-            job.origin.name(),
-            job.request.clone(),
-            title.clone(),
+        let origin = job.origin.name();
+        let request = job.request.clone();
+        inflight.job = Some(job);
+        inflight.encode_id = None;
+        inflight.fetched_steps.insert(need.key());
+        let started = self.jobs.start(
+            StartJob {
+                kind,
+                title: Some(title),
+                origin,
+                request,
+                render: None,
+                timeline: None,
+                project_path: None,
+                notes: Vec::new(),
+                cancel,
+                progress_tx: progress,
+                track_hearing: !self.headless,
+                work: JobWork::Need(Box::new(need)),
+                waiting: Some(WaitingJob::Need(Box::new(inflight))),
+            },
+            &self.tx,
         );
-        self.jobs.add_simple(info, cancel.clone());
+        if started.hearing_started {
+            self.follow_budget();
+        }
         if !self.headless {
             self.dirty = true;
         }
-        let gate = self.take_turn(&id, false, &title, progress.as_ref());
-        inflight.job = Some(job);
-        let tx = self.tx.clone();
-        inflight.encode_id = Some(id.clone());
-        inflight.fetched_steps.insert(need.key());
-        let out_id = id.clone();
-        owners::jobs::spawn::listed_job(&id.clone(), move || {
-            let _ = gate.recv();
-            let stopped = cancel.load(Ordering::Relaxed);
-            let _guard = vidcut_media::cancel::Guard::set(cancel);
-            let _noting = job_notes(&tx, &id);
-            let _report = {
-                let (tx, id) = (tx.clone(), id.clone());
-                let mut last = Instant::now() - Duration::from_secs(1);
-                let mut stage = None;
-                let mut file: Option<PathBuf> = None;
-                let mut output = 0;
-                vidcut_media::progress::Guard::set(Box::new(
-                    move |out: &Path, p: vidcut_project::export::notes::Progress| {
-                        match &file {
-                            Some(f) if f == out => {}
-                            Some(_) => {
-                                output += 1;
-                                file = Some(out.to_path_buf());
-                            }
-                            None => file = Some(out.to_path_buf()),
-                        }
-                        if p.frames != p.total
-                            && p.stage == stage
-                            && last.elapsed() < Duration::from_millis(100)
-                        {
-                            return;
-                        }
-                        last = Instant::now();
-                        stage = p.stage;
-                        let _ = tx.send(Msg::JobProgress {
-                            id: id.clone(),
-                            output,
-                            progress: p,
-                        });
-                        if let Some(ptx) = &progress {
-                            let _ = ptx.send(ReplyEvent::Progress(ProgressReport {
-                                job: Some(id.clone()),
-                                title: None,
-                                queued: None,
-                                output: Some(output),
-                                outputs: None,
-                                path: Some(out.to_path_buf()),
-                                frames: Some(p.frames),
-                                total: Some(p.total),
-                                pass: None,
-                                passes: None,
-                                measuring: None,
-                                stage: p.stage,
-                                elapsed: Some(p.elapsed.as_secs_f64()),
-                            }));
-                        }
-                    },
-                ))
-            };
-            let result = if stopped {
-                Err(cancelled())
-            } else {
-                let part = need_part(&need);
-                inflight
-                    .pieces
-                    .record(part, || crate::env::fetch_need(need))
-            };
-            let _ = tx.send(Msg::NeedDone {
-                inflight: Box::new(inflight),
-                result,
-            });
-        });
-        Some(out_id)
+        Some(started.id)
     }
 
-    pub(super) fn take_turn(
-        &mut self,
-        id: &str,
-        export: bool,
-        title: &str,
-        progress: Option<&Sender<ReplyEvent>>,
-    ) -> Receiver<()> {
-        self.jobs.take_turn(id, export, title, progress)
-    }
-
-    pub(super) fn start_turn(&mut self, id: &str) {
+    pub(super) fn start_turn(&mut self, id: JobId) {
         self.jobs.start_turn(id);
     }
 
-    pub(super) fn job_planned(&mut self, id: String, plan: JobPlan) {
-        if self.jobs.mark_planned(&id, plan) {
+    pub(super) fn job_planned(&mut self, id: JobId, plan: JobPlan) {
+        if self.jobs.mark_planned(id, plan) {
             self.dirty = true;
         }
-        if let Some(job) = self.jobs.take_background_reply(&id) {
-            let r = self.job_report(&id).map(|r| Response {
+        if let Some(job) = self.jobs.take_background_reply(id) {
+            let r = self.job_report(id).map(|r| Response {
                 result: vidcut_commands::Answer::Export(vidcut_commands::ExportAnswer::Start(
                     Box::new(vidcut_commands::ExportStartAnswer::Job(Box::new(r))),
                 )),
@@ -451,35 +201,234 @@ impl Live {
         }
     }
 
-    pub(super) fn job_done(
+    pub(super) fn job_finished(
         &mut self,
-        id: String,
-        result: Result<Response>,
-        rendered_clips: Vec<ClipId>,
+        id: JobId,
+        outcome: JobOutcome,
+        pieces: Vec<vidcut_log::Piece>,
     ) {
-        self.job_ended(&id, &result, rendered_clips);
-        if let Some(job) = self.jobs.take_reply(&id) {
-            if self.headless {
-                self.finish(job, result);
-            } else {
-                self.answered(job, result);
+        match outcome {
+            JobOutcome::Export {
+                result,
+                rendered_clips,
+            } => self.job_done(id, result, rendered_clips, pieces),
+            JobOutcome::MaskRetrack(result) => {
+                let Some(WaitingJob::MaskRetrack {
+                    job,
+                    envelope,
+                    project,
+                }) = self.jobs.take_waiting(id)
+                else {
+                    self.job_ended(
+                        id,
+                        &Err(Error::internal("mask tracking lost its job")),
+                        Vec::new(),
+                    );
+                    return;
+                };
+                for p in pieces {
+                    job.pieces.push(p.part, p.took);
+                }
+                let open = self.open_tag();
+                let measured =
+                    result.and_then(|()| still_open(project, open).map(|()| Handed::new()));
+                let result: Result<Response> = match measured {
+                    Err(e) => Err(e),
+                    Ok(handed) => {
+                        let rev = self.project.rev();
+                        let job = Job { rev, ..*job };
+                        let at = (!self.headless).then(|| self.playback.position(TIMELINE));
+                        let inflight = InFlight {
+                            origin: job.origin,
+                            pieces: job.pieces.clone(),
+                            job: Some(job),
+                            envelope: *envelope,
+                            now_ms: vidcut_system::time::now_ms(),
+                            project: self.open_tag(),
+                            playhead: at,
+                            known: vidcut_edit::editor::KnownValues::default(),
+                            fetched_steps: std::collections::HashSet::new(),
+                            encode_id: Some(id),
+                            handed: Some(handed),
+                            heard_only: !self.headless,
+                        };
+                        match self.calc_outcome(inflight) {
+                            CalcStep::Done(job, res) => {
+                                let after = self.jobs.take_after_tracks(Some(id));
+                                let tracked = match &*res {
+                                    Ok(r) => Ok(crate::session::masks_note(&r.result)),
+                                    Err(e) => Err(e.clone()),
+                                };
+                                self.job_ended(id, &res, Vec::new());
+                                if let Some(job) = job {
+                                    self.finish(*job, *res);
+                                }
+                                if let Some((_, then, mut job)) = after {
+                                    match tracked {
+                                        Ok(note) => {
+                                            job.notes.extend(note);
+                                            areas::export::start_after(self, then, job);
+                                        }
+                                        Err(e) => self.finish(job, Err(e)),
+                                    }
+                                }
+                            }
+                            CalcStep::Need(need, mut next) => {
+                                let after = self.jobs.take_after_tracks(Some(id));
+                                self.job_ended(id, &Ok(Response::default()), Vec::new());
+                                if let Some(job) = next.job.take() {
+                                    let next_id = self.start_need(job, *need, *next);
+                                    if let Some(entry) = after
+                                        && let Some(next_id) = next_id
+                                    {
+                                        self.jobs.push_after_tracks(next_id, entry.1, entry.2);
+                                    }
+                                } else if let Some((_, _, job)) = after {
+                                    self.finish(
+                                        job,
+                                        Err(Error::internal("mask tracking lost its job")),
+                                    );
+                                }
+                            }
+                        }
+                        return;
+                    }
+                };
+                let after = self.jobs.take_after_tracks(Some(id));
+                let tracked = match &result {
+                    Ok(r) => Ok(crate::session::masks_note(&r.result)),
+                    Err(e) => Err(e.clone()),
+                };
+                self.job_ended(id, &result, Vec::new());
+                self.finish(*job, result);
+                self.refresh_transcribed(true);
+                if let Some((_, then, mut job)) = after {
+                    match tracked {
+                        Ok(note) => {
+                            job.notes.extend(note);
+                            areas::export::start_after(self, then, job);
+                        }
+                        Err(e) => self.finish(job, Err(e)),
+                    }
+                }
+            }
+            JobOutcome::Need(result) => {
+                let Some(WaitingJob::Need(mut inflight)) = self.jobs.take_waiting(id) else {
+                    self.job_ended(
+                        id,
+                        &Err(Error::internal("background command lost its job")),
+                        Vec::new(),
+                    );
+                    return;
+                };
+                for p in pieces {
+                    inflight.pieces.push(p.part, p.took);
+                }
+                let open = self.open_tag();
+                let value =
+                    result.and_then(|v| still_open(inflight.project.clone(), open).map(|()| v));
+                match value {
+                    Err(e) => {
+                        let after = self.jobs.take_after_tracks(Some(id));
+                        let err_clone = e.clone();
+                        let res = Err(e);
+                        self.job_ended(id, &res, Vec::new());
+                        if let Some(job) = inflight.job {
+                            let rev = self.project.rev();
+                            self.finish(Job { rev, ..job }, res);
+                        }
+                        if !self.headless {
+                            self.refresh_transcribed(true);
+                        }
+                        if let Some((_, _, job)) = after {
+                            self.finish(job, Err(err_clone));
+                        }
+                    }
+                    Ok(v) => {
+                        v.insert_into(&mut inflight.known);
+                        match self.calc_outcome(*inflight) {
+                            CalcStep::Done(job, res) => {
+                                let after = self.jobs.take_after_tracks(Some(id));
+                                let tracked = match &*res {
+                                    Ok(r) => Ok(crate::session::masks_note(&r.result)),
+                                    Err(e) => Err(e.clone()),
+                                };
+                                self.job_ended(id, &res, Vec::new());
+                                if let Some(job) = job {
+                                    let rev = self.project.rev();
+                                    self.finish(Job { rev, ..*job }, *res);
+                                }
+                                if !self.headless {
+                                    self.refresh_transcribed(true);
+                                }
+                                if let Some((_, then, mut job)) = after {
+                                    match tracked {
+                                        Ok(note) => {
+                                            job.notes.extend(note);
+                                            areas::export::start_after(self, then, job);
+                                        }
+                                        Err(e) => self.finish(job, Err(e)),
+                                    }
+                                }
+                            }
+                            CalcStep::Need(need, mut next) => {
+                                let after = self.jobs.take_after_tracks(Some(id));
+                                self.job_ended(id, &Ok(Response::default()), Vec::new());
+                                let job = next.job.take();
+                                if let Some(job) = job {
+                                    let next_id = self.start_need(job, *need, *next);
+                                    if let Some(entry) = after
+                                        && let Some(next_id) = next_id
+                                    {
+                                        self.jobs.push_after_tracks(next_id, entry.1, entry.2);
+                                    }
+                                } else if let Some((_, _, job)) = after {
+                                    self.finish(
+                                        job,
+                                        Err(Error::internal("mask tracking lost its job")),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    pub(super) fn pause_job(&mut self, id: &str) -> Result<JobReport> {
+    pub(super) fn job_done(
+        &mut self,
+        id: JobId,
+        result: Result<Response>,
+        rendered_clips: Vec<ClipId>,
+        pieces: Vec<vidcut_log::Piece>,
+    ) {
+        self.job_ended(id, &result, rendered_clips);
+        if let Some(WaitingJob::Export { job, .. }) = self.jobs.take_waiting(id) {
+            for p in pieces {
+                job.pieces.push(p.part, p.took);
+            }
+            if self.headless {
+                self.finish(*job, result);
+            } else {
+                self.answered(*job, result);
+            }
+        }
+    }
+
+    pub(super) fn pause_job(&mut self, id: JobId) -> Result<JobReport> {
         let out = self.jobs.pause(id)?;
         self.dirty = true;
         Ok(out)
     }
 
-    pub(super) fn resume_job(&mut self, id: &str) -> Result<JobReport> {
+    pub(super) fn resume_job(&mut self, id: JobId) -> Result<JobReport> {
         let out = self.jobs.resume(id)?;
         self.dirty = true;
         Ok(out)
     }
 
-    pub(super) fn rewind_job(&mut self, id: &str, to: &TimeSpec) -> Result<JobReport> {
+    pub(super) fn rewind_job(&mut self, id: JobId, to: &TimeSpec) -> Result<JobReport> {
         let (Some(p), Some(path)) = (self.project.project(), self.project.open_path_ref()) else {
             return Err(no_project());
         };
@@ -507,13 +456,13 @@ impl Live {
 
     pub(super) fn job_ended(
         &mut self,
-        id: &str,
+        id: JobId,
         result: &Result<Response>,
         rendered_clips: Vec<ClipId>,
     ) {
-        let ended = self.jobs.end_job(id, result, &vidcut_commands::HEARS_KINDS);
+        let ended = self.jobs.end_job(id, result);
         if let Some(next) = ended.next_turn {
-            self.start_turn(&next);
+            self.start_turn(next);
         }
         if !self.headless {
             self.dirty = true;
@@ -525,7 +474,7 @@ impl Live {
             return;
         };
         vidcut_log::info!(
-            job = summary.kind,
+            job = summary.kind.as_str(),
             error = result.as_ref().err().map(|e| e.message.as_str()),
             nanos = summary.took.as_nanos(),
             "{}",
@@ -534,7 +483,7 @@ impl Live {
         if self.headless {
             return;
         }
-        if summary.kind == "proxy" {
+        if summary.kind == JobKind::Proxy {
             self.media_facts.look_again();
         }
         let output = summary.output;
@@ -599,7 +548,7 @@ impl Live {
         }
     }
 
-    pub(super) fn job_report(&self, id: &str) -> Result<JobReport> {
+    pub(super) fn job_report(&self, id: JobId) -> Result<JobReport> {
         self.jobs.report(id)
     }
 

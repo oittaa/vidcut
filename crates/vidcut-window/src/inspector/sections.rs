@@ -13,8 +13,8 @@ use egui_phosphor::regular::{ARROW_COUNTER_CLOCKWISE, ARROW_DOWN, ARROW_UP, TRAS
 use std::time::Instant;
 use vidcut_commands::{
     ClipRef, ClipSet, EditCommand, EffectChange, ExportCommand, GeneratorSettings, GuiPanel,
-    HolderRef, KeyframesPick, MediaCommand, MediaSet, OneOrMany, PictureCommand, PluginsAdd,
-    Request, SidecarAction, WindowCommand,
+    HolderRef, JobId, JobKind, KeyframesPick, MediaCommand, MediaSet, OneOrMany, PictureCommand,
+    PluginsAdd, Request, SidecarAction, WindowCommand,
 };
 use vidcut_project::fader::{GAIN, PAN};
 use vidcut_project::generators::{Axis, CENTER};
@@ -219,10 +219,10 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn tracks_running(&self) -> Vec<String> {
+    pub(crate) fn tracks_running(&self) -> Vec<JobId> {
         let jobs = self.snap.jobs.iter();
-        let tracks = jobs.filter(|j| j.unfinished() && j.kind == "track");
-        tracks.map(|j| j.id.clone()).collect()
+        let tracks = jobs.filter(|j| j.unfinished() && j.kind == JobKind::Track);
+        tracks.map(|j| j.id).collect()
     }
 
     pub(crate) fn stop_tracks(&mut self) {
@@ -1408,7 +1408,7 @@ impl Workspace {
                     self.camera_raw_section(ui, p, sheet_id, &ids);
                     self.stabilization_section(ui, p, sheet_id, &ids);
                     let running =
-                        (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == "lens");
+                        (self.snap.jobs.iter()).any(|j| j.unfinished() && j.kind == JobKind::Lens);
                     let at = self.snap.timeline.position;
                     lens_correction(
                         ui,

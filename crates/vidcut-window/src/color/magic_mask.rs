@@ -8,7 +8,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use vidcut_commands::{
     ColorCommand, ExportCommand, GradeMaskChange, GradeMaskClear, GradeMaskClick, GradeMaskPaint,
-    GradeMaskTarget, GradePalette, Page, Request, WindowCommand,
+    GradeMaskTarget, GradePalette, JobId, JobKind, Page, Request, WindowCommand,
 };
 use vidcut_project::model::{
     Clip, ClipId, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape,
@@ -46,7 +46,6 @@ const PARTS_SHOWN: i64 = 3;
 const PARTS_HIDDEN: i64 = 6;
 const STRIP: f32 = 2.0;
 const LANDING: Duration = Duration::from_secs(2);
-const MASK_TRACK: &str = "mask_track";
 
 type Asks = Vec<Request>;
 type Spans = [([i64; 2], Color32)];
@@ -790,10 +789,10 @@ impl Workspace {
         );
     }
 
-    fn mask_tracks_running(&self) -> Vec<String> {
+    fn mask_tracks_running(&self) -> Vec<JobId> {
         let jobs = self.snap.jobs.iter();
-        let tracks = jobs.filter(|j| j.unfinished() && j.kind == MASK_TRACK);
-        tracks.map(|j| j.id.clone()).collect()
+        let tracks = jobs.filter(|j| j.unfinished() && j.kind == JobKind::MaskTrack);
+        tracks.map(|j| j.id).collect()
     }
 
     pub(super) fn magic_mask_body(

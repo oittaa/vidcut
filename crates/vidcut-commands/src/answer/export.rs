@@ -14,6 +14,7 @@ use vidcut_project::model::{RenderJob, RenderJobId, RenderStatus, TimelineId};
 use vidcut_project::shared::SharedVec;
 
 use super::json_err;
+use crate::types::{JobId, JobKind};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExportAnswer {
@@ -128,8 +129,8 @@ impl JobDetails {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobReport {
-    pub id: String,
-    pub kind: String,
+    pub id: JobId,
+    pub kind: JobKind,
     pub title: String,
     pub origin: String,
     pub params: Value,
@@ -166,7 +167,7 @@ pub struct JobReport {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProgressReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub job: Option<String>,
+    pub job: Option<JobId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -450,7 +451,7 @@ pub enum ExportStartAnswer {
     Timeline(ExportTimelineResult),
     Job(Box<JobReport>),
     Queued {
-        job: String,
+        job: JobId,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         notes: Vec<ExportNote>,
     },
@@ -479,7 +480,7 @@ pub struct RenderListAnswer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartedRender {
     pub job: RenderJobId,
-    pub id: String,
+    pub id: JobId,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
