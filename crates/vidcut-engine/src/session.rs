@@ -150,6 +150,7 @@ pub(crate) fn run_with(
     envelope: Envelope,
     hooks: &mut Hooks<'_>,
 ) -> Result<Response> {
+    crate::cache_store::ready();
     let mut envelope = envelope.normalized();
     envelope.request.check_and_normalize()?;
     let rev = std::cell::Cell::new(0);
@@ -417,29 +418,54 @@ pub(crate) fn run_with(
         }
         Request::Sound(SoundCommand::DynamicsPresetsSave {
             name,
-            track: None,
+            track,
             dynamics,
             overwrite,
         }) => {
-            let Some(set) = dynamics.as_deref() else {
-                return Err(Error::usage(
-                    "dynamics.presets.save needs `track` or `dynamics`",
-                ));
-            };
             let dir = vidcut_storage::settings::dynamics::presets_dir();
-            let users = vidcut_storage::settings::dynamics::list_user_presets(&dir);
-            let d = vidcut_settings::dynamics::patched_named(set, &users)?;
-            let (preset, path) = vidcut_storage::settings::dynamics::save_user_preset(
-                &dir,
-                name,
-                &d,
-                *overwrite,
-                envelope.dry_run,
-            )?;
+            let (preset, path) = match (track.as_ref(), dynamics.as_deref()) {
+                (Some(target), None) => {
+                    let (_, editor) = read()?;
+                    let d = vidcut_edit::editor::track_dynamics(
+                        editor.project(),
+                        &editor.project().open_sheet(),
+                        target,
+                    )?;
+                    vidcut_storage::settings::dynamics::save_user_preset(
+                        &dir,
+                        name,
+                        &d,
+                        *overwrite,
+                        envelope.dry_run,
+                    )?
+                }
+                (None, Some(set)) => {
+                    let users = vidcut_storage::settings::dynamics::list_user_presets(&dir);
+                    let d = vidcut_settings::dynamics::patched_named(set, &users)?;
+                    vidcut_storage::settings::dynamics::save_user_preset(
+                        &dir,
+                        name,
+                        &d,
+                        *overwrite,
+                        envelope.dry_run,
+                    )?
+                }
+                (Some(_), Some(_)) => {
+                    return Err(Error::usage(
+                        "dynamics.presets.save takes `track` or `dynamics`, not both",
+                    ));
+                }
+                (None, None) => {
+                    return Err(Error::usage(
+                        "dynamics.presets.save needs `track` or `dynamics`",
+                    ));
+                }
+            };
             Response {
                 result: Answer::Sound(SoundAnswer::DynamicsPresetsSave(
                     DynamicsPresetSavedAnswer { preset, path },
                 )),
+                dry_run: envelope.dry_run,
                 ..Response::default()
             }
         }
@@ -519,11 +545,7 @@ pub(crate) fn run_with(
                 None => project.map(|_| open()).transpose()?,
             };
             project_answer(vidcut_commands::ProjectAnswer::RegistersList(
-                crate::registers::list(
-                    store.as_ref(),
-                    *scope,
-                    &vidcut_storage::settings::config_dir(),
-                )?,
+                crate::registers::list(store.as_ref(), *scope, None)?,
             ))
         }
         Request::Project(ProjectCommand::RegistersSave(vidcut_commands::RegistersSave {
@@ -549,7 +571,7 @@ pub(crate) fn run_with(
                 Some(&store),
                 editor.project(),
                 &editor.project().open_sheet(),
-                &vidcut_storage::settings::config_dir(),
+                None,
                 *slot,
                 *scope,
                 clip_id,
@@ -575,7 +597,7 @@ pub(crate) fn run_with(
             let env = AvEnv::for_project(store.path());
             let (next, meta) = crate::registers::paste_envelope(
                 Some(&store),
-                &vidcut_storage::settings::config_dir(),
+                None,
                 (envelope.if_rev, envelope.dry_run, envelope.client),
                 *slot,
                 *scope,
@@ -598,13 +620,8 @@ pub(crate) fn run_with(
                 RegisterScope::Project => Some(open()?),
                 RegisterScope::Global => None,
             };
-            let (reply, _) = crate::registers::clear(
-                store.as_ref(),
-                &vidcut_storage::settings::config_dir(),
-                *slot,
-                *scope,
-                envelope.dry_run,
-            )?;
+            let (reply, _) =
+                crate::registers::clear(store.as_ref(), None, *slot, *scope, envelope.dry_run)?;
             let mut r = project_answer(vidcut_commands::ProjectAnswer::RegistersClear(reply));
             r.dry_run = envelope.dry_run;
             r

@@ -12,7 +12,13 @@ struct DbPluginStore;
 
 impl CatalogStore for DbPluginStore {
     fn load(&self) -> PluginCatalog {
-        CacheDb::load_plugins().unwrap_or_default()
+        match CacheDb::load_plugins() {
+            Ok(cat) => cat,
+            Err(e) => {
+                vidcut_log::warn!("loading plugin catalog: {e}");
+                PluginCatalog::default()
+            }
+        }
     }
 
     fn save(&self, catalog: &PluginCatalog) {

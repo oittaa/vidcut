@@ -95,7 +95,7 @@ impl KeySetsUi {
     }
 
     fn pick(&mut self, in_force: &Bindings, name: &str) {
-        let picked = vidcut_bridge::ask().key_set(name).and_then(|set| {
+        let picked = crate::bridge::ask().key_set(name).and_then(|set| {
             let named = (!same(&set.name, OWN)).then(|| set.name.clone());
             Bindings::in_set(named, &set.keys, &set.keys)
         });

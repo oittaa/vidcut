@@ -99,22 +99,25 @@ pub fn write(
             cancel,
         ) {
             Ok((frames, made)) => {
-                part.keep(&dest)
-                    .map_err(|e| Error::Invalid(format!("replacing {}: {e}", dest.display())))?;
-                let record = made_record(made);
-                if let Some(store) = META_STORE.get()
-                    && let Err(e) = store.put_video(&file_name, keys, &record)
-                {
+                let Some(store) = META_STORE.get() else {
                     let _ = std::fs::remove_file(&dest);
+                    return Err(Error::Invalid(
+                        "render cache metadata store is not configured".into(),
+                    ));
+                };
+                let record = made_record(made);
+                if let Err(e) = store.put_video(&file_name, keys, &record) {
                     return Err(Error::Invalid(format!(
                         "writing the metadata of {}: {e}",
                         dest.display()
                     )));
                 }
+                if let Err(e) = part.keep(&dest) {
+                    store.remove_video(&file_name);
+                    return Err(Error::Invalid(format!("replacing {}: {e}", dest.display())));
+                }
                 if !vidcut_system::disk_cache::added(&dest) {
-                    if let Some(store) = META_STORE.get() {
-                        store.remove_video(&file_name);
-                    }
+                    store.remove_video(&file_name);
                     return Err(Error::Invalid(
                         "the disk cache has no room for the render cache".into(),
                     ));
@@ -153,7 +156,7 @@ pub(crate) fn kept(input: &Input) -> Option<Arc<[Arc<Cached>]>> {
     let Input::File { path, .. } = input else {
         return None;
     };
-    if path.extension().is_none_or(|e| e != FILE) {
+    if !vidcut_plan::render_cache::is_cache_video(path) {
         return None;
     }
     let name = path.file_name()?.to_str()?;

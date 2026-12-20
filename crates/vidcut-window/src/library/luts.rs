@@ -51,10 +51,9 @@ impl Workspace {
     }
 
     pub(crate) fn open_lut_folder(&mut self) {
-        let folder = vidcut_bridge::ask().lut_folder();
-        match std::fs::create_dir_all(&folder) {
-            Ok(()) => crate::file_manager::show(&folder),
-            Err(e) => self.say(format!("{}: {e}", folder.display())),
+        match crate::bridge::ask().ensure_lut_folder() {
+            Ok(folder) => crate::file_manager::show(&folder),
+            Err(e) => self.say(e.message),
         }
     }
 }

@@ -1063,25 +1063,69 @@ config_state_calls=$(
   grep -E '^crates/.*\.rs$' "$tmp_check/rs_files" \
     | grep -v -E '^crates/vidcut-storage/|^crates/vidcut-system/src/dirs\.rs$|^crates/vidcut/src/main\.rs$' \
     | LC_ALL=C xargs awk '
-      FNR == 1 { in_dirs_use = 0 }
+      FNR == 1 { in_sys_use = 0; dirs_brace = 0; n_alias = 0; delete aliases }
       function clean(s) {
-        gsub(/\047([^\\\047]|\\.)*\047/, "", s)
+        gsub(/\047([^\\\047]|\\([nrt0\047"\\]|x[0-9A-Fa-f][0-9A-Fa-f]|u\{[0-9A-Fa-f_]+\}))\047/, "", s)
         gsub(/"([^"\\]|\\.)*"/, "", s)
         return s
       }
+      function check_line(s, raw, fn, ln,   i, k, rest, o, c, tmp) {
+        if (s ~ /(^|[^A-Za-z0-9_])dirs::(config|state|\*)([^A-Za-z0-9_]|$)/) {
+          printf "%s:%d:%s\n", fn, ln, raw
+          return 1
+        }
+        for (i = 1; i <= n_alias; i++) {
+          if (s ~ ("(^|[^A-Za-z0-9_])" aliases[i] "::(config|state|\\*)([^A-Za-z0-9_]|$)")) {
+            printf "%s:%d:%s\n", fn, ln, raw
+            return 1
+          }
+        }
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+/ && s ~ /(^|[^A-Za-z0-9_])(vidcut_system|dirs)([^A-Za-z0-9_]|$)/) {
+          in_sys_use = 1
+        }
+        if (in_sys_use) {
+          if (s ~ /(^|[^A-Za-z0-9_])dirs[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*/) {
+            tmp = s
+            while (match(tmp, /(^|[^A-Za-z0-9_])dirs[ \t]+as[ \t]+[A-Za-z_][A-Za-z0-9_]*/)) {
+              rest = substr(tmp, RSTART, RLENGTH)
+              sub(/^.*as[ \t]+/, "", rest)
+              aliases[++n_alias] = rest
+              tmp = substr(tmp, RSTART + RLENGTH)
+            }
+          }
+          if (s ~ /(^|[^A-Za-z0-9_])dirs::\{/) {
+            tmp = s
+            sub(/^.*dirs::/, "", tmp)
+            if (tmp ~ /(^|[^A-Za-z0-9_])(config|state|\*)([^A-Za-z0-9_]|$)/) {
+              printf "%s:%d:%s\n", fn, ln, raw
+              if (s ~ /;/) { in_sys_use = 0; dirs_brace = 0 }
+              return 1
+            }
+            o = gsub(/\{/, "{", tmp)
+            c = gsub(/\}/, "}", tmp)
+            dirs_brace = o - c
+            if (dirs_brace < 0) dirs_brace = 0
+          } else if (dirs_brace > 0) {
+            if (s ~ /(^|[^A-Za-z0-9_])(config|state|\*)([^A-Za-z0-9_]|$)/) {
+              printf "%s:%d:%s\n", fn, ln, raw
+              if (s ~ /;/) { in_sys_use = 0; dirs_brace = 0 }
+              return 1
+            }
+            tmp = s
+            o = gsub(/\{/, "{", tmp)
+            c = gsub(/\}/, "}", tmp)
+            dirs_brace += o - c
+            if (dirs_brace < 0) dirs_brace = 0
+          }
+          if (s ~ /;/) {
+            in_sys_use = 0
+            dirs_brace = 0
+          }
+        }
+        return 0
+      }
       {
-        s = clean($0)
-        if (s ~ /(^|[^A-Za-z0-9_])dirs::(config|state)([^A-Za-z0-9_]|$)/) {
-          printf "%s:%d:%s\n", FILENAME, FNR, $0
-          next
-        }
-        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+.*dirs::/) {
-          in_dirs_use = 1
-        }
-        if (in_dirs_use && s ~ /(^|[^A-Za-z0-9_])(config|state)([^A-Za-z0-9_]|$)/) {
-          printf "%s:%d:%s\n", FILENAME, FNR, $0
-        }
-        if (in_dirs_use && s ~ /;/) in_dirs_use = 0
+        check_line(clean($0), $0, FILENAME, FNR)
       }'
 )
 if [[ -n "$config_state_calls" ]]; then
@@ -1097,7 +1141,7 @@ settings_io=$(
     | LC_ALL=C xargs awk '
       FNR == 1 { pending = 0; in_test = 0; depth = 0; started = 0; in_std_use = 0; line = "" }
       function clean(s) {
-        gsub(/\047([^\\\047]|\\.)*\047/, "", s)
+        gsub(/\047([^\\\047]|\\([nrt0\047"\\]|x[0-9A-Fa-f][0-9A-Fa-f]|u\{[0-9A-Fa-f_]+\}))\047/, "", s)
         gsub(/"([^"\\]|\\.)*"/, "", s)
         return s
       }
@@ -1111,6 +1155,10 @@ settings_io=$(
         line = (line != "") ? line : $0
         if (line ~ /^[ \t]*#\[/) { line = ""; next }
         s = clean(line); line = ""
+        if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?(use|mod)[ \t]+.*;[ \t]*$/) {
+          pending = 0
+          next
+        }
         o = gsub(/\{/, "{", s)
         c = gsub(/\}/, "}", s)
         if (o > 0) {
@@ -1135,7 +1183,8 @@ settings_io=$(
         if (s ~ /^[ \t]*(pub(\([^)]*\))?[ \t]+)?use[ \t]+std::/) in_std_use = 1
         if (s ~ /(^|[^A-Za-z0-9_])(std::fs|std::thread|SystemTime|Instant::now|vidcut_system)([^A-Za-z0-9_]|$)/ ||
             (in_std_use && s ~ /(^|[^A-Za-z0-9_])(fs|thread)([^A-Za-z0-9_]|$)/) ||
-            s ~ /\.(is_file|is_dir|exists|metadata|read_dir|canonicalize)\(/) {
+            s ~ /\.(is_file|is_dir|exists|try_exists|metadata|symlink_metadata|is_symlink|read_dir|read_link|canonicalize)\(/ ||
+            s ~ /(^|[^A-Za-z0-9_])Path::(exists|try_exists|is_file|is_dir|metadata|symlink_metadata|is_symlink|read_dir|read_link|canonicalize)\(/) {
           printf "%s:%d:%s\n", FILENAME, FNR, $0
         }
         if (in_std_use && s ~ /;/) in_std_use = 0

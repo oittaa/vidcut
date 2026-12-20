@@ -216,7 +216,7 @@ struct Live {
     heard: Option<Arc<timeline::Heard>>,
     source_cache: Option<SourceCache>,
     registers: Arc<RegistersSnapshot>,
-    registers_dir: Arc<Path>,
+    registers_dir: Option<Arc<Path>>,
     render: render_cache::Background,
     drops: drops::Drops,
 }
@@ -1258,7 +1258,8 @@ impl Live {
 
     pub(super) fn refresh_registers(&mut self) {
         let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
-        let (project, global) = crate::registers::load_summaries(store, &self.registers_dir);
+        let (project, global) =
+            crate::registers::load_summaries(store, self.registers_dir.as_deref());
         let next = RegistersSnapshot { project, global };
         if *self.registers != next {
             self.registers = Arc::new(next);

@@ -684,7 +684,7 @@ Other items:
 - [x] Reset vidcut removes and keeps the same items as before this plan. The log files are the only difference.
 - [x] The file of each vidcut process stays a small dedicated file. `vidcut instances` continues to print JSON.
 - [x] Preferences, presets, shortcut sets, dynamics presets, themes, looks and layouts stay files that users can edit or give to other users. Storage reads and writes them.
-- [x] Storage sees when a user edits one of these files, and tells the engine.
+- [x] Storage sees when a user edits preferences or a theme, and tells the engine.
 - [x] The window does not save files. It gets its saved values when it starts, and sends changes through the bridge.
 - [x] Storage knows only the data model, the settings and the commands. Storage saves data for the window, the engine and the export. The types of that data move into the data model, the settings or the commands, not into storage. For example, the options of the mixer move to the settings.
 - [x] The app gives the log its folder when vidcut starts.

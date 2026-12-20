@@ -20,8 +20,10 @@ pub fn read_text(path: &Path) -> Result<Option<String>> {
 }
 
 pub fn write_text(path: &Path, text: &str) -> Result<()> {
-    let dir = path.parent().expect("has a parent");
-    std::fs::create_dir_all(dir).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
+    }
     vidcut_system::temp::write(path, text.as_bytes())
         .map_err(|e| Error::internal(format!("{}: {e}", path.display())))
 }

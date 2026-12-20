@@ -54,6 +54,8 @@ pub use resolve::{
     source_context, timeline_context,
 };
 #[doc(hidden)]
+pub use sound::track_dynamics;
+#[doc(hidden)]
 pub use speech::sound_plan;
 pub use state::Editor;
 #[doc(hidden)]

@@ -5,11 +5,11 @@ use vidcut_base::error::{Error, Result};
 use vidcut_commands::{
     AutomationClear, AutomationListedPoint, AutomationPaste, AutomationPointAnswer,
     AutomationRemove, AutomationSet, AutomationTrackRow, AutomationTrim, BusAddAnswer, BusSet,
-    CopiedAutomationAnswer, DynamicsPresetSavedAnswer, FrameSpanAnswer, ListedBus, ListedVca,
-    RecordedAutomation, Request, SendAdd, SendSet, SoundAnswer, SoundCommand, SpeakerInfo,
-    SpeakerSetAnswer, SpeakerVoice, SpeakersAssign, SpeakersAssignAnswer, SpeakersJoinAnswer,
-    SpeakersLinkAnswer, SpeakersListAnswer, SpeakersMatch, SpeakersMatchAnswer,
-    SpeakersResetAnswer, StripRef, TrackNames, TrackOrBusRef, TrackOrVcaRef, VcaSet,
+    CopiedAutomationAnswer, FrameSpanAnswer, ListedBus, ListedVca, RecordedAutomation, Request,
+    SendAdd, SendSet, SoundAnswer, SoundCommand, SpeakerInfo, SpeakerSetAnswer, SpeakerVoice,
+    SpeakersAssign, SpeakersAssignAnswer, SpeakersJoinAnswer, SpeakersLinkAnswer,
+    SpeakersListAnswer, SpeakersMatch, SpeakersMatchAnswer, SpeakersResetAnswer, StripRef,
+    TrackNames, TrackOrBusRef, TrackOrVcaRef, VcaSet,
 };
 use vidcut_project::automation::{CopiedLine, Param};
 use vidcut_project::lookup;
@@ -18,7 +18,6 @@ use vidcut_project::model::{
     BusId, BusOrTrack, Copied, MediaId, Project, SheetId, Strip, TrackId, TrackKind, TrackOrVca,
     TrackView, VcaId,
 };
-use vidcut_project::sound_sets::TrackDynamicsSet;
 use vidcut_project::time::{RangeSpec, TimeSpec};
 use vidcut_project::transcript;
 
@@ -196,7 +195,7 @@ pub(super) fn try_query(
     request: &Request,
     calc: &mut CalcCtx<'_>,
     playhead: Option<i64>,
-    dry_run: bool,
+    _dry_run: bool,
 ) -> Option<Ask<(SoundAnswer, TrackNames)>> {
     let Request::Sound(cmd) = request else {
         return None;
@@ -223,23 +222,8 @@ pub(super) fn try_query(
             range.as_ref(),
             playhead,
         )),
-        SoundCommand::DynamicsPresetsSave {
-            name,
-            track: Some(target),
-            dynamics,
-            overwrite,
-        } => plain(dynamics_presets_save(
-            p,
-            sheet_id,
-            name,
-            target,
-            dynamics.as_deref(),
-            *overwrite,
-            dry_run,
-            calc,
-        )),
         SoundCommand::DynamicsPresetsList {}
-        | SoundCommand::DynamicsPresetsSave { track: None, .. }
+        | SoundCommand::DynamicsPresetsSave { .. }
         | SoundCommand::DynamicsPresetsDelete { .. } => {
             return Some(Err(Error::internal(format!(
                 "{} is answered by the session, not the editor",
@@ -1209,23 +1193,12 @@ fn vca_set(p: &mut Project, params: &VcaSet) -> Result<(SoundAnswer, TrackNames)
     Ok((SoundAnswer::VcaSet, TrackNames::default()))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn dynamics_presets_save(
+pub fn track_dynamics(
     p: &Project,
     sheet_id: &SheetId,
-    name: &str,
     target: &TrackOrBusRef,
-    dynamics: Option<&TrackDynamicsSet>,
-    overwrite: bool,
-    dry_run: bool,
-    calc: &mut CalcCtx<'_>,
-) -> Result<(SoundAnswer, TrackNames)> {
-    if dynamics.is_some() {
-        return Err(Error::usage(
-            "dynamics.presets.save takes `track` or `dynamics`, not both",
-        ));
-    }
-    let track_dynamics = |t: Option<TrackView<'_>>| {
+) -> Result<vidcut_project::model::TrackDynamics> {
+    let from_track = |t: Option<TrackView<'_>>| {
         let t = t.ok_or_else(|| Error::not_found(format!("no track or bus {target}")))?;
         if !t.has_sound() {
             return Err(Error::invalid(format!(
@@ -1237,40 +1210,16 @@ fn dynamics_presets_save(
             .clone()
             .unwrap_or_else(vidcut_project::dynamics::first))
     };
-    let current = match target {
-        TrackOrBusRef::Id(BusOrTrack::Bus(id)) => p
+    match target {
+        TrackOrBusRef::Id(BusOrTrack::Bus(id)) => Ok(p
             .bus(*id)
             .ok_or_else(|| Error::not_found(format!("no track or bus {id}")))?
             .dynamics
-            .unwrap_or_else(vidcut_project::dynamics::first),
-        TrackOrBusRef::Id(BusOrTrack::Track(id)) => track_dynamics(p.tracks(sheet_id).by_id(*id))?,
-        TrackOrBusRef::Slot(slot) => track_dynamics(p.tracks(sheet_id).by_slot(*slot))?,
-        TrackOrBusRef::Name(_) => track_dynamics(None)?,
-    };
-    let preset = vidcut_settings::dynamics::check_save(
-        &calc.settings.dynamics_presets,
-        name,
-        &current,
-        overwrite,
-    )?;
-    let path = calc
-        .settings
-        .dynamics_preset_paths
-        .get(&preset.name.to_lowercase())
-        .cloned()
-        .unwrap_or_else(|| {
-            calc.settings
-                .dynamics_presets_dir
-                .join(format!("{}.toml", preset.name))
-        });
-    if !dry_run {
-        let text = vidcut_settings::dynamics::format_toml(&preset)?;
-        calc.write_file(path.clone(), text.into_bytes());
+            .unwrap_or_else(vidcut_project::dynamics::first)),
+        TrackOrBusRef::Id(BusOrTrack::Track(id)) => from_track(p.tracks(sheet_id).by_id(*id)),
+        TrackOrBusRef::Slot(slot) => from_track(p.tracks(sheet_id).by_slot(*slot)),
+        TrackOrBusRef::Name(_) => from_track(None),
     }
-    Ok((
-        SoundAnswer::DynamicsPresetsSave(DynamicsPresetSavedAnswer { preset, path }),
-        TrackNames::default(),
-    ))
 }
 
 pub(crate) fn describe(d: &Words<'_>, sheet_id: &SheetId, cmd: &SoundCommand) -> String {

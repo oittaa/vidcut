@@ -180,7 +180,13 @@ fn run_ui_worker(
 
 impl Plugins for Answers {
     fn plugin_catalog(&self) -> PluginCatalog {
-        vidcut_storage::cache_db::CacheDb::load_plugins().unwrap_or_default()
+        match vidcut_storage::cache_db::CacheDb::load_plugins() {
+            Ok(cat) => cat,
+            Err(e) => {
+                vidcut_log::warn!("loading plugin catalog: {e}");
+                PluginCatalog::default()
+            }
+        }
     }
 
     fn scan_plugins(

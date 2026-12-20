@@ -936,14 +936,22 @@ fn reply_key(service: &str, asking: &Value, channels: usize, audio: &[f32]) -> S
 }
 
 fn kept_reply(key: &str) -> Option<String> {
-    let bytes = REPLY_CACHE.get()?.get(key)?;
+    let Some(cache) = REPLY_CACHE.get() else {
+        #[cfg(not(test))]
+        vidcut_log::warn!("speech reply cache is not configured");
+        return None;
+    };
+    let bytes = cache.get(key)?;
     String::from_utf8(bytes).ok()
 }
 
 fn keep_reply(key: &str, text: &str) {
-    if let Some(cache) = REPLY_CACHE.get() {
-        cache.put(key, text.as_bytes());
-    }
+    let Some(cache) = REPLY_CACHE.get() else {
+        #[cfg(not(test))]
+        vidcut_log::warn!("speech reply cache is not configured");
+        return;
+    };
+    cache.put(key, text.as_bytes());
 }
 
 #[cfg(test)]

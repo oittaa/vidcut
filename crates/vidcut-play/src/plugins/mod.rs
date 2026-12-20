@@ -15,15 +15,23 @@ pub fn set_store(store: &'static dyn CatalogStore) {
 }
 
 fn load_stored() -> PluginCatalog {
-    STORE
-        .get()
-        .map_or_else(PluginCatalog::default, |s| s.load())
+    match STORE.get() {
+        Some(s) => s.load(),
+        None => {
+            #[cfg(not(test))]
+            vidcut_log::warn!("plugin catalog store is not configured");
+            PluginCatalog::default()
+        }
+    }
 }
 
 fn save_stored(catalog: &PluginCatalog) {
-    if let Some(s) = STORE.get() {
-        s.save(catalog);
-    }
+    let Some(s) = STORE.get() else {
+        #[cfg(not(test))]
+        vidcut_log::warn!("plugin catalog store is not configured");
+        return;
+    };
+    s.save(catalog);
 }
 
 use serde::{Deserialize, Serialize};

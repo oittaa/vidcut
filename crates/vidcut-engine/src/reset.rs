@@ -11,10 +11,11 @@ pub(crate) struct Dirs {
 
 impl Dirs {
     fn here() -> Self {
+        let (config, state) = vidcut_storage::settings::reset_dirs();
         Self {
-            config: vidcut_storage::settings::config_dir(),
+            config,
             cache: vidcut_system::dirs::cache(),
-            state: vidcut_storage::settings::state_dir(),
+            state,
         }
     }
 }
@@ -31,13 +32,9 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
     let dirs = Dirs::here();
     let mut keep: Vec<PathBuf> = Vec::new();
     let mut skip: Vec<PathBuf> = Vec::new();
-    let app_db = vidcut_storage::app_db::path_in(&dirs.config);
     if !saved {
         keep.extend(["presets", "themes", "looks", "LUT", "layouts"].map(|d| dirs.config.join(d)));
-        keep.push(app_db.clone());
-        skip.push(app_db.clone());
     }
-    let cache_db = vidcut_storage::cache_db::path_in(&dirs.cache);
     if keep_downloads {
         keep.push(vidcut_system::dirs::models());
     }
@@ -50,20 +47,18 @@ pub(crate) fn run(saved: bool, keep_downloads: bool, dry_run: bool) -> Result<Re
         );
     }
     let (dirs, mut keep) = resolved(dirs, keep);
+    let app_db = vidcut_storage::app_db::path_in(&dirs.config);
+    if !saved {
+        keep.push(app_db.clone());
+        skip.push(app_db.clone());
+    }
+    let cache_db = vidcut_storage::cache_db::path_in(&dirs.cache);
     let keep_cache_db =
         vidcut_storage::cache_db::CacheDb::has_kept_rows(&dirs.cache, keep_downloads, &keep);
     if keep_cache_db {
         keep.push(cache_db.clone());
         skip.push(cache_db.clone());
     }
-    let (_, skip) = resolved(
-        Dirs {
-            config: dirs.config.clone(),
-            cache: dirs.cache.clone(),
-            state: dirs.state.clone(),
-        },
-        skip,
-    );
     let (mut removed, kept) = plan_skipping(&dirs, &keep, &skip)?;
     let (app_db_rows, mut app_db_err) = if !saved {
         match vidcut_storage::app_db::AppDb::reset_report(&dirs.config) {

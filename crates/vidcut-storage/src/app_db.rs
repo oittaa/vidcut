@@ -21,45 +21,6 @@ const APP_ID: i32 = 0x5643_4150;
 const SCHEMA_VERSION: i32 = 2;
 const RECENT_LIMIT: usize = 10;
 
-const WINDOW_STATE_SCHEMA: &str = "\
-PRAGMA user_version = 2;
-CREATE TABLE IF NOT EXISTS windows (
-    name TEXT PRIMARY KEY,
-    width REAL,
-    height REAL,
-    maximized INTEGER NOT NULL,
-    win_left INTEGER,
-    win_top INTEGER,
-    win_right INTEGER,
-    win_bottom INTEGER,
-    macos TEXT,
-    pos_x REAL,
-    pos_y REAL
-);
-CREATE TABLE IF NOT EXISTS folders (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    media TEXT,
-    projects TEXT,
-    exports TEXT
-);
-CREATE TABLE IF NOT EXISTS viewer_background (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    body BLOB NOT NULL
-);
-CREATE TABLE IF NOT EXISTS pool_options (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    metadata INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS mixer_options (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    vca INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS timeline_options (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    body BLOB NOT NULL
-);
-";
-
 const SCHEMA: &str = "\
 PRAGMA application_id = 1447248208;
 PRAGMA user_version = 2;
@@ -102,6 +63,41 @@ CREATE TABLE known_projects (
     ord INTEGER PRIMARY KEY AUTOINCREMENT,
     path TEXT NOT NULL UNIQUE
 );
+CREATE TABLE windows (
+    name TEXT PRIMARY KEY,
+    width REAL,
+    height REAL,
+    maximized INTEGER NOT NULL,
+    win_left INTEGER,
+    win_top INTEGER,
+    win_right INTEGER,
+    win_bottom INTEGER,
+    macos TEXT,
+    pos_x REAL,
+    pos_y REAL
+);
+CREATE TABLE folders (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    media TEXT,
+    projects TEXT,
+    exports TEXT
+);
+CREATE TABLE viewer_background (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    body BLOB NOT NULL
+);
+CREATE TABLE pool_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    metadata INTEGER NOT NULL
+);
+CREATE TABLE mixer_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    vca INTEGER NOT NULL
+);
+CREATE TABLE timeline_options (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    body BLOB NOT NULL
+);
 INSERT INTO powergrades_meta (id, next_album, next_still, rev) VALUES (1, 2, 1, 0);
 INSERT INTO powergrade_albums (id, ord, name) VALUES (1, 0, 'PowerGrade 1');
 ";
@@ -138,7 +134,7 @@ pub fn is_sidecar_of(path: &Path, db_path: &Path) -> bool {
     path.parent() == db_path.parent()
         && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
             n.strip_prefix(name)
-                .is_some_and(|rest| rest == "-wal" || rest == "-shm")
+                .is_some_and(|rest| matches!(rest, "-wal" | "-shm" | "-journal"))
         })
 }
 
@@ -175,13 +171,22 @@ fn verify_header(conn: &Connection, path: &Path) -> Result<i32> {
     let version: i32 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(|e| db_err(path, e))?;
-    if version == 0 {
-        return Ok(0);
-    }
     let app_id: i32 = conn
         .query_row("PRAGMA application_id", [], |r| r.get(0))
         .map_err(|e| db_err(path, e))?;
-    if app_id != APP_ID || (version != 1 && version != SCHEMA_VERSION) {
+    if version == 0 {
+        let objects: i64 = conn
+            .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| r.get(0))
+            .map_err(|e| db_err(path, e))?;
+        if app_id == 0 && objects == 0 {
+            return Ok(0);
+        }
+        return Err(Error::invalid(format!(
+            "{} is not a supported vidcut app database (app_id={app_id}, version={version})",
+            path.display()
+        )));
+    }
+    if app_id != APP_ID || version != SCHEMA_VERSION {
         return Err(Error::invalid(format!(
             "{} is not a supported vidcut app database (app_id={app_id}, version={version})",
             path.display()
@@ -197,16 +202,8 @@ fn ensure_schema(conn: &mut Connection, path: &Path) -> Result<()> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| db_err(path, e))?;
-    match verify_header(&tx, path)? {
-        0 => {
-            tx.execute_batch(SCHEMA).map_err(|e| db_err(path, e))?;
-            tx.execute_batch(WINDOW_STATE_SCHEMA)
-                .map_err(|e| db_err(path, e))?;
-        }
-        1 => tx
-            .execute_batch(WINDOW_STATE_SCHEMA)
-            .map_err(|e| db_err(path, e))?,
-        _ => {}
+    if verify_header(&tx, path)? == 0 {
+        tx.execute_batch(SCHEMA).map_err(|e| db_err(path, e))?;
     }
     tx.commit().map_err(|e| db_err(path, e))
 }
@@ -233,18 +230,31 @@ impl AppDb {
         Ok(Self { conn, path })
     }
 
+    fn open_readonly(dir: &Path) -> Result<Option<Self>> {
+        let path = path_in(dir);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(&path, flags).map_err(|e| db_err(&path, e))?;
+        conn.busy_timeout(crate::store::BUSY_TIMEOUT)
+            .map_err(|e| db_err(&path, e))?;
+        if verify_header(&conn, &path)? == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Self { conn, path }))
+    }
+
     fn open_existing(dir: &Path) -> Result<Option<Self>> {
         let path = path_in(dir);
         if !path.exists() {
             return Ok(None);
         }
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let mut conn = Connection::open_with_flags(&path, flags).map_err(|e| db_err(&path, e))?;
+        let conn = Connection::open_with_flags(&path, flags).map_err(|e| db_err(&path, e))?;
         configure_conn(&conn, &path).map_err(|e| db_err(&path, e))?;
-        match verify_header(&conn, &path)? {
-            0 => return Ok(None),
-            1 => ensure_schema(&mut conn, &path)?,
-            _ => {}
+        if verify_header(&conn, &path)? == 0 {
+            return Ok(None);
         }
         Ok(Some(Self { conn, path }))
     }
@@ -314,14 +324,23 @@ impl AppDb {
     }
 
     pub fn registers_in(dir: &Path) -> Result<Slots> {
-        match Self::open_existing(dir)? {
+        match Self::open_readonly(dir)? {
             Some(db) => db.registers(),
             None => Ok(empty_slots()),
         }
     }
 
+    pub fn load_registers() -> Result<Slots> {
+        Self::registers_in(&vidcut_system::dirs::config())
+    }
+
     pub fn set_register_in(dir: &Path, slot: u8, reg: Option<&Register>) -> Result<Slots> {
+        check_slot(slot)?;
         Self::open_in(dir)?.set_register(slot, reg)
+    }
+
+    pub fn write_register(slot: u8, reg: Option<&Register>) -> Result<Slots> {
+        Self::set_register_in(&vidcut_system::dirs::config(), slot, reg)
     }
 
     fn read_voices_tx(tx: &Transaction<'_>, path: &Path) -> Result<VoiceLibrary> {
@@ -400,7 +419,7 @@ impl AppDb {
     }
 
     pub fn load_voices() -> Result<VoiceLibrary> {
-        match Self::open_existing(&vidcut_system::dirs::config())? {
+        match Self::open_readonly(&vidcut_system::dirs::config())? {
             Some(db) => db.voices(),
             None => Ok(VoiceLibrary::default()),
         }
@@ -644,7 +663,7 @@ impl AppDb {
     }
 
     pub fn load_powergrades_with_rev_in(dir: &Path) -> Result<(PowerGrades, u64)> {
-        match Self::open_existing(dir)? {
+        match Self::open_readonly(dir)? {
             Some(db) => db.powergrades_with_rev(),
             None => Ok((PowerGrades::default(), 0)),
         }
@@ -659,7 +678,7 @@ impl AppDb {
     }
 
     pub fn powergrades_rev_in(dir: &Path) -> Result<u64> {
-        let Some(db) = Self::open_existing(dir)? else {
+        let Some(db) = Self::open_readonly(dir)? else {
             return Ok(0);
         };
         let rev: i64 = db
@@ -698,7 +717,7 @@ impl AppDb {
         Ok(out)
     }
 
-    pub fn remember_recent_project(&mut self, project: &Path) -> Result<()> {
+    pub fn add_recent_project(&mut self, project: &Path) -> Result<()> {
         let text = project.to_string_lossy().into_owned();
         let tx = self
             .conn
@@ -724,7 +743,7 @@ impl AppDb {
     }
 
     pub fn load_recent_projects_in(dir: &Path) -> Result<Vec<PathBuf>> {
-        match Self::open_existing(dir)? {
+        match Self::open_readonly(dir)? {
             Some(db) => db.recent_projects(),
             None => Ok(Vec::new()),
         }
@@ -734,8 +753,12 @@ impl AppDb {
         Self::load_recent_projects_in(&vidcut_system::dirs::config())
     }
 
+    pub fn remember_recent_project(project: &Path) -> Result<()> {
+        Self::remember_recent_project_in(&vidcut_system::dirs::config(), project)
+    }
+
     pub fn remember_recent_project_in(dir: &Path, project: &Path) -> Result<()> {
-        Self::open_in(dir)?.remember_recent_project(project)
+        Self::open_in(dir)?.add_recent_project(project)
     }
 
     pub fn known_projects(&self) -> Result<Vec<PathBuf>> {
@@ -748,7 +771,7 @@ impl AppDb {
         Ok(out)
     }
 
-    pub fn remember_known_project(&mut self, project: &Path) -> Result<()> {
+    pub fn add_known_project(&mut self, project: &Path) -> Result<()> {
         let text = project.to_string_lossy().into_owned();
         let tx = self
             .conn
@@ -763,7 +786,7 @@ impl AppDb {
     }
 
     pub fn load_known_projects_in(dir: &Path) -> Result<Vec<PathBuf>> {
-        match Self::open_existing(dir)? {
+        match Self::open_readonly(dir)? {
             Some(db) => db.known_projects(),
             None => Ok(Vec::new()),
         }
@@ -773,12 +796,16 @@ impl AppDb {
         Self::load_known_projects_in(&vidcut_system::dirs::config())
     }
 
+    pub fn remember_known_project(project: &Path) -> Result<()> {
+        Self::remember_known_project_in(&vidcut_system::dirs::config(), project)
+    }
+
     pub fn remember_known_project_in(dir: &Path, project: &Path) -> Result<()> {
-        Self::open_in(dir)?.remember_known_project(project)
+        Self::open_in(dir)?.add_known_project(project)
     }
 
     pub fn reset_report(dir: &Path) -> Result<Vec<String>> {
-        let Some(db) = Self::open_existing(dir)? else {
+        let Some(db) = Self::open_readonly(dir)? else {
             return Ok(Vec::new());
         };
         let tx = db
@@ -889,7 +916,8 @@ impl AppDb {
         let mut rows = stmt
             .query_map(params![name], |r| {
                 let size = match (r.get::<_, Option<f64>>(0)?, r.get::<_, Option<f64>>(1)?) {
-                    (Some(w), Some(h)) => Some([w as f32, h as f32]),
+                    (Some(w), Some(h)) => Some(Some([w as f32, h as f32])),
+                    (None, None) => Some(None),
                     _ => None,
                 };
                 let windows = match (
@@ -898,39 +926,61 @@ impl AppDb {
                     r.get::<_, Option<i64>>(5)?,
                     r.get::<_, Option<i64>>(6)?,
                 ) {
-                    (Some(l), Some(t), Some(rt), Some(b)) => {
-                        Some([l as i32, t as i32, rt as i32, b as i32])
-                    }
+                    (Some(l), Some(t), Some(rt), Some(b)) => match (
+                        i32::try_from(l),
+                        i32::try_from(t),
+                        i32::try_from(rt),
+                        i32::try_from(b),
+                    ) {
+                        (Ok(l), Ok(t), Ok(rt), Ok(b)) => Some(Some([l, t, rt, b])),
+                        _ => None,
+                    },
+                    (None, None, None, None) => Some(None),
                     _ => None,
                 };
                 let position = match (r.get::<_, Option<f64>>(8)?, r.get::<_, Option<f64>>(9)?) {
-                    (Some(x), Some(y)) => Some([x as f32, y as f32]),
+                    (Some(x), Some(y)) => Some(Some([x as f32, y as f32])),
+                    (None, None) => Some(None),
                     _ => None,
                 };
-                Ok(WindowPlacement {
-                    size,
-                    maximized: r.get::<_, i64>(2)? != 0,
-                    windows,
-                    macos: r.get(7)?,
-                    position,
-                })
+                Ok((size, r.get::<_, i64>(2)? != 0, windows, r.get(7)?, position))
             })
             .map_err(|e| db_err(&self.path, e))?;
         match rows.next() {
             Some(row) => {
-                let p = row.map_err(|e| db_err(&self.path, e))?;
-                let size_ok = p.size.is_none_or(|s| {
+                let (Some(size), maximized, Some(windows), macos, Some(position)) =
+                    row.map_err(|e| db_err(&self.path, e))?
+                else {
+                    return Ok(None);
+                };
+                let size_ok = size.is_none_or(|s| {
                     s.iter()
                         .all(|v| v.is_finite() && (1.0..=16384.0).contains(v))
                 });
-                let pos_ok = p.position.is_none_or(|pt| pt.iter().all(|v| v.is_finite()));
-                Ok((size_ok && pos_ok).then_some(p))
+                let pos_ok = position.is_none_or(|pt| pt.iter().all(|v| v.is_finite()));
+                Ok((size_ok && pos_ok).then_some(WindowPlacement {
+                    size,
+                    maximized,
+                    windows,
+                    macos,
+                    position,
+                }))
             }
             None => Ok(None),
         }
     }
 
     pub fn save_window_placement(&mut self, name: &str, p: &WindowPlacement) -> Result<()> {
+        if let Some([w, h]) = p.size
+            && (!w.is_finite() || !h.is_finite())
+        {
+            return Err(Error::invalid("window size must be finite"));
+        }
+        if let Some([x, y]) = p.position
+            && (!x.is_finite() || !y.is_finite())
+        {
+            return Err(Error::invalid("window position must be finite"));
+        }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -958,7 +1008,7 @@ impl AppDb {
     }
 
     pub fn load_window_placement(name: &str) -> Result<Option<WindowPlacement>> {
-        match Self::open_existing(&vidcut_system::dirs::config())? {
+        match Self::open_readonly(&vidcut_system::dirs::config())? {
             Some(db) => db.window_placement(name),
             None => Ok(None),
         }
@@ -1014,7 +1064,7 @@ impl AppDb {
     }
 
     pub fn load_folders() -> Result<SavedFolders> {
-        match Self::open_existing(&vidcut_system::dirs::config())? {
+        match Self::open_readonly(&vidcut_system::dirs::config())? {
             Some(db) => db.folders(),
             None => Ok(SavedFolders::default()),
         }
@@ -1056,7 +1106,7 @@ impl AppDb {
     }
 
     pub fn load_pool_options() -> Result<PoolOptions> {
-        match Self::open_existing(&vidcut_system::dirs::config())? {
+        match Self::open_readonly(&vidcut_system::dirs::config())? {
             Some(db) => db.pool_options(),
             None => Ok(PoolOptions::default()),
         }
@@ -1098,7 +1148,7 @@ impl AppDb {
     }
 
     pub fn load_mixer_options() -> Result<MixerOptions> {
-        match Self::open_existing(&vidcut_system::dirs::config())? {
+        match Self::open_readonly(&vidcut_system::dirs::config())? {
             Some(db) => db.mixer_options(),
             None => Ok(MixerOptions::default()),
         }
@@ -1157,11 +1207,27 @@ impl AppDb {
     }
 
     pub fn load_window_state() -> Result<WindowState> {
-        match Self::open_existing(&vidcut_system::dirs::config())? {
-            Some(db) => Ok(WindowState {
-                timeline: db.timeline_options().unwrap_or_default(),
-                viewer_background: db.viewer_background().unwrap_or_default(),
-            }),
+        match Self::open_readonly(&vidcut_system::dirs::config())? {
+            Some(db) => {
+                let timeline = match db.timeline_options() {
+                    Ok(v) => v,
+                    Err(e) => {
+                        vidcut_log::warn!("loading timeline options: {e}");
+                        TimelineOptions::default()
+                    }
+                };
+                let viewer_background = match db.viewer_background() {
+                    Ok(v) => v,
+                    Err(e) => {
+                        vidcut_log::warn!("loading viewer background: {e}");
+                        ViewerBackground::default()
+                    }
+                };
+                Ok(WindowState {
+                    timeline,
+                    viewer_background,
+                })
+            }
             None => Ok(WindowState::default()),
         }
     }

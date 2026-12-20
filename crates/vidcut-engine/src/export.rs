@@ -2955,9 +2955,18 @@ pub(crate) fn detected(refresh: bool) -> Availability {
     }
     let crashed = vidcut_storage::cache_db::CacheDb::load_encoder_probing()
         .is_some_and(|pid| !crate::ipc::registry::alive(pid));
-    let _ = vidcut_storage::cache_db::CacheDb::write_encoder_probing(Some(std::process::id()));
+    if let Err(e) =
+        vidcut_storage::cache_db::CacheDb::write_encoder_probing(Some(std::process::id()))
+    {
+        vidcut_log::warn!("recording encoder probe: {e}");
+    }
     let a = vidcut_play::export::encode::detect(!crashed);
-    let _ = vidcut_storage::cache_db::CacheDb::write_encoder_tests(&key, &a);
+    if let Err(e) = vidcut_storage::cache_db::CacheDb::write_encoder_tests(&key, &a) {
+        vidcut_log::warn!("saving encoder tests: {e}");
+        if let Err(pe) = vidcut_storage::cache_db::CacheDb::write_encoder_probing(None) {
+            vidcut_log::warn!("clearing encoder probe: {pe}");
+        }
+    }
     a
 }
 
@@ -2985,7 +2994,9 @@ pub(crate) fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
         found: found.clone(),
         codecs: codecs.iter().map(|c| (*c).to_string()).collect(),
     };
-    let _ = vidcut_storage::cache_db::CacheDb::write_decoder_test(&tested, &key, &entry);
+    if let Err(e) = vidcut_storage::cache_db::CacheDb::write_decoder_test(&tested, &key, &entry) {
+        vidcut_log::warn!("saving decoder tests: {e}");
+    }
     found
 }
 

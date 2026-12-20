@@ -26,9 +26,7 @@ pub struct EditSettings {
     pub proxy_dir: PathBuf,
     pub stills_dir: PathBuf,
     pub powergrades_dir: PathBuf,
-    pub dynamics_presets_dir: PathBuf,
     pub dynamics_presets: Vec<DynamicsUserPreset>,
-    pub dynamics_preset_paths: BTreeMap<String, PathBuf>,
 }
 
 impl Default for EditSettings {
@@ -52,9 +50,7 @@ impl Default for EditSettings {
             proxy_dir: PathBuf::new(),
             stills_dir: PathBuf::new(),
             powergrades_dir: PathBuf::new(),
-            dynamics_presets_dir: PathBuf::new(),
             dynamics_presets: Vec::new(),
-            dynamics_preset_paths: BTreeMap::new(),
         }
     }
 }

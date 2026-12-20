@@ -26,7 +26,6 @@ use vidcut_project::model::{
     ImageSequence, Media, Picture, Played, Project, ProjectFont, Retime, Subject, SubtitleStyle,
     TextPlus, Timed, TimelineId, TimelineSpace, Title, TrackClip, TrackId, Upscaler,
 };
-use vidcut_project::model::{BusOrTrack, TrackDynamics};
 use vidcut_project::place::{Level, OnFrame};
 use vidcut_project::playback::OutputDevice;
 use vidcut_project::plugins::{PluginCatalog, PluginInfo, PluginParamInfo};
@@ -341,17 +340,9 @@ pub trait System {
     -> Receiver<std::result::Result<Vec<OutputDevice>, String>>;
     fn themes(&self) -> Vec<Listed>;
     fn preferences_path(&self) -> PathBuf;
-    fn lut_folder(&self) -> PathBuf;
+    fn ensure_lut_folder(&self) -> Result<PathBuf>;
     fn key_set(&self, name: &str) -> Result<KeySet>;
     fn dynamics_user_presets(&self) -> Vec<DynamicsUserPreset>;
-    fn dynamics_preset_exists(&self, name: &str) -> bool;
-    fn save_dynamics_preset(
-        &self,
-        name: &str,
-        dynamics: &TrackDynamics<BusOrTrack>,
-        overwrite: bool,
-    ) -> Result<()>;
-    fn delete_dynamics_preset(&self, name: &str) -> Result<()>;
     fn recent_projects(&self) -> Vec<PathBuf>;
 }
 

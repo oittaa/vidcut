@@ -9,11 +9,13 @@ use vidcut_plan::render_cache::{is_cache_file, is_cache_video};
 use vidcut_settings::preferences::PlaybackFiles;
 
 fn known() -> Vec<PathBuf> {
-    vidcut_storage::app_db::AppDb::load_known_projects()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|p| p.is_file())
-        .collect()
+    match vidcut_storage::app_db::AppDb::load_known_projects() {
+        Ok(list) => list.into_iter().filter(|p| p.is_file()).collect(),
+        Err(e) => {
+            vidcut_log::warn!("loading known projects: {e}");
+            Vec::new()
+        }
+    }
 }
 
 pub(crate) fn known_projects() -> Vec<PathBuf> {
@@ -22,10 +24,7 @@ pub(crate) fn known_projects() -> Vec<PathBuf> {
 
 pub(crate) fn remember(project: &Path) {
     let path = canonical(project);
-    if let Err(e) = vidcut_storage::app_db::AppDb::remember_known_project_in(
-        &vidcut_storage::settings::config_dir(),
-        &path,
-    ) {
+    if let Err(e) = vidcut_storage::app_db::AppDb::remember_known_project(&path) {
         vidcut_log::warn!("{}: {e}", vidcut_storage::app_db::path().display());
     }
 }

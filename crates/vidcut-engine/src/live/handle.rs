@@ -130,6 +130,7 @@ impl Engine for Handle {
 }
 
 pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
+    crate::cache_store::ready();
     let (tx, rx) = channel();
     let pid = std::process::id();
     vidcut_play::player::set_budget(match config.viewer {
@@ -173,12 +174,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
     };
     let powergrades = Arc::new(powergrades);
     let powergrades_dir: Arc<Path> = Arc::from(env.powergrades_dir());
-    let registers_dir: Arc<Path> = Arc::from(
-        config
-            .registers_dir
-            .unwrap_or_else(vidcut_storage::settings::config_dir),
-    );
-    let (proj_regs, glob_regs) = crate::registers::load_summaries(None, &registers_dir);
+    let registers_dir: Option<Arc<Path>> = config.registers_dir.map(Arc::from);
+    let (proj_regs, glob_regs) = crate::registers::load_summaries(None, registers_dir.as_deref());
     let registers = Arc::new(RegistersSnapshot {
         project: proj_regs,
         global: glob_regs,

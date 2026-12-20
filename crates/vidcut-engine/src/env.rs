@@ -175,28 +175,34 @@ impl AvEnv {
         &self,
         request: &vidcut_commands::Request,
     ) -> vidcut_edit::EditSettings {
-        self.settings_with(uses_audio_plugins(request))
+        self.settings_with(uses_audio_plugins(request), uses_dynamics_presets(request))
     }
 
     pub(crate) fn settings_for_all(
         &self,
         requests: &[vidcut_commands::Request],
     ) -> vidcut_edit::EditSettings {
-        self.settings_with(requests.iter().any(uses_audio_plugins))
+        self.settings_with(
+            requests.iter().any(uses_audio_plugins),
+            requests.iter().any(uses_dynamics_presets),
+        )
     }
 
-    fn settings_with(&self, load_plugins: bool) -> vidcut_edit::EditSettings {
+    fn settings_with(
+        &self,
+        load_plugins: bool,
+        load_dynamics_presets: bool,
+    ) -> vidcut_edit::EditSettings {
         let prefs = crate::preferences::load().unwrap_or_default();
         let base_dir = self.project_dir.clone().unwrap_or_else(dirs::cache);
         let looks_dir = vidcut_storage::settings::looks::dir();
-        let dynamics_presets_dir = vidcut_storage::settings::dynamics::presets_dir();
-        let dynamics_files =
-            vidcut_storage::settings::dynamics::list_user_preset_files(&dynamics_presets_dir);
-        let dynamics_preset_paths = dynamics_files
-            .iter()
-            .map(|(path, preset)| (preset.name.to_lowercase(), path.clone()))
-            .collect();
-        let dynamics_presets = dynamics_files.into_iter().map(|(_, p)| p).collect();
+        let dynamics_presets = if load_dynamics_presets {
+            vidcut_storage::settings::dynamics::list_user_presets(
+                &vidcut_storage::settings::dynamics::presets_dir(),
+            )
+        } else {
+            Vec::new()
+        };
         let local_stamp = vidcut_project::when::local_time(vidcut_system::time::now_ms())
             .map_or_else(String::new, |t| t.full().replacen(' ', "-", 1));
         let audio_plugins = if load_plugins {
@@ -226,9 +232,7 @@ impl AvEnv {
             proxy_dir: prefs.playback_files.proxies_in(&base_dir),
             stills_dir: prefs.playback_files.stills_in(&base_dir),
             powergrades_dir: vidcut_storage::app_db::powergrades_dir(),
-            dynamics_presets_dir,
             dynamics_presets,
-            dynamics_preset_paths,
         }
     }
 
@@ -1828,6 +1832,26 @@ impl AvEnv {
     }
 }
 
+fn uses_dynamics_presets(request: &vidcut_commands::Request) -> bool {
+    use vidcut_commands::{ProjectCommand, Request, SoundCommand, TimelineCommand};
+    match request {
+        Request::Sound(SoundCommand::BusSet(p)) => p
+            .dynamics
+            .as_ref()
+            .and_then(|d| d.as_deref())
+            .is_some_and(|d| d.user_preset.is_some()),
+        Request::Timeline(TimelineCommand::TrackSet(p)) => p
+            .dynamics
+            .as_ref()
+            .and_then(|d| d.as_deref())
+            .is_some_and(|d| d.user_preset.is_some()),
+        Request::Project(ProjectCommand::Apply { commands, .. }) => {
+            commands.iter().any(uses_dynamics_presets)
+        }
+        _ => false,
+    }
+}
+
 fn uses_audio_plugins(request: &vidcut_commands::Request) -> bool {
     use vidcut_commands::{EditCommand, PictureCommand, ProjectCommand, Request};
     match request {
@@ -3236,9 +3260,11 @@ pub(crate) fn commit_effects(
         vidcut_storage::app_db::AppDb::apply_powergrades_if_matches(delta, expected_pg, dry_run)?;
     }
     if !dry_run && let Err(e) = apply_file_effects(env, file_effects) {
-        if let Some(delta) = pg {
-            let _ =
-                vidcut_storage::app_db::AppDb::apply_powergrades_deltas(&[(delta.clone(), false)]);
+        if let Some(delta) = pg
+            && let Err(re) =
+                vidcut_storage::app_db::AppDb::apply_powergrades_deltas(&[(delta.clone(), false)])
+        {
+            vidcut_log::warn!("rolling back PowerGrades delta: {re}");
         }
         return Err(e);
     }

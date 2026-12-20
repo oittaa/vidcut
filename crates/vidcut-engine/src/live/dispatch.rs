@@ -162,15 +162,57 @@ impl Live {
             Request::Project(ProjectCommand::CacheClear { projects }) => {
                 Step::Now(self.cache_clear(&projects.to_vec(), envelope.dry_run))
             }
+            Request::Sound(SoundCommand::DynamicsPresetsSave {
+                name,
+                track: Some(target),
+                dynamics,
+                overwrite,
+            }) => {
+                if dynamics.is_some() {
+                    return Step::Now(Err(Error::usage(
+                        "dynamics.presets.save takes `track` or `dynamics`, not both",
+                    )));
+                }
+                let Some(open) = &self.project else {
+                    return Step::Now(Err(Error::usage("no project open")));
+                };
+                let sheet_id = open.project().open_sheet();
+                let current =
+                    match vidcut_edit::editor::track_dynamics(open.project(), &sheet_id, &target) {
+                        Ok(d) => d,
+                        Err(e) => return Step::Now(Err(e)),
+                    };
+                let dry_run = envelope.dry_run;
+                Step::Task(
+                    Work::Interactive,
+                    Box::new(move |_| {
+                        let dir = vidcut_storage::settings::dynamics::presets_dir();
+                        let (preset, path) = vidcut_storage::settings::dynamics::save_user_preset(
+                            &dir, &name, &current, overwrite, dry_run,
+                        )?;
+                        Ok(Response {
+                            result: vidcut_commands::Answer::Sound(
+                                vidcut_commands::SoundAnswer::DynamicsPresetsSave(
+                                    vidcut_commands::DynamicsPresetSavedAnswer { preset, path },
+                                ),
+                            ),
+                            dry_run,
+                            ..Response::default()
+                        })
+                    }),
+                )
+            }
             Request::Project(ProjectCommand::RegistersList { scope }) => {
                 self.refresh_registers();
                 let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
                 Step::Now(
-                    crate::registers::list(store, scope, &self.registers_dir).map(|a| Response {
-                        result: vidcut_commands::Answer::Project(
-                            vidcut_commands::ProjectAnswer::RegistersList(a),
-                        ),
-                        ..Response::default()
+                    crate::registers::list(store, scope, self.registers_dir.as_deref()).map(|a| {
+                        Response {
+                            result: vidcut_commands::Answer::Project(
+                                vidcut_commands::ProjectAnswer::RegistersList(a),
+                            ),
+                            ..Response::default()
+                        }
                     }),
                 )
             }
@@ -178,7 +220,7 @@ impl Live {
                 let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
                 let (reply, updated) = match crate::registers::clear(
                     store,
-                    &self.registers_dir,
+                    self.registers_dir.as_deref(),
                     slot,
                     scope,
                     envelope.dry_run,
@@ -2045,7 +2087,7 @@ impl Live {
                     Some(open.store_between_saves()),
                     open.project(),
                     sheet_id,
-                    &self.registers_dir,
+                    self.registers_dir.as_deref(),
                     slot,
                     scope,
                     clip_id,
@@ -2085,7 +2127,7 @@ impl Live {
                 let store = (self.project.as_ref()).map(OpenProject::store_between_saves);
                 let (next, meta) = match crate::registers::paste_envelope(
                     store,
-                    &self.registers_dir,
+                    self.registers_dir.as_deref(),
                     (envelope.if_rev, envelope.dry_run, envelope.client),
                     slot,
                     scope,

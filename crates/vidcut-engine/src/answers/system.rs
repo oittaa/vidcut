@@ -7,7 +7,6 @@ use vidcut_project::playback::OutputDevice;
 
 use vidcut_base::Result;
 use vidcut_bridge::{Strips, System, Wake};
-use vidcut_project::model::{BusOrTrack, TrackDynamics};
 use vidcut_project::model::{Project, TimelineSpace};
 use vidcut_project::scopes::Mark;
 use vidcut_project::speech::SpeechService;
@@ -92,8 +91,8 @@ impl System for Answers {
         vidcut_storage::settings::preferences_path()
     }
 
-    fn lut_folder(&self) -> std::path::PathBuf {
-        vidcut_storage::settings::luts_dir()
+    fn ensure_lut_folder(&self) -> Result<std::path::PathBuf> {
+        vidcut_storage::settings::ensure_luts_dir()
     }
 
     fn key_set(&self, name: &str) -> Result<KeySet> {
@@ -106,43 +105,13 @@ impl System for Answers {
         )
     }
 
-    fn dynamics_preset_exists(&self, name: &str) -> bool {
-        vidcut_storage::settings::dynamics::user_preset_exists(
-            &vidcut_storage::settings::dynamics::presets_dir(),
-            name,
-        )
-    }
-
-    fn save_dynamics_preset(
-        &self,
-        name: &str,
-        dynamics: &TrackDynamics<BusOrTrack>,
-        overwrite: bool,
-    ) -> Result<()> {
-        vidcut_storage::settings::dynamics::save_user_preset(
-            &vidcut_storage::settings::dynamics::presets_dir(),
-            name,
-            dynamics,
-            overwrite,
-            false,
-        )
-        .map(|_| ())
-    }
-
-    fn delete_dynamics_preset(&self, name: &str) -> Result<()> {
-        vidcut_storage::settings::dynamics::delete_user_preset(
-            &vidcut_storage::settings::dynamics::presets_dir(),
-            name,
-            false,
-        )
-        .map(|_| ())
-    }
-
     fn recent_projects(&self) -> Vec<std::path::PathBuf> {
-        vidcut_storage::app_db::AppDb::load_recent_projects()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|p| p.exists())
-            .collect()
+        match vidcut_storage::app_db::AppDb::load_recent_projects() {
+            Ok(list) => list.into_iter().filter(|p| p.exists()).collect(),
+            Err(e) => {
+                vidcut_log::warn!("loading recent projects: {e}");
+                Vec::new()
+            }
+        }
     }
 }

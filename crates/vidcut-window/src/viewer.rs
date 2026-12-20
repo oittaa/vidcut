@@ -130,11 +130,11 @@ impl ViewerUi {
 }
 
 pub(crate) fn load_viewer_background() -> vidcut_commands::ViewerBackground {
-    vidcut_bridge::ask().window_state().viewer_background
+    crate::bridge::ask().window_state().viewer_background
 }
 
 fn save_viewer_background(bg: vidcut_commands::ViewerBackground) {
-    vidcut_bridge::ask().save_viewer_background(bg);
+    crate::bridge::ask().save_viewer_background(bg);
 }
 
 pub(super) const ACTIVE_ANGLE: Color32 = Color32::from_rgb(230, 50, 50);

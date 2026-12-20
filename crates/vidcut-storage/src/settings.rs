@@ -9,7 +9,9 @@ pub mod watch;
 
 use std::path::PathBuf;
 
-pub fn config_dir() -> PathBuf {
+use vidcut_base::{Error, Result};
+
+pub(crate) fn config_dir() -> PathBuf {
     vidcut_system::dirs::config()
 }
 
@@ -17,8 +19,19 @@ pub fn state_dir() -> PathBuf {
     vidcut_system::dirs::state()
 }
 
+pub fn reset_dirs() -> (PathBuf, PathBuf) {
+    (config_dir(), state_dir())
+}
+
 pub fn luts_dir() -> PathBuf {
     config_dir().join("LUT")
+}
+
+pub fn ensure_luts_dir() -> Result<PathBuf> {
+    let dir = luts_dir();
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
+    Ok(dir)
 }
 
 pub fn preferences_path() -> PathBuf {
