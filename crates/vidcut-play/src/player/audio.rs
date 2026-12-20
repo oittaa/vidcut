@@ -95,7 +95,7 @@ struct Producer {
     trims_gen: Option<u64>,
     muted: bool,
     shuttle_audio: vidcut_project::playback::ShuttleAudio,
-    audio_plugins: crate::plugins::ScanConfig,
+    audio_plugins: vidcut_plugins::ScanConfig,
     looping: Option<(i64, i64)>,
     bounds: Option<(i64, i64)>,
     waiting: Waiting,

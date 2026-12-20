@@ -632,8 +632,8 @@ pub(crate) fn describe_plugins(
         failed,
         folders: prefs.folders.clone(),
         default_paths: vidcut_commands::PluginDefaultPaths {
-            vst3: vidcut_project::plugins::default_paths(vidcut_project::model::PluginFormat::Vst3),
-            clap: vidcut_project::plugins::default_paths(vidcut_project::model::PluginFormat::Clap),
+            vst3: vidcut_plugins::default_paths(vidcut_project::model::PluginFormat::Vst3),
+            clap: vidcut_plugins::default_paths(vidcut_project::model::PluginFormat::Clap),
         },
         categories: vidcut_project::plugins::CATEGORIES
             .iter()

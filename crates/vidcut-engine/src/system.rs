@@ -158,8 +158,8 @@ impl SharedPrefs {
 
 pub(crate) fn audio_plugin_scan_config(
     p: &vidcut_settings::preferences::Preferences,
-) -> vidcut_play::plugins::ScanConfig {
-    vidcut_play::plugins::ScanConfig {
+) -> vidcut_plugins::ScanConfig {
+    vidcut_plugins::ScanConfig {
         vst3: p.audio_plugins.vst3,
         au: p.audio_plugins.au,
         clap: p.audio_plugins.clap,

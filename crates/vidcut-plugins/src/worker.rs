@@ -12,7 +12,7 @@ use vidcut_project::plugins::PluginInfo;
 use super::instance::{Changes, Facts, Instance, Settings, Setup};
 use super::native_ui::NativeEditor;
 use super::{EditorPoll, au, clap, vst3};
-use vidcut_media::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 
 pub const SCAN_FLAG: &str = "--internal-plugin-scan";
 pub const HOST_FLAG: &str = "--internal-plugin-host";
@@ -119,7 +119,7 @@ fn detach_stdout() -> Result<std::fs::File> {
     // SAFETY: duplicating stdout fd 1 to a private fd before redirecting fd 1.
     let dup = unsafe { libc::dup(libc::STDOUT_FILENO) };
     if dup < 0 {
-        return Err(Error::Invalid("failed to duplicate stdout".into()));
+        return Err(Error::invalid("failed to duplicate stdout"));
     }
     // SAFETY: marking the private RPC fd close-on-exec.
     unsafe { libc::fcntl(dup, libc::F_SETFD, libc::FD_CLOEXEC) };
@@ -159,12 +159,12 @@ fn detach_stdout() -> Result<std::fs::File> {
     let dup = unsafe {
         let orig = GetStdHandle(STD_OUTPUT_HANDLE);
         if orig.is_null() || orig == INVALID_HANDLE_VALUE {
-            return Err(Error::Invalid("missing stdout handle".into()));
+            return Err(Error::invalid("missing stdout handle"));
         }
         let proc = GetCurrentProcess();
         let mut out: HANDLE = std::ptr::null_mut();
         if DuplicateHandle(proc, orig, proc, &mut out, 0, 0, DUPLICATE_SAME_ACCESS) == 0 {
-            return Err(Error::Invalid("failed to duplicate stdout handle".into()));
+            return Err(Error::invalid("failed to duplicate stdout handle"));
         }
         out
     };
@@ -217,18 +217,18 @@ pub fn run_scan_command(format_str: &str, target: &str) -> Result<()> {
         "vst3" => PluginFormat::Vst3,
         "clap" => PluginFormat::Clap,
         "au" => PluginFormat::Au,
-        other => return Err(Error::Invalid(format!("unknown plugin format: {other}"))),
+        other => return Err(Error::invalid(format!("unknown plugin format: {other}"))),
     };
     let plugins = match format {
         PluginFormat::Vst3 => vst3::scan_module(Path::new(target))?,
         PluginFormat::Clap => clap::scan_module(Path::new(target))?,
         PluginFormat::Au => vec![au::scan_one(target)?],
     };
-    let json = serde_json::to_string(&plugins).map_err(|e| Error::Invalid(e.to_string()))?;
+    let json = serde_json::to_string(&plugins).map_err(|e| Error::invalid(e.to_string()))?;
     out.write_all(json.as_bytes())
         .and_then(|()| out.write_all(b"\n"))
         .and_then(|()| out.flush())
-        .map_err(|e| Error::Invalid(format!("writing plugin scan output: {e}")))
+        .map_err(|e| Error::invalid(format!("writing plugin scan output: {e}")))
 }
 
 pub fn run_host_worker() -> Result<()> {
@@ -255,7 +255,7 @@ pub fn run_host_worker() -> Result<()> {
                 }
             }
         })
-        .map_err(|e| Error::Invalid(format!("starting plugin worker reader: {e}")))?;
+        .map_err(|e| Error::invalid(format!("starting plugin worker reader: {e}")))?;
 
     let mut host = Host::default();
     loop {

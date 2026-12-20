@@ -7,7 +7,7 @@ use vidcut_project::plugins::{PluginParamInfo, decode_base64, encode_base64};
 
 use super::native_ui::NativeEditor;
 use super::{au, clap, vst3};
-use vidcut_media::error::{Error, Result};
+use vidcut_base::error::{Error, Result};
 
 pub(crate) struct Setup {
     pub(crate) rate: f64,
@@ -179,12 +179,12 @@ impl Instance {
         let want = self.setup.channels;
         let fits = |main: usize| main == want || (main == 2 && want == 1);
         let (Some(&takes), Some(&gives)) = (ports.inputs.first(), ports.outputs.first()) else {
-            return Err(Error::Invalid(
-                "the plugin does not take sound in and give it back".into(),
+            return Err(Error::invalid(
+                "the plugin does not take sound in and give it back",
             ));
         };
         if !fits(takes) || !fits(gives) {
-            return Err(Error::Invalid(format!(
+            return Err(Error::invalid(format!(
                 "the plugin takes {takes} channel(s) and gives {gives}, the track has {want}"
             )));
         }
@@ -354,7 +354,7 @@ impl Instance {
         let channels = self.setup.channels;
         let frames = interleaved.len() / channels;
         if frames > self.setup.max_block {
-            return Err(Error::Invalid("audio block too long".into()));
+            return Err(Error::invalid("audio block too long"));
         }
         let main = self.ins.ports[0];
         for (p, plane) in self.ins.data.iter_mut().enumerate() {

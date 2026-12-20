@@ -16,7 +16,6 @@ use vidcut_project::model::{
 };
 
 use super::ahead::Ahead;
-use crate::plugins::{HostedPlugin, ScanConfig};
 use crate::reverb::Reverberator;
 use crate::stretch::Stretch;
 use vidcut_ai::denoise::Denoiser;
@@ -27,6 +26,7 @@ use vidcut_media::sound::{
     DECLICK_MS, MONO_TO_STEREO, Reads, Resampler, channel_layout, discard_others, downmix, mask_of,
     speakers, track_mask,
 };
+use vidcut_plugins::{HostedPlugin, ScanConfig};
 
 const PLUGIN_MAX_BLOCK: usize = 4096;
 
@@ -3542,7 +3542,7 @@ mod tests {
 
     #[test]
     fn missing_clip_and_insert_plugins_bypass_dry_and_report_unheard() {
-        crate::plugins::with_test_catalog(
+        vidcut_plugins::with_test_catalog(
             vidcut_project::plugins::PluginCatalog::default(),
             || {
                 let dir = tempfile::tempdir().unwrap();
@@ -3668,7 +3668,7 @@ mod tests {
             channels: 2,
             adc: true,
             run: Some(super::Fx::Plugin(Box::new(
-                crate::plugins::HostedPlugin::test_delay(64, 2),
+                vidcut_plugins::HostedPlugin::test_delay(64, 2),
             ))),
         });
         let out = mix.read(512).unwrap();
@@ -3712,7 +3712,7 @@ mod tests {
             ..routed(TrackFormat::Stereo, vec![])
         };
         let mut mix = AudioMix::new(&[vec![piece(&src)]], RATE, 2, 0).bused(&[strip]);
-        let mut plugin = crate::plugins::HostedPlugin::test_delay(64, 2);
+        let mut plugin = vidcut_plugins::HostedPlugin::test_delay(64, 2);
         plugin.set_adc(false);
         mix.strips[0].inserts.push(super::Inserted {
             settings: vidcut_project::model::Insert::Plugin(
@@ -4107,7 +4107,7 @@ mod tests {
         mix.lanes[0].plugin_format = (RATE, 2);
         mix.lanes[0]
             .plugins
-            .push((spec, crate::plugins::HostedPlugin::test_echo(200, 0.5, 2)));
+            .push((spec, vidcut_plugins::HostedPlugin::test_echo(200, 0.5, 2)));
         let out = mix.read(20_000).unwrap();
         assert_eq!(out[9_599 * 2], 0.25);
         assert!(out[9_600 * 2..19_200 * 2].iter().all(|&s| s == 0.0));
@@ -4136,7 +4136,7 @@ mod tests {
             channels: 2,
             adc: true,
             run: Some(super::Fx::Plugin(Box::new(
-                crate::plugins::HostedPlugin::test_echo(200, 0.5, 2),
+                vidcut_plugins::HostedPlugin::test_echo(200, 0.5, 2),
             ))),
         });
         let out = mix.read(10_000).unwrap();
@@ -4168,7 +4168,7 @@ mod tests {
             channels: 2,
             adc: true,
             run: Some(super::Fx::Plugin(Box::new(
-                crate::plugins::HostedPlugin::test_echo(200, 0.5, 2),
+                vidcut_plugins::HostedPlugin::test_echo(200, 0.5, 2),
             ))),
         });
         let out = mix.read(10_000).unwrap();
@@ -4225,7 +4225,7 @@ mod tests {
             channels: 2,
             adc: true,
             run: Some(super::Fx::Plugin(Box::new(
-                crate::plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
+                vidcut_plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
             ))),
         });
         mix.skip_lead(&lead_plan(23)).unwrap();
@@ -4257,7 +4257,7 @@ mod tests {
             channels: 2,
             adc: true,
             run: Some(super::Fx::Plugin(Box::new(
-                crate::plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
+                vidcut_plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
             ))),
         });
         mix.skip_lead(&lead_plan(23)).unwrap();
@@ -4283,7 +4283,7 @@ mod tests {
         mix.lanes[0].plugin_format = (RATE, 2);
         mix.lanes[0].plugins.push((
             spec,
-            crate::plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
+            vidcut_plugins::HostedPlugin::test_echo(46_400, 0.5, 2),
         ));
         mix.skip_lead(&lead_plan(23)).unwrap();
         let out = mix.read(4_000).unwrap();

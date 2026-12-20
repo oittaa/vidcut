@@ -5,8 +5,8 @@ use vidcut_ai::speech_api::ReplyCache;
 use vidcut_draw::light::LightCache;
 use vidcut_media::hw::DecoderTestStore;
 use vidcut_plan::render_cache::{Key, ListedMeta, MetaStore, is_cache_video};
-use vidcut_play::plugins::CatalogStore;
 use vidcut_play::render_cache::{RenderTarget, VideoMetaStore};
+use vidcut_plugins::CatalogStore;
 use vidcut_project::masks::MaskCache;
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::render_cache::MadeRecord;
@@ -264,7 +264,7 @@ static MODEL_STORE: StorageModelStore = StorageModelStore;
 pub(crate) static DECODER_TESTS: DiskDecoderTests = DiskDecoderTests;
 
 pub(crate) fn ready() {
-    vidcut_play::plugins::set_store(&PLUGIN_STORE);
+    vidcut_plugins::set_store(&PLUGIN_STORE);
     vidcut_ai::speech_api::set_reply_cache(&REPLY_CACHE);
     vidcut_plan::render_cache::set_meta_store(&RENDER_META);
     vidcut_play::render_cache::set_meta_store(&RENDER_META);

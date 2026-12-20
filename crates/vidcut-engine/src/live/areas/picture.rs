@@ -219,7 +219,7 @@ pub(super) fn run_projectless(
                     return Err(e.clone());
                 }
                 let cfg = crate::system::audio_plugin_scan_config(prefs);
-                let cat = vidcut_play::plugins::catalog(&cfg);
+                let cat = vidcut_plugins::catalog(&cfg);
                 Ok(crate::session::describe_plugins(
                     &cat,
                     &prefs.audio_plugins,
@@ -238,7 +238,7 @@ pub(super) fn run_projectless(
                     return Err(e.clone());
                 }
                 let cfg = crate::system::audio_plugin_scan_config(prefs);
-                let cat = vidcut_play::plugins::catalog(&cfg);
+                let cat = vidcut_plugins::catalog(&cfg);
                 let Some(info) = cat.find_by_query(plugin, *format) else {
                     return Err(Error::not_found(format!("no audio plugin {plugin}")));
                 };
@@ -269,7 +269,7 @@ pub(super) fn run_projectless(
                     return Err(e.clone());
                 }
                 let cfg = crate::system::audio_plugin_scan_config(prefs);
-                let cat = vidcut_play::plugins::refresh_catalog(&cfg, *clear_failed);
+                let cat = vidcut_plugins::refresh_catalog(&cfg, *clear_failed);
                 Ok(crate::session::describe_plugins(
                     &cat,
                     &prefs.audio_plugins,

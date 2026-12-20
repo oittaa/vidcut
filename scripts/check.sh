@@ -202,7 +202,7 @@ dep_err=$(
       may["vidcut-log"] = ""
       may["vidcut-base"] = ""
       may["vidcut-system"] = "base|log"
-      may["vidcut-project"] = "base|log|system" # system: step 24
+      may["vidcut-project"] = "base|log"
       may["vidcut-settings"] = "base|log|project"
       may["vidcut-plan"] = "base|log|project"
       may["vidcut-commands"] = "base|log|project|settings"
@@ -211,12 +211,14 @@ dep_err=$(
       may["vidcut-bridge"] = "base|log|project|settings|commands"
       may["vidcut-storage"] = "base|log|system|project|settings|commands"
       may["vidcut-media"] = "base|log|system|project|plan" # plan: step 24
+      may["vidcut-plugins"] = "base|log|system|project"
       may["vidcut-ai"] = "base|log|system|project|plan|media" # plan: step 25
       may["vidcut-draw"] = "base|log|system|project|plan|media"
-      may["vidcut-play"] = "base|log|system|project|plan|media|ai|draw" # ai, draw: steps 24, 25
+      may["vidcut-play"] = "base|log|system|project|plan|media|ai|draw|plugins" # ai, draw, plugins: steps 24, 25
       may["vidcut-window"] = "base|log|project|settings|commands|bridge|system" # system: step 26
-      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|ai|draw|play"
+      may["vidcut-engine"] = "base|log|system|project|settings|plan|commands|edit|bridge|storage|interop|media|plugins|ai|draw|play"
       no["vidcut-media"] = no["vidcut-ai"] = no["vidcut-draw"] = no["vidcut-play"] = no["vidcut-engine"] = "eframe|egui|clap|toml"
+      no["vidcut-plugins"] = "ffmpeg-next|wgpu|eframe|egui|cpal|toml|clap"
       no["vidcut-bridge"] = "eframe|egui|clap|ffmpeg-next|cpal|toml"
       no["vidcut-window"] = "clap|ffmpeg-next|cpal|toml"
       no["vidcut-settings"] = "ffmpeg-next|wgpu|eframe|egui|cpal"
@@ -437,7 +439,7 @@ thread_err=$(
     /^#\[cfg\(test\)\]/ { tests = 1 }
     tests { next }
     FILENAME ~ /\/examples\// { next }
-    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|commands)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
+    FILENAME !~ /^crates\/vidcut-(media|ai|draw|play|plugins|commands)\// && FILENAME != "crates/vidcut-system/src/threads.rs" {
       if ($0 ~ /thread::(spawn|Builder::new)([^A-Za-z0-9_]|$)/) {
         printf "%s:%d: must spawn threads via threads::spawn or threads::scoped: %s\n", FILENAME, FNR, $0
       }
@@ -936,8 +938,6 @@ if [[ -n "$draw_reads" ]]; then
 fi
 
 step "vidcut-project uses no files, threads or clock"
-# Allowlisted files until their owning step removes them:
-#   plugins.rs: step 24
 # playback.rs holds an Instant field only (never reads a clock; step 25).
 project_io=$(
   grep -E '^crates/vidcut-project/src/.*\.rs$' "$tmp_check/rs_files" \
@@ -949,7 +949,6 @@ project_io=$(
         gsub(/"([^"\\]|\\.)*"/, "", s)
         return s
       }
-      FILENAME == "crates/vidcut-project/src/plugins.rs" { next }
       /^[ \t]*#\[cfg\(test\)\]/ {
         line = $0
         sub(/^[ \t]*#\[cfg\(test\)\][ \t]*/, "", line)
@@ -2064,7 +2063,7 @@ crates/vidcut-draw/src/light.rs RANKS_KEPT cache (step 24)
 crates/vidcut-media/src/decode/dng.rs CACHE cache (step 24)
 crates/vidcut-media/src/decode.rs KNOWN cache (step 24)
 crates/vidcut-media/src/hw/deinterlace.rs VERDICTS cache (step 24)
-crates/vidcut-play/src/plugins/mod.rs CATALOG cache (step 24)
+crates/vidcut-plugins/src/lib.rs CATALOG cache (step 24)
 crates/vidcut-project/src/masks.rs MAPS_KEPT cache (step 24)
 ALLOW
   } > "$tmp_check/statics_allow"

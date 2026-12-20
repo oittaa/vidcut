@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -125,92 +125,6 @@ impl PluginCatalog {
         } else {
             PluginStatus::Enabled
         }
-    }
-}
-
-pub fn default_paths(format: PluginFormat) -> Vec<PathBuf> {
-    match format {
-        PluginFormat::Vst3 => default_vst3_paths(),
-        PluginFormat::Clap => default_clap_paths(),
-        PluginFormat::Au => Vec::new(),
-    }
-}
-
-fn default_vst3_paths() -> Vec<PathBuf> {
-    #[cfg(windows)]
-    {
-        let mut out = Vec::new();
-        let common = std::env::var_os("COMMONPROGRAMFILES")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Common Files"));
-        out.push(common.join("VST3"));
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            out.push(
-                PathBuf::from(local)
-                    .join("Programs")
-                    .join("Common")
-                    .join("VST3"),
-            );
-        }
-        out
-    }
-    #[cfg(target_os = "macos")]
-    {
-        vec![
-            PathBuf::from("/Library/Audio/Plug-Ins/VST3"),
-            vidcut_system::dirs::home()
-                .join("Library")
-                .join("Audio")
-                .join("Plug-Ins")
-                .join("VST3"),
-        ]
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        vec![
-            PathBuf::from("/usr/lib/vst3"),
-            PathBuf::from("/usr/local/lib/vst3"),
-            vidcut_system::dirs::home().join(".vst3"),
-        ]
-    }
-}
-
-fn default_clap_paths() -> Vec<PathBuf> {
-    #[cfg(windows)]
-    {
-        let mut out = Vec::new();
-        let common = std::env::var_os("COMMONPROGRAMFILES")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\Common Files"));
-        out.push(common.join("CLAP"));
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            out.push(
-                PathBuf::from(local)
-                    .join("Programs")
-                    .join("Common")
-                    .join("CLAP"),
-            );
-        }
-        out
-    }
-    #[cfg(target_os = "macos")]
-    {
-        vec![
-            PathBuf::from("/Library/Audio/Plug-Ins/CLAP"),
-            vidcut_system::dirs::home()
-                .join("Library")
-                .join("Audio")
-                .join("Plug-Ins")
-                .join("CLAP"),
-        ]
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        vec![
-            PathBuf::from("/usr/lib/clap"),
-            PathBuf::from("/usr/local/lib/clap"),
-            vidcut_system::dirs::home().join(".clap"),
-        ]
     }
 }
 
@@ -388,18 +302,6 @@ pub fn decode_base64(text: &str) -> Option<Vec<u8>> {
         out.push((c << 6) | d);
     }
     Some(out)
-}
-
-pub fn file_stamp(path: &Path) -> (u64, u64) {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return (0, 0);
-    };
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-    (mtime, meta.len())
 }
 
 #[cfg(test)]

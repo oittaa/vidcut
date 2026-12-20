@@ -3161,7 +3161,7 @@ pub(crate) fn run(
     available: &Availability,
     decoder: Option<&vidcut_media::hw::GpuDecoder>,
     control: &vidcut_media::control::RenderControl,
-    plugins: &vidcut_play::plugins::ScanConfig,
+    plugins: &vidcut_plugins::ScanConfig,
     mut unfinished: Option<Box<engine::Unfinished>>,
     completed: &mut Vec<ClipId>,
     progress: &mut dyn FnMut(usize, &Path, Progress),

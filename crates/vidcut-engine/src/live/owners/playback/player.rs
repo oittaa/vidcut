@@ -63,7 +63,7 @@ pub(crate) struct Player {
     scrubbing: bool,
     decoding: crate::system::GpuDecoding,
     audio_device: Option<String>,
-    audio_plugins: vidcut_play::plugins::ScanConfig,
+    audio_plugins: vidcut_plugins::ScanConfig,
     shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     plays_on: PlaysOn,
     audio_error: Option<String>,
@@ -77,7 +77,7 @@ impl Player {
         on_picture: Arc<dyn Fn() + Send + Sync>,
         decoding: crate::system::GpuDecoding,
         audio_device: Option<String>,
-        audio_plugins: vidcut_play::plugins::ScanConfig,
+        audio_plugins: vidcut_plugins::ScanConfig,
         shuttle_audio: vidcut_settings::preferences::ShuttleAudio,
     ) -> Self {
         vidcut_log::debug!("the player starts with {decoding}");
@@ -119,7 +119,7 @@ impl Player {
         &self,
         decoding: crate::system::GpuDecoding,
         audio_device: Option<String>,
-        audio_plugins: vidcut_play::plugins::ScanConfig,
+        audio_plugins: vidcut_plugins::ScanConfig,
     ) {
         if let Some(viewer) = &self.viewer {
             viewer.set_settings(decoding, audio_device, audio_plugins);
@@ -727,10 +727,7 @@ impl Player {
         true
     }
 
-    pub(crate) fn follow_audio_plugins(
-        &mut self,
-        plugins: vidcut_play::plugins::ScanConfig,
-    ) -> bool {
+    pub(crate) fn follow_audio_plugins(&mut self, plugins: vidcut_plugins::ScanConfig) -> bool {
         if self.audio_plugins == plugins {
             return false;
         }

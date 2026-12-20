@@ -418,7 +418,7 @@ impl PlaybackOwner {
 
     pub(in crate::live) fn follow_audio_plugins(
         &mut self,
-        plugins: vidcut_play::plugins::ScanConfig,
+        plugins: vidcut_plugins::ScanConfig,
     ) -> bool {
         self.player
             .as_mut()
@@ -736,7 +736,7 @@ impl PlaybackOwner {
         &self,
         decoding: GpuDecoding,
         audio_device: Option<String>,
-        audio_plugins: vidcut_play::plugins::ScanConfig,
+        audio_plugins: vidcut_plugins::ScanConfig,
     ) {
         if let Some(player) = &self.player {
             player.set_viewer_settings(decoding, audio_device, audio_plugins);
