@@ -13,6 +13,7 @@ use vidcut_engine::system::{self, Program};
 static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 pub fn ready() {
+    vidcut_engine::ready();
     system::run_by(Program {
         build: env!("VIDCUT_BUILD"),
         command_line: cli::command_line,

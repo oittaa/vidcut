@@ -870,11 +870,11 @@ impl Render {
 }
 
 fn full(dir: &Path) -> Result<(), String> {
-    let keep = vidcut_system::disk_cache::KEEP_FREE_PERCENT;
+    let keep = vidcut_storage::cache::KEEP_FREE_PERCENT;
     if dir.starts_with(vidcut_system::dirs::cache()) {
         return Ok(());
     }
-    match vidcut_system::disk_cache::Disk::of(dir) {
+    match vidcut_storage::cache::Disk::of(dir) {
         Some(d) if d.free < d.size / 100 * keep => Err(format!(
             "{}: the disk has less than {keep}% free; free some space, or set \
              playback_files.render_cache to another disk",

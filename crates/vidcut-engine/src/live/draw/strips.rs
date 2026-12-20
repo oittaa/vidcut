@@ -55,13 +55,13 @@ struct Job {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct BlockFile {
-    path: PathBuf,
     origin: Origin,
+    variant: String,
 }
 
 struct ThumbsFile {
-    path: PathBuf,
     origin: Origin,
+    variant: String,
     skipped: f64,
     frames: i64,
 }
@@ -289,8 +289,8 @@ impl Strips {
         let disk = (self.disk && m.subclip.is_none()).then(|| {
             let block = key.frame.div_euclid(TILE_BLOCK);
             let (origin, look) = self.look_of(p, m);
-            let path = thumbcache::tile_block(&origin, key.height, block, &look);
-            BlockFile { path, origin }
+            let variant = thumbcache::tile_variant(key.height, block, &look);
+            BlockFile { origin, variant }
         });
         self.job_of(p, m, piece, key, width, disk)
     }
@@ -653,7 +653,7 @@ impl vidcut_bridge::Strips for Strips {
             pieces: Vec::new(),
             disk: None,
             thumbs: Some(ThumbsFile {
-                path: thumbcache::thumbs_file(m, &origin, &look),
+                variant: thumbcache::thumbs_variant(m, &look),
                 origin,
                 skipped: m.skipped(),
                 frames: p.media_frames(m),
@@ -872,7 +872,7 @@ fn from_disk(
     if let Some(tiles) = kept {
         return pick(tiles.as_ref());
     }
-    let tiles = thumbcache::load_tiles(&file.path, &file.origin).unwrap_or_default();
+    let tiles = thumbcache::load_tiles(&file.origin, &file.variant).unwrap_or_default();
     let found = pick(&tiles);
     blocks
         .lock()
@@ -882,7 +882,7 @@ fn from_disk(
 }
 
 fn stand_ins(of: &Tiled, fps: Rational, file: &ThumbsFile) -> Vec<(TileKey, Image)> {
-    let Some((images, times)) = thumbcache::load_thumbs(&file.path, &file.origin) else {
+    let Some((images, times)) = thumbcache::load_thumbs(&file.origin, &file.variant) else {
         return Vec::new();
     };
     let fps = fps.as_f64();
@@ -903,7 +903,7 @@ fn stand_ins(of: &Tiled, fps: Rational, file: &ThumbsFile) -> Vec<(TileKey, Imag
 
 fn write(unwritten: &mut HashMap<BlockFile, Block>, blocks: &Mutex<Blocks>) {
     for (file, tiles) in unwritten.drain() {
-        thumbcache::store_tiles(&file.path, &file.origin, &tiles);
+        thumbcache::store_tiles(&file.origin, &file.variant, &tiles);
         blocks
             .lock()
             .unwrap_or_else(|e| e.into_inner())

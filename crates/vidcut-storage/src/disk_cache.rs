@@ -4,6 +4,8 @@ use std::time::{Duration, SystemTime};
 
 use vidcut_base::lru::Uncapped;
 
+pub use vidcut_system::disk::Disk;
+
 pub const RENDER_CACHE_FOLDER: &str = "render-cache";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +40,7 @@ impl Kind {
     }
 
     pub fn dir(self) -> PathBuf {
-        crate::dirs::cache().join(self.folder())
+        vidcut_system::dirs::cache().join(self.folder())
     }
 
     pub fn file(self, name: &str, ext: &str) -> PathBuf {
@@ -50,50 +52,6 @@ impl Kind {
         match self {
             Kind::Analysis => ext.is_some_and(|e| e.starts_with("words")),
             _ => false,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Disk {
-    pub size: u64,
-    pub free: u64,
-}
-
-impl Disk {
-    pub fn of(path: &Path) -> Option<Self> {
-        let path = path.ancestors().find(|p| p.exists())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            let name = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-            // SAFETY: an all-zero `statvfs` is valid, and statvfs writes only the one given.
-            let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-            // SAFETY: `name` is a NUL-terminated path and `s` a live `statvfs`.
-            if unsafe { libc::statvfs(name.as_ptr(), &mut s) } != 0 {
-                return None;
-            }
-            let unit = s.f_frsize as u64;
-            Some(Self {
-                size: (s.f_blocks as u64).saturating_mul(unit),
-                free: (s.f_bavail as u64).saturating_mul(unit),
-            })
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::ffi::OsStrExt;
-            let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-            let (mut free, mut size) = (0u64, 0u64);
-            // SAFETY: `name` is a NUL-terminated path; the counts are live u64s, the third may be null.
-            let ok = unsafe {
-                windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-                    name.as_ptr(),
-                    &mut free,
-                    &mut size,
-                    std::ptr::null_mut(),
-                )
-            };
-            (ok != 0).then_some(Self { size, free })
         }
     }
 }
@@ -148,7 +106,7 @@ impl Policy {
 
 fn in_cache(dir: &Path) -> Option<PathBuf> {
     let dir = plain(dir);
-    (dir.starts_with(plain(&crate::dirs::cache()))
+    (dir.starts_with(plain(&vidcut_system::dirs::cache()))
         && !Kind::ALL.iter().any(|k| dir == plain(&k.dir())))
     .then_some(dir)
 }
@@ -255,7 +213,8 @@ static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 static DISK: OnceLock<fn(&Path) -> Option<Disk>> = OnceLock::new();
 
 fn free_space() -> Option<Disk> {
-    DISK.get().and_then(|disk| disk(&crate::dirs::cache()))
+    DISK.get()
+        .and_then(|disk| disk(&vidcut_system::dirs::cache()))
 }
 
 fn live() -> MutexGuard<'static, Option<Live>> {
@@ -385,7 +344,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let written = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| crate::temp::write(path, bytes));
+        .and_then(|()| vidcut_system::temp::write(path, bytes));
     if written.is_err() {
         forget(path);
     }

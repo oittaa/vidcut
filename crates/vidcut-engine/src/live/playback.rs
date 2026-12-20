@@ -11,9 +11,10 @@ use vidcut_project::model::{Media, MediaId, TimelineSpace};
 use vidcut_project::model::{SheetId, SheetKey};
 use vidcut_project::time::rescale;
 use vidcut_project::{Project, fingerprint};
-use vidcut_system::disk_cache::Kind;
+use vidcut_storage::cache;
+use vidcut_storage::disk_cache;
+use vidcut_system::dirs;
 use vidcut_system::threads::Work;
-use vidcut_system::{dirs, disk_cache};
 
 use super::helpers::*;
 use super::player::skipped_to;
@@ -456,9 +457,9 @@ impl Live {
                 let streams = m.info.audio.len();
                 let wanted = sound;
                 let origin = fingerprint::media_origin(&m);
-                let cache = Kind::Waveforms.file(&origin.name, &format!("peaks-{channels}ch"));
+                let key = format!("peaks-{channels}ch");
                 self.workers.run(move || {
-                    let cached = disk_cache::read(&cache).and_then(|b| {
+                    let cached = cache::waveforms::read(&origin, &key).and_then(|b| {
                         vidcut_project::waveform::Waveform::from_bytes(origin.check(&b)?)
                     });
                     let result = match cached {
@@ -471,7 +472,11 @@ impl Live {
                             })
                             .map_err(|e| e.to_string())
                             .inspect(|w| {
-                                let _ = disk_cache::write(&cache, &origin.stamp(&w.to_bytes()));
+                                let _ = cache::waveforms::write(
+                                    &origin,
+                                    &key,
+                                    &origin.stamp(&w.to_bytes()),
+                                );
                             }),
                     };
                     let _ = tx.send(Msg::Waveform {

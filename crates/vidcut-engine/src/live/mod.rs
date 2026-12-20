@@ -58,7 +58,7 @@ use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::model::{ClipId, Title};
-use vidcut_system::disk_cache;
+use vidcut_storage::cache;
 
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
 
@@ -668,7 +668,7 @@ impl Live {
                 }
             }
             Msg::PreferencesChanged => {
-                disk_cache::set_policy(crate::preferences::cache_policy());
+                cache::set_policy(crate::preferences::cache_policy());
                 let (prefs, own_layout) =
                     crate::preferences::load_with_own_layout_check().unwrap_or_default();
                 changed = self

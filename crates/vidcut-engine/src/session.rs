@@ -636,17 +636,19 @@ pub(crate) fn run_with(
             project_answer(vidcut_commands::ProjectAnswer::EncodersList(Box::new(ans)))
         }
         Request::Project(ProjectCommand::DecodersList {}) => {
-            let clips = vidcut_system::disk_cache::Kind::DecoderTests.dir();
-            let decoders = vidcut_media::hw::decoders(&clips)
-                .into_iter()
-                .map(|d| vidcut_commands::DecoderStatusInfo {
-                    decoder: d.decoder,
-                    kind: d.kind.to_string(),
-                    codec: d.codec.to_string(),
-                    ok: d.ok,
-                    error: d.error,
-                })
-                .collect();
+            let clips = vidcut_storage::disk_cache::Kind::DecoderTests.dir();
+            let decoders = vidcut_media::hw::decoders(&clips, &|p| {
+                vidcut_storage::disk_cache::added(p);
+            })
+            .into_iter()
+            .map(|d| vidcut_commands::DecoderStatusInfo {
+                decoder: d.decoder,
+                kind: d.kind.to_string(),
+                codec: d.codec.to_string(),
+                ok: d.ok,
+                error: d.error,
+            })
+            .collect();
             project_answer(vidcut_commands::ProjectAnswer::DecodersList(
                 vidcut_commands::DecodersListAnswer { decoders },
             ))
