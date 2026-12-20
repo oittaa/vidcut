@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -976,10 +975,15 @@ fn on_threads<T: Send, R: Send, S>(
     })
 }
 
-static CACHE: OnceLock<PathBuf> = OnceLock::new();
+pub trait LightCache: Send + Sync {
+    fn read(&self, name: &str) -> Option<Vec<u8>>;
+    fn write(&self, name: &str, bytes: &[u8]);
+}
 
-pub fn cache_in(dir: PathBuf) {
-    let _ = CACHE.set(dir);
+static CACHE: OnceLock<&'static dyn LightCache> = OnceLock::new();
+
+pub fn set_cache(cache: &'static dyn LightCache) {
+    let _ = CACHE.set(cache);
 }
 
 fn origin(input: &Input, (size, mtime): (u64, i64), space: ColorSpace) -> Origin {
@@ -1075,12 +1079,10 @@ impl Lights {
         progress: &mut dyn FnMut(f64),
     ) -> Result<Option<Arc<LightAnalysis>>> {
         let origin = origin(&span.input, span.stamp, span.color_space);
-        let file = CACHE
-            .get()
-            .map(|d| d.join(format!("light-{}", origin.name)));
+        let name = format!("light-{}", origin.name);
         let held = self.0.borrow().get(&origin).cloned();
         let known = held.or_else(|| {
-            let read = vidcut_system::disk_cache::read(file.as_ref()?)?;
+            let read = CACHE.get()?.read(&name)?;
             let a = Arc::new(from_bytes(origin.check(&read)?)?);
             self.0.borrow_mut().insert(origin.clone(), a.clone());
             Some(a)
@@ -1097,8 +1099,8 @@ impl Lights {
         a.add(span.from, to, frames);
         let a = Arc::new(a);
         self.0.borrow_mut().insert(origin.clone(), a.clone());
-        if let Some(f) = &file {
-            let _ = vidcut_system::disk_cache::write(f, &origin.stamp(&to_bytes(&a)));
+        if let Some(cache) = CACHE.get() {
+            cache.write(&name, &origin.stamp(&to_bytes(&a)));
         }
         Ok(Some(a))
     }

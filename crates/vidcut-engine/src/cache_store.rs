@@ -1,12 +1,15 @@
 use std::path::Path;
 
 use vidcut_ai::speech_api::ReplyCache;
+use vidcut_draw::light::LightCache;
 use vidcut_plan::render_cache::{Key, ListedMeta, MetaStore};
 use vidcut_play::plugins::CatalogStore;
 use vidcut_play::render_cache::VideoMetaStore;
+use vidcut_project::masks::MaskCache;
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::render_cache::MadeRecord;
 use vidcut_storage::cache_db::CacheDb;
+use vidcut_storage::disk_cache::{self, Kind};
 
 struct DbPluginStore;
 
@@ -69,6 +72,10 @@ impl MetaStore for DbRenderMeta {
             vidcut_log::warn!("clearing render cache metadata for {}: {e}", dir.display());
         }
     }
+
+    fn touch_video(&self, file: &Path) {
+        disk_cache::used(file);
+    }
 }
 
 impl VideoMetaStore for DbRenderMeta {
@@ -83,15 +90,51 @@ impl VideoMetaStore for DbRenderMeta {
     fn get_made(&self, name: &str) -> Option<MadeRecord> {
         CacheDb::render_cache_made(name)
     }
+
+    fn added(&self, dest: &Path) -> bool {
+        disk_cache::added(dest)
+    }
+}
+
+struct DiskLightCache;
+
+impl LightCache for DiskLightCache {
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        disk_cache::read(&Kind::Analysis.dir().join(name))
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) {
+        let _ = disk_cache::write(&Kind::Analysis.dir().join(name), bytes);
+    }
+}
+
+struct DiskMaskCache;
+
+impl MaskCache for DiskMaskCache {
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        disk_cache::read(&Kind::Masks.file(name, "map"))
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) {
+        let _ = disk_cache::write(&Kind::Masks.file(name, "map"), bytes);
+    }
+
+    fn has(&self, name: &str) -> bool {
+        Kind::Masks.file(name, "map").is_file()
+    }
 }
 
 static PLUGIN_STORE: DbPluginStore = DbPluginStore;
 static REPLY_CACHE: DbReplyCache = DbReplyCache;
 static RENDER_META: DbRenderMeta = DbRenderMeta;
+static LIGHT_CACHE: DiskLightCache = DiskLightCache;
+static MASK_CACHE: DiskMaskCache = DiskMaskCache;
 
 pub(crate) fn ready() {
     vidcut_play::plugins::set_store(&PLUGIN_STORE);
     vidcut_ai::speech_api::set_reply_cache(&REPLY_CACHE);
     vidcut_plan::render_cache::set_meta_store(&RENDER_META);
     vidcut_play::render_cache::set_meta_store(&RENDER_META);
+    vidcut_draw::light::set_cache(&LIGHT_CACHE);
+    vidcut_project::masks::set_cache(&MASK_CACHE);
 }

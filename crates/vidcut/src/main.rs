@@ -12,7 +12,7 @@ use vidcut::output;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, Response};
 use vidcut_engine::ipc::{self, Route, RouteOptions};
-use vidcut_system::disk_cache::{self, Kind};
+use vidcut_storage::disk_cache;
 
 fn main() -> ExitCode {
     if std::env::var_os("SVT_LOG").is_none() {
@@ -49,7 +49,6 @@ fn main() -> ExitCode {
     vidcut_log::init(vidcut_system::dirs::logs());
     vidcut::ready();
     let cli = Cli::parse();
-    vidcut_draw::light::cache_in(Kind::Analysis.dir());
     let ran = run(&cli);
     vidcut_system::threads::join_closing();
     match ran {
@@ -87,7 +86,7 @@ fn run(cli: &Cli) -> Result<()> {
             let _ = vidcut_system::threads::spawn("vidcut-cache", Work::Job, || {
                 disk_cache::start(
                     vidcut_engine::preferences::cache_policy(),
-                    vidcut_system::disk_cache::Disk::of,
+                    vidcut_storage::disk_cache::Disk::of,
                 );
                 loop {
                     std::thread::sleep(disk_cache::REBUILD_EVERY);

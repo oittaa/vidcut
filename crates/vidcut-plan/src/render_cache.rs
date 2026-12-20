@@ -1036,7 +1036,9 @@ pub struct Job {
 }
 
 fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
-    vidcut_system::disk_cache::used(file);
+    if let Some(s) = META_STORE.get() {
+        s.touch_video(file);
+    }
     VideoPiece::Source {
         media: None,
         path: file.into(),
@@ -1062,7 +1064,9 @@ fn cached(file: &Path, at: u32, frames: i64) -> VideoPiece {
 }
 
 fn from_file(layer: &mut VideoPiece, file: &Path, at: u32, shape: Option<Shape>) {
-    vidcut_system::disk_cache::used(file);
+    if let Some(s) = META_STORE.get() {
+        s.touch_video(file);
+    }
     let placing = placing(layer);
     let retimed = retimed(layer);
     if let VideoPiece::Source {
@@ -1185,6 +1189,7 @@ pub trait MetaStore: Send + Sync {
     fn remove_video(&self, name: &str);
     fn add_drop(&self, dir: &Path, mark: Key);
     fn clear_dir(&self, dir: &Path, names: &[String]);
+    fn touch_video(&self, _file: &Path) {}
 }
 
 static META_STORE: OnceLock<&'static dyn MetaStore> = OnceLock::new();

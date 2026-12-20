@@ -11,9 +11,9 @@ use vidcut_project::model::{Media, MediaId, TimelineSpace};
 use vidcut_project::model::{SheetId, SheetKey};
 use vidcut_project::time::rescale;
 use vidcut_project::{Project, fingerprint};
-use vidcut_system::disk_cache::Kind;
+use vidcut_storage::disk_cache::{self, Kind};
+use vidcut_system::dirs;
 use vidcut_system::threads::Work;
-use vidcut_system::{dirs, disk_cache};
 
 use super::helpers::*;
 use super::player::skipped_to;

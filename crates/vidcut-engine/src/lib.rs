@@ -21,6 +21,10 @@ pub mod system;
 pub mod tapes;
 pub(crate) mod thumbcache;
 
+pub fn ready() {
+    crate::cache_store::ready();
+}
+
 pub(crate) fn load_lut(
     path: &std::path::Path,
 ) -> vidcut_media::error::Result<vidcut_draw::screen::Lut> {

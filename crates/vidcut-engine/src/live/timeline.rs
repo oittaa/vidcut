@@ -40,9 +40,19 @@ pub(super) fn hear(plan: &mut RenderPlan, p: &Project, held: &DuckKept) -> Vec<U
 
 pub(super) fn proxied(mut plan: RenderPlan, p: &Project, proxies: &Path) -> RenderPlan {
     let timeline = plan.colors;
-    vidcut_plan::preview::apply_proxies(&mut plan, p, proxies, Path::is_file, |m, s| {
-        s.ai() && vidcut_ai::upscale::unfit(m, s.upscaler, timeline).is_some()
-    });
+    vidcut_plan::preview::apply_proxies(
+        &mut plan,
+        p,
+        proxies,
+        |f| {
+            let there = f.is_file();
+            if there {
+                vidcut_storage::disk_cache::used(f);
+            }
+            there
+        },
+        |m, s| s.ai() && vidcut_ai::upscale::unfit(m, s.upscaler, timeline).is_some(),
+    );
     plan
 }
 

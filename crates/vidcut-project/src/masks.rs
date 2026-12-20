@@ -1,8 +1,18 @@
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use vidcut_base::lru::ByBytes;
-use vidcut_system::disk_cache::{self, Kind};
+
+pub trait MaskCache: Send + Sync {
+    fn read(&self, name: &str) -> Option<Vec<u8>>;
+    fn write(&self, name: &str, bytes: &[u8]);
+    fn has(&self, name: &str) -> bool;
+}
+
+static CACHE: OnceLock<&'static dyn MaskCache> = OnceLock::new();
+
+pub fn set_cache(cache: &'static dyn MaskCache) {
+    let _ = CACHE.set(cache);
+}
 
 pub const SIDE: usize = 256;
 const CELLS: usize = SIDE * SIDE;
@@ -56,10 +66,6 @@ fn kept() -> MutexGuard<'static, Maps> {
     MAPS_KEPT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn file(name: &str) -> PathBuf {
-    Kind::Masks.dir().join(format!("{name}.map"))
-}
-
 fn held(name: &str, map: Arc<[f32]>) {
     let mut k = kept();
     k.insert(name.to_string(), map, CELLS * std::mem::size_of::<f32>());
@@ -82,7 +88,9 @@ pub fn put(name: &str, map: Arc<[f32]>) {
         return;
     }
     let bytes: Vec<u8> = map.iter().flat_map(|v| v.to_le_bytes()).collect();
-    let _ = disk_cache::write(&file(name), &bytes);
+    if let Some(cache) = CACHE.get() {
+        cache.write(name, &bytes);
+    }
     held(name, map);
 }
 
@@ -90,7 +98,7 @@ pub fn get(name: &str) -> Option<Arc<[f32]>> {
     if let Some(m) = kept().get(name) {
         return Some(m.clone());
     }
-    let bytes = disk_cache::read(&file(name))?;
+    let bytes = CACHE.get()?.read(name)?;
     if bytes.len() != CELLS * std::mem::size_of::<f32>() {
         return None;
     }
@@ -102,7 +110,7 @@ pub fn get(name: &str) -> Option<Arc<[f32]>> {
 }
 
 pub fn has(name: &str) -> bool {
-    kept().contains(name) || file(name).is_file()
+    kept().contains(name) || CACHE.get().is_some_and(|cache| cache.has(name))
 }
 
 pub fn value(map: &[f32], [x, y]: [f64; 2]) -> f32 {

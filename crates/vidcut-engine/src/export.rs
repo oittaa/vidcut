@@ -1940,7 +1940,13 @@ pub(crate) fn prepare(
                 &mut o.plan,
                 &proj,
                 proxies,
-                Path::is_file,
+                |f| {
+                    let there = f.is_file();
+                    if there {
+                        vidcut_storage::disk_cache::used(f);
+                    }
+                    there
+                },
                 |_, _| false,
             ) {
                 let name = p
@@ -2984,8 +2990,10 @@ pub(crate) fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
         return entry.found;
     }
     let found = vidcut_media::hw::GpuDecoder::best().map(|d| {
-        let clips = vidcut_system::disk_cache::Kind::DecoderTests.dir();
-        vidcut_media::hw::plays(&d, &clips)
+        let clips = vidcut_storage::disk_cache::Kind::DecoderTests.dir();
+        vidcut_media::hw::plays(&d, &clips, &|p| {
+            vidcut_storage::disk_cache::added(p);
+        })
             .into_iter()
             .map(|(codec, kind)| (codec.to_string(), kind.label().to_string()))
             .collect::<Vec<_>>()

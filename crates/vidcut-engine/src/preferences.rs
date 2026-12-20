@@ -10,7 +10,7 @@ use vidcut_settings::shortcuts::{
 };
 use vidcut_storage::settings::{key_sets, preferences as prefs_storage, themes};
 use vidcut_system::dirs;
-use vidcut_system::disk_cache::{self, Policy};
+use vidcut_storage::disk_cache::{self, Policy};
 
 use crate::thumbcache;
 
@@ -815,7 +815,7 @@ fn mb(bytes: u64) -> f64 {
 fn cache_usage(p: &Preferences) -> vidcut_commands::CacheUsageInfo {
     let usage = disk_cache::usage(
         &policy_of(p),
-        vidcut_system::disk_cache::Disk::of(&dirs::cache()),
+        vidcut_storage::disk_cache::Disk::of(&dirs::cache()),
     );
     vidcut_commands::CacheUsageInfo {
         path: dirs::cache(),

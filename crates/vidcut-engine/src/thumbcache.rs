@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use vidcut_project::fingerprint::Origin;
 use vidcut_project::image::Image;
 use vidcut_project::model::Media;
-use vidcut_system::disk_cache::{self, Kind};
+use vidcut_storage::disk_cache::{self, Kind};
 
 pub(crate) const THUMBS: usize = 24;
 

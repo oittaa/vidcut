@@ -29,7 +29,7 @@ use vidcut_project::model::{
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
 use vidcut_system::dirs;
-use vidcut_system::disk_cache::{self, Kind};
+use vidcut_storage::disk_cache::{self, Kind};
 
 use vidcut_project::lookup;
 

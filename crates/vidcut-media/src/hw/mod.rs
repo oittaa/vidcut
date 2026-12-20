@@ -559,7 +559,7 @@ pub struct DecoderStatus {
     pub error: Option<String>,
 }
 
-pub fn decoders(dir: &std::path::Path) -> Vec<DecoderStatus> {
+pub fn decoders(dir: &std::path::Path, added: &dyn Fn(&std::path::Path)) -> Vec<DecoderStatus> {
     use crate::fixture::{Container, FixtureSpec, VideoCodec};
     use ffmpeg::codec::Id;
     crate::init();
@@ -603,7 +603,7 @@ pub fn decoders(dir: &std::path::Path) -> Vec<DecoderStatus> {
     }
     for (_, _, clip) in &clips {
         if let Ok(path) = clip {
-            vidcut_system::disk_cache::added(path);
+            added(path);
         }
     }
     out
@@ -634,7 +634,11 @@ pub fn plays_tests() -> Vec<&'static str> {
     PROXY_CLIPS.iter().map(|&(codec, ..)| codec).collect()
 }
 
-pub fn plays(gpu: &GpuDecoder, dir: &std::path::Path) -> Vec<(&'static str, Kind)> {
+pub fn plays(
+    gpu: &GpuDecoder,
+    dir: &std::path::Path,
+    added: &dyn Fn(&std::path::Path),
+) -> Vec<(&'static str, Kind)> {
     use crate::fixture::FixtureSpec;
     crate::init();
     PROXY_CLIPS
@@ -643,7 +647,7 @@ pub fn plays(gpu: &GpuDecoder, dir: &std::path::Path) -> Vec<(&'static str, Kind
             let spec = FixtureSpec::new(video, container, 640, 360, (30, 1), 8).no_audio();
             crate::fixture::ensure_in(dir, &spec).is_ok_and(|clip| {
                 let plays = gpu.why_not(id, || false).is_none() && decodes_all(gpu, &clip).is_ok();
-                vidcut_system::disk_cache::added(&clip);
+                added(&clip);
                 plays
             })
         })

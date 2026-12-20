@@ -58,7 +58,7 @@ use vidcut_plan::render::ducking::Unmeasured;
 use vidcut_project::Project;
 use vidcut_project::lookup::ClipSpans;
 use vidcut_project::model::{ClipId, Title};
-use vidcut_system::disk_cache;
+use vidcut_storage::disk_cache;
 
 const OMARCHY_SETTLES: Duration = Duration::from_millis(150);
 

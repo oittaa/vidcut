@@ -17,6 +17,7 @@ pub trait VideoMetaStore: Send + Sync {
     fn put_video(&self, name: &str, keys: &[Key], made: &MadeRecord) -> std::io::Result<()>;
     fn remove_video(&self, name: &str);
     fn get_made(&self, name: &str) -> Option<MadeRecord>;
+    fn added(&self, dest: &Path) -> bool;
 }
 
 static META_STORE: OnceLock<&'static dyn VideoMetaStore> = OnceLock::new();
@@ -116,7 +117,7 @@ pub fn write(
                     store.remove_video(&file_name);
                     return Err(Error::Invalid(format!("replacing {}: {e}", dest.display())));
                 }
-                if !vidcut_system::disk_cache::added(&dest) {
+                if !store.added(&dest) {
                     store.remove_video(&file_name);
                     return Err(Error::Invalid(
                         "the disk cache has no room for the render cache".into(),
