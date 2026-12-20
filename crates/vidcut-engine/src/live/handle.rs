@@ -518,8 +518,8 @@ pub(super) fn make_thumbs(
     (lut, look): (Option<&Path>, &str),
 ) -> std::result::Result<bool, String> {
     let origin = fingerprint::media_origin(media);
-    let file = crate::thumbcache::thumbs_file(media, &origin, look);
-    if crate::thumbcache::has_thumbs(&file) {
+    let variant = crate::thumbcache::thumbs_variant(media, look);
+    if crate::thumbcache::has_thumbs(&origin, &variant) {
         return Ok(true);
     }
     if media.sequence.as_ref().is_some_and(|s| s.count == 0) {
@@ -545,7 +545,7 @@ pub(super) fn make_thumbs(
         None => vidcut_draw::thumbs::filmstrip(&input, count, w, h, decoder, look),
     }
     .map_err(|e| e.to_string())?;
-    Ok(!images.is_empty() && crate::thumbcache::store_thumbs(&file, &origin, &images, &times))
+    Ok(!images.is_empty() && crate::thumbcache::store_thumbs(&origin, &variant, &images, &times))
 }
 
 pub(super) fn chosen_name() -> String {

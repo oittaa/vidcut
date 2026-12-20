@@ -213,7 +213,8 @@ static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 static DISK: OnceLock<fn(&Path) -> Option<Disk>> = OnceLock::new();
 
 fn free_space() -> Option<Disk> {
-    DISK.get().and_then(|disk| disk(&vidcut_system::dirs::cache()))
+    DISK.get()
+        .and_then(|disk| disk(&vidcut_system::dirs::cache()))
 }
 
 fn live() -> MutexGuard<'static, Option<Live>> {

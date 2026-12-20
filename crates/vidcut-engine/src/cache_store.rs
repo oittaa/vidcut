@@ -8,8 +8,9 @@ use vidcut_play::render_cache::VideoMetaStore;
 use vidcut_project::masks::MaskCache;
 use vidcut_project::plugins::PluginCatalog;
 use vidcut_project::render_cache::MadeRecord;
+use vidcut_storage::cache;
 use vidcut_storage::cache_db::CacheDb;
-use vidcut_storage::disk_cache::{self, Kind};
+use vidcut_storage::disk_cache;
 
 struct DbPluginStore;
 
@@ -100,11 +101,11 @@ struct DiskLightCache;
 
 impl LightCache for DiskLightCache {
     fn read(&self, name: &str) -> Option<Vec<u8>> {
-        disk_cache::read(&Kind::Analysis.dir().join(name))
+        cache::analysis::read_named(name)
     }
 
     fn write(&self, name: &str, bytes: &[u8]) {
-        let _ = disk_cache::write(&Kind::Analysis.dir().join(name), bytes);
+        let _ = cache::analysis::write_named(name, bytes);
     }
 }
 
@@ -112,15 +113,15 @@ struct DiskMaskCache;
 
 impl MaskCache for DiskMaskCache {
     fn read(&self, name: &str) -> Option<Vec<u8>> {
-        disk_cache::read(&Kind::Masks.file(name, "map"))
+        cache::masks::read(name)
     }
 
     fn write(&self, name: &str, bytes: &[u8]) {
-        let _ = disk_cache::write(&Kind::Masks.file(name, "map"), bytes);
+        let _ = cache::masks::write(name, bytes);
     }
 
     fn has(&self, name: &str) -> bool {
-        Kind::Masks.file(name, "map").is_file()
+        cache::masks::has(name)
     }
 }
 

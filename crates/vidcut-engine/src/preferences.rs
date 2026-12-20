@@ -8,9 +8,9 @@ use vidcut_settings::preferences::{IndexColumn, IndexColumnLayout, Preferences, 
 use vidcut_settings::shortcuts::{
     Action, Bindings, Combo, Custom, Keys, SHORTCUTS, Shortcut, key_name,
 };
+use vidcut_storage::cache::{self, Policy};
 use vidcut_storage::settings::{key_sets, preferences as prefs_storage, themes};
 use vidcut_system::dirs;
-use vidcut_storage::disk_cache::{self, Policy};
 
 use crate::thumbcache;
 
@@ -127,10 +127,8 @@ pub fn cache_policy() -> Policy {
 
 fn policy_of(p: &Preferences) -> Policy {
     let limit = match p.cache.limit {
-        vidcut_settings::preferences::CacheLimit::Percent => {
-            disk_cache::Limit::Percent(p.cache.percent)
-        }
-        vidcut_settings::preferences::CacheLimit::Gb => disk_cache::Limit::Gb(p.cache.gb),
+        vidcut_settings::preferences::CacheLimit::Percent => cache::Limit::Percent(p.cache.percent),
+        vidcut_settings::preferences::CacheLimit::Gb => cache::Limit::Gb(p.cache.gb),
     };
     Policy {
         limit,
@@ -773,10 +771,9 @@ fn write(p: &Preferences, last: &mut Option<OwnLayoutWrite>) -> Result<()> {
     vidcut_play::plugins::set_config(audio_plugin_scan_config(p));
     vidcut_media::decode::braw::set_sdk_path(&p.camera_raw.braw_sdk);
     if !p.thumbnails.disk_cache {
-        thumbcache::clear()
-            .map_err(|e| Error::internal(format!("{}: {e}", thumbcache::dir().display())))?;
+        thumbcache::clear().map_err(|e| Error::internal(e.to_string()))?;
     }
-    disk_cache::set_policy(policy_of(p));
+    cache::set_policy(policy_of(p));
     Ok(())
 }
 
@@ -813,15 +810,12 @@ fn mb(bytes: u64) -> f64 {
 }
 
 fn cache_usage(p: &Preferences) -> vidcut_commands::CacheUsageInfo {
-    let usage = disk_cache::usage(
-        &policy_of(p),
-        vidcut_storage::disk_cache::Disk::of(&dirs::cache()),
-    );
+    let usage = cache::usage(&policy_of(p), cache::Disk::of(&dirs::cache()));
     vidcut_commands::CacheUsageInfo {
         path: dirs::cache(),
         files: usage.files as u64,
         mb: mb(usage.bytes),
-        keep_free_percent: disk_cache::KEEP_FREE_PERCENT,
+        keep_free_percent: cache::KEEP_FREE_PERCENT,
         models: folder_usage(&dirs::models()),
         replies: {
             let (files, bytes) = vidcut_storage::cache_db::CacheDb::speech_replies_usage();

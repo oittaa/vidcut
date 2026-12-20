@@ -2994,9 +2994,9 @@ pub(crate) fn plays(decoding: bool) -> Option<Vec<(String, String)>> {
         vidcut_media::hw::plays(&d, &clips, &|p| {
             vidcut_storage::disk_cache::added(p);
         })
-            .into_iter()
-            .map(|(codec, kind)| (codec.to_string(), kind.label().to_string()))
-            .collect::<Vec<_>>()
+        .into_iter()
+        .map(|(codec, kind)| (codec.to_string(), kind.label().to_string()))
+        .collect::<Vec<_>>()
     });
     let entry = vidcut_storage::cache_db::DecoderEntry {
         found: found.clone(),

@@ -67,7 +67,7 @@ fn duck_entry(
 ) {
     let path = PathBuf::from(tag);
     let key = (
-        path.clone(),
+        tag.to_string(),
         vidcut_project::fingerprint::origin(&path, 1, 0),
     );
     let value = vidcut_plan::render::ducking::Measured::Levels(Arc::new(

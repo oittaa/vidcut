@@ -12,7 +12,7 @@ use vidcut::output;
 use vidcut_base::{Error, Result};
 use vidcut_commands::{Envelope, Response};
 use vidcut_engine::ipc::{self, Route, RouteOptions};
-use vidcut_storage::disk_cache;
+use vidcut_storage::cache;
 
 fn main() -> ExitCode {
     if std::env::var_os("SVT_LOG").is_none() {
@@ -84,13 +84,10 @@ fn run(cli: &Cli) -> Result<()> {
             }
             leave_own_console();
             let _ = vidcut_system::threads::spawn("vidcut-cache", Work::Job, || {
-                disk_cache::start(
-                    vidcut_engine::preferences::cache_policy(),
-                    vidcut_storage::disk_cache::Disk::of,
-                );
+                cache::start(vidcut_engine::preferences::cache_policy(), cache::Disk::of);
                 loop {
-                    std::thread::sleep(disk_cache::REBUILD_EVERY);
-                    disk_cache::rebuild();
+                    std::thread::sleep(cache::REBUILD_EVERY);
+                    cache::rebuild();
                 }
             });
             vidcut::window(project, Box::new(|app, _| app))

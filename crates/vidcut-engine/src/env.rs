@@ -28,8 +28,9 @@ use vidcut_project::model::{
 };
 use vidcut_project::time::Rational;
 use vidcut_project::transcript::{Asked, Speech};
+use vidcut_storage::cache;
+use vidcut_storage::disk_cache;
 use vidcut_system::dirs;
-use vidcut_storage::disk_cache::{self, Kind};
 
 use vidcut_project::lookup;
 
@@ -304,8 +305,8 @@ impl AvEnv {
         .map_err(av_error)?;
         let v = Arc::new(v);
         if v.whole {
-            let (file, origin) = &key;
-            let _ = disk_cache::write(file, &origin.stamp(&v.to_bytes()));
+            let (ext, origin) = &key;
+            let _ = cache::analysis::write(origin, ext, &origin.stamp(&v.to_bytes()));
             memo().insert(key.clone(), v.clone());
         }
         Ok((key, v))
@@ -690,8 +691,8 @@ impl AvEnv {
         let v = vidcut_play::tracking::track(plan, &follow, ways, &media.path).map_err(av_error)?;
         let v = Arc::new(v);
         if v.whole {
-            let (file, origin) = &key;
-            let _ = disk_cache::write(file, &origin.stamp(&v.to_bytes()));
+            let (ext, origin) = &key;
+            let _ = cache::analysis::write(origin, ext, &origin.stamp(&v.to_bytes()));
             memo().insert(key.clone(), v.clone());
         }
         Ok((key, v))
@@ -755,10 +756,10 @@ const MADE_KEPT: usize = 256;
 static MADE_WITH: Mutex<Lru<PathBuf, (String, vidcut_project::export::Copied), MADE_KEPT>> =
     Mutex::new(Lru::new());
 
-pub(crate) type MeasureKey = (PathBuf, Origin);
+pub(crate) type MeasureKey = (String, Origin);
 
-fn on_disk<T>((file, origin): &MeasureKey, from_bytes: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
-    let read = disk_cache::read(file)?;
+fn on_disk<T>((ext, origin): &MeasureKey, from_bytes: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
+    let read = cache::analysis::read(origin, ext)?;
     from_bytes(origin.check(&read)?)
 }
 
@@ -769,8 +770,12 @@ fn sound_envelopes(media: &Media, stream: u32) -> Result<Vec<SoundEnvelope>> {
     }
     let e = vidcut_media::analysis::sound_envelopes(&media.path, stream, LEVELS_PER_SECOND)
         .map_err(av_error)?;
-    let (file, origin) = &key;
-    let _ = disk_cache::write(file, &origin.stamp(&SoundEnvelope::list_to_bytes(&e)));
+    let (ext, origin) = &key;
+    let _ = cache::analysis::write(
+        origin,
+        ext,
+        &origin.stamp(&SoundEnvelope::list_to_bytes(&e)),
+    );
     Ok(e)
 }
 
@@ -810,8 +815,8 @@ fn measured<T>(
         Some(v) => v,
         None => {
             let v = measure().map_err(av_error)?;
-            let (file, origin) = &key;
-            let _ = disk_cache::write(file, &origin.stamp(&to_bytes(&v)));
+            let (ext, origin) = &key;
+            let _ = cache::analysis::write(origin, ext, &origin.stamp(&to_bytes(&v)));
             v
         }
     };
@@ -842,21 +847,18 @@ pub(crate) fn measure_duck(
     Ok((measure_key(media, stream, detect), value))
 }
 
-fn transcript_file(origin: &Origin, stream: u32, key: &str) -> PathBuf {
-    Kind::Analysis.file(&origin.name, &format!("words{stream}-{key}"))
+fn transcript_ext(stream: u32, key: &str) -> String {
+    format!("words{stream}-{key}")
 }
 
 fn kept_transcripts(origin: &Origin, stream: u32) -> Vec<Kept> {
     let prefix = format!("{}.words{stream}-", origin.name);
-    let Ok(dir) = std::fs::read_dir(Kind::Analysis.dir()) else {
-        return Vec::new();
-    };
-    let mut kept: Vec<(SystemTime, Kept)> = dir
-        .flatten()
+    let mut kept: Vec<(SystemTime, Kept)> = cache::analysis::list_matching(&prefix)
+        .into_iter()
         .filter_map(|e| {
-            let key = e.file_name().to_str()?.strip_prefix(&prefix)?.to_string();
-            let modified = e.metadata().ok()?.modified().ok()?;
-            let bytes = disk_cache::read(&e.path())?;
+            let key = e.name.strip_prefix(&prefix)?.to_string();
+            let modified = e.modified?;
+            let bytes = cache::analysis::read_named(&e.name)?;
             let speech = serde_json::from_slice::<Speech>(origin.check(&bytes)?).ok()?;
             let made = modified.duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
             let speech = Arc::new(speech);
@@ -868,14 +870,10 @@ fn kept_transcripts(origin: &Origin, stream: u32) -> Vec<Kept> {
 }
 
 pub(crate) fn transcribed<'a>(media: impl Iterator<Item = &'a Media>) -> HashSet<MediaId> {
-    let Ok(dir) = std::fs::read_dir(Kind::Analysis.dir()) else {
-        return HashSet::new();
-    };
-    let names: HashSet<String> = dir
-        .flatten()
+    let names: HashSet<String> = cache::analysis::list_matching("")
+        .into_iter()
         .filter_map(|e| {
-            let name = e.file_name().into_string().ok()?;
-            let (origin, ext) = name.split_once('.')?;
+            let (origin, ext) = e.name.split_once('.')?;
             ext.strip_prefix("words")?.split_once('-')?;
             Some(origin.to_string())
         })
@@ -886,12 +884,12 @@ pub(crate) fn transcribed<'a>(media: impl Iterator<Item = &'a Media>) -> HashSet
         .collect()
 }
 
-fn analysis_file(media: &Media, what: &str) -> (PathBuf, Origin) {
+fn analysis_file(media: &Media, what: &str) -> MeasureKey {
     let origin = fingerprint::media_origin(media);
-    (Kind::Analysis.file(&origin.name, what), origin)
+    (what.to_string(), origin)
 }
 
-fn analysis_of(media: &[Media], what: &str) -> (PathBuf, Origin) {
+fn analysis_of(media: &[Media], what: &str) -> MeasureKey {
     if let [one] = media {
         return analysis_file(one, what);
     }
@@ -907,7 +905,7 @@ fn analysis_of(media: &[Media], what: &str) -> (PathBuf, Origin) {
         name: vidcut_project::fingerprint::short_digest(text.as_bytes()).into(),
         text: text.into(),
     };
-    (Kind::Analysis.file(&origin.name, what), origin)
+    (what.to_string(), origin)
 }
 
 fn looked(name: String, look: &Look) -> String {
@@ -1003,8 +1001,8 @@ impl AvEnv {
             }
             Listen::EveryChannel => every_channel_match(a, b)?,
         };
-        let (file, origin) = &key;
-        let _ = disk_cache::write(file, &origin.stamp(&SoundMatch::to_bytes(found)));
+        let (ext, origin) = &key;
+        let _ = cache::analysis::write(origin, ext, &origin.stamp(&SoundMatch::to_bytes(found)));
         Ok(found)
     }
 
@@ -1566,12 +1564,8 @@ impl AvEnv {
 
     pub(crate) fn remove_transcript(&self, media: &Media, stream: u32, key: &str) -> Result<()> {
         let origin = fingerprint::media_origin(media);
-        let file = transcript_file(&origin, stream, key);
-        match std::fs::remove_file(&file) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Error::media(format!("{}: {e}", file.display()))),
-        }
+        let ext = transcript_ext(stream, key);
+        cache::analysis::remove(&origin, &ext).map_err(|e| Error::media(e.to_string()))?;
         self.memos
             .transcripts
             .lock()
@@ -1647,7 +1641,7 @@ impl AvEnv {
             vidcut_ai::voices::extract_from_plan(&dirs::models(), plan, speech, mixed, download)
                 .map_err(av_error)?;
         if let Ok(raw) = serde_json::to_vec(&extracted) {
-            let _ = disk_cache::write(&key.0, &key.1.stamp(&raw));
+            let _ = cache::analysis::write(&key.1, &key.0, &key.1.stamp(&raw));
         }
         VOICE_SIGS
             .lock()
@@ -3191,7 +3185,7 @@ pub(crate) fn has_otioz_import(request: &vidcut_commands::Request) -> bool {
 pub(crate) fn unpacked_handed(u: Unpacked) -> Handed {
     vec![(
         (
-            PathBuf::new(),
+            String::new(),
             Origin {
                 name: Arc::from("otioz"),
                 text: Arc::from(""),
@@ -3735,7 +3729,7 @@ fn no_room(dir: &Path) -> Error {
         "{}: the disk cache has no room for this proxy: it stays under cache.limit and keeps \
          {}% of the disk free; free some space, or set playback_files.folder outside the cache dir",
         dir.display(),
-        disk_cache::KEEP_FREE_PERCENT
+        cache::KEEP_FREE_PERCENT
     ))
 }
 
@@ -3747,10 +3741,10 @@ fn keep_transcript(
 ) -> Result<Arc<Speech>> {
     vidcut_project::transcript::spoken(&speech).map_err(Error::invalid)?;
     let origin = fingerprint::media_origin(media);
-    let file = transcript_file(&origin, stream, &vidcut_edit::transcripts::key(&speech));
+    let ext = transcript_ext(stream, &vidcut_edit::transcripts::key(&speech));
     let bytes = serde_json::to_vec(&*speech).map_err(|e| Error::internal(e.to_string()))?;
-    disk_cache::write(&file, &origin.stamp(&bytes))
-        .map_err(|e| Error::media(format!("{}: {e}", file.display())))?;
+    cache::analysis::write(&origin, &ext, &origin.stamp(&bytes))
+        .map_err(|e| Error::media(format!("{}.{ext}: {e}", origin.name)))?;
     memos
         .transcripts
         .lock()

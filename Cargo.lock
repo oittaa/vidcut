@@ -5708,7 +5708,6 @@ name = "vidcut-system"
 version = "0.1.0"
 dependencies = [
  "libc",
- "vidcut-base",
  "vidcut-log",
  "windows-sys 0.101.0",
 ]
